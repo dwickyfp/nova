@@ -16,7 +16,7 @@ import { z } from "zod";
 import { mapOptionsSchema } from "../../intelligent-ui/map-options";
 import { layoutContract } from "./layout";
 
-export const COMPONENTS_VERSION = "nova-components-1";
+export const COMPONENTS_VERSION = "lakespace-components-1";
 
 const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
 const columnName = z.string().min(1).max(256);

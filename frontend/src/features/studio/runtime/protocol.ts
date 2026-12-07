@@ -36,7 +36,7 @@ export const PROTOCOL_VERSION = 2;
 type Envelope = { run_id?: string; seq: number };
 
 /**
- * Who wrote a reasoning part: `nova` = Nova's own phase label, `model` = the
+ * Who wrote a reasoning part: `nova` = LakeSpace's own phase label, `model` = the
  * provider's reasoning summary (streams while the model call runs),
  * `narration` = what the model said before calling a tool.
  */

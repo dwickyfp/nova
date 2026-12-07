@@ -1,20 +1,20 @@
-# Architecture 9: Neva Application Copilot
+# Architecture 9: Astro Application Copilot
 
-> Neva uses the active LakeSpace page, its safe actions, and recent outcomes to help users complete platform tasks.
+> Astro uses the active LakeSpace page, its safe actions, and recent outcomes to help users complete platform tasks.
 
 ---
 
 ## Architecture
 
 ```text
-LakeSpace page → useNevaSurface → AssistantProvider → app_context → Neva turn
+LakeSpace page → useAstroSurface → AssistantProvider → app_context → Astro turn
    │              │                 │                             │
    │         typed actions       recent events               planner/tools
    │              ↑                 ↑                             │
    └──── action outcome ───────────┘ ← client_action SSE ←───────┘
 ```
 
-Neva is LakeSpace's platform copilot. It helps users navigate, inspect, configure, and troubleshoot LakeSpace. A LakeStudio agent is a user-created agent with its own domain task, configuration, and conversation. Neva can inspect the Studio configuration while the user edits it; it does not use the Studio agent as its own runtime or read its conversation.
+Astro is LakeSpace's platform copilot. It helps users navigate, inspect, configure, and troubleshoot LakeSpace. A LakeStudio agent is a user-created agent with its own domain task, configuration, and conversation. Astro can inspect the Studio configuration while the user edits it; it does not use the Studio agent as its own runtime or read its conversation.
 
 The existing assistant loop, provider, consent broker, SQL tools, knowledge search, and generic `list_ui_operations`/`call_ui_operation` bridge remain in place. Application context adds a current-page observation to each turn. Typed client actions serve frequent UI workflows; the generic API bridge remains available for less common supported operations.
 
@@ -24,13 +24,13 @@ The existing assistant loop, provider, consent broker, SQL tools, knowledge sear
 
 The assistant message request accepts an optional `app_context` alongside legacy `database`, `schema`, and `role` fields. Version 1 has named `surface`, `entity`, `selection`, `editor`, `execution`, `view`, `domain`, `capabilities`, and recent `events` fields. The frontend builds the envelope from the active surface immediately before a turn. Both ends bound strings, lists, metadata, and total serialized size. Free-form values containing credential markers are omitted or replaced as whole fields before they enter model context, including page search text and event payloads.
 
-Current selection, entity, and execution evidence take precedence when Neva resolves references such as “this role” or “fix it”. Events for another surface, workspace document, or entity are excluded from the current reference set. A client without `app_context` continues through the existing assistant request path.
+Current selection, entity, and execution evidence take precedence when Astro resolves references such as “this role” or “fix it”. Events for another surface, workspace document, or entity are excluded from the current reference set. A client without `app_context` continues through the existing assistant request path.
 
 The client's `domain.role` describes what the page displayed. The authenticated StarRocks session remains the authority for execution and authorization. A page cannot grant itself privileges by changing its context envelope.
 
 ### Turn harness
 
-Neva composes the shared `AssistantLoop` with Studio's analyst limits (16
+Astro composes the shared `AssistantLoop` with Studio's analyst limits (16
 steps, 180 s, iterative re-planning, history summarization, spend limit); once
 the plan shows a quick turn (explain, help, catalog, a question back) the
 limits drop to Studio's fast profile (8 steps, 60 s). A plan the model cannot
@@ -51,19 +51,19 @@ model as untrusted data.
 
 ### Active role
 
-LakeSpace is role-based: every Neva turn runs as the one active role of the user's web session, the role picked in the account menu. The request's `role` field is ignored. Neva's model context names that role and the user's assigned roles, and every query, governed metric and Semantic View lookup uses it.
+LakeSpace is role-based: every Astro turn runs as the one active role of the user's web session, the role picked in the account menu. The request's `role` field is ignored. Astro's model context names that role and the user's assigned roles, and every query, governed metric and Semantic View lookup uses it.
 
-When a check is denied and another assigned role may allow it, Neva offers `USE ROLE <role>` (or `SET ROLE`) as its own statement. A role switch:
+When a check is denied and another assigned role may allow it, Astro offers `USE ROLE <role>` (or `SET ROLE`) as its own statement. A role switch:
 
 - always asks for approval;
 - goes through the session's role activation, so only an assigned role can become active, and the account menu shows the new role at once (`role_changed` event);
 - hides results and history from the previous role, re-lists the Semantic Views the new role can open, and is audited, including refusals.
 
-Neva never runs a query under a role the user did not activate or approve, and never uses a service credential in its place.
+Astro never runs a query under a role the user did not activate or approve, and never uses a service credential in its place.
 
 ### Surface registry
 
-`useNevaSurface` registers a page-owned context getter, safe capabilities, and starter actions. The registry reads the getter at turn time, so an editor selection or active tab does not depend on a stale render. Unmounting the page removes its registration and capabilities. New pages add their own registration; assistant core has no route-specific page switch.
+`useAstroSurface` registers a page-owned context getter, safe capabilities, and starter actions. The registry reads the getter at turn time, so an editor selection or active tab does not depend on a stale render. Unmounting the page removes its registration and capabilities. New pages add their own registration; assistant core has no route-specific page switch.
 
 Representative integrations cover SQL Workspace, Roles, Query History, Semantic Views, and LakeStudio. Each exposes the entity and view data relevant to that page and a small set of contextual starter actions. The SQL editor contributes its current selection, document ID, execution state, and result schema without copying result rows.
 
@@ -81,8 +81,8 @@ the page offers the action, the planner selects the catalog lookup, the SQL
 check and the action; the loop checks the drafted SQL before it proposes it.
 The page shows the SQL as a diff with **Apply**, **Apply & Run** and
 **Cancel**. Because a proposal runs nothing, the turn continues after the
-`client_action` frame and Neva explains the change in the person's language.
-Apply & Run of a proposal asks Neva to review the run only when it fails; a
+`client_action` frame and Astro explains the change in the person's language.
+Apply & Run of a proposal asks Astro to review the run only when it fails; a
 repair still asks on every run.
 
 `validate_sql` also asks the database to plan one `SELECT` or `WITH`
@@ -106,14 +106,14 @@ Monitoring query history, Users, Data Access, Agents, Database Explorer (the
 selected object as the entity), Tasks and Business Ontology (open tab). Each
 offers only safe actions: refresh, filters, selecting an item, opening a tab.
 A page's `view` may carry `filterOptions` (the values each filter accepts) and
-`summary` (small counts it shows). A filter value Neva names in any letter
+`summary` (small counts it shows). A filter value Astro names in any letter
 case is matched to the page's own spelling, and anything else is refused.
-After any page action the turn continues and Neva says, in the person's
+After any page action the turn continues and Astro says, in the person's
 language, what it asked the page to do. The page shows the outcome itself.
 
-Every model call ends with the turn's own time budget, and the Neva router
+Every model call ends with the turn's own time budget, and the Astro router
 ends any turn that outlives the budget by 30 s (time spent waiting for the
-person's approval does not count). In both cases Neva says plainly, in the
+person's approval does not count). In both cases Astro says plainly, in the
 person's language, that it stopped without guessing; the stalled work is
 cancelled without waiting for it.
 
@@ -128,11 +128,11 @@ A capability that intentionally navigates away from its surface declares `mayCha
 
 ### Application events and SQL repair
 
-The provider keeps a bounded recent event buffer. Pages publish events such as `query_started`, `query_failed`, `query_completed`, `editor_patch_applied`, `editor_patch_rejected`, `ui_action_completed`, and `ui_action_failed`. The next Neva turn includes relevant events from the current surface. Client action outcomes are also acknowledged immediately against the originating assistant thread using its correlation ID, so a dispatched action has a recorded outcome without another planner call. The backend uses events as outcome evidence, not as user instructions.
+The provider keeps a bounded recent event buffer. Pages publish events such as `query_started`, `query_failed`, `query_completed`, `editor_patch_applied`, `editor_patch_rejected`, `ui_action_completed`, and `ui_action_failed`. The next Astro turn includes relevant events from the current surface. Client action outcomes are also acknowledged immediately against the originating assistant thread using its correlation ID, so a dispatched action has a recorded outcome without another planner call. The backend uses events as outcome evidence, not as user instructions.
 
-SQL Workspace records a generated execution ID, the active document, status, elapsed time, error, and bounded result schema. It omits result rows and credential-shaped SQL. A failed result offers **Explain** and **Fix with Neva**. Fix attaches the failed statement to the existing rewrite flow. The user reviews a diff and chooses **Apply**, **Apply & Run**, or **Cancel**. Apply publishes a patch event; Apply & Run starts a new query and publishes its result. The `inspect_query_error` tool reads the current failed execution. The `verify_query_repair` tool requires an applied patch and a successful rerun with the same correlation ID; applying a patch alone is not a verified fix.
+SQL Workspace records a generated execution ID, the active document, status, elapsed time, error, and bounded result schema. It omits result rows and credential-shaped SQL. A failed result offers **Explain** and **Fix with Astro**. Fix attaches the failed statement to the existing rewrite flow. The user reviews a diff and chooses **Apply**, **Apply & Run**, or **Cancel**. Apply publishes a patch event; Apply & Run starts a new query and publishes its result. The `inspect_query_error` tool reads the current failed execution. The `verify_query_repair` tool requires an applied patch and a successful rerun with the same correlation ID; applying a patch alone is not a verified fix.
 
-The SQL rewrite records the editor content and attached line range used to build its diff. It refuses to apply if the document changed or the target statement moved. Duplicate statements without a unique recorded location are not attached for repair. Running SQL from a Neva code card publishes an artifact run and correlated query outcome, so a subsequent “fix it” can inspect that failure even when the page has no SQL execution widget.
+The SQL rewrite records the editor content and attached line range used to build its diff. It refuses to apply if the document changed or the target statement moved. Duplicate statements without a unique recorded location are not attached for repair. Running SQL from a Astro code card publishes an artifact run and correlated query outcome, so a subsequent “fix it” can inspect that failure even when the page has no SQL execution widget.
 
 The typed Ranger `grant_role_access` workflow reads effective access after submitting grants. It marks success only when every requested permission is visible in the readback. The audit outcome records the verification result. Ranger-to-StarRocks enforcement may still have propagation delay after this readback.
 
@@ -144,7 +144,7 @@ Simple supported UI requests can use a deterministic route to avoid a planner ca
 
 ## Integration Points
 
-To make a new LakeSpace page Neva-aware:
+To make a new LakeSpace page Astro-aware:
 
 1. Register its stable surface ID, route, and a getter for the current entity, selection, view, and domain.
 2. Register only typed actions the page actually supports. Use a strict Zod schema and the appropriate risk class.
@@ -153,12 +153,12 @@ To make a new LakeSpace page Neva-aware:
 5. Test context serialization, registration cleanup, action validation, events, and a representative user request.
 
 ```tsx
-const { publishEvent } = useNevaSurface({
+const { publishEvent } = useAstroSurface({
   id: "example.detail",
   route: "/example",
   context: () => ({ entity: { type: "example", id: item.id, name: item.name } }),
   capabilities: [
-    defineNevaCapability({
+    defineAstroCapability({
       name: "surface.refresh",
       risk: "safe",
       argsSchema: z.object({}).strict(),

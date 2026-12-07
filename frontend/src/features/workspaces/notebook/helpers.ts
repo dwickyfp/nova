@@ -154,7 +154,7 @@ export function framePage(
     ? INTERACTIVE_POLICY
     : "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
   const sizing = interactive
-    ? "<script>(function(){var send=function(){parent.postMessage({novaFrameHeight:" +
+    ? "<script>(function(){var send=function(){parent.postMessage({lakespaceFrameHeight:" +
       "document.documentElement.scrollHeight},'*')};new ResizeObserver(send)" +
       ".observe(document.documentElement);window.addEventListener('load',send);send()})()</script>"
     : "";

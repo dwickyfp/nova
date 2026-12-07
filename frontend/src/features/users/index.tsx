@@ -4,8 +4,8 @@ import { LOCK_CUTOVER_NOTE, useAccountLock, type LockableUser } from "./account-
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
-import { useNevaSurface } from "@/features/assistant/neva-surface-hook";
-import { choiceOf, defineNevaCapability } from "@/features/assistant/surface-registry";
+import { useAstroSurface } from "@/features/assistant/astro-surface-hook";
+import { choiceOf, defineAstroCapability } from "@/features/assistant/surface-registry";
 import {
   Database,
   Download,
@@ -631,7 +631,7 @@ export function Users() {
     URL.revokeObjectURL(url);
   }
 
-  useNevaSurface({
+  useAstroSurface({
     id: "users.list",
     route: "/users",
     title: "Users",
@@ -643,11 +643,11 @@ export function Users() {
       },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.refresh", risk: "safe", argsSchema: z.object({}),
         execute: () => loadBaseData(false),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.set_filter", risk: "safe",
         argsSchema: z.object({
           filter: z.enum(["search", "access"]),
@@ -660,7 +660,7 @@ export function Users() {
           setUsersPage(1);
         },
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.select", risk: "safe", mayChangeSurface: true,
         argsSchema: z.object({ id: z.string().min(1).max(160) }),
         execute: ({ id }) => {

@@ -31,7 +31,7 @@ function Tag({ children }: { children: React.ReactNode }) {
 /**
  * A table (or a source catalog's relation): frames 04 Insights, 04a Columns,
  * 04b Data preview, 04c Lineage, 04d Access, 04e DDL. Business metadata and
- * properties sit on Details. Insights and Access read Nova's own catalog, so a
+ * properties sit on Details. Insights and Access read LakeSpace's own catalog, so a
  * source catalog's relation opens on Columns.
  */
 export function TableDetail({
@@ -51,7 +51,7 @@ export function TableDetail({
   onTabChange: (tab: TableTab) => void
   onQuery?: (sql: string) => void
 }) {
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   const tab: TableTab =
     isSourceRelation && (requestedTab === 'insights' || requestedTab === 'access' || requestedTab === 'history')
       ? 'columns'
@@ -113,7 +113,7 @@ export function TableDetail({
         }
         actions={
           <>
-            <Button variant='outline' size='sm' onClick={() => void askNeva(`Explain what ${qualified} holds and how to query it.`)}>
+            <Button variant='outline' size='sm' onClick={() => void askAstro(`Explain what ${qualified} holds and how to query it.`)}>
               <MessageSquare />
               Ask Astro
             </Button>

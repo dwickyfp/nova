@@ -305,5 +305,5 @@ LakeSpace keeps each table's change history in tables whose names start with
 `__nova_stream_`. Only LakeSpace uses them: they do not appear in `SHOW TABLES` or
 `information_schema` (only the `ACCOUNTADMIN` role still sees them), and SQL
 that names one fails with
-`Tables named __nova_stream_… are managed by Nova Streams and cannot be used
+`Tables named __nova_stream_… are managed by LakeSpace Streams and cannot be used
 in SQL`. Read the changes through the stream instead.

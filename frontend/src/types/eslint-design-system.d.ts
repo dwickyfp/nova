@@ -24,5 +24,5 @@ declare module '*/eslint.design-system.js' {
 
   export function assembledValues(node: unknown): string[]
 
-  export const novaPlugin: Plugin
+  export const lakespacePlugin: Plugin
 }

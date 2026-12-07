@@ -6,7 +6,7 @@ import type { Agent } from "@/features/agents/api";
  * business ontology and what the active role may read
  * (backend/app/modules/agents/dataviz_assistant.py).
  */
-export const DATAVIZ_ASSISTANT_ID = "nova-dataviz-assistant";
+export const DATAVIZ_ASSISTANT_ID = "lakespace-dataviz-assistant";
 
 export const DATAVIZ_ASSISTANT: Agent = {
   agent_id: DATAVIZ_ASSISTANT_ID,

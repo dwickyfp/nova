@@ -208,7 +208,7 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The reasoning lines: the model's own summary split into sentences, then Nova's phase lines. */
+/** The reasoning lines: the model's own summary split into sentences, then LakeSpace's phase lines. */
 export function thoughtLines(steps: RailStep[]): string[] {
   const lines: string[] = [];
   for (const step of steps) {
@@ -276,7 +276,7 @@ function Thought({ lines, live, recordedMs }: { lines: string[]; live: boolean; 
   if (!lines.length && !live) return null;
   const Chevron = open ? ChevronUp : ChevronDown;
   return (
-    <div className="nova-chat-item flex flex-col gap-2" data-testid="run-thought">
+    <div className="lakespace-chat-item flex flex-col gap-2" data-testid="run-thought">
       <button
         type="button"
         aria-expanded={open}
@@ -426,7 +426,7 @@ export function ToolCard({
       tabIndex={-1}
       data-testid="tool-card"
       className={cn(
-        "nova-chat-item overflow-hidden rounded-[10px] border bg-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "lakespace-chat-item overflow-hidden rounded-[10px] border bg-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         awaiting || blocked ? "border-status-warning" : failed && !denied ? "border-status-danger" : "border-border",
       )}
     >
@@ -557,7 +557,7 @@ function ToolGroup({
   }, [tools]);
 
   return (
-    <div className="nova-chat-item overflow-hidden rounded-[10px] border border-border bg-surface max-lg:rounded-xl">
+    <div className="lakespace-chat-item overflow-hidden rounded-[10px] border border-border bg-surface max-lg:rounded-xl">
       <button
         type="button"
         data-testid="process-rail-toggle"

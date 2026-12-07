@@ -236,7 +236,7 @@ export type DerivedEvidence = {
   confidence: number
 }
 
-/** Meaning Nova compiled from published Semantic Views: context, never official. */
+/** Meaning LakeSpace compiled from published Semantic Views: context, never official. */
 export type DerivedItem = {
   id: string
   key: string
@@ -273,7 +273,7 @@ export type DerivedLayer = {
   compiler_version: string
 }
 
-/** Proposals Nova drafted from the derived layer, and what it left for a person. */
+/** Proposals LakeSpace drafted from the derived layer, and what it left for a person. */
 export type DerivedPromotion = {
   proposals: Proposal[]
   skipped: { key: string; label: string; reason: string }[]
@@ -294,7 +294,7 @@ export type LintReport = {
   counts: { error: number; warning: number }
 }
 
-/** Names Nova proposed, and what its validator dropped. */
+/** Names LakeSpace proposed, and what its validator dropped. */
 export type Enrichment = {
   proposals: Proposal[]
   rejected: { concept: string; value: string; reason: string }[]

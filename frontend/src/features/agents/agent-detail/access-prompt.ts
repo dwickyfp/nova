@@ -23,7 +23,7 @@ export function buildAccessGrantPrompt({
   return [
     `Grant the existing role ${JSON.stringify(roleName)} the Ranger permissions required by agent ${JSON.stringify(agentName)}. Keep this exact role; do not create or suggest a replacement role.`,
     "",
-    "Nova Agent Verify Access found these missing Ranger permissions:",
+    "LakeSpace Agent Verify Access found these missing Ranger permissions:",
     ...permissions,
     "",
     "First check what this role can already use, then add only the permissions that are still missing. Engine-level grants alone do not satisfy Verify Access.",

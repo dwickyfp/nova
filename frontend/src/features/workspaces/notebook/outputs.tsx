@@ -235,11 +235,11 @@ function ErrorOutput({ output }: { output: Extract<CellOutput, { type: "error" }
 }
 
 /**
- * HTML and SVG produced by notebook code. It never runs in Nova's page: it is
+ * HTML and SVG produced by notebook code. It never runs in LakeSpace's page: it is
  * shown in a sandboxed frame with an opaque origin, under a policy that loads
  * nothing from the network. Markup without scripts gets no script permission
  * at all and is written into the frame directly. Interactive output (PyGWalker,
- * plotly) may run its own inline scripts, still without Nova's origin, cookies
+ * plotly) may run its own inline scripts, still without LakeSpace's origin, cookies
  * or any network access: it runs in {@link OUTPUT_FRAME}, which carries its
  * own policy, and is handed the page once the frame says it is ready.
  */
@@ -260,13 +260,13 @@ function SandboxedMarkup({ markup, title }: { markup: string; title: string }) {
     const onMessage = (event: MessageEvent) => {
       const target = frame.current?.contentWindow;
       if (!target || event.source !== target) return;
-      const data = event.data as { novaFrameHeight?: unknown; lakespaceFrameReady?: unknown } | null;
+      const data = event.data as { lakespaceFrameHeight?: unknown; lakespaceFrameReady?: unknown } | null;
       if (data?.lakespaceFrameReady === true) {
         // The frame has an opaque origin, so it can only be addressed as "*".
         target.postMessage({ lakespaceFramePage: page }, "*");
         return;
       }
-      const value = data?.novaFrameHeight;
+      const value = data?.lakespaceFrameHeight;
       if (typeof value === "number" && Number.isFinite(value)) {
         setHeight(Math.max(160, Math.min(900, Math.ceil(value))));
       }

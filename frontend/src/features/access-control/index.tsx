@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { useNevaSurface } from "@/features/assistant/neva-surface-hook";
-import { defineNevaCapability } from "@/features/assistant/surface-registry";
+import { useAstroSurface } from "@/features/assistant/astro-surface-hook";
+import { defineAstroCapability } from "@/features/assistant/surface-registry";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { Badge } from "@/components/ui/badge";
@@ -1312,7 +1312,7 @@ export function AccessControlPage() {
           .includes(query),
     );
   }, [kindFilter, managedPolicies, policySearch, ruleDatabases]);
-  useNevaSurface({
+  useAstroSurface({
     id: "access_control",
     route: "/access-control",
     title: "Data Access",
@@ -1329,13 +1329,13 @@ export function AccessControlPage() {
       },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.refresh",
         risk: "safe",
         argsSchema: z.object({}),
         execute: () => refreshManagedState(),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.set_filter",
         risk: "safe",
         argsSchema: z.object({

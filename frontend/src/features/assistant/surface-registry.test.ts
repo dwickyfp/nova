@@ -3,12 +3,12 @@ import { z } from "zod";
 import { boundAppContext } from "./app-context";
 import {
   choiceOf,
-  defineNevaCapability,
-  NevaApplicationEvents,
-  NevaSurfaceRegistry,
+  defineAstroCapability,
+  AstroApplicationEvents,
+  AstroSurfaceRegistry,
 } from "./surface-registry";
 
-describe("Neva application context", () => {
+describe("Astro application context", () => {
   it("bounds event evidence, redacts secrets, and keeps the active object", () => {
     const context = boundAppContext({
       version: 1,
@@ -42,16 +42,16 @@ describe("Neva application context", () => {
   });
 });
 
-describe("Neva surface registry", () => {
+describe("Astro surface registry", () => {
   it("uses the mounted page and revokes stale capabilities on navigation", async () => {
-    const registry = new NevaSurfaceRegistry();
+    const registry = new AstroSurfaceRegistry();
     const changed = vi.fn();
     const stopListening = registry.subscribe(changed);
     const roleAction = vi.fn();
     const unregisterRole = registry.register(() => ({
       id: "roles.detail", route: "/roles/ANALYST", title: "Role ANALYST",
       context: () => ({ entity: { type: "role", id: "ANALYST" } }),
-      capabilities: [defineNevaCapability({
+      capabilities: [defineAstroCapability({
         name: "surface.refresh", risk: "safe", argsSchema: z.object({}), execute: roleAction,
       })],
     }));
@@ -66,23 +66,23 @@ describe("Neva surface registry", () => {
     await registry.executeAction({ capability: "surface.refresh", args: {}, surfaceId: "roles.detail" });
     expect(roleAction).toHaveBeenCalledOnce();
     unregisterRole();
-    expect(registry.buildContext({}, []).surface.id).toBe("nova.global");
+    expect(registry.buildContext({}, []).surface.id).toBe("lakespace.global");
     expect(changed).toHaveBeenCalled();
     stopListening();
   });
 
   it("rejects malformed and privileged client actions before executing", async () => {
-    const registry = new NevaSurfaceRegistry();
+    const registry = new AstroSurfaceRegistry();
     const mutate = vi.fn();
     registry.register(() => ({
       id: "roles.detail", route: "/roles/ANALYST", context: () => ({}),
       capabilities: [
-        defineNevaCapability({
+        defineAstroCapability({
           name: "surface.set_filter", risk: "safe",
           argsSchema: z.object({ filter: z.literal("scope"), value: z.string().max(10) }),
           execute: mutate,
         }),
-        defineNevaCapability({
+        defineAstroCapability({
           name: "grant.role", risk: "privileged", argsSchema: z.object({}), execute: mutate,
         }),
       ],
@@ -93,10 +93,10 @@ describe("Neva surface registry", () => {
   });
 
   it("allows declared navigation to replace the page while rejecting an unexpected switch", async () => {
-    const registry = new NevaSurfaceRegistry();
+    const registry = new AstroSurfaceRegistry();
     registry.register(() => ({
       id: "roles.list", route: "/roles", context: () => ({}),
-      capabilities: [defineNevaCapability({
+      capabilities: [defineAstroCapability({
         name: "surface.select", risk: "safe", mayChangeSurface: true,
         argsSchema: z.object({ id: z.literal("ANALYST") }),
         execute: () => {
@@ -107,10 +107,10 @@ describe("Neva surface registry", () => {
     await expect(registry.executeAction({ capability: "surface.select", args: { id: "ANALYST" }, surfaceId: "roles.list" })).resolves.toBeUndefined();
     expect(registry.buildContext({}, []).surface.id).toBe("roles.detail");
 
-    const strictRegistry = new NevaSurfaceRegistry();
+    const strictRegistry = new AstroSurfaceRegistry();
     strictRegistry.register(() => ({
       id: "monitoring.query_history", route: "/query-history", context: () => ({}),
-      capabilities: [defineNevaCapability({
+      capabilities: [defineAstroCapability({
         name: "surface.refresh", risk: "safe", argsSchema: z.object({}),
         execute: () => {
           strictRegistry.register(() => ({ id: "roles.detail", route: "/roles/ANALYST", context: () => ({}) }));
@@ -121,8 +121,8 @@ describe("Neva surface registry", () => {
   });
 
   it("keeps only bounded same-page events in turn context", () => {
-    const registry = new NevaSurfaceRegistry();
-    const events = new NevaApplicationEvents();
+    const registry = new AstroSurfaceRegistry();
+    const events = new AstroApplicationEvents();
     registry.register(() => ({ id: "roles.detail", route: "/roles/ANALYST", context: () => ({}) }));
     for (let index = 0; index < 20; index += 1) {
       events.publish({ source: "surface", type: "entity_updated", surfaceId: index % 2 ? "roles.detail" : "workspace.sql", payload: { entityId: "ANALYST" } });
@@ -136,7 +136,7 @@ describe("Neva surface registry", () => {
 describe("choiceOf", () => {
   const options = ["", "Protected", "Standard"] as const;
 
-  it("returns the page's spelling whatever case Neva used", () => {
+  it("returns the page's spelling whatever case Astro used", () => {
     expect(choiceOf("protected", options, "access filter")).toBe("Protected");
     expect(choiceOf(" STANDARD ", options, "access filter")).toBe("Standard");
     expect(choiceOf("", options, "access filter")).toBe("");

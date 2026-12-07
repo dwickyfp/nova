@@ -6,7 +6,7 @@ export const SERVER_ROW_CEILING = 10_000;
 /** The Row limit choices in the run menu (frame 02i); null is "No limit". */
 export const ROW_LIMITS: readonly (number | null)[] = [100, 1_000, 10_000, null];
 
-const STORAGE_KEY = "nova.workspaces.row-limit";
+const STORAGE_KEY = "lakespace.workspaces.row-limit";
 const DEFAULT_LIMIT = 1_000;
 
 function readLimit(): number | null {

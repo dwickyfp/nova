@@ -51,7 +51,7 @@ const DATA_SOURCES: Record<string, string> = {
   compute_metrics: "Results",
 };
 
-/** Short names for Nova's own tools; the rail keeps the full sentences. */
+/** Short names for LakeSpace's own tools; the rail keeps the full sentences. */
 const CHIP_NAMES: Record<string, string> = {
   semantic_query: "Model query",
   semantic_search: "Model search",

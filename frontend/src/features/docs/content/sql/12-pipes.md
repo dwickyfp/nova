@@ -260,7 +260,7 @@ The pipe and its file list are removed. Rows it loaded stay in the table.
 | Message | What to do |
 | --- | --- |
 | `A pipe reads files from a stage: FILES("path" = "@stage/folder/*.parquet", ...)` | Use a stage path, not a storage address. |
-| `Remove '<key>': Nova supplies the stage's storage location and credentials at each run` | Remove storage keys and endpoints from `FILES(...)`. |
+| `Remove '<key>': LakeSpace supplies the stage's storage location and credentials at each run` | Remove storage keys and endpoints from `FILES(...)`. |
 | `Remove WITH LABEL: the pipe labels each batch so that it loads once` | Remove `WITH LABEL`. |
 | `Name the files with their extension, for example @stage/folder/*.csv, ...` | Add the extension to the shorthand path, or use `FILES(...)` with `"format"`. |
 | `The role <role> has no scheduled-task account yet, ...` | Ask an administrator to connect a scheduling account to the role. |

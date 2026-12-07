@@ -59,8 +59,8 @@ import { LakeSpacePrivilegeDialog } from './lakespace-privilege-dialog'
 import { lakespaceKindLabel, lakespaceObjectPath } from './lakespace-privileges'
 import { PROTECTED_ROLE } from './role-constants'
 import { Checkbox } from '@/components/ui/checkbox'
-import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
-import { defineNevaCapability } from '@/features/assistant/surface-registry'
+import { useAstroSurface } from '@/features/assistant/astro-surface-hook'
+import { defineAstroCapability } from '@/features/assistant/surface-registry'
 
 // ---------------------------------------------------------------------------
 // Types (mirror the API contract from backend/app/modules/users/router.py)
@@ -266,7 +266,7 @@ export function RoleDetailPage({ name }: { name: string }) {
       'Failed to change nesting'
     )
   }
-  const { askNeva } = useNevaSurface({
+  const { askAstro } = useAstroSurface({
     id: 'roles.detail',
     route: `/roles/${encodeURIComponent(name)}`,
     title: `Role ${detail?.name ?? name}`,
@@ -284,11 +284,11 @@ export function RoleDetailPage({ name }: { name: string }) {
       view: { activeTab: tab, filters: { scope: privScopeFilter, grantable: privGrantableFilter }, search: privSearch },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.refresh', risk: 'safe', argsSchema: z.object({}),
         execute: () => detailQuery.refetch({ throwOnError: true }),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.set_filter', risk: 'safe',
         argsSchema: z.object({ filter: z.enum(['scope', 'grantable', 'search']), value: z.string().max(120) }),
         execute: ({ filter, value }) => {
@@ -457,7 +457,7 @@ export function RoleDetailPage({ name }: { name: string }) {
           <>
             <Button
               variant='outline'
-              onClick={() => void askNeva('Explain the access this role currently has.')}
+              onClick={() => void askAstro('Explain the access this role currently has.')}
             >
               <MessageSquare />
               Ask Astro

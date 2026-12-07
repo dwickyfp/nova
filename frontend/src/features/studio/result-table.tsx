@@ -138,7 +138,7 @@ export const ResultTable = memo(function ResultTable({
   const filtered = query.trim().length > 0;
 
   return (
-    <div className="nova-chat-item overflow-hidden rounded-xl border bg-card">
+    <div className="lakespace-chat-item overflow-hidden rounded-xl border bg-card">
       <div className={cn("flex min-h-10 flex-wrap items-center gap-2 border-b px-3 py-1.5", !titleBar && "hidden")}>
         {heading ? (
           <h3 className="min-w-0 flex-1 truncate type-body-medium">{title}</h3>

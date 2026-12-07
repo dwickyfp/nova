@@ -54,7 +54,7 @@ describe("studio transcript reducer", () => {
     const program =
       'root = Page([header, scenario])\nheader = Header("Adjust assumptions")\n$n = 5\nscenario = Controls("Inputs", [Slider("Units", $n, 0, 10)])\n';
     const payload = {
-      catalog_version: "nova-layout-1",
+      catalog_version: "lakespace-layout-1",
       fallback: "Adjust assumptions.",
       state_defaults: {},
       provenance: { evidence_ids: [], scope: "verified_result_rows", composer: "model" as const },
@@ -130,7 +130,7 @@ describe("studio transcript reducer", () => {
       content_index: 0,
       content_id: "run-1:0",
       payload: {
-        catalog_version: "nova-layout-1",
+        catalog_version: "lakespace-layout-1",
         fallback: "The written answer.",
         state_defaults: {},
         provenance: { evidence_ids: [], scope: "verified_result_rows" },

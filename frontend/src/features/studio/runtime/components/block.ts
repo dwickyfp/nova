@@ -30,7 +30,7 @@ export function parseComponentBlock(value: unknown): ComponentBlock | null {
 /** A native chart on a page, as sent to the browser: its governed source stays on the server. */
 export type LayoutChart = { title: string; chart: Record<string, unknown>; draft_ref?: string };
 
-/** A page answer's payload (catalog `nova-layout-1`); its program streams separately. */
+/** A page answer's payload (catalog `lakespace-layout-1`); its program streams separately. */
 export type LayoutBlock = {
   catalog_version: string;
   /** Shown when the page holds nothing to draw. */

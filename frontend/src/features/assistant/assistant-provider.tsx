@@ -15,13 +15,13 @@ import { useAuthStore } from "@/stores/auth-store";
 import type { WorkspaceTreeResponse } from "@/features/workspaces/types";
 import { createThread, listThreads, type ThreadListResponse } from "./thread-client";
 import type { TurnContext } from "./stream-client";
-import type { NevaAppContext, NevaEventInput } from "./app-context";
-import { NevaSurfaceContext } from "./neva-surface-hook";
+import type { AstroAppContext, AstroEventInput } from "./app-context";
+import { AstroSurfaceContext } from "./astro-surface-hook";
 import {
-  NevaApplicationEvents,
-  NevaSurfaceRegistry,
-  type NevaSurfaceDefinition,
-  type NevaSuggestedAction,
+  AstroApplicationEvents,
+  AstroSurfaceRegistry,
+  type AstroSurfaceDefinition,
+  type AstroSuggestedAction,
 } from "./surface-registry";
 import { useAssistantConversation } from "./use-assistant-conversation";
 import type { UiAction } from "./use-assistant-turn";
@@ -85,10 +85,10 @@ type AssistantContextType = {
   collapsedToPersist: () => boolean;
   /** Registers the active surface binding; call with null to clear it. */
   setBinding: (binding: AssistantBinding | null) => void;
-  registerNevaSurface: (get: () => NevaSurfaceDefinition) => () => void;
-  refreshNevaSurface: () => void;
-  publishApplicationEvent: (input: NevaEventInput) => void;
-  askNeva: (prompt: string, attachment?: AttachContext) => Promise<void>;
+  registerAstroSurface: (get: () => AstroSurfaceDefinition) => () => void;
+  refreshAstroSurface: () => void;
+  publishApplicationEvent: (input: AstroEventInput) => void;
+  askAstro: (prompt: string, attachment?: AttachContext) => Promise<void>;
   conversation: ReturnType<typeof useAssistantConversation>;
   /**
    * Sends a message with the pending attachments, then clears them. This is
@@ -135,7 +135,7 @@ type AssistantContextType = {
   activeContext: TurnContext;
   /** Label the header shows, e.g. the open worksheet's name; "New chat" when none. */
   headerTitle?: string;
-  suggestedActions: readonly NevaSuggestedAction[];
+  suggestedActions: readonly AstroSuggestedAction[];
 };
 
 const AssistantContext = createContext<AssistantContextType | null>(null);
@@ -160,8 +160,8 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
   const queryClient = useQueryClient();
   const [open, setOpenState] = useState(false);
   const [binding, setBindingState] = useState<AssistantBinding | null>(null);
-  const [surfaceRegistry] = useState(() => new NevaSurfaceRegistry());
-  const [applicationEvents] = useState(() => new NevaApplicationEvents());
+  const [surfaceRegistry] = useState(() => new AstroSurfaceRegistry());
+  const [applicationEvents] = useState(() => new AstroApplicationEvents());
   const surfaceVersion = useSyncExternalStore(surfaceRegistry.subscribe, surfaceRegistry.getSnapshot, surfaceRegistry.getSnapshot);
   const eventVersion = useSyncExternalStore(applicationEvents.subscribe, applicationEvents.getSnapshot, applicationEvents.getSnapshot);
   const [selectedModel, setSelectedModel] = useState<SelectedModel>(null);
@@ -206,13 +206,13 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     () => surfaceRegistry.buildContext(activeBinding.context, applicationEvents.getRecent()),
     [activeBinding.context, applicationEvents, surfaceRegistry],
   );
-  const activeAppContext = useMemo<NevaAppContext>(
+  const activeAppContext = useMemo<AstroAppContext>(
     () => getAppContext(),
     // Versions notify the panel when another page or application event changes.
     [getAppContext, surfaceVersion, eventVersion],
   );
   const activeSurface = surfaceRegistry.getActive();
-  const onClientAction = useCallback(async (action: { capability: string; args: Record<string, unknown>; correlation_id: string; surface_id?: string }, threadId: string, turnContext?: NevaAppContext) => {
+  const onClientAction = useCallback(async (action: { capability: string; args: Record<string, unknown>; correlation_id: string; surface_id?: string }, threadId: string, turnContext?: AstroAppContext) => {
     const surfaceId = action.surface_id ?? surfaceRegistry.getActive()?.id;
     let outcome: "success" | "failure" = "success";
     let reason: string | undefined;
@@ -241,7 +241,7 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       payload: { capability: action.capability, ...(reason ? { reason } : {}) },
     });
     try {
-      // Records the outcome so Neva can verify it; the reply is not shown.
+      // Records the outcome so Astro can verify it; the reply is not shown.
       await api.post(
         `/assistant/threads/${encodeURIComponent(threadId)}/application-events`,
         event,
@@ -334,7 +334,7 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     return attachment;
   }, []);
 
-  const askNeva = useCallback((prompt: string, attachContext?: AttachContext) => {
+  const askAstro = useCallback((prompt: string, attachContext?: AttachContext) => {
     setOpenState(true);
     const attachment: AttachedQuery | undefined = attachContext ? {
       ...attachContext,
@@ -344,9 +344,9 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     return conversation.sendMessage(prompt, attachment ? [attachment] : []);
   }, [conversation]);
 
-  const registerNevaSurface = useCallback((get: () => NevaSurfaceDefinition) => surfaceRegistry.register(get), [surfaceRegistry]);
-  const refreshNevaSurface = useCallback(() => surfaceRegistry.refresh(), [surfaceRegistry]);
-  const publishApplicationEvent = useCallback((input: NevaEventInput) => {
+  const registerAstroSurface = useCallback((get: () => AstroSurfaceDefinition) => surfaceRegistry.register(get), [surfaceRegistry]);
+  const refreshAstroSurface = useCallback(() => surfaceRegistry.refresh(), [surfaceRegistry]);
+  const publishApplicationEvent = useCallback((input: AstroEventInput) => {
     applicationEvents.publish(input);
   }, [applicationEvents]);
 
@@ -452,10 +452,10 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       toggle,
       collapsedToPersist,
       setBinding,
-      registerNevaSurface,
-      refreshNevaSurface,
+      registerAstroSurface,
+      refreshAstroSurface,
       publishApplicationEvent,
-      askNeva,
+      askAstro,
       conversation,
       sendMessage,
       attachments,
@@ -484,10 +484,10 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       toggle,
       collapsedToPersist,
       setBinding,
-      registerNevaSurface,
-      refreshNevaSurface,
+      registerAstroSurface,
+      refreshAstroSurface,
       publishApplicationEvent,
-      askNeva,
+      askAstro,
       conversation,
       sendMessage,
       attachments,
@@ -510,13 +510,13 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
   );
 
   const surfaceServices = useMemo(() => ({
-    register: registerNevaSurface,
-    refresh: refreshNevaSurface,
+    register: registerAstroSurface,
+    refresh: refreshAstroSurface,
     publish: publishApplicationEvent,
-    ask: askNeva,
-  }), [registerNevaSurface, refreshNevaSurface, publishApplicationEvent, askNeva]);
+    ask: askAstro,
+  }), [registerAstroSurface, refreshAstroSurface, publishApplicationEvent, askAstro]);
   return <AssistantContext value={value}>
-    <NevaSurfaceContext value={surfaceServices}>{children}</NevaSurfaceContext>
+    <AstroSurfaceContext value={surfaceServices}>{children}</AstroSurfaceContext>
   </AssistantContext>;
 }
 
@@ -549,7 +549,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
     headerTitle,
     suggestedActions,
     publishApplicationEvent,
-    askNeva,
+    askAstro,
     fileChange,
   } = useAssistant();
   // The greeting addresses the signed-in user by name; until `/auth/me` lands
@@ -610,7 +610,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       activeContext,
       suggestedActions,
       onExecutionEvent: publishApplicationEvent,
-      onFixWithNeva: (prompt: string) => { void askNeva(prompt); },
+      onFixWithAstro: (prompt: string) => { void askAstro(prompt); },
     }),
     [
       open,
@@ -629,7 +629,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       activeContext,
       suggestedActions,
       publishApplicationEvent,
-      askNeva,
+      askAstro,
       headerTitle,
       fileChange,
       userName,

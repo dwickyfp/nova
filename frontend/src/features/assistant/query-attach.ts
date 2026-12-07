@@ -1,5 +1,5 @@
 /**
- * Query attachments ("Attach to Nova") and the rewrite diff model.
+ * Query attachments ("Attach to LakeSpace") and the rewrite diff model.
  *
  * A workspace selection is attached to the assistant composer as a badge and
  * sent alongside the next message as context. When the assistant proposes a

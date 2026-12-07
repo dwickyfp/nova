@@ -124,7 +124,7 @@ export type CellCommand =
   | "duplicate"
   | "clear"
   | "collapse"
-  | "ask-neva"
+  | "ask-astro"
   | "delete";
 
 type CellProps = {
@@ -439,7 +439,7 @@ export const NotebookCellView = memo(function NotebookCellView({
               </button>
             ) : null}
             {executable && run?.status === "failed" && !running ? (
-              <Button size="sm" variant="ghost" onClick={() => onCommand(cell.id, "ask-neva")}>
+              <Button size="sm" variant="ghost" onClick={() => onCommand(cell.id, "ask-astro")}>
                 <MessageSquare />
                 Ask Astro
               </Button>
@@ -460,7 +460,7 @@ export const NotebookCellView = memo(function NotebookCellView({
                 <ToolbarButton
                   label="Ask Astro about this cell"
                   className={cn(reveal)}
-                  onClick={() => onCommand(cell.id, "ask-neva")}
+                  onClick={() => onCommand(cell.id, "ask-astro")}
                 >
                   <MessageSquare />
                 </ToolbarButton>

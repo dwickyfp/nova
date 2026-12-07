@@ -84,7 +84,7 @@ export const ToolChips = memo(function ToolChips({
   const openChip = chips.find((chip) => chip.key === open);
   const detailId = `${baseId}-detail`;
   return (
-    <section aria-label="Tools used" className="nova-chat-item flex min-w-0 flex-col gap-2" data-testid="tool-chips">
+    <section aria-label="Tools used" className="lakespace-chat-item flex min-w-0 flex-col gap-2" data-testid="tool-chips">
       {chips.length ? (
         <ul className="flex flex-wrap gap-2" role="list">
           {chips.map((chip) => (

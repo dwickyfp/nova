@@ -191,7 +191,7 @@ export type AssistantEvent = (
       run_id?: string;
     }
   | {
-      /** A native dashboard change Neva proposes; saved only on dashboard_changed. */
+      /** A native dashboard change Astro proposes; saved only on dashboard_changed. */
       type: "dashboard_activity";
       tool_call_id: string;
       dashboard_id: string;
@@ -228,7 +228,7 @@ export type AssistantEvent = (
       completion_tokens?: number;
       /** Where the answer's facts came from; absent for a general answer. */
       source?: AnswerSource;
-      /** What the turn ended as, decided by Nova from the turn's facts. */
+      /** What the turn ended as, decided by LakeSpace from the turn's facts. */
       outcome?: TurnOutcome;
     }
   | { type: "error"; code: string; message: string }
@@ -283,7 +283,7 @@ export type TurnOutcome = {
   schema_version: 1;
   kind: TurnOutcomeKind;
   reason: string;
-  /** `facts`: Nova's state decided it; `model_label`: the model's checked label; `unverified`: nothing decided it. */
+  /** `facts`: LakeSpace's state decided it; `model_label`: the model's checked label; `unverified`: nothing decided it. */
   basis: "facts" | "model_label" | "unverified";
   evidence_ids: string[];
   claims: {

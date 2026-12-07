@@ -94,7 +94,7 @@ names. The task stays after its run; remove it with `DROP TASK etl1`.
 
 Because the run uses your LakeSpace sign-in, `SUBMIT TASK` works in the SQL
 worksheet and not from MySQL clients
-(`SUBMIT TASK runs under your Nova sign-in; run it from a Workspace`). Like
+(`SUBMIT TASK runs under your LakeSpace sign-in; run it from a Workspace`). Like
 `CREATE TASK`, the statement may not read a stage or hold credentials, and
 `SCHEDULE START(...)` is not supported.
 

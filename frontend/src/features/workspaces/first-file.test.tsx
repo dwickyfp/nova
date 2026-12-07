@@ -108,7 +108,7 @@ describe("Workspaces first file", () => {
 
   it("arranges folders with Alt+arrow keys and keeps the order in this browser", async () => {
     const folder = (id: string, name: string): WorkspaceEntry => ({ id, name, parent_path: "", path: name, entry_type: "folder", size_bytes: 0 });
-    localStorage.removeItem("nova.workspaces.tree-order.personal");
+    localStorage.removeItem("lakespace.workspaces.tree-order.personal");
     fakeBackend([folder("fin", "Finance"), folder("ml", "ML"), folder("sales", "Sales")]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const screen = await render(
@@ -131,8 +131,8 @@ describe("Workspaces first file", () => {
     await userEvent.keyboard("{Alt>}{ArrowDown}{ArrowDown}{/Alt}");
     await vi.waitFor(() => expect(names()).toEqual(["ML", "Sales", "Finance"]));
     await expect.element(page.getByRole("status").filter({ hasText: "Finance moved down" })).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("nova.workspaces.tree-order.personal") ?? "{}")).toEqual({ "": ["ml", "sales", "fin"] });
-    localStorage.removeItem("nova.workspaces.tree-order.personal");
+    expect(JSON.parse(localStorage.getItem("lakespace.workspaces.tree-order.personal") ?? "{}")).toEqual({ "": ["ml", "sales", "fin"] });
+    localStorage.removeItem("lakespace.workspaces.tree-order.personal");
     await screen.unmount();
   });
 

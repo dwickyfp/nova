@@ -64,7 +64,7 @@ export function ReleasesTab() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: prefix })
   const onError = (error: Error) => toast.error(error.message)
 
-  // The release as Ossie 0.1.1 documents: any OSI reader sees official meanings, Nova reads it
+  // The release as Ossie 0.1.1 documents: any OSI reader sees official meanings, LakeSpace reads it
   // back without loss.
   const exportOsi = useMutation({
     mutationFn: ontologyApi.exportOsi,

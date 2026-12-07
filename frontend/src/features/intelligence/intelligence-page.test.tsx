@@ -40,7 +40,7 @@ function renderIntelligence(section: "entities" | "search" | "semantic" | "featu
   );
 }
 
-describe("Nova Intelligence", () => {
+describe("LakeSpace Intelligence", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.get.mockImplementation(async (path: string) => {
@@ -64,7 +64,7 @@ describe("Nova Intelligence", () => {
       if (path === "/stages") return { stages: [], count: 0 };
       if (path === "/ai/providers") return { providers: [] };
       if (path === "/ai/search") return [{
-        name: "docs", source_relation: "NOVA_SYSTEM.docs", model_alias: "nova.embedding.default",
+        name: "docs", source_relation: "NOVA_SYSTEM.docs", model_alias: "lakespace.embedding.default",
         active_version: 1, status: "ACTIVE",
       }];
       if (path === "/ai/search/docs") return {

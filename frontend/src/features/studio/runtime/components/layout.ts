@@ -4,7 +4,7 @@
  * A layout is an OpenUI Lang program (`name = Component(args)` per line) that
  * arranges registry components into a page: a header, sections, KPI tiles,
  * native charts, short narrative and local what-if controls. It is one
- * registry component (`Layout`, catalog `nova-layout-1`), not a second runtime:
+ * registry component (`Layout`, catalog `lakespace-layout-1`), not a second runtime:
  * charts inside it are always native `DatavizChart`s bound to a governed draft,
  * and KPIs are `KpiTiles`.
  *
@@ -23,7 +23,7 @@
 import { markReactive } from "@openuidev/lang-core";
 import { z } from "zod";
 
-export const LAYOUT_CATALOG = "nova-layout-1";
+export const LAYOUT_CATALOG = "lakespace-layout-1";
 export const LAYOUT_ROOT = "Page";
 
 /** Who may write a component: the model, the server's rewrite, or both. */

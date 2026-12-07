@@ -2,7 +2,7 @@
 
 A Studio answer that asks for a dashboard, an overview or a what-if is a page:
 an OpenUI Lang program (``name = Component(args)`` per line) in the
-``nova-layout-1`` catalog. Its schema has one source, the Zod module
+``lakespace-layout-1`` catalog. Its schema has one source, the Zod module
 ``frontend/src/features/studio/runtime/components/layout.ts``, exported to
 ``ui_components.json`` (key ``layout``); there is no second validator.
 
@@ -47,7 +47,7 @@ from jsonschema import Draft202012Validator
 
 from app.modules.assistant.tools.redaction import is_credential_column, is_credential_value
 
-CATALOG = "nova-layout-1"
+CATALOG = "lakespace-layout-1"
 MAX_PROGRAM_BYTES = 64_000
 MAX_STATEMENTS = 80
 MAX_STATEMENT_CHARS = 8_000
