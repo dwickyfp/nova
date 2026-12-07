@@ -40,21 +40,34 @@ src_volume=$OBJECT_STORE_MIGRATE_SOURCE_VOLUME
 network=$OBJECT_STORE_MIGRATE_NETWORK
 src_pw=$(cd "$(dirname "$OBJECT_STORE_MIGRATE_SOURCE_PASSWORD_FILE")" && pwd)/$(basename "$OBJECT_STORE_MIGRATE_SOURCE_PASSWORD_FILE")
 dst_pw=$(cd "$(dirname "$OBJECT_STORE_MIGRATE_TARGET_PASSWORD_FILE")" && pwd)/$(basename "$OBJECT_STORE_MIGRATE_TARGET_PASSWORD_FILE")
-[ -r "$src_pw" ] && [ -r "$dst_pw" ] || { echo "object-store-migrate: a password file is not readable" >&2; exit 2; }
+# The password files may belong to container users, so only the containers
+# read them; the host checks only that they exist.
+[ -e "$src_pw" ] && [ -e "$dst_pw" ] || { echo "object-store-migrate: a password file does not exist" >&2; exit 2; }
 docker volume inspect "$src_volume" >/dev/null 2>&1 || { echo "object-store-migrate: volume $src_volume does not exist" >&2; exit 2; }
 docker network inspect "$network" >/dev/null 2>&1 || { echo "object-store-migrate: network $network does not exist" >&2; exit 2; }
 
 suffix=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 source_name="object-store-migrate-source-$suffix"
-cleanup() { docker rm -f "$source_name" >/dev/null 2>&1 || true; }
+secret_volume="object-store-migrate-secret-$suffix"
+cleanup() {
+  docker rm -f "$source_name" >/dev/null 2>&1 || true
+  docker volume rm "$secret_volume" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 # MinIO runs as the owner of its data, so the files it touches keep the owner
 # the old service expects if it is ever started again.
 owner=$(docker run --rm --entrypoint stat -v "$src_volume:/data:ro" "$CLIENT_IMAGE" -c '%u:%g' /data)
 
+# The secret file can belong to another container user. Copy it into a
+# temporary volume that only the source owner reads; it is removed on exit.
+docker volume create "$secret_volume" >/dev/null
+docker run --rm --user 0:0 -v "$src_pw:/in/source_password:ro" -v "$secret_volume:/out" \
+  --entrypoint /bin/sh "$CLIENT_IMAGE" -ec \
+  "cp /in/source_password /out/source_password && chown $owner /out /out/source_password && chmod 400 /out/source_password && chmod 500 /out"
+
 docker run -d --name "$source_name" --network "$network" --user "$owner" \
-  -v "$src_volume:/data" -v "$src_pw:/run/migrate/source_password:ro" \
+  -v "$src_volume:/data" -v "$secret_volume:/run/migrate:ro" \
   -e MINIO_ROOT_USER="$OBJECT_STORE_MIGRATE_SOURCE_ROOT_USER" -e MINIO_BROWSER=off \
   --entrypoint /bin/sh "$MINIO_IMAGE" \
   -c 'MINIO_ROOT_PASSWORD=$(cat /run/migrate/source_password); export MINIO_ROOT_PASSWORD; exec minio server /data --address :9000' >/dev/null
@@ -65,7 +78,7 @@ done
 docker exec "$source_name" curl -fsS http://127.0.0.1:9000/minio/health/ready >/dev/null \
   || { echo "object-store-migrate: the source MinIO did not become ready" >&2; docker logs --tail 20 "$source_name" >&2; exit 1; }
 
-report=$(docker run --rm --network "$network" \
+report=$(docker run --rm --user 0:0 --network "$network" \
   -v "$src_pw:/run/migrate/source_password:ro" -v "$dst_pw:/run/migrate/target_password:ro" \
   -e SOURCE="http://$source_name:9000" -e SOURCE_USER="$OBJECT_STORE_MIGRATE_SOURCE_ROOT_USER" \
   -e TARGET="$OBJECT_STORE_MIGRATE_TARGET_ENDPOINT" -e TARGET_USER="$OBJECT_STORE_MIGRATE_TARGET_ROOT_USER" \
