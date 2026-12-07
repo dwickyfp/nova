@@ -25,4 +25,4 @@ VALUES ('syntax_analysis',true,'nova-migration','nova-migration'),
        ('ai_search',true,'nova-migration','nova-migration')
 ON CONFLICT (role_name) DO UPDATE SET built_in=true;
 ALTER TABLE nova_meta.nova_roles ENABLE TRIGGER nova_roles_audit;
-SELECT nova_meta.policy_store_bump();
+PERFORM nova_meta.policy_store_bump();

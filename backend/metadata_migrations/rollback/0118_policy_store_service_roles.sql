@@ -6,4 +6,4 @@ ALTER TABLE nova_meta.nova_roles DISABLE TRIGGER nova_roles_audit;
 UPDATE nova_meta.nova_roles SET built_in=false
  WHERE role_name IN ('syntax_analysis','ai_search');
 ALTER TABLE nova_meta.nova_roles ENABLE TRIGGER nova_roles_audit;
-SELECT nova_meta.policy_store_bump();
+PERFORM nova_meta.policy_store_bump();
