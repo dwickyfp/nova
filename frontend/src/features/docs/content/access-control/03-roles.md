@@ -139,7 +139,11 @@ roles on this page the same way, with these differences:
 - A **Scope** of `ALL TABLE` or `FUTURE TABLE` (and the same for views,
   streams, tasks, stages, pipes and models) covers every object of that kind
   in the **Catalog**, or only in the schema named under **Database**. Leave
-  **Object** empty for these scopes.
+  **Object** empty for these scopes. A scope only gives the privilege it
+  names; altering or dropping an object still needs its owner.
+- A privilege on a model, on one model or through an `ALL` or `FUTURE`
+  scope, is saved and listed but gives no access yet. Only the user who
+  created a model can use it.
 - An administrator role can change any privilege. The owner of an object, or
   a role that holds a privilege with grant option, can grant that privilege
   on that one object. Only an administrator role can change privileges on the
