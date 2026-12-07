@@ -376,13 +376,83 @@ impl std::fmt::Debug for WithOwners {
     }
 }
 
+impl WithOwners {
+    /// `allowed` (the read the provider allows, with the governance
+    /// script's policies on `table`) with the policy store's row access and
+    /// masking policies on it added. The store's snapshot must be fresh: a
+    /// read cannot know whether a mask applies without it. A table governed
+    /// by both is refused rather than combined.
+    fn with_store_policies(
+        &self,
+        table: &datafusion::common::TableReference,
+        role: &str,
+        allowed: Result<TablePolicy>,
+    ) -> Result<TablePolicy> {
+        let mut policy = allowed?;
+        let Some(grants) = &self.grants else {
+            return Ok(policy);
+        };
+        let Some(name) = lakespace_policy::provider::full_name(table) else {
+            return Ok(policy);
+        };
+        let store = grants.current().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the row access and masking policies of the policy store are not loaded",
+            )
+        })?;
+        let Some(stored) = store.data_policies().on(&name, role)? else {
+            return Ok(policy);
+        };
+        merge_policies(&mut policy, stored, table)?;
+        Ok(policy)
+    }
+}
+
+/// Adds `stored` to `policy`. A row filter or a column mask from both
+/// sources is refused (`LAKESPACE_PERMISSION_DENIED`): a table's policies
+/// move from the governance script to the store, not into both.
+fn merge_policies(
+    policy: &mut TablePolicy,
+    stored: TablePolicy,
+    table: &datafusion::common::TableReference,
+) -> Result<()> {
+    let both = || {
+        LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "table {table} has policies in both the governance script and the policy store"
+            ),
+        )
+        .with_hint("ask an administrator to keep the table's policies in one place")
+    };
+    if let Some(filter) = stored.row_filter {
+        if policy.row_filter.is_some() {
+            return Err(both());
+        }
+        policy.row_filter = Some(filter);
+    }
+    for (column, mask) in stored.column_masks {
+        if policy.column_masks.iter().any(|(c, _)| *c == column) {
+            return Err(both());
+        }
+        policy.column_masks.push((column, mask));
+    }
+    for bound in stored.bound {
+        if !policy.bound.contains(&bound) {
+            policy.bound.push(bound);
+        }
+    }
+    Ok(())
+}
+
 impl PolicyProvider for WithOwners {
     fn table_policy(
         &self,
         table: &datafusion::common::TableReference,
         role: &str,
     ) -> Result<TablePolicy> {
-        self.inner.table_policy(table, role)
+        self.with_store_policies(table, role, self.inner.table_policy(table, role))
     }
 
     fn dynamic_table_policy(
@@ -390,7 +460,7 @@ impl PolicyProvider for WithOwners {
         table: &datafusion::common::TableReference,
         role: &str,
     ) -> Result<TablePolicy> {
-        self.inner.dynamic_table_policy(table, role)
+        self.with_store_policies(table, role, self.inner.dynamic_table_policy(table, role))
     }
 
     fn owner_table_policy(
@@ -398,7 +468,7 @@ impl PolicyProvider for WithOwners {
         table: &datafusion::common::TableReference,
         role: &str,
     ) -> Result<TablePolicy> {
-        self.inner.owner_table_policy(table, role)
+        self.with_store_policies(table, role, self.inner.owner_table_policy(table, role))
     }
 
     fn granted_table_policy(
@@ -406,7 +476,7 @@ impl PolicyProvider for WithOwners {
         table: &datafusion::common::TableReference,
         role: &str,
     ) -> Result<TablePolicy> {
-        self.inner.granted_table_policy(table, role)
+        self.with_store_policies(table, role, self.inner.granted_table_policy(table, role))
     }
 
     /// The policy's answer, or the user store's grants as last read (W5 R2).
@@ -478,6 +548,7 @@ pub async fn with_store_owners(
     store: Arc<dyn OwnershipStore>,
     impersonations: Arc<dyn ImpersonationGrants>,
     config: &GatewayConfig,
+    schemas: Arc<dyn crate::store_grants::PolicySchemas>,
 ) -> std::result::Result<StoreBacked, String> {
     // GatewayConfig::check allows one object catalog with a policy store.
     let (Some(db), Some(settings)) = (
@@ -505,7 +576,8 @@ pub async fn with_store_owners(
     // The same store records GRANT and REVOKE as the signed-in user (0078).
     let grants = Arc::new(
         crate::store_grants::StoreGrants::new(catalog.clone(), crate::store_grants::MAX_AGE)
-            .with_writer(reader.clone()),
+            .with_writer(reader.clone())
+            .with_schemas(schemas),
     );
     let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
     Ok(StoreBacked {
@@ -671,6 +743,7 @@ mod tests {
             roles: vec![("analyst".into(), vec![])],
             grants: vec![],
             users: vec![("ana".into(), vec!["analyst".into()])],
+            ..Default::default()
         });
         assert!(wrapped.may_activate("ana", "analyst").unwrap());
         assert!(!wrapped.may_activate("bo", "analyst").unwrap());
@@ -720,5 +793,69 @@ mod tests {
                 format!("lakespace_gateway_ownership_repairs_total{{action=\"{action}\"}} 1");
             assert!(text.lines().any(|l| l == line), "missing {line}");
         }
+    }
+
+    fn bound(name: &str) -> lakespace_sql::plan::policy::BoundColumn {
+        lakespace_sql::plan::policy::BoundColumn {
+            name: name.into(),
+            field_id: None,
+        }
+    }
+
+    #[test]
+    fn store_policies_add_to_the_script_but_never_override_it() {
+        use datafusion::logical_expr::{col, lit};
+        let table = datafusion::common::TableReference::full("lake", "sales", "orders");
+        let script = TablePolicy {
+            row_filter: Some(col("region").eq(lit("north"))),
+            column_masks: vec![("email".into(), lit("***"))],
+            bound: vec![bound("region"), bound("email")],
+        };
+        // A mask on another column is added; its bound column once.
+        let mut merged = script.clone();
+        merge_policies(
+            &mut merged,
+            TablePolicy {
+                row_filter: None,
+                column_masks: vec![("phone".into(), lit("***"))],
+                bound: vec![bound("phone"), bound("region")],
+            },
+            &table,
+        )
+        .unwrap();
+        assert_eq!(merged.column_masks.len(), 2);
+        assert_eq!(
+            merged.bound,
+            vec![bound("region"), bound("email"), bound("phone")]
+        );
+        assert!(merged.row_filter.is_some());
+        // A row filter, or a mask on the same column, from both is refused.
+        for stored in [
+            TablePolicy {
+                row_filter: Some(col("id").gt(lit(1))),
+                ..Default::default()
+            },
+            TablePolicy {
+                column_masks: vec![("email".into(), lit("x"))],
+                ..Default::default()
+            },
+        ] {
+            let mut policy = script.clone();
+            let refused = merge_policies(&mut policy, stored, &table).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::PermissionDenied);
+            assert!(refused.message.contains("both the governance script"));
+        }
+        // A table with no script policies takes the store's as they are.
+        let mut empty = TablePolicy::default();
+        merge_policies(
+            &mut empty,
+            TablePolicy {
+                row_filter: Some(col("id").gt(lit(1))),
+                ..Default::default()
+            },
+            &table,
+        )
+        .unwrap();
+        assert!(empty.row_filter.is_some() && empty.column_masks.is_empty());
     }
 }

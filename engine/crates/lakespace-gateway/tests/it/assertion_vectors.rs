@@ -227,6 +227,17 @@ fn the_verified_identity_is_the_signed_one() {
     );
     assert_eq!(delegation.sandbox_database, None);
 
+    // A Studio agent automation's scheduled run, as its owner (W5 R7).
+    let run = checker.verify(&token("valid_automation"), now).unwrap();
+    assert_eq!(
+        (run.principal.user.as_str(), run.principal.role.as_str()),
+        ("alice", "ANALYST")
+    );
+    assert_eq!(
+        run.delegation.unwrap().work_ref,
+        "automation:3f0c9a2e8b7d4c1fa6e5d4c3b2a19087f6e5d4c3b2a1908f7e6d5c4b3a291807"
+    );
+
     // A refusal's audit context names the owner and the task acted for.
     let (reason, context) = checker
         .verify(&token("impersonation_not_granted"), now)

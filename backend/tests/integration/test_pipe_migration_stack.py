@@ -108,7 +108,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
             ).decode()},
             "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-            "policy_store": {"db": env.role_config("nova_meta_maintenance").dsn,
+            "policy_store": {"db": env.role_config("nova_meta_engine").dsn,
                              "epoch": epoch, "reconcile_secs": 5},
             "databases": [{"name": database, "iceberg": iceberg}],
             "users": [{"name": "cutover", "roles": ["accountadmin"]},

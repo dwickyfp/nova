@@ -36,8 +36,19 @@ WORKLOAD_ROLES = tuple(f"nova_meta_{name}" for name in (
     "web", "query", "proxy", "agent", "scheduler", "task", "ingestion", "ml",
     "notebook", "automation", "maintenance", "outbox",
 ))
-LOGIN_ROLES = ("nova_meta_migrator", "nova_meta_readonly", "nova_meta_backup", *WORKLOAD_ROLES)
-ALL_ROLES = (*METADATA_ROLES, *WORKLOAD_ROLES)
+#: The LakeSpace engine gateway's login for the policy store (migration 0080).
+#: It is not an app workload: it has no nova_meta_app membership and holds
+#: only what 0080 grants.
+ENGINE_ROLES = ("nova_meta_engine",)
+LOGIN_ROLES = (
+    "nova_meta_migrator", "nova_meta_readonly", "nova_meta_backup", *WORKLOAD_ROLES,
+    *ENGINE_ROLES,
+)
+ALL_ROLES = (*METADATA_ROLES, *WORKLOAD_ROLES, *ENGINE_ROLES)
+#: Logins added after the first release of the bootstrap. A deployment
+#: bootstrapped before them gains them on its next bootstrap; every other
+#: difference in its role set is refused.
+ADDED_LOGINS = ENGINE_ROLES
 
 
 class BootstrapConfigurationError(ValueError):
@@ -98,6 +109,37 @@ class BootstrapCredentials:
 class BootstrapResult:
     created: bool
     login_count: int
+    #: Logins of ADDED_LOGINS this run created in an existing deployment.
+    added: tuple[str, ...] = ()
+
+
+async def _create_login_role(
+    conn: psycopg.AsyncConnection[dict[str, Any]], role: str, password: SecretStr | None,
+    marker: str,
+) -> None:
+    """CREATE ROLE with this deployment's marker; a login also gets its password."""
+    definition = sql.SQL(
+        "CREATE ROLE {} {} NOSUPERUSER NOCREATEDB NOCREATEROLE {} NOBYPASSRLS"
+    ).format(
+        sql.Identifier(role), sql.SQL("LOGIN" if password else "NOLOGIN"),
+        sql.SQL("REPLICATION" if role == "nova_meta_backup" else "NOREPLICATION"),
+    )
+    if password:
+        hashed = conn.pgconn.encrypt_password(
+            password.get_secret_value().encode(), role.encode(), b"scram-sha-256",
+        ).decode()
+        definition += sql.SQL(" PASSWORD {}").format(sql.Literal(hashed))
+    await conn.execute(definition)
+    await conn.execute(sql.SQL("COMMENT ON ROLE {} IS {}").format(
+        sql.Identifier(role), sql.Literal(marker),
+    ))
+
+
+async def _grant_connect(conn: psycopg.AsyncConnection[dict[str, Any]], role: str) -> None:
+    await provision_role_logging(conn, role)
+    await conn.execute(sql.SQL(
+        "GRANT CONNECT ON DATABASE nova_control TO {}"
+    ).format(sql.Identifier(role)))
 
 
 async def _verify_roles(conn: psycopg.AsyncConnection[dict[str, Any]], marker: str) -> None:
@@ -215,6 +257,7 @@ async def bootstrap(
         raise BootstrapConfigurationError()
     marker = f"nova-control-bootstrap:v1:{deployment_id}"
     created = False
+    added: tuple[str, ...] = ()
     try:
         async with await psycopg.AsyncConnection.connect(
             config.dsn, autocommit=True, row_factory=dict_row, prepare_threshold=None,
@@ -284,25 +327,9 @@ async def bootstrap(
                     if not grants or grants["foreign_grant"]:
                         raise MetadataSchemaMismatch()
                     for role in ALL_ROLES:
-                        password = credentials.passwords.get(role)
-                        definition = sql.SQL(
-                            "CREATE ROLE {} {} NOSUPERUSER NOCREATEDB NOCREATEROLE {} NOBYPASSRLS"
-                        ).format(
-                            sql.Identifier(role), sql.SQL("LOGIN" if password else "NOLOGIN"),
-                            sql.SQL(
-                                "REPLICATION" if role == "nova_meta_backup" else "NOREPLICATION"
-                            ),
+                        await _create_login_role(
+                            conn, role, credentials.passwords.get(role), marker,
                         )
-                        if password:
-                            hashed = conn.pgconn.encrypt_password(
-                                password.get_secret_value().encode(), role.encode(),
-                                b"scram-sha-256",
-                            ).decode()
-                            definition += sql.SQL(" PASSWORD {}").format(sql.Literal(hashed))
-                        await conn.execute(definition)
-                        await conn.execute(sql.SQL("COMMENT ON ROLE {} IS {}").format(
-                            sql.Identifier(role), sql.Literal(marker),
-                        ))
                     await conn.execute(
                         "REVOKE ALL ON DATABASE nova_control FROM PUBLIC; "
                         "REVOKE ALL ON SCHEMA public FROM PUBLIC; "
@@ -311,10 +338,7 @@ async def bootstrap(
                         "WITH ADMIN FALSE, INHERIT FALSE, SET TRUE"
                     )
                     for role in LOGIN_ROLES:
-                        await provision_role_logging(conn, role)
-                        await conn.execute(sql.SQL(
-                            "GRANT CONNECT ON DATABASE nova_control TO {}"
-                        ).format(sql.Identifier(role)))
+                        await _grant_connect(conn, role)
                     for role in WORKLOAD_ROLES:
                         await conn.execute(sql.SQL(
                             "GRANT nova_meta_app TO {} WITH ADMIN FALSE, INHERIT TRUE, SET FALSE"
@@ -325,6 +349,19 @@ async def bootstrap(
                     created = True
                 elif database["marker"] != marker:
                     raise MetadataSchemaMismatch()
+                else:
+                    # An existing deployment gains the logins added since it
+                    # was bootstrapped, and nothing else.
+                    present = {row["rolname"] for row in existing}
+                    missing = tuple(role for role in ALL_ROLES if role not in present)
+                    if not set(missing) <= set(ADDED_LOGINS):
+                        raise MetadataSchemaMismatch()
+                    for role in missing:
+                        await _create_login_role(
+                            conn, role, credentials.passwords[role], marker,
+                        )
+                        await _grant_connect(conn, role)
+                    added = missing
                 await _verify_roles(conn, marker)
         # Fresh roles become visible only after commit. A failed login leaves a
         # recognizable deployment to verify, never a reason to rotate passwords.
@@ -343,7 +380,7 @@ async def bootstrap(
                         raise BootstrapVerificationFailed()
             except psycopg.Error:
                 raise BootstrapVerificationFailed() from None
-        return BootstrapResult(created, len(LOGIN_ROLES))
+        return BootstrapResult(created, len(LOGIN_ROLES), added)
     except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable):
         raise MetadataTimeout() from None
     except (psycopg.errors.InvalidPassword, psycopg.errors.InvalidAuthorizationSpecification):
@@ -381,7 +418,8 @@ def main() -> int:
         return 1
     print(json.dumps({
         "status": "IDENTITIES_VERIFIED", "created": result.created,
-        "login_count": result.login_count, "metadata_epoch_published": False,
+        "login_count": result.login_count, "added_logins": list(result.added),
+        "metadata_epoch_published": False,
     }))
     return 0
 

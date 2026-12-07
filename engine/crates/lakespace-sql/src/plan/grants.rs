@@ -175,7 +175,7 @@ impl LakeSpaceSession {
     }
 
     /// The policy store's grants; `what` needs them.
-    fn store_grants(&self, what: &str) -> Result<Arc<dyn GrantLookup>> {
+    pub(super) fn store_grants(&self, what: &str) -> Result<Arc<dyn GrantLookup>> {
         self.policy
             .as_ref()
             .and_then(|p| p.grants())

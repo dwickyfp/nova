@@ -102,7 +102,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-        "policy_store": {"db": store.environment.role_config("nova_meta_maintenance").dsn,
+        "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
         "users": [
@@ -111,15 +111,18 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             {"name": "task_worker", "kind": "service",
              "purposes": ["task_worker_impersonation"], "roles": ["task_role"]},
         ],
-        # Every role a configured user names is configured; what they may
-        # read comes from the store, so analyst and task_role grant nothing here.
+        # Every role a configured user names is configured; task_role grants
+        # nothing here.
         "roles": [
             {"name": "accountadmin", "grants": [{"table": table}], "privileges": [
                 {"privilege": "create", "on": database},
                 {"privilege": "create", "on": schema},
                 {"privilege": "ownership", "on": table},
             ]},
-            {"name": "analyst", "grants": []},
+            # A gateway without a governance script reads only by its own
+            # grants (a read granted in the store fails closed there), so
+            # analyst's plain read of the table is configured as well.
+            {"name": "analyst", "grants": [{"table": table}]},
             {"name": "task_role", "grants": []},
         ],
     }

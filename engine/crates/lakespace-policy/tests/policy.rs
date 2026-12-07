@@ -1622,3 +1622,139 @@ fn sandbox_admission_checks_inherited_grants_and_the_statement_namespace() {
         }
     });
 }
+
+/// The script's policies as the policy store holds them (metadata 0079):
+/// each `CREATE` with its full quoted name, then each attachment as an
+/// `ALTER TABLE` with quoted names, loaded over the script's roles and grants.
+const STORED_POLICIES: &str = r#"
+CREATE ROW ACCESS POLICY "sales"."public"."rap_orders"
+  ON (region VARCHAR)
+  AS CASE
+       WHEN CURRENT_ROLE() IN (analyst) THEN region = 'north'
+       ELSE TRUE
+     END;
+CREATE MASKING POLICY "sales"."public"."mask_customers_email"
+  ON (val VARCHAR)
+  AS CASE
+       WHEN CURRENT_ROLE() IN (analyst) THEN MASK_HASH(val)
+       WHEN CURRENT_ROLE() IN (reader) THEN NULL
+       ELSE val
+     END;
+ALTER TABLE "sales"."public"."orders" ADD ROW ACCESS POLICY "sales"."public"."rap_orders" ON ("region");
+ALTER TABLE "sales"."public"."customers" ALTER COLUMN "email" SET MASKING POLICY "sales"."public"."mask_customers_email";
+"#;
+
+/// The script without its policy statements.
+fn grants_only() -> String {
+    SCRIPT
+        .split("-- Row access and masking policies")
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+async fn compiled_from_store() -> Result<Arc<LakeSpacePolicy>> {
+    let mut governance = Governance::load(&grants_only())?;
+    governance.add_policies(STORED_POLICIES)?;
+    Ok(Arc::new(
+        LakeSpacePolicy::compile(governance, &tables()).await?,
+    ))
+}
+
+#[test]
+fn policies_from_the_store_decide_as_the_same_policies_in_a_script() {
+    let cases = [
+        (
+            "alice",
+            "analyst",
+            "SELECT id, region FROM sales.public.orders ORDER BY id",
+        ),
+        (
+            "bob",
+            "reader",
+            "SELECT id, region FROM sales.public.orders ORDER BY id",
+        ),
+        (
+            "alice",
+            "analyst",
+            "SELECT name, email FROM sales.public.customers",
+        ),
+        (
+            "bob",
+            "reader",
+            "SELECT name, email FROM sales.public.customers",
+        ),
+    ];
+    for (user, role, sql) in cases {
+        let (u, r, s) = (user.to_owned(), role.to_owned(), sql.to_owned());
+        let stored =
+            block_on(async move { query(compiled_from_store().await?, &u, &r, &s).await }).unwrap();
+        assert_eq!(
+            stored,
+            run(user, role, sql).unwrap(),
+            "{user} as {role}: {sql}"
+        );
+    }
+}
+
+#[test]
+fn only_policy_statements_load_from_the_store() {
+    let mut governance = Governance::load(&grants_only()).unwrap();
+    let refused = governance
+        .add_policies("GRANT SELECT ON TABLE sales.public.secrets TO ROLE analyst")
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::FeatureUnsupported);
+    governance.add_policies(STORED_POLICIES).unwrap();
+    assert_eq!(
+        governance.policy_tables().into_iter().collect::<Vec<_>>(),
+        [
+            ("sales".into(), "public".into(), "customers".into()),
+            ("sales".into(), "public".into(), "orders".into()),
+        ]
+    );
+    // A second row access policy on the same table refuses the load.
+    let again = governance
+        .add_policies(
+            r#"ALTER TABLE "sales"."public"."orders" ADD ROW ACCESS POLICY "sales"."public"."rap_orders" ON ("region")"#,
+        )
+        .unwrap_err();
+    assert_eq!(again.code, ErrorCode::ObjectExists);
+}
+
+#[test]
+fn a_table_whose_policy_does_not_compile_is_left_out_alone() {
+    // The mask reads a column customers does not have.
+    let broken = STORED_POLICIES.replace(r#"ALTER COLUMN "email""#, r#"ALTER COLUMN "phone""#);
+    let (policy, failed) = block_on(async move {
+        let mut governance = Governance::load(&grants_only()).unwrap();
+        governance.add_policies(&broken).unwrap();
+        let session = tables();
+        let mut schemas = std::collections::BTreeMap::new();
+        for name in ["orders", "customers"] {
+            let provider = session
+                .context()
+                .table_provider(datafusion::common::TableReference::full(
+                    "sales", "public", name,
+                ))
+                .await
+                .unwrap();
+            schemas.insert(
+                ("sales".into(), "public".into(), name.into()),
+                provider.schema(),
+            );
+        }
+        LakeSpacePolicy::compile_each(governance, &schemas).await
+    });
+    let customers = (
+        "sales".to_owned(),
+        "public".to_owned(),
+        "customers".to_owned(),
+    );
+    let orders = ("sales".to_owned(), "public".to_owned(), "orders".to_owned());
+    assert_eq!(failed.keys().collect::<Vec<_>>(), [&customers]);
+    assert!(!policy.has_policies(&customers));
+    assert!(policy.has_policies(&orders));
+    assert!(policy.policies_on(&orders, "analyst").row_filter.is_some());
+    // A role no branch names reads the ELSE branch: no filter.
+    assert!(policy.policies_on(&orders, "outsider").row_filter.is_none());
+}

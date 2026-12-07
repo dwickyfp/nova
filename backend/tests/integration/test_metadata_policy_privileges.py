@@ -188,9 +188,9 @@ async def test_owners_and_grant_option_holders_grant_on_one_object(store):  # no
     with pytest.raises(MetadataPermissionDenied):
         await grant(store, owned, "table", "SELECT", "helper", actor=reader)
     # Services and other logins never grant, nor read the tables directly
-    # (a USER on the maintenance login, as the gateway acts, is 0078).
-    for actor, workload in ((READER, "maintenance"), (ADMIN, "query"),
-                            (OWNERSHIP, "maintenance")):
+    # (a USER on the engine login, as the gateway acts, is 0078 and 0080).
+    for actor, workload in ((READER, "engine"), (ADMIN, "query"),
+                            (OWNERSHIP, "engine"), (ADMIN, "maintenance")):
         with pytest.raises(MetadataPermissionDenied):
             await grant(store, owned, "table", "SELECT", "helper", actor=actor,
                         workload=workload)
@@ -203,7 +203,9 @@ async def test_owners_and_grant_option_holders_grant_on_one_object(store):  # no
     # Only administrators and the policy reader read the grants.
     with pytest.raises(MetadataPermissionDenied):
         await privileges(store, builder)
-    assert len(await privileges(store, READER, "maintenance")) == 2
+    assert len(await privileges(store, READER, "engine")) == 2
+    with pytest.raises(MetadataPermissionDenied):  # not since 0080
+        await privileges(store, READER, "maintenance")
     assert len(await privileges(store, SECURITY)) == 2
 
 
@@ -235,11 +237,11 @@ async def test_the_reconciler_retires_a_gone_objects_grants(store):  # noqa: F81
         await store.call("SELECT nova_meta.retire_object_privileges(%s)", ([gone],))
     start = await store.revision()
     row = await store.call("SELECT nova_meta.retire_object_privileges(%s) AS retired",
-                           ([gone, uuid4()],), actor=OWNERSHIP, workload="maintenance")
+                           ([gone, uuid4()],), actor=OWNERSHIP, workload="engine")
     assert row["retired"] == [gone]
     assert await store.revision() == start + 1
     row = await store.call("SELECT nova_meta.retire_object_privileges(%s) AS retired",
-                           ([gone],), actor=OWNERSHIP, workload="maintenance")
+                           ([gone],), actor=OWNERSHIP, workload="engine")
     assert row["retired"] == [] and await store.revision() == start + 1
     assert [r["object_id"] for r in await privileges(store)] == [kept]
 

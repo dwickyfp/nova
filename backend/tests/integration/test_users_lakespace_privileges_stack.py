@@ -1,4 +1,4 @@
-"""Role privileges on the Access pages against a real gateway (W5 R1, Users and roles admin).
+"""Role privileges and data policies against a real gateway (W5 R1 and R2).
 
 The gateway runs on the CI catalog stack with the policy store on the
 disposable PG17 metadata fixture. An administrator creates a role through
@@ -6,7 +6,8 @@ disposable PG17 metadata fixture. An administrator creates a role through
 through the caller's own gateway session (``GRANT`` written to the store by
 the gateway as the signed-in user), reads it back with ``SHOW GRANTS TO ROLE``
 in the Access pages' shape, and revokes it. ACCOUNTADMIN's privileges are not
-changed, and nothing here reaches StarRocks.
+changed, and nothing here reaches StarRocks. The administrator also masks a
+column and filters rows with policies it stores through the gateway.
 """
 
 from __future__ import annotations
@@ -58,28 +59,21 @@ async def _until(check: Any, what: str, timeout: float = 60) -> Any:
     raise AssertionError(f"{what} within {timeout}s (last refusal: {last!r})")
 
 
-async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
-    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
-) -> None:
+def _config(store: Any, database: str, table: str) -> dict[str, Any]:  # noqa: F811
+    """A gateway on the catalog stack whose policy store is ``store``; the
+    administrator owns ``table`` in ``database``."""
     stack_dir = os.environ.get("LAKESPACE_INSPECT_TEST_CATALOG")
     if not stack_dir:
         pytest.skip("requires the disposable catalog stack")
     iceberg = catalog_config(Path(stack_dir))
-    database = "access_" + uuid4().hex[:12]
-    schema = f"{database}.public"
-    orders = f"orders_{uuid4().hex[:12]}"
-    table = f"{schema}.{orders}"
-    role = f"analyst_{uuid4().hex[:8]}"
-
-    web = await store.database("web")
-    monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
-    config = {
+    schema = table.rsplit(".", 1)[0]
+    return {
         "listen": "127.0.0.1:0",
         "assertion_keys": {KEY.kid: base64.b64encode(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-        "policy_store": {"db": store.environment.role_config("nova_meta_maintenance").dsn,
+        "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
         "users": [{"name": ADMIN.principal, "roles": ["accountadmin"]}],
@@ -89,6 +83,20 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
             {"privilege": "ownership", "on": table},
         ]}],
     }
+
+
+async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
+    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    database = "access_" + uuid4().hex[:12]
+    schema = f"{database}.public"
+    orders = f"orders_{uuid4().hex[:12]}"
+    table = f"{schema}.{orders}"
+    role = f"analyst_{uuid4().hex[:8]}"
+    config = _config(store, database, table)
+
+    web = await store.database("web")
+    monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
     async with AsyncExitStack() as cleanup:
         address = cleanup.enter_context(
             running_gateway(config, tmp_path, tmp_path / "audit.log")
@@ -140,3 +148,54 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
 
         with pytest.raises(PermissionError, match="ACCOUNTADMIN"):
             await admin.change_privilege(ADMIN, "accountadmin", select, grant=False)
+
+
+async def test_a_mask_and_a_row_access_policy_apply_from_the_policy_store(
+    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    """The administrator creates and attaches policies through its gateway
+    session; the gateway stores them, compiles them against the live table and
+    applies them to the next query; detached, the table reads as before."""
+    database = "masked_" + uuid4().hex[:12]
+    schema = f"{database}.public"
+    table = f"{schema}.orders_{uuid4().hex[:12]}"
+    config = _config(store, database, table)
+    async with AsyncExitStack() as cleanup:
+        address = cleanup.enter_context(
+            running_gateway(config, tmp_path, tmp_path / "audit.log")
+        )
+        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
+                            system=starrocks.StarRocksEngine())
+        monkeypatch.setattr(selection, "_ENGINE", engine)
+        run = m._gateway(m._actor(ADMIN.principal))
+        await run(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        await run(f"CREATE TABLE {table} (id BIGINT NOT NULL, region VARCHAR)")
+        cleanup.push_async_callback(run, f"DROP TABLE {table}")
+        await run(f"INSERT INTO {table} VALUES (1, 'north'), (2, 'south')")
+
+        async def rows() -> list[tuple[Any, Any]]:
+            return [(r["id"], r["region"]) for r in await run(
+                f"SELECT id, region FROM {table} ORDER BY id")]
+
+        # Until the store has the new table's owner the read may be refused.
+        assert await _until(rows, "the table was read") == [(1, "north"), (2, "south")]
+
+        await run(f"CREATE MASKING POLICY {schema}.mask_region ON (val VARCHAR) AS CASE "
+                  "WHEN CURRENT_ROLE() IN (accountadmin) THEN '***' ELSE val END")
+        await run(f"CREATE ROW ACCESS POLICY IF NOT EXISTS {schema}.rap_orders "
+                  "ON (id BIGINT) AS CASE WHEN CURRENT_ROLE() IN (accountadmin) "
+                  "THEN id > 1 ELSE TRUE END")
+        await run(f"ALTER TABLE {table} ALTER COLUMN region SET MASKING POLICY "
+                  f"{schema}.mask_region")
+        await run(f"ALTER TABLE {table} ADD ROW ACCESS POLICY {schema}.rap_orders ON (id)")
+        assert await rows() == [(2, "***")]
+
+        # An attached policy is not dropped.
+        with pytest.raises(Exception, match="attached|depend"):
+            await run(f"DROP MASKING POLICY {schema}.mask_region")
+        await run(f"ALTER TABLE {table} ALTER COLUMN region UNSET MASKING POLICY")
+        await run(f"ALTER TABLE {table} DROP ROW ACCESS POLICY {schema}.rap_orders")
+        await run(f"DROP MASKING POLICY {schema}.mask_region")
+        await run(f"DROP ROW ACCESS POLICY {schema}.rap_orders")
+        await run(f"DROP MASKING POLICY IF EXISTS {schema}.mask_region")
+        assert await rows() == [(1, "north"), (2, "south")]

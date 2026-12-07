@@ -259,3 +259,47 @@ def test_a_limit_that_is_not_a_number_stops_the_bootstrap(bootstrap, monkeypatch
         _gateway_config(bootstrap, monkeypatch, {
             "LAKESPACE_AI_ENDPOINT": "http://app:8000", "LAKESPACE_AI_TOKEN_FILE": "/run/t",
             "LAKESPACE_AI_MAX_TOKENS": "1e6"})
+
+
+STORE_DSN = ("host=lakespace-metadata-db port=5432 dbname=nova_control user=nova_meta_engine "
+             "password=synthetic-store-password sslmode=verify-full "
+             "sslrootcert=/run/secrets/metadata_tls_ca")
+EPOCH = "0190a0b1-0000-7000-8000-000000000001"
+
+
+def test_without_a_store_dsn_the_gateway_reads_no_policy_store(bootstrap, monkeypatch) -> None:
+    monkeypatch.delenv("LAKESPACE_POLICY_STORE_DSN", raising=False)
+    assert bootstrap.policy_store() == {}
+
+
+def test_the_store_dsn_and_epoch_become_the_gateways_policy_store(
+    bootstrap, monkeypatch
+) -> None:
+    monkeypatch.setenv("LAKESPACE_POLICY_STORE_DSN", STORE_DSN)
+    monkeypatch.setenv("LAKESPACE_METADATA_EPOCH", EPOCH.upper())
+    assert bootstrap.policy_store() == {"policy_store": {"db": STORE_DSN, "epoch": EPOCH}}
+
+
+@pytest.mark.parametrize("dsn", [
+    STORE_DSN.replace("user=nova_meta_engine", "user=nova_meta_maintenance"),
+    STORE_DSN.replace("sslmode=verify-full", "sslmode=require"),
+    STORE_DSN.replace(" sslrootcert=/run/secrets/metadata_tls_ca", ""),
+])
+def test_a_store_dsn_needs_the_engine_login_and_verified_tls(bootstrap, monkeypatch, dsn) -> None:
+    monkeypatch.setenv("LAKESPACE_POLICY_STORE_DSN", dsn)
+    monkeypatch.setenv("LAKESPACE_METADATA_EPOCH", EPOCH)
+    with pytest.raises(SystemExit) as refused:
+        bootstrap.policy_store()
+    assert "LAKESPACE_POLICY_STORE_DSN" in str(refused.value)
+    assert "synthetic-store-password" not in str(refused.value)
+
+
+@pytest.mark.parametrize("epoch", [None, "not-an-epoch"])
+def test_a_store_needs_the_deployments_epoch(bootstrap, monkeypatch, epoch) -> None:
+    monkeypatch.setenv("LAKESPACE_POLICY_STORE_DSN", STORE_DSN)
+    if epoch is None:
+        monkeypatch.delenv("LAKESPACE_METADATA_EPOCH", raising=False)
+    else:
+        monkeypatch.setenv("LAKESPACE_METADATA_EPOCH", epoch)
+    with pytest.raises(SystemExit, match="LAKESPACE_METADATA_EPOCH"):
+        bootstrap.policy_store()
