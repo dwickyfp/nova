@@ -123,7 +123,9 @@ row by row, using the `ON` condition. For each source row:
 - `WHEN MATCHED ... THEN DELETE` removes the matching target row;
 - `WHEN NOT MATCHED ... THEN INSERT ...` adds a new row.
 
-Clauses are checked in order and the first whose condition holds is used.
+A statement can have one `WHEN MATCHED` clause and one `WHEN NOT MATCHED`
+clause. A condition on a clause (`WHEN MATCHED AND ...`) is not available
+yet: filter the source query instead, as below.
 
 Suppose `order_updates` holds changes to apply:
 
@@ -142,13 +144,13 @@ INSERT INTO order_updates VALUES
   (107, 2, DATE '2026-05-08', 64.00, 'new');
 ```
 
-Update matching orders and add new ones:
+Update matching orders and add new ones, leaving out the cancelled changes:
 
 ```sql
 MERGE INTO orders AS t
-USING order_updates AS s
+USING (SELECT * FROM order_updates WHERE status <> 'cancelled') AS s
 ON t.order_id = s.order_id
-WHEN MATCHED AND s.status <> 'cancelled' THEN
+WHEN MATCHED THEN
   UPDATE SET amount = s.amount, status = s.status
 WHEN NOT MATCHED THEN
   INSERT (order_id, customer_id, order_date, amount, status)

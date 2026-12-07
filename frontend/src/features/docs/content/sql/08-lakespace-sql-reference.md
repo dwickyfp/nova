@@ -42,7 +42,7 @@ help. Messages never contain the values from your data.
 | `CREATE SCHEMA`, `DROP SCHEMA [CASCADE]`, `SHOW SCHEMAS`, `USE SCHEMA <database>.<schema>` | [Create schemas and tables](/docs/sql/databases-and-tables#create-a-schema) |
 | `CREATE [OR REPLACE] TABLE <name> (<columns>) [PARTITION BY (...)] [COMMENT = ...] [RETENTION = <n> DAYS]` | [Create a table](/docs/sql/databases-and-tables#create-a-table) |
 | `CREATE TABLE <name> [(<columns>)] AS <query>` | [Create a table from a query](/docs/sql/databases-and-tables#create-a-table-from-a-query) |
-| `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET DATA TYPE`, `SET COMMENT`, `RENAME TO` | [Change a table](/docs/sql/databases-and-tables#change-a-table) |
+| `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET DATA TYPE`, `SET COMMENT` | [Change a table](/docs/sql/databases-and-tables#change-a-table) |
 | `DROP TABLE`, `UNDROP TABLE` | [Remove and restore tables](/docs/sql/databases-and-tables#remove-and-restore-tables) |
 | `SHOW TABLES`, `SHOW COLUMNS IN TABLE <name>`, `information_schema` views | [Look at what exists](/docs/sql/databases-and-tables#look-at-what-exists) |
 | `CREATE [OR REPLACE] VIEW`, `DESCRIBE VIEW`, `SHOW VIEWS`, `DROP VIEW` | [Views and dynamic tables](/docs/sql/views-and-materialized-views) |

@@ -165,10 +165,10 @@ SHOW COLUMNS IN TABLE orders;
 which you can filter like any table:
 
 ```sql
-SELECT table_name, table_type
+SELECT name, owner_role, created_at, comment
 FROM lake.information_schema.tables
-WHERE table_schema = 'sql_demo'
-ORDER BY table_name;
+WHERE schema_name = 'sql_demo'
+ORDER BY name;
 ```
 
 You can also browse all of this without SQL in
@@ -180,7 +180,6 @@ You can also browse all of this without SQL in
 ALTER TABLE customers ADD COLUMN email VARCHAR(200) COMMENT = 'Contact email';
 ALTER TABLE customers RENAME COLUMN email TO contact_email;
 ALTER TABLE customers SET COMMENT = 'People who bought from us, with contacts';
-ALTER TABLE big_orders RENAME TO large_orders;
 ```
 
 A new column must allow empty values; existing rows have none in it.
@@ -190,6 +189,7 @@ Removing a column asks you to confirm first:
 ALTER TABLE customers DROP COLUMN contact_email;
 ```
 
+Renaming a table with `ALTER TABLE ... RENAME TO` is not available yet.
 A column can be widened in place, for example from `INT` to `BIGINT`, with
 `ALTER TABLE ... ALTER COLUMN ... SET DATA TYPE`. Other type changes need a
 new table made with `CREATE TABLE ... AS`.
@@ -201,8 +201,8 @@ new table made with `CREATE TABLE ... AS`.
 sets `RETENTION`):
 
 ```sql
-DROP TABLE large_orders;
-UNDROP TABLE large_orders;
+DROP TABLE big_orders;
+UNDROP TABLE big_orders;
 ```
 
 To remove every row and keep the table, use `DELETE FROM orders` or
