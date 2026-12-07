@@ -146,10 +146,11 @@ pub trait PolicyProvider: Send + Sync + Debug {
     }
 
     /// Who owns each object, when ownership lives outside this provider
-    /// (the LakeSpace policy store, POLICY_STORE.md). The planner asks it only
-    /// when [`may`](Self::may) refuses a privilege other than `CREATE`: the
-    /// object's owner holds `OWNERSHIP`, and with it `ALTER`, `DROP` and
-    /// `OPERATE`. `None`: ownership is only what `may` answers.
+    /// (the LakeSpace policy store, POLICY_STORE.md). The planner asks it
+    /// when [`may`](Self::may) refuses: the object's owner holds `OWNERSHIP`,
+    /// and with it `ALTER`, `DROP` and `OPERATE`; a schema's owner also
+    /// creates in it, with `USAGE` on the database. `None`: ownership is
+    /// only what `may` answers.
     fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
         None
     }
@@ -646,7 +647,8 @@ pub(crate) async fn owned_reads<'a>(
 /// through a `SELECT` grant in its [`grants`](PolicyProvider::grants)
 /// (`Some(false)`), or not at all (`None`). An owner without `USAGE` on the
 /// table's database and schema reads nothing; a `SELECT` grant would need
-/// the same `USAGE`.
+/// the same `USAGE`. Owning the schema stands for `USAGE` on it, as the
+/// owner holds every privilege on its object.
 async fn store_read(
     owners: Option<&Arc<dyn OwnerLookup>>,
     grants: Option<&Arc<dyn GrantLookup>>,
@@ -657,10 +659,31 @@ async fn store_read(
     if let Some(owners) = owners
         && owners.owner(&securable).await?.as_deref() == Some(role)
     {
-        let usage = match grants {
+        let mut usage = match grants {
             Some(grants) => grants.owner_may_read(role, table).await?,
             None => None,
         };
+        if usage == Some(false)
+            && let (Some(database), Some(schema)) = (table.catalog(), table.schema())
+            && let Some(grants) = grants
+            && owners
+                .owner(&Securable::Schema {
+                    database: database.to_owned(),
+                    schema: schema.to_owned(),
+                })
+                .await?
+                .as_deref()
+                == Some(role)
+            && grants
+                .may(
+                    role,
+                    Privilege::Usage,
+                    &Securable::Database(database.to_owned()),
+                )
+                .await?
+        {
+            usage = Some(true);
+        }
         return Ok((usage != Some(false)).then_some(true));
     }
     if let Some(grants) = grants
@@ -715,8 +738,10 @@ pub(crate) async fn read_access(
 /// Whether `role` holds `privilege` (or `OWNERSHIP`) on `object`, as a
 /// statement is authorized: granted by the provider or in its
 /// [`grants`](PolicyProvider::grants), or as the object's owner in its
-/// [`owners`](PolicyProvider::owners). Ownership never stands for a
-/// `CREATE` privilege.
+/// [`owners`](PolicyProvider::owners). The owner holds every privilege on
+/// its object (grammar/governance.md section 2): the owner of a schema
+/// creates in it with `USAGE` on its database, which the schema's ownership
+/// does not stand for. No other `CREATE` privilege comes from ownership.
 pub(crate) async fn holds(
     provider: &dyn PolicyProvider,
     role: &str,
@@ -745,13 +770,31 @@ pub(crate) async fn holds(
     {
         return Ok(true);
     }
-    if !creating
-        && let Some(owners) = provider.owners()
+    if let Some(owners) = provider.owners()
+        && (!creating || matches!(object, Securable::Schema { .. }))
         && owners.owner(object).await?.as_deref() == Some(role)
     {
-        return Ok(true);
+        return match object {
+            Securable::Schema { database, .. } if creating => {
+                database_usage(provider, role, database).await
+            }
+            _ => Ok(true),
+        };
     }
     Ok(false)
+}
+
+/// Whether `role` holds `USAGE` on `database`, from the provider or its
+/// [`grants`](PolicyProvider::grants). Databases have no owner in the store.
+async fn database_usage(provider: &dyn PolicyProvider, role: &str, database: &str) -> Result<bool> {
+    let object = Securable::Database(database.to_string());
+    if provider.may(role, Privilege::Usage, &object)? {
+        return Ok(true);
+    }
+    match provider.grants() {
+        Some(grants) => grants.may(role, Privilege::Usage, &object).await,
+        None => Ok(false),
+    }
 }
 
 /// Wraps each table scan in the plan with its policy. The provider is asked
