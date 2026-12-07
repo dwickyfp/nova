@@ -83,7 +83,7 @@ pub struct AnalysisDigest {
 /// records. A malformed request is `INVALID_ARGUMENT`; SQL errors are part
 /// of the result.
 pub async fn analyze_request(
-    nova: &LakeSpaceSession,
+    lakespace: &LakeSpaceSession,
     body: &[u8],
 ) -> Result<(Value, AnalysisDigest), Status> {
     let request: Request = serde_json::from_slice(body).map_err(|_| {
@@ -100,7 +100,7 @@ pub async fn analyze_request(
         )));
     }
     let sha256 = hex(&Sha256::digest(request.sql.as_bytes()));
-    let (database, schema) = nova.current();
+    let (database, schema) = lakespace.current();
     let mut out = Map::new();
     out.insert("format".into(), FORMAT.into());
     out.insert("database".into(), database.clone().into());
@@ -129,7 +129,8 @@ pub async fn analyze_request(
     }
     let mut statements = Vec::with_capacity(spanned.len());
     for s in &spanned {
-        statements.push(statement_json(nova, s, &database, &schema, request.bind, &params).await);
+        statements
+            .push(statement_json(lakespace, s, &database, &schema, request.bind, &params).await);
     }
     out.insert("statements".into(), Value::Array(statements));
     Ok((
@@ -448,7 +449,7 @@ fn expression_json(sql: &str) -> Value {
 }
 
 async fn statement_json(
-    nova: &LakeSpaceSession,
+    lakespace: &LakeSpaceSession,
     s: &SpannedStatement,
     database: &str,
     schema: &str,
@@ -484,19 +485,19 @@ async fn statement_json(
                 "column": stmt.position.column,
             }),
         );
-        let checked = nova.check_sandbox_statement(stmt).and_then(|()| {
+        let checked = lakespace.check_sandbox_statement(stmt).and_then(|()| {
             validate(
                 stmt,
                 &ValidationContext {
                     release: Phase::V1,
-                    in_transaction: nova.in_transaction(),
+                    in_transaction: lakespace.in_transaction(),
                 },
             )
         });
         let error = match checked {
             Err(e) => Some(e.with_statement_index(stmt.index)),
             Ok(()) if bind && matches!(stmt.statement, Statement::Query(_)) => {
-                match nova.describe(stmt, params).await {
+                match lakespace.describe(stmt, params).await {
                     Ok((output, _)) => {
                         let columns: Vec<Value> = output
                             .fields()

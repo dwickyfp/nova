@@ -149,8 +149,8 @@ names = [
 
 [[phases]]
 id = "R2a"
-done = false
-scope = "Remaining engine source, fixtures and test vocabulary outside the physical W5 identifiers."
+done = true
+scope = "Remaining engine code names outside the physical W5 identifiers (scripts/rebrand/r2a-engine-identifiers.py): the session field, error adapters and session variables named nova become lakespace, and the Flight metadata keys nova.warning and nova.rows_affected become lakespace.*. The physical catalog nova, Polaris names, nova.changes, and the keys nova.table_uuid and nova.schema_id (read by the backend gateway client, renamed with it) wait for W5."
 paths = ["engine/**"]
 names = ['\bNova\b']
 

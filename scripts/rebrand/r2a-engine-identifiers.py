@@ -16,24 +16,19 @@ they change without an alias (AGENTS.md). Kept:
 
 * ``nova.changes``: an Iceberg table property stored in table metadata.
 * ``NOVA_RECOVERY_PROTOCOL``: the name of a protocol document, which stays.
-* Files an open engine pull request changes (``DEFERRED``). Rerun with the set
-  emptied once it has merged; ``nova.table_uuid`` and ``nova.schema_id`` are
-  read by the backend's gateway client in one of those files, so they move
-  then, together with the reader.
+* ``nova.table_uuid`` and ``nova.schema_id``: the backend's gateway client
+  (``backend/app/sql_frontend/engine/nova.py``) reads them, and the W5 engine
+  branch changes that file; they move with the reader there.
+* Files an open engine pull request changes (``DEFERRED``, empty now).
 """
 
 import re
 import subprocess
 from pathlib import Path
 
-#: Files #592 changes; they move after it merges.
-DEFERRED = {
-    "engine/crates/lakespace-gateway/src/analyze.rs",
-    "engine/crates/lakespace-sql/src/analyze.rs",
-    "engine/crates/lakespace-sql/src/parser/mod.rs",
-    "engine/crates/lakespace-sql/tests/it/analyze.rs",
-    "engine/crates/lakespace-gateway/tests/it/flight_sql.rs",
-}
+#: Files an open engine pull request changes; they move after it merges.
+#: #592 closed without merging, so its files moved in part 2.
+DEFERRED: set[str] = set()
 FLIGHT_KEYS = {
     '"nova.warning"': '"lakespace.warning"',
     '"nova.rows_affected"': '"lakespace.rows_affected"',
