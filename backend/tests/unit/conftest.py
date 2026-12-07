@@ -26,6 +26,7 @@ from app.core.config import settings
 from tests.unit.caller_session_fake import caller_sessions  # noqa: F401
 from tests.unit.caller_session_xfail import (
     CALLER_SESSION_TESTS,
+    STILL_FAILING,
     caller_session_key,
     caller_session_on_syntax_gateway,
 )
@@ -44,7 +45,7 @@ use_loopback_defaults()
 def pytest_collection_modifyitems(config, items):
     if gateway_binary() is not None:
         for item in items:
-            if caller_session_key(item) in CALLER_SESSION_TESTS:
+            if caller_session_key(item) in STILL_FAILING:
                 item.add_marker(caller_session_on_syntax_gateway)
         return
     kept, needs_gateway = [], []
@@ -64,7 +65,7 @@ def pytest_runtest_makereport(item, call):
     if (
         call.excinfo is not None
         and getattr(report, "wasxfail", None) is not None
-        and caller_session_key(item) in CALLER_SESSION_TESTS
+        and caller_session_key(item) in STILL_FAILING
     ):
         failures = item.config.__dict__.setdefault("_caller_session_failures", [])
         crash = getattr(call.excinfo.getrepr(style="short"), "reprcrash", None)
