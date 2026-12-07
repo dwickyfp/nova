@@ -361,19 +361,21 @@ async def test_columns_are_kept_when_the_harvest_could_not_describe_the_relation
     assert store.rows[email].dropped_at == T1
 
 
-async def test_record_catalogs_drops_a_missing_catalog_and_everything_under_it(monkeypatch):
+async def test_reconcile_drops_a_dropped_catalog_and_everything_under_it(monkeypatch):
+    """Only a connection-backed catalog stays registered: a dropped one, and an
+    earlier engine harvest of ``default_catalog``, are retired with everything
+    under them; a recreated catalog is registered again."""
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.catalog import sync
 
     store = MemorySecurables()
     store.now = T0
-    store.list_catalogs = AsyncMock(return_value=[])
-    store.create_catalog = AsyncMock()
     store.claim_sync = AsyncMock(return_value=1)
     store.catalogs_with_live_objects = AsyncMock(return_value=set())
     store.retire_catalog_objects = AsyncMock()
-    engine = AsyncMock()
     actor = SecurityContext("catalog-sync", "PUBLIC", principal_type="SERVICE")
+    lake = {"name": "lake", "catalog_type": "postgres", "kind": "foreign",
+            "properties": {"nova.connection": "shop_pg"}, "dropped_at": None}
 
     @asynccontextmanager
     async def transaction(bound):
@@ -382,19 +384,24 @@ async def test_record_catalogs_drops_a_missing_catalog_and_everything_under_it(m
 
     monkeypatch.setattr(sync, "catalog_transaction", transaction)
     monkeypatch.setattr(sync, "sync_catalog", AsyncMock())
+    monkeypatch.setattr(sync, "_heal_foreign", AsyncMock())
 
-    async def reconcile(names, now):
+    async def reconcile(rows, now):
         store.now = now
-        engine.catalogs.return_value = [{"name": name, "type": "internal"} for name in names]
-        await sync.reconcile_catalogs(actor=actor, harvester=engine)
+        store.list_catalogs = AsyncMock(return_value=rows)
+        await sync.reconcile_catalogs(actor=actor, harvester=AsyncMock())
 
-    await reconcile(["default_catalog", "lake"], T0)
+    await record_harvest("default_catalog", _harvest(_orders("id")), T0, store)
+    await reconcile([lake], T0)
     await record_harvest("lake", _harvest(databases=("web",)), T0, store)
-    await reconcile(["default_catalog"], T1)
+    assert store.rows[catalog_id("default_catalog")].dropped_at is not None
+    assert store.rows[catalog_id("lake")].dropped_at is None
+
+    await reconcile([{**lake, "dropped_at": T1}], T1)
     assert store.rows[catalog_id("lake")].dropped_at == T1
     assert store.rows[database_id("lake", "web")].dropped_at == T1
-    assert store.rows[catalog_id("default_catalog")].dropped_at is None
-    await reconcile(["default_catalog", "lake"], T1)
+
+    await reconcile([lake], T1)
     assert store.rows[catalog_id("lake")].dropped_at is None
 
 

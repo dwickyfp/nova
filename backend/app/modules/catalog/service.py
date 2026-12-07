@@ -47,16 +47,9 @@ from .schemas import (
     ExternalCatalogAlter,
     SyncRun,
 )
-from .sync import reconcile_catalogs, sync_catalog
+from .sync import READ_LIVE, _connection_of, reconcile_catalogs, sync_catalog
 
 log = logging.getLogger(__name__)
-
-
-def _admin():
-    """Engine administration for this module (catalog_metadata)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin("catalog_metadata")
 
 
 class CatalogAccessDenied(CatalogError):
@@ -89,6 +82,13 @@ class CatalogService:
             if visible["name"] == name:
                 return visible
         return None
+
+    async def _read_live(self, name: str, user: dict) -> bool:
+        """Whether ``name`` is a LakeSpace catalog the caller's session lists now."""
+        try:
+            return await self._visible(name, user) is not None
+        except Exception:  # noqa: BLE001 - unreachable: the stored rows decide
+            return False
 
     async def get_catalog(self, name: str, user: dict) -> CatalogDetail | None:
         """Detail of a catalog the caller can see, or ``None``."""
@@ -317,6 +317,12 @@ class CatalogService:
             if name:
                 async with catalog_transaction(security, read_only=True) as repo:
                     stored = await repo.get_catalog(target)
+                live = stored is not None and stored.get("dropped_at") is None
+                if (live and not _connection_of(stored or {})) or (
+                    not live and await self._read_live(target, user)
+                ):
+                    # LakeSpace's own catalogs are read in the caller's session.
+                    raise CatalogError(READ_LIVE)
                 if (stored is None or stored.get("dropped_at") is not None) and not (
                     is_security_admin(security)
                 ):

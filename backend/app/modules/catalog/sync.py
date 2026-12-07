@@ -1,15 +1,16 @@
-"""Sync engine metadata into the catalog store.
+"""Sync foreign catalogs' metadata into the catalog store.
 
-A sync reads the engine as the control plane (system pool): which catalogs
-exist, their databases, relations, and columns. It writes descriptive metadata
-only. It is not an authorization source, so reading as the system is allowed
-here: the explorer and every other user-facing read still list objects through
-the caller's own session before showing anything the store describes.
+A sync describes a catalog built from a LakeSpace connection: its databases,
+relations and columns, read from the source itself with the connection's
+credential (:meth:`CatalogSource.harvest`). Nothing is read from the engine.
+LakeSpace's own catalogs (gateway databases) are not harvested: the Explorer
+and search read them live in the caller's own session. The store only
+describes; every user-facing read still lists objects through the caller's
+session before showing anything it holds.
 
-* :func:`reconcile_catalogs` adds catalogs the engine has but the store does
-  not (one created in raw SQL is recorded with ``source='engine'``), marks the
-  ones that disappeared as dropped along with their objects, then syncs each
-  live catalog.
+* :func:`reconcile_catalogs` syncs every live connection-backed catalog, and
+  retires the inventory of any other catalog, such as one an earlier engine
+  harvest recorded.
 * :func:`sync_catalog` refreshes one catalog: objects seen now are upserted,
   objects no longer seen get ``dropped_at``, and columns are rewritten only
   when an object's column fingerprint changed. Every run is recorded in
@@ -20,58 +21,38 @@ the caller's own session before showing anything the store describes.
   inventory, securables, run outcome and catalog status are then written in
   one transaction naming the generation. A later claim makes every write of
   this harvest stale, so an older harvest never overwrites a newer one. The
-  engine is read between the two transactions, never inside one.
-* A foreign catalog's relations are classified by its source
-  (:func:`classify_from_source`): the engine reports every JDBC relation as a
-  table, so the source's own metadata says which are views and materialized
-  views. The source is read with the connection's credential, by the control
-  plane, and only kinds are kept.
+  source is read between the two transactions, never inside one.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.common.identifiers import check_identifier
 from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentials
 from app.core.database import configured_timezone
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext
 
 from . import securables
-from .connectors import INTERNAL_CATALOG
+from .errors import CatalogError
 from .metadata_repository import CatalogMetadataRepository, catalog_transaction
 from .repository import row_id
+from .sources.base import Harvest, Relation
 
 log = logging.getLogger(__name__)
 
 
-def _admin():
-    """Engine administration for this module (catalog_metadata)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin("catalog_metadata")
-
-
-SYSTEM_DBS = frozenset({"_statistics_", "information_schema", "sys"})
-
-#: Columns are described one relation at a time when a catalog has no
-#: ``information_schema``; past this many relations a sync records names only.
-MAX_DESCRIBED_RELATIONS = 2000
-
 _ERROR_LIMIT = 2000
 
-Execute = Callable[..., Awaitable[dict]]
-#: Sets each relation's kind from the catalog's source; see :func:`classify_from_source`.
-Classifier = Callable[[dict | None, "Harvest", SecurityContext], Awaitable[None]]
+#: The run error of a sync of a catalog no connection backs.
+READ_LIVE = (
+    "This catalog is read live in your session; only a catalog made from a connection "
+    "is refreshed"
+)
 
 #: The run error of a harvest a newer claim made stale.
 SUPERSEDED = "A newer sync of this catalog superseded this one"
@@ -113,253 +94,45 @@ def redact_error(exc: BaseException | str) -> str:
         return "The catalog could not be read; the error was withheld because it held credentials."
 
 
-def catalog_kind(engine_type: str) -> str:
-    return "native" if (engine_type or "").strip().lower() == "internal" else "external"
+class SourceHarvester:
+    """Reads a connection-backed catalog from its source, with the connection's credential.
 
-
-@dataclass
-class Relation:
-    database: str
-    name: str
-    object_type: str
-    engine: str | None = None
-    comment: str | None = None
-    row_count: int | None = None
-    data_size: int | None = None
-    columns: list[dict] = field(default_factory=list)
-
-    def fingerprint(self) -> str:
-        payload = json.dumps(self.columns, sort_keys=True, default=str)
-        return hashlib.sha256(payload.encode()).hexdigest()
-
-
-@dataclass
-class Harvest:
-    databases: list[str]
-    relations: list[Relation]
-
-
-def _int(value: Any) -> int | None:
-    try:
-        return int(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _nullable(value: Any) -> bool | None:
-    if value is None:
-        return None
-    return str(value).strip().upper() in {"YES", "TRUE", "1"}
-
-
-def _relation_type(table_type: str | None, name: str, mvs: set[str]) -> str:
-    if name in mvs:
-        return "materialized_view"
-    return "view" if "VIEW" in (table_type or "").upper() else "table"
-
-
-class EngineHarvester:
-    """Reads one catalog's metadata from the engine on the system pool."""
-
-    def __init__(self, execute: Execute | None = None) -> None:
-        self._execute = execute or _admin().execute
-
-    async def catalogs(self) -> list[dict]:
-        result = await self._execute("SHOW CATALOGS")
-        return [
-            {
-                "name": str(row[0]),
-                "type": str(row[1]) if len(row) > 1 and row[1] else "Internal",
-                "comment": row[2] if len(row) > 2 else None,
-            }
-            for row in result.get("rows") or []
-        ]
-
-    async def harvest(self, catalog: str) -> Harvest:
-        catalog = check_identifier(catalog, field="catalog")
-        databases = [
-            str(row[0])
-            for row in (await self._execute(f"SHOW DATABASES FROM `{catalog}`")).get("rows") or []
-            if str(row[0]) not in SYSTEM_DBS
-        ]
-        try:
-            relations = await self._from_information_schema(catalog, databases)
-        except Exception as exc:  # noqa: BLE001 - fall back to SHOW/DESC
-            log.debug("information_schema unavailable for %s: %s", catalog, exc)
-            relations = await self._from_show(catalog, databases)
-        return Harvest(databases=databases, relations=relations)
-
-    async def _from_information_schema(
-        self, catalog: str, databases: list[str]
-    ) -> list[Relation]:
-        if not databases:
-            return []
-        schema = (
-            "information_schema"
-            if catalog == INTERNAL_CATALOG
-            else f"`{catalog}`.information_schema"
-        )
-        placeholders = ", ".join(["%s"] * len(databases))
-        tables = await self._execute(
-            "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_ROWS, "
-            f"DATA_LENGTH, TABLE_COMMENT FROM {schema}.tables "
-            f"WHERE TABLE_SCHEMA IN ({placeholders})",
-            databases,
-        )
-        columns = await self._execute(
-            "SELECT TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, "
-            f"COLUMN_TYPE, IS_NULLABLE, COLUMN_COMMENT FROM {schema}.columns "
-            f"WHERE TABLE_SCHEMA IN ({placeholders}) "
-            "ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION",
-            databases,
-        )
-        mvs: set[tuple[str, str]] = set()
-        if catalog == INTERNAL_CATALOG:
-            with_mvs = await self._execute(
-                "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.materialized_views "
-                f"WHERE TABLE_SCHEMA IN ({placeholders})",
-                databases,
-            )
-            mvs = {(str(r[0]), str(r[1])) for r in with_mvs.get("rows") or []}
-
-        by_key: dict[tuple[str, str], Relation] = {}
-        for row in tables.get("rows") or []:
-            database, name = str(row[0]), str(row[1])
-            by_key[(database, name)] = Relation(
-                database=database,
-                name=name,
-                object_type=_relation_type(
-                    row[2], name, {n for d, n in mvs if d == database}
-                ),
-                engine=row[3],
-                row_count=_int(row[4]),
-                data_size=_int(row[5]),
-                comment=row[6] or None,
-            )
-        for row in columns.get("rows") or []:
-            relation = by_key.get((str(row[0]), str(row[1])))
-            if relation is None:
-                continue
-            relation.columns.append(
-                {
-                    "ordinal": _int(row[2]) or len(relation.columns) + 1,
-                    "column_name": str(row[3]),
-                    "data_type": row[4],
-                    "is_nullable": _nullable(row[5]),
-                    "column_comment": row[6] or None,
-                }
-            )
-        return list(by_key.values())
-
-    async def _from_show(self, catalog: str, databases: list[str]) -> list[Relation]:
-        relations: list[Relation] = []
-        for database in databases:
-            try:
-                database = check_identifier(database, field="database")
-                result = await self._execute(f"SHOW FULL TABLES FROM `{catalog}`.`{database}`")
-            except Exception as exc:  # noqa: BLE001 - an unreadable database is skipped
-                log.debug("Cannot list %s.%s: %s", catalog, database, exc)
-                continue
-            for row in result.get("rows") or []:
-                name = str(row[0])
-                relations.append(
-                    Relation(
-                        database=database,
-                        name=name,
-                        object_type=_relation_type(row[1] if len(row) > 1 else None, name, set()),
-                    )
-                )
-        for relation in relations[:MAX_DESCRIBED_RELATIONS]:
-            try:
-                name = check_identifier(relation.name, field="table name")
-                described = await self._execute(
-                    f"DESC `{catalog}`.`{relation.database}`.`{name}`"
-                )
-            except Exception as exc:  # noqa: BLE001 - names without columns
-                log.debug("Cannot describe %s.%s.%s: %s", catalog, relation.database,
-                          relation.name, exc)
-                continue
-            relation.columns = [
-                {
-                    "ordinal": index,
-                    "column_name": str(row[0]),
-                    "data_type": row[1] if len(row) > 1 else None,
-                    "is_nullable": _nullable(row[2]) if len(row) > 2 else None,
-                    "column_comment": (row[6] or None) if len(row) > 6 else None,
-                }
-                for index, row in enumerate(described.get("rows") or [], start=1)
-            ]
-        return relations
-
-
-def _without_system_schemas(harvest: Harvest, catalog: dict | None) -> Harvest:
-    """Drop a source's own catalog schemas (Postgres ``pg_catalog``, ...)."""
-    from .sources import describe_catalog_source
-
-    hidden = describe_catalog_source((catalog or {}).get("catalog_type")).system_schemas
-    if not hidden:
-        return harvest
-    return Harvest(
-        databases=[db for db in harvest.databases if db not in hidden],
-        relations=[r for r in harvest.relations if r.database not in hidden],
-    )
-
-
-async def classify_from_source(
-    catalog: dict | None, harvest: Harvest, actor: SecurityContext
-) -> None:
-    """Give a foreign catalog's relations their kinds from the source itself.
-
-    Only a catalog built from a LakeSpace connection is classified. When the source
-    cannot be read, relations keep the kinds the last sync stored, so a brief
-    outage does not move views back under tables. The connection and its
-    stored credential are read in a short read-only transaction; the source is
-    read after it closes.
+    The connection and its stored credential are read in a short read-only
+    transaction; the source is read after it closes.
     """
-    from .connections import CONNECTION_PROPERTY, connection_service, endpoint_of
-    from .sources import SOURCES
 
-    connection_name = ((catalog or {}).get("properties") or {}).get(CONNECTION_PROPERTY)
-    if not connection_name or not harvest.relations:
-        return
-    try:
-        async with catalog_transaction(actor, read_only=True) as repo:
-            connection = await repo.get_connection(connection_name)
+    def __init__(self, actor: SecurityContext) -> None:
+        self._actor = actor
+
+    async def harvest(self, catalog: dict) -> Harvest:
+        from .connections import connection_service, endpoint_of
+        from .sources import SOURCES
+
+        name = _connection_of(catalog)
+        if not name:
+            raise CatalogError(READ_LIVE)
+        async with catalog_transaction(self._actor, read_only=True) as repo:
+            connection = await repo.get_connection(name)
             stored = (
                 await connection_service.stored_credentials(connection, repo)
                 if connection is not None else None
             )
         if connection is None:
-            return
+            raise CatalogError(f"Connection '{name}' of this catalog no longer exists")
         source = SOURCES.get(connection["connector_type"])
         if source is None:
-            return
-        kinds = await source.read_objects(
-            endpoint_of(connection),
-            await connection_service.credentials_for(connection, stored),
-            harvest.databases,
-        )
-    except Exception as exc:  # noqa: BLE001 - the engine's harvest still syncs
-        log.warning("Cannot read object kinds of %s from its source: %s",
-                    catalog and catalog.get("name"), redact_error(exc))
-        async with catalog_transaction(actor, read_only=True) as repo:
-            rows = await repo.list_objects(str((catalog or {}).get("name")))
-        stored_objects = {
-            (row["database_name"], row["object_name"]): row
-            for row in rows
-            if row["object_type"] != "database"
-        }
-        for relation in harvest.relations:
-            previous = stored_objects.get((relation.database, relation.name))
-            if previous:
-                relation.object_type = previous["object_type"]
-                relation.engine = previous.get("engine") or relation.engine
-        return
-    for relation in harvest.relations:
-        kind = kinds.get((relation.database, relation.name))
-        if kind is not None:
-            relation.object_type = kind.object_type
-            relation.engine = kind.label
+            raise CatalogError(
+                f"Connections of type '{connection['connector_type']}' back no catalog"
+            )
+        credentials = await connection_service.credentials_for(connection, stored)
+        try:
+            return await source.harvest(endpoint_of(connection), credentials)
+        except Exception as exc:
+            # A driver may echo what it was given; the password never reaches the run.
+            message = str(exc)
+            if credentials.password and credentials.password in message:
+                raise CatalogError(message.replace(credentials.password, "***")) from None
+            raise
 
 
 def _unrecorded(name: str, trigger: str, run_id: str, error: str) -> dict:
@@ -391,29 +164,31 @@ async def sync_catalog(
     *,
     actor: SecurityContext,
     trigger: str = "schedule",
-    harvester: EngineHarvester | None = None,
-    classifier: Classifier = classify_from_source,
+    harvester: SourceHarvester | None = None,
 ) -> dict:
     """Refresh one catalog in the store and record the run. Returns the run.
 
     ``actor`` is the caller of a manual refresh or the refresher's service
-    principal; the engine is read on the system pool either way.
+    principal; the source is read with the catalog's connection either way.
     """
-    harvester = harvester or EngineHarvester()
+    harvester = harvester or SourceHarvester(actor)
     run_id = str(uuid.uuid4())
     async with catalog_transaction(actor) as repo:
         catalog = await repo.get_catalog(name)
-        generation = await repo.claim_sync(name) if catalog is not None else None
+        unrecorded = f"Catalog '{name}' is not recorded yet; refresh all catalogs"
+        if catalog is None:
+            return _unrecorded(name, trigger, run_id, unrecorded)
+        if not _connection_of(catalog):
+            return _unrecorded(name, trigger, run_id, READ_LIVE)
+        generation = await repo.claim_sync(name)
         if generation is None:
-            return _unrecorded(name, trigger, run_id,
-                               f"Catalog '{name}' is not recorded yet; refresh all catalogs")
+            return _unrecorded(name, trigger, run_id, unrecorded)
         run, _ = await repo.create_sync_run_once(
             {"id": run_id, "catalog_name": name, "trigger": trigger,
              "sync_generation": generation}
         )
     try:
-        harvest = _without_system_schemas(await harvester.harvest(name), catalog)
-        await classifier(catalog, harvest, actor)
+        harvest = await harvester.harvest(catalog)
     except Exception as exc:  # noqa: BLE001 - recorded on the run and the catalog
         error = redact_error(exc)
         log.warning("Catalog sync of %s failed: %s", name, error)
@@ -531,20 +306,6 @@ def _column_change(relation: Relation, before: list[dict]) -> dict[str, Any]:
                    columns_added=len(new - old), columns_removed=len(old - new))
 
 
-def _type_changed(stored: dict, engine_type: str) -> bool:
-    """Whether the engine now reports a different type for a stored catalog.
-
-    A foreign catalog stores its source type (``postgres``, ``snowflake``, ...)
-    while the engine reports every one of them as ``jdbc``; that is the same
-    catalog, not a change.
-    """
-    engine_type = (engine_type or "").lower()
-    stored_type = (stored.get("catalog_type") or "").lower()
-    if _connection_of(stored) and engine_type == "jdbc":
-        return False
-    return stored_type != engine_type
-
-
 def _connection_of(stored: dict) -> str | None:
     """The LakeSpace connection a foreign catalog was built from, if any."""
     from .connections import CONNECTION_PROPERTY
@@ -575,48 +336,29 @@ async def reconcile_catalogs(
     *,
     actor: SecurityContext,
     trigger: str = "schedule",
-    harvester: EngineHarvester | None = None,
+    harvester: SourceHarvester | None = None,
 ) -> list[dict]:
-    """Match the store to the engine's catalog list, then sync each live catalog.
+    """Sync every live connection-backed catalog; retire every other inventory.
 
-    The engine's list is read first; the catalog rows, their tombstones and the
-    retirement of vanished catalogs' inventory are then written in one
-    transaction, each under the revision or sync generation it read or claimed.
+    The live catalogs are the store's own rows built from a connection. Their
+    rows are healed and their catalog securables registered, and the objects
+    and securables of any other catalog (one dropped, or one an earlier engine
+    harvest recorded) are retired, in one transaction under the sync
+    generation each claims. Each live catalog is then synced from its source.
     """
-    harvester = harvester or EngineHarvester()
-    engine = {row["name"]: row for row in await harvester.catalogs()}
     async with catalog_transaction(actor) as repo:
-        stored = {row["name"]: row for row in await repo.list_catalogs(include_dropped=True)}
-        for name, row in engine.items():
-            current = stored.get(name)
-            if current is None:
-                await repo.create_catalog(
-                    {
-                        "name": name,
-                        "kind": catalog_kind(row["type"]),
-                        "catalog_type": row["type"].lower(),
-                        "managed": False,
-                        "source": "engine",
-                        "comment": row.get("comment"),
-                    }
-                )
-            elif current.get("dropped_at") is None and _connection_of(current):
-                await _heal_foreign(repo, current)
-            elif current.get("dropped_at") is not None or _type_changed(current, row["type"]):
-                await repo.update_catalog(
-                    name,
-                    {"kind": catalog_kind(row["type"]), "catalog_type": row["type"].lower()},
-                    expected_revision=current["metadata_revision"],
-                    revive=current.get("dropped_at") is not None,
-                )
-        for name, row in stored.items():
-            if name not in engine and row.get("dropped_at") is None:
-                await repo.drop_catalog(name, expected_revision=row["metadata_revision"])
+        stored = await repo.list_catalogs(include_dropped=True)
+        live = {
+            row["name"]: row for row in stored
+            if row.get("dropped_at") is None and _connection_of(row)
+        }
+        for row in live.values():
+            await _heal_foreign(repo, row)
         registered = {
             str(row["catalog_name"]): row for row in await repo.securables_of_type("catalog")
         }
         # A live catalog has its catalog securable even when its sync fails.
-        for name in sorted(engine):
+        for name in sorted(live):
             current_securable = registered.get(name)
             if current_securable is None or current_securable.get("dropped_at") is not None:
                 generation = await repo.claim_sync(name)
@@ -626,19 +368,17 @@ async def reconcile_catalogs(
                         catalog_name=name,
                     )
                     await repo.write_securables(name, [root.as_row()], generation=generation)
-        # Objects and securables of a catalog the engine no longer has,
-        # including one dropped through LakeSpace before this pass, are retired with it.
         live_securables = {
             name for name, row in registered.items() if row.get("dropped_at") is None
         }
-        vanished = (await repo.catalogs_with_live_objects() | live_securables) - engine.keys()
-        for name in sorted(vanished):
+        retired = (await repo.catalogs_with_live_objects() | live_securables) - live.keys()
+        for name in sorted(retired):
             generation = await repo.claim_sync(name)
             await repo.retire_catalog_objects(name, generation=generation)
             await repo.mark_securables_dropped(name, None, generation=generation)
 
     runs = []
-    for name in engine:
+    for name in sorted(live):
         try:
             runs.append(
                 await sync_catalog(name, actor=actor, trigger=trigger, harvester=harvester)

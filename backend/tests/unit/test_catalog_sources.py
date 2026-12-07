@@ -78,6 +78,9 @@ def test_a_new_source_is_one_subclass():
         jdbc_scheme = "duck"
         default_port = 1234
 
+        async def read_databases(self, endpoint, credentials):
+            return []
+
         async def read_objects(self, endpoint, credentials, databases):
             return {}
 

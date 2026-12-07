@@ -180,6 +180,46 @@ class IcebergSource(CatalogSource):
 
     # ── Source metadata ──────────────────────────────────────────
 
+    @staticmethod
+    def _base(endpoint: Endpoint) -> str:
+        scheme = endpoint.options.get("scheme", "http")
+        path = endpoint.options.get("path", "")
+        return f"{scheme}://{endpoint.direct_host}:{endpoint.port}{path}"
+
+    @staticmethod
+    async def _root(client: Any, endpoint: Endpoint) -> str:
+        """The REST path prefix the service's configuration names."""
+        params = (
+            {"warehouse": endpoint.options["warehouse"]}
+            if "warehouse" in endpoint.options else None
+        )
+        config = await _json(await client.get("/v1/config", params=params))
+        prefix = str((config.get("overrides") or {}).get("prefix") or "").strip("/")
+        return f"/v1/{quote(prefix, safe='/')}" if prefix else "/v1"
+
+    async def read_databases(self, endpoint: Endpoint, credentials: Credentials) -> list[str]:
+        """The service's top-level namespaces."""
+        import httpx
+
+        del credentials  # storage keys; the REST service takes none
+        names: list[str] = []
+        base = self._base(endpoint)
+        async with httpx.AsyncClient(base_url=base, timeout=_REST_TIMEOUT) as client:
+            root = await self._root(client, endpoint)
+            token: str | None = None
+            for _ in range(1000):
+                body = await _json(await client.get(
+                    f"{root}/namespaces", params={"pageToken": token} if token else None
+                ))
+                names.extend(
+                    str(namespace[0]) for namespace in body.get("namespaces") or []
+                    if isinstance(namespace, list) and len(namespace) == 1
+                )
+                token = body.get("next-page-token")
+                if not token:
+                    break
+        return names
+
     async def read_objects(
         self, endpoint: Endpoint, credentials: Credentials, databases: Sequence[str]
     ) -> ObjectKinds:
@@ -189,18 +229,10 @@ class IcebergSource(CatalogSource):
         del credentials  # storage keys; the REST service takes none
         if not databases:
             return {}
-        scheme = endpoint.options.get("scheme", "http")
-        path = endpoint.options.get("path", "")
-        base = f"{scheme}://{endpoint.direct_host}:{endpoint.port}{path}"
         kinds: ObjectKinds = {}
+        base = self._base(endpoint)
         async with httpx.AsyncClient(base_url=base, timeout=_REST_TIMEOUT) as client:
-            params = (
-                {"warehouse": endpoint.options["warehouse"]}
-                if "warehouse" in endpoint.options else None
-            )
-            config = await _json(await client.get("/v1/config", params=params))
-            prefix = str((config.get("overrides") or {}).get("prefix") or "").strip("/")
-            root = f"/v1/{quote(prefix, safe='/')}" if prefix else "/v1"
+            root = await self._root(client, endpoint)
             for database in databases:
                 namespace = quote(database, safe="")
                 for group, kind in (
