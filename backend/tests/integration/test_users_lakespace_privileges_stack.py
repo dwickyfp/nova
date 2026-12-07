@@ -88,7 +88,10 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
     store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:
     database = "access_" + uuid4().hex[:12]
-    schema = f"{database}.public"
+    # A schema of its own: the catalog is shared, and only a schema this test
+    # creates has the object a schema grant names.
+    space = "s_" + uuid4().hex[:12]
+    schema = f"{database}.{space}"
     orders = f"orders_{uuid4().hex[:12]}"
     table = f"{schema}.{orders}"
     role = f"analyst_{uuid4().hex[:8]}"
@@ -110,7 +113,7 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
 
         admin = LakeSpaceRoleAdmin()
         assert await admin.create_role(ADMIN, role) == role
-        select = RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
+        select = RolePrivilegeChange(scope="TABLE", catalog=database, database=space,
                                      object_name=orders, privilege="SELECT",
                                      selector_mode="specific")
 
@@ -121,7 +124,7 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
             "the grant was accepted",
         )
         assert statement == (
-            f'GRANT SELECT ON TABLE "{database}"."public"."{orders}" TO ROLE "{role}"'
+            f'GRANT SELECT ON TABLE "{database}"."{space}"."{orders}" TO ROLE "{role}"'
         )
 
         async def listed() -> list[dict[str, Any]]:
@@ -130,7 +133,7 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
 
         [granted] = await _until(listed, "SHOW GRANTS TO ROLE listed the grant")
         assert granted == {
-            "GRANTEE": role, "OBJECT_CATALOG": database, "OBJECT_DATABASE": "public",
+            "GRANTEE": role, "OBJECT_CATALOG": database, "OBJECT_DATABASE": space,
             "OBJECT_NAME": orders, "OBJECT_TYPE": "TABLE", "PRIVILEGE_TYPE": "SELECT",
             "IS_GRANTABLE": "NO", "POLICY_NAME": None, "AUTHORIZATION_PROVIDER": "LakeSpace",
         }
@@ -156,7 +159,10 @@ async def test_a_mask_and_a_row_access_policy_apply_from_the_policy_store(
     session; the gateway stores them, compiles them against the live table and
     applies them to the next query; detached, the table reads as before."""
     database = "masked_" + uuid4().hex[:12]
-    schema = f"{database}.public"
+    # A schema of its own: the catalog is shared, and only a schema this test
+    # creates has the object a schema grant names.
+    space = "s_" + uuid4().hex[:12]
+    schema = f"{database}.{space}"
     table = f"{schema}.orders_{uuid4().hex[:12]}"
     config = await _config(store, database)
     async with AsyncExitStack() as cleanup:

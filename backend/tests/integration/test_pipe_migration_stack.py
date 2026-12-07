@@ -71,6 +71,19 @@ async def _await_run(engine_db: str, database: str, pipe: str, after: str) -> di
     raise AssertionError(f"no finished run of pipe {pipe}")
 
 
+async def _load_as_owner(stage: str, table: str) -> str:
+    """The same load as alice under sales_etl, in her own session: a failed
+    run records only its error code, and this names what was refused."""
+    from app.modules.access_control.security_context import SecurityContext
+
+    alice = m._gateway(SecurityContext("alice", "SALES_ETL", session_id="pipe-diagnosis"))
+    try:
+        await alice(f"COPY INTO {table} FROM @{stage}/orders FORMAT = (TYPE = JSON)")
+    except Exception as refused:  # the message is the diagnosis
+        return str(refused)
+    return "the same load as alice under sales_etl succeeded"
+
+
 async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -242,6 +255,8 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 await rows(f"ALTER PIPE {schema}.{pipe_name} REFRESH")
                 result = await _await_run(iceberg["engine_db"], database, pipe_name, last)
                 last = result["run_id"]
+                if result["state"] != "succeeded":
+                    result["refusal"] = await _load_as_owner(stage, table)
                 assert (result["state"], result["owner"], result["role"]) == (
                     "succeeded", "alice", "sales_etl"), result
                 count = await rows(f"SELECT count(*) AS n FROM {table}")
