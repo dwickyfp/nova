@@ -102,7 +102,7 @@ const components: Components = {
     }
     return (
       <code
-        className="rounded bg-surface-1 px-1 py-0.5 font-mono text-[0.85em]"
+        className="rounded-xs bg-muted px-1 py-px font-mono text-[11px]"
         {...rest}
       >
         {children}
@@ -110,15 +110,15 @@ const components: Components = {
     );
   },
   h1: ({ children }) => (
-    <h1 className="mt-3 mb-1 text-base font-semibold">{children}</h1>
+    <h1 className="mt-3 mb-1 type-title-section">{children}</h1>
   ),
   h2: ({ children }) => (
-    <h2 className="mt-3 mb-1 text-sm font-semibold">{children}</h2>
+    <h2 className="mt-3 mb-1 type-title-section">{children}</h2>
   ),
   h3: ({ children }) => (
-    <h3 className="mt-2 mb-1 text-sm font-semibold">{children}</h3>
+    <h3 className="mt-2 mb-1 type-body-medium">{children}</h3>
   ),
-  p: ({ children }) => <p className="my-1.5 leading-relaxed">{children}</p>,
+  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
   ul: ({ children }) => (
     <ul className="my-1.5 list-disc space-y-0.5 pl-5">{children}</ul>
   ),
@@ -134,39 +134,39 @@ const components: Components = {
         href={href}
         target="_blank"
         rel="noreferrer noopener"
-        className="text-info-strong underline underline-offset-2"
+        className="text-lake underline underline-offset-2"
       >
         {children}
       </a>
     );
   },
   blockquote: ({ children }) => (
-    <blockquote className="my-2 border-l-2 border-border pl-3 text-muted-foreground">
+    <blockquote className="my-2 border-l-2 border-border pl-3 text-ink-secondary">
       {children}
     </blockquote>
   ),
   hr: () => <hr className="my-3 border-border" />,
   strong: ({ children }) => (
-    <strong className="font-semibold">{children}</strong>
+    <strong className="font-medium">{children}</strong>
   ),
   table: function MarkdownTable({ node, children }) {
     const { representedTables } = useContext(MarkdownContext);
     if (representedTables && matchesResultTable(node, representedTables))
       return null;
     return (
-      <div className="my-2 overflow-x-auto rounded-md border">
-        <table className="w-full border-collapse text-xs">{children}</table>
+      <div className="my-2 overflow-x-auto rounded-lg border border-border">
+        <table className="w-full border-collapse type-body">{children}</table>
       </div>
     );
   },
-  thead: ({ children }) => <thead className="bg-surface-2">{children}</thead>,
+  thead: ({ children }) => <thead>{children}</thead>,
   th: ({ children }) => (
-    <th className="border-b border-border px-2 py-1 text-left font-medium">
+    <th className="h-[30px] border-b border-border px-2.5 text-start type-caption font-normal text-muted-foreground">
       {children}
     </th>
   ),
   td: ({ children }) => (
-    <td className="border-b border-border px-2 py-1">{children}</td>
+    <td className="h-[26px] border-b border-divider px-2.5">{children}</td>
   ),
   pre: ({ children }) => <>{children}</>,
 };

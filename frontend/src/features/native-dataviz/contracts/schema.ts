@@ -196,6 +196,172 @@ const schema = {
       "title": "AxisStyle",
       "type": "object"
     },
+    "Bookmark": {
+      "additionalProperties": false,
+      "description": "A saved view: the page, the filter values and which elements are shown.\n\nApplying a bookmark changes only the reader's view; it never edits the\ndocument, and the data still runs with the reader's own role.",
+      "properties": {
+        "bookmark_id": {
+          "format": "uuid",
+          "title": "Bookmark Id",
+          "type": "string"
+        },
+        "data": {
+          "default": true,
+          "title": "Data",
+          "type": "boolean"
+        },
+        "display": {
+          "default": true,
+          "title": "Display",
+          "type": "boolean"
+        },
+        "filters": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BookmarkFilter"
+          },
+          "maxItems": 64,
+          "title": "Filters",
+          "type": "array"
+        },
+        "hidden": {
+          "default": [],
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 2250,
+          "title": "Hidden",
+          "type": "array"
+        },
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "page_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Id"
+        }
+      },
+      "required": [
+        "bookmark_id",
+        "name"
+      ],
+      "title": "Bookmark",
+      "type": "object"
+    },
+    "BookmarkFilter": {
+      "additionalProperties": false,
+      "description": "A filter's captured value, in the shape of ``FilterDefinition.defaults``.\n\nMembers list their values (``None`` is the no-value member), a range is\n``[from, to]`` with ``None`` for an open end, text and true/false hold one\nvalue, and a relative date carries its window. A filter that is not listed\nis cleared when the bookmark is applied.",
+      "properties": {
+        "filter_id": {
+          "format": "uuid",
+          "title": "Filter Id",
+          "type": "string"
+        },
+        "relative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelativeWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "values": {
+          "default": [],
+          "items": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "boolean": "#/$defs/BooleanValue",
+                    "date": "#/$defs/DateValue",
+                    "decimal": "#/$defs/DecimalValue",
+                    "float": "#/$defs/FloatValue",
+                    "integer": "#/$defs/IntegerValue",
+                    "string": "#/$defs/StringValue",
+                    "timestamp": "#/$defs/TimestampValue"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/StringValue"
+                  },
+                  {
+                    "$ref": "#/$defs/IntegerValue"
+                  },
+                  {
+                    "$ref": "#/$defs/DecimalValue"
+                  },
+                  {
+                    "$ref": "#/$defs/FloatValue"
+                  },
+                  {
+                    "$ref": "#/$defs/BooleanValue"
+                  },
+                  {
+                    "$ref": "#/$defs/DateValue"
+                  },
+                  {
+                    "$ref": "#/$defs/TimestampValue"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxItems": 500,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "filter_id"
+      ],
+      "title": "BookmarkFilter",
+      "type": "object"
+    },
+    "BookmarksReplace": {
+      "additionalProperties": false,
+      "properties": {
+        "bookmarks": {
+          "items": {
+            "$ref": "#/$defs/Bookmark"
+          },
+          "maxItems": 50,
+          "title": "Bookmarks",
+          "type": "array"
+        },
+        "op": {
+          "const": "bookmarks.replace",
+          "default": "bookmarks.replace",
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bookmarks"
+      ],
+      "title": "BookmarksReplace",
+      "type": "object"
+    },
     "BooleanValue": {
       "additionalProperties": false,
       "properties": {
@@ -214,6 +380,632 @@ const schema = {
         "value"
       ],
       "title": "BooleanValue",
+      "type": "object"
+    },
+    "ButtonElement": {
+      "additionalProperties": false,
+      "description": "A bookmark navigator: one segment per state, the shown bookmark's state selected.\n\n``style.fill`` is the track; the selected segment uses ``selected_fill`` and\n``selected_text``. In view mode a click applies the state's bookmark; while\nediting, Ctrl or Cmd and click does.",
+      "properties": {
+        "action": {
+          "const": "bookmark",
+          "default": "bookmark",
+          "title": "Action",
+          "type": "string"
+        },
+        "decorative": {
+          "default": false,
+          "title": "Decorative",
+          "type": "boolean"
+        },
+        "element_id": {
+          "format": "uuid",
+          "title": "Element Id",
+          "type": "string"
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "button",
+          "default": "button",
+          "title": "Kind",
+          "type": "string"
+        },
+        "locked": {
+          "default": false,
+          "title": "Locked",
+          "type": "boolean"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "selected_fill": {
+          "default": "card",
+          "enum": [
+            "background",
+            "card",
+            "muted",
+            "accent",
+            "brand",
+            "primary",
+            "foreground",
+            "muted-foreground",
+            "border",
+            "surface-border",
+            "success",
+            "warning",
+            "destructive",
+            "chart-1",
+            "chart-2",
+            "chart-3",
+            "chart-4",
+            "chart-5",
+            "chart-6",
+            "chart-7",
+            "chart-8",
+            "chart-9"
+          ],
+          "title": "Selected Fill",
+          "type": "string"
+        },
+        "selected_text": {
+          "default": "foreground",
+          "enum": [
+            "background",
+            "card",
+            "muted",
+            "accent",
+            "brand",
+            "primary",
+            "foreground",
+            "muted-foreground",
+            "border",
+            "surface-border",
+            "success",
+            "warning",
+            "destructive",
+            "chart-1",
+            "chart-2",
+            "chart-3",
+            "chart-4",
+            "chart-5",
+            "chart-6",
+            "chart-7",
+            "chart-8",
+            "chart-9"
+          ],
+          "title": "Selected Text",
+          "type": "string"
+        },
+        "states": {
+          "items": {
+            "$ref": "#/$defs/ButtonState"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "States",
+          "type": "array"
+        },
+        "style": {
+          "$ref": "#/$defs/ElementStyle"
+        },
+        "tooltip": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Tooltip",
+          "type": "string"
+        }
+      },
+      "required": [
+        "element_id",
+        "geometry",
+        "states"
+      ],
+      "title": "ButtonElement",
+      "type": "object"
+    },
+    "ButtonState": {
+      "additionalProperties": false,
+      "description": "One state of a button: a click shows its bookmark, and the button marks it as selected.",
+      "properties": {
+        "bookmark_id": {
+          "format": "uuid",
+          "title": "Bookmark Id",
+          "type": "string"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "enum": [
+                "activity",
+                "arrow-down",
+                "arrow-down-right",
+                "arrow-left",
+                "arrow-right",
+                "arrow-up",
+                "arrow-up-right",
+                "award",
+                "banknote",
+                "briefcase",
+                "building-2",
+                "calendar",
+                "car",
+                "chart-bar",
+                "chart-column",
+                "chart-line",
+                "chart-pie",
+                "circle-alert",
+                "circle-check",
+                "circle-x",
+                "clock",
+                "cloud",
+                "credit-card",
+                "database",
+                "dollar-sign",
+                "droplet",
+                "factory",
+                "flag",
+                "fuel",
+                "gauge",
+                "globe",
+                "graduation-cap",
+                "heart",
+                "heart-pulse",
+                "house",
+                "info",
+                "leaf",
+                "lightbulb",
+                "lock",
+                "mail",
+                "map",
+                "map-pin",
+                "message-square",
+                "package",
+                "percent",
+                "phone",
+                "plane",
+                "receipt",
+                "rotate-ccw",
+                "server",
+                "shield-check",
+                "ship",
+                "shopping-bag",
+                "shopping-cart",
+                "sparkles",
+                "star",
+                "store",
+                "sun",
+                "target",
+                "thumbs-down",
+                "thumbs-up",
+                "timer",
+                "trending-down",
+                "trending-up",
+                "triangle-alert",
+                "trophy",
+                "truck",
+                "user",
+                "user-check",
+                "users",
+                "wallet",
+                "warehouse",
+                "zap"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Icon"
+        },
+        "label": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "bookmark_id"
+      ],
+      "title": "ButtonState",
+      "type": "object"
+    },
+    "CalculatedField": {
+      "additionalProperties": false,
+      "description": "A formula added to this dashboard, in Nova's calculation language (never SQL).\n\nThe server checks it with the calculation analyzer against the dataset's\nfields and lowers it into the governed query, so it runs as the reader's\nrole with row filters and masks applied. Other dashboards do not see it\nuntil a steward adds it to the dataset.",
+      "properties": {
+        "calculation_id": {
+          "format": "uuid",
+          "title": "Calculation Id",
+          "type": "string"
+        },
+        "dataset_id": {
+          "format": "uuid",
+          "title": "Dataset Id",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Description",
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/NumberFormat"
+        },
+        "formula": {
+          "maxLength": 8000,
+          "minLength": 1,
+          "title": "Formula",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "calculation_id",
+        "name",
+        "dataset_id",
+        "formula"
+      ],
+      "title": "CalculatedField",
+      "type": "object"
+    },
+    "CalculationCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/QueryContext"
+        },
+        "draft": {
+          "default": true,
+          "title": "Draft",
+          "type": "boolean"
+        },
+        "formula": {
+          "maxLength": 8000,
+          "minLength": 1,
+          "title": "Formula",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "preview_by": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview By"
+        },
+        "preview_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "revision": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "context",
+        "formula"
+      ],
+      "title": "CalculationCheck",
+      "type": "object"
+    },
+    "CalculationDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/CalculationResult"
+        },
+        "formula": {
+          "maxLength": 8000,
+          "title": "Formula",
+          "type": "string"
+        },
+        "notes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Notes",
+          "type": "array"
+        },
+        "scope": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Scope",
+          "type": "string"
+        }
+      },
+      "required": [
+        "formula",
+        "check"
+      ],
+      "title": "CalculationDraft",
+      "type": "object"
+    },
+    "CalculationDraftRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/QueryContext"
+        },
+        "description": {
+          "maxLength": 1000,
+          "minLength": 3,
+          "title": "Description",
+          "type": "string"
+        },
+        "draft": {
+          "default": true,
+          "title": "Draft",
+          "type": "boolean"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "preview_by": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview By"
+        },
+        "preview_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "revision": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "context",
+        "description"
+      ],
+      "title": "CalculationDraftRequest",
+      "type": "object"
+    },
+    "CalculationProblem": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "message": {
+          "maxLength": 500,
+          "title": "Message",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "message",
+        "start",
+        "end"
+      ],
+      "title": "CalculationProblem",
+      "type": "object"
+    },
+    "CalculationResult": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "enum": [
+                "row",
+                "aggregate"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Level"
+        },
+        "preview": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatasetQueryResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculationProblem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "references": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "References",
+          "type": "array"
+        },
+        "returns": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Returns"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatasetQueryResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculationWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "valid"
+      ],
+      "title": "CalculationResult",
+      "type": "object"
+    },
+    "CalculationWindow": {
+      "additionalProperties": false,
+      "description": "A rolling window of a date field that a calculation preview covers.",
+      "properties": {
+        "field_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Field Id",
+          "type": "string"
+        },
+        "relative": {
+          "$ref": "#/$defs/RelativeWindow"
+        }
+      },
+      "required": [
+        "field_id",
+        "relative"
+      ],
+      "title": "CalculationWindow",
+      "type": "object"
+    },
+    "CalculationsReplace": {
+      "additionalProperties": false,
+      "description": "Replace the dashboard's calculated fields (D5); the server checks each formula.",
+      "properties": {
+        "calculations": {
+          "items": {
+            "$ref": "#/$defs/CalculatedField"
+          },
+          "maxItems": 64,
+          "title": "Calculations",
+          "type": "array"
+        },
+        "op": {
+          "const": "calculations.replace",
+          "default": "calculations.replace",
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "calculations"
+      ],
+      "title": "CalculationsReplace",
       "type": "object"
     },
     "CanvasGrid": {
@@ -608,7 +1400,8 @@ const schema = {
             "sankey",
             "waterfall",
             "boxplot",
-            "map"
+            "map",
+            "bar_list"
           ],
           "title": "Visual",
           "type": "string"
@@ -777,6 +1570,93 @@ const schema = {
           "title": "Description",
           "type": "string"
         },
+        "icon": {
+          "anyOf": [
+            {
+              "enum": [
+                "activity",
+                "arrow-down",
+                "arrow-down-right",
+                "arrow-left",
+                "arrow-right",
+                "arrow-up",
+                "arrow-up-right",
+                "award",
+                "banknote",
+                "briefcase",
+                "building-2",
+                "calendar",
+                "car",
+                "chart-bar",
+                "chart-column",
+                "chart-line",
+                "chart-pie",
+                "circle-alert",
+                "circle-check",
+                "circle-x",
+                "clock",
+                "cloud",
+                "credit-card",
+                "database",
+                "dollar-sign",
+                "droplet",
+                "factory",
+                "flag",
+                "fuel",
+                "gauge",
+                "globe",
+                "graduation-cap",
+                "heart",
+                "heart-pulse",
+                "house",
+                "info",
+                "leaf",
+                "lightbulb",
+                "lock",
+                "mail",
+                "map",
+                "map-pin",
+                "message-square",
+                "package",
+                "percent",
+                "phone",
+                "plane",
+                "receipt",
+                "rotate-ccw",
+                "server",
+                "shield-check",
+                "ship",
+                "shopping-bag",
+                "shopping-cart",
+                "sparkles",
+                "star",
+                "store",
+                "sun",
+                "target",
+                "thumbs-down",
+                "thumbs-up",
+                "timer",
+                "trending-down",
+                "trending-up",
+                "triangle-alert",
+                "trophy",
+                "truck",
+                "user",
+                "user-check",
+                "users",
+                "wallet",
+                "warehouse",
+                "zap"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Icon"
+        },
         "palette": {
           "default": "neutral",
           "enum": [
@@ -806,6 +1686,12 @@ const schema = {
           "default": true,
           "title": "Show Title",
           "type": "boolean"
+        },
+        "subtitle": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Subtitle",
+          "type": "string"
         }
       },
       "title": "ChartStyle",
@@ -870,8 +1756,18 @@ const schema = {
     },
     "ConditionalFormat": {
       "additionalProperties": false,
-      "description": "Shade a table or pivot measure: a colour scale over its values, or a rule.",
+      "description": "Shade a measure: a colour scale over a table's values, or a rule.\n\nTables and pivots shade each cell. A KPI card (D14) takes rules only; they\nrun top to bottom, the first match wins, and ``effect`` says what it colours.\n``between`` matches from ``value`` up to ``maximum``, both included.",
       "properties": {
+        "effect": {
+          "default": "fill",
+          "enum": [
+            "fill",
+            "value",
+            "border_and_value"
+          ],
+          "title": "Effect",
+          "type": "string"
+        },
         "field_id": {
           "maxLength": 128,
           "minLength": 1,
@@ -886,6 +1782,17 @@ const schema = {
           "title": "Kind",
           "type": "string"
         },
+        "maximum": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecimalValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "operator": {
           "anyOf": [
             {
@@ -894,7 +1801,8 @@ const schema = {
                 "gte",
                 "lt",
                 "lte",
-                "eq"
+                "eq",
+                "between"
               ],
               "type": "string"
             },
@@ -1005,6 +1913,68 @@ const schema = {
           "title": "Kind",
           "type": "string"
         },
+        "label": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Label",
+          "type": "string"
+        },
+        "label_at": {
+          "default": "middle",
+          "enum": [
+            "start",
+            "middle",
+            "end"
+          ],
+          "title": "Label At",
+          "type": "string"
+        },
+        "label_fill": {
+          "default": "card",
+          "enum": [
+            "background",
+            "card",
+            "muted",
+            "accent",
+            "brand",
+            "primary",
+            "foreground",
+            "muted-foreground",
+            "border",
+            "surface-border",
+            "success",
+            "warning",
+            "destructive",
+            "chart-1",
+            "chart-2",
+            "chart-3",
+            "chart-4",
+            "chart-5",
+            "chart-6",
+            "chart-7",
+            "chart-8",
+            "chart-9"
+          ],
+          "title": "Label Fill",
+          "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "enum": [
+                "front",
+                "behind",
+                "background"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
+        },
         "locked": {
           "default": false,
           "title": "Locked",
@@ -1040,6 +2010,16 @@ const schema = {
         },
         "style": {
           "$ref": "#/$defs/ElementStyle"
+        },
+        "tail": {
+          "default": "none",
+          "enum": [
+            "none",
+            "arrow",
+            "dot"
+          ],
+          "title": "Tail",
+          "type": "string"
         }
       },
       "required": [
@@ -1146,6 +2126,24 @@ const schema = {
           "title": "Actions",
           "type": "array"
         },
+        "bookmarks": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Bookmark"
+          },
+          "maxItems": 50,
+          "title": "Bookmarks",
+          "type": "array"
+        },
+        "calculations": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CalculatedField"
+          },
+          "maxItems": 64,
+          "title": "Calculations",
+          "type": "array"
+        },
         "dashboard_id": {
           "format": "uuid",
           "title": "Dashboard Id",
@@ -1184,11 +2182,45 @@ const schema = {
           "title": "Pages",
           "type": "array"
         },
+        "parameters": {
+          "default": [],
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "fields": "#/$defs/FieldParameter",
+                "what_if": "#/$defs/WhatIfParameter"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/WhatIfParameter"
+              },
+              {
+                "$ref": "#/$defs/FieldParameter"
+              }
+            ]
+          },
+          "maxItems": 16,
+          "title": "Parameters",
+          "type": "array"
+        },
         "schema_version": {
           "const": 3,
           "default": 3,
           "title": "Schema Version",
           "type": "integer"
+        },
+        "theme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DashboardTheme"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "title": {
           "maxLength": 256,
@@ -1280,6 +2312,73 @@ const schema = {
         "pages"
       ],
       "title": "DashboardDefinitionV2",
+      "type": "object"
+    },
+    "DashboardTheme": {
+      "additionalProperties": false,
+      "description": "A report theme (D3): the customer's own brand colours for this dashboard.\n\nThey are data, not app tokens. The page keeps its light theme in dark mode\n(D7), so one set of colours serves both. Unset colours follow LakeSpace.",
+      "properties": {
+        "card_border": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Card Border"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "series": {
+          "items": {
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "type": "string"
+          },
+          "maxItems": 9,
+          "minItems": 1,
+          "title": "Series",
+          "type": "array"
+        },
+        "warning": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Warning"
+        }
+      },
+      "required": [
+        "name",
+        "series"
+      ],
+      "title": "DashboardTheme",
       "type": "object"
     },
     "DatasetDefinition": {
@@ -1443,6 +2542,27 @@ const schema = {
           "minLength": 1,
           "title": "Physical Type",
           "type": "string"
+        },
+        "semantic": {
+          "anyOf": [
+            {
+              "enum": [
+                "city",
+                "region",
+                "country",
+                "store",
+                "person",
+                "product",
+                "date"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic"
         },
         "semantic_role": {
           "enum": [
@@ -1740,6 +2860,17 @@ const schema = {
     "DatasetQueryRequest": {
       "additionalProperties": false,
       "properties": {
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueryContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "dimensions": {
           "default": [],
           "items": {
@@ -2474,6 +3605,19 @@ const schema = {
           "title": "Updated At",
           "type": "string"
         },
+        "widget_count": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Widget Count"
+        },
         "workspace_id": {
           "title": "Workspace Id",
           "type": "string"
@@ -2531,6 +3675,23 @@ const schema = {
       "additionalProperties": false,
       "description": "Properties to set on one element; anything omitted is unchanged.\n\nThe merged element is validated again, so a property its kind does not have\nis refused. ``element_id``, ``kind`` and group ``children`` cannot change here.",
       "properties": {
+        "adjust": {
+          "anyOf": [
+            {
+              "items": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Adjust"
+        },
         "alt": {
           "anyOf": [
             {
@@ -2757,6 +3918,8 @@ const schema = {
                 "percent",
                 "phone",
                 "plane",
+                "receipt",
+                "rotate-ccw",
                 "server",
                 "shield-check",
                 "ship",
@@ -2803,6 +3966,76 @@ const schema = {
           "default": null,
           "title": "Label"
         },
+        "label_at": {
+          "anyOf": [
+            {
+              "enum": [
+                "start",
+                "middle",
+                "end"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label At"
+        },
+        "label_fill": {
+          "anyOf": [
+            {
+              "enum": [
+                "background",
+                "card",
+                "muted",
+                "accent",
+                "brand",
+                "primary",
+                "foreground",
+                "muted-foreground",
+                "border",
+                "surface-border",
+                "success",
+                "warning",
+                "destructive",
+                "chart-1",
+                "chart-2",
+                "chart-3",
+                "chart-4",
+                "chart-5",
+                "chart-6",
+                "chart-7",
+                "chart-8",
+                "chart-9"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label Fill"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "enum": [
+                "front",
+                "behind",
+                "background"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
+        },
         "locked": {
           "anyOf": [
             {
@@ -2838,6 +4071,32 @@ const schema = {
           ],
           "default": null
         },
+        "parameter_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parameter Id"
+        },
+        "pinned_to": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pinned To"
+        },
         "placement": {
           "anyOf": [
             {
@@ -2857,6 +4116,19 @@ const schema = {
           "default": null,
           "title": "Placement"
         },
+        "result": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result"
+        },
         "role": {
           "anyOf": [
             {
@@ -2875,6 +4147,78 @@ const schema = {
           "default": null,
           "title": "Role"
         },
+        "selected_fill": {
+          "anyOf": [
+            {
+              "enum": [
+                "background",
+                "card",
+                "muted",
+                "accent",
+                "brand",
+                "primary",
+                "foreground",
+                "muted-foreground",
+                "border",
+                "surface-border",
+                "success",
+                "warning",
+                "destructive",
+                "chart-1",
+                "chart-2",
+                "chart-3",
+                "chart-4",
+                "chart-5",
+                "chart-6",
+                "chart-7",
+                "chart-8",
+                "chart-9"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Fill"
+        },
+        "selected_text": {
+          "anyOf": [
+            {
+              "enum": [
+                "background",
+                "card",
+                "muted",
+                "accent",
+                "brand",
+                "primary",
+                "foreground",
+                "muted-foreground",
+                "border",
+                "surface-border",
+                "success",
+                "warning",
+                "destructive",
+                "chart-1",
+                "chart-2",
+                "chart-3",
+                "chart-4",
+                "chart-5",
+                "chart-6",
+                "chart-7",
+                "chart-8",
+                "chart-9"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Text"
+        },
         "shape": {
           "anyOf": [
             {
@@ -2883,7 +4227,34 @@ const schema = {
                 "ellipse",
                 "line",
                 "pill",
-                "triangle"
+                "triangle",
+                "rounded-rect",
+                "diamond",
+                "pentagon",
+                "hexagon",
+                "arrow-right",
+                "arrow-left",
+                "arrow-up",
+                "arrow-down",
+                "arrow-left-right",
+                "arrow-striped",
+                "arrow-notched",
+                "arrow-pentagon",
+                "arrow-chevron",
+                "arrow-u-turn",
+                "arrow-curved",
+                "arrow-circular",
+                "flow-process",
+                "flow-decision",
+                "flow-data",
+                "flow-terminator",
+                "callout-rect",
+                "callout-rounded",
+                "callout-oval",
+                "star-5",
+                "star-4",
+                "seal",
+                "banner"
               ],
               "type": "string"
             },
@@ -2924,6 +4295,23 @@ const schema = {
           "default": null,
           "title": "Start"
         },
+        "states": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ButtonState"
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "States"
+        },
         "style": {
           "anyOf": [
             {
@@ -2934,6 +4322,23 @@ const schema = {
             }
           ],
           "default": null
+        },
+        "tail": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "arrow",
+                "dot"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tail"
         },
         "target": {
           "anyOf": [
@@ -2957,6 +4362,17 @@ const schema = {
           ],
           "default": null
         },
+        "text_style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShapeTextStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "title": {
           "anyOf": [
             {
@@ -2968,6 +4384,31 @@ const schema = {
           ],
           "default": null,
           "title": "Title"
+        },
+        "tooltip": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tooltip"
+        },
+        "tooltip_page_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tooltip Page Id"
         }
       },
       "title": "ElementPatch",
@@ -3034,27 +4475,15 @@ const schema = {
         },
         "padding": {
           "default": 0,
-          "enum": [
-            0,
-            4,
-            8,
-            12,
-            16,
-            24
-          ],
+          "maximum": 48,
+          "minimum": 0,
           "title": "Padding",
           "type": "integer"
         },
         "radius": {
           "default": 0,
-          "enum": [
-            0,
-            4,
-            8,
-            12,
-            16,
-            9999
-          ],
+          "maximum": 9999,
+          "minimum": 0,
           "title": "Radius",
           "type": "integer"
         },
@@ -3111,11 +4540,13 @@ const schema = {
             "discriminator": {
               "mapping": {
                 "annotation": "#/$defs/AnnotationElement",
+                "button": "#/$defs/ButtonElement",
                 "connector": "#/$defs/ConnectorElement",
                 "filter": "#/$defs/FilterElement",
                 "group": "#/$defs/GroupElement",
                 "icon": "#/$defs/IconElement",
                 "image": "#/$defs/ImageElement",
+                "parameter": "#/$defs/ParameterElement",
                 "shape": "#/$defs/ShapeElement",
                 "text": "#/$defs/TextElement",
                 "visual": "#/$defs/VisualElement"
@@ -3140,6 +4571,12 @@ const schema = {
               },
               {
                 "$ref": "#/$defs/IconElement"
+              },
+              {
+                "$ref": "#/$defs/ButtonElement"
+              },
+              {
+                "$ref": "#/$defs/ParameterElement"
               },
               {
                 "$ref": "#/$defs/ConnectorElement"
@@ -3424,6 +4861,38 @@ const schema = {
       "title": "EventPage",
       "type": "object"
     },
+    "FavoriteChange": {
+      "additionalProperties": false,
+      "properties": {
+        "favorite": {
+          "title": "Favorite",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "favorite"
+      ],
+      "title": "FavoriteChange",
+      "type": "object"
+    },
+    "FavoriteDashboards": {
+      "additionalProperties": false,
+      "description": "The caller's own starred dashboards, most recently starred first.\n\nOnly the caller sees the list. A dashboard the caller can no longer open\nstays listed but is never shown, because the home lists only what the\ncaller's role can see.",
+      "properties": {
+        "dashboard_ids": {
+          "default": [],
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 100,
+          "title": "Dashboard Ids",
+          "type": "array"
+        }
+      },
+      "title": "FavoriteDashboards",
+      "type": "object"
+    },
     "FieldBinding": {
       "additionalProperties": false,
       "properties": {
@@ -3474,6 +4943,91 @@ const schema = {
         "target"
       ],
       "title": "FieldMapping",
+      "type": "object"
+    },
+    "FieldOption": {
+      "additionalProperties": false,
+      "properties": {
+        "field_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Field Id",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field_id",
+        "label"
+      ],
+      "title": "FieldOption",
+      "type": "object"
+    },
+    "FieldParameter": {
+      "additionalProperties": false,
+      "description": "Lets readers switch which field a visual is split by (D18 \"Field parameter\").",
+      "properties": {
+        "dataset_id": {
+          "format": "uuid",
+          "title": "Dataset Id",
+          "type": "string"
+        },
+        "default_field_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Default Field Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "fields",
+          "default": "fields",
+          "title": "Kind",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/FieldOption"
+          },
+          "maxItems": 12,
+          "minItems": 2,
+          "title": "Options",
+          "type": "array"
+        },
+        "parameter_id": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "title": "Parameter Id",
+          "type": "string"
+        },
+        "targets": {
+          "default": [],
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 100,
+          "title": "Targets",
+          "type": "array"
+        },
+        "title": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "parameter_id",
+        "title",
+        "dataset_id",
+        "options",
+        "default_field_id"
+      ],
+      "title": "FieldParameter",
       "type": "object"
     },
     "FilterDefinition": {
@@ -3582,6 +5136,15 @@ const schema = {
           "title": "Mappings",
           "type": "array"
         },
+        "pages": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FilterPageSync"
+          },
+          "maxItems": 15,
+          "title": "Pages",
+          "type": "array"
+        },
         "parameter": {
           "anyOf": [
             {
@@ -3687,6 +5250,32 @@ const schema = {
         "filter_id"
       ],
       "title": "FilterElement",
+      "type": "object"
+    },
+    "FilterPageSync": {
+      "additionalProperties": false,
+      "description": "How one page treats a dashboard filter (D15 \"Sync across pages\").\n\n``sync`` applies the filter's value on that page; ``show`` places its\ncontrol in the page's filter pane. A page that is not listed follows the\nfilter's scope.",
+      "properties": {
+        "page_id": {
+          "format": "uuid",
+          "title": "Page Id",
+          "type": "string"
+        },
+        "show": {
+          "default": true,
+          "title": "Show",
+          "type": "boolean"
+        },
+        "sync": {
+          "default": true,
+          "title": "Sync",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "page_id"
+      ],
+      "title": "FilterPageSync",
       "type": "object"
     },
     "FilterScope": {
@@ -3884,6 +5473,51 @@ const schema = {
       "title": "FlowEncoding",
       "type": "object"
     },
+    "FunctionDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "row",
+            "aggregate",
+            "table",
+            "lod"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "returns": {
+          "title": "Returns",
+          "type": "string"
+        },
+        "syntax": {
+          "title": "Syntax",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "category",
+        "syntax",
+        "description",
+        "returns"
+      ],
+      "title": "FunctionDoc",
+      "type": "object"
+    },
     "Geometry": {
       "additionalProperties": false,
       "description": "Canvas pixels relative to the page, or to the group for group children.",
@@ -3896,12 +5530,8 @@ const schema = {
         },
         "rotation": {
           "default": 0,
-          "enum": [
-            0,
-            90,
-            180,
-            270
-          ],
+          "maximum": 359,
+          "minimum": 0,
           "title": "Rotation",
           "type": "integer"
         },
@@ -4194,11 +5824,13 @@ const schema = {
             "discriminator": {
               "mapping": {
                 "annotation": "#/$defs/AnnotationElement",
+                "button": "#/$defs/ButtonElement",
                 "connector": "#/$defs/ConnectorElement",
                 "filter": "#/$defs/FilterElement",
                 "group": "#/$defs/GroupElement",
                 "icon": "#/$defs/IconElement",
                 "image": "#/$defs/ImageElement",
+                "parameter": "#/$defs/ParameterElement",
                 "shape": "#/$defs/ShapeElement",
                 "text": "#/$defs/TextElement",
                 "visual": "#/$defs/VisualElement"
@@ -4223,6 +5855,12 @@ const schema = {
               },
               {
                 "$ref": "#/$defs/IconElement"
+              },
+              {
+                "$ref": "#/$defs/ButtonElement"
+              },
+              {
+                "$ref": "#/$defs/ParameterElement"
               },
               {
                 "$ref": "#/$defs/ConnectorElement"
@@ -4420,6 +6058,8 @@ const schema = {
             "percent",
             "phone",
             "plane",
+            "receipt",
+            "rotate-ccw",
             "server",
             "shield-check",
             "ship",
@@ -4459,6 +6099,23 @@ const schema = {
           "maxLength": 256,
           "title": "Label",
           "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "enum": [
+                "front",
+                "behind",
+                "background"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
         },
         "locked": {
           "default": false,
@@ -5569,6 +7226,8 @@ const schema = {
             "discriminator": {
               "mapping": {
                 "actions.replace": "#/$defs/ActionsReplace",
+                "bookmarks.replace": "#/$defs/BookmarksReplace",
+                "calculations.replace": "#/$defs/CalculationsReplace",
                 "dashboard.rename": "#/$defs/Rename",
                 "datasets.replace": "#/$defs/DatasetsReplace",
                 "elements.add": "#/$defs/ElementsAdd",
@@ -5587,6 +7246,8 @@ const schema = {
                 "page.rename": "#/$defs/PageRename",
                 "page.reorder": "#/$defs/PageOrder",
                 "page.tab_order.set": "#/$defs/PageTabOrderSet",
+                "parameters.replace": "#/$defs/ParametersReplace",
+                "theme.set": "#/$defs/ThemeSet",
                 "widget.add": "#/$defs/WidgetAdd",
                 "widget.remove": "#/$defs/WidgetRemove",
                 "widget.replace": "#/$defs/WidgetReplace"
@@ -5629,6 +7290,18 @@ const schema = {
               },
               {
                 "$ref": "#/$defs/DatasetsReplace"
+              },
+              {
+                "$ref": "#/$defs/BookmarksReplace"
+              },
+              {
+                "$ref": "#/$defs/CalculationsReplace"
+              },
+              {
+                "$ref": "#/$defs/ParametersReplace"
+              },
+              {
+                "$ref": "#/$defs/ThemeSet"
               },
               {
                 "$ref": "#/$defs/ElementsAdd"
@@ -5676,6 +7349,15 @@ const schema = {
         "operation_id": {
           "format": "uuid",
           "title": "Operation Id",
+          "type": "string"
+        },
+        "origin": {
+          "default": "person",
+          "enum": [
+            "person",
+            "astro"
+          ],
+          "title": "Origin",
           "type": "string"
         }
       },
@@ -5793,11 +7475,13 @@ const schema = {
             "discriminator": {
               "mapping": {
                 "annotation": "#/$defs/AnnotationElement",
+                "button": "#/$defs/ButtonElement",
                 "connector": "#/$defs/ConnectorElement",
                 "filter": "#/$defs/FilterElement",
                 "group": "#/$defs/GroupElement",
                 "icon": "#/$defs/IconElement",
                 "image": "#/$defs/ImageElement",
+                "parameter": "#/$defs/ParameterElement",
                 "shape": "#/$defs/ShapeElement",
                 "text": "#/$defs/TextElement",
                 "visual": "#/$defs/VisualElement"
@@ -5824,6 +7508,12 @@ const schema = {
                 "$ref": "#/$defs/IconElement"
               },
               {
+                "$ref": "#/$defs/ButtonElement"
+              },
+              {
+                "$ref": "#/$defs/ParameterElement"
+              },
+              {
                 "$ref": "#/$defs/ConnectorElement"
               },
               {
@@ -5837,6 +7527,15 @@ const schema = {
           "maxItems": 150,
           "title": "Elements",
           "type": "array"
+        },
+        "kind": {
+          "default": "report",
+          "enum": [
+            "report",
+            "tooltip"
+          ],
+          "title": "Kind",
+          "type": "string"
         },
         "legacy_spacers": {
           "default": [],
@@ -5955,7 +7654,7 @@ const schema = {
         "height": {
           "default": 720,
           "maximum": 750000,
-          "minimum": 200,
+          "minimum": 80,
           "title": "Height",
           "type": "integer"
         },
@@ -5974,7 +7673,7 @@ const schema = {
         "width": {
           "default": 1280,
           "maximum": 4096,
-          "minimum": 320,
+          "minimum": 120,
           "title": "Width",
           "type": "integer"
         }
@@ -6479,6 +8178,81 @@ const schema = {
       "title": "ParameterBinding",
       "type": "object"
     },
+    "ParameterElement": {
+      "additionalProperties": false,
+      "description": "A what-if control on the canvas (D18): a slider or a number box.\n\nMoving it changes only the reader's view. ``result`` names a calculated field\nthat uses the parameter; the card shows its value now and the change from the\nparameter's default, both computed by the server under the reader's role.",
+      "properties": {
+        "decorative": {
+          "default": false,
+          "title": "Decorative",
+          "type": "boolean"
+        },
+        "element_id": {
+          "format": "uuid",
+          "title": "Element Id",
+          "type": "string"
+        },
+        "geometry": {
+          "$ref": "#/$defs/Geometry"
+        },
+        "hidden": {
+          "default": false,
+          "title": "Hidden",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "parameter",
+          "default": "parameter",
+          "title": "Kind",
+          "type": "string"
+        },
+        "locked": {
+          "default": false,
+          "title": "Locked",
+          "type": "boolean"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "parameter_id": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "title": "Parameter Id",
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Result"
+        },
+        "style": {
+          "$ref": "#/$defs/ElementStyle"
+        },
+        "title": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "element_id",
+        "geometry",
+        "parameter_id"
+      ],
+      "title": "ParameterElement",
+      "type": "object"
+    },
     "ParameterInput": {
       "additionalProperties": false,
       "properties": {
@@ -6543,6 +8317,45 @@ const schema = {
         "values"
       ],
       "title": "ParameterInput",
+      "type": "object"
+    },
+    "ParametersReplace": {
+      "additionalProperties": false,
+      "description": "Replace the dashboard's what-if and field parameters (D18).",
+      "properties": {
+        "op": {
+          "const": "parameters.replace",
+          "default": "parameters.replace",
+          "title": "Op",
+          "type": "string"
+        },
+        "parameters": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "fields": "#/$defs/FieldParameter",
+                "what_if": "#/$defs/WhatIfParameter"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/WhatIfParameter"
+              },
+              {
+                "$ref": "#/$defs/FieldParameter"
+              }
+            ]
+          },
+          "maxItems": 16,
+          "title": "Parameters",
+          "type": "array"
+        }
+      },
+      "required": [
+        "parameters"
+      ],
+      "title": "ParametersReplace",
       "type": "object"
     },
     "Placement": {
@@ -6804,7 +8617,8 @@ const schema = {
                 "min",
                 "max",
                 "count",
-                "count_distinct"
+                "count_distinct",
+                "agg"
               ],
               "type": "string"
             },
@@ -6902,6 +8716,43 @@ const schema = {
       "title": "QueryColumn",
       "type": "object"
     },
+    "QueryContext": {
+      "additionalProperties": false,
+      "description": "The dashboard whose calculated fields and what-if parameters a query may use.\n\nThe server reads that dashboard revision as the caller; a caller who cannot\nread it cannot use its fields.",
+      "properties": {
+        "dashboard_id": {
+          "format": "uuid",
+          "title": "Dashboard Id",
+          "type": "string"
+        },
+        "draft": {
+          "default": true,
+          "title": "Draft",
+          "type": "boolean"
+        },
+        "revision": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "what_if": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/WhatIfValue"
+          },
+          "maxItems": 16,
+          "title": "What If",
+          "type": "array"
+        }
+      },
+      "required": [
+        "dashboard_id",
+        "revision"
+      ],
+      "title": "QueryContext",
+      "type": "object"
+    },
     "QueryDimension": {
       "additionalProperties": false,
       "properties": {
@@ -6947,7 +8798,8 @@ const schema = {
             "min",
             "max",
             "count",
-            "count_distinct"
+            "count_distinct",
+            "agg"
           ],
           "title": "Aggregation",
           "type": "string"
@@ -7265,6 +9117,15 @@ const schema = {
     "RevisionSummary": {
       "additionalProperties": false,
       "properties": {
+        "author_kind": {
+          "default": "person",
+          "enum": [
+            "person",
+            "astro"
+          ],
+          "title": "Author Kind",
+          "type": "string"
+        },
         "author_name": {
           "title": "Author Name",
           "type": "string"
@@ -7276,6 +9137,38 @@ const schema = {
         },
         "digest": {
           "title": "Digest",
+          "type": "string"
+        },
+        "publication_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publication Id"
+        },
+        "published_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Published At"
+        },
+        "release_notes": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Release Notes",
           "type": "string"
         },
         "revision": {
@@ -7689,6 +9582,17 @@ const schema = {
     "ShapeElement": {
       "additionalProperties": false,
       "properties": {
+        "adjust": {
+          "default": [],
+          "items": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "title": "Adjust",
+          "type": "array"
+        },
         "decorative": {
           "default": false,
           "title": "Decorative",
@@ -7713,6 +9617,23 @@ const schema = {
           "title": "Kind",
           "type": "string"
         },
+        "layer": {
+          "anyOf": [
+            {
+              "enum": [
+                "front",
+                "behind",
+                "background"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
+        },
         "locked": {
           "default": false,
           "title": "Locked",
@@ -7724,6 +9645,19 @@ const schema = {
           "title": "Name",
           "type": "string"
         },
+        "pinned_to": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pinned To"
+        },
         "shape": {
           "default": "rect",
           "enum": [
@@ -7731,13 +9665,54 @@ const schema = {
             "ellipse",
             "line",
             "pill",
-            "triangle"
+            "triangle",
+            "rounded-rect",
+            "diamond",
+            "pentagon",
+            "hexagon",
+            "arrow-right",
+            "arrow-left",
+            "arrow-up",
+            "arrow-down",
+            "arrow-left-right",
+            "arrow-striped",
+            "arrow-notched",
+            "arrow-pentagon",
+            "arrow-chevron",
+            "arrow-u-turn",
+            "arrow-curved",
+            "arrow-circular",
+            "flow-process",
+            "flow-decision",
+            "flow-data",
+            "flow-terminator",
+            "callout-rect",
+            "callout-rounded",
+            "callout-oval",
+            "star-5",
+            "star-4",
+            "seal",
+            "banner"
           ],
           "title": "Shape",
           "type": "string"
         },
         "style": {
           "$ref": "#/$defs/ElementStyle"
+        },
+        "text": {
+          "$ref": "#/$defs/RichText"
+        },
+        "text_style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShapeTextStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -7745,6 +9720,59 @@ const schema = {
         "geometry"
       ],
       "title": "ShapeElement",
+      "type": "object"
+    },
+    "ShapeTextStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "align": {
+          "default": "center",
+          "enum": [
+            "start",
+            "center",
+            "end"
+          ],
+          "title": "Align",
+          "type": "string"
+        },
+        "size": {
+          "default": 13,
+          "maximum": 96,
+          "minimum": 8,
+          "title": "Size",
+          "type": "integer"
+        },
+        "token": {
+          "default": "foreground",
+          "enum": [
+            "background",
+            "card",
+            "muted",
+            "accent",
+            "brand",
+            "primary",
+            "foreground",
+            "muted-foreground",
+            "border",
+            "surface-border",
+            "success",
+            "warning",
+            "destructive",
+            "chart-1",
+            "chart-2",
+            "chart-3",
+            "chart-4",
+            "chart-5",
+            "chart-6",
+            "chart-7",
+            "chart-8",
+            "chart-9"
+          ],
+          "title": "Token",
+          "type": "string"
+        }
+      },
+      "title": "ShapeTextStyle",
       "type": "object"
     },
     "SingleMeasureEncoding": {
@@ -7761,6 +9789,12 @@ const schema = {
           ],
           "default": null
         },
+        "comparison_label": {
+          "default": "",
+          "maxLength": 64,
+          "title": "Comparison Label",
+          "type": "string"
+        },
         "kind": {
           "const": "single_measure",
           "default": "single_measure",
@@ -7769,6 +9803,15 @@ const schema = {
         },
         "measure": {
           "$ref": "#/$defs/Measure"
+        },
+        "polarity": {
+          "default": "higher_is_better",
+          "enum": [
+            "higher_is_better",
+            "lower_is_better"
+          ],
+          "title": "Polarity",
+          "type": "string"
         },
         "target": {
           "anyOf": [
@@ -7783,6 +9826,17 @@ const schema = {
           ],
           "default": null,
           "title": "Target"
+        },
+        "trend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dimension"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -8162,6 +10216,107 @@ const schema = {
         "above"
       ],
       "title": "StackAbove",
+      "type": "object"
+    },
+    "StagePicture": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "size"
+      ],
+      "title": "StagePicture",
+      "type": "object"
+    },
+    "StagePictureAdd": {
+      "additionalProperties": false,
+      "description": "Add a stage picture to a dashboard, as an uploaded image is added.",
+      "properties": {
+        "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "stage_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Stage Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage_id",
+        "path"
+      ],
+      "title": "StagePictureAdd",
+      "type": "object"
+    },
+    "StagePictures": {
+      "additionalProperties": false,
+      "description": "The pictures and folders directly under ``prefix`` on one stage.",
+      "properties": {
+        "folders": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 500,
+          "title": "Folders",
+          "type": "array"
+        },
+        "pictures": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/StagePicture"
+          },
+          "maxItems": 500,
+          "title": "Pictures",
+          "type": "array"
+        },
+        "prefix": {
+          "default": "",
+          "maxLength": 1024,
+          "title": "Prefix",
+          "type": "string"
+        },
+        "stage_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Stage Id",
+          "type": "string"
+        },
+        "stage_name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Stage Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage_id",
+        "stage_name"
+      ],
+      "title": "StagePictures",
       "type": "object"
     },
     "StringValue": {
@@ -8559,6 +10714,31 @@ const schema = {
       "title": "TextWidget",
       "type": "object"
     },
+    "ThemeSet": {
+      "additionalProperties": false,
+      "description": "Set the dashboard's report theme (D3), or clear it to LakeSpace colours.",
+      "properties": {
+        "op": {
+          "const": "theme.set",
+          "default": "theme.set",
+          "title": "Op",
+          "type": "string"
+        },
+        "theme": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DashboardTheme"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ThemeSet",
+      "type": "object"
+    },
     "TimestampValue": {
       "additionalProperties": false,
       "properties": {
@@ -8594,6 +10774,15 @@ const schema = {
           },
           "maxItems": 16,
           "title": "Fields",
+          "type": "array"
+        },
+        "measures": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Measure"
+          },
+          "maxItems": 8,
+          "title": "Measures",
           "type": "array"
         },
         "visible": {
@@ -8806,6 +10995,19 @@ const schema = {
           "maxLength": 256,
           "title": "Title",
           "type": "string"
+        },
+        "tooltip_page_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tooltip Page Id"
         }
       },
       "required": [
@@ -8814,6 +11016,88 @@ const schema = {
         "chart_ref"
       ],
       "title": "VisualElement",
+      "type": "object"
+    },
+    "WhatIfParameter": {
+      "additionalProperties": false,
+      "description": "A number a reader moves to ask \"what if\" (D18). Formulas read it as ``[name]``.\n\nA percent parameter is entered as 0\u2013100 and reaches formulas as a fraction,\nso ``[refund_cut]`` at 20 % is 0.2.",
+      "properties": {
+        "control": {
+          "default": "slider",
+          "enum": [
+            "slider",
+            "input"
+          ],
+          "title": "Control",
+          "type": "string"
+        },
+        "default": {
+          "$ref": "#/$defs/DecimalValue"
+        },
+        "kind": {
+          "const": "what_if",
+          "default": "what_if",
+          "title": "Kind",
+          "type": "string"
+        },
+        "maximum": {
+          "$ref": "#/$defs/DecimalValue"
+        },
+        "minimum": {
+          "$ref": "#/$defs/DecimalValue"
+        },
+        "parameter_id": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "title": "Parameter Id",
+          "type": "string"
+        },
+        "step": {
+          "$ref": "#/$defs/DecimalValue"
+        },
+        "title": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "unit": {
+          "default": "number",
+          "enum": [
+            "number",
+            "percent"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "parameter_id",
+        "title",
+        "minimum",
+        "maximum",
+        "step",
+        "default"
+      ],
+      "title": "WhatIfParameter",
+      "type": "object"
+    },
+    "WhatIfValue": {
+      "additionalProperties": false,
+      "properties": {
+        "parameter_id": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "title": "Parameter Id",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/DecimalValue"
+        }
+      },
+      "required": [
+        "parameter_id",
+        "value"
+      ],
+      "title": "WhatIfValue",
       "type": "object"
     },
     "WidgetAdd": {
@@ -8980,6 +11264,18 @@ const schema = {
     }
   },
   "properties": {
+    "calculation_check": {
+      "$ref": "#/$defs/CalculationCheck"
+    },
+    "calculation_draft": {
+      "$ref": "#/$defs/CalculationDraft"
+    },
+    "calculation_draft_request": {
+      "$ref": "#/$defs/CalculationDraftRequest"
+    },
+    "calculation_result": {
+      "$ref": "#/$defs/CalculationResult"
+    },
     "chart": {
       "$ref": "#/$defs/ChartDefinition"
     },
@@ -9029,6 +11325,15 @@ const schema = {
     },
     "event_page": {
       "$ref": "#/$defs/EventPage"
+    },
+    "favorite_change": {
+      "$ref": "#/$defs/FavoriteChange"
+    },
+    "favorite_dashboards": {
+      "$ref": "#/$defs/FavoriteDashboards"
+    },
+    "function_doc": {
+      "$ref": "#/$defs/FunctionDoc"
     },
     "grant_state": {
       "$ref": "#/$defs/GrantState"
@@ -9086,6 +11391,12 @@ const schema = {
     },
     "sql_inspection": {
       "$ref": "#/$defs/SqlInspection"
+    },
+    "stage_picture_add": {
+      "$ref": "#/$defs/StagePictureAdd"
+    },
+    "stage_pictures": {
+      "$ref": "#/$defs/StagePictures"
     }
   },
   "required": [
@@ -9122,7 +11433,16 @@ const schema = {
     "event_page",
     "grant_state",
     "operation_receipt",
-    "revision_summary"
+    "revision_summary",
+    "favorite_dashboards",
+    "favorite_change",
+    "calculation_check",
+    "calculation_result",
+    "calculation_draft_request",
+    "calculation_draft",
+    "function_doc",
+    "stage_pictures",
+    "stage_picture_add"
   ],
   "title": "NativeContracts",
   "type": "object"

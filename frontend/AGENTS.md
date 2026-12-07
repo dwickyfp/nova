@@ -58,9 +58,39 @@ commands run from `frontend/`.
 
 ## Design and layout
 
-Read [DESIGN.md](../DESIGN.md) first. Its Nova tokens, surfaces, icon meanings,
-and lint gates take precedence over generic design-quality advice. Reuse the
-existing theme; do not add a parallel palette, theme, or component system.
+Read [DESIGN.md](../DESIGN.md) first. Its LakeSpace tokens, surfaces, type
+scale, icon meanings and lint gates (A1–A4) take precedence over generic
+design-quality advice. Reuse the existing theme; do not add a parallel palette,
+theme, or component system.
+
+LakeSpace is the only theme (DESIGN.md section 0). Every FigCraft asset of it
+is in [docs/design/lakespace/](../docs/design/lakespace/README.md):
+
+- the agent guide (`AGENTS.md`);
+- tokens, rules, inventory and states audit;
+- a light and a dark image of every frame (`screens/INDEX.md`);
+- the `.figcraft` file and its generator source.
+
+The cutover runs in stages recorded in the
+[implementation plan](../docs/design/lakespace/IMPLEMENTATION_PLAN.md):
+`theme.css` already holds the LakeSpace tokens, and pages are matched to their
+frames area by area.
+
+- **Building or changing a screen that LakeSpace draws:**
+  - Load the `lakespace-design` skill when it is available.
+  - Start at `docs/design/lakespace/AGENTS.md`.
+  - Find the screen by its ID in `screens/INDEX.md` and open its light and dark images.
+  - Follow `RULES.md` for its area.
+  - Build every open state listed in `STATES.md`.
+  - Take values from `tokens.json`, never from an image. DESIGN.md 2.7 lists
+    the few approved deviations.
+- **Verifying a screen:** compare the built page with the design frame in light
+  and dark, at the frame size. At Compact width, compare it with the
+  `Responsive ·` frames.
+- **Product names (owner decision, 2026-12-01):** the UI says LakeSpace for the
+  product, LakeStudio for Studio (the sidebar item keeps the frame's label
+  "Studio") and Astro for the assistant (formerly Neva). Code identifiers,
+  routes, API fields, package names and SQL keep their existing names.
 
 For route/page-shell/scroll changes, read the
 [Nova page-layout skill](../skills/lakespace-page-layout/SKILL.md). Console pages

@@ -10,6 +10,7 @@ import {
 const getThread = vi.fn();
 
 vi.mock("./thread-client", () => ({
+  setMessageFeedback: vi.fn(),
   getThread: (...args: unknown[]) => getThread(...args),
   listThreads: vi.fn(async () => ({ threads: [], count: 0 })),
   searchThreads: vi.fn(async () => ({ threads: [], count: 0 })),
@@ -209,6 +210,8 @@ describe("useAssistantTurn", () => {
       database: "analytics",
       schema: "public",
       role: "analyst",
+      // A1: Astro asks before running anything unless this chat allows read-only.
+      approval_mode: "need_approval",
     });
   });
 

@@ -451,6 +451,37 @@ async def test_process_factory_reserves_due_tasks_under_its_live_pg_lease(tasks,
         await database.close()
 
 
+async def test_run_tallies_carry_average_time_and_day_and_month_windows(tasks):
+    """Frames 08–08e: the Tasks figures read these windows from one grouped query."""
+    rows = [
+        # id, state, started hours ago, duration seconds
+        ("w-1", "success", 1, 40), ("w-2", "success", 3, 44), ("w-3", "failed", 2, 5),
+        ("w-4", "success", 30, 60), ("w-5", "failed", 40, 9),
+        ("w-6", "success", 24 * 40, 30), ("w-7", "cancelled", 5, None),
+    ]
+    # Only the migrator, as the owner and in maintenance, writes run rows directly.
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await _as_migrator(tasks, *(
+        ("INSERT INTO nova_meta.config_task_graph_runs "
+         "(id,graph_id,trigger_type,state,started_at,finished_at) VALUES "
+         "(%s,'g-tally','schedule',%s,now()-make_interval(hours=>%s),"
+         "now()-make_interval(hours=>%s)+make_interval(secs=>%s))",
+         (run_id, state, hours, hours, seconds))
+        for run_id, state, hours, seconds in rows
+    ))
+    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    async with tasks.transaction(read_only=True) as (repo, _):
+        rows = await repo.count_graph_runs_by_graph()
+        tally = next(row for row in rows if row["graph_id"] == "g-tally")
+    assert (tally["total"], tally["success"], tally["failed"]) == (7, 4, 2)
+    # Successful runs only: (40 + 44 + 60 + 30) / 4 seconds.
+    assert int(tally["avg_duration_ms"]) == 43500
+    assert (tally["runs_day"], tally["runs_prev_day"]) == (4, 2)
+    assert (tally["failed_day"], tally["failed_prev_day"]) == (1, 1)
+    assert (tally["success_30d"], tally["finished_30d"]) == (3, 5)
+    assert (tally["success_prev_30d"], tally["finished_prev_30d"]) == (1, 1)
+
+
 # ── W5 task transfers (R7) ───────────────────────────────────────────
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -29,6 +30,7 @@ from app.common.audit import write_audit_log
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import Additivity, SemanticModelIR
 from app.modules.agents.semantic.planning import SemanticPlan, SemanticPlanError
+from app.modules.assistant.ui_public import city_centre
 from app.modules.intelligence.contracts import (
     Confidence,
     Scope,
@@ -43,18 +45,22 @@ from app.modules.intelligence.metadata_repository import user_actor
 from app.modules.intelligence.newsroom_cache import proof_cache
 from app.modules.intelligence.newsroom_contracts import (
     BusinessRule,
+    Condition,
     Driver,
     Edition,
     Narrative,
     NewsConfig,
+    NewsPreferences,
     NewsSettings,
     ProofGroup,
     SeriesPoint,
     Story,
+    StoryEvent,
     StoryProof,
     StorySlice,
 )
 from app.modules.intelligence.newsroom_feedback import feedback_store, rank
+from app.modules.intelligence.newsroom_preferences import DefaultPreferences, preference_store
 from app.modules.intelligence.schedules import configure_schedule
 from app.modules.intelligence.semantic_views import semantic_view_service
 from app.modules.ml_engine.analysis import detect_change
@@ -166,7 +172,7 @@ def daily_plan(config: NewsConfig, metric: str, dimension: str | None, day: date
 
 
 def proof_groups(config: NewsConfig, day: date) -> list[ProofGroup]:
-    return [
+    groups = [
         ProofGroup(
             key=group_key(metric, dimension),
             metric=metric,
@@ -176,6 +182,122 @@ def proof_groups(config: NewsConfig, day: date) -> list[ProofGroup]:
         for metric in config.metrics
         for dimension in [None, *config.slice_dimensions]
     ]
+    if config.event_dimension:
+        event = config.event_dimension
+        for dimension in [None, *config.slice_dimensions]:
+            plan = daily_plan(config, config.count_metric, dimension, day)
+            plan["dimensions"] = [*plan["dimensions"], event]
+            groups.append(
+                ProofGroup(
+                    key=fingerprint([config.count_metric, dimension, event])[:16],
+                    metric=config.count_metric,
+                    dimension=dimension,
+                    event=event,
+                    plan=plan,
+                )
+            )
+    return groups
+
+
+@dataclass
+class EventRows:
+    """A business-event query: each slice value's leading event value per day."""
+
+    columns: list[str]
+    rows: list[list]
+    leading: dict[str | None, dict[date, str]] = field(default_factory=dict)
+
+    def digest(self) -> tuple[str, int]:
+        return row_digest(self.columns, self.rows), len(self.rows)
+
+
+def read_events(group: ProofGroup, config: NewsConfig, result: dict) -> EventRows | None:
+    """Parse an event query; ``None`` when it cannot serve as a complete proof."""
+    if result.get("truncated") or group.event is None:
+        return None
+    columns = list(result["columns"])
+    known = {config.count_metric, group.dimension, group.event}
+    time_columns = [name for name in columns if name not in known]
+    if (
+        len(time_columns) != 1
+        or config.count_metric not in columns
+        or group.event not in columns
+        or (group.dimension is not None and group.dimension not in columns)
+    ):
+        return None
+    index = {name: columns.index(name) for name in columns}
+    parsed = EventRows(columns=columns, rows=[list(row) for row in result["rows"]])
+    counts: dict[tuple[str | None, date], dict[str, int]] = {}
+    for row in parsed.rows:
+        value = None
+        if group.dimension is not None:
+            if row[index[group.dimension]] is None:
+                continue
+            value = str(row[index[group.dimension]])
+        event, count = row[index[group.event]], row[index[config.count_metric]]
+        if event is None or count is None:
+            continue
+        key = (value, _day(row[index[time_columns[0]]]))
+        counts.setdefault(key, {})[str(event)] = int(count)
+    for (value, day), by_event in counts.items():
+        # The value most records carry that day; ties go to the name, so it is stable.
+        lead = min(by_event, key=lambda item: (-by_event[item], item))
+        parsed.leading.setdefault(value, {})[day] = lead
+    return parsed
+
+
+def story_events(
+    leading: dict[date, str], dimension: str, start: date, end: date
+) -> list[StoryEvent]:
+    """Each day in ``[start, end]`` whose leading value differs from the day before."""
+    events = []
+    days = sorted(leading)
+    for before, after in zip(days, days[1:], strict=False):
+        if after < start or after > end or (after - before).days != 1:
+            continue
+        if leading[after] != leading[before]:
+            events.append(
+                StoryEvent(
+                    date=after, dimension=dimension, value=leading[after], previous=leading[before]
+                )
+            )
+    return events[-8:]
+
+
+def driver_of(
+    dimension: str,
+    value: str,
+    series: dict[date, tuple[float, int]],
+    baseline_dates: list[date],
+    day: date,
+) -> Driver:
+    before = median([series.get(item, (0.0, 0))[0] for item in baseline_dates])
+    after = series.get(day, (0.0, 0))[0]
+    return Driver(
+        dimension=dimension,
+        value=value,
+        before=before,
+        after=after,
+        change=after - before,
+        weeks=[series.get(item, (0.0, 0))[0] for item in reversed(baseline_dates)] + [after],
+    )
+
+
+def peer_series(rows: GroupRows, value: str, dates: list[date]) -> list[SeriesPoint]:
+    """The other values of a slice's dimension per day: their average, their summed count."""
+    others = [series for other, series in rows.series.items() if other not in (None, value)]
+    points = []
+    for day in dates:
+        found = [series[day] for series in others if day in series]
+        if found:
+            points.append(
+                SeriesPoint(
+                    date=day,
+                    value=sum(amount for amount, _ in found) / len(found),
+                    count=sum(count for _, count in found),
+                )
+            )
+    return points
 
 
 @dataclass
@@ -307,6 +429,74 @@ def story_highlights(story: Story) -> list[dict]:
     ] + [{"text": text, "kind": "subject"} for text in subjects]
 
 
+def edition_conditions(
+    config: NewsConfig,
+    ir: SemanticModelIR,
+    groups: list[ProofGroup],
+    parsed: dict[str, GroupRows],
+    day: date,
+    polarity: Mapping[str, str],
+) -> list[Condition]:
+    """The whole-view total of each News metric on ``day``, with its proof."""
+    conditions = []
+    baseline_dates = [day - timedelta(weeks=week) for week in range(1, config.baseline_weeks + 1)]
+    for group in groups:
+        rows = parsed.get(group.key)
+        if rows is None or group.dimension is not None:
+            continue
+        series = rows.series.get(None)
+        if not series or day not in series:
+            continue
+        digest, count = rows.digest(None)
+        if count < 1:
+            continue
+        value = series[day][0]
+        before = median([series.get(item, (0.0, 0))[0] for item in baseline_dates])
+        metric = ir.metric(group.metric)
+        conditions.append(
+            Condition(
+                metric=group.metric,
+                metric_label=label(group.metric),
+                unit=(metric.unit if metric else None) or None,
+                value=value,
+                before=before,
+                change=value - before,
+                relative_change=(value - before) / abs(before) if before else None,
+                impact=impact(polarity.get(group.metric), value - before),
+                series=[
+                    SeriesPoint(date=item, value=amount, count=records)
+                    for item, (amount, records) in sorted(series.items())
+                ][-64:],
+                proof=StoryProof(group_key=group.key, scope="total", digest=digest, rows=count),
+            )
+        )
+    return conditions[:3]
+
+
+def verification(story: Story) -> list[dict]:
+    """The governed queries a reader reproduced to see the story, by what they read."""
+    checks = []
+    for proof in story.proofs:
+        dimension = (
+            story.slice.dimension
+            if proof.scope == "slice" and story.slice
+            else story.drivers[0].dimension
+            if proof.scope == "group" and story.drivers
+            else None
+        )
+        checks.append(
+            {
+                "metric": story.metric,
+                "metric_label": story.metric_label,
+                "dimension": dimension,
+                "dimension_label": label(dimension) if dimension else None,
+                "scope": proof.scope,
+                "rows": proof.rows,
+            }
+        )
+    return checks
+
+
 def story_slots(story: Story, config: NewsConfig) -> dict[str, str]:
     """Every number a narrative may state, already formatted from proven rows."""
     weekday = story.edition_date.strftime("%A")
@@ -431,6 +621,9 @@ def public_story(story: Story) -> dict:
             "rank",
             "series",
             "drivers",
+            "peers",
+            "comparison",
+            "events",
             "narrative",
             "business_rules",
             "narrative_source",
@@ -440,7 +633,28 @@ def public_story(story: Story) -> dict:
         "semantic_version": story.semantic.version,
         "confidence": story.confidence.label,
         "highlights": story_highlights(story),
+        "verified_queries": len(story.proofs),
+        "verification": verification(story),
+        "places": story_places(story),
     }
+
+
+def story_places(story: Story) -> dict[str, list[float]]:
+    """Map centres for the city values a story names, from the city reference.
+
+    Only values of the slice, its peers and the drivers are placed, so a map never shows
+    a place the story did not already prove. Empty unless two or more values
+    are known cities: one dot is not a map.
+    """
+    values = [driver.value for driver in [*story.drivers, *story.peers]]
+    if story.slice is not None:
+        values.append(story.slice.value)
+    places = {}
+    for value in values:
+        centre = city_centre(value)
+        if centre is not None:
+            places[value] = [centre[0], centre[1]]
+    return places if len(places) >= 2 else {}
 
 
 def validate_config(ir: SemanticModelIR, config: NewsConfig) -> None:
@@ -462,6 +676,13 @@ def validate_config(ir: SemanticModelIR, config: NewsConfig) -> None:
         if dimension is None or dimension.is_time:
             raise HTTPException(
                 status_code=422, detail=f"Dimension {name!r} is not available for News"
+            )
+    if config.event_dimension is not None:
+        event = ir.field(config.event_dimension)
+        if event is None or event.is_time:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Dimension {config.event_dimension!r} cannot mark News events",
             )
     for group in proof_groups(config, date(2026, 1, 1)):
         try:
@@ -530,6 +751,7 @@ class NewsroomService:
         judge=None,
         feedback=feedback_store,
         cache=None,
+        preferences=None,
     ):
         self.service = service
         self.semantic = semantic
@@ -539,6 +761,7 @@ class NewsroomService:
         self.judge = judge
         self.feedback = feedback
         self.cache = cache
+        self.preferences = preferences if preferences is not None else DefaultPreferences()
 
     # ── Settings ────────────────────────────────────────────────────────────
 
@@ -644,12 +867,30 @@ class NewsroomService:
 
     async def _detect(
         self, ref: SemanticRef, config: NewsConfig, day: date, user: dict, budget: CycleBudget
-    ) -> tuple[list[ProofGroup], dict[str, GroupRows], list[Candidate], list[str]]:
+    ) -> tuple[
+        list[ProofGroup],
+        dict[str, GroupRows],
+        list[Candidate],
+        list[str],
+        dict[str | None, tuple[ProofGroup, EventRows]],
+    ]:
         groups, parsed, candidates, warnings = [], {}, [], []
+        events: dict[str | None, tuple[ProofGroup, EventRows]] = {}
         for group in proof_groups(config, day):
             result, _ = await self.service.query(
                 ref, SemanticPlan.from_dict(group.plan), user, budget
             )
+            if group.event is not None:
+                event_found = read_events(group, config, result)
+                if event_found is None:
+                    warnings.append(
+                        f"{label(group.event)} events by {group.dimension or 'day'}: "
+                        "the result is too large for one edition query"
+                    )
+                elif event_found.rows:
+                    groups.append(group)
+                    events[group.dimension] = (group, event_found)
+                continue
             rows = read_group(group, config, result)
             name = f"{group.metric} by {group.dimension or 'day'}"
             if rows is None:
@@ -666,7 +907,7 @@ class NewsroomService:
                 found = detect_slice(series, config, day)
                 if found and found[0]["detected"]:
                     candidates.append(Candidate(group, value, found[0], rows, found[1]))
-        return groups, parsed, candidates, warnings
+        return groups, parsed, candidates, warnings, events
 
     def _story(
         self,
@@ -676,7 +917,9 @@ class NewsroomService:
         config: NewsConfig,
         ir: SemanticModelIR,
         parsed: dict[str, GroupRows],
+        event_rows: dict[str | None, tuple[ProofGroup, EventRows]] | None = None,
     ) -> Story:
+        event_rows = event_rows or {}
         group, detection, day = candidate.group, candidate.detection, edition.edition_date
         sliced = (
             StorySlice(dimension=group.dimension, value=candidate.value)
@@ -696,28 +939,61 @@ class NewsroomService:
         drivers: list[Driver] = []
         if sliced is None and config.slice_dimensions:
             driver_group = group_key(group.metric, config.slice_dimensions[0])
-            rows = parsed.get(driver_group)
-            if rows and rows.rows:
-                for value, series in rows.series.items():
+            driver_rows = parsed.get(driver_group)
+            if driver_rows and driver_rows.rows:
+                for value, values in driver_rows.series.items():
                     if value is None:
                         continue
-                    before = median(
-                        [series.get(item, (0.0, 0))[0] for item in candidate.baseline_dates]
-                    )
-                    after = series.get(day, (0.0, 0))[0]
                     drivers.append(
-                        Driver(
-                            dimension=config.slice_dimensions[0],
-                            value=value,
-                            before=before,
-                            after=after,
-                            change=after - before,
+                        driver_of(
+                            config.slice_dimensions[0],
+                            value,
+                            values,
+                            candidate.baseline_dates,
+                            day,
                         )
                     )
                 drivers = sorted(drivers, key=lambda item: -abs(item.change))[:8]
-                whole, total = rows.digest(whole=True)
+                whole, total = driver_rows.digest(whole=True)
                 proofs.append(
                     StoryProof(group_key=driver_group, scope="group", digest=whole, rows=total)
+                )
+        series = [
+            SeriesPoint(date=item, value=value, count=count)
+            for item, (value, count) in sorted(candidate.rows.series[candidate.value].items())
+        ]
+        peers: list[Driver] = []
+        comparison: list[SeriesPoint] = []
+        peer_proof = None
+        if sliced is not None and len(candidate.rows.series) > 1:
+            peers = sorted(
+                (
+                    driver_of(sliced.dimension, value, other, candidate.baseline_dates, day)
+                    for value, other in candidate.rows.series.items()
+                    if value is not None and value != sliced.value
+                ),
+                key=lambda item: -abs(item.after),
+            )[:100]
+            comparison = peer_series(
+                candidate.rows, sliced.value, [point.date for point in series]
+            )
+            whole, total = candidate.rows.digest(whole=True)
+            peer_proof = StoryProof(group_key=group.key, scope="group", digest=whole, rows=total)
+        events: list[StoryEvent] = []
+        event_proof = None
+        found_events = event_rows.get(group.dimension) if config.event_dimension else None
+        if found_events is not None and config.event_dimension and series:
+            event_group, event_parsed = found_events
+            events = story_events(
+                event_parsed.leading.get(candidate.value, {}),
+                config.event_dimension,
+                series[0].date,
+                day,
+            )
+            if events:
+                whole, total = event_parsed.digest()
+                event_proof = StoryProof(
+                    group_key=event_group.key, scope="group", digest=whole, rows=total
                 )
         dedup = fingerprint(
             [
@@ -750,11 +1026,13 @@ class NewsroomService:
             rank=rank,
             confidence=Confidence(dimension="detection", method=DETECTION_METHOD, label="medium"),
             proofs=proofs,
-            series=[
-                SeriesPoint(date=item, value=value, count=count)
-                for item, (value, count) in sorted(candidate.rows.series[candidate.value].items())
-            ],
+            series=series,
             drivers=drivers,
+            peers=peers,
+            comparison=comparison,
+            peer_proof=peer_proof,
+            events=events,
+            event_proof=event_proof,
             narrative=Narrative(
                 headline="-", deck="-", what_happened="-", why_it_matters="-", what_to_check="-"
             ),
@@ -796,13 +1074,24 @@ class NewsroomService:
             start=datetime.combine(day, time.min, zone),
             end=datetime.combine(day + timedelta(days=1), time.min, zone),
         )
-        groups, parsed, candidates, warnings = await self._detect(ref, config, day, user, budget)
+        groups, parsed, candidates, warnings, events = await self._detect(
+            ref, config, day, user, budget
+        )
         scope = Scope.from_user(user).model_copy(update={"session_id": None})
         edition_id = fingerprint([view_id, day.isoformat(), scope.principal, scope.active_role])
         polarity = await self._polarity(view_id, ref, config, ir, scope, budget)
         async with metadata_lock(f"newsroom:{view_id}"):
             prior = await self.repository.get("editions", edition_id, scope, Edition)
+            number = prior.number if prior is not None else None
+            if prior is None:
+                latest = await self.repository.latest_edition(view_id, scope, Edition)
+                if latest is None:
+                    number = 1
+                elif latest.edition_date < day:
+                    number = (latest.number or 0) + 1
             edition = Edition(
+                number=number,
+                conditions=edition_conditions(config, ir, groups, parsed, day, polarity),
                 polarity=polarity,
                 id=edition_id,
                 scope=scope,
@@ -819,7 +1108,7 @@ class NewsroomService:
             for rank, candidate in enumerate(
                 rank_candidates(candidates, config.max_stories), start=1
             ):
-                story = self._story(candidate, rank, edition, config, ir, parsed)
+                story = self._story(candidate, rank, edition, config, ir, parsed, events)
                 old = await self.repository.get("stories", story.id, scope, Story)
                 if old and [item.digest for item in old.proofs] == [
                     item.digest for item in story.proofs
@@ -969,7 +1258,7 @@ class NewsroomService:
         """Run every proof query of the edition as the reader."""
         gate = asyncio.Semaphore(_READER_CONCURRENCY)
 
-        async def run(group: ProofGroup) -> GroupRows | None:
+        async def run(group: ProofGroup) -> GroupRows | EventRows | None:
             async with gate:
                 try:
                     result, _ = await self.service.query(
@@ -977,6 +1266,8 @@ class NewsroomService:
                     )
                 except (HTTPException, SemanticPlanError, TimeoutError):
                     return None
+            if group.event is not None:
+                return read_events(group, config, result)
             return read_group(group, config, result)
 
         digests: dict[tuple[str, str, str | None], tuple[str, int]] = {}
@@ -984,13 +1275,35 @@ class NewsroomService:
         for group, rows in zip(edition.groups, results, strict=True):
             if rows is None:
                 continue
-            if group.dimension is None:
+            if isinstance(rows, EventRows):
+                digests[(group.key, "group", None)] = rows.digest()
+            elif group.dimension is None:
                 digests[(group.key, "total", None)] = rows.digest(None)
             else:
                 digests[(group.key, "group", None)] = rows.digest(whole=True)
                 for value in rows.by_value:
                     digests[(group.key, "slice", value)] = rows.digest(value)
         return digests
+
+    @staticmethod
+    def _with_context(story: Story, digests: dict) -> Story:
+        """Drop the peers and events a reader cannot reproduce in full.
+
+        Comparison and events need every value of the dimension; a reader whose
+        row filter shows only their own slice still reads the story itself.
+        """
+
+        def holds(proof: StoryProof | None) -> bool:
+            return proof is not None and digests.get(
+                (proof.group_key, proof.scope, proof.value)
+            ) == (proof.digest, proof.rows)
+
+        update: dict = {}
+        if story.peer_proof is not None and not holds(story.peer_proof):
+            update |= {"peers": [], "comparison": [], "peer_proof": None}
+        if story.event_proof is not None and not holds(story.event_proof):
+            update |= {"events": [], "event_proof": None}
+        return story.model_copy(update=update) if update else story
 
     @staticmethod
     def _proven(story: Story, digests: dict) -> bool:
@@ -1074,8 +1387,8 @@ class NewsroomService:
 
     async def _visible(
         self, view: dict, user: dict, day: date | None, *, only: str | None = None
-    ) -> tuple[Edition, list[Story]] | None:
-        """The stories of one view that this reader proves, or ``None``."""
+    ) -> tuple[Edition, list[Story], list[Condition]] | None:
+        """The stories and conditions of one view that this reader proves, or ``None``."""
         config = self._stored_config(view)
         if not view.get("news_enabled") or config is None or not config.execution_user:
             return None
@@ -1091,7 +1404,11 @@ class NewsroomService:
                 return None
         if target is not None and (self.cache is None or not self.cache.enabled):
             # Nothing is kept, so prove only the groups this one story names.
-            needed = {proof.group_key for proof in target.proofs}
+            needed = {
+                proof.group_key
+                for proof in [*target.proofs, target.peer_proof, target.event_proof]
+                if proof is not None
+            }
             readable, digests = await self._prove(
                 view,
                 edition.model_copy(
@@ -1110,39 +1427,77 @@ class NewsroomService:
             stories = await self.repository.edition_stories(
                 edition.story_ids, edition.scope, Story, actor=user_actor(user)
             )
-        return edition, sorted(
-            (story for story in stories if self._proven(story, digests)),
-            key=lambda story: story.rank,
+        conditions = [
+            condition
+            for condition in edition.conditions
+            if digests.get((condition.proof.group_key, "total", None))
+            == (condition.proof.digest, condition.proof.rows)
+        ]
+        return (
+            edition,
+            sorted(
+                (
+                    self._with_context(story, digests)
+                    for story in stories
+                    if self._proven(story, digests)
+                ),
+                key=lambda story: story.rank,
+            ),
+            conditions,
         )
 
     async def newspaper(self, user: dict, *, day: date | None = None) -> dict:
         views = (await self.semantic.news_views())[:_MAX_VIEWS]
+        preferences = await self.preferences.get(user)
         # Each view is proven on its own budget, so the views are read side by side.
         found = await asyncio.gather(*(self._visible(view, user, day) for view in views))
         significance = await _significance(
             [story for result in found if result for story in result[1]], user
         )
-        sections = [
-            {
-                "view_id": view["id"],
-                "name": view["name"],
-                "edition_date": edition.edition_date.isoformat(),
-                "pressed_at": edition.pressed_at.isoformat(),
-                "stories": [
-                    public_story(story)
-                    | {"view_name": view["name"]}
-                    | ({"significance": significance[story.id]} if story.id in significance else {})
-                    for story in stories
-                ],
-            }
-            for view, (edition, stories) in (
-                (view, result) for view, result in zip(views, found, strict=True) if result
+        hidden = set(preferences.hidden)
+        sections = []
+        for view, result in zip(views, found, strict=True):
+            if not result:
+                continue
+            edition, stories, conditions = result
+            config = self._stored_config(view)
+            sections.append(
+                {
+                    "view_id": view["id"],
+                    "name": view["name"],
+                    "edition_date": edition.edition_date.isoformat(),
+                    "pressed_at": edition.pressed_at.isoformat(),
+                    "number": edition.number,
+                    "checks": len(edition.groups),
+                    "timezone": config.timezone if config else None,
+                    "paper_name": config.paper_name if config else None,
+                    # The next day closes at the end of the following window; the
+                    # first cycle after that presses its edition.
+                    "next_edition_at": (edition.window.end + timedelta(days=1)).isoformat(),
+                    "hidden": view["id"] in hidden,
+                    "conditions": [
+                        condition.model_dump(mode="json", exclude={"proof"})
+                        for condition in conditions
+                    ],
+                    "stories": [
+                        public_story(story)
+                        | {"view_name": view["name"]}
+                        | (
+                            {"significance": significance[story.id]}
+                            if story.id in significance
+                            else {}
+                        )
+                        for story in stories
+                    ],
+                }
             )
-        ]
+        # The reader's desk order; desks they never placed keep the edition's order.
+        place = {view_id: index for index, view_id in enumerate(preferences.order)}
+        sections.sort(key=lambda section: place.get(section["view_id"], len(place)))
         # One order across every view the reader can see; the first is their head story.
         ranked = rank(
             [story for section in sections for story in section["stories"]],
-            await self.feedback.rows(user),
+            await self.feedback.rows(user) if preferences.learn else [],
         )
         for section in sections:
             section["stories"] = [
@@ -1150,12 +1505,113 @@ class NewsroomService:
             ]
         shown = sum(len(section["stories"]) for section in sections)
         await self._audit_read(user, "READ_NEWSPAPER", "newspaper", "SUCCESS", "ALLOW", shown)
+        edition_date = max((section["edition_date"] for section in sections), default=None)
+        read = (
+            await self.preferences.read(user, date.fromisoformat(edition_date))
+            if edition_date
+            else set()
+        )
+        visible = {story["id"] for story in ranked}
+        numbers = [section["number"] for section in sections if section["number"]]
         return {
-            "edition_date": max(
-                (section["edition_date"] for section in sections), default=None
-            ),
+            "edition_date": edition_date,
+            "edition_number": max(numbers, default=None),
             "sections": sections,
+            "read": sorted(read & visible),
+            "preferences": preferences.model_dump(mode="json"),
         }
+
+    async def editions(self, user: dict, *, month: date) -> dict:
+        """The edition days of one month across the views this reader may read.
+
+        A day lists its edition number. Its critical and material counts and its
+        lead headline appear only when the reader has a current proof of that
+        edition (they opened it recently), so the calendar never reveals a story
+        the reader has not proven.
+        """
+        start = month.replace(day=1)
+        end = (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        days: dict[str, dict] = {}
+        for view in (await self.semantic.news_views())[:_MAX_VIEWS]:
+            config = self._stored_config(view)
+            if not view.get("news_enabled") or config is None or not config.execution_user:
+                continue
+            scope = Scope(
+                principal=config.execution_user,
+                active_role=config.execution_role,
+                security_context_version=1,
+            )
+            editions = await self.repository.editions_between(
+                view["id"], scope, start, end, Edition, actor=user_actor(user)
+            )
+            if not editions:
+                continue
+            try:
+                await self.service.authorize_semantic(
+                    editions[-1].semantic, user, budget=CycleBudget()
+                )
+            except HTTPException:
+                continue
+            for edition in editions:
+                entry = days.setdefault(
+                    edition.edition_date.isoformat(),
+                    {
+                        "date": edition.edition_date.isoformat(),
+                        "number": None,
+                        "critical": None,
+                        "material": None,
+                        "lead": None,
+                    },
+                )
+                if edition.number:
+                    entry["number"] = max(entry["number"] or 0, edition.number)
+                cached = (
+                    await self.cache.get(user, view["id"], edition)
+                    if self.cache is not None and self.cache.enabled
+                    else None
+                )
+                if not cached or not cached["readable"]:
+                    continue
+                stories = [
+                    story
+                    for story in await self.repository.edition_stories(
+                        edition.story_ids, edition.scope, Story, actor=user_actor(user)
+                    )
+                    if self._proven(story, cached["digests"])
+                ]
+                critical = sum(story.severity == "critical" for story in stories)
+                entry["critical"] = (entry["critical"] or 0) + critical
+                entry["material"] = (entry["material"] or 0) + len(stories) - critical
+                if stories:
+                    lead = min(
+                        stories, key=lambda story: (story.severity != "critical", story.rank)
+                    )
+                    if entry["lead"] is None or (
+                        lead.severity == "critical" and entry["lead"]["severity"] != "critical"
+                    ):
+                        entry["lead"] = {
+                            "headline": lead.narrative.headline,
+                            "severity": lead.severity,
+                        }
+        await self._audit_read(user, "READ_EDITIONS", "newspaper", "SUCCESS", "ALLOW", len(days))
+        return {
+            "month": start.isoformat()[:7],
+            "days": [days[key] for key in sorted(days)],
+        }
+
+    async def preferences_for(self, user: dict) -> dict:
+        return (await self.preferences.get(user)).model_dump(mode="json")
+
+    async def set_preferences(self, user: dict, preferences: NewsPreferences) -> dict:
+        saved = await self.preferences.save(user, preferences)
+        await self._audit_read(user, "SET_NEWS_PREFERENCES", "newspaper", "SUCCESS", "ALLOW", 0)
+        return saved.model_dump(mode="json")
+
+    async def mark_read(self, story_id: str, user: dict) -> dict:
+        """Remember that the reader opened a story they can read now."""
+        story = await self.story(story_id, user)
+        await self.preferences.mark(user, date.fromisoformat(story["edition_date"]), story["id"])
+        return {"id": story["id"], "read": True}
 
     async def _proven_story(self, story_id: str, user: dict):
         """The story, its view and edition when ``user`` reproduces every proof now."""
@@ -1185,6 +1641,7 @@ class NewsroomService:
         return public_story(story) | {
             "view_name": view["name"],
             "pressed_at": edition.pressed_at.isoformat(),
+            "edition_number": edition.number,
         }
 
     async def react(self, story_id: str, reaction: str | None, user: dict) -> dict:
@@ -1239,4 +1696,6 @@ async def _model_judge(ir, metric):
     return await judge_polarity(ir, metric)
 
 
-newsroom_service = NewsroomService(writer=_model_writer, judge=_model_judge, cache=proof_cache)
+newsroom_service = NewsroomService(
+    writer=_model_writer, judge=_model_judge, cache=proof_cache, preferences=preference_store
+)

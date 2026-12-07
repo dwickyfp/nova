@@ -70,6 +70,21 @@ async def stream_backlog(database: str, name: str, user: dict = current_user) ->
         raise _http(exc) from None
 
 
+@router.get("/{database}/{name}/insights")
+async def stream_insights(
+    database: str, name: str, tz: str | None = None, user: dict = current_user
+) -> dict[str, Any]:
+    """Waiting changes by kind, changes per hour and rows applied today. Counts only."""
+    from app.core.timezones import zone_name_or_utc
+
+    try:
+        return await stream_service.insights(
+            StreamName(database, name), _caller(user), zone=zone_name_or_utc(tz)
+        )
+    except StreamError as exc:
+        raise _http(exc) from None
+
+
 @router.get("/{database}/{name}/consumptions")
 async def stream_consumptions(
     database: str, name: str, limit: int = 50, user: dict = current_user

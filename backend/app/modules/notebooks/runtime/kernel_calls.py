@@ -29,8 +29,9 @@ def rotate(credential_path: str) -> str:
     return _call("rotate", {"credential_path": credential_path})
 
 
-def begin(execution_id: str) -> str:
-    return _call("begin", {"execution_id": execution_id})
+def begin(execution_id: str, *, database: str | None = None) -> str:
+    """Start an execution; ``database`` is where unqualified table names resolve."""
+    return _call("begin", {"execution_id": execution_id, "database": database})
 
 
 def end() -> str:

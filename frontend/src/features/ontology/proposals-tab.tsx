@@ -61,7 +61,7 @@ const SOURCE_LABEL: Record<Proposal['source'], string> = {
   AGENT: 'Suggested by an agent',
   AUTOPILOT: 'Suggested by Autopilot',
   NEWS: 'Suggested from News',
-  ENGINE: 'Derived by Nova, sent',
+  ENGINE: 'Derived by LakeSpace, sent',
 }
 
 export function ProposalsTab() {
@@ -183,7 +183,7 @@ function ProposalCard({
   })
 
   return (
-    <article className='rounded-lg border bg-card p-4'>
+    <article className='rounded-xl border bg-card p-4'>
       <header className='flex flex-wrap items-start justify-between gap-2'>
         <div className='min-w-0'>
           <h3 className='font-medium break-words'>{proposal.title}</h3>

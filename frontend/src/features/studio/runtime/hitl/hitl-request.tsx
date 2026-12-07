@@ -1,6 +1,5 @@
 import { useId, useState } from "react";
 import { Ban, Check, ChevronDown, Clock, Loader2, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { HitlPart } from "../turn-reducer";
 import { hitlKind } from "./registry";
@@ -12,7 +11,7 @@ const DEFAULT_SUMMARY: Record<Exclude<HitlStatus, "pending">, string> = {
   allowed: "You allowed this action",
   denied: "You denied this action",
   edited: "You edited the request and ran it",
-  refused: "Nova refused the edited request",
+  refused: "LakeSpace refused the edited request",
   expired: "The request expired",
   cancelled: "Stopped before you answered",
 };
@@ -24,20 +23,13 @@ function statusIcon(status: HitlStatus) {
   return Check;
 }
 
-function expiryText(expiresAt?: string): string | null {
-  if (!expiresAt) return null;
-  const date = new Date(expiresAt);
-  if (Number.isNaN(date.getTime())) return null;
-  return `Waiting for you until ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-}
-
 /** What a settled request asked and how it was answered, for the expanded line. */
 function Details({ request, part }: { request: HitlRequestSpec; part: HitlPart }) {
   const edited = part.answer?.edited as Record<string, string> | undefined;
   const reason = typeof part.answer?.reason === "string" ? part.answer.reason : null;
   return (
-    <div className="mt-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
-      <p className="font-medium break-words">{request.title}</p>
+    <div className="mt-2 rounded-[10px] border border-border bg-subtle p-3 type-body">
+      <p className="type-body-medium break-words">{request.title}</p>
       {"detail" in request && request.detail ? (
         <p className="mt-1 text-muted-foreground break-words">{request.detail}</p>
       ) : null}
@@ -82,7 +74,7 @@ export function HitlRequest({
   const answerable = live && Boolean(definition);
 
   if (part.status === "pending" && answerable && request && definition) {
-    const { Body, Icon } = definition;
+    const { Body } = definition;
     const submit = async (body: HitlAnswerBody) => {
       if (busy) return;
       setBusy(true);
@@ -94,51 +86,39 @@ export function HitlRequest({
         setBusy(false);
       }
     };
-    const expiry = expiryText(part.expiresAt);
+    // L8: the question reads as the agent's own words above a card holding
+    // only what is answered, which ends in the kind's actions row.
     return (
       <section
         aria-labelledby={titleId}
         data-testid="hitl-request"
         data-kind={part.kind}
-        className="nova-chat-item rounded-xl border border-border bg-card p-3 sm:p-4"
+        className="nova-chat-item flex flex-col gap-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Icon aria-hidden="true" className="size-4 text-brand" />
-            {definition.label}
-          </span>
-          {expiry ? <span>{expiry}</span> : null}
-        </div>
-        <h3 id={titleId} className="mt-2 text-sm font-medium break-words">
+        <p id={titleId} className="type-body-prose text-foreground break-words">
           {request.title}
-        </h3>
-        {"detail" in request && request.detail ? (
-          <p className="mt-1 text-sm text-muted-foreground break-words">{request.detail}</p>
-        ) : null}
-        <Body request={request as never} submit={submit} busy={busy} titleId={titleId} />
-        {busy && !error ? (
-          <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
-            <Loader2 aria-hidden="true" className="size-3 animate-spin" />
-            Sending your answer…
-          </p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="mt-2 text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
-        {definition.skippable ? (
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="mt-1 h-auto px-0 text-xs text-muted-foreground"
-            disabled={busy}
-            onClick={() => void submit({ action: "decline" })}
-          >
-            Skip, let the agent assume
-          </Button>
-        ) : null}
+          {"detail" in request && request.detail ? ` ${request.detail}` : null}
+        </p>
+        <div className="flex flex-col gap-3 rounded-(--radius-card) border border-border bg-surface px-4 py-3.5">
+          <Body
+            request={request as never}
+            submit={submit}
+            busy={busy}
+            titleId={titleId}
+            onSkip={definition.skippable ? () => void submit({ action: "decline" }) : undefined}
+          />
+          {busy && !error ? (
+            <p className="inline-flex items-center gap-1.5 type-caption text-muted-foreground" role="status">
+              <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+              Sending your answer…
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="type-caption text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
       </section>
     );
   }
@@ -147,7 +127,7 @@ export function HitlRequest({
     // Waiting for the request itself (it follows its part on the stream), or a
     // replayed request whose run is gone: nothing can be answered here.
     return answerable ? (
-      <p className="nova-chat-item inline-flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+      <p className="nova-chat-item inline-flex items-center gap-1.5 type-body text-muted-foreground" role="status">
         <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
         Preparing a question for you…
       </p>
@@ -161,7 +141,7 @@ export function HitlRequest({
     <div className="nova-chat-item" data-testid="hitl-summary" data-status={part.status}>
       <button
         type="button"
-        className="inline-flex max-w-full items-start gap-1.5 rounded-md py-0.5 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:hover:text-muted-foreground"
+        className="inline-flex max-w-full items-start gap-1.5 rounded-md py-0.5 text-start type-body text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:hover:text-muted-foreground"
         aria-expanded={open}
         aria-controls={detailsId}
         disabled={!request}

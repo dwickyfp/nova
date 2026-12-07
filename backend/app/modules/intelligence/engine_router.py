@@ -49,6 +49,7 @@ from app.modules.intelligence.decisions import (
     operate_decision,
 )
 from app.modules.intelligence.engine import MODELS, ChatInvestigationRequest, intelligence_service
+from app.modules.intelligence.newsroom_contracts import NewsPreferences
 from app.modules.intelligence.public_projections import (
     PUBLIC_RECORD_MODELS,
     PublicContextNode,
@@ -294,6 +295,31 @@ async def read_newspaper(user: NewsUser, edition: date | None = None):
     return await newsroom_service.newspaper(user, day=edition)
 
 
+@router.get("/newspaper/editions")
+async def read_editions(
+    user: NewsUser, month: Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+):
+    """The edition days of one month ("YYYY-MM") for the edition picker."""
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.editions(user, month=date.fromisoformat(f"{month}-01"))
+
+
+@router.get("/newspaper/preferences")
+async def read_news_preferences(user: NewsUser):
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.preferences_for(user)
+
+
+@router.put("/newspaper/preferences")
+async def save_news_preferences(body: NewsPreferences, user: NewsUser):
+    """Save the reader's own desk order, hidden desks and front-page threshold."""
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.set_preferences(user, body)
+
+
 @router.get("/stories/{story_id}")
 async def read_story(story_id: Annotated[str, Path(max_length=64)], user: NewsUser):
     from app.modules.intelligence.newsroom import newsroom_service
@@ -303,6 +329,14 @@ async def read_story(story_id: Annotated[str, Path(max_length=64)], user: NewsUs
 
 class StoryReaction(Contract):
     reaction: Literal["like", "dislike"] | None = None
+
+
+@router.post("/stories/{story_id}/read")
+async def mark_story_read(story_id: Annotated[str, Path(max_length=64)], user: NewsUser):
+    """Record that the reader opened the story; it counts toward the end of the edition."""
+    from app.modules.intelligence.newsroom import newsroom_service
+
+    return await newsroom_service.mark_read(story_id, user)
 
 
 @router.put("/stories/{story_id}/feedback")
@@ -319,11 +353,36 @@ async def investigate_news(news_id: str, user: NewsUser):
     return await intelligence_service.investigate(news_id, user)
 
 
+#: Each lifecycle operation and the status it moves an alert to.
+NEWS_OPERATIONS = {
+    "triage": "triaged",
+    "investigate": "investigating",
+    "await_decision": "decision_pending",
+    "act": "acting",
+    "observe": "observing",
+    "resolve": "resolved",
+    "dismiss": "dismissed",
+    "reopen": "open",
+}
+
+
 class NewsOperation(Contract):
     operation_id: str = Field(min_length=8, max_length=64)
     expected_revision: int = Field(ge=1)
-    operation: Literal["resolve", "dismiss", "reopen"]
+    operation: Literal[
+        "triage",
+        "investigate",
+        "await_decision",
+        "act",
+        "observe",
+        "resolve",
+        "dismiss",
+        "reopen",
+        "link_story",
+    ]
     note: str = Field(min_length=1, max_length=2000)
+    #: Only for ``link_story``: a News story the caller can read now.
+    story_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 @router.post("/news/{news_id}/operations")
@@ -336,16 +395,23 @@ async def news_operation(news_id: str, body: NewsOperation, user: NewsUser):
         if news.status_request_digest != digest:
             raise HTTPException(status_code=409, detail="Operation inputs changed")
         return news
-    updated = news.model_copy(
-        update={
-            "status": {"resolve": "resolved", "dismiss": "dismissed", "reopen": "open"}[
-                body.operation
-            ],
-            "status_note": body.note,
-            "status_operation_id": body.operation_id,
-            "status_request_digest": digest,
-        }
-    )
+    update: dict = {
+        "status_note": body.note,
+        "status_operation_id": body.operation_id,
+        "status_request_digest": digest,
+    }
+    if body.operation == "link_story":
+        from app.modules.intelligence.newsroom import newsroom_service
+
+        # The link names a story only a reader of both records could see.
+        if body.story_id is None or await newsroom_service.readable(body.story_id, user) is None:
+            raise HTTPException(status_code=404, detail="Story not found")
+        update["story_id"] = body.story_id
+    elif body.story_id is not None:
+        raise HTTPException(status_code=422, detail="Only link_story takes a story")
+    else:
+        update["status"] = NEWS_OPERATIONS[body.operation]
+    updated = news.model_copy(update=update)
     saved = await intelligence_service.repository.save(
         "news", updated, expected_revision=body.expected_revision
     )

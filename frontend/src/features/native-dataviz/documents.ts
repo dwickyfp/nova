@@ -13,6 +13,7 @@ import {
   semanticDatasetCreateSchema, semanticDatasetUpdateSchema,
   datasetPreviewSchema, datasetPreviewRequestSchema, datasetQueryRequestSchema, datasetQueryResultSchema,
   dashboardDatasetCreateSchema, dashboardDatasetsSchema, type DashboardDatasetCreate,
+  favoriteChangeSchema, favoriteDashboardsSchema,
   type ChartCreate, type ChartDefinition, type DashboardCreate, type DashboardDefinition,
   type DeleteRequest, type GrantsReplace, type Operation, type PublicationRequest,
   type RestoreRequest,
@@ -303,6 +304,15 @@ export function nativeDocuments(securityEpoch: number) {
     },
     replaceGrants(collection: Collection, id: string, body: GrantsReplace, options?: RequestOptions) {
       return command(collection, id, '/grants', 'PUT', grantsSchema, body, options)
+    },
+    /** The caller's own starred dashboards, most recently starred first. */
+    favoriteDashboards(options?: RequestOptions) {
+      return send('/viz/favorites/dashboards', favoriteDashboardsSchema, options)
+    },
+    setFavoriteDashboard(id: string, favorite: boolean, options?: RequestOptions) {
+      const body = validated(favoriteChangeSchema, { favorite }, 'request')
+      return send(`/viz/favorites/dashboards/${validated(uuid, id, 'request').toLowerCase()}`, favoriteDashboardsSchema, options,
+        { method: 'PUT', body })
     },
     permissions(collection: Collection, id: string, options?: RequestOptions) {
       return send(`${resourcePath(collection, id)}/permissions`, permissionSchema.array(), options)

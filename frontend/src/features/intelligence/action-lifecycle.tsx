@@ -142,7 +142,7 @@ function ActionWorkspace({
       className="min-w-0 space-y-5 rounded-md border p-4"
     >
       <div>
-        <h3 className="text-base font-medium">
+        <h3 className="type-title-section">
           Governed {automation ? "automation" : "monitor"} action
         </h3>
         <p role="status" className="mt-1 text-sm">

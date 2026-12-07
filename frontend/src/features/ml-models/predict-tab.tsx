@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2, Play } from 'lucide-react'
+import { EmptyState } from '@/components/ui/empty-state'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -176,175 +176,151 @@ export function PredictTab() {
   if (loading) {
     return (
       <div className='flex items-center justify-center py-12'>
-        <Loader2 className='size-5 animate-spin text-muted-foreground' />
+        <Loader2 aria-label='Loading aliases' className='size-4 animate-spin text-muted-foreground' />
       </div>
     )
   }
 
   if (aliases.length === 0) {
     return (
-      <div className='rounded-lg bg-card p-8 text-center'>
-        <Play className='mx-auto mb-3 size-8 text-muted-foreground' />
-        <p className='text-sm text-muted-foreground'>
-          No model aliases yet. Train a model, then point an alias at it to predict
-        </p>
-      </div>
+      <EmptyState
+        icon={Play}
+        title='Nothing to predict with yet'
+        description='Train a model, then point an alias at a version to score rows with it.'
+      />
     )
   }
 
+  const aliasOptions = aliases.map((a) => (
+    <SelectItem key={aliasKey(a)} value={aliasKey(a)}>
+      {a.alias_name}
+      <span className='ms-1.5 text-muted-foreground'>
+        {a.model_name}
+        {a.database_name ? ` · ${a.database_name}` : ''}
+      </span>
+    </SelectItem>
+  ))
+
   return (
-    <div className='space-y-6'>
-      {/* Single Prediction */}
-      <div className='rounded-lg bg-card p-6'>
-        <h3 className='mb-4 text-sm font-medium'>Single prediction</h3>
-        <div className='space-y-4'>
-          <div>
-            <Label className='mb-1.5 block text-xs'>Model alias</Label>
-            <Select value={selectedAlias} onValueChange={setSelectedAlias}>
-              <SelectTrigger>
-                <SelectValue placeholder='Select alias' />
-              </SelectTrigger>
-              <SelectContent>
-                {aliases.map((a) => (
-                  <SelectItem key={aliasKey(a)} value={aliasKey(a)}>
-                    {a.alias_name} ({a.model_name}
-                    {a.database_name ? `, ${a.database_name}` : ''})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+    <div className='grid items-start gap-3 lg:grid-cols-2'>
+      <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
+        <div className='flex flex-col gap-0.5'>
+          <h3 className='type-title-section text-foreground'>Single prediction</h3>
+          <p className='type-caption text-muted-foreground'>Type feature values and score one row.</p>
+        </div>
+        <div className='flex flex-col gap-1.5'>
+          <Label htmlFor='predict-alias'>Model alias</Label>
+          <Select value={selectedAlias} onValueChange={setSelectedAlias}>
+            <SelectTrigger id='predict-alias' className='w-full'>
+              <SelectValue placeholder='Choose an alias' />
+            </SelectTrigger>
+            <SelectContent>{aliasOptions}</SelectContent>
+          </Select>
+        </div>
+
+        {featureColumns.length > 0 && (
+          <div className='grid gap-x-2 gap-y-3 sm:grid-cols-2'>
+            {featureColumns.map((col) => (
+              <div key={col} className='flex min-w-0 flex-col gap-1.5'>
+                <Label htmlFor={`feature-${col}`} className='font-mono'>{col}</Label>
+                <Input
+                  id={`feature-${col}`}
+                  placeholder={col}
+                  value={featureValues[col] ?? ''}
+                  onChange={(e) =>
+                    setFeatureValues((prev) => ({
+                      ...prev,
+                      [col]: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+            ))}
           </div>
+        )}
 
-          {featureColumns.length > 0 && (
-            <div className='grid grid-cols-2 gap-3'>
-              {featureColumns.map((col) => (
-                <div key={col}>
-                  <Label className='mb-1.5 block text-xs'>{col}</Label>
-                  <Input
-                    placeholder={`Enter ${col}`}
-                    value={featureValues[col] ?? ''}
-                    onChange={(e) =>
-                      setFeatureValues((prev) => ({
-                        ...prev,
-                        [col]: e.target.value,
-                      }))
-                    }
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          <Button onClick={handlePredict} disabled={predicting}>
-            {predicting ? (
-              <Loader2 className='mr-2 size-3.5 animate-spin' />
-            ) : (
-              <Play className='mr-2 size-3.5' />
-            )}
-            Run Prediction
+        <div className='flex justify-end border-t border-divider pt-3'>
+          <Button variant='outline' onClick={handlePredict} disabled={predicting}>
+            {predicting ? <Loader2 className='animate-spin' /> : <Play />}
+            Run prediction
           </Button>
         </div>
-      </div>
+      </section>
 
-      {/* Batch Prediction */}
-      <div className='rounded-lg bg-card p-6'>
-        <h3 className='mb-4 text-sm font-medium'>Batch prediction</h3>
-        <div className='space-y-4'>
-          <div>
-            <Label className='mb-1.5 block text-xs'>Model alias</Label>
-            <Select value={batchAlias} onValueChange={setBatchAlias}>
-              <SelectTrigger>
-                <SelectValue placeholder='Select alias' />
-              </SelectTrigger>
-              <SelectContent>
-                {aliases.map((a) => (
-                  <SelectItem key={aliasKey(a)} value={aliasKey(a)}>
-                    {a.alias_name} ({a.model_name}
-                    {a.database_name ? `, ${a.database_name}` : ''})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <Label className='mb-1.5 block text-xs'>
-              Prediction SQL (return feature columns only)
-            </Label>
-            <Textarea
-              rows={4}
-              placeholder='SELECT total_amount FROM NOVA_EXAMPLE.orders LIMIT 10'
-              value={batchSql}
-              onChange={(e) => setBatchSql(e.target.value)}
-              className='font-mono text-xs'
-            />
-          </div>
-          <div>
-            <Label className='mb-1.5 block text-xs'>
-              Database (optional)
-            </Label>
-            <Input
-              placeholder='NOVA_EXAMPLE'
-              value={batchDb}
-              onChange={(e) => setBatchDb(e.target.value)}
-            />
-          </div>
-          <Button onClick={handleBatchPredict} disabled={batchPredicting}>
-            {batchPredicting ? (
-              <Loader2 className='mr-2 size-3.5 animate-spin' />
-            ) : (
-              <Play className='mr-2 size-3.5' />
-            )}
-            Run Batch Prediction
-          </Button>
-
-          {batchResult && (
-            <div className='rounded-md bg-muted/50 p-3'>
-              <p className='mb-2 text-xs font-medium'>
-                Results: {batchResult.total_rows} predictions
-              </p>
-              <pre className='max-h-48 overflow-auto text-xs'>
-                {JSON.stringify(batchResult.predictions, null, 2)}
-              </pre>
-            </div>
-          )}
+      <section className='flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
+        <div className='flex flex-col gap-0.5'>
+          <h3 className='type-title-section text-foreground'>Batch prediction</h3>
+          <p className='type-caption text-muted-foreground'>Score every row a query returns.</p>
         </div>
-      </div>
+        <div className='flex flex-col gap-1.5'>
+          <Label htmlFor='batch-alias'>Model alias</Label>
+          <Select value={batchAlias} onValueChange={setBatchAlias}>
+            <SelectTrigger id='batch-alias' className='w-full'>
+              <SelectValue placeholder='Choose an alias' />
+            </SelectTrigger>
+            <SelectContent>{aliasOptions}</SelectContent>
+          </Select>
+        </div>
+        <div className='flex flex-col gap-1.5'>
+          <Label htmlFor='batch-sql'>Prediction query</Label>
+          <Textarea
+            id='batch-sql'
+            rows={4}
+            placeholder='SELECT total_amount FROM NOVA_EXAMPLE.orders LIMIT 10'
+            value={batchSql}
+            onChange={(e) => setBatchSql(e.target.value)}
+            className='font-mono text-xs'
+          />
+          <p className='type-caption text-muted-foreground'>Return the feature columns only.</p>
+        </div>
+        <div className='flex flex-col gap-1.5'>
+          <Label htmlFor='batch-db'>Database</Label>
+          <Input
+            id='batch-db'
+            placeholder='Database of the alias'
+            value={batchDb}
+            onChange={(e) => setBatchDb(e.target.value)}
+          />
+        </div>
 
-      {/* Result Dialog */}
+        {batchResult && (
+          <div className='flex flex-col gap-1.5'>
+            <span className='type-caption text-ink-secondary'>
+              {batchResult.total_rows.toLocaleString()} predictions
+            </span>
+            <pre className='max-h-48 overflow-auto rounded-md border border-border bg-subtle px-3 py-2 font-mono text-xs text-foreground'>
+              {JSON.stringify(batchResult.predictions, null, 2)}
+            </pre>
+          </div>
+        )}
+
+        <div className='flex justify-end border-t border-divider pt-3'>
+          <Button variant='outline' onClick={handleBatchPredict} disabled={batchPredicting}>
+            {batchPredicting ? <Loader2 className='animate-spin' /> : <Play />}
+            Run batch prediction
+          </Button>
+        </div>
+      </section>
+
       <Dialog open={resultOpen} onOpenChange={setResultOpen}>
-        <DialogContent className='max-w-md'>
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>Prediction result</DialogTitle>
+            <DialogTitle>Prediction</DialogTitle>
             <DialogDescription>
-              Model: {result?.model_name} (v{result?.model_version})
+              {result?.model_name} v{result?.model_version} through {result?.model_alias}
             </DialogDescription>
           </DialogHeader>
-          <div className='space-y-3'>
-            <div>
-              <Label className='text-xs'>Prediction</Label>
-              <div className='mt-1'>
-                <Badge variant='default' className='text-sm'>
-                  {String(result?.prediction)}
-                </Badge>
-              </div>
-            </div>
+          <div className='flex flex-col gap-3.5'>
+            <p className='type-figure-large text-foreground tabular-nums'>{String(result?.prediction)}</p>
             {result?.probability && (
-              <div>
-                <Label className='text-xs'>Probability</Label>
-                <div className='mt-1 space-y-1'>
-                  {Object.entries(result.probability).map(([k, v]) => (
-                    <div
-                      key={k}
-                      className='flex items-center justify-between text-xs'
-                    >
-                      <span className='text-muted-foreground'>{k}</span>
-                      <span className='font-mono'>
-                        {(v * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <dl className='flex flex-col gap-2 rounded-xl border border-border px-4 py-3'>
+                {Object.entries(result.probability).map(([k, v]) => (
+                  <div key={k} className='flex items-center gap-2'>
+                    <dt className='flex-1 type-body text-ink-secondary'>{k}</dt>
+                    <dd className='type-body-medium text-foreground tabular-nums'>{(v * 100).toFixed(1)}%</dd>
+                  </div>
+                ))}
+              </dl>
             )}
           </div>
         </DialogContent>

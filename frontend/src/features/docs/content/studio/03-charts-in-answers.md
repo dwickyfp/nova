@@ -33,17 +33,27 @@ example:
 Give me a sales overview for June and July 2025, with a what-if slider for revenue.
 ```
 
-The page builds up while the agent writes it: the title and a one-line
-summary appear first, then each section as soon as it is ready. A page can
-hold:
+The page sits in one card headed **Interactive answer** and builds up while
+the agent writes it: the title and a one-line summary appear first, then each
+section as soon as it is ready. A page can hold:
 
 - a title and a short summary of what it shows;
-- key figures, each with its change (for example **+12.4%** in green, or a
-  red figure for a drop) and a short note such as "vs. June";
-- charts, the same live charts as everywhere else in Studio;
-- tables of the returned rows;
+- key figures, each with its change as an arrow and a figure (for example
+  **↗ +12.4%** in green, or a red figure for a drop) and a short note such as
+  "vs. June". A rate compared with an earlier rate shows its change in points,
+  such as **↗ +3.1 pts**. Where a fall is good, such as refunds or costs, a
+  rise is red and a fall is green;
+- charts, the same live charts as everywhere else in Studio, drawn as a short
+  chart inside the page;
+- tables of the returned rows, without a title bar of their own. A column named **Status** shows each value as a
+  coloured badge: green for Normal or On track, amber for Watch or At risk, and
+  red for Above or Over limit. A table of ten rows or fewer has no **Filter
+  rows** box; sort it by clicking a column heading;
+- a map placed beside a table, shown as a small map under the page's own
+  heading. Open **View locations** under it to see every place as text;
 - a short explanation;
-- what-if controls: sliders, choices and switches.
+- what-if controls: sliders, choices and switches. On a wide answer they sit on
+  one line under the **What if** heading.
 
 A single figure or a short list is still answered in a sentence, not a page.
 
@@ -151,7 +161,7 @@ the page.
 ## Keep a chart
 
 A chart in an answer stays in the conversation, so you can come back to it
-from **History**. Click a chart to open it beside the conversation, change it,
+from **Recent**. Click a chart to open it beside the conversation, change it,
 and save it to a dashboard when you decide to keep it. Nothing is saved until
 you confirm. See [Edit and save a chart from an answer](/docs/studio/edit-and-save-charts).
 Tables use **Add to Dataviz**; see
@@ -172,7 +182,7 @@ Tables use **Add to Dataviz**; see
   figure the rows do not support, that part of the page is left out and the
   rest still shows.
 
-- **Add to Dataviz** appears only on charts and tables that Nova can rebuild
+- **Add to Dataviz** appears only on charts and tables that LakeSpace can rebuild
   exactly in Dataviz. Maps, and views that combine or recalculate rows, do not
   show it.
 - A chart shows at most the rows the query returned. Ask a narrower question

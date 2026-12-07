@@ -2,30 +2,67 @@ import { afterEach, describe, expect, it } from 'vitest'
 import './index.css'
 
 /**
- * WCAG AA for the theme tokens, measured on the real stylesheet in both modes
- * so a palette edit in theme.css cannot quietly drop below the bar (DESIGN.md B4).
+ * WCAG AA for the LakeSpace tokens, measured on the real stylesheet in both
+ * modes so a palette edit in theme.css cannot quietly drop below the bar
+ * (DESIGN.md B4, RULES.md 4 and 5a).
  */
 
+/** Text on the surfaces it actually appears on (4.5:1). */
 const TEXT: Array<[foreground: string, background: string]> = [
+  // The three text colours on the canvas, the surface and the subtle fill.
   ['--foreground', '--background'],
-  ['--primary', '--background'],
-  ['--primary-foreground', '--primary'],
-  ['--brand', '--background'],
-  ['--brand', '--card'],
-  ['--brand', '--accent'],
-  ['--brand-foreground', '--brand'],
-  ['--accent-foreground', '--accent'],
+  ['--foreground', '--card'],
+  ['--ink-secondary', '--background'],
+  ['--ink-secondary', '--card'],
   ['--muted-foreground', '--background'],
-  ['--muted-foreground', '--accent'],
+  ['--muted-foreground', '--card'],
+  ['--muted-foreground', '--surface-1'],
+  ['--muted-foreground', '--muted'],
+  // Navigation sits on the canvas; the active item on its white pill.
+  ['--sidebar-foreground', '--sidebar'],
+  ['--foreground', '--sidebar-active'],
+  // Lake: links, the selected row and primary buttons.
+  ['--brand', '--card'],
+  ['--brand', '--background'],
+  ['--accent-foreground', '--accent'],
+  ['--foreground', '--accent'],
+  ['--primary-foreground', '--primary'],
+  ['--primary-foreground', '--primary-hover'],
+  // Status labels on their soft backgrounds (RULES.md 9: dot + label).
+  ['--status-success', '--status-success-bg'],
+  ['--status-warning', '--status-warning-bg'],
+  ['--status-danger', '--status-danger-bg'],
+  ['--status-info', '--status-info-bg'],
+  ['--status-neutral', '--status-neutral-bg'],
+  ['--status-success', '--card'],
+  ['--status-warning', '--card'],
+  ['--status-danger', '--card'],
+  // Icon tiles carry a glyph, held to the text bar.
+  ['--tile-lake', '--tile-lake-bg'],
+  ['--tile-green', '--tile-green-bg'],
+  ['--tile-amber', '--tile-amber-bg'],
+  ['--tile-rose', '--tile-rose-bg'],
+  ['--tile-teal', '--tile-teal-bg'],
+  ['--tile-slate', '--tile-slate-bg'],
+  // Code on the surface.
+  ['--code-keyword', '--card'],
+  ['--code-string', '--card'],
+  ['--code-number', '--card'],
+  ['--search-highlight-foreground', '--search-highlight'],
 ]
 
-/** Non-text marks: focus ring, chart series and the highlighted mark (3:1). */
+/**
+ * Non-text marks: the focus ring and every data series (3:1). `--chart-7` is
+ * the de-emphasis grey for "Other" (DESIGN.md 2.5); it always carries a
+ * label, so it is held to legend contrast instead (see below).
+ */
+const SERIES = [1, 2, 3, 4, 5, 6, 8, 9].map(index => `--chart-${index}`)
 const NON_TEXT: Array<[mark: string, background: string]> = [
   ['--ring', '--background'],
   ['--ring', '--card'],
   ['--viz-highlight', '--card'],
   ['--viz-mark', '--card'],
-  ...Array.from({ length: 9 }, (_, index) => [`--chart-${index + 1}`, '--card'] as [string, string]),
+  ...SERIES.map(name => [name, '--card'] as [string, string]),
 ]
 
 function rgb(color: string): [number, number, number] {
@@ -94,83 +131,37 @@ describe.each(['light', 'dark'] as const)('theme contrast (%s)', mode => {
     expect(ratio(token(mark), token(background))).toBeGreaterThanOrEqual(3)
   })
 
-  it('keeps the primary action apart from destructive and the interactive accent', () => {
+  it('keeps Lake as the one accent: the primary action is Lake, apart from destructive', () => {
     apply()
-    // Graphite vs red vs steel blue: clearly different colours, not two shades of one hue.
     expect(distance(token('--primary'), token('--destructive'))).toBeGreaterThan(0.2)
-    expect(distance(token('--primary'), token('--brand'))).toBeGreaterThan(0.15)
     expect(distance(token('--brand'), token('--destructive'))).toBeGreaterThan(0.2)
+    // The ring, links and selection are one colour (RULES.md 4).
+    expect(token('--ring')).toBe(token('--brand'))
+    expect(token('--viz-highlight')).toBe(token('--brand'))
   })
 
   it('never puts two look-alike series next to each other', () => {
     apply()
-    const series = Array.from({ length: 9 }, (_, index) => token(`--chart-${index + 1}`))
+    const series = [...SERIES, '--chart-7'].map(name => [name, token(name)] as const)
     // Every pair, not only neighbours: a nine-series chart shows all of them.
     for (let a = 0; a < series.length; a += 1) {
       for (let b = a + 1; b < series.length; b += 1) {
-        expect(distance(series[a], series[b]), `--chart-${a + 1} vs --chart-${b + 1}`).toBeGreaterThan(0.08)
+        expect(distance(series[a][1], series[b][1]), `${series[a][0]} vs ${series[b][0]}`).toBeGreaterThan(0.08)
       }
     }
   })
 
-  it('keeps the red phoenix mark at 3:1 on the brightest point of its sidebar', async () => {
+  it('keeps the "Other" grey apart from the surface and from every series', () => {
     apply()
-    const glass = sidebarGlass()
-    expect(ratio(token('--brand-mark'), glass)).toBeGreaterThanOrEqual(3)
-    expect(ratio(token('--brand-mark'), token('--background'))).toBeGreaterThanOrEqual(3)
-    // The raster itself, not only the token: its body red matches --brand-mark
-    // and clears 3:1 against the same glass.
-    const body = await markBody(mode === 'dark' ? '/images/nova-mark-128-dark.png' : '/images/nova-mark-128.png')
-    expect(distance(body, token('--brand-mark')), `mark body ${body}`).toBeLessThan(0.03)
-    expect(ratio(body, glass), `mark body ${body} on ${glass}`).toBeGreaterThanOrEqual(3)
+    // A legend swatch, not a text: it must still read as a mark on the card.
+    expect(distance(token('--chart-7'), token('--card'))).toBeGreaterThan(0.1)
   })
 
-  it('keeps the mark red apart from the UI accents', () => {
+  it('has no glass shell left: the canvas and surface are opaque tokens', () => {
     apply()
-    expect(distance(token('--brand-mark'), token('--primary'))).toBeGreaterThan(0.2)
-    expect(distance(token('--brand-mark'), token('--brand'))).toBeGreaterThan(0.2)
+    for (const name of ['--background', '--card', '--sidebar']) {
+      expect(token(name), name).toMatch(/^#[0-9a-f]{6}$/i)
+    }
+    expect(getComputedStyle(document.documentElement).getPropertyValue('--shell-backdrop').trim()).toBe('')
   })
 })
-
-/**
- * The navigation glass where the logo sits: the sidebar tint composited over
- * the backdrop's first (top-left) stop, which is its brightest point in dark
- * and its most saturated in light.
- */
-function sidebarGlass(): string {
-  const stop = token('--shell-backdrop').match(/#[0-9a-f]{6}/i)![0]
-  const tint = token('--sidebar-navigation-tint')
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 1
-  const context = canvas.getContext('2d')!
-  context.fillStyle = stop
-  context.fillRect(0, 0, 1, 1)
-  context.fillStyle = tint
-  context.fillRect(0, 0, 1, 1)
-  const [r, g, b] = context.getImageData(0, 0, 1, 1).data
-  return `rgb(${r}, ${g}, ${b})`
-}
-
-/** The most common saturated colour among the mark's opaque pixels. */
-async function markBody(src: string): Promise<string> {
-  const image = new Image()
-  image.src = src
-  await image.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = image.naturalWidth
-  canvas.height = image.naturalHeight
-  const context = canvas.getContext('2d', { willReadFrequently: true })!
-  context.drawImage(image, 0, 0)
-  const data = context.getImageData(0, 0, canvas.width, canvas.height).data
-  const counts = new Map<string, number>()
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index + 3] < 250) continue
-    const [r, g, b] = [data[index], data[index + 1], data[index + 2]]
-    if (r - Math.min(g, b) < 80) continue
-    // Quantise to 8 levels per channel so anti-aliasing does not split the vote.
-    const key = [r, g, b].map(v => Math.round(v / 8) * 8).join(',')
-    counts.set(key, (counts.get(key) ?? 0) + 1)
-  }
-  const [key] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]
-  return `rgb(${key})`
-}

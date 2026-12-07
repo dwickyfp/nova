@@ -172,7 +172,7 @@ describe("MessageList", () => {
         ]}
       />,
     );
-    await expect.element(getByText("Untitled-2.sql")).toBeInTheDocument();
+    await expect.element(getByText("Untitled-2.sql", { exact: true })).toBeInTheDocument();
     await expect.element(getByText("change this to a cte")).toBeInTheDocument();
     expect(container.textContent).not.toContain("[Attached query");
     expect(container.textContent).not.toContain("```sql");

@@ -13,7 +13,7 @@ from uuid import uuid4
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.metadata_migrations import migrate, revert
+from app.core.metadata_migrations import load_migrations, migrate, revert
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_ownership import store  # noqa: F401
 
@@ -90,6 +90,10 @@ async def test_the_engine_login_holds_the_store_and_maintenance_nothing(environm
     await environment.admin.execute(
         "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=true",
         (str(uuid4()),))
+    # The migrations after 0080 come off first, newest first.
+    head = len(load_migrations())
+    for version in range(head, 80, -1):
+        assert (await revert(migrator, version=version)).schema_version == version - 1
     assert (await revert(migrator, version=80)).schema_version == 79
     assert await holder(environment, "nova_meta_maintenance") == ALL
     assert await holder(environment, "nova_meta_engine") == NOTHING
@@ -97,7 +101,7 @@ async def test_the_engine_login_holds_the_store_and_maintenance_nothing(environm
         "SELECT count(*) AS n FROM pg_policies WHERE policyname='audit_engine_trigger_insert'")
     assert (await cursor.fetchone())["n"] == 0
     reapplied = await migrate(migrator, app_version="d" * 40)
-    assert reapplied.applied_versions == (80,)
+    assert reapplied.applied_versions == tuple(range(80, head + 1))
     assert await holder(environment, "nova_meta_engine") == ALL
     assert await holder(environment, "nova_meta_maintenance") == NOTHING
 

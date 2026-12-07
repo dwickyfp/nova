@@ -1,24 +1,28 @@
 import {
   Fragment,
   useCallback,
-  useRef,
   useState,
 } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
   AlertCircle,
-  Box,
-  ChevronRight,
+  File,
+  FileBraces,
+  FileCode,
   FileText,
-  FolderOpen,
-  Loader2,
+  Folder,
+  HardDrive,
   RefreshCw,
+  Split,
+  Terminal,
+  UserCog,
   Trash2,
   Upload,
+  X,
+  type LucideIcon,
 } from 'lucide-react'
 import { api } from '@/lib/api-client'
-import { cn } from '@/lib/utils'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,21 +33,64 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { Table as DataTable, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { formatRelativeTime } from '@/features/dashboard/home-data'
+import { IconTile, Segmented, Toolbar, ToolbarSearch, ToolbarSpacer } from '@/features/monitoring/components/lake-kit'
+import { PropertyList, RowMenu } from '@/features/monitoring/components/lake-overlays'
+import { GroupPager, type PageSize } from './group-table'
+import { StageUploadDialog } from './stage-upload-dialog'
 import { formatBytes } from './helpers'
-import type { ExplorerNode } from './types'
+import { readersFact, type StageAccess } from './insight-format'
+import { ObjectHeader, type Fact } from './object-header'
+import { SqlCodeBlock } from './sql-code-block'
+import { Figures, InsightsHeading, ItemRow } from './object-insights'
+import { AccessTab, Figure, InsightCard, Quiet, RankedBars } from './table-insights'
+import { useAuthStore } from '@/stores/auth-store'
+import type { DatabaseObjectsResponse, ExplorerNode, TableAccessResponse } from './types'
 
 // ── Stage Files Panel ─────────────────────────────────────────
+
+type StageTab = 'files' | 'insights' | 'access' | 'ddl'
+
+type StageInsights = {
+  days: number
+  scope: string
+  files: number
+  bytes: number
+  truncated: boolean
+  last_upload_at: string | null
+  formats: { format: string; files: number; bytes: number }[]
+  most_queried: { label: string; count: number }[]
+  top_roles: { label: string; count: number }[]
+  loaded_by: { name: string; target_table: string | null; path: string | null }[]
+}
+
+
+type FileInspection = {
+  path: string
+  format: string
+  size: number | null
+  rows_estimate: number | null
+  header: boolean | null
+  delimiter: string | null
+  loaded_by: string[]
+  iceberg: { data_files: number | null; bytes: number | null; records: number | null; snapshot_id: string | null; snapshot_at: string | null } | null
+}
+
+/** Sizes as frame 06 prints them: "1.2 GB", "96 MB". */
+const sizeLabel = (bytes: number | null) => formatBytes(bytes).replace(/\.0 /, ' ')
+
+/** "4.1M" rows, "18,204" below ten thousand. */
+function rowsLabel(value: number): string {
+  if (value < 10_000) return value.toLocaleString('en-US')
+  if (value < 1_000_000) return `${Number((value / 1000).toPrecision(3))}K`
+  return `${Number((value / 1_000_000).toPrecision(2))}M`
+}
+
 
 type StageFile = {
   name: string
@@ -52,20 +99,53 @@ type StageFile = {
   is_dir: boolean
 }
 
-export function StageFilesPanel({ node }: { node: ExplorerNode }) {
+const FORMATS: { label: string; ext: RegExp; icon: LucideIcon }[] = [
+  { label: 'CSV', ext: /\.(csv|tsv)(\.gz)?$/i, icon: FileText },
+  { label: 'Parquet', ext: /\.parquet$/i, icon: File },
+  { label: 'JSON', ext: /\.(json|jsonl|ndjson)(\.gz)?$/i, icon: FileBraces },
+]
+
+/** "Today 06:02", "Yesterday", "Nov 01". */
+function fileDate(value: string): string {
+  const date = new Date(value)
+  const today = new Date()
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const diff = Math.round((day(today) - day(date)) / 86_400_000)
+  if (diff === 0) return `Today ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+  if (diff === 1) return 'Yesterday'
+  return date.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+}
+
+/**
+ * Frame 06: a stage as an Explorer object. Files of the current folder on the
+ * left, the selected file on the right with a query that reads it.
+ */
+export function StageFilesPanel({
+  node,
+  objects,
+  onQuery,
+}: {
+  node: ExplorerNode
+  objects?: DatabaseObjectsResponse
+  onQuery?: (sql: string) => void
+}) {
   const queryClient = useQueryClient()
   const stageName = node.label.replace(/^@/, '')
   const database = node.database || ''
 
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [uploading, setUploading] = useState(false)
-  const [dragOver, setDragOver] = useState(false)
-  const [pendingFiles, setPendingFiles] = useState<File[]>([])
-  const [uploadFolder, setUploadFolder] = useState('')
   const [currentPath, setCurrentPath] = useState<string[]>([])
   const [refreshing, setRefreshing] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [tab, setTab] = useState<StageTab>('files')
+  const epoch = useAuthStore((state) => state.securityEpoch)
+  const role = useAuthStore((state) => state.auth.user?.activeRole ?? null)
+  const [search, setSearch] = useState('')
+  const [format, setFormat] = useState('all')
+  const [activeName, setActiveName] = useState<string | null>(null)
+  const [checked, setChecked] = useState<string[]>([])
+  const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState<PageSize>('50')
 
   const pathPrefix = currentPath.join('/')
 
@@ -85,6 +165,22 @@ export function StageFilesPanel({ node }: { node: ExplorerNode }) {
     enabled: !!database && !!stageName,
   })
 
+  const stagePath = `/explorer/databases/${encodeURIComponent(database)}/stages/${encodeURIComponent(stageName)}`
+  const insights = useQuery({
+    queryKey: ['explorer', 'stage-insights', epoch, database, stageName],
+    queryFn: () => api.get<StageInsights>(`${stagePath}/insights?days=30`),
+    enabled: !!database && !!stageName,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const access = useQuery({
+    queryKey: ['explorer', 'stage-access', epoch, database, stageName],
+    queryFn: () => api.get<StageAccess>(`${stagePath}/access`),
+    enabled: !!database && !!stageName,
+    staleTime: 60_000,
+    retry: false,
+  })
+
   const handleRefreshFiles = useCallback(async () => {
     setRefreshing(true)
     await refetchFiles()
@@ -92,33 +188,6 @@ export function StageFilesPanel({ node }: { node: ExplorerNode }) {
   }, [refetchFiles])
 
   const files = filesData?.files ?? []
-
-  // Upload handler
-  const handleUpload = useCallback(async (filesToUpload: File[]) => {
-    if (!filesToUpload.length) return
-    setUploading(true)
-    try {
-      const extraFolder = uploadFolder.trim() ? `${uploadFolder.trim().replace(/^\//, '')}/` : ''
-      const basePath = currentPath.length > 0 ? `${currentPath.join('/')}/` : ''
-      const fullPrefix = `${basePath}${extraFolder}`
-      for (const file of filesToUpload) {
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('filename', `${fullPrefix}${file.name}`)
-        await api.upload(`/explorer/databases/${database}/stages/${stageName}/files`, formData)
-      }
-      const destLabel = fullPrefix ? ` to /${fullPrefix.replace(/\/$/, '')}` : ''
-      toast.success(`${filesToUpload.length} file(s) uploaded${destLabel}`)
-      setUploadOpen(false)
-      setPendingFiles([])
-      setUploadFolder('')
-      queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', database, stageName] })
-    } catch (err) {
-      toast.error(`Upload failed: ${String(err)}`)
-    } finally {
-      setUploading(false)
-    }
-  }, [database, stageName, queryClient, uploadFolder, currentPath])
 
   // Delete handler
   const handleDelete = useCallback(async (filename: string) => {
@@ -133,318 +202,429 @@ export function StageFilesPanel({ node }: { node: ExplorerNode }) {
     setDeleteTarget(null)
   }, [database, stageName, queryClient, currentPath])
 
-  // Drop handlers
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setDragOver(false)
-    const droppedFiles = Array.from(e.dataTransfer.files)
-    if (droppedFiles.length) {
-      setPendingFiles((prev) => [...prev, ...droppedFiles])
-    }
-  }, [])
-
-  const handleFileInput = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = Array.from(e.target.files || [])
-    if (selected.length) {
-      setPendingFiles((prev) => [...prev, ...selected])
-    }
-  }, [])
+  const formatOf = (name: string) => FORMATS.find((format) => format.ext.test(name))?.label ?? null
+  const needle = search.trim().toLowerCase()
+  const listed = files.filter(
+    (file) =>
+      (!needle || file.name.toLowerCase().includes(needle)) &&
+      (format === 'all' || (!file.is_dir && formatOf(file.name) === format)),
+  )
+  const plainFiles = files.filter((file) => !file.is_dir)
+  // The whole stage from the bounded recursive listing; the open folder until
+  // it answers, or when the listing stopped early.
+  const stageFiles = insights.data && !insights.data.truncated ? insights.data.files : null
+  const unfiltered = format === 'all' && !search.trim()
+  const totalSize = plainFiles.reduce((sum, file) => sum + file.size, 0)
+  const latest = plainFiles.map((file) => file.last_modified).filter((value): value is string => !!value).sort().slice(-1)[0]
+  const size = Number(pageSize)
+  const pages = Math.max(1, Math.ceil(listed.length / size))
+  const current = Math.min(page, pages - 1)
+  const shown = listed.slice(current * size, (current + 1) * size)
+  const active = files.find((file) => !file.is_dir && file.name === activeName) ?? null
+  const activePath = active ? [...currentPath, active.name].join('/') : null
+  const inspection = useQuery({
+    queryKey: ['explorer', 'stage-inspect', epoch, database, stageName, activePath],
+    queryFn: () => api.get<FileInspection>(`${stagePath}/inspect?path=${encodeURIComponent(activePath ?? '')}`),
+    enabled: !!activePath,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const inspected = inspection.data?.path === activePath ? inspection.data : undefined
+  const readers = readersFact(access.data, role)
+  const accessView = {
+    isLoading: access.isLoading,
+    isError: access.isError,
+    data: access.data
+      ? ({
+          scope: access.data.scope,
+          rules: [],
+          grants: access.data.grants.map((grant) => ({
+            role: grant.role,
+            privileges: grant.privileges,
+            how: grant.write ? 'Read and write' : 'Read',
+            members: grant.members ?? null,
+            granted_by: grant.granted_by ?? null,
+          })),
+        } as TableAccessResponse)
+      : undefined,
+  }
+  const pathOf = (name: string) => [...currentPath, name].join('/')
+  const queryOf = (name: string) => `SELECT *\nFROM @${stageName}/${pathOf(name)}\nLIMIT 100;`
+  const summary = objects?.stages.find((stage) => stage.name === stageName)
+  const ddl = `CREATE STAGE ${database}.${stageName}${summary?.storage_connection ? `\nCONNECTION = ${summary.storage_connection}` : ''}${summary?.base_prefix ? `\nPREFIX = '${summary.base_prefix}'` : ''};`
+  const facts: Fact[] = [
+    { icon: HardDrive, label: summary?.storage_connection ? `Connection ${summary.storage_connection}` : 'Managed' },
+    ...(insights.data
+      ? [{ icon: File, label: `${insights.data.files.toLocaleString('en-US')}${insights.data.truncated ? '+' : ''} file${insights.data.files === 1 ? '' : 's'} · ${sizeLabel(insights.data.bytes)}` }]
+      : filesData
+        ? [{ icon: File, label: `${plainFiles.length.toLocaleString('en-US')} file${plainFiles.length === 1 ? '' : 's'} · ${sizeLabel(totalSize)}` }]
+        : []),
+    ...(readers ? [{ icon: UserCog, label: readers }] : []),
+    ...((insights.data?.last_upload_at ?? latest)
+      ? [{ dot: 'success' as const, label: `Upload ${formatRelativeTime((insights.data?.last_upload_at ?? latest)!)}` }]
+      : []),
+  ]
+  const openUpload = () => setUploadOpen(true)
+  const enter = (name: string) => {
+    setCurrentPath([...currentPath, name])
+    setActiveName(null)
+    setChecked([])
+    setPage(0)
+  }
+  const toggle = (name: string) => setChecked((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]))
 
   return (
-    <div className='space-y-5'>
-      {/* Header */}
-      <div className='flex flex-wrap items-center gap-3'>
-        <div className='flex size-9 shrink-0 items-center justify-center rounded-lg border border-surface-border bg-surface-2 text-muted-foreground'>
-          <Box className='size-4' />
-        </div>
-        <div className='flex-1 space-y-1'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <h1 className='text-xl font-semibold tracking-tight'>{stageName}</h1>
-            <Badge variant='secondary'>Stage</Badge>
-          </div>
-          <p className='text-sm text-muted-foreground'>{node.path.join(' / ')}</p>
-        </div>
-        <Button size='sm' onClick={() => { setPendingFiles([]); setUploadFolder(''); setUploadOpen(true) }}>
-          <Upload className='mr-2 h-4 w-4' />
-          Upload
-        </Button>
-      </div>
-
-      {/* Tab */}
-      <div className='border-b border-border'>
-        <div className='inline-flex border-b-2 border-brand px-1 py-3 text-sm font-medium text-brand dark:text-foreground'>
-          Stage Files
-        </div>
-      </div>
-
-      {/* Breadcrumb navigation */}
-      {currentPath.length > 0 && (
-        <div className='flex items-center gap-1 text-sm'>
-          <button
-            type='button'
-            onClick={() => setCurrentPath([])}
-            className='text-muted-foreground hover:text-foreground transition-colors'
-          >
-            {stageName}
-          </button>
-          {currentPath.map((seg, i) => (
-            <Fragment key={i}>
-              <ChevronRight className='h-3.5 w-3.5 text-muted-foreground/60' />
-              {i === currentPath.length - 1 ? (
-                <span className='font-medium'>{seg}</span>
-              ) : (
-                <button
-                  type='button'
-                  onClick={() => setCurrentPath(currentPath.slice(0, i + 1))}
-                  className='text-muted-foreground hover:text-foreground transition-colors'
-                >
-                  {seg}
-                </button>
-              )}
-            </Fragment>
-          ))}
-        </div>
-      )}
-
-      {/* Files list */}
-      <section>
-        {filesLoading ? (
-          <div className='flex items-center gap-2 p-6 text-sm text-muted-foreground'>
-            <Loader2 className='h-4 w-4 animate-spin' />
-            Loading files
-          </div>
-        ) : filesError ? (
-          <div className='flex items-center gap-2 p-6 text-sm text-destructive'>
-            <AlertCircle className='h-4 w-4' />
-            Failed to load files: {String(filesError)}
-          </div>
-        ) : files.length === 0 ? (
-          <div className='flex flex-col items-center gap-2 py-12 text-center'>
-            <Box className='h-10 w-10 text-muted-foreground/40' />
-            <p className='text-sm font-medium'>
-              {currentPath.length > 0 ? 'This folder is empty' : 'No files yet'}
-            </p>
-            <p className='text-xs text-muted-foreground'>
-              {currentPath.length === 0 && (
-                <>Upload files or use <code className='rounded bg-muted px-1 py-0.5 text-xs'>SELECT * FROM @{stageName}.your_file.csv</code> to query.</>
-              )}
-            </p>
-          </div>
-        ) : (
-          <>
-          <div className='flex items-center justify-between px-4 py-2'>
-            <div className='flex items-center gap-2'>
-              <span className='text-xs text-muted-foreground'>
-                {files.filter((f: StageFile) => !f.is_dir).length} file{files.filter((f: StageFile) => !f.is_dir).length !== 1 ? 's' : ''}
-                {files.filter((f: StageFile) => f.is_dir).length > 0 && `, ${files.filter((f: StageFile) => f.is_dir).length} folder${files.filter((f: StageFile) => f.is_dir).length !== 1 ? 's' : ''}`}
-              </span>
-              <span className='text-xs text-muted-foreground'>·</span>
-              <span className='text-xs text-muted-foreground'>
-                {formatBytes(files.filter((f: StageFile) => !f.is_dir).reduce((sum: number, f: StageFile) => sum + f.size, 0))} total
-              </span>
-            </div>
-            <button
-              type='button'
-              onClick={handleRefreshFiles}
-              disabled={refreshing || filesFetching}
-              className='rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50'
-              aria-label='Refresh files'
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5 transition-transform', (refreshing || filesFetching) && 'animate-spin')} />
-            </button>
-          </div>
-          <table className='w-full'>
-            <thead>
-              <tr className='border-b border-border text-left text-xs font-medium text-muted-foreground'>
-                <th className='px-4 py-3'>Name</th>
-                <th className='w-28 px-4 py-3 text-right'>Size</th>
-                <th className='w-52 px-4 py-3 text-right'>Last Modified</th>
-                <th className='w-12 px-4 py-3' />
-              </tr>
-            </thead>
-            <tbody className='divide-y divide-border'>
-              {/* Back row when inside a folder */}
-              {currentPath.length > 0 && (
-                <tr
-                  className='cursor-pointer hover:bg-muted/30'
-                  onClick={() => setCurrentPath(currentPath.slice(0, -1))}
-                >
-                  <td className='px-4 py-3'>
-                    <div className='flex items-center gap-2'>
-                      <ChevronRight className='h-4 w-4 rotate-180 text-muted-foreground' />
-                      <span className='text-sm text-muted-foreground'>..</span>
-                    </div>
-                  </td>
-                  <td /><td /><td />
-                </tr>
-              )}
-              {files.map((file: StageFile) => (
-                <tr
-                  key={file.name}
-                  className={cn('hover:bg-muted/30', file.is_dir && 'cursor-pointer')}
-                  onClick={file.is_dir ? () => setCurrentPath([...currentPath, file.name]) : undefined}
-                >
-                  <td className='px-4 py-3'>
-                    <div className='flex min-w-0 items-center gap-2'>
-                      {file.is_dir ? (
-                        <FolderOpen className='h-4 w-4 shrink-0 text-muted-foreground' />
-                      ) : (
-                        <FileText className='h-4 w-4 shrink-0 text-muted-foreground' />
-                      )}
-                      <span className='truncate text-sm font-medium'>{file.name}</span>
-                    </div>
-                  </td>
-                  <td className='px-4 py-3 text-right text-sm text-muted-foreground'>
-                    {file.is_dir ? '—' : formatBytes(file.size)}
-                  </td>
-                  <td className='px-4 py-3 text-right text-sm text-muted-foreground'>
-                    {file.last_modified
-                      ? new Date(file.last_modified).toLocaleDateString('en-US', {
-                          year: 'numeric', month: 'short', day: 'numeric',
-                          hour: '2-digit', minute: '2-digit',
-                        })
-                      : '—'}
-                  </td>
-                  <td className='px-4 py-3 text-right'>
-                    {!file.is_dir && (
-                      <button
-                        type='button'
-                        onClick={(e) => { e.stopPropagation(); setDeleteTarget(file.name) }}
-                        className='rounded p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive'
-                      >
-                        <Trash2 className='h-3.5 w-3.5' />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </>
-        )}
-      </section>
-
-      {/* Upload Dialog */}
-      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
-        <DialogContent className='sm:max-w-lg'>
-          <DialogHeader>
-            <DialogTitle>Upload to @{stageName}</DialogTitle>
-            <DialogDescription>
-              Drag and drop files or browse to upload to this stage.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className='space-y-4 py-2'>
-            {/* Drop zone */}
-            <div
-              onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className={cn(
-                'flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-10 transition-colors',
-                dragOver
-                  ? 'border-brand bg-brand/5'
-                  : 'border-border hover:border-muted-foreground/50',
-              )}
-            >
-              <Upload className={cn('mb-3 h-8 w-8', dragOver ? 'text-brand' : 'text-muted-foreground/60')} />
-              <p className='text-sm font-medium'>Drop files here or click to browse</p>
-              <p className='mt-1 text-xs text-muted-foreground'>CSV, JSON, Parquet, ORC, Avro</p>
-              <input
-                ref={fileInputRef}
-                type='file'
-                multiple
-                className='hidden'
-                onChange={handleFileInput}
-              />
-            </div>
-
-            {/* Folder name input */}
-            <div className='space-y-1.5'>
-              <Label htmlFor='upload-folder' className='text-sm'>
-                Folder <span className='font-normal text-muted-foreground'>(optional)</span>
-              </Label>
-              <div className='flex items-center rounded-md border border-border'>
-                <input
-                  id='upload-folder'
-                  type='text'
-                  placeholder='/e.g. data/import'
-                  value={uploadFolder}
-                  onChange={(e) => {
-                    let val = e.target.value
-                    if (val && !val.startsWith('/')) {
-                      val = '/' + val
-                    }
-                    setUploadFolder(val)
+    <div className='flex min-h-full'>
+      <div className='flex min-w-0 flex-1 flex-col'>
+        <ObjectHeader
+          node={node}
+          icon={HardDrive}
+          tone='green'
+          parents={[node.catalog ?? 'default_catalog', database]}
+          name={`@${stageName}`}
+          facts={facts}
+          menuItems={
+            <DropdownMenuItem onSelect={() => void handleRefreshFiles()} disabled={refreshing || filesFetching}>
+              <RefreshCw />
+              Refresh files
+            </DropdownMenuItem>
+          }
+          actions={
+            <>
+              <Button variant='outline' size='sm' onClick={openUpload}>
+                <Upload />
+                Upload
+              </Button>
+              {onQuery ? (
+                <Button size='sm' onClick={() => onQuery(`SELECT *\nFROM @${stageName}/${currentPath.length ? `${currentPath.join('/')}/` : ''}*\nLIMIT 100;`)}>
+                  <Terminal />
+                  Query files
+                </Button>
+              ) : null}
+            </>
+          }
+        />
+        <Tabs value={tab} onValueChange={(value) => setTab(value as StageTab)} className='gap-0'>
+          <TabsList aria-label='Stage views' className='w-full px-5'>
+            <TabsTrigger value='files'>
+              Files
+              {insights.data || filesData ? (
+                <span className='type-caption text-muted-foreground tabular-nums'>
+                  {(insights.data?.files ?? plainFiles.length).toLocaleString('en-US')}
+                </span>
+              ) : null}
+            </TabsTrigger>
+            <TabsTrigger value='insights'>Insights</TabsTrigger>
+            <TabsTrigger value='access'>Access</TabsTrigger>
+            <TabsTrigger value='ddl'>DDL</TabsTrigger>
+          </TabsList>
+          <TabsContent value='files'>
+            <div className='flex flex-col gap-3 px-5 pt-3 pb-5'>
+              <Toolbar>
+                <ToolbarSearch
+                  value={search}
+                  onChange={(value) => {
+                    setSearch(value)
+                    setPage(0)
                   }}
-                  onKeyDown={(e) => {
-                    if (!uploadFolder && e.key.length === 1 && e.key !== '/') {
-                      setUploadFolder('/' + e.key)
-                      e.preventDefault()
-                    }
-                  }}
-                  className='flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground/60'
+                  placeholder='Search files'
                 />
-              </div>
-              {uploadFolder && (
-                <p className='text-xs text-muted-foreground'>
-                  Files will be uploaded to <code className='rounded bg-muted px-1 py-0.5 text-xs'>{uploadFolder.replace(/^\//, '')}/</code>
-                </p>
-              )}
-            </div>
-
-            {/* Pending files list */}
-            {pendingFiles.length > 0 && (
-              <div className='space-y-2'>
-                <p className='text-sm font-medium'>Files to upload ({pendingFiles.length})</p>
-                <div className='max-h-40 space-y-1 overflow-y-auto rounded-lg border border-border p-2'>
-                  {pendingFiles.map((f, i) => (
-                    <div key={i} className='flex items-center justify-between rounded px-2 py-1 text-sm hover:bg-muted/50'>
-                      <div className='flex min-w-0 items-center gap-2'>
-                        <FileText className='h-3.5 w-3.5 shrink-0 text-muted-foreground' />
-                        <span className='truncate'>{f.name}</span>
-                      </div>
-                      <div className='flex items-center gap-2'>
-                        <span className='text-xs text-muted-foreground'>{formatBytes(f.size)}</span>
+                <Segmented
+                  label='File format'
+                  value={format}
+                  onChange={(value) => {
+                    setFormat(value)
+                    setPage(0)
+                  }}
+                  items={[{ value: 'all', label: 'All', count: stageFiles ?? plainFiles.length }, ...FORMATS.map((item) => ({ value: item.label, label: item.label }))]}
+                />
+                <ToolbarSpacer />
+                <nav aria-label='Folder' className='flex items-center gap-1 type-caption text-muted-foreground'>
+                  {currentPath.length ? (
+                    currentPath.map((segment, index) => (
+                      <Fragment key={index}>
                         <button
                           type='button'
-                          onClick={() => setPendingFiles((prev) => prev.filter((_, idx) => idx !== i))}
-                          className='rounded p-0.5 text-muted-foreground hover:text-destructive'
+                          className='hover:text-foreground'
+                          onClick={() => {
+                            setCurrentPath(currentPath.slice(0, index + 1))
+                            setActiveName(null)
+                          }}
                         >
-                          <Trash2 className='h-3 w-3' />
+                          {segment}
                         </button>
-                      </div>
-                    </div>
-                  ))}
+                        <span>/</span>
+                      </Fragment>
+                    ))
+                  ) : (
+                    <span>/</span>
+                  )}
+                </nav>
+              </Toolbar>
+              {filesLoading ? (
+                <Quiet>Loading files…</Quiet>
+              ) : filesError ? (
+                <p role='alert' className='flex items-center gap-2 type-body text-status-danger'>
+                  <AlertCircle className='size-4' />
+                  The files could not be listed right now. Try again in a moment.
+                </p>
+              ) : files.length === 0 && currentPath.length === 0 ? (
+                <Quiet>
+                  No files yet. Upload files, then query them with <code className='type-mono'>SELECT * FROM @{stageName}/your_file.csv</code>.
+                </Quiet>
+              ) : (
+                <div className='overflow-hidden rounded-xl border border-border bg-surface'>
+                  <DataTable>
+                    <TableHeader>
+                      <TableRow className='hover:bg-transparent'>
+                        <TableHead className='w-[40px]'>
+                          <span className='sr-only'>Selected</span>
+                        </TableHead>
+                        <TableHead>Name</TableHead>
+                        <TableHead className='w-[80px]'>Format</TableHead>
+                        <TableHead className='w-[76px] text-right'>Size</TableHead>
+                        <TableHead className='w-[104px]'>Modified</TableHead>
+                        <TableHead className='w-[44px]'>
+                          <span className='sr-only'>Actions</span>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {shown.length === 0 ? (
+                        <TableRow className='hover:bg-transparent'>
+                          <TableCell colSpan={6} className='h-[34px] text-muted-foreground'>
+                            {files.length ? 'Nothing matches your filters.' : 'This folder is empty.'}
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        shown.map((file) => {
+                          const Icon = file.is_dir ? Folder : (FORMATS.find((item) => item.ext.test(file.name))?.icon ?? File)
+                          const selected = file.name === activeName
+                          return (
+                            <TableRow
+                              key={file.name}
+                              tabIndex={0}
+                              data-state={selected ? 'selected' : undefined}
+                              className='cursor-pointer focus-visible:bg-subtle focus-visible:outline-none'
+                              onClick={() => {
+                                if (file.is_dir) enter(file.name)
+                                else setActiveName(file.name)
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key !== 'Enter') return
+                                if (file.is_dir) enter(file.name)
+                                else setActiveName(file.name)
+                              }}
+                            >
+                              <TableCell onClick={(event) => event.stopPropagation()}>
+                                {file.is_dir ? null : (
+                                  <Checkbox
+                                    aria-label={`Select ${file.name}`}
+                                    checked={checked.includes(file.name) || selected}
+                                    onCheckedChange={() => toggle(file.name)}
+                                  />
+                                )}
+                              </TableCell>
+                              <TableCell className='h-[34px]'>
+                                <span className='flex min-w-0 items-center gap-2'>
+                                  <Icon aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />
+                                  <span className='truncate type-body-medium'>{file.name}</span>
+                                </span>
+                              </TableCell>
+                              <TableCell>{file.is_dir ? '—' : (formatOf(file.name) ?? '—')}</TableCell>
+                              <TableCell className='text-right tabular-nums'>{file.is_dir ? '—' : sizeLabel(file.size)}</TableCell>
+                              <TableCell>{file.last_modified ? fileDate(file.last_modified) : '—'}</TableCell>
+                              <TableCell className='text-right'>
+                                {file.is_dir ? (
+                                  <RowMenu label={`Actions for ${file.name}`}>
+                                    <DropdownMenuItem onSelect={() => enter(file.name)}>
+                                      <Folder />
+                                      Open folder
+                                    </DropdownMenuItem>
+                                    {onQuery ? (
+                                      <DropdownMenuItem onSelect={() => onQuery(`SELECT *\nFROM @${stageName}/${pathOf(file.name)}/*\nLIMIT 100;`)}>
+                                        <Terminal />
+                                        Query files in this folder
+                                      </DropdownMenuItem>
+                                    ) : null}
+                                  </RowMenu>
+                                ) : (
+                                  <RowMenu label={`Actions for ${file.name}`}>
+                                    {onQuery ? (
+                                      <DropdownMenuItem onSelect={() => onQuery(queryOf(file.name))}>
+                                        <Terminal />
+                                        Query this file
+                                      </DropdownMenuItem>
+                                    ) : null}
+                                    <DropdownMenuItem variant='destructive' onSelect={() => setDeleteTarget(file.name)}>
+                                      <Trash2 />
+                                      Delete
+                                    </DropdownMenuItem>
+                                  </RowMenu>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })
+                      )}
+                    </TableBody>
+                  </DataTable>
+                  {listed.length > 0 ? (
+                    <GroupPager
+                      first={current * size + 1}
+                      last={current * size + shown.length}
+                      total={unfiltered && stageFiles != null ? Math.max(stageFiles, listed.length) : listed.length}
+                      pageSize={pageSize}
+                      onPageSize={(value) => {
+                        setPageSize(value)
+                        setPage(0)
+                      }}
+                      onPrevious={current === 0 ? undefined : () => setPage(current - 1)}
+                      onNext={current >= pages - 1 ? undefined : () => setPage(current + 1)}
+                    />
+                  ) : null}
                 </div>
-              </div>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button variant='outline' onClick={() => { setUploadOpen(false); setPendingFiles([]); setUploadFolder('') }}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => handleUpload(pendingFiles)}
-              disabled={pendingFiles.length === 0 || uploading}
-            >
-              {uploading ? (
-                <>
-                  <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                  Uploading...
-                </>
+              )}
+            </div>
+          </TabsContent>
+          <TabsContent value='insights'>
+            <div className='flex flex-col gap-3 px-5 pt-3.5 pb-5'>
+              <InsightsHeading period='Last 30 days' />
+              {insights.isLoading ? (
+                <Quiet>Loading…</Quiet>
+              ) : insights.isError || !insights.data ? (
+                <Quiet>Insights could not be read right now. Try again in a moment.</Quiet>
               ) : (
                 <>
-                  <Upload className='mr-2 h-4 w-4' />
-                  Upload {pendingFiles.length > 0 ? `(${pendingFiles.length})` : ''}
+                  <div className='grid items-start gap-3 xl:grid-cols-2'>
+                    <InsightCard title='Files' link={{ label: 'View files', onClick: () => setTab('files') }}>
+                      <Figures>
+                        <Figure label='Files' value={`${insights.data.files.toLocaleString('en-US')}${insights.data.truncated ? '+' : ''}`} />
+                        <Figure label='Size' value={sizeLabel(insights.data.bytes)} />
+                        <Figure
+                          label='Last upload'
+                          value={insights.data.last_upload_at ? formatRelativeTime(insights.data.last_upload_at).replace(/ ago$/, '') : '—'}
+                          note={insights.data.last_upload_at && / ago$/.test(formatRelativeTime(insights.data.last_upload_at)) ? 'ago' : undefined}
+                        />
+                      </Figures>
+                      {insights.data.formats.length ? (
+                        <RankedBars items={insights.data.formats.map((item) => ({ label: item.format, count: item.bytes, display: sizeLabel(item.bytes) }))} />
+                      ) : (
+                        <Quiet>No files yet.</Quiet>
+                      )}
+                    </InsightCard>
+                    <InsightCard title='Most queried files' link={{ label: 'View in Queries', to: '/monitoring/queries', search: { tab: 'history' } }}>
+                      {insights.data.most_queried.length ? (
+                        <RankedBars items={insights.data.most_queried} mono />
+                      ) : (
+                        <Quiet>
+                          {insights.data.scope === 'own'
+                            ? 'You have not queried a file of this stage in the last 30 days.'
+                            : 'No file of this stage was queried in the last 30 days.'}
+                        </Quiet>
+                      )}
+                    </InsightCard>
+                  </div>
+                  <div className='grid items-start gap-3 xl:grid-cols-2'>
+                    <InsightCard title='Top roles reading this stage' link={{ label: 'View access', onClick: () => setTab('access') }}>
+                      {insights.data.top_roles.length ? (
+                        <RankedBars items={insights.data.top_roles} mono />
+                      ) : (
+                        <Quiet>No role read this stage in the last 30 days.</Quiet>
+                      )}
+                    </InsightCard>
+                    <InsightCard title='Loaded by'>
+                      {insights.data.loaded_by.length ? (
+                        insights.data.loaded_by.map((pipe) => (
+                          <ItemRow
+                            key={pipe.name}
+                            icon={Split}
+                            name={pipe.name}
+                            meta={[pipe.path && pipe.path !== '/' ? pipe.path : null, pipe.target_table ? `into ${pipe.target_table}` : null].filter(Boolean).join(' · ')}
+                            mono
+                          />
+                        ))
+                      ) : (
+                        <Quiet>No pipe of your role loads from this stage.</Quiet>
+                      )}
+                    </InsightCard>
+                  </div>
                 </>
               )}
+            </div>
+          </TabsContent>
+          <TabsContent value='access'>
+            <AccessTab detail={{ database, name: stageName }} access={accessView} noun='stage' rules={false} />
+          </TabsContent>
+          <TabsContent value='ddl'>
+            <div className='px-5 pt-3 pb-5'>
+              <SqlCodeBlock source={ddl} label='Stage DDL' />
+            </div>
+          </TabsContent>
+        </Tabs>
+      </div>
+      {active ? (
+        <aside aria-label='Selected file' className='flex w-[300px] shrink-0 flex-col border-s border-border'>
+          <div className='flex min-h-[50px] items-center gap-2.5 border-b border-border py-2 ps-4 pe-3'>
+            <IconTile tone='green' icon={FORMATS.find((item) => item.ext.test(active.name))?.icon ?? File} size={28} />
+            <div className='flex min-w-0 flex-1 flex-col'>
+              <span className='type-caption text-muted-foreground'>File</span>
+              <span className='truncate type-body-medium'>{active.name}</span>
+            </div>
+            <Button variant='ghost' size='icon-sm' aria-label='Close file' onClick={() => setActiveName(null)}>
+              <X />
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+          <div className='flex flex-col gap-3.5 p-4'>
+            <PropertyList
+              keyWidth={88}
+              items={[
+                { label: 'Path', value: pathOf(active.name), mono: true },
+                { label: 'Size', value: sizeLabel(active.size) },
+                ...(inspected?.iceberg
+                  ? [
+                      { label: 'Data files', value: inspected.iceberg.data_files?.toLocaleString('en-US') ?? null },
+                      { label: 'Table size', value: inspected.iceberg.bytes != null ? sizeLabel(inspected.iceberg.bytes) : null },
+                      { label: 'Snapshot', value: inspected.iceberg.snapshot_at ? formatRelativeTime(inspected.iceberg.snapshot_at) : inspected.iceberg.snapshot_id, mono: !inspected.iceberg.snapshot_at },
+                    ]
+                  : []),
+                { label: 'Rows (est.)', value: inspected?.rows_estimate != null ? rowsLabel(inspected.rows_estimate) : inspection.isLoading ? '…' : null },
+                ...(formatOf(active.name) === 'CSV'
+                  ? [
+                      { label: 'Header', value: inspected?.header == null ? (inspection.isLoading ? '…' : null) : inspected.header ? 'Detected' : 'Not detected' },
+                      { label: 'Delimiter', value: inspected?.delimiter ?? (inspection.isLoading ? '…' : null) },
+                    ]
+                  : []),
+                { label: 'Loaded by', value: inspected?.loaded_by.length ? inspected.loaded_by.join(', ') : inspection.isLoading ? '…' : null },
+              ]}
+            />
+            <h3 className='type-title-section text-foreground'>Query this file</h3>
+            <SqlCodeBlock inset numbers={false} source={queryOf(active.name)} label='Query this file' />
+            {onQuery ? (
+              <div className='flex flex-wrap gap-2'>
+                <Button variant='outline' size='sm' onClick={() => onQuery(queryOf(active.name))}>
+                  <FileCode />
+                  Open in editor
+                </Button>
+                <Button variant='ghost' size='sm' onClick={() => onQuery(`COPY INTO ${database}.<table>\nFROM @${stageName}/${pathOf(active.name)};`)}>
+                  <Upload />
+                  Load into table
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </aside>
+      ) : null}
+
+      <StageUploadDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        database={database}
+        stage={stageName}
+        folder={currentPath}
+        subfolders={files.filter((file) => file.is_dir).map((file) => file.name)}
+        onUploaded={() => void queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', database, stageName] })}
+      />
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null) }}>

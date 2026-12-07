@@ -306,6 +306,23 @@ async def test_function_tokens_count_towards_the_dashboard_totals(service):
     assert {row["source"] for row in data["coverage"]} >= {"functions", "function_tokens"}
 
 
+@pytest.mark.asyncio
+async def test_provider_model_filter_reports_p50_and_last_failure(service):
+    """Frame 60d's drawer summarizes one provider's models over seven days."""
+    service._messages.return_value = ([
+        event("a", "2026-09-25T09:00:00", model="sonnet", duration_ms=1000),
+        event("b", "2026-09-25T10:00:00", model="haiku", duration_ms=3000, status="error"),
+        event("c", "2026-09-25T11:00:00", model="sonnet", duration_ms=2000),
+        event("d", "2026-09-25T11:30:00", model="gpt-legacy", duration_ms=9000, status="error"),
+    ], False)
+    data = await service.dashboard(now=NOW, models=["sonnet", "haiku"])
+    summary = data["summary"]
+    assert summary["activities"] == 3
+    assert summary["failed_activities"] == 1
+    assert summary["p50_duration_ms"] == 2000
+    assert summary["last_failed_at"].startswith("2026-09-25T10:00:00")
+
+
 async def test_lakespace_functions_come_from_the_gateways_audited_batches(
     connection, monkeypatch,
 ):

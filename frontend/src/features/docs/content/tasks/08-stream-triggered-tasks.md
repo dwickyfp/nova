@@ -44,8 +44,8 @@ stream's table. Its body consumes the stream, so each change is processed once.
    ALTER TASK apply_changes RESUME;
    ```
 
-4. Change the table. Within about 15 seconds, Nova starts a run with trigger
-   `stream`. You see it in the task's **Run history**.
+4. Change the table. Within about 15 seconds, LakeSpace starts a run with trigger
+   `stream`. You see it in the task's **Run history** (step **Runs** → **Open all runs**).
 5. To stop reacting to changes:
 
    ```sql
@@ -61,7 +61,7 @@ run consumes the stream in the same way:
 
 ## How it decides to run
 
-- Nova checks the stream about every 15 seconds. When the stream has changes
+- LakeSpace checks the stream about every 15 seconds. When the stream has changes
   that this task has not yet run for, it starts one run.
 - If the run consumes the stream, the stream is empty again and the task waits
   for the next change.

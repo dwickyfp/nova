@@ -1,16 +1,16 @@
 ---
-title: Nova SQL reference
-description: Every SQL statement Nova adds on top of standard StarRocks SQL, what it does, and where it is explained.
+title: LakeSpace SQL reference
+description: Every SQL statement LakeSpace adds on top of standard StarRocks SQL, what it does, and where it is explained.
 ---
 
 ## What it is
 
-Nova runs standard StarRocks SQL: `SELECT`, `CREATE TABLE`, `INSERT`,
+LakeSpace runs standard StarRocks SQL: `SELECT`, `CREATE TABLE`, `INSERT`,
 `UPDATE`, views, materialized views, `SHOW`, `DESCRIBE`, and so on. On top of
-that, Nova adds its own statements for files, connected sources, roles,
+that, LakeSpace adds its own statements for files, connected sources, roles,
 tasks, and streams. This page lists those additions.
 
-Every statement, standard or Nova's own, runs with your account and active
+Every statement, standard or LakeSpace's own, runs with your account and active
 role, and goes through the same checks in the worksheet and in MySQL clients.
 
 ## How to read the syntax
@@ -56,7 +56,7 @@ COPY INTO orders FROM @docs_qa_sql_files/new_orders.csv;
 | Statement | What it does | More |
 | --- | --- | --- |
 | `MERGE INTO <target> [AS t] USING <source table or (query)> [AS s] ON <condition> WHEN MATCHED [AND <cond>] THEN UPDATE SET ... / THEN DELETE, WHEN NOT MATCHED [AND <cond>] THEN INSERT [(<cols>)] VALUES (...)` | Applies updates, inserts, or deletes from a source to a primary-key table. | [Add, change, and delete rows](/docs/sql/changing-data#merge-changes-from-another-table) |
-| `TIMESTAMP '<date time>'` | The standard timestamp literal. Nova treats it as `DATETIME`. | [Query data with SELECT](/docs/sql/querying-data#date-and-time-values) |
+| `TIMESTAMP '<date time>'` | The standard timestamp literal. LakeSpace treats it as `DATETIME`. | [Query data with SELECT](/docs/sql/querying-data#date-and-time-values) |
 
 ## Connections and external catalogs
 
@@ -96,7 +96,7 @@ Errors you may see:
 
 ## Routine loads from Kafka
 
-Continuous loads from a Kafka topic into a Nova table. Full guide:
+Continuous loads from a Kafka topic into a LakeSpace table. Full guide:
 [Load continuously from Kafka](/docs/sql/routine-load-from-kafka).
 
 | Statement | What it does |
@@ -110,14 +110,14 @@ Continuous loads from a Kafka topic into a Nova table. Full guide:
 | `ALTER ROUTINE LOAD FOR <db>.<job> ...` | Changes a paused job's properties, columns, filter or offsets. Not the topic or connection. |
 | `STOP ROUTINE LOAD FOR <db>.<job>` | Ends the job for good. Asks to confirm. |
 
-Nova pauses a running job when its owner role loses write access to the table
+LakeSpace pauses a running job when its owner role loses write access to the table
 or the use of the connection.
 
 ## Background statements
 
 | Statement | What it does | More |
 | --- | --- | --- |
-| `SUBMIT TASK [<name>] [SCHEDULE EVERY (...)] [PROPERTIES ("session.<variable>" = ...)] AS <CREATE TABLE AS \| INSERT \| CACHE SELECT>` | Creates a Nova task owned by your active role. Without a schedule it runs once now, as you, and returns the task and run IDs. | [SUBMIT TASK](/docs/tasks/reference#submit-task) |
+| `SUBMIT TASK [<name>] [SCHEDULE EVERY (...)] [PROPERTIES ("session.<variable>" = ...)] AS <CREATE TABLE AS \| INSERT \| CACHE SELECT>` | Creates a LakeSpace task owned by your active role. Without a schedule it runs once now, as you, and returns the task and run IDs. | [SUBMIT TASK](/docs/tasks/reference#submit-task) |
 | `CREATE [READ ONLY] REPOSITORY <name> WITH BROKER ON LOCATION "@<stage>/<folder>/"`, `BACKUP`, `RESTORE`, `SHOW BACKUP`, `SHOW RESTORE`, `SHOW SNAPSHOT`, `SHOW REPOSITORIES`, `CANCEL BACKUP`, `CANCEL RESTORE`, `DROP REPOSITORY` | Back up tables to a stage folder and restore them. `ACCOUNTADMIN` only. | [Back up and restore databases](/docs/administration/backup-and-restore) |
 
 ## Roles and access
@@ -127,7 +127,7 @@ or the use of the connection.
 | `USE ROLE <role>` / `SET ROLE <role>` | Switches your session to another of your roles. Run it on its own. `USE ROLE DEFAULT` returns to your default role. | [Use the SQL worksheet](/docs/sql/sql-workspace#switch-role-from-sql) |
 | `SHOW AVAILABLE ROLES` | Lists the roles you can switch to. | |
 | `SHOW CURRENT ACCESS` | Shows who you are, your active role, and whether access policies are active. | |
-| `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `SHOW ROLES`, `SHOW GRANTS` | Manage roles and table access through Nova's access policies. | [Roles](/docs/access-control/roles) |
+| `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `SHOW ROLES`, `SHOW GRANTS` | Manage roles and table access through LakeSpace's access policies. | [Roles](/docs/access-control/roles) |
 | `ALTER USER <user> REQUIRE PASSWORD CHANGE [OFF]` | Makes a user set a new password at next sign-in, or turns that off. | [Users](/docs/access-control/users) |
 | `SHOW AUTHENTICATION`, `SHOW ALL AUTHENTICATION`, `SHOW AUTHENTICATION FOR <user>` | Lists the sign-in method of your account, of every account, or of one account (`UserIdentity`, `Password` as `Yes`/`No`, `AuthPlugin`). It never shows a password. The engine decides which accounts your role may list. | |
 
@@ -174,12 +174,12 @@ These are described in [Load files continuously with pipes](/docs/sql/pipes):
 
 ## Machine learning
 
-Nova also adds `CREATE ML_MODEL` and the `ML_FORECAST(...)` table function for
+LakeSpace also adds `CREATE ML_MODEL` and the `ML_FORECAST(...)` table function for
 training and forecasting with SQL. See the
 [Machine learning with SQL](/docs/ai-ml/machine-learning-sql). Text-generating functions are
 described in [AI SQL functions](/docs/ai-ml/ai-sql-functions).
 
-## Statements Nova refuses
+## Statements LakeSpace refuses
 
 | Statement | Message |
 | --- | --- |

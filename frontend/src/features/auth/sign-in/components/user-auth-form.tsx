@@ -1,9 +1,10 @@
+import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
 import { useCallback, useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useNavigate } from "@tanstack/react-router";
-import { Loader2, LogIn, KeyRound } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { type AuthUser, useAuthStore } from "@/stores/auth-store";
 import { cn } from "@/lib/utils";
@@ -32,7 +33,7 @@ const setupSchema = z
     newPassword: z
       .string()
       .min(1, "Please enter a new password.")
-      .min(6, "Password must be at least 6 characters."),
+      .refine(validNewPassword, NEW_PASSWORD_RULE),
     confirmPassword: z.string().min(1, "Please confirm your password."),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {
@@ -170,7 +171,7 @@ export function UserAuthForm({
         setForcedChangeToken(result.access_token);
         toast.info("Please set a new password before continuing.");
       } else if (result.status === "AUTHENTICATED") {
-        enterNova(result, `Welcome back, ${data.username}!`);
+        enterNova(result, `Welcome back, ${data.username}.`);
       }
     } catch {
       toast.error("Network error. Please try again.");
@@ -217,7 +218,7 @@ export function UserAuthForm({
 
         if (loginRes.ok) {
           const loginResult = (await loginRes.json()) as LoginResult;
-          enterNova(loginResult, "Password changed. Welcome to Nova!");
+          enterNova(loginResult, "Password changed. Welcome to LakeSpace.");
         } else {
           toast.error(
             "Password changed but login failed. Please log in manually.",
@@ -268,7 +269,7 @@ export function UserAuthForm({
       });
       if (loginRes.ok) {
         const loginResult = (await loginRes.json()) as LoginResult;
-        enterNova(loginResult, "Password changed. Welcome to Nova!");
+        enterNova(loginResult, "Password changed. Welcome to LakeSpace.");
       } else {
         toast.error(
           "Password changed but login failed. Please log in manually.",
@@ -293,10 +294,10 @@ export function UserAuthForm({
         <form
           key="forced-change-form"
           onSubmit={setupForm.handleSubmit(onForcedChangeSubmit)}
-          className={cn("grid gap-3", className)}
+          className={cn("grid gap-4", className)}
           {...props}
         >
-          <div className="rounded-md bg-muted p-3 text-sm text-muted-foreground">
+          <div className="rounded-md bg-muted px-3 py-2 type-caption text-ink-secondary">
             Your administrator requires a new password before first use.
           </div>
           <FormField
@@ -304,7 +305,7 @@ export function UserAuthForm({
             name="newPassword"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>New Password</FormLabel>
+                <FormLabel>New password</FormLabel>
                 <FormControl>
                   <PasswordInput placeholder="Enter new password" {...field} />
                 </FormControl>
@@ -317,7 +318,7 @@ export function UserAuthForm({
             name="confirmPassword"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Confirm Password</FormLabel>
+                <FormLabel>Confirm password</FormLabel>
                 <FormControl>
                   <PasswordInput
                     placeholder="Confirm new password"
@@ -328,9 +329,9 @@ export function UserAuthForm({
               </FormItem>
             )}
           />
-          <Button className="mt-2" disabled={isLoading}>
-            {isLoading ? <Loader2 className="animate-spin" /> : <KeyRound />}
-            Change Password & Continue
+          <Button size="lg" className="h-8 w-full" disabled={isLoading}>
+            {isLoading ? <Loader2 className="animate-spin" /> : null}
+            Change password
           </Button>
         </form>
       </Form>
@@ -344,18 +345,18 @@ export function UserAuthForm({
         <form
           key="setup-form"
           onSubmit={setupForm.handleSubmit(onSetupSubmit)}
-          className={cn("grid gap-3", className)}
+          className={cn("grid gap-4", className)}
           {...props}
         >
-          <div className="rounded-md bg-muted p-3 text-sm text-muted-foreground">
-            First login detected. Please set a new admin password.
+          <div className="rounded-md bg-muted px-3 py-2 type-caption text-ink-secondary">
+            This is the first sign-in. Set a new administrator password.
           </div>
           <FormField
             control={setupForm.control}
             name="newPassword"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>New Password</FormLabel>
+                <FormLabel>New password</FormLabel>
                 <FormControl>
                   <Input
                     type="password"
@@ -372,7 +373,7 @@ export function UserAuthForm({
             name="confirmPassword"
             render={({ field }) => (
               <FormItem>
-                <FormLabel>Confirm Password</FormLabel>
+                <FormLabel>Confirm password</FormLabel>
                 <FormControl>
                   <Input
                     type="password"
@@ -384,9 +385,9 @@ export function UserAuthForm({
               </FormItem>
             )}
           />
-          <Button className="mt-2" disabled={isLoading}>
-            {isLoading ? <Loader2 className="animate-spin" /> : <KeyRound />}
-            Set Password & Continue
+          <Button size="lg" className="h-8 w-full" disabled={isLoading}>
+            {isLoading ? <Loader2 className="animate-spin" /> : null}
+            Set password
           </Button>
         </form>
       </Form>
@@ -398,7 +399,7 @@ export function UserAuthForm({
     <Form {...loginForm}>
       <form
         onSubmit={loginForm.handleSubmit(onLoginSubmit)}
-        className={cn("grid gap-3", className)}
+        className={cn("grid gap-4", className)}
         {...props}
       >
         <FormField
@@ -427,8 +428,8 @@ export function UserAuthForm({
             </FormItem>
           )}
         />
-        <Button className="mt-2" disabled={isLoading}>
-          {isLoading ? <Loader2 className="animate-spin" /> : <LogIn />}
+        <Button size="lg" className="h-8 w-full" disabled={isLoading}>
+          {isLoading ? <Loader2 className="animate-spin" /> : null}
           Sign in
         </Button>
       </form>

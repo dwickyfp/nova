@@ -241,7 +241,9 @@ def _validate_metrics(metrics: Any, result: ParseResult) -> None:
                 f"metric {metric['name']!r} is missing a usable 'expression' "
                 f"({', '.join(_PREFERRED_DIALECTS)})."
             )
-        for key in ("owner_domain", "authority"):
+        if "certified" in metric and not isinstance(metric["certified"], bool):
+            result.errors.append(f"metric {metric['name']!r}: 'certified' must be true or false.")
+        for key in ("owner_domain", "authority", "label"):
             if key in metric and not isinstance(metric[key], str):
                 result.errors.append(f"metric {metric['name']!r}: '{key}' must be text.")
         for key in ("supporting_domains", "synonyms"):
@@ -333,6 +335,10 @@ def _normalise(document: dict) -> dict[str, Any]:
                 "visibility": metric.get("visibility") or "public",
                 "preferred_relationship_path": metric.get("preferred_relationship_path") or [],
                 "ai_context": metric.get("ai_context"),
+                # Frame 15: the name people read and whether the metric is
+                # certified; kept only when the document sets them.
+                **({"label": metric["label"]} if isinstance(metric.get("label"), str) else {}),
+                **({"certified": True} if metric.get("certified") is True else {}),
             }
         )
 

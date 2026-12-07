@@ -19,20 +19,20 @@ describe('StatusBadge', () => {
     )
   })
 
-  it('omits the dot by default and shows it when asked', async () => {
-    const plain = await render(<StatusBadge tone='info'>Queued</StatusBadge>)
+  it('shows the dot by default (status is dot plus label) and omits it when asked', async () => {
+    const dotted = await render(<StatusBadge tone='info'>Queued</StatusBadge>)
     expect(
-      plain.container.querySelector('[data-slot="status-badge-dot"]')
-    ).toBeNull()
+      dotted.container.querySelector('[data-slot="status-badge-dot"]')
+    ).not.toBeNull()
 
-    const dotted = await render(
-      <StatusBadge tone='info' dot>
+    const plain = await render(
+      <StatusBadge tone='info' dot={false}>
         Queued
       </StatusBadge>
     )
     expect(
-      dotted.container.querySelector('[data-slot="status-badge-dot"]')
-    ).not.toBeNull()
+      plain.container.querySelector('[data-slot="status-badge-dot"]')
+    ).toBeNull()
   })
 
   it('marks a decorative dot as hidden from assistive tech', async () => {

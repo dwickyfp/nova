@@ -56,8 +56,21 @@ export type TranscriptMessage = AssistantMessage & {
   blocks?: TranscriptBlock[];
   /** Follow-up questions offered after the answer. */
   suggestions?: string[];
+  /** The caller's like or dislike of a stored answer (P8b). */
+  feedback?: "like" | "dislike" | null;
   /** Where the answer came from, shown as a quiet label under it. */
   source?: AnswerSource;
+  /**
+   * Client-side clock (ms): a tool call from running to its end, and the
+   * thinking block from its first step until a tool or the answer starts.
+   * The panel shows these as "1.8 s" and "Thought for 12 s".
+   */
+  started_at?: number;
+  ended_at?: number;
+  /** The latest progress line of a running tool ("Scanning 1.2M of 3.1M rows"). */
+  progress?: string;
+  /** A failed call that Astro ran again (A3b): the new call's reason, when it gave one. */
+  retried?: { purpose?: string };
 };
 
 /** A structured content block attached to an assistant message. */
@@ -85,6 +98,7 @@ export function restoredMessage(message: {
   created_at: string;
   steps?: Record<string, unknown>[];
   attachments?: { name: string }[];
+  feedback?: "like" | "dislike" | null;
 }): TranscriptMessage {
   const blocks: TranscriptBlock[] = [];
   let source: AnswerSource | undefined;
@@ -131,6 +145,7 @@ export function restoredMessage(message: {
     turn_state: "done",
     ...(blocks.length ? { blocks } : {}),
     ...(source ? { source } : {}),
+    ...(message.role === "assistant" && message.feedback ? { feedback: message.feedback } : {}),
     ...(message.role === "user" && message.attachments?.length
       ? { file_names: message.attachments.map((item) => item.name) }
       : {}),
@@ -254,7 +269,7 @@ function upsertToolCall(
   );
   if (index === -1) {
     return [
-      ...messages,
+      ...endThinking(messages),
       {
         message_id: `tool-${toolCallId}`,
         role: "tool",
@@ -262,14 +277,49 @@ function upsertToolCall(
         tool_call: view,
         tool_call_id: toolCallId,
         created_at: new Date().toISOString(),
+        ...toolClock({}, view.status),
       },
     ];
   }
   return [
     ...messages.slice(0, index),
-    { ...messages[index], tool_call: view },
+    { ...messages[index], tool_call: view, ...toolClock(messages[index], view.status) },
     ...messages.slice(index + 1),
   ];
+}
+
+const TOOL_END: ToolCallView["status"][] = ["done", "failed", "cancelled", "denied"];
+
+/** A call's clock starts when it runs (not while it waits for approval) and stops at its end. */
+function toolClock(
+  message: Pick<TranscriptMessage, "started_at" | "ended_at">,
+  status: ToolCallView["status"],
+): Pick<TranscriptMessage, "started_at" | "ended_at"> {
+  const now = Date.now();
+  if (status === "running" || status === "approved")
+    return { started_at: message.started_at ?? now, ended_at: undefined };
+  if (TOOL_END.includes(status))
+    return message.started_at !== undefined
+      ? { started_at: message.started_at, ended_at: message.ended_at ?? now }
+      : {};
+  return {};
+}
+
+/** The thinking block folds to "Thought for N s" once a tool or the answer starts. */
+function endThinking(messages: TranscriptMessage[]): TranscriptMessage[] {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message.role === "user") break;
+    if (message.role === "activity") {
+      if (message.ended_at !== undefined) return messages;
+      return [
+        ...messages.slice(0, i),
+        { ...message, ended_at: Date.now() },
+        ...messages.slice(i + 1),
+      ];
+    }
+  }
+  return messages;
 }
 
 function applyToolStatus(
@@ -279,7 +329,7 @@ function applyToolStatus(
 ): TranscriptMessage[] {
   return messages.map((message) =>
     message.tool_call_id === toolCallId && message.tool_call
-      ? { ...message, tool_call: { ...message.tool_call, status } }
+      ? { ...message, tool_call: { ...message.tool_call, status }, ...toolClock(message, status) }
       : message,
   );
 }
@@ -309,6 +359,7 @@ function upsertActivity(
       created_at: new Date().toISOString(),
       activity_steps: [],
       activity_plan: [],
+      started_at: Date.now(),
       ...update([], []),
     };
     return [...state, block];
@@ -325,9 +376,13 @@ function upsertActivity(
 }
 
 function settleActivity(message: TranscriptMessage): TranscriptMessage {
+  // A call still queued when the turn ends never ran.
+  if (message.tool_call?.status === "queued")
+    return { ...message, tool_call: { ...message.tool_call, status: "cancelled" } };
   if (message.role !== "activity") return message;
   return {
     ...message,
+    ended_at: message.ended_at ?? Date.now(),
     activity_steps: message.activity_steps?.map((step) =>
       step.status === "running" ? { ...step, status: "done" } : step,
     ),
@@ -373,7 +428,7 @@ function applyEvent(
     case "role_changed":
       return [];
     case "text_delta":
-      return appendAssistantText(state, event.text);
+      return appendAssistantText(endThinking(state), event.text);
     case "thinking":
       return upsertActivity(state, (steps) => ({
         activity_steps: [
@@ -396,6 +451,8 @@ function applyEvent(
         status: event.payload.status,
         result_summary: event.payload.result_summary,
         error: event.payload.error,
+        purpose: event.payload.purpose ?? null,
+        ...(event.payload.chat_sources ? { chat_sources: event.payload.chat_sources } : {}),
       });
     case "tool_progress":
       return upsertToolCall(state, event.tool_call_id, {
@@ -412,9 +469,23 @@ function applyEvent(
             ?.tool_call?.classification ?? "read_only",
         status: event.stage.endsWith("completed") ? "done" : "running",
         result_summary: event.text,
-      });
+        purpose:
+          state.find((message) => message.tool_call_id === event.tool_call_id)
+            ?.tool_call?.purpose ?? null,
+      }).map((message) =>
+        message.tool_call_id === event.tool_call_id ? { ...message, progress: event.text } : message,
+      );
     case "tool_status":
       return applyToolStatus(state, event.tool_call_id, event.status);
+    case "tool_retry":
+      return state.map((message) =>
+        message.tool_call_id === event.failed_tool_call_id
+          ? { ...message, retried: event.purpose ? { purpose: event.purpose } : {} }
+          : message,
+      );
+    case "thread_title":
+      // The panel header reads the title from the thread list it refreshes.
+      return state;
     case "table":
       return appendBlock(state, { kind: "table", block: event.payload });
     case "chart":
@@ -469,6 +540,7 @@ function applyEvent(
     case "client_action":
     case "dashboard_changed":
     case "dashboard_activity":
+    case "studio_artifact":
       return state;
   }
 }

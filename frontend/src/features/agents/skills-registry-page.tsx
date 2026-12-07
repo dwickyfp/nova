@@ -1,68 +1,80 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Plus, Trash2 } from 'lucide-react'
+import { Book, BookOpen, Copy, Download, Ellipsis, Pencil, Plus, Search, Trash2, Upload, Users } from 'lucide-react'
 import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/ui/page-header'
-import { Badge } from '@/components/ui/badge'
+import { StatusBadge } from '@/components/ui/status-badge'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { ContextChip, IconTile, ListRow, ListRows, SegmentedFilter, SkeletonListRows, toneFor } from '@/features/intelligence/lake-kit'
 import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Textarea } from '@/components/ui/textarea'
-import { skillsApi } from './api'
+import { skillsApi, type Skill } from './api'
+import { ImportSkillsDialog, SkillEditorDialog } from './skill-dialogs'
+import { skillTitle, useOwnAgents } from './skill-document'
 
-const SKILL_TEMPLATE = `---
-name: my-skill
-title: My Skill
-summary: One line on when to use this skill.
-triggers: keyword1, keyword2
----
+type SkillStatus = 'shared' | 'private' | 'draft'
 
-# My Skill
+const STATUS = {
+  shared: { tone: 'success', label: 'Shared' },
+  private: { tone: 'neutral', label: 'Private' },
+  draft: { tone: 'neutral', label: 'Draft' },
+} as const
 
-Write the playbook here: what to do, the exact SQL shapes to use, and the
-guardrails to respect. The model loads this when a task matches a trigger.
-`
+/** Shared: someone else's, or yours shared with a role. Draft: yours, private and used by no agent. */
+function statusOf(skill: Skill, username: string): SkillStatus {
+  if (skill.owner_name !== username || skill.scope === 'global' || (skill.shared_roles ?? []).length) return 'shared'
+  return skill.used_by === 0 ? 'draft' : 'private'
+}
+
+function usedBy(count: number | null | undefined) {
+  if (count == null) return '—'
+  if (count === 0) return 'None'
+  return `${count} agent${count === 1 ? '' : 's'}`
+}
+
+function updatedLabel(iso: string) {
+  const at = new Date(iso)
+  const now = new Date()
+  if (at.toDateString() === now.toDateString()) return 'Today'
+  return at.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+}
+
+function download(skill: Skill) {
+  const url = URL.createObjectURL(new Blob([skill.body], { type: 'text/markdown' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${skill.name}.SKILL.md`
+  link.click()
+  URL.revokeObjectURL(url)
+}
 
 export function SkillsRegistryPage() {
   const queryClient = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState({
-    name: '',
-    description: '',
-    body: SKILL_TEMPLATE,
-  })
+  const user = useAuthStore((state) => state.auth.user)
+  const username = user?.username ?? ''
+  const roles = useMemo(() => [...new Set(user?.roles ?? [])].sort(), [user?.roles])
+  const agents = useOwnAgents(username)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editing, setEditing] = useState<Skill | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [scope, setScope] = useState<'all' | 'shared' | 'mine'>('all')
+  const [pendingDelete, setPendingDelete] = useState<Skill | null>(null)
 
   const skillsQuery = useQuery({
     queryKey: ['skills'],
     queryFn: () => skillsApi.list(),
-  })
-
-  const create = useMutation({
-    mutationFn: () =>
-      skillsApi.create({
-        name: draft.name.trim(),
-        description: draft.description.trim(),
-        body: draft.body,
-      }),
-    onSuccess: (skill) => {
-      toast.success(`Skill "${skill.name}" created`)
-      setOpen(false)
-      setDraft({ name: '', description: '', body: SKILL_TEMPLATE })
-      queryClient.invalidateQueries({ queryKey: ['skills'] })
-    },
-    onError: (e: Error) => toast.error(e.message),
   })
 
   const remove = useMutation({
@@ -74,130 +86,188 @@ export function SkillsRegistryPage() {
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const skills = (skillsQuery.data?.skills ?? []).filter(
-    (skill) => skill.source !== 'builtin'
-  )
+  const all = (skillsQuery.data?.skills ?? []).filter((skill) => skill.source !== 'builtin')
+  const mine = all.filter((skill) => skill.owner_name === username)
+  const term = search.trim().toLowerCase()
+  const skills = all.filter((skill) => {
+    if (scope === 'shared' && skill.owner_name === username) return false
+    if (scope === 'mine' && skill.owner_name !== username) return false
+    return !term || skillTitle(skill).toLowerCase().includes(term) || skill.name.includes(term)
+      || skill.description.toLowerCase().includes(term)
+  })
+
+  const openEditor = (skill: Skill | null) => {
+    setEditing(skill)
+    setEditorOpen(true)
+  }
+
+  const copyName = async (skill: Skill) => {
+    try {
+      await navigator.clipboard.writeText(skill.name)
+      toast.success('Name copied')
+    } catch {
+      toast.error('Could not copy the name')
+    }
+  }
 
   return (
     <>
       <Header fixed />
-      <Main scroll>
+      <Main scroll className="gap-4">
         <PageHeader
-          className="mb-6"
-          title="Skill Registry"
-          description="Playbooks an agent loads before answering a task it covers. Add one as a SKILL.md document and any agent can pick it up."
+          title="Skills"
+          description="Reusable know-how agents can load: steps, rules and examples."
           actions={
-            <Button onClick={() => setOpen(true)}>
-              <Plus className="size-4" />
-              Add skill
-            </Button>
+            <>
+              <Button variant="secondary" onClick={() => setImportOpen(true)}>
+                <Upload />
+                Import
+              </Button>
+              <Button onClick={() => openEditor(null)}>
+                <Plus />
+                New skill
+              </Button>
+            </>
           }
         />
 
-        <ScrollArea className="min-h-0 flex-1 pe-3">
-          <section>
-            {skillsQuery.isLoading ? (
-              <Skeleton className="h-32 w-full" />
-            ) : skills.length === 0 ? (
-              <EmptyState
-                icon={BookOpen}
-                title="No skills yet"
-                description="Add a SKILL.md playbook to teach your agents a specific task."
-                action={
-                  <Button onClick={() => setOpen(true)}>
-                    <Plus className="size-4" />
-                    Add skill
-                  </Button>
-                }
-              />
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {skills.map((skill) => (
-                  <div
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search aria-hidden="true" className="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input aria-label="Search skills" placeholder="Search skills" className="h-[26px] w-[220px] ps-7"
+              value={search} onChange={(event) => setSearch(event.target.value)} />
+          </div>
+          <SegmentedFilter label="Show skills" value={scope} onChange={setScope} items={[
+            { value: 'all', label: 'All', count: all.length },
+            { value: 'shared', label: 'Shared', count: all.length - mine.length },
+            { value: 'mine', label: 'Mine', count: mine.length },
+          ]} />
+          <span className="ms-auto type-caption text-muted-foreground tabular-nums">
+            {skills.length} skill{skills.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        <section aria-label="Skills">
+          {skillsQuery.isLoading ? (
+            <SkeletonListRows count={4} />
+          ) : skillsQuery.isError ? (
+            <EmptyState
+              variant="error"
+              icon={BookOpen}
+              title="Could not load skills"
+              description="Check your connection, then try again."
+              action={<Button variant="outline" onClick={() => skillsQuery.refetch()}>Try again</Button>}
+            />
+          ) : all.length === 0 ? (
+            <EmptyState
+              icon={BookOpen}
+              title="No skills yet"
+              description="Write down how your team answers a kind of question, and agents load it when they need it."
+              action={
+                <Button variant="outline" onClick={() => openEditor(null)}>
+                  <Plus />
+                  New skill
+                </Button>
+              }
+            />
+          ) : skills.length === 0 ? (
+            <EmptyState icon={Search} title="No skills match" description="Change the search or the filter to see more skills." />
+          ) : (
+            <ListRows role="list" aria-label="Skills" className="md:max-h-[284px] md:overflow-y-auto">
+              {skills.map((skill) => {
+                const status = statusOf(skill, username)
+                const owned = skill.owner_name === username && !skill.read_only
+                const title = skillTitle(skill)
+                return (
+                  <ListRow
                     key={skill.skill_id}
-                    className="flex items-start justify-between gap-3 rounded-lg border p-4"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-medium">{skill.name}</span>
-                        <Badge variant="outline">
-                          {skill.scope}
-                        </Badge>
-                      </div>
-                      {skill.description ? (
-                        <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                          {skill.description}
-                        </p>
-                      ) : null}
-                    </div>
-                    {!skill.read_only ? (
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => remove.mutate(skill.skill_id)}
-                        aria-label={`Delete ${skill.name}`}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </ScrollArea>
+                    role="listitem"
+                    onClick={owned ? () => openEditor(skill) : undefined}
+                    tile={<IconTile icon={Book} tone={status === 'draft' ? 'slate' : toneFor(skill.skill_id)} />}
+                    name={owned ? (
+                      <button type="button" title={title}
+                        className="max-w-full truncate rounded-xs text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          openEditor(skill)
+                        }}>
+                        {title}
+                      </button>
+                    ) : title}
+                    description={status === 'draft' && !skill.used_by ? 'Draft, not used yet' : skill.description || undefined}
+                    chip={<ContextChip label="Used by" value={usedBy(skill.used_by)} />}
+                    stats={[
+                      { label: skill.body_kind === 'steps' ? 'Steps' : 'Rules', value: skill.body_count ? String(skill.body_count) : '—' },
+                      { label: 'Uses', value: skill.uses_30d ? skill.uses_30d.toLocaleString('en-US') : '—' },
+                      { label: 'Updated', value: updatedLabel(skill.updated_at) },
+                    ]}
+                    end={
+                      <>
+                        <StatusBadge tone={STATUS[status].tone}>{STATUS[status].label}</StatusBadge>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${title}`}>
+                              <Ellipsis />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" sideOffset={6} className="w-[200px]">
+                            {owned ? (
+                              <>
+                                <DropdownMenuItem onSelect={() => openEditor(skill)}>
+                                  <Pencil />
+                                  Edit
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => openEditor(skill)}>
+                                  <Users />
+                                  Share with roles
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
+                            <DropdownMenuItem onSelect={() => void copyName(skill)}>
+                              <Copy />
+                              Copy name
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => download(skill)}>
+                              <Download />
+                              Download SKILL.md
+                            </DropdownMenuItem>
+                            {owned ? (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem variant="destructive" onSelect={() => setPendingDelete(skill)}>
+                                  <Trash2 />
+                                  Delete skill
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </>
+                    }
+                  />
+                )
+              })}
+            </ListRows>
+          )}
+        </section>
       </Main>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Add skill</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="skill-name">Name</Label>
-                <Input
-                  id="skill-name"
-                  value={draft.name}
-                  onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-                  placeholder="revenue-playbook"
-                  className="font-mono"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="skill-desc">Description</Label>
-                <Input
-                  id="skill-desc"
-                  value={draft.description}
-                  onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
-                  placeholder="How to answer revenue questions"
-                />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="skill-body">SKILL.md</Label>
-              <Textarea
-                id="skill-body"
-                value={draft.body}
-                onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))}
-                className="min-h-72 font-mono text-xs"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!draft.name.trim() || create.isPending}
-              onClick={() => create.mutate()}
-            >
-              Add skill
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(next) => !next && setPendingDelete(null)}
+        title={`Delete ${pendingDelete ? skillTitle(pendingDelete) : 'skill'}?`}
+        desc="Agents that load this skill stop using it. This cannot be undone."
+        confirmText="Delete skill"
+        destructive
+        isLoading={remove.isPending}
+        handleConfirm={() => {
+          if (pendingDelete) remove.mutate(pendingDelete.skill_id)
+          setPendingDelete(null)
+        }}
+      />
+
+      <SkillEditorDialog open={editorOpen} onOpenChange={setEditorOpen} skill={editing} agents={agents} roles={roles} />
+      <ImportSkillsDialog open={importOpen} onOpenChange={setImportOpen} mine={mine} roles={roles} />
     </>
   )
 }

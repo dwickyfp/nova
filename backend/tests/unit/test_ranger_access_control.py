@@ -696,3 +696,205 @@ def test_ranger_bootstrap_opens_no_catalog_to_every_role(monkeypatch, tmp_path) 
             )
         elif roles(policy) - {"ACCOUNTADMIN"}:
             assert catalogs and "*" not in catalogs, policy["name"]
+
+
+@pytest.mark.parametrize(
+    "kind,database,table,access,expected",
+    [
+        ("catalog", "*", "*", "usage", {"catalog"}),
+        ("database", "sales", "*", "create table", {"catalog", "database"}),
+    ],
+)
+def test_role_grant_names_one_resource(kind, database, table, access, expected):
+    policy = compile_access_policy(
+        role="ANALYST", catalog="warehouse", database=database, table=table,
+        resource_type=kind, accesses=[access],
+    )
+    assert set(policy.resources) == expected
+    assert policy.resources["catalog"].values == ["warehouse"]
+    assert not policy.policy_items[0].delegate_admin
+
+
+def test_function_usage_names_the_database_and_function():
+    policy = compile_access_policy(
+        role="ANALYST", catalog="default_catalog", database="sales_db", table="fiscal_week",
+        resource_type="function", accesses=["usage"],
+    )
+    assert set(policy.resources) == {"database", "function"}
+    assert policy.resources["function"].values == ["fiscal_week"]
+    assert [access.type for access in policy.policy_items[0].accesses] == ["usage"]
+    for catalog, database, table, access in (
+        ("snowflake_prod", "sales_db", "fiscal_week", "usage"),
+        ("default_catalog", "*", "fiscal_week", "usage"),
+        ("default_catalog", "sales_db", "*", "usage"),
+        ("default_catalog", "sales_db", "fiscal_week", "drop"),
+    ):
+        with pytest.raises(ValueError):
+            compile_access_policy(role="ANALYST", catalog=catalog, database=database,
+                                  table=table, resource_type="function", accesses=[access])
+
+
+async def test_function_grant_goes_through_the_admin_grant_path(monkeypatch):
+    from app.modules.access_control.security_context import SecurityContext
+    from app.sql_frontend.security import SecurityOperation, execute_security_operation
+
+    grant = AsyncMock(return_value={"id": 7})
+    monkeypatch.setattr("app.modules.access_control.service.access_control_service.grant_access",
+                        grant)
+    security = SecurityContext(principal="sec", active_role="SECURITYADMIN",
+                               security_context_version=1, session_id="s")
+    result = await execute_security_operation(
+        SecurityOperation("grant_function", ("ANALYST", "sales_db", "fiscal_week", "USAGE")),
+        security,
+    )
+    assert grant.await_args.kwargs == {
+        "role": "ANALYST", "catalog": "default_catalog", "database": "sales_db",
+        "table": "fiscal_week", "accesses": ["usage"], "resource_type": "function",
+    }
+    assert result.rows == [["GRANT USAGE ON FUNCTION", "ANALYST", "Ranger"]]
+
+
+def test_grant_picker_refuses_wildcards_member_delegation_and_stage():
+    from pydantic import ValidationError
+
+    from app.modules.access_control.service import AccessControlError
+    from app.modules.users.router import _grant_scope
+    from app.modules.users.schemas import RolePrivilegeChange
+
+    for changes in ({"object_name": "*"}, {"with_grant_option": True}):
+        body = RolePrivilegeChange.model_validate(
+            {"privilege": "SELECT", "scope": "TABLE", "database": "sales",
+             "object_name": "refunds", **changes}
+        )
+        with pytest.raises(AccessControlError):
+            _grant_scope(body)
+
+    with pytest.raises(ValidationError):
+        RolePrivilegeChange.model_validate(
+            {"scope": "SEMANTIC VIEW", "privilege": "SELECT", "database": "sales",
+             "object_name": "refunds"}
+        )
+    # STAGE is a LakeSpace scope; the StarRocks grant picker refuses it.
+    stage = RolePrivilegeChange.model_validate(
+        {"scope": "STAGE", "privilege": "USAGE", "catalog": "default_catalog",
+         "database": "sales", "object_name": "landing"}
+    )
+    with pytest.raises(AccessControlError):
+        _grant_scope(stage)
+
+
+async def test_copy_sales_eu_refuses_entire_operation_before_publishing_bare_select():
+    from app.modules.access_control.service import AccessControlError
+
+    ranger = AsyncMock()
+    ranger.get_role.return_value = {"name": "SALES_EU", "roles": []}
+    ranger.list_policies.return_value = [
+        {"name": "orders_read", "policyItems": [{"roles": ["SALES_EU"]}]},
+        {
+            "name": "orders_region_eu",
+            "policyType": 2,
+            "rowFilterPolicyItems": [{"roles": ["SALES_EU"]}],
+        },
+        {
+            "name": "orders_email_mask",
+            "policyType": 1,
+            "dataMaskPolicyItems": [{"roles": ["SALES_EU"]}],
+        },
+    ]
+    service = AccessControlService(ranger)
+    with pytest.raises(AccessControlError) as exc:
+        await service.copy_role(
+            SecurityContext("jon", "SECURITYADMIN"),
+            source="SALES_EU",
+            target="SALES_APAC",
+            description="Regional analysts",
+        )
+    assert all(
+        name in str(exc.value) for name in ("orders_read", "orders_region_eu", "orders_email_mask")
+    )
+    ranger.put_policy.assert_not_awaited()
+    ranger.put_role.assert_not_awaited()
+
+
+def test_role_copy_separates_unrestricted_grants_by_subject():
+    from app.modules.access_control.role_copy import plan_role_copy
+
+    policy = compile_access_policy(role="SALES_EU", catalog="default_catalog", database="sales",
+                                   table="orders", accesses=["select"]).to_api()
+    policy["policyItems"].append({"roles": ["BILLING"], "accesses": [{"type": "update"}]})
+    grants, blockers = plan_role_copy([policy], "SALES_EU", "SALES_APAC")
+    assert blockers == []
+    assert [g["policyItems"] for g in grants] == [
+        [{"roles": ["SALES_APAC"], "accesses": [{"type": "select", "isAllowed": True}]}]
+    ]
+
+
+def test_role_copy_refuses_public_mask_on_overlapping_resource():
+    from app.modules.access_control.role_copy import plan_role_copy
+
+    policy = compile_access_policy(role="SALES_EU", catalog="default_catalog", database="sales",
+                                   table="orders", accesses=["select"]).to_api()
+    mask = {"name": "orders_email", "policyType": 1,
+            "resources": {**policy["resources"], "column": {"values": ["email"]}},
+            "dataMaskPolicyItems": [{"groups": ["public"]}]}
+    assert plan_role_copy([policy, mask], "SALES_EU", "SALES_APAC") == (
+        [], ["potentially applicable restriction orders_email"]
+    )
+
+async def test_mask_exception_is_local_to_one_active_role_rule():
+    from unittest.mock import AsyncMock
+
+    from app.integrations.ranger.compiler import compile_named_mask
+
+    resource = dict(database="sales_db", table="orders", column="email", mask_type="MASK")
+    first = compile_named_mask(name="emails", roles=["ANALYST", "SALES_READ"],
+                               except_roles=["SALES_READ", "FINANCE_STEWARD"], **resource)
+    other = compile_named_mask(name="sales_privacy", roles=["SALES_READ"],
+                               except_roles=[], **resource)
+    ranger = AsyncMock()
+    ranger.get_user_attributes.return_value = {}
+    service = AccessControlService(ranger)
+
+    async def mask_for(role):
+        result = await service.effective_access(
+            principal="sara", active_role=role, resource="sales_db.orders",
+        )
+        return result["column_restrictions"]
+
+    ranger.list_policies.return_value = [first.to_api()]
+    assert await mask_for("ANALYST") == {"email": "MASK"}
+    assert await mask_for("SALES_READ") == {}
+    ranger.list_policies.return_value.append(other.to_api())
+    assert await mask_for("SALES_READ") == {"email": "MASK"}
+    empty = compile_named_mask(name="only_one", roles=["ANALYST"], except_roles=["ANALYST"],
+                               **resource)
+    assert not empty.is_enabled and not empty.data_mask_policy_items
+
+
+def test_a_stored_mask_matches_its_definition_without_ranger_empty_fields():
+    """Ranger stores a policy without empty lists, nulls and false default flags."""
+    from app.integrations.ranger.compiler import compile_named_mask
+    from app.modules.access_control.service import AccessControlService
+
+    expected = compile_named_mask(
+        name="emails", roles=["ANALYST"], except_roles=[], database="sales",
+        table="orders", column="email", mask_type="MASK_NULL",
+    ).to_api()
+
+    def stored(value):
+        if isinstance(value, dict):
+            return {
+                key: stored(item) for key, item in value.items()
+                if item not in ([], {}, None)
+                and not (key in {"isExcludes", "isRecursive", "delegateAdmin"} and item is False)
+            }
+        if isinstance(value, list):
+            return [stored(item) for item in value]
+        return value
+
+    live = {**stored(expected), "id": 21, "guid": "g", "version": 1}
+    assert "users" not in live["dataMaskPolicyItems"][0]
+    assert AccessControlService._same_mask(live, expected)
+    changed = json.loads(json.dumps(live))
+    changed["dataMaskPolicyItems"][0]["roles"] = ["OTHER"]
+    assert not AccessControlService._same_mask(changed, expected)

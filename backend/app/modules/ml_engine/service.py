@@ -38,6 +38,7 @@ from app.modules.ml_engine.engines.lazy import (
 from app.modules.ml_engine.ephemeral.cache import EphemeralEntry, EphemeralRunCache
 from app.modules.ml_engine.ephemeral.fingerprint import execution_fingerprint
 from app.modules.ml_engine.ephemeral.repository import EphemeralRepository, sanitized_spec
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.execution.budgets import budget_for
 from app.modules.ml_engine.execution.deadline import ExecutionDeadline, current_stage
 from app.modules.ml_engine.execution.job_runner import MLJobRunner
@@ -160,6 +161,10 @@ class MLEngineService:
                     replace(spec, input_sql=redact_for_output(spec.input_sql)),
                     feature_columns=list(spec.feature_columns),
                 )
+                tracker = progress.current.get()
+                if tracker is not None:
+                    history = await self.repository.training_history(model_id, owner)
+                    tracker.use_history(history)
                 artifact_key = self._artifact_key(spec, model_id, version)
             else:
                 artifact_key = self._run_artifact_key(spec, run_id)
@@ -319,6 +324,8 @@ class MLEngineService:
                     training_duration_ms=int(telemetry["training_duration_ms"]),
                 )
                 version_registered = True
+                if tracker is not None:
+                    telemetry["stage_seconds"] = tracker.durations()
                 with contextlib.suppress(Exception):
                     await self.runtime.executor.run(
                         self.artifact_store.cleanup_upload, artifact_uri, keep_final=True
@@ -569,6 +576,9 @@ class MLEngineService:
         security_context_version: int = 1,
         session_id: str | None = None,
         schema_name: str | None = None,
+        validation_size: float = 0,
+        group_column: str | None = None,
+        metric: str | None = None,
     ) -> dict[str, Any]:
         """Train and register a model, on the worker when that is configured.
 
@@ -605,6 +615,7 @@ class MLEngineService:
                 ),
                 (
                     ("TARGET", target_column),
+                    ("GROUP", group_column),
                     ("TIMESTAMP", timestamp_column),
                     ("SERIES", series_column),
                     *(("FEATURES", column) for column in feature_columns or ()),
@@ -632,6 +643,9 @@ class MLEngineService:
                     "feature_columns": feature_columns,
                     "hyperparameters": hyperparameters,
                     "test_size": test_size,
+                    "validation_size": validation_size,
+                    "group_column": group_column,
+                    "metric": metric,
                     "database_name": database_name,
                     "timestamp_column": timestamp_column,
                     "series_column": series_column,
@@ -656,6 +670,7 @@ class MLEngineService:
             feature_columns=feature_columns,
             hyperparameters=hyperparameters,
             test_size=test_size,
+            validation_size=validation_size, group_column=group_column, metric=metric,
             database_name=database_name,
             created_by=created_by,
             username=username,
@@ -774,6 +789,9 @@ class MLEngineService:
         tenant: str = "default",
         security_context_version: int = 1,
         reservation_token: str | None = None,
+        validation_size: float = 0,
+        group_column: str | None = None,
+        metric: str | None = None,
     ) -> dict[str, Any]:
         """Train in this process, as the identity given.
 
@@ -787,6 +805,7 @@ class MLEngineService:
             raise ValueError("Training requires caller credentials")
         parameters = {
             "test_size": test_size,
+            "validation_size": validation_size, "group_column": group_column,
             "estimator_parameters": dict(hyperparameters or {}),
         }
         result = await self.execute(
@@ -812,6 +831,7 @@ class MLEngineService:
                 horizon=horizon,
                 frequency=frequency,
                 parameters=parameters,
+                metric=metric,
                 reservation_token=reservation_token,
             )
         )
@@ -828,6 +848,17 @@ class MLEngineService:
             "message": result.message,
         }
 
+    async def _record_predictions(
+        self, metadata: dict, mode: str, rows: int, started: float,
+    ) -> None:
+        try:
+            await self.repository.record_predictions(
+                metadata["model_id"], metadata["version"], mode, rows,
+                round((time.monotonic() - started) * 1000),
+            )
+        except Exception as exc:
+            logger.warning("Could not record model prediction counts: %s", type(exc).__name__)
+
     async def predict(
         self,
         model_alias: str,
@@ -837,6 +868,7 @@ class MLEngineService:
         database_name: str | None = None,
         tenant: str = "default",
     ) -> dict[str, Any]:
+        started = time.monotonic()
         metadata, predictions, probabilities = await self.runtime.predict_alias(
             model_alias,
             pa.Table.from_pylist([features]),
@@ -844,6 +876,7 @@ class MLEngineService:
             database_name=database_name,
             **({"tenant": tenant} if tenant != "default" else {}),
         )
+        await self._record_predictions(metadata, "endpoint", len(predictions), started)
         return {
             "model_alias": model_alias,
             "model_name": metadata["model_name"],
@@ -862,6 +895,7 @@ class MLEngineService:
         database_name: str | None,
         tenant: str = "default",
     ) -> dict[str, Any]:
+        started = time.monotonic()
         metadata, predictions, probabilities = await self.runtime.predict_version(
             model_id,
             version,
@@ -870,6 +904,7 @@ class MLEngineService:
             database_name=database_name,
             **({"tenant": tenant} if tenant != "default" else {}),
         )
+        await self._record_predictions(metadata, "endpoint", len(predictions), started)
         return {
             "model_id": model_id,
             "model_name": metadata["model_name"],
@@ -889,6 +924,7 @@ class MLEngineService:
         series: str | None = None,
         tenant: str = "default",
     ) -> dict[str, Any]:
+        started = time.monotonic()
         metadata, table = await self.runtime.forecast_alias(
             model_alias,
             horizon,
@@ -898,6 +934,7 @@ class MLEngineService:
             series=series,
             **({"tenant": tenant} if tenant != "default" else {}),
         )
+        await self._record_predictions(metadata, "endpoint", table.num_rows, started)
         return {
             "model_alias": model_alias,
             "model_name": metadata["model_name"],
@@ -917,6 +954,7 @@ class MLEngineService:
         series: str | None = None,
         tenant: str = "default",
     ) -> dict[str, Any]:
+        started = time.monotonic()
         metadata, table = await self.runtime.forecast_version(
             model_id,
             version,
@@ -927,6 +965,7 @@ class MLEngineService:
             series=series,
             **({"tenant": tenant} if tenant != "default" else {}),
         )
+        await self._record_predictions(metadata, "endpoint", table.num_rows, started)
         return {
             "model_id": model_id,
             "model_name": metadata["model_name"],
@@ -985,6 +1024,7 @@ class MLEngineService:
         # interception uses batch_predict_projected(), which remains Arrow
         # columnar through projection; this endpoint must also support custom
         # runtimes that implement the original predict_alias contract.
+        started = time.monotonic()
         metadata, predictions, probabilities = await self.runtime.predict_alias(
             model_alias,
             dataset.table,
@@ -997,6 +1037,7 @@ class MLEngineService:
             row["prediction"] = predictions[index]
             if probabilities is not None:
                 row["probability"] = probabilities[index]
+        await self._record_predictions(metadata, "batch", len(predictions), started)
         return {
             "model_alias": model_alias,
             "model_name": metadata["model_name"],
@@ -1060,6 +1101,7 @@ class MLEngineService:
         result = dataset.table.drop(hidden)
         metadata = {}
         for expression in expressions:
+            started = time.monotonic()
             metadata = await self.runtime.resolve_alias(
                 expression.alias,
                 owner_name=username,
@@ -1087,6 +1129,7 @@ class MLEngineService:
                 from app.modules.ml_engine.spec import DataBudgetExceeded
 
                 raise DataBudgetExceeded("Prediction output exceeds the inline byte limit")
+            await self._record_predictions(metadata, "endpoint", dataset.table.num_rows, started)
         return metadata, result
 
     async def materialize_prediction(
@@ -1113,6 +1156,7 @@ class MLEngineService:
         budget = budget_for(MLMode.BEST)
         deadline = ExecutionDeadline(time.monotonic() + budget.timeout_seconds)
         sql = await self._prepare_user_sql(prediction_sql, security)
+        started = time.monotonic()
         metadata = await self.runtime.resolve_alias(
             model_alias,
             owner_name=security.username,
@@ -1179,6 +1223,7 @@ class MLEngineService:
             fingerprint="",
             telemetry=result,
         )
+        await self._record_predictions(metadata, "batch", result["result_rows"], started)
         return {
             "result_id": run_id,
             "total_rows": result["result_rows"],
@@ -1553,7 +1598,9 @@ class MLEngineService:
     @staticmethod
     def _deserialize_metadata(row: dict) -> dict[str, Any]:
         result = dict(row)
-        for field in ("feature_columns", "hyperparameters", "metrics", "latest_metrics"):
+        for field in (
+            "feature_columns", "hyperparameters", "metrics", "latest_metrics", "previous_metrics",
+        ):
             if isinstance(result.get(field), str):
                 with contextlib.suppress(json.JSONDecodeError):
                     result[field] = json.loads(result[field])

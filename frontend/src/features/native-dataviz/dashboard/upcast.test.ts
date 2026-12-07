@@ -28,7 +28,9 @@ describe('v2 dashboards in the browser', () => {
       // The grid projection is the exact inverse: it upcasts back to the same page.
       const widgets = gridWidgets(page)
       expect(byId(widgets).map(item => item.widget_id)).toEqual(byId(source.pages[index].widgets ?? []).map(item => item.widget_id))
-      expect(upcastPage({ page_id: page.page_id, title: page.title, widgets })).toEqual(page)
+      // Parsed through the same contract as `page`, so both carry the schema-3 defaults.
+      const inverse = upcastPage({ page_id: page.page_id, title: page.title, widgets })
+      expect(dashboardSchema.parse({ ...upcast, pages: [inverse] }).pages[0]).toEqual(page)
     })
   })
 

@@ -312,13 +312,19 @@ def test_story_routes_require_the_entitlement_too():
     routes = {
         (route.path, tuple(sorted(route.methods))): route
         for route in engine_router.router.routes
-        if route.path == "/newspaper" or route.path.startswith("/stories/")
+        if route.path == "/newspaper"
+        or route.path.startswith("/newspaper/")
+        or route.path.startswith("/stories/")
     }
 
     assert set(routes) == {
         ("/newspaper", ("GET",)),
+        ("/newspaper/editions", ("GET",)),
+        ("/newspaper/preferences", ("GET",)),
+        ("/newspaper/preferences", ("PUT",)),
         ("/stories/{story_id}", ("GET",)),
         ("/stories/{story_id}/feedback", ("PUT",)),
+        ("/stories/{story_id}/read", ("POST",)),
     }
     for route in routes.values():
         assert news_entitlement._news_user in _dependency_calls(route), route.path

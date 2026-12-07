@@ -480,6 +480,35 @@ def rotate(config_json: str) -> Payload:
         return Payload({"rotated": False, "error": _STATE.nova_error})
 
 
+_DATABASE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
+
+def _use_database(database: Any) -> None:
+    """Let table names without a database resolve in the notebook's database.
+
+    The runtime's own tables come first, so a local table or a named result
+    still wins, and creating a table without a database stays local: only
+    lookups reach LakeSpace. No database, LakeSpace data unavailable or a database the
+    role cannot see clears it.
+    """
+    con = _STATE.con
+    if con is None:
+        return
+    path = ""
+    if (
+        isinstance(database, str)
+        and _DATABASE_NAME.fullmatch(database)
+        and _STATE.nova_attached
+    ):
+        path = f"memory.main,nova.{database}"
+    try:
+        _exec(con, f"SET search_path = {_sql_literal(path)}")
+    except duckdb.Error:
+        # The role cannot see that database (or it is gone): names then need
+        # their database written out, as without a notebook database.
+        _exec(con, "SET search_path = ''")
+
+
 def begin(meta_json: str) -> Payload:
     """Start capturing displays for one execution."""
     meta = json.loads(meta_json)
@@ -488,6 +517,8 @@ def begin(meta_json: str) -> Payload:
     _STATE.dropped_displays = 0
     _STATE.started = time.time()
     _STATE.capturing = True
+    if "database" in meta:
+        _use_database(meta.get("database"))
     # Files of the previous execution's large displays were read by now.
     with contextlib.suppress(FileNotFoundError):
         for name in os.listdir(DISPLAY_DIR):

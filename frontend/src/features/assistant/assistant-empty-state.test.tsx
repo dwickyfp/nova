@@ -24,7 +24,9 @@ describe("AssistantEmptyState", () => {
       <AssistantEmptyState userName="Dwicky" />,
     );
     await expect.element(getByText(/^Good (morning|afternoon|evening), Dwicky$/)).toBeInTheDocument();
-    await expect.element(getByText("How can I help you with Nova?")).toBeInTheDocument();
+    await expect
+      .element(getByText(/^I'm Astro\. I can explain, write and fix SQL/))
+      .toBeInTheDocument();
   });
 
   it("greets by the hour alone without a name", async () => {
@@ -41,6 +43,27 @@ describe("AssistantEmptyState", () => {
     expect(onSendMessage).toHaveBeenCalledWith(ASSISTANT_TOUR_PROMPT);
   });
 
+  it("names the role Astro answers as", async () => {
+    const { getByText } = await render(<AssistantEmptyState activeRole="ANALYST" />);
+    await expect
+      .element(getByText(/look up the data ANALYST can see/))
+      .toBeInTheDocument();
+  });
+
+  it("caps recent chats at three and opens the full history from View all", async () => {
+    const onViewAllChats = vi.fn();
+    const threads = ["a", "b", "c", "d"].map((id) =>
+      thread({ thread_id: id, title: `Chat ${id}` }),
+    );
+    const { getByRole, container } = await render(
+      <AssistantEmptyState recentThreads={threads} onViewAllChats={onViewAllChats} />,
+    );
+    expect(container.textContent).toContain("Chat c");
+    expect(container.textContent).not.toContain("Chat d");
+    await getByRole("button", { name: "View all" }).click();
+    expect(onViewAllChats).toHaveBeenCalledTimes(1);
+  });
+
   it("shows role-specific starters and sends the selected prompt", async () => {
     const onSendMessage = vi.fn();
     const screen = await render(
@@ -53,7 +76,8 @@ describe("AssistantEmptyState", () => {
         onSendMessage={onSendMessage}
       />,
     );
-    await expect.element(screen.getByText("How can I help with Role ANALYST?")).toBeInTheDocument();
+    await expect.element(screen.getByText("Looking at Role ANALYST")).toBeInTheDocument();
+    await expect.element(screen.getByText("Try asking")).toBeInTheDocument();
     await screen.getByRole("button", { name: "Find missing access" }).click();
     expect(onSendMessage).toHaveBeenCalledWith("Why can this role not read orders?");
     expect(screen.getByRole("button", { name: ASSISTANT_TOUR_PROMPT }).query()).toBeNull();

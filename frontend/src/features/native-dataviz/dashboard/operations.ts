@@ -42,6 +42,8 @@ export function inverse(change: Change, before: DashboardDefinition): Change | n
       return { op: 'filters.replace', filters: before.filters ?? [] }
     case 'actions.replace':
       return { op: 'actions.replace', actions: before.actions ?? [] }
+    case 'bookmarks.replace':
+      return { op: 'bookmarks.replace', bookmarks: before.bookmarks ?? [] }
     case 'dashboard.rename':
       return { op: 'dashboard.rename', title: before.title }
     case 'page.add':
@@ -211,6 +213,10 @@ function removeLocal(definition: DashboardDefinition, page: Page, targets: reado
     walk(elements)
     pending = new Set([...dependents].filter(id => !removed.has(id)))
   }
+  // A shape pinned to a removed card stays where it is, no longer pinned (server: ``_unpin``).
+  const unpin = (items: readonly Element[]): Element[] => items.map(item => item.kind === 'shape' && item.pinned_to && removed.has(item.pinned_to)
+    ? { ...item, pinned_to: null } : item.kind === 'group' ? { ...item, children: unpin(item.children) as typeof item.children } : item)
+  elements = unpin(elements)
   const next: Page = {
     ...page, elements, legacy_spacers: (page.legacy_spacers ?? []).filter(item => !removed.has(item.element_id)),
     tab_order: (page.tab_order ?? []).filter(id => !removed.has(id)),
@@ -379,6 +385,7 @@ export function applyLocal(definition: DashboardDefinition, change: Change): Das
     }
     case 'filters.replace': next.filters = change.filters; break
     case 'actions.replace': next.actions = change.actions; break
+    case 'bookmarks.replace': next.bookmarks = change.bookmarks; break
     case 'dashboard.rename': next.title = change.title; break
     case 'page.add': {
       const page = 'widgets' in change.page ? upcastPage(change.page) : change.page as Page

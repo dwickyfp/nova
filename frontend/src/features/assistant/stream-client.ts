@@ -28,9 +28,12 @@ export type TurnContext = {
   appContext?: NevaAppContext;
   /** Files the person attached: text as text, PDFs and images as base64. */
   files?: SentFile[];
+  /** The chat's approval mode (A6c); the server asks before read-only queries unless it is "always_allow_read_only". */
+  approvalMode?: "need_approval" | "always_allow_read_only";
 };
 
-export type SentFile = { name: string; content: string; mediaType: string };
+/** A file sent with a message: uploaded beforehand (it has an id) or read in the browser. */
+export type SentFile = { name: string; mediaType: string; content?: string; uploadId?: string };
 
 /**
  * Opens one assistant turn and drives the caller's reducer with typed events.
@@ -56,6 +59,7 @@ export async function streamAssistantTurn(
     providerId,
     appContext,
     files,
+    approvalMode,
   }: StreamTurnOptions & TurnContext,
 ): Promise<void> {
   const response = await fetch(
@@ -74,15 +78,8 @@ export async function streamAssistantTurn(
         model,
         provider_id: providerId,
         app_context: appContext,
-        ...(files?.length
-          ? {
-              attachments: files.map((file) => ({
-                name: file.name,
-                content: file.content,
-                media_type: file.mediaType,
-              })),
-            }
-          : {}),
+        approval_mode: approvalMode ?? "need_approval",
+        ...attachmentFields(files),
       }),
       signal,
     },
@@ -146,6 +143,8 @@ export async function decideToolCall(
   decision: ConsentDecision,
   secureInput?: { password: string },
   uploadFile?: File,
+  alwaysAllowReadOnly?: boolean,
+  forChat?: boolean,
 ): Promise<ConsentDecisionResponse> {
   if (uploadFile && decision === "approve") {
     const form = new FormData();
@@ -168,6 +167,22 @@ export async function decideToolCall(
     {
       decision: toConsentPayload(decision),
       ...(secureInput ? { secure_input: secureInput } : {}),
+      ...(alwaysAllowReadOnly && decision === "approve" ? { always_allow_read_only: true } : {}),
+      ...(forChat && decision === "approve" ? { scope: "chat" } : {}),
     },
   );
+}
+
+/** Uploaded files go by id; files read in the browser go inline. */
+function attachmentFields(files: SentFile[] | undefined) {
+  const uploaded = (files ?? []).flatMap((file) => (file.uploadId ? [file.uploadId] : []));
+  const inline = (files ?? []).flatMap((file) =>
+    !file.uploadId && file.content !== undefined
+      ? [{ name: file.name, content: file.content, media_type: file.mediaType }]
+      : [],
+  );
+  return {
+    ...(inline.length ? { attachments: inline } : {}),
+    ...(uploaded.length ? { attachment_ids: uploaded } : {}),
+  };
 }

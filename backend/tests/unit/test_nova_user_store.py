@@ -34,7 +34,7 @@ from app.modules.auth.user_store import (
 )
 from app.sql_frontend.engine.assertion import AssertionKey
 
-PASSWORD = "correct horse battery"
+PASSWORD = "correct horse battery 4"
 
 
 def claims(assertion):
@@ -99,11 +99,20 @@ def test_an_unacceptable_password_never_matches(password):
 
 
 @pytest.mark.parametrize(
-    "password", ["", "short", "x" * (MAX_PASSWORD_LENGTH + 1), "long\x00enough"],
+    "password",
+    ["", "short", "x" * (MAX_PASSWORD_LENGTH + 1), "long\x00enough", "12345678901",
+     "abcdefghijkl"],
 )
 def test_a_new_password_follows_the_rules(password):
     with pytest.raises(PasswordRefused):
         hash_password(password)
+
+
+def test_existing_short_digitless_password_still_signs_in():
+    old = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1).hash("old-pass")
+    matched, renewed = verify_password(old, "old-pass")
+    assert matched and renewed is not None
+    assert verify_password(renewed, "old-pass") == (True, None)
 
 
 def test_an_unknown_user_costs_one_hash_like_a_wrong_password(monkeypatch):

@@ -217,3 +217,14 @@ def test_placeholder_assignment_is_allowed() -> None:
     )
     result = parse_ossie(doc)
     assert result.valid
+
+
+def test_metric_display_name_and_certification_are_kept_only_when_set() -> None:
+    plain = parse_ossie(VALID).as_dict()["metrics"][0]
+    assert "label" not in plain and "certified" not in plain
+    doc = VALID.replace("  - name: total_revenue\n",
+                        "  - name: total_revenue\n    label: Total revenue\n    certified: true\n")
+    metric = parse_ossie(doc).as_dict()["metrics"][0]
+    assert (metric["label"], metric["certified"]) == ("Total revenue", True)
+    wrong = parse_ossie(doc.replace("certified: true", "certified: 'yes'"), raise_on_error=False)
+    assert not wrong.valid and any("'certified'" in e for e in wrong.errors)

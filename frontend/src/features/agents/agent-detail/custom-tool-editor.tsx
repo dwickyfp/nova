@@ -61,12 +61,15 @@ export function CustomToolEditorDialog({
   initial,
   onSubmit,
   submitting,
+  onDelete,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   initial?: CustomTool | null
   onSubmit: (draft: CustomToolDraft) => void
   submitting: boolean
+  /** Shown for an existing tool: deletes it. */
+  onDelete?: () => void
 }) {
   const [draft, setDraft] = useState<CustomToolDraft>(() =>
     initial
@@ -222,7 +225,7 @@ export function CustomToolEditorDialog({
                   <label
                     key={mode.value}
                     htmlFor={`ct-output-${mode.value}`}
-                    className='flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors hover:bg-muted/40 has-[[data-state=checked]]:border-brand/60 has-[[data-state=checked]]:bg-muted/40'
+                    className='flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors hover:bg-muted/40 has-[[data-state=checked]]:border-brand/60 has-[[data-state=checked]]:bg-muted/40'
                   >
                     <RadioGroupItem
                       id={`ct-output-${mode.value}`}
@@ -259,7 +262,7 @@ export function CustomToolEditorDialog({
                 No parameters: the tool takes no arguments
               </p>
             ) : (
-              <ul className='divide-y rounded-lg border'>
+              <ul className='divide-y rounded-xl border'>
                 {draft.parameters.map((param, i) => {
                   const label = param.name || `parameter ${i + 1}`
                   return (
@@ -374,6 +377,11 @@ export function CustomToolEditorDialog({
         </div>
 
         <DialogFooter className='shrink-0 border-t px-6 py-4'>
+          {initial && onDelete ? (
+            <Button variant='ghost' className='me-auto text-status-danger' onClick={onDelete}>
+              Delete tool
+            </Button>
+          ) : null}
           <Button variant='ghost' onClick={() => onOpenChange(false)}>
             Cancel
           </Button>

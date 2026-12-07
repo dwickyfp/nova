@@ -346,6 +346,16 @@ class TestDataMovementExecute:
         # Import ran on the target.
         assert any(s.startswith("INSERT INTO `tgt`.`t`") and "FILES(" in s for s in target_calls)
 
+    def test_verify_detects_source_insert_after_export(self, data_client, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from app.modules.migration import service
+
+        monkeypatch.setattr(service.migration_repo, "count_rows", AsyncMock(side_effect=[3, 4]))
+        copy = _run_service_execute(include_data=True)["data"][0]
+        assert copy["verified"] is False
+        assert "row count mismatch: source=4, target=3" in copy["errors"]
+
     def test_schema_only_by_default(self, data_client):
         _, source_conn, _ = data_client
         body = _run_service_execute()

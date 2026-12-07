@@ -49,7 +49,7 @@ The SQL gateway must continue denying access to metadata and its credentials.
 
 | Row category | Read | Write |
 | --- | --- | --- |
-| Reviewed profile, Workspace and Studio keys | Own rows through web/query/proxy/agent or scoped readonly | Own rows through web |
+| Reviewed profile, Workspace, Studio and Home keys (`home.pins`, `home.layout` from 0083) | Own rows through web/query/proxy/agent or scoped readonly | Own rows through web |
 | Password-change flag | Own rows through the same readers; web/query/proxy administrators may inspect target-user flags | Web/query/proxy with active `ACCOUNTADMIN`, `SECURITYADMIN`, `user_admin` or `security_admin` |
 | News entitlement | Own rows through the same readers and automation; target-user rows through web administrators | Web with one of the active administration roles above |
 | Default model | Web/query/proxy/agent/task/automation and scoped readonly | Web with one of the active administration roles above |

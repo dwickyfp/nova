@@ -43,7 +43,7 @@ from app.modules.auth.exceptions import (
     SignInUnavailableError,
     WeakPasswordError,
 )
-from app.modules.auth.passwords import PasswordRefused
+from app.modules.auth.passwords import PasswordRefused, validate_new_password
 from app.modules.auth.user_store import (
     LakeSpaceSignIn,
     LakeSpaceUserRepository,
@@ -172,8 +172,11 @@ class AuthService:
         Returns:
             Login response dict with status, token, user info.
         """
+        credential_epoch = await session_store.credential_epoch(username)
+        if credential_epoch.startswith("pending:"):
+            raise InvalidCredentialsError()
         if _on_nova():
-            return await self._login_nova(username, password)
+            return await self._login_nova(username, password, credential_epoch)
 
         # 1. Verify credentials
         if not await self.verify_credentials(username, password):
@@ -192,6 +195,7 @@ class AuthService:
                 security["roles"],
                 default_role=security["default_role"],
                 active_role=security["active_role"],
+                credential_epoch=credential_epoch,
             )
             token = create_access_token(username, session_id)
             await write_audit_log(
@@ -202,6 +206,8 @@ class AuthService:
                 object_name=username,
                 status="SUCCESS",
                 session_id=session_id,
+            active_role=security["active_role"],
+            security_context_version=security.get("security_context_version", 1),
             )
             return {
                 "status": "SETUP_REQUIRED",
@@ -231,6 +237,7 @@ class AuthService:
                 security["roles"],
                 default_role=security["default_role"],
                 active_role=security["active_role"],
+                credential_epoch=credential_epoch,
             )
             token = create_access_token(username, session_id)
             await write_audit_log(
@@ -259,6 +266,7 @@ class AuthService:
             security["roles"],
             default_role=security["default_role"],
             active_role=security["active_role"],
+            credential_epoch=credential_epoch,
         )
         token = create_access_token(username, session_id)
         await write_audit_log(
@@ -335,8 +343,10 @@ class AuthService:
         if new_password != confirm_password:
             raise PasswordMismatchError()
 
-        if len(new_password) < 8:
-            raise WeakPasswordError()
+        try:
+            validate_new_password(new_password)
+        except PasswordRefused as exc:
+            raise WeakPasswordError() from exc
 
         # The setup marker is written as the signed-in administrator (RLS
         # requires active ACCOUNTADMIN). Resolve it before changing anything.
@@ -395,8 +405,10 @@ class AuthService:
         if new_password != confirm_password:
             raise PasswordMismatchError()
 
-        if len(new_password) < 8:
-            raise WeakPasswordError()
+        try:
+            validate_new_password(new_password)
+        except PasswordRefused as exc:
+            raise WeakPasswordError() from exc
 
         if _on_nova():
             if actor.principal != username:
@@ -452,7 +464,7 @@ class AuthService:
             logger.warning("Sign-in check failed: engine unavailable")
             raise SignInUnavailableError() from None
 
-    async def _login_nova(self, username: str, password: str) -> dict:
+    async def _login_nova(self, username: str, password: str, credential_epoch: str) -> dict:
         user = await self._nova_sign_in(username, password)
         roles = sorted(user.roles)
         security = {
@@ -470,6 +482,7 @@ class AuthService:
             roles,
             default_role=user.default_role,
             active_role=user.default_role,
+            credential_epoch=credential_epoch,
         )
         if not user.must_change_password:
             try:

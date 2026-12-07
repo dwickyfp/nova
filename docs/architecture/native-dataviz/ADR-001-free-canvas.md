@@ -220,9 +220,16 @@ to a dashboard picture by `asset_id`, never by URL.
   type and size, no bytes). The maintenance reconciler may read `object_key`
   only.
 - **Upload** (`POST /viz/dashboards/{id}/images`, raw body, `assets.py`): the
-  bytes are read in a bounded stream (2 MiB) and their type is sniffed (PNG,
-  JPEG or WebP; size from the header, at most 8192 px a side and 40 MP). SVG and
-  everything else are refused with 415. The bytes are written through the
+  bytes are read in a bounded stream (5 MiB) and their type is sniffed (PNG,
+  JPEG, WebP or SVG; size from the header or the drawing's width/height or
+  viewBox, at most 8192 px a side and 40 MP). Everything else is refused with
+  415. An SVG is never kept as sent: `svg_sanitize.py` refuses any DOCTYPE or
+  entity, then rebuilds the drawing from an element and attribute allowlist (no
+  script, event handler, `foreignObject`, style, animation or link outside the
+  drawing), and the rebuilt bytes are stored and digested. Migration
+  `0082_viz_assets_svg.sql` widens the 0064 checks to `image/svg+xml` and
+  5242880 bytes; its reversal keeps rows registered under it and applies the
+  narrower checks to new rows only. The bytes are written through the
   workspace storage owner under the dashboard workspace's area
   (`.viz-assets/<dashboard>/<asset>`), then the registry row commits. A failed
   commit removes the object; an unknown commit outcome keeps it, and the
@@ -366,18 +373,28 @@ to a dashboard picture by `asset_id`, never by URL.
 
 - `test_native_viz_assets.py` (unit): real PNG, JPEG (baseline and
   progressive) and WebP (lossy, lossless, extended) are recognised with their
-  size; SVG, GIF, BMP, PDF and text are refused with 415; damaged, empty,
+  size; a sanitized SVG is stored rebuilt and served as `image/svg+xml`; GIF,
+  BMP, PDF and text are refused with 415; damaged, empty,
   oversized and too-large pictures are refused. The service writes the object
   before the row, removes it when the row fails, keeps it on an unknown commit
   outcome, never logs the key, and refuses to serve a missing (404) or altered
   (502) copy. The routes refuse other declared types before reading, stop a
-  body over 2 MiB while streaming, and serve with the closed headers.
+  body over 5 MiB while streaming, and serve with the closed headers.
+- `test_native_viz_svg_sanitize.py` (unit, 29 cases): script, `foreignObject`,
+  external `image`, `javascript:` links, animation, `style`, event handlers,
+  external and `data:` references, `xml:base`, entity expansion (billion
+  laughs), XXE, any DOCTYPE, damaged, sizeless, foreign-namespace and non-UTF-8
+  drawings are removed or refused; local `#id` links survive; sanitizing is
+  idempotent.
 - `test_metadata_viz_assets.py` (PG17, CI): an editor registers and a viewer
   reads; a viewer cannot register; a stranger gets 404 and row security hides
   the row; a picture of another dashboard is not found; a forged uploader,
   update and delete are refused; key and type checks hold; the audit row has
   no picture; the reconciler principal sees only keys, another service sees
-  nothing; the query and task logins are refused. Registered in the CI
+  nothing; the query and task logins are refused; after 0082 a rebuilt SVG and
+  a 5 MB picture register, a GIF or 5 MB + 1 byte is refused, and 0082 reverts
+  in maintenance (validated narrow checks when no row needs the wider ones,
+  NOT VALID and the rows kept otherwise) and reapplies. Registered in the CI
   `metadata-pg` job with `test_metadata_workspace_objects.py`.
 - `test_workspace_object_reconciler.py`: `.viz-assets` keys are candidates.
 - `images.test.tsx`, `item-panel.test.tsx`, `editor.test.tsx` (browser): the

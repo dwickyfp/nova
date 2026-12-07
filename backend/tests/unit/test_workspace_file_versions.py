@@ -47,6 +47,10 @@ class _FakeRepo:
     async def publish_version(self, _namespace, version_id, **fields):
         next(row for row in self.versions if row["id"] == version_id).update(fields)
 
+    async def replace_semantic_references(self, entry_id, references):
+        # A save re-indexes the metrics a SQL file names (0096).
+        self.references = (entry_id, references)
+
     async def list_versions(self, _namespace, _entry_id, limit=100):
         return list(reversed(self.versions))[:limit]
 

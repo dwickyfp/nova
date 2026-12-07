@@ -133,6 +133,16 @@ class MigrationMetadataRepository:
             "SELECT * FROM nova_meta.config_migration_jobs WHERE id=%s", (job_id,),
         )
 
+    async def request_cancel(self, job_id: str) -> dict[str, Any] | None:
+        await self._bound()
+        return await self._one(
+            "UPDATE nova_meta.config_migration_jobs SET cancel_requested_at=clock_timestamp() "
+            "WHERE id=%s AND operation IN ('execute','execute_batch') "
+            "AND (nova_meta.apb_account_admin() OR (actor=%s AND active_role=%s)) "
+            "AND status IN ('queued','running') AND cancel_requested_at IS NULL RETURNING *",
+            (job_id, self.actor.principal, self.actor.active_role),
+        )
+
     async def delete_finished_job(self, job_id: str) -> bool:
         await self._bound()
         cursor = await self.connection.execute(
@@ -179,8 +189,9 @@ class MigrationMetadataRepository:
         row = await self._one(
             "UPDATE nova_meta.config_migration_jobs SET current_database=%s,result_json=%s,"
             "heartbeat_at=clock_timestamp() WHERE id=%s AND status='running' "
-            "AND lease_generation=%s RETURNING id",
-            (current_database, _safe(result), job_id, _generation(generation)),
+            "AND lease_generation=%s AND (%s::text IS NULL OR cancel_requested_at IS NULL) "
+            "RETURNING id",
+            (current_database, _safe(result), job_id, _generation(generation), current_database),
         )
         return row is not None
 

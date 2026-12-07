@@ -16,6 +16,8 @@ import type {
   DocumentSnapshot,
   DocumentSummary,
   EventPage,
+  FavoriteChange,
+  FavoriteDashboards,
   GrantState,
   GrantSummary,
   GrantsReplace,
@@ -88,6 +90,8 @@ export const receiptSchema = contract<OperationReceipt>('OperationReceipt')
 export const publicationSchema = contract<PublicationRequest>('PublicationRequest')
 export const restoreSchema = contract<RestoreRequest>('RestoreRequest')
 export const revisionSummarySchema = contract<RevisionSummary>('RevisionSummary')
+export const favoriteDashboardsSchema = contract<FavoriteDashboards>('FavoriteDashboards')
+export const favoriteChangeSchema = contract<FavoriteChange>('FavoriteChange')
 export const permissionSchema = z.fromJSONSchema(
   schema.$defs.GrantSummary.properties.permission as z.core.JSONSchema.JSONSchema,
 ) as z.ZodType<GrantSummary['permission']>

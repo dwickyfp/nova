@@ -73,7 +73,7 @@ describe('conditional formatting', () => {
     expect(range).toEqual({ min: 2, max: 12 })
     expect(cellStyle(formats, 'units', 12, range)?.backgroundColor).toBe('color-mix(in oklab, var(--chart-1) 40%, transparent)')
     expect(cellStyle(formats, 'units', 7, range)?.backgroundColor).toBe('color-mix(in oklab, var(--chart-1) 23%, transparent)')
-    expect(cellStyle(formats, 'units', 2, range)).toEqual({ backgroundColor: 'color-mix(in oklab, var(--destructive) 22%, transparent)', fontWeight: 600 })
+    expect(cellStyle(formats, 'units', 2, range)).toEqual({ backgroundColor: 'color-mix(in oklab, var(--destructive) 22%, transparent)', fontWeight: 500 })
   })
 
   it('NDV-CHART-018: names the rule a highlighted value passed, in words', () => {

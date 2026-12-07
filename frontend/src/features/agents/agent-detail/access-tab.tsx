@@ -137,7 +137,7 @@ export function AgentAccessTab({
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-medium">Access</h2>
+          <h2 className="type-title-section">Access</h2>
           <p className="text-sm text-muted-foreground">
             Roles that can see and use this agent.
           </p>
@@ -270,8 +270,8 @@ export function AgentAccessTab({
                             variant="ghost"
                             size="icon"
                             className="size-11 sm:size-8"
-                            aria-label="Ask Neva to grant missing access"
-                            title="Ask Neva to grant missing access"
+                            aria-label="Ask Astro to grant missing access"
+                            title="Ask Astro to grant missing access"
                             onClick={() =>
                               newChatAndSend(
                                 buildAccessGrantPrompt({

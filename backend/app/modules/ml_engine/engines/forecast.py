@@ -9,6 +9,7 @@ import pyarrow as pa
 
 from app.core.config import settings
 from app.modules.ml_engine.engines.base import TrainingOutput
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.spec import DataBudgetExceeded, InsufficientTrainingRows, MLExecutionSpec
 
 
@@ -91,6 +92,7 @@ def train_forecast(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
 
     models = _models_for(spec, frequency)
     validator = StatsForecast(models=models, freq=frequency, n_jobs=1)
+    progress.begin("fit")
     validator.fit(train)
     validation_predictions = validator.predict(h=validation_horizon)
     algorithm, validation_mae = _best_forecast_column(validation, validation_predictions)
@@ -98,6 +100,7 @@ def train_forecast(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
     selected_model = next(model for model in models if repr(model) == algorithm)
     final = StatsForecast(models=[selected_model], freq=frequency, n_jobs=1)
     final.fit(frame)
+    progress.begin("evaluate")
     forecast = final.predict(h=horizon, level=[95])
     prediction_column = repr(selected_model)
     results = []

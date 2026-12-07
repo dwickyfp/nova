@@ -63,7 +63,7 @@ function AddToDatavizAction({
         type="button"
         variant="ghost"
         size="sm"
-        className={cn("h-7 gap-1.5 px-2 text-xs", className)}
+        className={cn("h-7 gap-1.5 px-2 type-caption", className)}
         onClick={(event) => {
           event.stopPropagation();
           setOpen(true);
@@ -204,7 +204,7 @@ export function AddToDatavizDialog({
         </DialogHeader>
 
         {concepts.length ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             Business meaning:{" "}
             {concepts.map((item) => item.label || item.qualified_name).join(", ")}
           </p>
@@ -218,7 +218,7 @@ export function AddToDatavizDialog({
               role="radio"
               aria-checked={mode === value}
               className={cn(
-                "h-8 rounded-md text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                "h-8 rounded-md type-body-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                 mode === value
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground",
@@ -255,19 +255,19 @@ export function AddToDatavizDialog({
               className="max-h-64 overflow-y-auto rounded-md border"
             >
               {dashboards.isLoading ? (
-                <p role="status" className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
+                <p role="status" className="flex items-center gap-2 p-3 type-body text-muted-foreground">
                   <Loader2 aria-hidden="true" className="size-4 animate-spin" />
                   Loading dashboards
                 </p>
               ) : dashboards.isError ? (
-                <div className="flex flex-col items-start gap-2 p-3 text-sm">
+                <div className="flex flex-col items-start gap-2 p-3 type-body">
                   <p>Your dashboards could not load.</p>
                   <Button type="button" size="sm" variant="outline" onClick={() => void dashboards.refetch()}>
                     Retry
                   </Button>
                 </div>
               ) : items.length === 0 ? (
-                <p className="p-3 text-sm text-muted-foreground">
+                <p className="p-3 type-body text-muted-foreground">
                   {query
                     ? "No dashboard you can edit matches that name."
                     : "You have no dashboard you can edit yet. Create a new one instead."}
@@ -281,13 +281,13 @@ export function AddToDatavizDialog({
                     aria-selected={selected === item.id}
                     onClick={() => setSelected(item.id)}
                     className={cn(
-                      "flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-left text-sm last:border-b-0",
+                      "flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-left type-body last:border-b-0",
                       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      selected === item.id ? "bg-accent text-accent-foreground" : "hover:bg-muted",
+                      selected === item.id ? "bg-selected text-foreground" : "hover:bg-muted",
                     )}
                   >
                     <span className="min-w-0 truncate">{item.title}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    <span className="shrink-0 type-caption text-muted-foreground tabular-nums">
                       {item.changed
                         ? new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(new Date(item.changed))
                         : ""}
@@ -327,7 +327,7 @@ export function AddToDatavizDialog({
         )}
 
         {error ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="type-body text-status-danger">
             {error}
           </p>
         ) : null}

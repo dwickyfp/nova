@@ -163,7 +163,7 @@ async def test_each_stage_consumer_can_read_only_after_scope_authorization(stage
 
 @pytest.mark.parametrize("role", [
     role for role in (*WORKLOAD_ROLES, "nova_meta_readonly", "nova_meta_backup")
-    if role.removeprefix("nova_meta_") not in READERS
+    if role.removeprefix("nova_meta_") not in READERS | {"maintenance"}
 ])
 async def test_non_consumers_have_neither_payload_nor_discovery_access(stages, role):
     async with await psycopg.AsyncConnection.connect(
@@ -182,6 +182,27 @@ async def test_non_consumers_have_neither_payload_nor_discovery_access(stages, r
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 await connection.execute(statement)
+
+
+async def test_maintenance_sees_no_stage_without_a_stage_search_source(stages):
+    # 0103 lets the maintenance login read a stage only for an impersonated USER
+    # whose stage search index names it; nothing else is visible or discoverable.
+    await create(stages)
+    async with await psycopg.AsyncConnection.connect(
+        stages.environment.role_config("nova_meta_maintenance").dsn, autocommit=True,
+    ) as connection:
+        await connection.execute(
+            "SELECT set_config('nova.principal','stage-admin',false),"
+            "set_config('nova.active_role','ACCOUNTADMIN',false),"
+            "set_config('nova.security_context_version','1',false),"
+            "set_config('nova.principal_type','USER',false),"
+            "set_config('nova.stage_action','read',false),"
+            "set_config('nova.service_identity',current_user,false)"
+        )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            await connection.execute("SELECT * FROM nova_meta.discover_stages(NULL,NULL,NULL,NULL)")
+        cursor = await connection.execute("SELECT * FROM nova_meta.config_stages")
+        assert await cursor.fetchall() == []
 
 
 @pytest.mark.parametrize("workload", sorted(READERS - {"web"}))

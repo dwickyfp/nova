@@ -8,7 +8,7 @@ description: Create a database, choose the right kind of table, add partitions, 
 A **database** groups related tables. A **table** stores rows of data in named
 columns, and every column has a **type** (number, text, date, and so on).
 
-When you create a table in Nova you also choose:
+When you create a table in LakeSpace you also choose:
 
 - a **key type**, which decides what happens when two rows share the same key;
 - how rows are **distributed** across the cluster (needed for every table);

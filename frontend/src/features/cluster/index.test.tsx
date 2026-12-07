@@ -33,9 +33,9 @@ describe('RuntimeHealthPanel', () => {
       />,
     )
 
-    await expect.element(getByText('Redis', { exact: true })).toBeInTheDocument()
-    await expect.element(getByText('Nova scheduler')).toBeInTheDocument()
-    await expect.element(getByText('Nova worker')).toBeInTheDocument()
+    await expect.element(getByText('Session store', { exact: true })).toBeInTheDocument()
+    await expect.element(getByText('Scheduler', { exact: true })).toBeInTheDocument()
+    await expect.element(getByText('Workers', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('All healthy')).toBeInTheDocument()
   })
 
@@ -74,7 +74,7 @@ describe('RuntimeHealthPanel', () => {
     )
 
     await expect
-      .element(getByText('Could not check Nova services'))
+      .element(getByText('Could not check LakeSpace services'))
       .toBeInTheDocument()
     await getByRole('button', { name: 'Retry' }).click()
     expect(onRetry).toHaveBeenCalledOnce()

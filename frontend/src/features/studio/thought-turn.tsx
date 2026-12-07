@@ -1,3 +1,4 @@
+import type { AccessRefusal } from "./access-denied-card";
 import { processSummary } from "./process-summary";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { highlightExplorerSql as highlightSql } from "@/features/database-explorer/sql-highlighter";
@@ -56,6 +57,8 @@ export type RailStep = {
   skillName?: string;
   /** A plain label for a tool whose identifier is opaque (an MCP tool). */
   displayName?: string;
+  /** The tool a guard refused to run, so its card keeps the tool's icon. */
+  refusedTool?: string;
   /** The line the user reads. */
   text: string;
   status: ToolCallStatus | "running" | "done";
@@ -73,6 +76,8 @@ export type RailStep = {
   at?: string;
   /** How long a finished tool call ran. */
   durationMs?: number;
+  /** The table the active role could not read, for the access card (L9). */
+  access?: AccessRefusal;
 };
 
 const PHASE_ICON: Record<ThinkingPhase, LucideIcon> = {
@@ -355,14 +360,15 @@ export function ProcessRail({
         setSettling(false);
         setOpen(next);
       }}
-      className="nova-chat-item"
+      // SPEC "Tool group": the run folds into one bordered card, r10.
+      className="nova-chat-item overflow-hidden rounded-[10px] border border-border bg-surface"
       data-running={running || undefined}
     >
       <CollapsibleTrigger
         type="button"
         data-testid="process-rail-toggle"
         aria-expanded={open}
-        className="group flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md py-1.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="group flex min-h-[34px] w-full min-w-0 items-center gap-2 px-2.5 text-start type-body text-ink-secondary transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
       >
         <StatusMark
           state={running ? "live" : failed ? "failed" : halted ? "stopped" : "done"}
@@ -372,35 +378,35 @@ export function ProcessRail({
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           {running && open ? (
             <>
-              <span className="shrink-0 text-foreground">Working</span>
-              <span className="truncate text-xs">{scope}</span>
+              <span className="shrink-0 type-body-medium text-foreground">Working</span>
+              <span className="truncate type-caption text-muted-foreground">{scope}</span>
             </>
           ) : running ? (
             <TextShimmer className="truncate">{processSummary(steps, running)}</TextShimmer>
           ) : (
             <>
-              {halted ? <span className="shrink-0 text-foreground">Stopped</span> : null}
-              <span className={cn("truncate", failed && "text-destructive")}>
+              {halted ? <span className="shrink-0 type-body-medium text-foreground">Stopped</span> : null}
+              <span className={cn("truncate type-body-medium text-foreground", failed && "text-destructive")}>
                 {processSummary(steps, running)}
               </span>
-              <span className="hidden shrink-0 text-xs sm:inline">{scope}</span>
+              <span className="hidden shrink-0 type-caption text-muted-foreground sm:inline">{scope}</span>
             </>
           )}
         </span>
         {duration ? (
-          <span className="shrink-0 font-mono text-xs tabular-nums">{duration}</span>
+          <span className="shrink-0 type-caption text-muted-foreground tabular-nums">{duration}</span>
         ) : null}
         <ChevronRight
           aria-hidden="true"
           className={cn(
-            "size-3.5 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+            "size-3 shrink-0 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none",
             open && "rotate-90",
           )}
         />
       </CollapsibleTrigger>
 
       <CollapsibleContent className="CollapsibleContent">
-        <ul aria-label="Run steps" className="nova-rail mt-1 ml-[7px]">
+        <ul aria-label="Run steps" className="nova-rail border-t border-divider py-1 ps-[17px] pe-2.5">
           {steps.map((step, index) => (
             <li
               key={step.id}
@@ -468,7 +474,7 @@ function StepRow({ step, span, now }: {
   const words = preview ? (
     <span className="flex min-w-0 items-baseline gap-2">
       {label}
-      <span className="min-w-0 truncate text-xs text-muted-foreground" data-testid="reasoning-preview">
+      <span className="min-w-0 truncate type-caption text-muted-foreground" data-testid="reasoning-preview">
         {preview}
       </span>
     </span>
@@ -476,7 +482,7 @@ function StepRow({ step, span, now }: {
     label
   );
   const meta = duration ? (
-    <span className="ml-auto shrink-0 pl-2 font-mono text-xs tabular-nums text-muted-foreground">{duration}</span>
+    <span className="ms-auto shrink-0 ps-2 type-caption tabular-nums text-muted-foreground">{duration}</span>
   ) : null;
 
   return (
@@ -486,7 +492,7 @@ function StepRow({ step, span, now }: {
         disabled={!hasDetail}
         aria-label={hasDetail ? step.text : undefined}
         className={cn(
-          "group flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md text-left text-sm",
+          "group flex min-h-[30px] w-full min-w-0 items-center gap-2 rounded-md text-start type-caption-medium",
           hasDetail &&
             "transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         )}
@@ -509,7 +515,7 @@ function StepRow({ step, span, now }: {
 
       {hasDetail ? (
         <CollapsibleContent className="CollapsibleContent">
-          <div className="mt-1 mb-2 ml-6 min-w-0 space-y-2">
+          <div className="mt-1 mb-2 ms-6 min-w-0 space-y-2">
             {step.preview ? <ToolPreview preview={step.preview} /> : null}
             {detail ? <ReasoningBody text={detail} /> : null}
             {body && reasoning ? (
@@ -517,7 +523,7 @@ function StepRow({ step, span, now }: {
                 text={body}
                 animate={live}
                 offline
-                className="border-l border-border pl-3 text-sm leading-relaxed text-muted-foreground"
+                className="border-s border-border ps-3 type-caption text-ink-secondary"
               />
             ) : body ? (
               <ReasoningBody text={body} />
@@ -531,11 +537,11 @@ function StepRow({ step, span, now }: {
 
 /**
  * The reasoning text, set as prose at reading width rather than in a code box.
- * It is Nova's narration of a step, so it reads like a note, not an artifact.
+ * It is Astro's narration of a step, so it reads like a note, not an artifact.
  */
 export function ReasoningBody({ text }: { text: string }) {
   return (
-    <p className="border-l border-border pl-3 text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground">
+    <p className="border-s border-border ps-3 type-caption whitespace-pre-wrap text-ink-secondary">
       {text}
     </p>
   );
@@ -548,7 +554,7 @@ export function ReasoningBody({ text }: { text: string }) {
 export function ToolPreview({ preview }: { preview: string }) {
   if (isSqlPreview(preview)) return <SqlDisclosure preview={preview} />;
   return (
-    <p className="text-sm leading-relaxed break-words text-muted-foreground">{preview}</p>
+    <p className="type-caption break-words text-ink-secondary">{preview}</p>
   );
 }
 
@@ -580,11 +586,11 @@ export function SqlDisclosure({ preview }: { preview: string }) {
   return (
     <div className="min-w-0">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">SQL</span>
+        <span className="type-caption text-muted-foreground">SQL</span>
         <button
           type="button"
           onClick={() => void copy()}
-          className="flex min-h-7 items-center gap-1 rounded px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="flex min-h-7 items-center gap-1 rounded px-1.5 type-caption text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           aria-label="Copy SQL"
         >
           {copied ? (
@@ -614,7 +620,7 @@ export function SqlDisclosure({ preview }: { preview: string }) {
 /** A terminated run, so the rail can explain why there is no answer. */
 export function StopNotice({ text }: { text: string }) {
   return (
-    <div className="nova-chat-item flex items-center gap-2 text-sm text-muted-foreground">
+    <div className="nova-chat-item flex items-center gap-2 type-body text-muted-foreground">
       <Square aria-hidden="true" className="size-3 fill-current" />
       <span>{text}</span>
     </div>

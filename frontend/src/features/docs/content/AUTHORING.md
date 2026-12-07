@@ -1,7 +1,8 @@
-# Writing Nova docs
+# Writing LakeSpace docs
 
 The pages under this folder are the user documentation served at `/docs`
-(user menu → Docs). Every feature that users can see or call must have a page
+(**Docs** at the bottom of the sidebar, or in the account menu). Every
+feature that users can see or call must have a page
 here, and every change to such a feature updates its page in the same change.
 
 ## Where pages live
@@ -36,7 +37,7 @@ heading in the body; the page renders it. Start the body with `##` headings.
 Write for someone who has never used a database tool before, in plain English.
 
 1. **What it is** — one or two sentences, no jargon. Define any term the reader
-   needs (for example "a stage is a named folder of files Nova can read").
+   needs (for example "a stage is a named folder of files LakeSpace can read").
 2. **Before you start** — the role or privilege needed, and anything that must
    exist first.
 3. **Steps** — numbered, one action per step, naming the exact button, menu,
@@ -50,7 +51,7 @@ Rules:
 
 - Only document behavior that was verified in the running product. Never copy
   an example from StarRocks, Snowflake, or another product without running it
-  in Nova first.
+  in LakeSpace first.
 - Do not mention internal endpoints, file paths, environment variables,
   storage vendors, physical bucket names, or credentials.
 - Use the names users see: menu items, page titles, button labels.

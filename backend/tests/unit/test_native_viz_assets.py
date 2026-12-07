@@ -183,6 +183,35 @@ async def test_a_refused_picture_writes_nothing(world):
     assert world.storage.objects == {} and world.actions == []
 
 
+EVIL_SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" onload="alert(1)">'
+            b'<script>alert(2)</script><foreignObject><p>x</p></foreignObject>'
+            b'<image href="https://evil.example/t.png"/>'
+            b'<rect width="4" height="4" onclick="alert(3)"/></svg>')
+
+
+async def test_an_svg_is_kept_only_as_rebuilt_and_served_as_svg(world):
+    board = uuid4()
+    saved = await NativeAssetService().upload(USER, board, EVIL_SVG)
+    assert (saved["media_type"], saved["width"], saved["height"]) == ("image/svg+xml", 64, 32)
+    (stored,) = world.storage.objects.values()
+    for word in (b"script", b"alert", b"foreignObject", b"evil", b"onload", b"onclick", b"<image"):
+        assert word not in stored
+    assert b"<rect" in stored and saved["size_bytes"] == len(stored)
+    data, media_type = await NativeAssetService().read(USER, board, saved["asset_id"])
+    assert (data, media_type) == (stored, "image/svg+xml")
+
+
+async def test_a_dangerous_or_sizeless_svg_writes_nothing(world):
+    for data in (b'<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
+                 b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">&x;</svg>',
+                 b'<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'):
+        with pytest.raises(ImageRefused) as refused:
+            await NativeAssetService().upload(USER, uuid4(), data)
+        # A DOCTYPE stops it being recognised as a drawing (415); a sizeless one is refused (422).
+        assert refused.value.status_code in {415, 422}
+    assert world.storage.objects == {}
+
+
 async def test_a_refused_editor_writes_nothing(world):
     world.repository.asset_target.side_effect = MetadataPermissionDenied()
     with pytest.raises(MetadataPermissionDenied):
@@ -268,13 +297,32 @@ async def test_the_raw_body_is_uploaded_and_never_cached(api):
     assert service.upload.await_args.args[1:] == (board, b"abc")
 
 
-@pytest.mark.parametrize("media_type", ["image/svg+xml", "text/html", "multipart/form-data", ""])
+@pytest.mark.parametrize("media_type", ["text/html", "multipart/form-data", "application/xml", ""])
 async def test_other_declared_types_are_refused_before_reading(api, media_type):
     client, service = api
     response = await client.post(f"/viz/dashboards/{uuid4()}/images", content=b"<svg/>",
                                  headers={"content-type": media_type})
     assert response.status_code == 415
     service.upload.assert_not_awaited()
+
+
+async def test_a_declared_svg_reaches_the_service_which_sanitizes_it(api):
+    client, service = api
+    board = uuid4()
+    response = await client.post(f"/viz/dashboards/{board}/images", content=b"<svg/>",
+                                 headers={"content-type": "image/svg+xml"})
+    assert response.status_code == 201
+    assert service.upload.await_args.args[1:] == (board, b"<svg/>")
+
+
+async def test_an_svg_is_served_as_an_image_that_cannot_run(api):
+    client, service = api
+    service.read.return_value = (b'<svg xmlns="http://www.w3.org/2000/svg"/>', "image/svg+xml")
+    response = await client.get(f"/viz/dashboards/{uuid4()}/images/{uuid4()}")
+    assert response.headers["content-type"] == "image/svg+xml"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    # No script runs and nothing loads, even when the picture is opened on its own.
+    assert response.headers["content-security-policy"] == "default-src 'none'; sandbox"
 
 
 async def test_a_body_over_the_limit_is_refused_while_streaming(api):

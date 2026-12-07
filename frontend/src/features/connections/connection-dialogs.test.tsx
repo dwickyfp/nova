@@ -44,6 +44,7 @@ describe('AddConnectionDialog', () => {
   it('builds the endpoint from the address fields and masks the password', async () => {
     createConnection.mockResolvedValue(connection())
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
+    await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByLabelText('Name', { exact: true }).fill('sales_pg')
     await page.getByLabelText('Host', { exact: true }).fill('db')
     await page.getByLabelText('Port (optional)').fill('5433')
@@ -66,6 +67,7 @@ describe('AddConnectionDialog', () => {
     createConnection.mockResolvedValue(connection({ connector_type: 'snowflake' }))
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
     await page.getByRole('radio', { name: 'Snowflake' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByLabelText('Name', { exact: true }).fill('sales_sf')
     await page.getByLabelText('Account', { exact: true }).fill('ORG-ACCT')
     await page.getByLabelText('Database', { exact: true }).fill('ANALYTICS')
@@ -93,6 +95,7 @@ describe('AddConnectionDialog', () => {
     createConnection.mockResolvedValue(connection({ connector_type: 'iceberg' }))
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
     await page.getByRole('radio', { name: 'Iceberg' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByLabelText('Name', { exact: true }).fill('lake_rest')
     await page.getByLabelText('Catalog URI').fill('http://iceberg-rest:8181')
     await page.getByLabelText('Storage endpoint (optional)').fill('http://object-store:9000')
@@ -116,6 +119,7 @@ describe('AddConnectionDialog', () => {
     createConnection.mockResolvedValue(connection({ connector_type: 'kafka' }))
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
     await page.getByRole('radio', { name: 'Kafka' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByLabelText('Name', { exact: true }).fill('events_kafka')
     await page.getByLabelText('Brokers').fill('kafka-1:9092, kafka-2:9092')
     await expect.element(page.getByLabelText('SASL username')).not.toBeInTheDocument()
@@ -135,6 +139,7 @@ describe('AddConnectionDialog', () => {
     createConnection.mockResolvedValue(connection({ connector_type: 'kafka' }))
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
     await page.getByRole('radio', { name: 'Kafka' }).click()
+    await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByLabelText('Name', { exact: true }).fill('secure_kafka')
     await page.getByLabelText('Brokers').fill('b1:9093')
     await page.getByLabelText('Security protocol').click()
@@ -149,8 +154,20 @@ describe('AddConnectionDialog', () => {
     }))
   })
 
+  it('opens on details for a source picked beforehand and goes back to the type', async () => {
+    await render(<AddConnectionDialog open onOpenChange={() => {}} initialType='snowflake' />)
+    await expect
+      .element(page.getByRole('heading', { name: 'New Snowflake connection' }))
+      .toBeVisible()
+    await expect.element(page.getByLabelText('Account', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Back' }).click()
+    await expect.element(page.getByRole('radio', { name: 'Snowflake' })).toBeChecked()
+    await expect.element(page.getByLabelText('Account', { exact: true })).not.toBeInTheDocument()
+  })
+
   it('keeps Add disabled until the name is a valid identifier', async () => {
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
+    await page.getByRole('button', { name: 'Continue' }).click()
     await page.getByLabelText('Name', { exact: true }).fill('1-bad')
     await expect
       .element(page.getByText('Use letters, digits, and underscores, starting with a letter.'))

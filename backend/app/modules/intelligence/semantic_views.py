@@ -7,6 +7,7 @@ import builtins
 import hashlib
 import json
 import re
+import time
 from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
 
@@ -16,10 +17,11 @@ from pydantic import BaseModel, Field
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
+from app.core.metadata_db import MetadataPermissionDenied
 from app.core.security import session_can_connect
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.semantic.compiler import SemanticCompiler
-from app.modules.agents.semantic.ir import SemanticModelIR
+from app.modules.agents.semantic.ir import FieldKind, SemanticModelIR
 from app.modules.agents.semantic.ossie import SUPPORTED_VERSIONS, OssieParseError, parse_ossie
 from app.modules.agents.semantic.planning import SemanticPlan, SemanticPlanError
 from app.modules.agents.semantic.quality_lab import evaluate_verified_queries
@@ -62,6 +64,12 @@ class SemanticViewCreate(BaseModel):
 
 class SemanticViewVersionCreate(BaseModel):
     definition: str = Field(min_length=1, max_length=1_000_000)
+    #: The saver's short line for the Versions list (frame 15d).
+    change_note: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class SemanticViewRestore(BaseModel):
+    acknowledge_regressions: bool = False
 
 
 class SemanticViewTime(BaseModel):
@@ -112,7 +120,7 @@ _VIEW_FIELDS = (
 )
 _VERSION_FIELDS = (
     "view_id", "version", "definition", "fingerprint", "status", "validation",
-    "created_at", "validated_at", "activated_at",
+    "created_at", "validated_at", "activated_at", "created_by", "change_note", "restored_from",
 )
 #: Metadata reads made without a caller (scheduled News, agent pins, links).
 _SERVICE_READER = "semantic-views"
@@ -146,6 +154,23 @@ def _view_row(row: dict) -> dict[str, Any]:
     )
     view["metadata_revision"] = row.get("metadata_revision")
     return view
+
+
+_IMPACT_VERSIONS = 100
+
+
+def _metrics_by_name(definition: Any) -> dict[str, Any]:
+    metrics = definition.get("metrics") if isinstance(definition, dict) else None
+    return {
+        str(item["name"]): item for item in metrics or []
+        if isinstance(item, dict) and item.get("name")
+    }
+
+
+def _changed_metrics(before: Any, after: Any) -> list[str]:
+    """Metrics the earlier definition had that the later one drops or redefines."""
+    old, new = _metrics_by_name(before), _metrics_by_name(after)
+    return sorted(name for name, item in old.items() if new.get(name) != item)
 
 
 def _version_row(row: dict) -> dict[str, Any]:
@@ -185,6 +210,10 @@ def _legacy_review_draft(view: dict, row: dict, user: dict) -> bool:
         and migration.get("source") == "CONFIG_SEMANTIC_MODELS"
         and not (row.get("validation") or {}).get("valid")
     )
+
+
+#: Metric names a view listing carries for the Studio @ menu.
+MAX_LISTED_METRICS = 50
 
 
 class SemanticViewService:
@@ -382,7 +411,23 @@ class SemanticViewService:
             accessible = False
         if not accessible:
             raise HTTPException(status_code=404, detail="Semantic View not found")
-        return view
+        # Home pin captions read "Semantic view · 22 metrics" (frame 01); the
+        # Studio @ menu lists the metrics by name (frame L2). Names only, the
+        # same ones describing the view shows this caller.
+        # The list (frame 14) reads each view's description and how many
+        # metrics, dimensions and tables it defines, from the same definition.
+        return {
+            **view,
+            "description": ir.description,
+            "metric_count": len(ir.metrics),
+            "metric_names": [metric.name for metric in ir.metrics][:MAX_LISTED_METRICS],
+            "dimension_count": sum(
+                field.kind == FieldKind.DIMENSION
+                for dataset in ir.datasets
+                for field in dataset.fields
+            ),
+            "table_count": len({dataset.source for dataset in ir.datasets if dataset.source}),
+        }
 
     async def is_visible(self, view_id: str, user: dict) -> bool:
         """Whether :meth:`list` would show this view to ``user``."""
@@ -401,11 +446,24 @@ class SemanticViewService:
                 visible.append(_public_view(await self._visible(str(row["id"]), user), user))
             except HTTPException:
                 continue
+        if visible:
+            # Everyone's semantic queries of each view over seven days, as a
+            # count only (0095). Only the web process reads the counts; a run
+            # of an agent lists the views without them.
+            try:
+                async with intelligence_metadata(_reader(user), read_only=True) as repo:
+                    counts = await repo.view_query_counts([str(view["id"]) for view in visible])
+            except MetadataPermissionDenied:
+                counts = None
+            if counts is not None:
+                for view in visible:
+                    view["queries_7d"] = counts.get(str(view["id"]), 0)
         return visible
 
     async def describe(self, view_id: str, user: dict) -> dict:
         view = await self._visible(view_id, user)
         versions: builtins.list[dict | None] = list(await self._versions(view_id, user))
+        all_versions = list(versions)
         if not can_manage(view["owner_name"], user):
             accessible_versions: builtins.list[dict | None] = []
             for row in versions:
@@ -422,9 +480,80 @@ class SemanticViewService:
                 except (TypeError, ValueError, KeyError):
                     continue
             versions = accessible_versions
+        await self._attach_dashboard_impact(view_id, all_versions, versions, user)
         return {
             **_public_view(view, user),
             "versions": versions,
+        }
+
+    @staticmethod
+    async def _attach_dashboard_impact(
+        view_id: str,
+        every: builtins.list[dict | None],
+        shown: builtins.list[dict | None],
+        user: dict,
+    ) -> None:
+        """Frame 15d: how many dashboards use the metrics each shown version changed.
+
+        A metric is changed when the previous version had it and this one
+        drops or redefines it; added metrics affect no one yet. The count is
+        everyone's, from the reference index, and names no dashboard.
+        """
+        ordered = sorted((row for row in every if row), key=lambda row: int(row["version"]))
+        previous: dict[int, dict] = {}
+        for before, after in zip(ordered, ordered[1:], strict=False):
+            previous[int(after["version"])] = before
+        targets: builtins.list[tuple[dict, builtins.list[str]]] = []
+        for row in shown[:_IMPACT_VERSIONS]:
+            prior = previous.get(int(row["version"])) if row else None
+            if not row or not prior:
+                continue
+            changed = _changed_metrics(prior.get("definition"), row.get("definition"))
+            if changed:
+                targets.append((row, changed))
+        if not targets:
+            return
+        try:
+            async with intelligence_metadata(_reader(user), read_only=True) as repo:
+                counts = await repo.metric_dashboard_impact(
+                    view_id, [names for _, names in targets])
+        except MetadataPermissionDenied:
+            return
+        for (row, _), dashboards in zip(targets, counts, strict=True):
+            if dashboards is not None:
+                row["dashboards_affected"] = dashboards
+
+    async def metric_usage(self, view_id: str, user: dict) -> dict[str, int]:
+        """How many places use each metric of the view's live or latest version (frame 15)."""
+        view = await self._visible(view_id, user)
+        version = view["active_version"] or await self._latest(view_id, user)
+        definition = await self._version(view_id, version, user) if version else None
+        metrics = [
+            str(item["name"]) for item in ((definition or {}).get("definition") or {}).get(
+                "metrics", []) if isinstance(item, dict) and item.get("name")
+        ]
+        async with intelligence_metadata(_reader(user), read_only=True) as repo:
+            return await repo.metric_reference_counts(view_id, metrics)
+
+    async def metric_places(self, view_id: str, metric: str, user: dict) -> dict[str, Any]:
+        """Where one metric is used (frame 15f): everyone's count, the caller's places."""
+        await self._visible(view_id, user)
+        async with intelligence_metadata(_reader(user), read_only=True) as repo:
+            counts = await repo.metric_reference_counts(view_id, [metric])
+            places = await repo.metric_places(view_id, metric, user)
+        return {
+            "metric": metric,
+            "total": counts.get(metric, 0),
+            "places": [
+                {
+                    "kind": row["place_kind"],
+                    "id": row["place_id"],
+                    "name": row["place_name"],
+                    "owner": row["place_owner"],
+                    "widgets": row["widgets"],
+                }
+                for row in places
+            ],
         }
 
     @staticmethod
@@ -765,12 +894,14 @@ class SemanticViewService:
 
     @staticmethod
     async def _insert_version(
-        view_id: str, version: int, definition: dict, fingerprint: str, user: dict
+        view_id: str, version: int, definition: dict, fingerprint: str, user: dict,
+        *, change_note: str | None = None, restored_from: int | None = None,
     ) -> dict:
         """Add draft ``version``, only while ``version - 1`` is still the newest (else 409)."""
         async with intelligence_metadata(_writer(user)) as repo:
             row = await repo.add_version(
-                view_id, definition, fingerprint, expected_latest=version - 1
+                view_id, definition, fingerprint, expected_latest=version - 1,
+                change_note=change_note, restored_from=restored_from,
             )
         return _version_row(row)
 
@@ -782,10 +913,45 @@ class SemanticViewService:
         ):
             raise HTTPException(status_code=403, detail="Semantic sources or entities unavailable")
         number = await self._latest(view_id, user) + 1
-        created = await self._insert_version(view_id, number, definition, ir.fingerprint, user)
+        note = body.change_note.strip() if body.change_note else None
+        created = await self._insert_version(
+            view_id, number, definition, ir.fingerprint, user, change_note=note or None,
+        )
         await self._audit("ALTER", view["name"], user)
         await _relink(view_id)
         return created
+
+    async def restore(
+        self, view_id: str, version: int, user: dict, acknowledge_regressions: bool = False,
+    ) -> dict:
+        """Publish an earlier version's definition, unchanged, as the next version (15d).
+
+        The copy is checked and published like any other version; if the check
+        fails it stays a draft and the error says why.
+        """
+        view = await self._owned(view_id, user)
+        source = await self._version(view_id, version, user)
+        if not source or version == view["active_version"]:
+            raise HTTPException(status_code=409, detail="Choose an earlier version to restore")
+        definition = source["definition"]
+        if str(definition.get("version") or "") not in SUPPORTED_VERSIONS:
+            raise HTTPException(status_code=422, detail="This legacy version cannot be restored")
+        if not await self._source_access(definition, user):
+            raise HTTPException(status_code=403, detail="Semantic source is unavailable")
+        ir = SemanticModelIR.from_ossie(definition)
+        number = await self._latest(view_id, user) + 1
+        await self._insert_version(
+            view_id, number, definition, ir.fingerprint, user,
+            change_note=f"Restored version {version}", restored_from=version,
+        )
+        await self._audit("ALTER", view["name"], user)
+        report = await self.validate(view_id, number, user)
+        if not report.get("valid"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Version {number} was saved as a draft; its check found problems",
+            )
+        return await self.publish(view_id, number, user, acknowledge_regressions)
 
     async def _owned(self, view_id: str, user: dict) -> dict:
         return _require_owned(await self._get(view_id, user), user)
@@ -1122,6 +1288,7 @@ class SemanticViewService:
         *, time_context: ExecutionTimeContext | None = None,
     ) -> dict:
         compiled = SemanticCompiler().compile(ir, plan, time_context=time_context)
+        started = time.monotonic()
         result = await query_service.execute(
             sql=compiled.sql,
             username=user["username"],
@@ -1147,6 +1314,8 @@ class SemanticViewService:
             "truncated": result.truncated,
             "warnings": list(compiled.warnings),
             "time_context": time_context.as_dict() if time_context else None,
+            # Frame 15e "6 rows · 0.4 s": how long the governed query took.
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
         }
 
     @staticmethod
@@ -1187,6 +1356,20 @@ async def create_semantic_view(body: SemanticViewCreate, user: CurrentUser):
 @router.get("/{view_id}", response_class=SanitizingJSONResponse)
 async def describe_semantic_view(view_id: str, user: CurrentUser):
     return await semantic_view_service.describe(view_id, user)
+
+
+@router.get("/{view_id}/metric-usage", response_class=SanitizingJSONResponse)
+async def semantic_view_metric_usage(view_id: str, user: CurrentUser):
+    return await semantic_view_service.metric_usage(view_id, user)
+
+
+@router.get("/{view_id}/metrics/{metric}/places", response_class=SanitizingJSONResponse)
+async def semantic_view_metric_places(view_id: str, metric: str, user: CurrentUser):
+    if not metric or len(metric) > 128:
+        raise HTTPException(
+            status_code=422, detail="A metric name of 1 to 128 characters is required",
+        )
+    return await semantic_view_service.metric_places(view_id, metric, user)
 
 
 @router.post("/{view_id}/versions/{version}/preview", response_class=SanitizingJSONResponse)
@@ -1233,6 +1416,16 @@ async def publish_semantic_view(
         view_id,
         version,
         user,
+        acknowledge_regressions=body.acknowledge_regressions if body else False,
+    )
+
+
+@router.post("/{view_id}/versions/{version}/restore", response_class=SanitizingJSONResponse)
+async def restore_semantic_view_version(
+    view_id: str, version: int, user: CurrentUser, body: SemanticViewRestore | None = None,
+):
+    return await semantic_view_service.restore(
+        view_id, version, user,
         acknowledge_regressions=body.acknowledge_regressions if body else False,
     )
 

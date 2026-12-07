@@ -14,12 +14,12 @@ export const DOCS_SECTIONS: readonly DocsSectionMeta[] = [
   {
     id: 'getting-started',
     title: 'Getting started',
-    summary: 'What Nova is, how to sign in, and how to find your way around.',
+    summary: 'What LakeSpace is, how to sign in, and how to find your way around.',
   },
   {
     id: 'sql',
     title: 'SQL',
-    summary: 'Write and run SQL in a worksheet, from simple queries to Nova commands.',
+    summary: 'Write and run SQL in a worksheet, from simple queries to LakeSpace commands.',
   },
   {
     id: 'notebooks',
@@ -43,7 +43,7 @@ export const DOCS_SECTIONS: readonly DocsSectionMeta[] = [
   },
   {
     id: 'studio',
-    title: 'Nova Studio',
+    title: 'LakeStudio',
     summary: 'Ask questions about your data in plain language and get governed answers.',
   },
   {

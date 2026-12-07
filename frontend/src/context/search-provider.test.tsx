@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, type RenderResult } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { api } from '@/lib/api-client'
 import { SearchProvider } from '@/context/search-provider'
 
-const COMMAND_MENU_PLACEHOLDER = 'Type a command or search...'
+const COMMAND_MENU_PLACEHOLDER = 'Search tables, files and pages'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -25,7 +27,11 @@ vi.mock('@/context/theme-provider', () => ({
 type ShortcutModifier = 'Control' | 'Meta'
 
 async function renderWithSearchProvider() {
-  return await render(<SearchProvider>{null}</SearchProvider>)
+  return await render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SearchProvider>{null}</SearchProvider>
+    </QueryClientProvider>
+  )
 }
 
 /**
@@ -57,6 +63,7 @@ async function openCommandPalette(
 
 describe('SearchProvider and CommandMenu', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
     vi.clearAllMocks()
   })
 
@@ -69,7 +76,7 @@ describe('SearchProvider and CommandMenu', () => {
     await expect
       .element(getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .toBeInTheDocument()
-    await expect.element(getByText('Theme')).toBeInTheDocument()
+    await expect.element(getByText('Settings', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('Light')).toBeInTheDocument()
     await expect.element(getByText('Dark')).toBeInTheDocument()
     await expect.element(getByText('System')).toBeInTheDocument()
@@ -109,31 +116,26 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    // 'Tasks' labels the Data Management entry and a nested Monitoring entry, so
-    // target the Data Management one by its accessible name and not by its text.
     await userEvent.click(
       screen.getByRole('option', { name: 'Tasks', exact: true })
     )
 
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/tasks' })
+    expect(mocks.navigate).toHaveBeenCalledWith({ href: '/tasks' })
     await expect
       .element(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()
   })
 
-  it('navigates for nested sidebar items (group with sub-items)', async () => {
+  it('navigates for items inside a sidebar section', async () => {
     const screen = await renderWithSearchProvider()
     const { getByPlaceholder, getByRole } = screen
 
     await openCommandPalette(screen)
 
-    // Sub-items render as "<group title> <sub title>"; the Audit Trail label lives at
-    // /monitoring/audit under the Monitoring group.
-    await userEvent.click(
-      getByRole('option', { name: 'Monitoring Audit Trail' })
-    )
+    // Audit lives at /monitoring/audit under the Governance section.
+    await userEvent.click(getByRole('option', { name: 'Audit', exact: true }))
 
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/monitoring/audit' })
+    expect(mocks.navigate).toHaveBeenCalledWith({ href: '/monitoring/audit' })
     await expect
       .element(getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()
@@ -152,7 +154,8 @@ describe('SearchProvider and CommandMenu', () => {
       .not.toBeInTheDocument()
   })
 
-  it('shows empty state when the filter matches nothing', async () => {
+  it('keeps only the Actions when nothing else matches', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ query: '', tables: [], files: [] })
     const screen = await renderWithSearchProvider()
 
     await openCommandPalette(screen)
@@ -163,7 +166,31 @@ describe('SearchProvider and CommandMenu', () => {
     )
 
     await expect
-      .element(screen.getByText('No results found.'))
+      .element(screen.getByText('Ask Astro about zzzz-no-match-xxxx'))
       .toBeInTheDocument()
+    await expect.element(screen.getByRole('option', { name: 'Tasks', exact: true })).not.toBeInTheDocument()
+    await expect.element(screen.getByText('Settings', { exact: true })).not.toBeInTheDocument()
+  })
+
+  it('lists only what the governed search returns and opens a table in the explorer', async () => {
+    // The server filters tables and files by the caller's role; the menu shows exactly that.
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      query: 'orders',
+      tables: [{ catalog: 'default_catalog', database: 'sales', name: 'orders', kind: 'TABLE', label: 'sales.orders' }],
+      files: [{ id: 'f1', name: 'orders_by_city.sql', path: 'orders_by_city.sql' }],
+    })
+    const screen = await renderWithSearchProvider()
+    await openCommandPalette(screen)
+    await userEvent.fill(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER), 'orders')
+
+    await expect.element(screen.getByRole('option', { name: /sales\.orders/ })).toBeVisible()
+    await expect.element(screen.getByRole('option', { name: /orders_by_city\.sql/ })).toBeVisible()
+    await expect.element(screen.getByText('Ask Astro about orders')).toBeVisible()
+    expect(get).toHaveBeenCalledWith('/search?q=orders', expect.anything())
+
+    await userEvent.click(screen.getByRole('option', { name: /sales\.orders/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      href: '/database-explorer?catalog=default_catalog&database=sales&object=orders',
+    })
   })
 })

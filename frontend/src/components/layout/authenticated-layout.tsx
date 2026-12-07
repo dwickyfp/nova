@@ -1,9 +1,7 @@
-import { useEffect } from "react";
+import { useState } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { getCookie } from "@/lib/cookies";
-import { api } from "@/lib/api-client";
-import { cn } from "@/lib/utils";
-import { useAuthStore } from "@/stores/auth-store";
+import { useSignedInUser } from "@/hooks/use-signed-in-user";
 import { LayoutProvider } from "@/context/layout-provider";
 import { SearchProvider } from "@/context/search-provider";
 import {
@@ -13,64 +11,32 @@ import {
 import { AssistantDock } from "@/features/assistant/assistant-dock";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/layout/app-sidebar";
+import { TopBar } from "@/components/layout/top-bar";
 import { SkipToMain } from "@/components/skip-to-main";
+import { useMediaQuery } from "@/hooks/use-mobile";
+import { BottomTabBar } from "@/components/layout/bottom-tab-bar";
+
+/** RULES §5b: Wide (>= 1280) keeps the full sidebar; Medium is 640 to 1023. */
+const WIDE_QUERY = "(min-width: 1280px)";
+const MEDIUM_QUERY = "(min-width: 640px) and (max-width: 1023px)";
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode;
 };
 
 /**
- * The row that holds the page content plus the assistant panel.
- *
- * The panel's transcript must scroll inside the panel, never grow the page. For
- * that the row needs a definite height. Two cases bound it:
- *
- * - `layout=fixed` pages already own an inner scroll area, so the row is a
- *   viewport-height box for them regardless of the panel.
- * - `layout=auto` pages rely on document scrolling, which the sticky header
- *   watches, so they are only bounded while the panel is open — the two columns
- *   then share the viewport and the transcript scrolls inside the panel. With
- *   the panel closed the row returns to natural height and the document scrolls
- *   as before.
+ * The row inside the content surface that holds the page plus the Astro panel.
+ * The surface is viewport-bounded, so the page column is the scroller for
+ * `layout=auto` pages; `layout=fixed` pages own their inner scroll area.
  */
 function AssistantRow({ children }: { children: React.ReactNode }) {
   const { open } = useAssistant();
-
-  // `layout=fixed` pages are recognised with a `has-data` variant rather than
-  // reached through `SidebarInset`: the wrappers between the two still allow the
-  // descendant selector to match, and doing it here keeps both cases in one
-  // place. When bounded, the row must NOT be `flex-1`: in a column flex parent
-  // whose height is content-driven (a `layout=auto` inset), `flex-1` lets the
-  // item grow past the viewport, which is exactly what stretched the page.
-  const fixedClass =
-    "has-data-[layout=fixed]:h-full has-data-[layout=fixed]:overflow-hidden";
-  // The panel open on a `layout=auto` page also bounds the row, so the two
-  // columns share the viewport instead of the transcript stretching the page.
-  const bounded = open;
   return (
     <div
       data-assistant-open={open ? "true" : "false"}
-      className={cn(
-        "flex w-full min-h-0",
-        fixedClass,
-        bounded
-          ? "h-full shrink-0 overflow-hidden"
-          : "flex-1 has-data-[layout=fixed]:shrink-0",
-      )}
+      className="flex h-full min-h-0 w-full"
     >
-      <div
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col",
-          // Bounded means the row clips to the viewport, so the page content has
-          // to be the scroller: otherwise a `layout=auto` page taller than the
-          // viewport would be cut off with nowhere to scroll. A `layout=fixed`
-          // page already owns its inner scroll area and must not get a second
-          // one here.
-          bounded
-            ? "overflow-y-auto has-data-[layout=fixed]:overflow-visible"
-            : undefined,
-        )}
-      >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto has-data-[layout=fixed]:overflow-hidden">
         {children}
       </div>
       <AssistantDock />
@@ -79,68 +45,48 @@ function AssistantRow({ children }: { children: React.ReactNode }) {
 }
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
-  const defaultOpen = getCookie("sidebar_state") !== "false";
-  const accessToken = useAuthStore((state) => state.auth.accessToken);
-  const user = useAuthStore((state) => state.auth.user);
-  const setUser = useAuthStore((state) => state.auth.setUser);
-
-  useEffect(() => {
-    if (!accessToken || user) return;
-
-    void api
-      .get<{
-        username: string;
-        roles: string[];
-        active_role?: string | null;
-        security_context_version?: number;
-        must_change_password?: boolean;
-      }>("/auth/me")
-      .then(({ username, roles, active_role, must_change_password, security_context_version }) => {
-        // A required password change gates every authenticated route. A reload
-        // must not let the user skip it: drop the session and send them back to
-        // sign-in, where the change flow runs.
-        if (must_change_password) {
-          useAuthStore.getState().auth.reset();
-          window.location.href = "/sign-in";
-          return;
-        }
-        setUser({ username, roles, activeRole: active_role ?? null, securityContextVersion: security_context_version });
-      });
-  }, [accessToken, setUser, user]);
+  const [userOpen, setUserOpen] = useState(
+    () => getCookie("sidebar_state") !== "false",
+  );
+  // Expanded and Medium show the rail; only Wide shows the full sidebar. The
+  // person's own choice is kept for when the window is wide again.
+  const wide = useMediaQuery(WIDE_QUERY);
+  const medium = useMediaQuery(MEDIUM_QUERY);
+  useSignedInUser();
 
   return (
     <SearchProvider>
       <LayoutProvider>
         <AssistantProvider>
-          <SidebarProvider defaultOpen={defaultOpen}>
+          <SidebarProvider
+            open={wide ? userOpen : false}
+            onOpenChange={setUserOpen}
+            // Medium: a 76 px rail with labels, flush with the screen edge (T3).
+            style={
+              medium
+                ? ({ "--sidebar-width-icon": "76px" } as React.CSSProperties)
+                : undefined
+            }
+            // The shared sidebar shows from 768; the rail starts at 640.
+            className="sm:[&>[data-slot=sidebar]]:block sm:[&_[data-slot=sidebar-container]]:flex"
+          >
             <SkipToMain />
             <AppSidebar />
-            <SidebarInset
-              className={cn(
-                // Set content container, so we can use container queries
-                "@container/content min-w-0",
-                "has-data-[assistant-open=true]:h-svh has-data-[assistant-open=true]:overflow-hidden",
-                "md:peer-data-[variant=inset]:has-data-[assistant-open=true]:h-[calc(100svh-(var(--spacing)*4))]",
-
-                // If layout is fixed, set the height
-                // to 100svh to prevent overflow
-                "has-data-[layout=fixed]:h-svh",
-
-                // If layout is fixed and sidebar is inset,
-                // set the height to 100svh - spacing (total margins) to prevent overflow
-                "peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]",
-
-                // Fixed pages own their inner scrolling area.
-                "has-data-[layout=fixed]:overflow-hidden",
-              )}
-            >
-              {/* The assistant panel is an inline sibling of the page content, so
-                  both keep their own scroll area inside this row. `AssistantRow`
-                  bounds the row to the viewport while the panel is open: the
-                  transcript scrolls inside the panel instead of stretching the
-                  page, and the content column keeps its own scroll area. */}
-              <AssistantRow>{children ?? <Outlet />}</AssistantRow>
+            {/* SPEC shell: the top bar sits on the canvas and every page
+                renders on one white content surface below it. On Compact
+                (RULES §5b, P1 to P12) the page is full-bleed white above the
+                56 px tab bar. On Medium (mkit `tablet`) the body pads only
+                right and bottom (0 8 8 0): the rail and the top bar sit flush. */}
+            <SidebarInset className="@container/content h-svh min-w-0 overflow-hidden p-2 max-sm:bg-surface max-sm:p-0 max-sm:pb-[calc(56px+env(safe-area-inset-bottom))] sm:max-lg:ps-0 sm:max-lg:pt-0">
+              <TopBar />
+              <div
+                data-slot="content-surface"
+                className="flex min-h-0 flex-1 overflow-hidden rounded-xl border border-shell bg-surface shadow-sm max-sm:rounded-none max-sm:border-0 max-sm:shadow-none"
+              >
+                <AssistantRow>{children ?? <Outlet />}</AssistantRow>
+              </div>
             </SidebarInset>
+            <BottomTabBar />
           </SidebarProvider>
         </AssistantProvider>
       </LayoutProvider>

@@ -13,7 +13,13 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app.common.metadata_audit import AuditEvent, AuditIdentity, AuditRepository
+from app.common.metadata_audit import (
+    AuditEvent,
+    AuditFilter,
+    AuditIdentity,
+    AuditReader,
+    AuditRepository,
+)
 from app.common.preferences import PreferenceChange, PreferenceRepository
 from app.core.metadata_bootstrap import WORKLOAD_ROLES
 from app.core.metadata_db import (
@@ -218,6 +224,27 @@ async def test_duplicate_legacy_ids_and_null_actor_fields_survive_import(registr
     )
 
 
+async def test_membership_provenance_requires_current_host_qualified_grant(registry):
+    edge = "FINANCE:sara"
+    grant = event(event_type="security_admin", object_type="ROLE_MEMBERSHIP",
+                  object_name=edge, action="GRANT_ROLE", membership_host="%")
+    await append(registry, identity(), grant, actor=ADMIN)
+    await append(
+        registry,
+        identity(),
+        replace(grant, action="REVOKE_ROLE", membership_host="localhost"),
+        actor=ADMIN,
+    )
+    async with registry("web", ADMIN, read_only=True) as (_, conn):
+        assert (await AuditReader(conn).membership_grants([edge], "%"))[edge][
+            "granted_by"
+        ] == ADMIN.principal
+        assert await AuditReader(conn).membership_grants([edge], "localhost") == {}
+    await append(registry, identity(), replace(grant, membership_host=None), actor=ADMIN)
+    async with registry("web", ADMIN, read_only=True) as (_, conn):
+        assert await AuditReader(conn).membership_grants([edge], "%") == {}
+
+
 async def test_audit_repository_cannot_outlive_its_transaction(registry):
     async with registry(read_only=True) as (_, connection):
         repository = AuditRepository(connection)
@@ -331,3 +358,86 @@ async def test_import_cannot_create_partial_metadata_audit_identity(
                 "VALUES ('metadata',%s,%s,%s)",
                 (table, Jsonb(key) if key is not None else None, revision),
             )
+
+
+async def test_audit_projection_hides_literals_without_changing_query_history(
+    registry, monkeypatch,
+):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from app.modules.monitoring import repository
+
+    statement = "SELECT email FROM sales.orders WHERE email='sample@example.com'"
+    for kwargs in (
+        {},
+        {"decision": "MASK_APPLIED", "engine_query_ids": ("q1",)},
+        {"decision": "MASK_APPLIED"},
+        {"decision": "DENY", "status": "ERROR", "client_category": "console",
+         "deny_reason": "The engine denied access to the database."},
+    ):
+        await append(registry, identity(), event(sql_text=statement, **kwargs))
+
+    @asynccontextmanager
+    async def transaction(actor, *, read_only):
+        assert read_only
+        async with registry("web", actor) as (_, connection):
+            yield SimpleNamespace(connection=connection)
+
+    monkeypatch.setattr(repository, "metadata_transaction", transaction)
+    repo = repository.monitoring_repo
+    audit = await repo.get_audit_trail(actor=ALICE, users=("alice",))
+    assert sorted(row["result"] for row in audit["items"]) == [
+        "Masked", "Refused", "Succeeded", "Succeeded"]
+    assert all(row["sql_text"].endswith("email=?") for row in audit["items"])
+    assert audit["people"] == [{"user_name": "alice", "principal_type": "USER", "count": 4}]
+    refusal = next(row for row in audit["items"] if row["result"] == "Refused")
+    assert refusal["client_label"] == "Console in a browser"
+    assert refusal["deny_reason"] == "The engine denied access to the database."
+    assert all(row["client_label"] is None and row["deny_reason"] is None
+               for row in audit["items"] if row != refusal)
+    masked = await repo.get_audit_trail(actor=ALICE, result="Masked")
+    assert masked["total"] == len(masked["items"]) == 1
+    assert (await repo.get_audit_trail(actor=BOB))["total"] == 0
+    history = await repo.get_query_history(actor=ALICE)
+    assert all(row["sql_text"] == statement for row in history["items"])
+
+
+async def test_directory_uses_current_account_creation_and_role_activity(registry):
+    name = "'alice'@'%'"
+    made = event(event_type="security_admin", object_type="user", action="create_user",
+                 object_name=name)
+    await append(registry, identity(), made, actor=ADMIN)
+    await append(registry, identity(), event(database_name="sales"), actor=ALICE)
+    await append(registry, identity(), event(database_name="sales"), actor=ALICE)
+    async with registry("web", ADMIN, read_only=True) as (_, conn):
+        reader = AuditReader(conn)
+        creation = await reader.current_creation("user", name)
+        assert creation["user_name"] == ADMIN.principal
+        assert await reader.current_creation("user", "'alice'@'localhost'") is None
+        activity = await reader.recent_activity("alice", creation["event_time"])
+        assert [item["label"] for item in activity] == ["Ran 2 queries on sales"]
+        assert (await reader.role_use(ALICE.active_role, ["alice"]))["alice"]
+    await append(registry, identity(), replace(made, action="drop_user"), actor=ADMIN)
+    async with registry("web", ADMIN, read_only=True) as (_, conn):
+        assert await AuditReader(conn).current_creation("user", name) is None
+
+
+async def test_rule_history_selects_successful_policy_changes_and_recorded_summaries(registry):
+    entry = event(event_type="security_admin", object_type="RANGER_MASK_POLICY",
+                  action="CHANGE_MASK", change_summary="Added FINANCE_STEWARD exception")
+    await append(registry, identity(), entry)
+    await append(registry, identity(), replace(entry, status="ERROR"))
+    await append(registry, identity(), replace(entry, object_type="ROLE", action="CREATE_ROLE"))
+    await append(registry, identity(), replace(entry, action="CREATE_MASK"), actor=BOB)
+    async with registry("web", ADMIN, read_only=True) as (_, conn):
+        reader = AuditReader(conn)
+        selection = AuditFilter(rule_changes_only=True, users=("alice", "bob"),
+                                change_search="finance_steward")
+        assert await reader.count(selection) == 2
+        changed = await reader.audit_page(replace(selection, change_kind="Changed"),
+                                          limit=6, offset=0)
+        assert [(item["user_name"], item["change_summary"]) for item in changed] == [
+            ("alice", entry.change_summary)
+        ]
+        assert await reader.count(replace(selection, users=("bob",), change_kind="Created")) == 1

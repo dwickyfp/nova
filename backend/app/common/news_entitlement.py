@@ -45,12 +45,16 @@ async def is_news_enabled(username: str, actor: SecurityContext) -> bool:
     return str(value).lower() == "true"
 
 
+def is_scheduled_execution_account(username: str) -> bool:
+    return username.startswith(_SERVICE_ACCOUNT_PREFIX)
+
+
 async def set_news_enabled(username: str, *, enabled: bool, actor: dict) -> None:
     """Switch News on or off for ``username`` on behalf of an administrator.
 
     The flag and the administrator's success audit commit in one transaction.
     """
-    if enabled and username.startswith(_SERVICE_ACCOUNT_PREFIX):
+    if enabled and is_scheduled_execution_account(username):
         raise ValueError("News cannot be enabled for a scheduled execution account")
     security = actor_for(actor)
     async with metadata_transaction(security):
@@ -90,6 +94,7 @@ async def require_news_entitlement(user: dict, *, action: str = "READ_NEWS") -> 
             active_role=user.get("active_role"),
             security_context_version=user.get("security_context_version"),
             decision="DENY",
+            deny_reason=_DENIED_DETAIL,
         )
     raise HTTPException(status_code=403, detail=_DENIED_DETAIL)
 

@@ -82,6 +82,8 @@ async def owner_session(username: str, role: str, run: str = "") -> AsyncIterato
     check_principal(username)
     if not role:
         raise DelegationError("A delegated session names the run's role")
+    if role.strip().upper() in {"", "DEFAULT", "NONE", "ALL"} or "," in role:
+        raise DelegationError("Delegated work requires one named role")
     if current_engine().signs_in_by_identity:
         raise DelegationError(
             "On LakeSpace a background run signs in with its signed run grant"
@@ -94,5 +96,5 @@ async def owner_session(username: str, role: str, run: str = "") -> AsyncIterato
         except RoleActivationError as exc:
             raise DelegationError(str(exc)) from None
         if active != role:
-            raise DelegationError("The owner's default role could not be activated")
+            raise DelegationError("The selected role could not be activated")
         yield connection

@@ -9,18 +9,42 @@ function quoteIdentifier(identifier: string) {
  * `catalog.schema.relation`, and runs without a database context: Nova's
  * session database lives in its own catalog.
  */
-export function previewRequest(catalog: string, database: string, table: string) {
+/** A preview filter: a date column within the last N days, or a column equal to a value. */
+export type PreviewFilter =
+  | { column: string; kind: 'last_days'; days: number }
+  | { column: string; kind: 'equals'; value: string }
+
+const quoteString = (value: string) => `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`
+
+function condition(filter: PreviewFilter): string {
+  const column = quoteIdentifier(filter.column)
+  if (filter.kind === 'last_days') {
+    const days = Math.max(1, Math.min(3650, Math.trunc(filter.days)))
+    return `${column} >= DATE_SUB(CURRENT_DATE(), INTERVAL ${days} DAY)`
+  }
+  return `${column} = ${quoteString(filter.value)}`
+}
+
+export function previewRequest(
+  catalog: string,
+  database: string,
+  table: string,
+  options: { limit?: number; filters?: readonly PreviewFilter[] } = {},
+) {
+  const limit = Math.max(1, Math.min(1000, Math.trunc(options.limit ?? PREVIEW_LIMIT)))
+  const filters = options.filters ?? []
+  const where = filters.length ? ` WHERE ${filters.map(condition).join(' AND ')}` : ''
   const relation = `${quoteIdentifier(database)}.${quoteIdentifier(table)}`
   if (catalog && catalog !== 'default_catalog') {
     return {
-      sql: `SELECT * FROM ${quoteIdentifier(catalog)}.${relation} LIMIT ${PREVIEW_LIMIT}`,
-      max_rows: PREVIEW_LIMIT,
+      sql: `SELECT * FROM ${quoteIdentifier(catalog)}.${relation}${where} LIMIT ${limit}`,
+      max_rows: limit,
     }
   }
   return {
-    sql: `SELECT * FROM ${relation} LIMIT ${PREVIEW_LIMIT}`,
+    sql: `SELECT * FROM ${relation}${where} LIMIT ${limit}`,
     database,
-    max_rows: PREVIEW_LIMIT,
+    max_rows: limit,
   }
 }
 

@@ -18,9 +18,11 @@ addresses (including the cloud metadata service), multicast, reserved and
 unspecified addresses stay blocked by the shared SSRF guard. When LakeSpace runs in a
 container, loopback goes to ``AI_PROVIDER_LOOPBACK_HOST``.
 
-Auth headers are stored encrypted and decrypted only here, for the request to
-the registered endpoint. Redirects are never followed, so a header is never sent
-to another address. No header name or value is logged or put in an error.
+Shared auth headers are stored encrypted and decrypted only here, for the
+request to the registered endpoint. A server set to OAuth (0093) instead gets
+the calling person's own token, resolved by ``mcp_oauth``. Redirects are never
+followed, so a header is never sent to another address. No header name or
+value is logged or put in an error.
 """
 
 from __future__ import annotations
@@ -95,13 +97,29 @@ def _client(timeout: float | httpx.Timeout) -> httpx.AsyncClient:
     )
 
 
-def _request_headers(server: dict[str, Any]) -> dict[str, str]:
-    """Protocol headers plus the connector's decrypted auth headers, if any."""
+def _request_headers(
+    server: dict[str, Any], person_auth: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Protocol headers plus how the server is signed in to.
+
+    ``token``: the connector's decrypted shared auth headers, if any.
+    ``oauth``: the calling person's Authorization header (``person_auth``),
+    which the caller resolves through :mod:`mcp_oauth`. ``none``: nothing.
+    """
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
     }
+    mode = server.get("auth_mode") or "token"
+    if mode == "oauth":
+        if not person_auth:
+            name = str(server.get("name") or "this server")[:80]
+            raise McpError(f"Sign in to {name} to use its tools.")
+        headers.update(person_auth)
+        return headers
+    if mode == "none":
+        return headers
     ciphertext = server.get("auth_headers_ciphertext")
     if not ciphertext:
         return headers
@@ -123,7 +141,9 @@ async def _post(client: httpx.AsyncClient, endpoint: str, headers: dict[str, str
     return await client.post(endpoint, headers=headers, json=payload, follow_redirects=False)
 
 
-async def list_tools(server: dict[str, Any]) -> list[dict[str, Any]]:
+async def list_tools(
+    server: dict[str, Any], *, person_auth: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     """Return the normalized tools a server exposes.
 
     Raises :class:`McpError` with an actionable message on any failure.
@@ -135,15 +155,17 @@ async def list_tools(server: dict[str, Any]) -> list[dict[str, Any]]:
             "HTTP, then add that address as an HTTP (Streamable) server."
         )
     if transport in {"http", "sse"}:
-        return await _list_tools_http(server)
+        return await _list_tools_http(server, person_auth)
     raise McpError(f"Unsupported transport {transport!r}.")
 
 
-async def _list_tools_http(server: dict[str, Any]) -> list[dict[str, Any]]:
+async def _list_tools_http(
+    server: dict[str, Any], person_auth: dict[str, str] | None
+) -> list[dict[str, Any]]:
     endpoint = (server.get("endpoint") or "").strip()
     if not endpoint:
         raise McpError("This server has no endpoint URL.")
-    headers = _request_headers(server)
+    headers = _request_headers(server, person_auth)
     try:
         async with _client(_TIMEOUT_SECONDS) as client:
             await _handshake(client, endpoint, headers)
@@ -208,7 +230,8 @@ async def _handshake(
 
 
 async def call_tool(
-    server: dict[str, Any], tool_name: str, arguments: dict[str, Any]
+    server: dict[str, Any], tool_name: str, arguments: dict[str, Any], *,
+    person_auth: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Call one HTTP MCP tool with the same network and response bounds as discovery."""
     transport = str(server.get("transport") or "http").lower()
@@ -217,7 +240,7 @@ async def call_tool(
     endpoint = str(server.get("endpoint") or "").strip()
     if not endpoint:
         raise McpError("This server has no endpoint URL.")
-    headers = _request_headers(server)
+    headers = _request_headers(server, person_auth)
     try:
         async with _client(_CALL_TIMEOUT) as client:
             await _handshake(client, endpoint, headers)
@@ -248,7 +271,7 @@ def _check(response: httpx.Response) -> None:
     if response.status_code in {401, 403}:
         raise McpError(
             f"The server refused the request (HTTP {response.status_code}). "
-            "Check the connector's auth headers."
+            "Check the connector's auth headers, or sign in again."
         )
     if response.status_code >= 400:
         raise McpError(f"The server responded with HTTP {response.status_code}.")

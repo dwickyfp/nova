@@ -117,6 +117,8 @@ class ProviderDefinition:
     encrypted_api_key: str | None = field(default=None, repr=False)
     default_params: str | None = field(default=None, repr=False)
     is_active: bool = True
+    agents_enabled: bool = True
+    sql_functions_enabled: bool = True
 
     def __post_init__(self) -> None:
         _text(self.name, 128)
@@ -128,7 +130,9 @@ class ProviderDefinition:
                 raise ValueError()
         except ValueError:
             raise ValueError("Invalid provider endpoint") from None
-        if type(self.is_active) is not bool:
+        if any(type(value) is not bool for value in (
+            self.is_active, self.agents_enabled, self.sql_functions_enabled,
+        )):
             raise ValueError("Invalid provider state")
         _key_projection(self.encrypted_api_key)
         _parameters(self.default_params)
@@ -180,7 +184,8 @@ class ProviderCredential:
 
 _PROVIDER_COLUMNS = (
     "id, name, type, endpoint, default_params, is_active, created_at, created_by, "
-    "metadata_revision, is_deleted, has_api_key, api_key_masked"
+    "metadata_revision, is_deleted, has_api_key, api_key_masked, "
+    "agents_enabled, sql_functions_enabled"
 )
 _MODEL_COLUMNS = (
     "id, provider_id, name, display_name, type, max_tokens, logical_alias, revision, "
@@ -261,11 +266,13 @@ class AIRegistryRepository:
             await lock_ai_configuration(self._connection)
             cursor = await self._connection.execute(
                 "INSERT INTO nova_meta.config_ai_providers "
-                "(id,name,type,endpoint,default_params,is_active,has_api_key,api_key_masked) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING "
+                "(id,name,type,endpoint,default_params,is_active,has_api_key,api_key_masked,"
+                "agents_enabled,sql_functions_enabled) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING "
                 f"RETURNING {_PROVIDER_COLUMNS}",
                 (identity, definition.name, definition.type, definition.endpoint,
-                 definition.default_params, definition.is_active, has_key, hint),
+                 definition.default_params, definition.is_active, has_key, hint,
+                 definition.agents_enabled, definition.sql_functions_enabled),
             )
             row = await cursor.fetchone()
             if row is None:
@@ -289,11 +296,13 @@ class AIRegistryRepository:
             cursor = await self._connection.execute(
                 "UPDATE nova_meta.config_ai_providers SET name=%s,type=%s,endpoint=%s, "
                 "default_params=%s,is_active=%s,has_api_key=%s,api_key_masked=%s, "
+                "agents_enabled=%s,sql_functions_enabled=%s, "
                 "metadata_revision=metadata_revision+1 "
                 "WHERE id=%s AND metadata_revision=%s AND NOT is_deleted "
                 f"RETURNING {_PROVIDER_COLUMNS}",
                 (definition.name, definition.type, definition.endpoint, definition.default_params,
-                 definition.is_active, has_key, hint, identity, expected_revision),
+                 definition.is_active, has_key, hint, definition.agents_enabled,
+                 definition.sql_functions_enabled, identity, expected_revision),
             )
             row = await cursor.fetchone()
             if row is None:

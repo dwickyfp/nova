@@ -74,11 +74,11 @@ describe("RewriteReview", () => {
       />,
     );
     await expect
-      .element(screen.getByRole("region", { name: "Suggested change from Neva" }))
+      .element(screen.getByRole("region", { name: "Suggested change from Astro" }))
       .toBeVisible();
     await expect.element(screen.getByText("+1")).toBeVisible();
     await expect.element(screen.getByText("−0")).toBeVisible();
-    await screen.getByRole("button", { name: "Apply & Run" }).click();
+    await screen.getByRole("button", { name: "Apply and run" }).click();
     await screen.getByRole("button", { name: "Apply", exact: true }).click();
     await screen.getByRole("button", { name: "Cancel" }).click();
     expect(onApplyAndRun).toHaveBeenCalledOnce();

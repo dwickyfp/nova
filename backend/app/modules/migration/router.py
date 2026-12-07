@@ -267,6 +267,9 @@ async def job_status(job_id: str, user: CurrentUser):
         raise HTTPException(
             status_code=503, detail="Migration job status is temporarily unavailable"
         ) from None
+    if (job and job.get("operation") in {"execute", "execute_batch"}
+            and _actor(user).active_role == "ACCOUNTADMIN"):
+        return public_status(job)
     if job is None or job["actor"] != user["username"]:
         raise HTTPException(status_code=404, detail="Migration job not found")
     if job["active_role"] != user.get("active_role"):
@@ -279,4 +282,16 @@ async def job_status(job_id: str, user: CurrentUser):
         user.get("assigned_roles") or user.get("roles") or []
     ):
         raise HTTPException(status_code=404, detail="Migration job not found")
+    return public_status(job)
+
+@router.post("/jobs/{job_id}/cancel", response_model=MigrationJobStatus)
+async def cancel_job(job_id: str, user: CurrentUser):
+    actor = _actor(user)
+    job = await migration_job_repo.cancel(actor, job_id)
+    if (job is None or job.get("operation") not in {"execute", "execute_batch"}
+            or (actor.active_role != "ACCOUNTADMIN" and
+                (job["actor"], job["active_role"]) != (actor.principal, actor.active_role))):
+        raise HTTPException(status_code=404, detail="Migration job not found")
+    if not job.get("cancel_requested_at"):
+        raise HTTPException(status_code=409, detail="The migration has already finished")
     return public_status(job)

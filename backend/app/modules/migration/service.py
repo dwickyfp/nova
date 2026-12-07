@@ -925,12 +925,6 @@ class MigrationService:
             )
 
         source_count_before = await migration_repo.count_rows(conn, source_database, table)
-        source_digest = (
-            await migration_repo.scalar(conn, plan.digest_sql_source)
-            if plan.digest_sql_source
-            else None
-        )
-
         # 1. Export on the source.
         export_error = await self._run_on_source(conn, plan.export_sql)
         if export_error:
@@ -962,6 +956,7 @@ class MigrationService:
         verified = False
         digest_match: bool | None = None
         if not errors:
+            source_count = await migration_repo.count_rows(conn, source_database, table)
             count_error, target_count = await self._scalar_on_target(
                 plan.count_sql_target,
                 actor=actor,
@@ -972,16 +967,17 @@ class MigrationService:
             if count_error:
                 errors.append(f"verify count: {count_error}")
             else:
+                target_rows = int(target_count) if target_count is not None else None
                 verified = (
-                    source_count_before is not None
-                    and target_count is not None
-                    and int(source_count_before) == int(target_count)
+                    source_count is not None
+                    and source_count == target_rows
                 )
                 if not verified:
                     errors.append(
-                        f"row count mismatch: source={source_count_before}, target={target_count}"
+                        f"row count mismatch: source={source_count}, target={target_rows}"
                     )
-                if plan.digest_sql_target:
+                if plan.digest_sql_target and plan.digest_sql_source:
+                    source_digest = await migration_repo.scalar(conn, plan.digest_sql_source)
                     digest_error, target_digest = await self._scalar_on_target(
                         plan.digest_sql_target,
                         actor=actor,
@@ -995,6 +991,10 @@ class MigrationService:
                         digest_match = abs(source_digest - target_digest) <= (
                             1e-6 * max(1.0, abs(source_digest))
                         )
+
+                        if not digest_match:
+                            verified = False
+                            errors.append("verification digest mismatch between source and target")
 
         note = ""
         if plan.digest_sql_target is None:

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, X } from "lucide-react";
+import { Loader2, X } from "../icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +12,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { workspaceApi, type WorkspaceShare, type WorkspaceSpace } from "./api";
+import { Input } from "@/components/ui/input";
+import { useAuthStore } from "@/stores/auth-store";
+import { roleMembersLabel, shareKey, shareName, workspaceApi, type WorkspaceShare, type WorkspaceSpace } from "./api";
 
 const PERMISSION_LABEL: Record<WorkspaceShare["permission"], string> = {
   view: "Can view",
@@ -20,8 +22,8 @@ const PERMISSION_LABEL: Record<WorkspaceShare["permission"], string> = {
 };
 
 /**
- * Share a workspace with roles. Everyone who has one of these roles assigned
- * sees the workspace. Sharing shares files only: queries and notebooks always
+ * Share a workspace with roles and people. Everyone who has one of these roles
+ * assigned, and each person named here, sees the workspace. Sharing shares files only: queries and notebooks always
  * run as the person who runs them, under their own role.
  */
 export function ShareDialog({
@@ -45,17 +47,22 @@ export function ShareDialog({
   });
   const [shares, setShares] = useState<WorkspaceShare[]>([]);
   const [adding, setAdding] = useState("");
+  const [person, setPerson] = useState("");
+  const username = useAuthStore((state) => state.auth.user?.username ?? "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (sharesQuery.data) setShares(sharesQuery.data.shares);
   }, [sharesQuery.data]);
   useEffect(() => {
-    if (!open) setAdding("");
+    if (!open) {
+      setAdding("");
+      setPerson("");
+    }
   }, [open]);
 
   const available = useMemo(
-    () => (rolesQuery.data?.roles ?? []).filter((role) => !shares.some((s) => s.role === role)),
+    () => (rolesQuery.data?.roles ?? []).filter((role) => !shares.some((s) => !s.user && s.role === role)),
     [rolesQuery.data, shares],
   );
 
@@ -64,11 +71,7 @@ export function ShareDialog({
     setSaving(true);
     try {
       await workspaceApi.setShares(space.id, shares);
-      toast.success(
-        shares.length
-          ? `${space.name} is shared with ${shares.length} ${shares.length === 1 ? "role" : "roles"}`
-          : `${space.name} is no longer shared`,
-      );
+      toast.success(shares.length ? `Sharing for ${space.name} is saved` : `${space.name} is no longer shared`);
       onOpenChange(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "The sharing could not be saved");
@@ -83,7 +86,7 @@ export function ShareDialog({
         <DialogHeader>
           <DialogTitle>Share {space?.name}</DialogTitle>
           <DialogDescription>
-            Everyone with one of these roles assigned sees this workspace. Its files are shared;
+            Everyone with one of these roles assigned, and each person you add, sees this workspace. Its files are shared;
             queries and notebooks still run as each person, under their own role.
           </DialogDescription>
         </DialogHeader>
@@ -115,6 +118,27 @@ export function ShareDialog({
               Add
             </Button>
           </div>
+          <form
+            className="flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = person.trim();
+              if (!name || name === username || shares.some((s) => s.user === name)) return;
+              setShares((current) => [...current, { user: name, permission: "view" }]);
+              setPerson("");
+            }}
+          >
+            <Input
+              aria-label="Person to share with"
+              placeholder="Add a person by user name"
+              value={person}
+              onChange={(event) => setPerson(event.target.value)}
+              className="flex-1"
+            />
+            <Button type="submit" variant="outline" disabled={!person.trim()}>
+              Add
+            </Button>
+          </form>
 
           {sharesQuery.isLoading ? (
             <p className="text-sm text-muted-foreground">Loading</p>
@@ -123,21 +147,32 @@ export function ShareDialog({
           ) : (
             <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
               {shares.map((share) => (
-                <li key={share.role} className="flex items-center gap-2 px-3 py-2">
-                  <span className="min-w-0 flex-1 truncate font-mono text-sm">{share.role}</span>
+                <li key={shareKey(share)} className="flex items-center gap-2 px-3 py-2">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className={share.user ? "truncate text-sm" : "truncate font-mono text-sm"}>
+                      {share.display_name || shareName(share)}
+                    </span>
+                    <span className="type-caption text-muted-foreground">
+                      {share.user
+                        ? share.display_name
+                          ? share.user
+                          : "Person"
+                        : roleMembersLabel(share.member_count)}
+                    </span>
+                  </span>
                   <Select
                     value={share.permission}
                     onValueChange={(permission) =>
                       setShares((current) =>
                         current.map((item) =>
-                          item.role === share.role
+                          shareKey(item) === shareKey(share)
                             ? { ...item, permission: permission as WorkspaceShare["permission"] }
                             : item,
                         ),
                       )
                     }
                   >
-                    <SelectTrigger className="h-8 w-32" aria-label={`Permission for ${share.role}`}>
+                    <SelectTrigger className="h-8 w-32" aria-label={`Permission for ${shareName(share)}`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -152,9 +187,9 @@ export function ShareDialog({
                     size="icon"
                     variant="ghost"
                     className="size-8 text-muted-foreground"
-                    aria-label={`Stop sharing with ${share.role}`}
+                    aria-label={`Stop sharing with ${shareName(share)}`}
                     onClick={() =>
-                      setShares((current) => current.filter((item) => item.role !== share.role))
+                      setShares((current) => current.filter((item) => shareKey(item) !== shareKey(share)))
                     }
                   >
                     <X className="size-4" />

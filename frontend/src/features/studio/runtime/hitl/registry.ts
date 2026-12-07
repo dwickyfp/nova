@@ -2,9 +2,10 @@
  * The human-in-the-loop component registry: one entry per request kind.
  *
  * `HitlRequest` owns what every request shares (pending, answered, expired and
- * cancelled states, the one-line summary, the expiry, Skip, errors). A kind
- * adds only its body: what is asked and how it is answered. A new kind is one
- * `registerHitlKind` call with a matching server request kind.
+ * cancelled states, the one-line summary, errors). A kind adds only its body:
+ * what is asked, how it is answered, and the actions row with the Skip it is
+ * handed. A new kind is one `registerHitlKind` call with a matching server
+ * request kind.
  *
  * Studio agents never ask for approval, so "approval" has no body: an approval
  * stored by an earlier version replays as a settled line, never answerable.
@@ -25,6 +26,8 @@ export type HitlBodyProps<R extends HitlRequestSpec = HitlRequestSpec> = {
   busy: boolean;
   /** The id of the card's title, for labelling the controls. */
   titleId: string;
+  /** Skip the request; the agent then states its assumption. Set for skippable kinds. */
+  onSkip?: () => void;
 };
 
 export type HitlKindDefinition<R extends HitlRequestSpec = HitlRequestSpec> = {

@@ -27,8 +27,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -38,6 +39,7 @@ from pydantic import BaseModel, Field
 from app.common.audit import write_audit_log
 from app.core.database import configured_timezone
 from app.core.deps import get_current_user
+from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_scope import metadata_transaction
 from app.modules.agents.access import has_verified_access
 from app.modules.agents.automations import AutomationCreate, AutomationUpdate
@@ -61,8 +63,11 @@ from app.modules.agents.run_journal import run_journal
 from app.modules.agents.schemas import (
     AgentAccessGap,
     AgentCreateRequest,
+    AgentDataAccess,
     AgentListResponse,
     AgentUpdateRequest,
+    AgentUsage,
+    AgentUsageDetail,
     AgentView,
     RuleProposalCreateRequest,
     RuleProposalListResponse,
@@ -79,6 +84,8 @@ from app.modules.agents.schemas import (
     SemanticValidateResponse,
     SkillCreateRequest,
     SkillListResponse,
+    SkillSharingRequest,
+    SkillSharingResponse,
     SkillView,
     VerifiedQueryCreateRequest,
     VerifiedQueryListResponse,
@@ -253,10 +260,21 @@ def _agent_view(row: dict) -> AgentView:
     return AgentView(
         **{
             **row,
+            "lifecycle": _lifecycle(row),
             "harness_mode": "auto",
             "evaluation_status": "evaluated" if row.get("release_manifest_id") else "unevaluated",
         }
     )
+
+
+def _lifecycle(row: dict) -> str:
+    """Paused by its owner; a draft until it has a data source to answer from."""
+    if row.get("paused"):
+        return "paused"
+    if not (row.get("semantic_view_ids") or row.get("semantic_model_ids")
+            or row.get("database_name")):
+        return "draft"
+    return "active"
 
 
 def _semantic_view(row: dict) -> SemanticModelView:
@@ -517,13 +535,34 @@ async def list_agents(
                 elif agent["owner_name"] == user["username"]:
                     # Only its owner can verify access, so only its owner is told.
                     gaps.append(AgentAccessGap(agent_id=agent["agent_id"], name=agent["name"]))
-            agents = usable
+            # A paused agent takes no new questions, so Studio does not offer it.
+            agents = [agent for agent in usable if not agent.get("paused")]
     except AgentMetadataUnavailable:
         raise HTTPException(
             status_code=503, detail="Agent metadata is temporarily unavailable"
         ) from None
     views = [_agent_view(a) for a in agents]
-    return AgentListResponse(agents=views, count=len(views), needs_access=gaps)
+    try:
+        counts = await agent_repository.question_counts([view.agent_id for view in views])
+    except Exception:  # noqa: BLE001 - a caption figure never fails the list
+        logger.warning("Agent question counts unavailable", exc_info=True)
+        counts = None
+    if counts is not None:
+        for view in views:
+            view.question_count = counts.get(view.agent_id, 0)
+    figures: dict[str, dict] = {}
+    if not studio:
+        try:
+            figures = await agent_repository.usage_figures([view.agent_id for view in views])
+        except Exception:  # noqa: BLE001 - usage figures never fail the list
+            logger.warning("Agent usage figures unavailable", exc_info=True)
+            figures = {}
+        for view in views:
+            if view.agent_id in figures:
+                view.usage = AgentUsage(**figures[view.agent_id])
+    total = figures.get("")
+    return AgentListResponse(agents=views, count=len(views), needs_access=gaps,
+                             usage_total=AgentUsage(**total) if total else None)
 
 
 @router.post("", response_model=AgentView, status_code=201)
@@ -1059,7 +1098,58 @@ async def delete_semantic_model(model_id: str, user: dict = Depends(get_current_
 async def list_skills(user: dict = Depends(get_current_user)):
     skills = await agent_repository.list_skills(owner_name=user["username"])
     views = [_skill_view(s) for s in merge_skill_rows(skills)]
+    own = {view.name for view in views}
+    try:
+        shared = await agent_repository.list_shared_skills()
+        roles = await agent_repository.skill_roles(
+            [view.skill_id for view in views if view.source == "user"]
+            + [row["skill_id"] for row in shared])
+    except Exception:  # noqa: BLE001 - sharing never hides your own skills
+        logger.warning("Shared skills unavailable", exc_info=True)
+        shared, roles = [], {}
+    # Your own skill wins over a shared skill of the same name.
+    views += [_skill_view({**row, "read_only": True}) for row in shared if row["name"] not in own]
+    for view in views:
+        view.shared_roles = roles.get(view.skill_id, [])
+    await _skill_figures(views, user)
     return SkillListResponse(skills=views, count=len(views))
+
+
+_STEP = re.compile(r"^\s*\d+[.)]\s+\S", re.MULTILINE)
+_RULE = re.compile(r"^\s*[-*•]\s+\S", re.MULTILINE)
+
+
+def skill_shape(body: str) -> tuple[Literal["steps", "rules"] | None, int | None]:
+    """Numbered steps, else bulleted rules, in a skill body (frame 12)."""
+    steps = len(_STEP.findall(body or ""))
+    if steps:
+        return "steps", steps
+    rules = len(_RULE.findall(body or ""))
+    return ("rules", rules) if rules else (None, None)
+
+
+async def _skill_figures(views: list[SkillView], user: dict) -> None:
+    """Fill used_by, uses_30d and the body shape; figures never fail the list."""
+    from app.modules.agents.capability_center import skill_usage
+
+    for view in views:
+        view.body_kind, view.body_count = skill_shape(view.body)
+    try:
+        role = session_security(user).active_role
+        agents = await agent_repository.list_agents(owner_name=user["username"])
+        seen = {agent["agent_id"] for agent in agents}
+        agents += [a for a in await agent_repository.list_shared_agents(role_name=role)
+                   if a["agent_id"] not in seen]
+        usage = await skill_usage(user, role)
+    except Exception:  # noqa: BLE001 - a figure never fails the list
+        logger.warning("Skill figures unavailable", exc_info=True)
+        return
+    for view in views:
+        view.used_by = sum(
+            1 for agent in agents
+            if view.name in {*(agent.get("default_skills") or []),
+                             *(agent.get("discoverable_skills") or [])})
+        view.uses_30d = usage.get(view.name, 0)
 
 
 @router.post("/skills", response_model=SkillView, status_code=201)
@@ -1068,9 +1158,31 @@ async def create_skill(
     user: dict = Depends(get_current_user),
 ):
     from app.modules.agents.personal_skills import save_skill
+    from app.modules.agents.skill_sharing import clean_roles, held_roles, share_skill
 
-    created = await save_skill(body.model_dump(), user=user)
-    return _skill_view(created)
+    roles = clean_roles(body.shared_roles)
+    outside = sorted(set(roles) - set(held_roles(user)))
+    if outside:
+        raise HTTPException(
+            422, f"You can share a skill only with roles you hold. You do not hold {outside[0]}.")
+    created = await save_skill(body.model_dump(exclude={"shared_roles"}), user=user)
+    view = _skill_view(created)
+    if roles:
+        view.shared_roles = await share_skill(view.skill_id, roles, user)
+    return view
+
+
+@router.put("/skills/{skill_id}/sharing", response_model=SkillSharingResponse)
+async def share_skill_with_roles(
+    skill_id: str, body: SkillSharingRequest, user: dict = Depends(get_current_user),
+):
+    """Share the skill with exactly these roles; the owner or a security admin."""
+    from app.modules.agents.skill_sharing import share_skill
+
+    if is_builtin_skill_id(skill_id):
+        raise HTTPException(status_code=409, detail="Built-in skills are read-only.")
+    roles = await share_skill(skill_id, body.roles, user, owner_name=body.owner_name)
+    return SkillSharingResponse(skill_id=skill_id, roles=roles)
 
 
 @router.delete("/skills/{skill_id}", status_code=204)
@@ -1358,6 +1470,48 @@ async def publish_agent_version(
         active_role=user.get("active_role"),
     )
     return _agent_view(updated)
+
+
+class AgentTransferRequest(BaseModel):
+    recipient: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/{agent_id}/transfer")
+async def transfer_agent_ownership(
+    agent_id: str, body: AgentTransferRequest, user: dict = Depends(get_current_user),
+):
+    """Give the agent to another person whose roles already reach its sources."""
+    from app.modules.agents.transfer import transfer_agent
+
+    if agent_id == SKILL_AUTHOR_ID:
+        raise HTTPException(404, "Agent not found")
+    return await transfer_agent(agent_id, body.recipient, user)
+
+
+@router.get("/{agent_id}/usage", response_model=AgentUsageDetail)
+async def agent_usage_detail(
+    agent_id: str,
+    days: int = Query(30, ge=1, le=90),
+    user: dict = Depends(get_current_user),
+):
+    """How one agent is used: for its owner or a security admin only."""
+    if agent_id == SKILL_AUTHOR_ID:
+        raise HTTPException(404, "Agent not found")
+    try:
+        async with metadata_transaction(session_security(user), read_only=True):
+            detail = await agent_repository.usage_detail(agent_id, days)
+    except MetadataPermissionDenied:
+        raise HTTPException(404, "Agent not found") from None
+    return AgentUsageDetail(**detail) if detail else AgentUsageDetail(days=days)
+
+
+@router.get("/{agent_id}/data-access", response_model=AgentDataAccess)
+async def agent_data_access_route(agent_id: str, user: dict = Depends(get_current_user)):
+    """The agent's views and tables as the caller's active role reads them."""
+    from app.modules.agents.data_access import agent_data_access
+
+    agent = await _require_agent(agent_id, user)
+    return AgentDataAccess(**await agent_data_access(agent, user))
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -2110,6 +2264,11 @@ async def send_agent_message(
     attachments = body.prepared_attachments
     prompt = attachment_prompt(body.content, attachments)
     agent = await _require_agent(agent_id, user, platform=True)
+    if agent.get("paused"):
+        raise HTTPException(409, "This agent is paused. Ask its owner to resume it.")
+    trial = body.trial_agent.model_dump(exclude_none=True) if body.trial_agent else None
+    if trial is not None and agent.get("owner_name") != user["username"]:
+        raise HTTPException(403, "Only the agent's owner can test unsaved instructions.")
     if is_dataviz_assistant(agent_id):
         # No agent grant: the views are the open dashboard's, the ontology's
         # for this question, then any other the active role can open.
@@ -2119,9 +2278,53 @@ async def send_agent_message(
         )
     user_name = user["username"]
     thread_row = await _require_agent_thread(thread_id, agent_id, user_name)
-    learning_enabled = agent_id != SKILL_AUTHOR_ID and await assistant_repository.learning_enabled(
-        thread_id, user_name=user_name)
-    registry, system_prompt, budget, token_budget = await agent_service.build_loop_inputs(agent)
+    from app.modules.agents.studio_service import studio_service
+
+    # Capabilities switches: memory, skills and connector tools the caller
+    # turned off stay out of their own chats.
+    personal = await studio_service.get_preferences(user)
+    learning_enabled = (
+        personal.memory_enabled
+        and agent_id != SKILL_AUTHOR_ID
+        and await assistant_repository.learning_enabled(thread_id, user_name=user_name)
+    )
+    registry, system_prompt, budget, token_budget = await agent_service.build_loop_inputs(
+        agent,
+        disabled_skills=frozenset(personal.disabled_skills),
+        blocked_connectors=frozenset(personal.disabled_connectors),
+        blocked_tools=frozenset(
+            tool for tool, permission in personal.connector_tools.items() if permission == "never"
+        ),
+        trial=trial,
+    )
+
+    if body.trial_skill is not None and agent_id != SKILL_AUTHOR_ID:
+        # C2 "Try it": an unsaved skill joins this one turn as the caller's own
+        # skill, with the same checks as saving; nothing about it is stored.
+        from app.modules.agents.personal_skills import (
+            check_files,
+            parse_skill_document,
+            with_references,
+        )
+        from app.modules.assistant.intelligence import SkillDefinition
+
+        try:
+            trial = parse_skill_document(body.trial_skill.document)
+            trial_files = check_files(body.trial_skill.document, body.trial_skill.files)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        definition = SkillDefinition(
+            name=trial["name"],
+            summary=trial["description"],
+            triggers=tuple(word.lower() for word in trial["description"].split()),
+            body=with_references(trial["body"], trial_files),
+            trust_level="user_skill",
+        )
+        registry.skill_definitions[trial["name"]] = definition
+        system_prompt += (
+            "\n\n## Skill on trial\nThe user is trying this unsaved skill. Follow it for "
+            "this question.\n" + definition.prompt_body()
+        )
 
     runtime = thread_store.register(
         thread_id=thread_id,
@@ -2174,13 +2377,33 @@ async def send_agent_message(
                         registry.discard(name)
                     dataviz_aliases = dict(DASHBOARD_ALIASES)
                     dashboard_tools = native_dataviz.TOOL_NAMES
+        if not is_dataviz_assistant(agent_id):
+            # Studio artifacts (docs/design/lakespace/audit/impl-16-artifacts-core.md):
+            # Astro reads them, proposes changes for review and makes new ones,
+            # through the artifact service as the caller.
+            from app.modules.agents.tools import studio_artifacts
+
+            studio_artifacts.register(registry)
+            system_prompt += "\n\n" + studio_artifacts.PROMPT
+            if body.artifact is not None:
+                system_prompt += await studio_artifacts.brief(user, body.artifact.turn_hints())
         system_prompt += await _business_terms_note(body.content, user, bound_view_ids(agent))
         try:
-            memories = await memory_repository.list(
-                user_name=user_name,
-                agent_id=agent_id,
-                role_name=security.active_role,
-            )
+            from app.modules.agents.memory import ALL_CHATS_AGENT
+
+            memories = []
+            if personal.memory_enabled:
+                memories = await memory_repository.list(
+                    user_name=user_name,
+                    agent_id=agent_id,
+                    role_name=security.active_role,
+                )
+                # "All chats" memories apply in every agent's chats.
+                memories += await memory_repository.list(
+                    user_name=user_name,
+                    agent_id=ALL_CHATS_AGENT,
+                    role_name=security.active_role,
+                )
             selected = await select_relevant_memories(memories, body.content)
             from app.modules.agents.memory import governed_memories, shared_memories
 
@@ -2285,6 +2508,7 @@ async def send_agent_message(
         session_id=user.get("session_id"),
         thread_id=thread_id,
         dataviz=body.dataviz.turn_hints() if body.dataviz is not None else None,
+        studio_artifact=body.artifact.turn_hints() if body.artifact is not None else None,
         settled_capabilities=dataviz_settled,
         question_back=dataviz_question_back,
         capability_aliases=dataviz_aliases,

@@ -39,14 +39,14 @@ function ObjectPicker({ disabled, onSelect, securityEpoch }: PickerProps & { sec
   return <div className='min-w-0 space-y-3'>
     <div className='grid gap-3 sm:grid-cols-2'>
       <div className='min-w-0 space-y-1'>
-        <p className='text-sm'>Database</p>
+        <p className='type-body'>Database</p>
         <SearchableSelect label='Dataset database' value={database} options={databases.data ?? []}
           allowEmpty={false} emptyLabel='Choose a database' className='h-11 w-full justify-start sm:h-9'
           disabled={disabled || databases.isPending || databases.isError}
           onChange={next => { setDatabase(next); setObject(''); onSelect(null) }} />
       </div>
       <div className='min-w-0 space-y-1'>
-        <p className='text-sm'>Table or view</p>
+        <p className='type-body'>Table or view</p>
         <SearchableSelect label='Dataset table or view' value={object} options={names}
           allowEmpty={false} emptyLabel='Choose a table or view' className='h-11 w-full justify-start sm:h-9'
           disabled={disabled || !database || objects.isPending || objects.isError}
@@ -61,18 +61,18 @@ function ObjectPicker({ disabled, onSelect, securityEpoch }: PickerProps & { sec
       </div>
     </div>
     {databases.isPending || (database && objects.isPending)
-      ? <p role='status' className='text-sm text-muted-foreground'>Loading sources…</p>
+      ? <p role='status' className='type-body text-muted-foreground'>Loading sources…</p>
       : databases.isError || objects.isError
-        ? <div role='alert' className='flex flex-wrap items-center gap-2 text-sm'>
-            <span className='text-destructive'>Sources could not be loaded with your current access.</span>
+        ? <div role='alert' className='flex flex-wrap items-center gap-2 type-body'>
+            <span className='text-status-danger'>Sources could not be loaded with your current access.</span>
             <Button type='button' variant='outline' size='sm' disabled={disabled || databases.isFetching || objects.isFetching}
               onClick={() => { if (databases.isError) void databases.refetch(); else void objects.refetch() }}>
               Retry loading sources
             </Button>
           </div>
         : databases.data?.length === 0 || (database && names.length === 0)
-          ? <p role='status' className='text-sm text-muted-foreground'>No sources are available with your current role.</p>
+          ? <p role='status' className='type-body text-muted-foreground'>No sources are available with your current role.</p>
           : null}
-    <p className='text-xs text-muted-foreground'>Selecting a source loads its names. Inspect its columns before saving; preview rows when you are ready.</p>
+    <p className='type-caption text-muted-foreground'>Selecting a source loads its names. Inspect its columns before saving; preview rows when you are ready.</p>
   </div>
 }

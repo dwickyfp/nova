@@ -26,7 +26,9 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar, cast
+from zoneinfo import ZoneInfo
 
 from app.core.config import settings
 from app.modules.streams import codec
@@ -717,6 +719,63 @@ class StreamService:
             "oldest_pending_commit_at": window["oldest"],
             "stale_after": window["stale_after"],
             "estimate": "row changes before reduction; a Standard stream may show fewer",
+        }
+
+    @_as_caller
+    async def insights(
+        self, name: StreamName, caller: StreamCaller, *, zone: str = "UTC", hours: int = 24,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Frame 04l: waiting changes by kind, changes per hour and rows applied today.
+
+        Counts only, read after the same authorization as a read of the stream;
+        never row images.
+        """
+        resolved = await self.resolve(name, caller)
+        source, after, through = resolved.source, resolved.after, resolved.head.sequence
+        kinds = {"INSERT": 0, "UPDATE": 0, "DELETE": 0}
+        if resolved.has_data:
+            async with writer_conn() as writer:
+                raw = await writer_query(
+                    writer,
+                    f"SELECT op, commit_seq, count(*) FROM {source.journal} "
+                    "WHERE commit_seq > %s AND commit_seq <= %s GROUP BY op, commit_seq",
+                    (after, through),
+                )
+            for op, seq, count in raw:
+                if op == INITIAL:
+                    if int(seq) == resolved.initial_commit:
+                        kinds["INSERT"] += int(count)
+                elif op in kinds:
+                    kinds[str(op)] += int(count)
+        moment = (now or datetime.now(UTC)).astimezone(ZoneInfo(zone))
+        first_hour = moment.replace(minute=0, second=0, microsecond=0) - timedelta(hours=hours - 1)
+        by_hour = {
+            row["hour"].astimezone(UTC): int(row["changes"])
+            for row in await source_registry.hourly_changes(source, first_hour)
+        }
+        per_hour = [
+            {"hour": hour.isoformat(), "changes": by_hour.get(hour.astimezone(UTC), 0)}
+            for hour in (first_hour + timedelta(hours=i) for i in range(hours))
+        ]
+        midnight = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+        record = resolved.record
+        applied = [
+            event for event in await self.journal.recent(record.stream_id, 200)
+            if event["state"] == ConsumptionState.OFFSET_COMMITTED.value
+            and isinstance(event["at"], datetime) and event["at"] >= midnight
+        ]
+        rows_applied = await source_registry.changes_in_ranges(
+            source, [(event["offset_from"], event["offset_to"]) for event in applied]
+        )
+        return {
+            "name": f"{name.database}.{name.name}",
+            "inserted": kinds["INSERT"],
+            "updated": kinds["UPDATE"],
+            "deleted": kinds["DELETE"],
+            "changes_per_hour": per_hour,
+            "consumes_today": len(applied),
+            "rows_applied_today": rows_applied,
         }
 
     @_as_caller

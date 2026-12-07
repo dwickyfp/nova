@@ -20,8 +20,8 @@ MEMORY_COST_KIB = 64 * 1024
 PARALLELISM = 4
 HASH_LENGTH = 32
 SALT_LENGTH = 16
-#: NIST SP 800-63B's minimum for a chosen password.
-MIN_PASSWORD_LENGTH = 8
+MIN_PASSWORD_LENGTH = 12
+PASSWORD_RULE = "Use 12 to 1024 characters, including a number"
 #: Bounds the work one unauthenticated request can ask for.
 MAX_PASSWORD_LENGTH = 1024
 
@@ -47,12 +47,15 @@ def _acceptable(password: object) -> bool:
     )
 
 
+def validate_new_password(password: str) -> None:
+    if (not _acceptable(password) or len(password) < MIN_PASSWORD_LENGTH
+            or not any("0" <= character <= "9" for character in password)):
+        raise PasswordRefused(PASSWORD_RULE)
+
+
 def hash_password(password: str) -> str:
     """A new Argon2id PHC string for a password a user or administrator chose."""
-    if not _acceptable(password) or len(password) < MIN_PASSWORD_LENGTH:
-        raise PasswordRefused(
-            f"A password has {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters"
-        )
+    validate_new_password(password)
     return _HASHER.hash(password)
 
 

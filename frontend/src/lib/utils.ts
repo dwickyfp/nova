@@ -1,5 +1,38 @@
 import { type ClassValue, clsx } from 'clsx'
-import { twMerge } from 'tailwind-merge'
+import { extendTailwindMerge } from 'tailwind-merge'
+
+// The `type-*` utilities in theme.css each set font size, line height, weight
+// and tracking. Registering them lets a later `type-*` class replace an
+// earlier one or an earlier `text-sm`/`font-medium`, as Tailwind classes do.
+const TYPE_STYLES = [
+  'title-document',
+  'title-page',
+  'title-section',
+  'body',
+  'body-medium',
+  'body-prose',
+  'caption',
+  'caption-medium',
+  'figure-large',
+  'figure-small',
+  'mono',
+  'display-large',
+  'display',
+  'display-small',
+  'reading-lead',
+  'reading',
+  'reading-medium',
+  'unit',
+]
+
+const twMerge = extendTailwindMerge<'type-style'>({
+  extend: {
+    classGroups: { 'type-style': [{ type: TYPE_STYLES }] },
+    conflictingClassGroups: {
+      'type-style': ['font-size', 'leading', 'font-weight', 'tracking'],
+    },
+  },
+})
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))

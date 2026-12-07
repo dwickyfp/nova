@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
+from app.common.audit_origin import AUDIT_CLIENT
 from app.common.audit_text import AUDIT_TEXT_MAX_BYTES as AUDIT_TEXT_MAX_BYTES
 from app.common.audit_text import fit_audit_text as fit_audit_text
 from app.common.metadata_audit import AuditEvent, AuditIdentity, AuditRepository
@@ -142,6 +143,9 @@ async def write_audit_log(
     query_id: str | None = None,
     nova_execution_id: str | None = None,
     engine_query_ids: list[str] | None = None,
+    membership_host: str | None = None,
+    deny_reason: str | None = None,
+    change_summary: str | None = None,
 ) -> str:
     """Write an audit log entry. Returns the query_id (UUID) for the entry."""
     from app.modules.query_autopilot.telemetry import EXECUTION, PURPOSE
@@ -181,6 +185,10 @@ async def write_audit_log(
         ranger_policy_ids=ranger_policy_ids,
         nova_execution_id=nova_execution_id,
         engine_query_ids=tuple(engine_query_ids) if engine_query_ids else None,
+        membership_host=membership_host,
+        client_category=AUDIT_CLIENT.get(),
+        deny_reason=deny_reason,
+        change_summary=redact_sql_credentials(change_summary)[:512] if change_summary else None,
         execution_purpose=PURPOSE.get() if execution else None,
     )
     await _persist(

@@ -13,14 +13,18 @@ Changes need edit permission; managing a shared workspace needs ownership.
 from __future__ import annotations
 
 import mimetypes
+from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 
 from app.core.deps import get_current_user
+from app.core.exceptions import LakeSpaceException
 from app.modules.workspaces.actor import acting_as
 from app.modules.workspaces.schemas import (
     WorkspaceEntry,
+    WorkspaceEvent,
+    WorkspaceEventsResponse,
     WorkspaceFileCreate,
     WorkspaceFileResponse,
     WorkspaceFileUpdate,
@@ -28,6 +32,7 @@ from app.modules.workspaces.schemas import (
     WorkspaceFileVersionResponse,
     WorkspaceFileVersionsResponse,
     WorkspaceFolderCreate,
+    WorkspaceMoveToSpaceRequest,
     WorkspaceRenameRequest,
     WorkspaceSharesUpdate,
     WorkspaceSpace,
@@ -43,6 +48,9 @@ from app.modules.workspaces.service import (
 from app.modules.workspaces.spaces import Space, space_service
 
 router = APIRouter()
+
+#: Largest file the workspace panel accepts in one upload.
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
 def _space(space: Space) -> WorkspaceSpace:
@@ -100,7 +108,35 @@ async def delete_workspace(space_id: str, user: dict = Depends(get_current_user)
 
 @router.get("/spaces/{space_id}/shares")
 async def get_workspace_shares(space_id: str, user: dict = Depends(get_current_user)):
-    return {"shares": await space_service.shares(user, space_id)}
+    shares = await space_service.shares(user, space_id)
+    space = await space_service.resolve(user, space_id)
+    names = await space_service.member_names(user, space)
+    return {"shares": shares, "owner_display_name": names.get(space.owner)}
+
+
+@router.get("/role-member-counts")
+async def get_role_member_counts(
+    roles: Annotated[list[str], Query(max_length=50)],
+    user: dict = Depends(get_current_user),
+):
+    """How many people hold each of the caller's roles (counts only, for sharing)."""
+    return {"counts": await space_service.role_member_counts(user, roles)}
+
+
+@router.get("/spaces/{space_id}/events", response_model=WorkspaceEventsResponse)
+async def list_workspace_events(
+    space_id: str,
+    file_id: str | None = None,
+    user: dict = Depends(get_current_user),
+):
+    """Files created, renamed, moved or deleted and sharing changes (members only)."""
+    space = await space_service.resolve(user, space_id)
+    with acting_as(user):
+        events = await workspace_service.list_events(space.namespace, entry_id=file_id)
+    names = await space_service.member_names(user, space)
+    return WorkspaceEventsResponse(events=[
+        WorkspaceEvent(**event, actor_name=names.get(event["actor"])) for event in events
+    ])
 
 
 @router.put("/spaces/{space_id}/shares")
@@ -129,6 +165,29 @@ async def create_workspace_file(
     return WorkspaceFileResponse(
         entry=WorkspaceEntry.model_validate(entry), content=body.content, space=_space(space)
     )
+
+
+@router.post("/files/upload", status_code=201)
+async def upload_workspace_file(
+    file: Annotated[UploadFile, File()],
+    space: Annotated[str | None, Form(max_length=200)] = None,
+    parent_path: Annotated[str, Form(max_length=1000)] = "",
+    user: dict = Depends(get_current_user),
+):
+    """Store a file from the person's computer (CSV, Parquet, images, SQL) as bytes.
+
+    The file keeps its name; a name already in the folder is refused by the file
+    owner, never overwritten. Needs edit permission on the workspace.
+    """
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise LakeSpaceException("Files can be up to 50 MB", status_code=413)
+    target = await space_service.resolve(user, space, edit=True)
+    with acting_as(user):
+        entry = await workspace_service.create_file_bytes(
+            target.namespace, parent_path, file.filename or "file", data
+        )
+    return {"entry": WorkspaceEntry.model_validate(entry), "space": _space(target)}
 
 
 @router.get("/files/{entry_id}", response_model=WorkspaceFileResponse)
@@ -165,7 +224,9 @@ async def update_workspace_file(
 ):
     space = await space_service.for_entry(user, entry_id, edit=True)
     with acting_as(user):
-        entry = await workspace_service.update_file(space.namespace, entry_id, body.content)
+        entry = await workspace_service.update_file(
+            space.namespace, entry_id, body.content, source=body.source
+        )
     return WorkspaceFileResponse(
         entry=WorkspaceEntry.model_validate(entry), content=body.content, space=_space(space)
     )
@@ -187,9 +248,11 @@ async def list_workspace_file_versions(
 ):
     space = await space_service.for_entry(user, entry_id)
     versions = await workspace_service.list_file_versions(space.namespace, entry_id)
-    return WorkspaceFileVersionsResponse(
-        versions=[WorkspaceFileVersion(**version) for version in versions]
-    )
+    names = await space_service.member_names(user, space)
+    return WorkspaceFileVersionsResponse(versions=[
+        WorkspaceFileVersion(**version, edited_by_name=names.get(version.get("edited_by") or ""))
+        for version in versions
+    ])
 
 
 @router.get(
@@ -233,6 +296,22 @@ async def rename_workspace_entry(
     return {"entry": entry}
 
 
+@router.post("/move-to-space")
+async def move_workspace_file_to_space(
+    body: WorkspaceMoveToSpaceRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Move a file to another workspace. Needs edit rights in both workspaces."""
+    source = await space_service.for_entry(user, body.id, edit=True)
+    target = await space_service.resolve(user, body.space, edit=True)
+    with acting_as(user):
+        entry = await workspace_service.move_file_to(
+            source.namespace, body.id, target.namespace, body.parent_path
+        )
+    await stop_deleted_notebooks({body.id})
+    return {"entry": entry, "space": _space(target)}
+
+
 @router.put("/state")
 async def save_workspace_state(
     body: WorkspaceStateRequest,
@@ -247,6 +326,7 @@ async def _save_state(user: dict, body: WorkspaceStateRequest) -> None:
     await workspace_service.save_state(
         user["username"],
         open_tabs=body.open_tabs,
+        pinned_tabs=body.pinned_tabs,
         active_tab=body.active_tab,
         sidebar_collapsed=body.sidebar_collapsed,
         assistant_collapsed=body.assistant_collapsed,

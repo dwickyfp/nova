@@ -295,7 +295,7 @@ describe('chart options', () => {
       [[{ type: 'string', value: 'Jakarta' }, { type: 'decimal', value: '979755000.00' }], [{ type: 'string', value: 'Medan' }, null]])
     const option = buildChartOption(chart(), data, tokens, 'Jakarta') as { series: { data: { value: number | null; itemStyle: { opacity: number } }[] }[]; color: string[]; xAxis: { data: string[] } }
     expect(option.xAxis.data).toEqual(['Jakarta', 'Medan'])
-    expect(option.series[0].data).toEqual([{ value: 979755000, itemStyle: { opacity: 1 } }, { value: null, itemStyle: { opacity: 0.3 } }])
+    expect(option.series[0].data).toEqual([{ value: 979755000, itemStyle: { color: 'text', opacity: 1 } }, { value: null, itemStyle: { opacity: 0.25 } }])
     expect(option.color).toEqual(['mark'])
   })
 
@@ -304,7 +304,7 @@ describe('chart options', () => {
       [[{ type: 'string', value: 'Jakarta' }, { type: 'decimal', value: '1' }], [{ type: 'string', value: 'Medan' }, { type: 'decimal', value: '2' }],
         [{ type: 'string', value: 'Bandung' }, { type: 'decimal', value: '3' }]])
     const option = buildChartOption(chart(), data, tokens, ['Jakarta', 'Bandung']) as { series: { data: { itemStyle: { opacity: number } }[] }[] }
-    expect(option.series[0].data.map(item => item.itemStyle.opacity)).toEqual([1, 0.3, 1])
+    expect(option.series[0].data.map(item => item.itemStyle.opacity)).toEqual([1, 0.25, 1])
     const none = buildChartOption(chart(), data, tokens, []) as { series: { data: unknown[] }[] }
     expect(none.series[0].data).toEqual([1, 2, 3])
   })

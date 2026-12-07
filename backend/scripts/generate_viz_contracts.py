@@ -26,6 +26,13 @@ from app.modules.viz.contracts.authoring import (
     SqlInspect,
     SqlInspection,
 )
+from app.modules.viz.contracts.calculations import (
+    CalculationCheck,
+    CalculationDraft,
+    CalculationDraftRequest,
+    CalculationResult,
+    FunctionDoc,
+)
 from app.modules.viz.contracts.charts import ChartDefinition
 from app.modules.viz.contracts.commands import (
     DeleteRequest,
@@ -43,11 +50,14 @@ from app.modules.viz.contracts.http import (
     DocumentSnapshot,
     DocumentSummary,
     EventPage,
+    FavoriteChange,
+    FavoriteDashboards,
     GrantState,
     OperationReceipt,
     RevisionSummary,
 )
 from app.modules.viz.contracts.queries import DatasetQueryRequest, DatasetQueryResult
+from app.modules.viz.contracts.stages import StagePictureAdd, StagePictures
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / "frontend/src/features/native-dataviz/contracts"
@@ -88,6 +98,15 @@ class NativeContracts(BaseModel):
     grant_state: GrantState
     operation_receipt: OperationReceipt
     revision_summary: RevisionSummary
+    favorite_dashboards: FavoriteDashboards
+    favorite_change: FavoriteChange
+    calculation_check: CalculationCheck
+    calculation_result: CalculationResult
+    calculation_draft_request: CalculationDraftRequest
+    calculation_draft: CalculationDraft
+    function_doc: FunctionDoc
+    stage_pictures: StagePictures
+    stage_picture_add: StagePictureAdd
     contract_version: int = Field(default=3)
 
 

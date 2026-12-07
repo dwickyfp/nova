@@ -1749,7 +1749,7 @@ async def test_usage_and_session_trace_facades_keep_owner_agent_and_time_scope(
         with pytest.raises(MetadataPermissionDenied):
             await observability.usage_summary(owner_name="foreign")
         with pytest.raises(ValueError):
-            await observability.list_sessions(owner_name=actor.principal, limit=501)
+            await observability.list_sessions(owner_name=actor.principal, agent_id="a1", limit=501)
     with acting_as(SecurityContext.from_session(session("foreign", active="ANALYST"))):
         assert (
             await observability.thread_trace(

@@ -7,6 +7,8 @@ export type ExplorerNodeType =
   | 'materialized_view'
   | 'function'
   | 'pipe'
+  | 'stream'
+  | 'routine_load'
   | 'stage'
   | 'task'
   | 'entity'
@@ -24,6 +26,8 @@ export type ExplorerNode = {
   database?: string
   /** Catalog a database node belongs to; external databases need this to list tables */
   catalog?: string
+  /** For a group node: the kind of object it lists, which picks its icon. */
+  kind?: ExplorerNodeType
 }
 
 // API response types
@@ -44,6 +48,8 @@ export type CatalogInfo = {
   source_label?: string
   /** Explorer groups the catalog shows, in order (`tables`, `views`, ...). */
   object_groups?: string[]
+  /** How the catalog's connection signs in ("password", "access token"); method name only. */
+  sign_in_method?: string | null
 }
 
 export type CatalogsResponse = {
@@ -57,6 +63,8 @@ export type TableSummary = {
   row_count: number | null
   data_size: number | null
   create_time: string | null
+  /** When the engine last wrote to the table. */
+  update_time?: string | null
 }
 
 export type ViewSummary = {
@@ -79,6 +87,18 @@ export type FunctionSummary = {
   routine_type: string | null
   definer: string | null
   created: string | null
+  signature?: string | null
+  return_type?: string | null
+  /** SQL, Python, Java or AI (a body calling an AI function). */
+  language?: string | null
+}
+
+/** Frame 07: statements that called each function over `days`. */
+export type FunctionsUsageResponse = {
+  days: number
+  scope: 'all' | 'own'
+  /** `calls`: evaluations from the engine's query records; null when not reported. */
+  functions: { name: string; queries: number; calls?: number | null }[]
 }
 
 export type PipeSummary = {
@@ -149,6 +169,35 @@ export type FunctionDetailResponse = {
   create_ddl: string | null
 }
 
+/** Frame 04p: statements that called a function and what uses it (`calls` is not counted). */
+export type FunctionInsightsResponse = {
+  days: number
+  scope: 'all' | 'own'
+  calls: number | null
+  queries: number
+  errors: number
+  per_day: { day: string; value: number }[]
+  popularity: number
+  used_in: { kind: string; label: string }[]
+}
+
+/** Frame 04q: a Semantic View read from the Explorer; usage is the caller's own. */
+export type SemanticViewInsightsResponse = {
+  days: number
+  scope: 'own'
+  status: string
+  owner: string | null
+  version: number | null
+  table_count: number
+  metrics: { name: string; description: string; expression: string }[]
+  dimensions: { name: string; description: string; expression: string }[]
+  yaml: string
+  most_used_metrics: { label: string; count: number }[]
+  popularity: number
+  /** `channel`: astro, chat (an agent), dashboard or sql; picks the row icon. */
+  asked_through: { label: string; count: number; channel?: 'astro' | 'chat' | 'dashboard' | 'sql' | null }[]
+}
+
 export type StageSummary = {
   name: string
   storage_connection: string | null
@@ -163,6 +212,8 @@ export type TaskSummary = {
   schedule_expr: string | null
   timezone: string | null
   overlap_policy: string | null
+  /** The next scheduled run (UTC); null when suspended, manual or unknown. */
+  next_run_at?: string | null
 }
 
 export type EntitySummary = {
@@ -195,6 +246,10 @@ export type DatabaseObjectsResponse = {
   materialized_views: MVSummary[]
   functions: FunctionSummary[]
   pipes: PipeSummary[]
+  /** Change streams of Nova's catalog the caller may read. */
+  streams?: StreamSummary[]
+  /** Routine loads whose target table the caller can see. */
+  routine_loads?: RoutineLoadSummary[]
   stages: StageSummary[]
   tasks: TaskSummary[]
   entities: EntitySummary[]
@@ -257,4 +312,105 @@ export type TableDetailResponse = {
   object_type?: string
   /** The source's own name for the kind (`Dynamic table`, `Foreign table`, ...). */
   kind?: string | null
+  /** When the engine last wrote to the table. */
+  update_time?: string | null
 }
+
+export type RankedItem = { label: string; count: number; service?: boolean }
+
+/** One write to a table, from its Iceberg snapshot summary. */
+export type TableSnapshot = {
+  committed_at: string
+  operation: string | null
+  added_records: number | null
+  deleted_records: number | null
+  total_records: number | null
+}
+
+/** `/explorer/databases/{db}/tables/{t}/history`: `available` is false for tables without snapshots. */
+export type TableHistoryResponse = { available: boolean; snapshots: TableSnapshot[] }
+
+/** `/explorer/databases/{db}/tables/{t}/usage`: `own` when the role reads only its own audit rows. */
+export type TableUsageResponse = {
+  days: number
+  scope: 'all' | 'own'
+  total_queries: number
+  readers: number
+  top_queries: RankedItem[]
+  top_roles: RankedItem[]
+  top_people: RankedItem[]
+  writes_per_day: { day: string; value: number }[]
+  changes: { text: string; user_name: string | null; event_time: string }[]
+  /** Median and slowest statement time in ms; null when no statement recorded one. */
+  median_ms?: number | null
+  slowest_ms?: number | null
+}
+
+export type TableUsageRow = { name: string; queries: number; readers: number; owner: string | null; policies: string[] }
+
+export type DatabaseUsageResponse = {
+  days: number
+  scope: 'all' | 'own'
+  tables: TableUsageRow[]
+  /** Objects created, changed or dropped in the database, newest first. */
+  changes?: Array<{ text: string; user_name: string | null; event_time: string }>
+}
+
+export type TableAccessResponse = {
+  scope: 'all' | 'own'
+  grants: { role: string; privileges: string[]; how: string; members: number | null; granted_by: string | null }[]
+  rules: { name: string; kind: string; target: string; roles: string[]; except_roles: string[]; edited: string | null }[]
+}
+
+export type StreamSummary = {
+  name: string
+  source: string
+  mode: string
+  owner_role: string | null
+  status: string
+  created_at: string | null
+}
+
+export type RoutineLoadSummary = {
+  name: string
+  table_name: string
+  connection_name: string
+  topic: string
+  data_format: string
+  owner_role: string
+  state: string
+}
+
+export type RoutineLoadDetailResponse = RoutineLoadSummary & {
+  database: string
+  engine_state: string | null
+  pause_reason: string | null
+  loaded_rows: number | null
+  error_rows: number | null
+  received_bytes: number | null
+  /** The engine's current load rate, rows per second. */
+  rows_per_second?: number | null
+  partitions: { partition: string; lag: number | null }[]
+  error_urls: string[]
+  reason_of_state_changed: string | null
+  create_ddl: string | null
+  created_at: string | null
+}
+
+/** Load progress into a routine load's table, from the pipes that load it (frame 04n). */
+export type RoutineLoadProgress = {
+  database: string
+  table: string
+  pipes: string[]
+  hours: number
+  bucket_seconds: number
+  /** Oldest first; the last step ends now. Empty when no pipe loads the table. */
+  rows_per_second: number[]
+  rows_today: number | null
+  waiting_files: number
+  waiting_since: string | null
+  larger_than_usual: boolean
+}
+
+export type TableActionKind = 'drop' | 'truncate' | 'rename'
+export type TableActionTarget = { kind: TableActionKind; database: string; table: string; rowCount?: number | null }

@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from .common import Contract, DecimalValue, FieldId, Name, NumberFormat, Revision
+from .dashboards import IconName
 from .filters import FilterTree
 
 Aggregation = Literal[
@@ -18,7 +19,7 @@ Aggregation = Literal[
 Visual = Literal[
     "kpi", "bar", "line", "area", "combo", "pie", "scatter", "heatmap",
     "calendar_heatmap", "histogram", "funnel", "gauge", "table", "pivot",
-    "treemap", "sankey", "waterfall", "boxplot", "map",
+    "treemap", "sankey", "waterfall", "boxplot", "map", "bar_list",
 ]
 
 
@@ -53,6 +54,14 @@ class SingleMeasureEncoding(Contract):
     measure: Measure
     comparison: Measure | None = None
     target: str | None = Field(default=None, pattern=r"^-?[0-9]+(\.[0-9]+)?$", max_length=78)
+    #: Words after the change, such as "vs last week". Empty names the comparison measure.
+    comparison_label: str = Field(default="", max_length=64, exclude_if=lambda value: not value)
+    #: Whether a rise reads as good (green) or bad (red), as for a refund rate.
+    polarity: Literal["higher_is_better", "lower_is_better"] = Field(
+        default="higher_is_better", exclude_if=lambda value: value == "higher_is_better",
+    )
+    #: A sparkline under the value: the same measure over this dimension, usually a date grain.
+    trend: Dimension | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CategoryEncoding(Contract):
@@ -133,13 +142,22 @@ Encoding = Annotated[
 
 
 class ConditionalFormat(Contract):
-    """Shade a table or pivot measure: a colour scale over its values, or a rule."""
+    """Shade a measure: a colour scale over a table's values, or a rule.
+
+    Tables and pivots shade each cell. A KPI card (D14) takes rules only; they
+    run top to bottom, the first match wins, and ``effect`` says what it colours.
+    ``between`` matches from ``value`` up to ``maximum``, both included.
+    """
 
     field_id: FieldId
     kind: Literal["scale", "rule"]
-    operator: Literal["gt", "gte", "lt", "lte", "eq"] | None = None
+    operator: Literal["gt", "gte", "lt", "lte", "eq", "between"] | None = None
     value: DecimalValue | None = None
+    maximum: DecimalValue | None = Field(default=None, exclude_if=lambda value: value is None)
     tone: Literal["accent", "positive", "negative", "warning"] = "accent"
+    effect: Literal["fill", "value", "border_and_value"] = Field(
+        default="fill", exclude_if=lambda value: value == "fill",
+    )
 
     @model_validator(mode="after")
     def complete(self) -> Self:
@@ -147,6 +165,13 @@ class ConditionalFormat(Contract):
             raise ValueError("A formatting rule needs an operator and a value")
         if self.kind == "scale" and (self.operator is not None or self.value is not None):
             raise ValueError("A colour scale takes no operator or value")
+        if (self.operator == "between") != (self.maximum is not None):
+            raise ValueError("Only a between rule has a maximum, and it needs one")
+        if (self.maximum is not None and self.value is not None
+                and Decimal(self.value.value) > Decimal(self.maximum.value)):
+            raise ValueError("A between rule's lower bound must not exceed its upper bound")
+        if self.kind == "scale" and self.effect != "fill":
+            raise ValueError("A colour scale shades the cell")
         return self
 
 
@@ -157,6 +182,10 @@ class ChartStyle(Contract):
     show_axis_titles: bool = True
     palette: Literal["neutral", "categorical", "single_tone"] = "neutral"
     description: str = Field(default="", max_length=2000)
+    #: One line under the title, such as "Bubble size is net revenue".
+    subtitle: str = Field(default="", max_length=256, exclude_if=lambda value: not value)
+    #: A KPI card's icon tile.
+    icon: IconName | None = Field(default=None, exclude_if=lambda value: value is None)
     conditional_formats: tuple[ConditionalFormat, ...] = Field(
         default=(), max_length=16, exclude_if=lambda value: not value,
     )
@@ -191,11 +220,20 @@ class AxisStyle(Contract):
 class TooltipStyle(Contract):
     visible: bool = True
     fields: tuple[FieldId, ...] = Field(default=(), max_length=16)
+    #: Extra aggregated values a reader sees on hover, beside the plotted ones
+    #: (D4 Tooltips well). Additive within chart schema 2: a chart without them
+    #: stores and hashes exactly as before.
+    measures: tuple[Measure, ...] = Field(
+        default=(), max_length=8, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def unique_fields(self) -> Self:
         if len(set(self.fields)) != len(self.fields):
             raise ValueError("Tooltip fields must be unique")
+        keys = [(item.field_id, item.aggregation) for item in self.measures]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Tooltip values must be unique")
         return self
 
 
@@ -293,7 +331,8 @@ class ChartDefinition(Contract):
             "kpi": "single_measure", "gauge": "single_measure",
             "bar": "cartesian", "line": "cartesian", "area": "cartesian",
             "combo": "cartesian", "waterfall": "cartesian",
-            "pie": "category", "funnel": "category", "scatter": "scatter",
+            "pie": "category", "funnel": "category", "bar_list": "category",
+            "scatter": "scatter",
             "heatmap": "heatmap", "calendar_heatmap": "heatmap",
             "histogram": "distribution", "boxplot": "distribution",
             "table": "table", "pivot": "table", "treemap": "hierarchy",
@@ -311,11 +350,19 @@ class ChartDefinition(Contract):
                 and self.encoding.pivot_columns):
             raise ValueError("Pivot columns require the pivot visualization")
         if self.style.conditional_formats:
-            if not isinstance(self.encoding, TableEncoding):
-                raise ValueError("Conditional formatting applies to tables and pivots")
-            measured = {item.field_id for item in self.encoding.measures}
+            if isinstance(self.encoding, SingleMeasureEncoding) and self.visual == "kpi":
+                if any(item.kind != "rule" for item in self.style.conditional_formats):
+                    raise ValueError("A KPI card is formatted by rules")
+                measured = {self.encoding.measure.field_id}
+            elif isinstance(self.encoding, TableEncoding):
+                measured = {item.field_id for item in self.encoding.measures}
+            else:
+                raise ValueError("Conditional formatting applies to tables, pivots and KPI cards")
             if any(item.field_id not in measured for item in self.style.conditional_formats):
-                raise ValueError("Conditional formatting must name a measure of the table")
+                raise ValueError("Conditional formatting must name a measure of the visual")
+        if (isinstance(self.encoding, SingleMeasureEncoding) and self.encoding.trend is not None
+                and self.visual != "kpi"):
+            raise ValueError("A trend line applies to KPI cards")
         if len({item.annotation_id for item in self.annotations}) != len(self.annotations):
             raise ValueError("Annotation IDs must be unique")
         if (len({item.calculation_id for item in self.table_calculations})

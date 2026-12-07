@@ -7,9 +7,13 @@ function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
       type={type}
       data-slot='input'
       className={cn(
-        'flex h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-base text-foreground shadow-xs transition-[color,box-shadow] outline-none selection:bg-brand selection:text-brand-foreground file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
-        'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        'aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40',
+        // SPEC.md › Field control and Input: 28 high in forms, padding 0 10,
+        // radius 8, white with a border/strong edge, Body text, muted placeholder.
+        'flex h-7 w-full min-w-0 rounded-md border border-input bg-surface px-2.5 type-body text-foreground transition-[color,box-shadow,border-color] outline-none selection:bg-selected file:inline-flex file:h-6 file:border-0 file:bg-transparent file:type-body-medium file:text-foreground placeholder:text-muted-foreground',
+        // Focus: lake border and a 3 px lake ring at 18% (SPEC.md › Input / State=Focus).
+        'focus-visible:border-lake focus-visible:ring-[3px] focus-visible:ring-lake/18',
+        'disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-disabled',
+        'aria-invalid:border-destructive aria-invalid:ring-0',
         className
       )}
       {...props}

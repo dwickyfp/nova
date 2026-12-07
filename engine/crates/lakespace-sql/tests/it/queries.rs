@@ -84,11 +84,16 @@ impl QueryInspector for Records {
             .find(|r| r.query_id == query_id))
     }
 
-    async fn cancel(&self, query_id: &str, whose: Whose<'_>, actor: &str) -> Result<bool> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("cancel {query_id} {whose:?} by {actor}"));
+    async fn cancel(
+        &self,
+        query_id: &str,
+        whose: Whose<'_>,
+        actor: &str,
+        active_role: Option<&str>,
+    ) -> Result<bool> {
+        self.calls.lock().unwrap().push(format!(
+            "cancel {query_id} {whose:?} by {actor} {active_role:?}"
+        ));
         let running = match query_id {
             ALICE_2 => "alice",
             BOB_1 => "bob",
@@ -328,7 +333,9 @@ fn cancel_query_stops_own_statements_and_accountadmin_any() {
     assert_eq!(out.unwrap(), ["cancelled"]);
     assert_eq!(
         calls,
-        [format!("cancel {ALICE_2} User(\"alice\") by alice")]
+        [format!(
+            "cancel {ALICE_2} User(\"alice\") by alice Some(\"analyst\")"
+        )]
     );
     // Bob's, a finished one and a malformed ID: all not found.
     for id in [BOB_1, ALICE_1] {
@@ -340,7 +347,26 @@ fn cancel_query_stops_own_statements_and_accountadmin_any() {
     assert!(calls.is_empty());
     let (out, calls) = run("root", "accountadmin", &format!("cancel query '{BOB_1}'"));
     assert_eq!(out.unwrap(), ["cancelled"]);
-    assert_eq!(calls, [format!("cancel {BOB_1} Everyone by root")]);
+    assert_eq!(
+        calls,
+        [format!(
+            "cancel {BOB_1} Everyone by root Some(\"accountadmin\")"
+        )]
+    );
+}
+
+#[test]
+fn operations_role_inspects_and_cancels_another_users_statement() {
+    let (out, _) = run("operator", "ops_admin", "show queries in user bob");
+    assert!(out.is_ok());
+    let (out, calls) = run("operator", "ops_admin", &format!("cancel query '{BOB_1}'"));
+    assert_eq!(out.unwrap(), ["cancelled"]);
+    assert_eq!(
+        calls,
+        [format!(
+            "cancel {BOB_1} Everyone by operator Some(\"ops_admin\")"
+        )]
+    );
 }
 
 #[test]

@@ -5,7 +5,8 @@ import type { DateGrain, SupportedAggregation } from './chart-query'
 export type Visual = ChartDefinition['visual']
 export type BuilderDimension = { field_id: string; date_grain: DateGrain | null }
 export type BuilderMeasure = {
-  field_id: string; aggregation: SupportedAggregation; series: 'bar' | 'line' | 'area'; axis: 'left' | 'right'
+  /** "agg" reads a calculated field whose formula aggregates on its own (calc:name). */
+  field_id: string; aggregation: SupportedAggregation | 'agg'; series: 'bar' | 'line' | 'area'; axis: 'left' | 'right'
   /** Shown as a table calculation over the chart's rows instead of the plain value. */
   showAs?: CalculationKind | null
   /** Rows in a moving average. */
@@ -21,6 +22,8 @@ export type BuilderState = {
   visual: Visual
   dimensions: BuilderDimension[]
   measures: BuilderMeasure[]
+  /** Cartesian: values shown only on hover (D4 Tooltips well). */
+  tooltips: BuilderMeasure[]
   color: BuilderDimension | null
   /** Raw numeric fields for scatter X/Y/size and histogram value. */
   x: string
@@ -47,6 +50,16 @@ export type BuilderState = {
   showLabels: boolean
   showAxisTitles: boolean
   palette: 'neutral' | 'categorical' | 'single_tone'
+  /** One caption line under the card title. */
+  subtitle: string
+  /** A KPI card's icon tile. */
+  icon: NonNullable<ChartDefinition['style']>['icon'] | null
+  /** KPI: the words after the change ("vs last week"); empty names the comparison. */
+  comparisonLabel: string
+  /** KPI: whether a rise reads as good or bad. */
+  polarity: 'higher_is_better' | 'lower_is_better'
+  /** KPI: a sparkline of the value over this field, usually a date grain. */
+  trend: BuilderDimension | null
   number: NumberStyle
   filters: ChartDefinition['filters']
 }
@@ -59,6 +72,7 @@ export const VISUALS: { value: Visual; label: string; kind: ChartDefinition['enc
   { value: 'combo', label: 'Combo', kind: 'cartesian' },
   { value: 'pie', label: 'Pie', kind: 'category' },
   { value: 'funnel', label: 'Funnel', kind: 'category' },
+  { value: 'bar_list', label: 'Bar list', kind: 'category' },
   { value: 'table', label: 'Table', kind: 'table' },
   { value: 'pivot', label: 'Pivot', kind: 'table' },
   { value: 'scatter', label: 'Scatter', kind: 'scatter' },
@@ -81,6 +95,28 @@ export function kindOf(visual: Visual) {
 export const isNumeric = (field?: DatasetField) => Boolean(field && ['integer', 'decimal', 'float'].includes(field.logical_type))
 export const isTemporal = (field?: DatasetField) => Boolean(field && ['date', 'timestamp'].includes(field.logical_type))
 
+export type FieldSemantic = NonNullable<DatasetField['semantic']>
+
+/**
+ * What a dimension names, for its icon: the dataset's own word when it has one,
+ * otherwise read from its type and name (city, region, store_name, member_tier…).
+ */
+export function fieldSemantic(field: DatasetField): FieldSemantic | null {
+  if (field.semantic) return field.semantic
+  if (isTemporal(field)) return 'date'
+  if (isNumeric(field)) return null
+  const name = `${field.name} ${field.source_column}`.toLowerCase()
+  const rules: [RegExp, FieldSemantic][] = [
+    [/\b(city|town|kota)\b|_city\b|^city/, 'city'],
+    [/\b(country|nation)\b|_country\b/, 'country'],
+    [/\b(region|province|state|area|territory|provinsi)\b|_region\b|^region/, 'region'],
+    [/\b(store|shop|outlet|branch|toko)\b|^store_|_store\b/, 'store'],
+    [/\b(customer|member|user|person|employee|tier|segment)\b|^member_|^customer_|_tier\b/, 'person'],
+    [/\b(product|category|sku|item|brand)\b|^product_|_category\b|^category/, 'product'],
+  ]
+  return rules.find(([pattern]) => pattern.test(name))?.[1] ?? null
+}
+
 export function defaultAggregation(field?: DatasetField): SupportedAggregation {
   return isNumeric(field) ? 'sum' : 'count_distinct'
 }
@@ -100,10 +136,10 @@ export function initialState(input: {
     visual: input.visual ?? 'bar',
     dimensions: dimension ? [{ field_id: dimension.field_id, date_grain: isTemporal(dimension) ? 'month' : null }] : [],
     measures: measure ? [{ field_id: measure.field_id, aggregation: 'sum', series: 'bar', axis: 'left' }]
-      : [], color: null, x: measure?.field_id ?? '', y: input.fields.filter(isNumeric)[1]?.field_id ?? measure?.field_id ?? '', size: '',
+      : [], tooltips: [], color: null, x: measure?.field_id ?? '', y: input.fields.filter(isNumeric)[1]?.field_id ?? measure?.field_id ?? '', size: '',
     orientation: 'vertical', stack: 'none', smooth: false, donut: false, maxCategories: 12, otherSlice: true, bins: 20,
     grandTotal: true, pivotColumns: [], subtotals: false, formats: [], sort: 'none', rowLimit: 1000, showTitle: true, showLegend: true, showLabels: false,
-    showAxisTitles: true, palette: 'neutral', number: { kind: 'number', decimals: 2, currency: 'USD' }, filters: null,
+    showAxisTitles: true, palette: 'neutral', subtitle: '', icon: null, comparisonLabel: '', polarity: 'higher_is_better', trend: null, number: { kind: 'number', decimals: 2, currency: 'USD' }, filters: null,
   }
 }
 
@@ -147,7 +183,10 @@ export function toChart(state: BuilderState): ChartDefinition {
   switch (kind) {
     case 'single_measure':
       encoding = { kind, measure: meas(state.measures[0], number),
-        ...(state.measures[1] ? { comparison: meas(state.measures[1], number) } : {}) }
+        ...(state.measures[1] ? { comparison: meas(state.measures[1], number) } : {}),
+        ...(state.measures[1] && state.comparisonLabel.trim() ? { comparison_label: state.comparisonLabel.trim() } : {}),
+        ...(state.polarity === 'lower_is_better' ? { polarity: state.polarity } : {}),
+        ...(state.trend && state.visual === 'kpi' ? { trend: dim(state.trend) } : {}) }
       break
     case 'category':
       encoding = { kind, category: dim(state.dimensions[0]), measure: meas(state.measures[0], number),
@@ -189,18 +228,24 @@ export function toChart(state: BuilderState): ChartDefinition {
   const sortTarget = state.measures[0]
   // Formats shade measures of a table or pivot; a removed measure drops its rules.
   const measured = new Set(state.measures.map(item => item.field_id))
-  const formats = kind === 'table' ? state.formats.filter(item => measured.has(item.field_id)) : []
+  // Tables and pivots take scales and rules; a KPI card takes rules only (D14).
+  const formats = kind === 'table' ? state.formats.filter(item => measured.has(item.field_id))
+    : state.visual === 'kpi' ? state.formats.filter(item => item.kind === 'rule' && measured.has(item.field_id)) : []
   return {
     schema_version: 2, chart_id: state.chart_id, title: state.title.trim() || 'Untitled chart',
     dataset_id: state.dataset_id, dataset_revision: state.dataset_revision, visual: state.visual, encoding,
     ...(state.filters ? { filters: state.filters } : {}),
     style: { show_title: state.showTitle, show_legend: state.showLegend, show_labels: state.showLabels,
       show_axis_titles: state.showAxisTitles, palette: state.palette, description: '',
+      ...(state.subtitle.trim() ? { subtitle: state.subtitle.trim() } : {}),
+      ...(state.icon ? { icon: state.icon } : {}),
       ...(formats.length ? { conditional_formats: formats } : {}) },
     sort: state.sort !== 'none' && sortTarget
       ? [{ field_id: sortTarget.field_id, direction: state.sort, aggregation: sortTarget.aggregation }] : [],
     row_limit: state.rowLimit, result_overflow: 'truncate_with_warning',
     ...(calculations.length ? { table_calculations: calculations } : {}),
+    ...(kind === 'cartesian' && state.tooltips.length
+      ? { tooltip: { visible: true, fields: [], measures: state.tooltips.map(item => ({ ...meas(item, number), series: 'bar' as const, axis: 'left' as const })) } } : {}),
   }
 }
 
@@ -238,7 +283,8 @@ function fromDim(item: Dimension): BuilderDimension {
 
 function fromMeasure(item: Measure): BuilderMeasure {
   const aggregation = (['sum', 'avg', 'min', 'max', 'count', 'count_distinct'].includes(item.aggregation)
-    ? item.aggregation : 'sum') as SupportedAggregation
+    || (item.aggregation === 'agg' && item.field_id.startsWith('calc:'))
+    ? item.aggregation : 'sum') as BuilderMeasure['aggregation']
   return { field_id: item.field_id, aggregation, series: (item.series ?? 'bar') as BuilderMeasure['series'],
     axis: (item.axis ?? 'left') as BuilderMeasure['axis'] }
 }
@@ -254,6 +300,7 @@ export function fromChart(chart: ChartDefinition, fields: DatasetField[]): Build
     title: chart.title, filters: chart.filters ?? null, rowLimit: chart.row_limit ?? 1000,
     showTitle: style.show_title ?? true, showLegend: style.show_legend ?? true, showLabels: style.show_labels ?? false,
     showAxisTitles: style.show_axis_titles ?? true, palette: style.palette ?? 'neutral',
+    subtitle: style.subtitle ?? '', icon: style.icon ?? null,
     formats: [...(style.conditional_formats ?? [])],
     sort: chart.sort?.[0]?.direction ?? 'none', color: null, dimensions: [], measures: [],
     number: { kind: (first?.format?.kind === 'currency' || first?.format?.kind === 'percent') ? first.format.kind : 'number',
@@ -270,6 +317,7 @@ export function fromChart(chart: ChartDefinition, fields: DatasetField[]): Build
     case 'cartesian':
       state.dimensions = encoding.dimensions.map(fromDim)
       state.measures = encoding.measures.map(fromMeasure)
+      state.tooltips = (chart.tooltip?.measures ?? []).map(fromMeasure)
       state.color = encoding.color ? fromDim(encoding.color) : null
       state.orientation = encoding.orientation ?? 'vertical'
       state.stack = encoding.stack ?? 'none'
@@ -277,6 +325,9 @@ export function fromChart(chart: ChartDefinition, fields: DatasetField[]): Build
       break
     case 'single_measure':
       state.measures = [encoding.measure, ...(encoding.comparison ? [encoding.comparison] : [])].map(fromMeasure)
+      state.comparisonLabel = encoding.comparison_label ?? ''
+      state.polarity = encoding.polarity ?? 'higher_is_better'
+      state.trend = encoding.trend ? fromDim(encoding.trend) : null
       break
     case 'category':
       state.dimensions = [fromDim(encoding.category)]

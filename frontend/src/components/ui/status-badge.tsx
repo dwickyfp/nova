@@ -10,21 +10,20 @@ export type StatusTone =
   | 'neutral'
   | 'primary'
 
+// Badge (SPEC.md): 18 high, padding 0 8 0 7, gap 5, radius 10, a 6 px dot
+// and a Caption label in the status colour on its soft background. Status is
+// always dot plus label, never colour alone (RULES.md 9).
 const statusBadgeVariants = cva(
-  'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap [&>svg]:size-3 [&>svg]:pointer-events-none',
+  'inline-flex h-[18px] w-fit shrink-0 items-center gap-[5px] rounded-lg ps-[7px] pe-2 text-xs font-normal whitespace-nowrap [&>svg]:size-3 [&>svg]:pointer-events-none',
   {
     variants: {
       tone: {
-        success:
-          'border-success/25 bg-success/10 text-success-strong dark:border-success/30 dark:bg-success/15 dark:text-success-strong',
-        warning:
-          'border-warning/30 bg-warning/10 text-warning-strong dark:border-warning/35 dark:bg-warning/15 dark:text-warning-strong',
-        info: 'border-info/25 bg-info/10 text-info-strong dark:border-info/30 dark:bg-info/15 dark:text-info-strong',
-        danger:
-          'border-destructive/25 bg-destructive/10 text-destructive dark:border-destructive/35 dark:bg-destructive/15',
-        neutral: 'border-border bg-muted text-muted-foreground',
-        primary:
-          'border-brand/25 bg-brand/10 text-brand dark:border-brand/35 dark:bg-brand/15',
+        success: 'bg-status-success-bg text-status-success',
+        warning: 'bg-status-warning-bg text-status-warning',
+        info: 'bg-status-info-bg text-status-info',
+        danger: 'bg-status-danger-bg text-status-danger',
+        neutral: 'bg-status-neutral-bg text-status-neutral',
+        primary: 'bg-selected text-accent-foreground',
       },
     },
     defaultVariants: {
@@ -35,14 +34,14 @@ const statusBadgeVariants = cva(
 
 type StatusBadgeProps = React.ComponentProps<'span'> &
   VariantProps<typeof statusBadgeVariants> & {
-    /** Dot marks a live state. Omit it for a static classification. */
+    /** The 6 px dot in the status colour. On by default (RULES.md 9). */
     dot?: boolean
   }
 
 function StatusBadge({
   className,
   tone,
-  dot = false,
+  dot = true,
   children,
   ...props
 }: StatusBadgeProps) {

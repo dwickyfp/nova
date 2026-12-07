@@ -33,16 +33,16 @@ it.each([
   const screen = await render(<WebSearchKeyControl />);
 
   await expect.element(screen.getByText("Not set")).toBeVisible();
-  const input = screen.getByRole("textbox", { name: "Tavily API key" });
+  const input = screen.getByRole("textbox", { name: "Web search key" });
   await expect.element(input).toHaveAttribute("type", "password");
   await input.fill(KEY);
   await screen.getByRole("button", { name: "Save key" }).click();
 
   expect(put).toHaveBeenCalledWith("/ai/web-search/api-key", { api_key: KEY });
-  await expect.element(screen.getByText("Active")).toBeVisible();
+  await expect.element(screen.getByText("Set", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Tavily API key saved.")).toBeVisible();
   // Once stored, only the public prefix and a fixed mask are shown; the key is gone.
-  const masked = screen.getByRole("status", { name: "Stored Tavily API key, hidden" });
+  const masked = screen.getByRole("status", { name: "Stored web search key, hidden" });
   await expect.element(masked).toHaveTextContent(/^tvly-dev-•{20}$/);
   await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
   expect(document.body.textContent).not.toContain(KEY);
@@ -57,19 +57,19 @@ it("replaces or removes a stored key", async () => {
   const remove = vi.spyOn(api, "delete").mockResolvedValue(UNSET);
   const screen = await render(<WebSearchKeyControl />);
 
-  await expect.element(screen.getByText("Active")).toBeVisible();
+  await expect.element(screen.getByText("Set", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Replace key" }).click();
   await screen.getByRole("button", { name: "Cancel" }).click();
   await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
 
   await screen.getByRole("button", { name: "Replace key" }).click();
-  await screen.getByRole("textbox", { name: "Tavily API key" }).fill("tvly-0123456789abcdef");
+  await screen.getByRole("textbox", { name: "Web search key" }).fill("tvly-0123456789abcdef");
   await screen.getByRole("button", { name: "Save key" }).click();
   expect(put).toHaveBeenCalledWith("/ai/web-search/api-key", {
     api_key: "tvly-0123456789abcdef",
   });
   await expect
-    .element(screen.getByRole("status", { name: "Stored Tavily API key, hidden" }))
+    .element(screen.getByRole("status", { name: "Stored web search key, hidden" }))
     .toHaveTextContent(/^tvly-•+$/);
 
   await screen.getByRole("button", { name: "Remove" }).click();
@@ -82,12 +82,12 @@ it("shows only the masked status to a data role", async () => {
   signIn("ANALYST");
   vi.spyOn(api, "get").mockResolvedValue(SET);
   const screen = await render(<WebSearchKeyControl />);
-  await expect.element(screen.getByText("Active")).toBeVisible();
+  await expect.element(screen.getByText("Set", { exact: true })).toBeVisible();
   await expect
-    .element(screen.getByRole("status", { name: "Stored Tavily API key, hidden" }))
+    .element(screen.getByRole("status", { name: "Stored web search key, hidden" }))
     .toBeVisible();
   await expect
-    .element(screen.getByText("An administrator can set the Tavily API key."))
+    .element(screen.getByText("An administrator can set the web search key."))
     .toBeVisible();
   await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Replace key" })).not.toBeInTheDocument();
@@ -98,7 +98,7 @@ it("reports a save failure without echoing the key", async () => {
   vi.spyOn(api, "get").mockResolvedValue(UNSET);
   vi.spyOn(api, "put").mockRejectedValue(new Error("Enter a valid Tavily API key."));
   const screen = await render(<WebSearchKeyControl />);
-  await screen.getByRole("textbox", { name: "Tavily API key" }).fill(KEY);
+  await screen.getByRole("textbox", { name: "Web search key" }).fill(KEY);
   await screen.getByRole("button", { name: "Save key" }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a valid Tavily API key.");
   await expect.element(screen.getByText("Not set")).toBeVisible();

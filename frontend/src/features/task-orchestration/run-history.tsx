@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingLines } from "@/components/ui/loading-overlay";
-import { StatusBadge } from "@/components/ui/status-badge";
 import {
   SimpleTablePagination,
   SimpleTableViewport,
@@ -27,6 +26,27 @@ import {
 } from "./presentation";
 
 const PAGE_SIZE = 10;
+
+const TONE_DOT: Record<string, string> = {
+  success: "bg-status-success",
+  danger: "bg-status-danger",
+  info: "bg-status-info",
+  warning: "bg-status-warning",
+  neutral: "bg-status-neutral",
+};
+
+/** A run state as a dot and a label: status is never colour alone. */
+function StateDot({ state, tone }: { state: string; tone: string }) {
+  return (
+    <span className="flex items-center gap-1.5 type-body text-foreground">
+      <span
+        aria-hidden="true"
+        className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[tone])}
+      />
+      {state.charAt(0).toUpperCase() + state.slice(1)}
+    </span>
+  );
+}
 
 /**
  * Paginated run history for one graph. The page is server-side: the request
@@ -92,22 +112,22 @@ export function RunHistory({ graphId }: { graphId: string }) {
       <div className="relative min-h-0 flex-1">
         <SimpleTableViewport className="max-h-full h-full">
           <table className="w-full">
-            <thead>
+            <thead className="border-b border-border">
               <tr>
                 <th className="w-8" />
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
+                <th className="h-[30px] px-3 text-start font-normal type-caption text-muted-foreground">
                   Started
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
+                <th className="h-[30px] px-3 text-start font-normal type-caption text-muted-foreground">
                   Finished
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
+                <th className="h-[30px] px-3 text-start font-normal type-caption text-muted-foreground">
                   State
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">
+                <th className="h-[30px] px-3 text-start font-normal type-caption text-muted-foreground">
                   Trigger
                 </th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground">
+                <th className="h-[30px] px-3 text-end font-normal type-caption text-muted-foreground">
                   Duration
                 </th>
               </tr>
@@ -115,7 +135,7 @@ export function RunHistory({ graphId }: { graphId: string }) {
             <tbody>
               {runsQuery.isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6">
+                  <td colSpan={6} className="px-3 py-4">
                     <LoadingLines rows={4} />
                   </td>
                 </tr>
@@ -129,34 +149,35 @@ export function RunHistory({ graphId }: { graphId: string }) {
                           setExpandedRunId(expanded ? null : run.id)
                         }
                         className={cn(
-                          "cursor-pointer border-b border-border transition-colors hover:bg-muted/50",
-                          expanded && "bg-muted/30",
+                          "h-[34px] cursor-pointer border-b border-divider transition-colors hover:bg-subtle",
+                          expanded && "bg-selected hover:bg-selected",
                         )}
                       >
-                        <td className="px-2 py-3 text-muted-foreground">
+                        <td className="ps-3 text-muted-foreground">
                           {expanded ? (
                             <ChevronDown
                               aria-hidden="true"
-                              className="size-4"
+                              className="size-3.5"
                             />
                           ) : (
                             <ChevronRight
                               aria-hidden="true"
-                              className="size-4"
+                              className="size-3.5"
                             />
                           )}
                         </td>
-                        <td className="px-4 py-3 text-sm whitespace-nowrap">
+                        <td className="px-3 type-body whitespace-nowrap text-foreground tabular-nums">
                           {formatTimestamp(run.started_at)}
                         </td>
-                        <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
+                        <td className="px-3 type-body whitespace-nowrap text-ink-secondary tabular-nums">
                           {formatTimestamp(run.finished_at)}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3">
                           <div className="flex items-center gap-2">
-                            <StatusBadge tone={graphRunTone(run.state)} dot>
-                              {run.state}
-                            </StatusBadge>
+                            <StateDot
+                              state={run.state}
+                              tone={graphRunTone(run.state)}
+                            />
                             {run.state === "failed" ? (
                               <RunErrorDialog
                                 runId={run.id}
@@ -165,16 +186,16 @@ export function RunHistory({ graphId }: { graphId: string }) {
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-sm text-muted-foreground">
+                        <td className="px-3 type-body text-ink-secondary">
                           {run.trigger_type}
                         </td>
-                        <td className="px-4 py-3 text-right text-sm text-muted-foreground whitespace-nowrap">
+                        <td className="px-3 text-end type-body whitespace-nowrap text-ink-secondary tabular-nums">
                           {formatDuration(run.started_at, run.finished_at)}
                         </td>
                       </tr>
                       {expanded ? (
-                        <tr className="border-b border-border bg-muted/20">
-                          <td colSpan={6} className="px-4 py-4">
+                        <tr className="border-b border-divider bg-subtle">
+                          <td colSpan={6} className="px-3 py-3">
                             <RunNodes graphId={graphId} runId={run.id} />
                           </td>
                         </tr>
@@ -252,67 +273,65 @@ function RunNodes({ graphId, runId }: { graphId: string; runId: string }) {
   return (
     <div className="space-y-3">
       {runQuery.data?.run.execution_user ? (
-        <p className="break-words text-sm text-muted-foreground">
+        <p className="break-words type-caption text-ink-secondary">
           Executed as {runQuery.data.run.execution_user}
           {runQuery.data.run.execution_role
             ? ` · ${runQuery.data.run.execution_role}`
             : ""}
         </p>
       ) : null}
-      <ul className="space-y-3">
+      <ul className="space-y-2">
         {nodes.map((node) => (
           <li
             key={node.id}
-            className="rounded-md border border-border bg-background p-3"
+            className="rounded-xl border border-border bg-surface px-3 py-2.5"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">
+              <span className="min-w-0 flex-1 truncate type-body-medium text-foreground">
                 {(node.task_id && taskNames.get(node.task_id)) ??
                   node.task_id ??
                   node.id}
               </span>
-              <StatusBadge tone={taskRunTone(node.state)}>
-                {node.state}
-              </StatusBadge>
-              <StatusBadge tone={node.delegated ? "primary" : "neutral"}>
-                {node.delegated ? "delegated" : "local"}
-              </StatusBadge>
+              <StateDot state={node.state} tone={taskRunTone(node.state)} />
+              <span className="type-caption text-muted-foreground">
+                {node.delegated ? "Delegated" : "Local"}
+              </span>
             </div>
-            <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-4">
+            <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 type-caption text-ink-secondary tabular-nums sm:grid-cols-4">
               <div>
-                <dt className="font-medium text-foreground">Attempt</dt>
+                <dt className="text-muted-foreground">Attempt</dt>
                 <dd>{node.attempt}</dd>
               </div>
               <div>
-                <dt className="font-medium text-foreground">Started</dt>
+                <dt className="text-muted-foreground">Started</dt>
                 <dd>{formatTimestamp(node.started_at)}</dd>
               </div>
               <div>
-                <dt className="font-medium text-foreground">Finished</dt>
+                <dt className="text-muted-foreground">Finished</dt>
                 <dd>{formatTimestamp(node.finished_at)}</dd>
               </div>
               <div>
-                <dt className="font-medium text-foreground">Duration</dt>
+                <dt className="text-muted-foreground">Duration</dt>
                 <dd>{formatDuration(node.started_at, node.finished_at)}</dd>
               </div>
             </dl>
             {node.error_message ? (
               <div className="mt-2">
-                <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-destructive">
+                <p className="mb-1 flex items-center gap-1.5 type-caption text-status-danger">
                   <AlertCircle aria-hidden="true" className="size-3" />
                   Error
                 </p>
-                <pre className="overflow-x-auto whitespace-pre-wrap rounded-md bg-destructive/10 p-2 text-xs font-mono text-destructive">
+                <pre className="overflow-x-auto rounded-lg bg-status-danger-bg px-2.5 py-2 type-mono whitespace-pre-wrap text-status-danger">
                   {node.error_message}
                 </pre>
               </div>
             ) : null}
             {node.output ? (
               <div className="mt-2">
-                <p className="mb-1 text-xs font-medium text-foreground">
+                <p className="mb-1 type-caption text-muted-foreground">
                   Output
                 </p>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs">
+                <pre className="max-h-64 overflow-auto rounded-lg bg-subtle px-2.5 py-2 type-mono whitespace-pre-wrap">
                   {node.output}
                 </pre>
               </div>

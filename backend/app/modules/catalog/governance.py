@@ -170,6 +170,7 @@ class GovernanceService:
             owner_name=annotation.get("owner_name"),
             owner_type=annotation.get("owner_type"),
             classification=annotation.get("classification"),
+            classified_at=annotation.get("classified_at"),
             tags=[
                 Tag(key=tag["tag_key"], value=tag.get("tag_value"),
                     updated_by=tag.get("updated_by"), updated_at=tag.get("updated_at"))

@@ -183,6 +183,8 @@ it('opens a concept with its definition, binding and history', async () => {
   const screen = await mount(<ConceptsTab />)
 
   await expect.element(screen.getByText('Release ont_rel_0001', { exact: false })).toBeVisible()
+  await expect.element(screen.getByText('Net revenue · Metric')).toBeVisible()
+  await expect.element(screen.getByText('Approved', { exact: true })).toBeVisible()
   await screen.getByRole('button', { name: /Finance\.NetRevenue/ }).click()
   await expect.element(screen.getByText('Revenue after discounts and refunds.')).toBeVisible()
   await expect.element(screen.getByText('sales.total_revenue')).toBeVisible()
@@ -450,7 +452,7 @@ it('labels engine proposals and shows why each link was proposed', async () => {
     }),
   ])
   const screen = await mount(<ProposalsTab />)
-  await expect.element(screen.getByText(/Derived by Nova, sent by ana/)).toBeVisible()
+  await expect.element(screen.getByText(/Derived by LakeSpace, sent by ana/)).toBeVisible()
   await expect.element(screen.getByText(/from retail_sales v3 metric:net_revenue/)).toBeVisible()
 })
 

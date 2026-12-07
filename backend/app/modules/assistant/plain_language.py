@@ -64,6 +64,9 @@ TOOL_NAMES = frozenset(
         "native_dashboard_create",
         "native_dashboard_attach_dataset",
         "native_dashboard_publish",
+        "studio_artifact_read",
+        "studio_artifact_propose",
+        "studio_artifact_create",
     }
 )
 
@@ -190,6 +193,9 @@ _TOOL_WORDS = {
     "native_dashboard_create": "a new dashboard",
     "native_dashboard_attach_dataset": "a dashboard change",
     "native_dashboard_publish": "publishing the dashboard",
+    "studio_artifact_read": "the artifact",
+    "studio_artifact_propose": "changes to the artifact",
+    "studio_artifact_create": "a new artifact",
     "ontology_resolve": "the business glossary",
     "ontology_explain": "the business glossary",
     "knowledge_propose": "a glossary proposal",
@@ -371,6 +377,7 @@ _READABLE_FIELDS = {
     "tool_progress": ("text",),
     "tool_detail": ("text",),
     "tool_call": ("result_summary", "error"),
+    "tool_retry": ("purpose",),
 }
 
 

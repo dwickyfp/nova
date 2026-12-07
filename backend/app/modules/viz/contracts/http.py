@@ -86,6 +86,9 @@ class DocumentSummary(Contract):
     current_publication_id: UUID | None
     revision: Revision
     title: str
+    #: Dashboards: visuals on all pages of this revision (Home pin captions,
+    #: "14 widgets"). ``None`` for charts and datasets.
+    widget_count: int | None = Field(default=None, ge=0)
 
 
 class DatasetReferenceSummary(Contract):
@@ -105,7 +108,13 @@ class RevisionSummary(Contract):
     schema_version: int
     digest: str
     author_name: str
+    # "astro" when the person accepted a change Astro drafted (D10b).
+    author_kind: Literal["person", "astro"] = "person"
     created_at: AwareDatetime
+    # The newest publication of this revision, when it was published (D10b).
+    publication_id: UUID | None = None
+    published_at: AwareDatetime | None = None
+    release_notes: str = Field(default="", max_length=2000)
 
 
 class GrantSummary(Contract):
@@ -134,3 +143,22 @@ class EventPage(Contract):
     events: list[DocumentEvent]
     through: Revision
     next_sequence: int = Field(ge=0, le=9_007_199_254_740_991)
+
+
+#: The most dashboards one person can keep in Favorites.
+MAX_FAVORITES = 100
+
+
+class FavoriteDashboards(Contract):
+    """The caller's own starred dashboards, most recently starred first.
+
+    Only the caller sees the list. A dashboard the caller can no longer open
+    stays listed but is never shown, because the home lists only what the
+    caller's role can see.
+    """
+
+    dashboard_ids: tuple[UUID, ...] = Field(default=(), max_length=MAX_FAVORITES)
+
+
+class FavoriteChange(Contract):
+    favorite: bool

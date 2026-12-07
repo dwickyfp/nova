@@ -5,7 +5,7 @@ description: List the files in a stage and read CSV, TSV, and Parquet files with
 
 ## What it is
 
-A **stage** is a named folder of files that Nova can read, such as CSV
+A **stage** is a named folder of files that LakeSpace can read, such as CSV
 exports. You refer to a stage in SQL with `@` followed by its name, for
 example `@docs_qa_sql_files`. A file inside it is written as a path after the
 name:
@@ -21,7 +21,7 @@ name:
 
 To create a stage and upload files, see [Stages](/docs/data/stages).
 
-> **Warning:** Nova no longer runs queries that read files with the
+> **Warning:** LakeSpace no longer runs queries that read files with the
 > `FILES(...)` table function, such as
 > `SELECT * FROM FILES("path" = "<storage address>", ...)`. Read the files through a
 > stage instead. See [Moving from FILES()](#moving-from-files).
@@ -29,7 +29,7 @@ To create a stage and upload files, see [Stages](/docs/data/stages).
 ## Before you start
 
 - The stage must exist, and your active role needs access to its database.
-  Nova checks your access before it opens any file.
+  LakeSpace checks your access before it opens any file.
 - You do not need storage passwords or keys. The stage holds the connection;
   you only use its name.
 
@@ -85,7 +85,7 @@ order_id  customer_id  order_date  amount  status
 203       3            2026-06-02  99.9    shipped
 ```
 
-Nova reads the header line of a CSV file and uses it for the column names.
+LakeSpace reads the header line of a CSV file and uses it for the column names.
 
 Read several files at once with a wildcard:
 
@@ -111,7 +111,7 @@ order_id  name
 
 ## File types
 
-Nova picks the format from the file's extension:
+LakeSpace picks the format from the file's extension:
 
 | Extension | Read as |
 | --- | --- |
@@ -126,8 +126,8 @@ SELECT * FROM @docs_qa_sql_files/stock.tsv;
 
 ## Moving from FILES()
 
-Earlier versions of Nova let you read files with the `FILES(...)` table
-function and a storage address, endpoint or keys. Nova now refuses those
+Earlier versions of LakeSpace let you read files with the `FILES(...)` table
+function and a storage address, endpoint or keys. LakeSpace now refuses those
 queries in every form: on their own, in a join or subquery, in `INSERT`,
 `CREATE TABLE ... AS`, a view, `EXPLAIN`, `DESC FILES(...)` and task bodies.
 The error is:
@@ -140,7 +140,7 @@ To move a query:
 
 1. Ask your administrator for a stage that points at the folder, or use an
    existing one. See [Stages](/docs/data/stages).
-2. Replace `FILES(...)` with the stage path. Nova picks the format from the
+2. Replace `FILES(...)` with the stage path. LakeSpace picks the format from the
    file extension, and the stage supplies the location and credentials.
 
 | Before | After |

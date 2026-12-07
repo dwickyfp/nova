@@ -10,7 +10,7 @@ A **backup** copies tables, with their data and definitions, into files. A
 
 Backups are kept in a **repository**: a folder in a [stage](/docs/data/stages)
 that holds **snapshots**. Each snapshot is one backup, with a name you choose
-and a timestamp Nova adds.
+and a timestamp LakeSpace adds.
 
 | Step | Statement |
 | --- | --- |
@@ -38,7 +38,7 @@ and a timestamp Nova adds.
 > only `ACCOUNTADMIN` may create and use repositories. Drop a repository you no
 > longer need.
 
-The examples were run in Nova as `ACCOUNTADMIN` in the database `compat_w5_db`
+The examples were run in LakeSpace as `ACCOUNTADMIN` in the database `compat_w5_db`
 with the stage `compat_w5_stage`, on these tables:
 
 ```sql
@@ -98,7 +98,7 @@ asks you to confirm it, like an unload. It runs in the background.
 | `DATABASE <db>` | The worksheet's database | The database to back up. |
 | `SNAPSHOT <name>` | (required) | The snapshot's name in the repository. |
 | `TO <repository>` | (required) | Where the snapshot goes. |
-| `ON (...)` | Every table in the database | What to back up: `TABLE t` or `TABLE t PARTITION (p1, p2)`, separated by commas. StarRocks also accepts `ALL TABLES` and views, materialized views and functions; the Nova test run covered tables. |
+| `ON (...)` | Every table in the database | What to back up: `TABLE t` or `TABLE t PARTITION (p1, p2)`, separated by commas. StarRocks also accepts `ALL TABLES` and views, materialized views and functions; the LakeSpace test run covered tables. |
 | `"type"` | `full` | Only full backups exist. |
 | `"timeout"` | `86400` (1 day) | Seconds before an unfinished backup is cancelled. |
 
@@ -170,7 +170,7 @@ CANCEL RESTORE FROM compat_w5_db;
 DROP REPOSITORY compat_w5_repo;
 ```
 
-Nova asks you to confirm. Dropping a repository removes it from the engine,
+LakeSpace asks you to confirm. Dropping a repository removes it from the engine,
 with the stored credential. The snapshot files stay in the stage folder: a
 repository created again with the same name on that folder sees them. Delete
 the folder's files on the stage's page when you no longer need the backups.

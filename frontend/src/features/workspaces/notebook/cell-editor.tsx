@@ -13,11 +13,17 @@ type MonacoEditor = Parameters<OnMount>[0];
 hljs.registerLanguage("sql", sql);
 hljs.registerLanguage("python", python);
 
-const LINE_HEIGHT = 20;
-const PADDING = 8;
+const LINE_HEIGHT = 18;
+// Frame 03: code lines are 18 px with 2 px above and below (the source block adds 4).
+const PADDING = 2;
 const MAX_HEIGHT = 560;
-/** Width of the line-number gutter, shared by Monaco and the static preview. */
+/**
+ * Frame 03 gutter, shared by Monaco and the static preview: numbers right-aligned
+ * in 36 px, then 8 px, the 2 px run-state line and 10 px before the code (x 56).
+ */
 const GUTTER_CHARS = 3;
+const NUMBERS_WIDTH = 36;
+const CODE_LEFT = 56;
 
 export type CellKeyAction = "run" | "run-next" | "run-insert" | "escape";
 
@@ -57,6 +63,7 @@ export function CellEditor({
 }) {
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(active);
+  const [decorations, setDecorations] = useState(CODE_LEFT - NUMBERS_WIDTH);
   // Monaco loads asynchronously: the static preview stays on screen until the
   // editor has painted, so opening a cell never flashes an empty box.
   const [ready, setReady] = useState(false);
@@ -110,6 +117,11 @@ export function CellEditor({
     monacoRef.current = monaco;
     appliedDark.current = null;
     syncTheme();
+    // Monaco sizes the numbers from the font; widen them to the frame's 36 px
+    // (the CSS min-width below) and let the decoration gap make up the rest.
+    // Kept in state: the Editor re-applies its options prop on every render.
+    const measured = editor.getLayoutInfo().lineNumbersWidth;
+    setDecorations(Math.max(NUMBERS_WIDTH, measured) + CODE_LEFT - NUMBERS_WIDTH - measured);
     const minHeight = minLinesFor(kind) * LINE_HEIGHT + PADDING * 2;
     // Resize in the same frame as the keystroke: waiting for a React render
     // lets Monaco scroll the new line into a too-short viewport and then jump
@@ -160,15 +172,15 @@ export function CellEditor({
         onClick={onActivate}
         onFocus={onActivate}
         className={cn(
-          "grid w-full cursor-text grid-cols-[auto_1fr] overflow-hidden text-left font-mono text-xs leading-5",
+          "grid w-full cursor-text grid-cols-[auto_1fr] overflow-hidden text-left font-mono text-xs leading-[18px]",
           !value && "text-muted-foreground",
         )}
         style={{ minHeight: height, maxHeight: MAX_HEIGHT, paddingBlock: PADDING }}
       >
         <span
           aria-hidden
-          className="pr-3 pl-2 text-right text-muted-foreground tabular-nums select-none"
-          style={{ minWidth: `calc(${GUTTER_CHARS}ch + 20px)` }}
+          className="text-right text-disabled tabular-nums select-none"
+          style={{ minWidth: NUMBERS_WIDTH, paddingRight: CODE_LEFT - NUMBERS_WIDTH, boxSizing: "content-box" }}
         >
           {lines.map((_, index) => (
             <span key={index} className="block">
@@ -184,7 +196,7 @@ export function CellEditor({
         ) : (
           <span className="min-w-0 pr-3 break-words whitespace-pre-wrap text-foreground">
             {lines.map((line, index) => (
-              <span key={index} className="block min-h-5">{line}</span>
+              <span key={index} className="block min-h-[18px]">{line}</span>
             ))}
           </span>
         )}
@@ -199,10 +211,10 @@ export function CellEditor({
       ref={wrapperRef}
       data-cell-editor
       style={{ height }}
-      className="relative min-w-0 overflow-hidden"
+      className="relative min-w-0 overflow-hidden [&_.margin-view-overlays_.line-numbers]:min-w-9"
       onFocusCapture={onActivate}
     >
-      {ready ? null : <div className="absolute inset-0 z-10 bg-card">{preview}</div>}
+      {ready ? null : <div className="absolute inset-0 z-10 bg-subtle">{preview}</div>}
       <Editor
         height="100%"
         language={language}
@@ -214,13 +226,13 @@ export function CellEditor({
         options={{
           readOnly,
           minimap: { enabled: false },
-          fontSize: 12,
-          fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace",
+          fontSize: 11,
+          fontFamily: "'Geist Mono', ui-monospace, monospace",
           lineHeight: LINE_HEIGHT,
           lineNumbers: "on",
           glyphMargin: false,
           folding: false,
-          lineDecorationsWidth: 12,
+          lineDecorationsWidth: decorations,
           lineNumbersMinChars: GUTTER_CHARS,
           automaticLayout: true,
           wordWrap: "on",

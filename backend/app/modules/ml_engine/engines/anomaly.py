@@ -11,6 +11,7 @@ from pyod.models.iforest import IForest
 
 from app.core.config import settings
 from app.modules.ml_engine.engines.base import TrainingOutput
+from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.preprocessing.memory import bounded_dense
 from app.modules.ml_engine.preprocessing.preprocessor import FeaturePreprocessor
 from app.modules.ml_engine.preprocessing.profiler import serialize_profiles
@@ -41,12 +42,14 @@ def train_anomaly(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
         if not candidates:
             raise ValueError(f"Unsupported anomaly algorithm: {spec.algorithm}")
     evaluated = []
+    progress.begin("fit")
     for name, model in candidates:
         model.fit(X)
         scores = np.asarray(model.decision_scores_, dtype=float)
         normalized = _rank_percentiles(scores)
         evaluated.append((name, model, scores, normalized))
     consensus = np.mean([item[3] for item in evaluated], axis=0)
+    progress.begin("evaluate")
     agreed = [
         (
             float(np.nan_to_num(np.corrcoef(normalized, consensus)[0, 1], nan=-1.0)),

@@ -6,7 +6,7 @@ import fnmatch
 import hashlib
 import json
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
@@ -22,6 +22,7 @@ from app.integrations.ranger.client import (
 from app.integrations.ranger.compiler import (
     compile_access_policy,
     compile_mask_policy,
+    compile_named_mask,
     compile_row_filter_policy,
     role_scope_attribute,
 )
@@ -29,6 +30,9 @@ from app.integrations.ranger.schemas import MaskType, RangerPolicy, RangerRole, 
 
 from .domain import AccessRequest, ProjectionState, RoleProjection
 from .metadata_repository import AccessControlMetadataRepository
+from .role_copy import plan_role_copy
+from .row_conditions import intersect_filters, is_managed_scope, named_predicate
+from .schemas import NamedMaskRequest
 from .security_context import SecurityContext
 
 
@@ -57,6 +61,25 @@ class AccessControlError(RuntimeError):
     pass
 
 
+
+#: Flags Ranger leaves out of a stored policy when they are false.
+_RANGER_FALSE_DEFAULTS = frozenset({"isExcludes", "isRecursive", "delegateAdmin"})
+
+
+def _ranger_canonical(value: Any) -> Any:
+    """A policy part as Ranger stores it: Ranger serializes its model without
+    empty lists, empty maps and null fields, and without false default flags,
+    so a stored mask item has no ``users: []`` that the compiled one carries."""
+    if isinstance(value, dict):
+        return {
+            key: _ranger_canonical(item)
+            for key, item in value.items()
+            if item not in (None, [], {}) and not (key in _RANGER_FALSE_DEFAULTS and item is False)
+        }
+    if isinstance(value, list):
+        return [_ranger_canonical(item) for item in value]
+    return value
+
 class AccessControlService:
     """The only write path for marker roles and Ranger authorization state."""
 
@@ -80,6 +103,8 @@ class AccessControlService:
         object_type: str,
         object_name: str,
         ranger_ids: list[int | str] | None = None,
+        membership_host: str | None = None,
+        change_summary: str | None = None,
     ) -> None:
         # Every managed access change retires cached News access proofs and
         # cached catalog visibility at once.
@@ -100,6 +125,8 @@ class AccessControlService:
             security_context_version=security.security_context_version,
             decision="ALLOW",
             ranger_policy_ids=json.dumps(ranger_ids or []),
+            membership_host=membership_host,
+            change_summary=change_summary,
         )
 
     @staticmethod
@@ -162,6 +189,36 @@ class AccessControlService:
             await self._record_projection(security, name, ProjectionState.ERROR, exc)
             raise AccessControlError("Role provisioning failed") from exc
 
+    async def copy_role(
+        self,
+        security: SecurityContext,
+        *,
+        source: str,
+        target: str,
+        description: str,
+    ) -> RoleProjection:
+        self.require_security_admin(security)
+        check_identifier(source, field="source role")
+        check_identifier(target, field="target role")
+        if (
+            "ACCOUNTADMIN" in {source.upper(), target.upper()}
+            or source.casefold() == target.casefold()
+        ):
+            raise AccessControlError("Choose different, unprotected roles")
+        source_role = await self._ranger.get_role(source)
+        if source_role is None:
+            raise AccessControlError("Source role does not exist")
+        grants, blockers = plan_role_copy(await self._ranger.list_policies(), source, target)
+        if source_role.get("roles"):
+            blockers.append("nested role memberships")
+        if blockers:
+            raise AccessControlError("Cannot copy " + ", ".join(blockers))
+        if grants:
+            raise AccessControlError(
+                "Ranger cannot verify the source revision while publishing copied grants."
+            )
+        raise AccessControlError("The source role has no exact unrestricted grants to copy.")
+
     async def drop_role(self, security: SecurityContext, name: str) -> None:
         self.require_security_admin(security)
         if name.upper() == "ACCOUNTADMIN":
@@ -213,6 +270,7 @@ class AccessControlService:
             action="GRANT_ROLE",
             object_type="ROLE_MEMBERSHIP",
             object_name=f"{role}:{username}",
+            membership_host=host,
         )
 
     async def revoke_role(
@@ -240,6 +298,7 @@ class AccessControlService:
             action="REVOKE_ROLE",
             object_type="ROLE_MEMBERSHIP",
             object_name=f"{role}:{username}",
+            membership_host=host,
         )
 
     async def grant_role_to_role(
@@ -307,9 +366,13 @@ class AccessControlService:
         database: str,
         table: str,
         accesses: list[str],
-        resource_type: Literal["database", "table", "materialized_view"] | None = None,
+        resource_type: (
+            Literal["catalog", "database", "table", "materialized_view", "function"] | None
+        ) = None,
     ) -> dict:
         self.require_security_admin(security)
+        if role.upper() == "ACCOUNTADMIN":
+            raise AccessControlError("ACCOUNTADMIN privileges are protected")
         policy = compile_access_policy(
             role=role,
             catalog=catalog,
@@ -353,9 +416,13 @@ class AccessControlService:
         database: str,
         table: str,
         accesses: list[str],
-        resource_type: Literal["database", "table", "materialized_view"] | None = None,
+        resource_type: (
+            Literal["catalog", "database", "table", "materialized_view", "function"] | None
+        ) = None,
     ) -> None:
         self.require_security_admin(security)
+        if role.upper() == "ACCOUNTADMIN":
+            raise AccessControlError("ACCOUNTADMIN privileges are protected")
         desired = compile_access_policy(
             role=role,
             catalog=catalog,
@@ -428,8 +495,8 @@ class AccessControlService:
         )
         # LakeSpace's intent is committed before Ranger changes. An outcome that is
         # not confirmed stays PENDING and is reported for verification.
-        await self._record_data_scope(
-            security, principal, role, bindings, policy, None, ProjectionState.PENDING
+        await self._prepare_row_filter(
+            security, policy, assignment=(principal, role, bindings),
         )
         await self._ranger.put_user_attributes(principal, attributes)
         try:
@@ -449,6 +516,183 @@ class AccessControlService:
             object_name=policy.name,
             ranger_ids=[result["id"]] if result.get("id") is not None else [],
         )
+        return result
+
+    async def _prepare_row_filter(
+        self,
+        security: SecurityContext,
+        policy: RangerPolicy,
+        *,
+        assignment: tuple[str, str, list[tuple[str, str, list[str]]]] | None = None,
+        named: tuple[str, str] | None = None,
+    ) -> None:
+        async with metadata_db().transaction(security) as conn:
+            repo = AccessControlMetadataRepository(conn, security)
+            # Serialize first insert as well as edits. PENDING fences the Ranger call after commit.
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (policy.name,)
+            )
+            current = await repo.get_policy_state(policy.name)
+            if current and current["state"] not in {"ACTIVE", "PROPAGATING"}:
+                raise AccessControlError("The current row filter needs verification before editing")
+            live = await self._ranger.get_policy(policy.name)
+            if current and not live:
+                raise AccessControlError("The stored row filter is missing from Ranger")
+            item = policy.row_filter_policy_items[0]
+            scope = None
+            conditions: dict[str, str] = {}
+            if live:
+                items = live.get("rowFilterPolicyItems") or []
+                if (
+                    not live.get("isEnabled", True)
+                    or len(items) != 1
+                    or items[0].get("roles") != item.roles
+                    or items[0].get("conditions")
+                    or items[0].get("users")
+                    or items[0].get("groups")
+                    or int(live.get("policyType", 0)) != 2
+                    or any(live.get(key) for key in ("policyConditions", "validitySchedules"))
+                    or live.get("resources") != policy.to_api()["resources"]
+                    or items[0].get("accesses")
+                    != policy.to_api()["rowFilterPolicyItems"][0]["accesses"]
+                ):
+                    raise AccessControlError("The existing row filter cannot be safely combined")
+                expression = items[0].get("rowFilterInfo", {}).get("filterExpr")
+                if not isinstance(expression, str) or not expression.strip():
+                    raise AccessControlError("The existing row filter has no predicate")
+                definitions = current.get("row_filter_definitions") if current else None
+                if definitions is None:
+                    if not is_managed_scope(expression, item.roles[0]):
+                        raise AccessControlError(
+                            "The existing scope is not a recognized managed predicate"
+                        )
+                    scope = expression
+                else:
+                    scope = definitions["scope"]
+                    conditions = dict(definitions["named"])
+                    if expression != intersect_filters(scope, conditions):
+                        raise AccessControlError("The stored row filter differs from Ranger")
+            if assignment:
+                scope = item.row_filter_info.filter_expr
+                principal, role, bindings = assignment
+                for dimension, _, values in bindings:
+                    existing = await repo.get_data_scope(principal, role, dimension)
+                    await repo.put_data_scope(
+                        principal,
+                        role,
+                        dimension,
+                        values,
+                        state=ProjectionState.PENDING,
+                        expected_revision=existing["metadata_revision"] if existing else None,
+                    )
+            if named:
+                name, predicate = named
+                if name in conditions:
+                    raise AccessControlError(
+                        "A rule with this name already exists on the role and table"
+                    )
+                conditions[name] = predicate
+            item.row_filter_info.filter_expr = intersect_filters(scope, conditions)
+            await repo.put_policy_state(
+                policy.name,
+                {**policy.to_api(), "id": (live or {}).get("id"), "guid": (live or {}).get("guid")},
+                ProjectionState.PENDING,
+                expected_revision=current["metadata_revision"] if current else None,
+                row_filter_definitions={"scope": scope, "named": conditions},
+            )
+
+    async def add_row_condition(
+        self,
+        security: SecurityContext,
+        *,
+        name: str,
+        role: str,
+        catalog: str,
+        database: str,
+        table: str,
+        condition: str,
+    ) -> dict:
+        self.require_security_admin(security)
+        for value in (name, role, catalog, database, table):
+            check_identifier(value)
+        try:
+            column, predicate = named_predicate(condition)
+        except ValueError as exc:
+            raise AccessControlError(str(exc)) from exc
+        if not await self._ranger.get_role(role):
+            raise AccessControlError("The role does not exist in Ranger")
+        metadata = await _admin("catalog_metadata").execute(
+            f"SELECT COLUMN_NAME FROM `{catalog}`.information_schema.columns "
+            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND COLUMN_NAME=%s",
+            [database, table, column],
+        )
+        if not metadata["rows"]:
+            raise AccessControlError("The row filter column does not exist")
+        policy = compile_row_filter_policy(
+            role=role, catalog=catalog, database=database, table=table, bindings=[]
+        )
+        await self._prepare_row_filter(security, policy, named=(name, predicate))
+        try:
+            result = await self._ranger.put_policy(policy)
+        except RangerConflictError:
+            await self._record_policy_state(security, policy, None, ProjectionState.ERROR)
+            raise
+        await self._record_policy_state(security, policy, result, ProjectionState.PROPAGATING)
+        await self._audit_admin(
+            security,
+            action="CREATE_ROW_CONDITION",
+            object_type="RANGER_ROW_FILTER",
+            object_name=name,
+            change_summary=f"Row filter {predicate} for {role}",
+            ranger_ids=[result["id"]] if result.get("id") else [],
+        )
+        return result
+
+    async def list_rule_definitions(self, security: SecurityContext) -> list[dict]:
+        self.require_security_admin(security)
+        policies = await self.list_managed_policies()
+        async with metadata_db().transaction(security) as conn:
+            cursor = await conn.execute(
+                "SELECT policy_name,row_filter_definitions,mask_definition,metadata_revision "
+                "FROM nova_meta.config_security_policies WHERE (row_filter_definitions IS NOT NULL "
+                "OR mask_definition IS NOT NULL) AND state IN ('ACTIVE','PROPAGATING')"
+            )
+            definitions = {row["policy_name"]: row for row in await cursor.fetchall()}
+        result = []
+        for policy in policies:
+            row = definitions.get(policy["name"]) or {}
+            mask = row.get("mask_definition")
+            if mask and self._same_mask(policy, compile_named_mask(**mask).to_api()):
+                result.append({**policy, "name": mask["name"], "mask_definition": mask,
+                               "metadata_revision": row["metadata_revision"]})
+                continue
+            definition = row.get("row_filter_definitions")
+            if not definition or not definition["named"]:
+                result.append(policy)
+                continue
+            items = policy.get("rowFilterPolicyItems", [])
+            if len(items) != 1 or items[0].get("rowFilterInfo", {}).get(
+                "filterExpr"
+            ) != intersect_filters(
+                definition["scope"],
+                definition["named"],
+            ):
+                result.append(policy)
+                continue
+            parts = dict(definition["named"])
+            if definition["scope"]:
+                parts[policy["name"]] = definition["scope"]
+            for name, predicate in parts.items():
+                result.append(
+                    {
+                        **policy,
+                        "id": f"{policy['id']}/{name}",
+                        "name": name,
+                        "rowFilterPolicyItems": [
+                            {**items[0], "rowFilterInfo": {"filterExpr": predicate}}
+                        ],
+                    }
+                )
         return result
 
     async def _validate_scope(
@@ -499,6 +743,84 @@ class AccessControlService:
         columns = {str(row[0]) for row in metadata["rows"]}
         if not columns or any(column not in columns for _, column, _ in bindings):
             raise AccessControlError("Scope table or column does not exist")
+
+    async def save_named_mask(self, security: SecurityContext, body: NamedMaskRequest) -> dict:
+        self.require_security_admin(security)
+        if any(role.upper() == "ACCOUNTADMIN" for role in body.roles):
+            raise AccessControlError("ACCOUNTADMIN privileges are protected")
+        definition = body.model_dump(exclude={"expected_revision"})
+        policy = compile_named_mask(**definition)
+        available = {item["name"] for item in await self._ranger.list_roles()}
+        if not set(body.roles + body.except_roles) <= available:
+            raise AccessControlError("One or more selected roles no longer exist")
+        async with metadata_db().transaction(security) as conn:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (policy.name,),
+            )
+            repo = AccessControlMetadataRepository(conn, security)
+            current = await repo.get_policy_state(policy.name)
+            live = await self._ranger.get_policy(policy.name)
+            if current:
+                if (current["metadata_revision"] != body.expected_revision
+                        or current["state"] not in {"ACTIVE", "PROPAGATING"}
+                        or not current.get("mask_definition") or not live):
+                    raise AccessControlError("This mask changed or needs verification")
+                previous = compile_named_mask(**current["mask_definition"]).to_api()
+                if not self._same_mask(live, previous):
+                    raise AccessControlError("The mask in Ranger differs from its saved definition")
+            elif live or body.expected_revision is not None:
+                raise AccessControlError("The current mask cannot be edited as a named rule")
+            await repo.put_policy_state(
+                policy.name, {**policy.to_api(), "id": (live or {}).get("id"),
+                              "guid": (live or {}).get("guid")},
+                ProjectionState.PENDING, expected_revision=body.expected_revision,
+                mask_definition=definition,
+            )
+        try:
+            result = await self._ranger.put_policy(policy)
+        except RangerConflictError:
+            await self._record_policy_state(security, policy, None, ProjectionState.ERROR)
+            raise
+        await self._record_policy_state(security, policy, result, ProjectionState.PROPAGATING)
+        await self._audit_admin(
+            security, action="CHANGE_MASK" if current else "CREATE_MASK",
+            object_type="RANGER_MASK_POLICY", object_name=body.name,
+            change_summary=self._mask_changes(current, definition),
+            ranger_ids=[result["id"]] if result.get("id") is not None else [],
+        )
+        return result
+
+    @staticmethod
+    def _mask_changes(previous: dict | None, definition: dict) -> str:
+        old = (previous or {}).get("mask_definition") or {}
+        if not old:
+            return f"Mask {definition['column']} on {definition['database']}.{definition['table']}"
+        changes = []
+        for field, label in (("roles", "For roles"), ("except_roles", "Except roles")):
+            before, after = set(old[field]), set(definition[field])
+            if after - before:
+                changes.append(f"{label}: added {', '.join(sorted(after - before))}")
+            if before - after:
+                changes.append(f"{label}: removed {', '.join(sorted(before - after))}")
+        for field, label in (("mask_type", "Show values as"), ("column", "Column")):
+            if old[field] != definition[field]:
+                changes.append(f"{label}: {old[field]} → {definition[field]}")
+        return ". ".join(changes) or "Saved mask"
+
+    @staticmethod
+    def _same_mask(live: dict, expected: dict) -> bool:
+        if any(live.get(key) for key in ("conditions", "policyConditions", "validitySchedules",
+                                         "additionalResources", "zoneName")):
+            return False
+        return all(
+            _ranger_canonical(live.get(key, default)) == _ranger_canonical(expected[key])
+            for key, default in (
+                ("name", ""), ("service", ""), ("policyType", 0), ("policyPriority", 0),
+                ("isEnabled", True), ("resources", {}), ("dataMaskPolicyItems", []),
+                ("policyItems", []), ("denyPolicyItems", []), ("allowExceptions", []),
+                ("denyExceptions", []), ("rowFilterPolicyItems", []),
+            )
+        )
 
     async def put_mask(
         self,
@@ -666,7 +988,11 @@ class AccessControlService:
                             "OBJECT_NAME": ",".join(
                                 resources.get("table", {}).get("values", [])
                             ),
-                            "OBJECT_TYPE": "TABLE",
+                            "OBJECT_TYPE": next(
+                                (key.upper() for key in ("table", "materialized_view", "database",
+                                                         "catalog") if key in resources),
+                                "OTHER",
+                            ),
                             "PRIVILEGE_TYPE": str(access.get("type", "")).upper(),
                             "IS_GRANTABLE": "NO",
                             "POLICY_NAME": policy.get("name"),

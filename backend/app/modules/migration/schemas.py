@@ -308,6 +308,7 @@ class MigrationJobStatus(BaseModel):
     source: str
     databases: list[str]
     status: str
+    cancel_requested: bool = False
     error_code: str | None = None
     current_database: str | None = None
     results: list[MigrationJobDatabaseResult] = Field(default_factory=list)

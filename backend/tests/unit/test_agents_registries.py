@@ -270,7 +270,7 @@ def test_generate_thread_title_uses_the_prompt_and_question(monkeypatch) -> None
     captured: dict = {}
 
     class _Provider:
-        async def resolve(self, *, provider_id=None, model=None):
+        async def resolve(self, *, provider_id=None, model=None, for_agent=False):
             captured["resolved"] = (provider_id, model)
             return object()
 
@@ -300,7 +300,7 @@ def test_generate_thread_title_falls_back_on_provider_error(monkeypatch) -> None
     from app.modules.agents import router as agents_router
 
     class _Provider:
-        async def resolve(self, *, provider_id=None, model=None):
+        async def resolve(self, *, provider_id=None, model=None, for_agent=False):
             raise RuntimeError("no provider")
 
     monkeypatch.setattr(agents_router, "assistant_provider", _Provider())

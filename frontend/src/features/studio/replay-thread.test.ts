@@ -189,3 +189,67 @@ describe("replayThread", () => {
     expect(turns[0].answer).toBe("a");
   });
 });
+
+describe("a table the role could not read (L9)", () => {
+  const refusal = { object: "finance_db.gl_adjustments", role: "ANALYST", roles_with_access: ["FINANCE"] };
+  const expected = { object: "finance_db.gl_adjustments", role: "ANALYST", roles: ["FINANCE"] };
+
+  it("replays a stored tool step as Denied with its access card", () => {
+    const [turn] = replayThread([
+      user("Margin with GL adjustments"),
+      assistant("Without GL adjustments…", [
+        {
+          kind: "tool",
+          name: "query_execute",
+          preview: "SELECT * FROM finance_db.gl_adjustments",
+          arguments: {},
+          status: "failed",
+          error: "The database denied this query for your user.",
+          access_denied: refusal,
+        },
+      ]),
+    ]);
+    const step = turn.steps.find((item) => item.kind === "tool");
+    expect(step?.status).toBe("denied");
+    expect(step?.access).toEqual(expected);
+  });
+
+  it("replays a protocol v2 journal the same way", () => {
+    const data = (seq: number, rest: Record<string, unknown>) => ({ run_id: "run-a", seq, ...rest });
+    const [turn] = replayThread([
+      user("Margin with GL adjustments"),
+      assistant("", [
+        {
+          kind: "event_journal",
+          protocol_version: 2,
+          events: [
+            { event: "run.started", data: data(0, { protocol_version: 2, role: "ANALYST" }) },
+            { event: "part.start", data: data(1, { part_id: "run-a#0", type: "tool", tool_call_id: "c1", tool_name: "query_execute", classification: "read_only" }) },
+            { event: "tool.status", data: data(2, { part_id: "run-a#0", status: "failed", reason: "The database denied this query for your user.", access_denied: refusal }) },
+            { event: "part.end", data: data(3, { part_id: "run-a#0", state: "error" }) },
+          ],
+        },
+      ]),
+    ]);
+    const step = turn.steps.find((item) => item.kind === "tool");
+    expect(step?.status).toBe("denied");
+    expect(step?.access).toEqual(expected);
+  });
+
+  it("keeps a saved answer's follow-up questions from its journal (L5)", () => {
+    const [turn] = replayThread([
+      user("Why did refunds rise in Surabaya?"),
+      assistant("Refunds doubled after the courier change.", [
+        {
+          kind: "event_journal",
+          protocol_version: 2,
+          events: [
+            { event: "run.started", data: { run_id: "run-a", seq: 0, protocol_version: 2, role: "ANALYST" } },
+            { event: "suggestions", data: { run_id: "run-a", seq: 1, suggestions: ["Show refunds by courier", "Compare damaged-on-arrival by city"] } },
+          ],
+        },
+      ]),
+    ]);
+    expect(turn.suggestions).toEqual(["Show refunds by courier", "Compare damaged-on-arrival by city"]);
+  });
+});

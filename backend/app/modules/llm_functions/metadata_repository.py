@@ -72,3 +72,14 @@ class LLMUsageMetadataRepository:
             (start, end, limit),
         )
         return list(await cursor.fetchall())
+
+    async def function_calls(self, start: datetime, end: datetime) -> dict[str, int]:
+        """Calls per AI function between ``start`` and ``end`` (administrators only)."""
+        await self._bound()
+        cursor = await self.connection.execute(
+            "SELECT UPPER(function_name) AS function_name,SUM(request_count)::bigint AS calls "
+            "FROM nova_meta.usage_llm_functions WHERE recorded_at>=%s AND recorded_at<%s "
+            "GROUP BY UPPER(function_name)",
+            (start, end),
+        )
+        return {row["function_name"]: int(row["calls"]) for row in await cursor.fetchall()}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from typing import Any
@@ -11,6 +12,7 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
+from app.common.audit_origin import CLIENT_LABELS
 from app.common.audit_text import fit_audit_text
 from app.common.sql_guard import redact_sql_credentials
 from app.core.exceptions import LakeSpaceException
@@ -70,6 +72,10 @@ class AuditEvent:
     execution_purpose: str | None = None
     ip_address: str | None = None
     client_ip: str | None = None
+    membership_host: str | None = None
+    client_category: str | None = None
+    deny_reason: str | None = None
+    change_summary: str | None = None
 
     def __post_init__(self) -> None:
         limits = {
@@ -89,7 +95,14 @@ class AuditEvent:
             "execution_purpose": 16,
             "ip_address": 45,
             "client_ip": 45,
+            "membership_host": 255,
+            "change_summary": 512,
         }
+        if self.client_category is not None and self.client_category not in CLIENT_LABELS:
+            raise ValueError("Unknown audit client category")
+        if self.deny_reason is not None:
+            _text(self.deny_reason, 512)
+            object.__setattr__(self, "deny_reason", redact_sql_credentials(self.deny_reason))
         for name in ("event_type", "action", "object_type", "object_name", "status"):
             if not getattr(self, name):
                 raise ValueError("Missing audit field")
@@ -191,7 +204,8 @@ _READ_COLUMNS = frozenset(
     {"log_id", "record_id", "query_id", "event_type", "event_time", "user_name",
      "object_type", "object_name", "action", "sql_text", "status", "error_message",
      "duration_ms", "rows_affected", "session_id", "file_id", "database_name",
-     "schema_name", "active_role", "engine_query_ids"}
+     "schema_name", "active_role", "engine_query_ids", "decision", "ranger_policy_ids",
+     "execution_purpose", "principal_type"}
 )
 _MAX_READ_ROWS = 10_000
 
@@ -208,6 +222,17 @@ def _instant(value: datetime | str | None) -> datetime | None:
     if not isinstance(value, datetime):
         raise ValueError("Invalid audit time filter")
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+_AUDIT_RESULT = """CASE
+    WHEN upper(status) IN ('DENIED','REFUSED','FORBIDDEN') OR upper(decision) IN ('DENY','DENIED')
+        THEN 'Refused'
+    WHEN upper(status)='SUCCESS' AND event_type='query' AND decision='MASK_APPLIED'
+        AND jsonb_typeof(engine_query_ids)='array' AND engine_query_ids<>'[]'::jsonb THEN 'Masked'
+    WHEN upper(status)='SUCCESS' AND upper(decision)='ALLOW' THEN 'Allowed'
+    WHEN upper(status)='SUCCESS' THEN 'Succeeded'
+    WHEN upper(status) IN ('ERROR','FAILED') THEN 'Failed'
+    ELSE coalesce(nullif(initcap(lower(status)),''),'Unknown') END"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,10 +255,18 @@ class AuditFilter:
     sql_contains: str | None = None
     #: Statement text containing any of these literal, case-insensitive words.
     sql_contains_any: tuple[str, ...] = ()
+    result: str | None = None
+    users: tuple[str, ...] = ()
+    change_kind: str | None = None
+    change_search: str | None = None
+    rule_changes_only: bool = False
     sql_present: bool = False
     #: Only statements run from a Workspace file (a worksheet tab), not the
     #: queries a notebook runtime, a MySQL client or an agent sends.
     file_present: bool = False
+    #: ``(database, relation)``: statements naming ``database.relation``, or the
+    #: bare ``relation`` when run in that database (Explorer "View all").
+    names_relation: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
         for name in ("event_type", "user_name", "status", "action", "object_name",
@@ -241,6 +274,16 @@ class AuditFilter:
             value = getattr(self, name)
             if value is not None:
                 _text(value, 4096)
+        if self.change_kind not in {None, "Created", "Changed", "Removed"}:
+            raise ValueError("Invalid change kind")
+        if self.change_search is not None:
+            _text(self.change_search, 256)
+        if self.result not in {None, "Allowed", "Masked", "Refused", "Succeeded", "Failed"}:
+            raise ValueError("Unknown audit result")
+        if len(self.users) > 100:
+            raise ValueError("Too many user filters")
+        for user in self.users:
+            _text(user, 128)
         for name in ("since", "until", "through"):
             object.__setattr__(self, name, _instant(getattr(self, name)))
         if self.min_duration_ms is not None and (
@@ -251,6 +294,12 @@ class AuditFilter:
             raise ValueError("Invalid audit text filter")
         for word in self.sql_contains_any:
             _text(word, 256)
+        if self.names_relation is not None and (
+            not isinstance(self.names_relation, tuple) or len(self.names_relation) != 2
+            or not all(isinstance(p, str) and _IDENTIFIER.fullmatch(p)
+                       for p in self.names_relation)
+        ):
+            raise ValueError("Invalid audit relation filter")
 
     def where(self) -> tuple[str, list[Any]]:
         conditions: list[str] = []
@@ -269,6 +318,25 @@ class AuditFilter:
             if value is not None:
                 conditions.append(f"event_time{operator}%s")
                 params.append(value)
+        if self.result:
+            conditions.append(f"({_AUDIT_RESULT})=%s")
+            params.append(self.result)
+        if self.rule_changes_only:
+            conditions.append("event_type='security_admin' AND status='SUCCESS' AND "
+                              "object_type IN ('RANGER_POLICY','RANGER_ROW_FILTER',"
+                              "'RANGER_MASK_POLICY')")
+        if self.change_kind:
+            conditions.append("CASE WHEN split_part(upper(action),'_',1)='CREATE' THEN 'Created' "
+                              "WHEN split_part(upper(action),'_',1) IN ('DELETE','DROP','REVOKE') "
+                              "THEN 'Removed' ELSE 'Changed' END=%s")
+            params.append(self.change_kind)
+        if self.change_search:
+            conditions.append("strpos(lower(concat_ws(' ',user_name,object_name,action,"
+                              "change_summary)),lower(%s))>0")
+            params.append(self.change_search)
+        if self.users:
+            conditions.append("user_name=ANY(%s)")
+            params.append(list(self.users))
         if self.sql_contains:
             conditions.append("strpos(sql_text,%s)>0")
             params.append(self.sql_contains)
@@ -282,7 +350,23 @@ class AuditFilter:
             conditions.append("sql_text IS NOT NULL")
         if self.file_present:
             conditions.append("file_id IS NOT NULL")
+        if self.names_relation is not None:
+            # The same rule as the Explorer usage counts: qualified anywhere,
+            # bare only in its own database. Identifiers are [A-Za-z0-9_] only.
+            database, relation = self.names_relation
+            conditions.append(
+                "(sql_text ~* %s OR ((database_name IS NULL OR lower(database_name)=lower(%s))"
+                " AND sql_text ~* %s))"
+            )
+            params.extend([
+                rf"(^|[^\w.`])`?{database}`?\s*\.\s*`?{relation}`?([^\w`]|$)",
+                database,
+                rf"(^|[^\w.`])`?{relation}`?([^\w`]|$)",
+            ])
         return (" AND ".join(conditions) or "TRUE"), params
+
+
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_]{1,128}")
 
 
 class InvalidAuditFilter(LakeSpaceException):
@@ -338,6 +422,32 @@ class AuditReader:
             [*params, limit, offset],
         )
 
+    async def audit_page(
+        self, selection: AuditFilter, *, limit: int, offset: int,
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 500 or offset < 0:
+            raise ValueError("Invalid audit page")
+        where, params = selection.where()
+        return await self._fetch(
+            "SELECT log_id,query_id,event_type,event_time,user_name,active_role,principal_type,"
+            "object_type,object_name,action,sql_text,status,duration_ms,rows_affected,session_id,"
+            "database_name,schema_name,file_id,execution_purpose,ranger_policy_ids,client_category,deny_reason,"
+            "change_summary,"
+            "(SELECT name FROM nova_meta.config_workspace_entries entry "
+            "WHERE entry.id=a.file_id AND NOT entry.is_deleted) AS file_name,"
+            f"{_AUDIT_RESULT} AS result FROM nova_meta.audit_log a WHERE {where} "
+            "ORDER BY event_time DESC,log_id DESC LIMIT %s OFFSET %s", [*params, limit, offset],
+        )
+
+    async def audit_people(self, selection: AuditFilter) -> list[dict[str, Any]]:
+        where, params = selection.where()
+        return await self._fetch(
+            "SELECT user_name,CASE WHEN bool_and(principal_type='USER') THEN 'USER' ELSE 'SERVICE' "
+            "END AS principal_type,count(*) AS count FROM nova_meta.audit_log "
+            f"WHERE {where} AND user_name IS NOT NULL GROUP BY user_name "
+            "ORDER BY principal_type,user_name", params,
+        )
+
     async def summary(self, selection: AuditFilter) -> dict[str, Any]:
         """Count, mean duration (``None`` without durations) and outcome counts."""
         where, params = selection.where()
@@ -366,6 +476,82 @@ class AuditReader:
             f"FROM nova_meta.audit_log WHERE {where} GROUP BY period ORDER BY period",
             params,
         )
+
+    async def role_nesting_grants(self, edges: list[str]) -> dict[str, dict[str, Any]]:
+        """Latest recorded grant for each current edge, excluding superseded grants."""
+        if not edges:
+            return {}
+        rows = await self._fetch(
+            "SELECT DISTINCT ON (object_name) object_name,action,user_name,event_time "
+            "FROM nova_meta.audit_log WHERE event_type='security_admin' "
+            "AND object_type='ROLE_HIERARCHY' AND status='SUCCESS' "
+            "AND action IN ('GRANT_ROLE_TO_ROLE','REVOKE_ROLE_FROM_ROLE') "
+            "AND object_name=ANY(%s) ORDER BY object_name,event_time DESC,log_id DESC",
+            [edges],
+        )
+        return {
+            row["object_name"]: {"granted_by": row["user_name"], "granted_at": row["event_time"]}
+            for row in rows if row["action"] == "GRANT_ROLE_TO_ROLE"
+        }
+
+    async def current_creation(self, kind: str, identity: str) -> dict[str, Any] | None:
+        if kind not in {"role", "user"}:
+            raise ValueError("Unsupported directory object")
+        rows = await self._fetch(
+            "SELECT event_time,user_name,lower(action) AS action FROM nova_meta.audit_log "
+            "WHERE event_type='security_admin' AND status='SUCCESS' AND lower(object_type)=%s "
+            "AND object_name=%s AND lower(action)=ANY(%s) "
+            "ORDER BY event_time DESC,log_id DESC LIMIT 1",
+            [kind, identity, [f"create_{kind}", f"drop_{kind}"]],
+        )
+        return rows[0] if rows and rows[0]["action"] == f"create_{kind}" else None
+
+    async def recent_activity(self, username: str, created_at: datetime) -> list[dict[str, Any]]:
+        return await self._fetch(
+            "WITH recent AS (SELECT event_time,event_type,database_name,active_role,object_name "
+            "FROM nova_meta.audit_log WHERE user_name=%s AND status='SUCCESS' "
+            "AND event_time>=greatest(%s,now()-interval '30 days') "
+            "AND (event_type IN ('login','query') OR "
+            "(event_type='viz' AND action='VIEW_DASHBOARD'))) "
+            "SELECT event_time,label FROM (SELECT max(event_time) AS event_time, "
+            "'Ran ' || count(*) || CASE WHEN count(*)=1 THEN ' query' ELSE ' queries' END "
+            "|| coalesce(' on '||nullif(database_name,''),'') AS label FROM recent "
+            "WHERE event_type='query' GROUP BY database_name,date_trunc('day',event_time) "
+            "UNION ALL SELECT event_time,'Signed in'||"
+            "coalesce(' as '||nullif(active_role,'PUBLIC'),'') "
+            "FROM recent WHERE event_type='login' UNION ALL SELECT event_time, "
+            "'Viewed dashboard'||coalesce(' '||(SELECT v.definition->>'title' "
+            "FROM nova_meta.viz_revisions v WHERE v.resource_id::text=r.object_name "
+            "ORDER BY revision DESC LIMIT 1),'') FROM recent r WHERE event_type='viz') activity "
+            "ORDER BY event_time DESC LIMIT 3", [username, created_at],
+        )
+
+    async def role_use(self, role: str, users: list[str]) -> dict[str, datetime]:
+        rows = await self._fetch(
+            "SELECT user_name,max(event_time) AS last_used FROM nova_meta.audit_log "
+            "WHERE active_role=%s AND user_name=ANY(%s) AND event_type='query' "
+            "AND status='SUCCESS' "
+            "GROUP BY user_name", [role, users],
+        )
+        return {row["user_name"]: row["last_used"] for row in rows}
+
+    async def membership_grants(self, edges: list[str], host: str) -> dict[str, dict[str, Any]]:
+        if not edges:
+            return {}
+        rows = await self._fetch(
+            "SELECT DISTINCT ON (object_name) object_name,action,user_name,event_time,"
+            "membership_host "
+            "FROM nova_meta.audit_log WHERE event_type='security_admin' "
+            "AND object_type='ROLE_MEMBERSHIP' AND status='SUCCESS' "
+            "AND action IN ('GRANT_ROLE','REVOKE_ROLE') AND object_name=ANY(%s) "
+            "AND (membership_host=%s OR membership_host IS NULL) "
+            "ORDER BY object_name,event_time DESC,log_id DESC",
+            [edges, host],
+        )
+        return {
+            row["object_name"]: {"granted_by": row["user_name"], "granted_at": row["event_time"]}
+            for row in rows if row["action"] == "GRANT_ROLE" and row["membership_host"] == host
+        }
 
     async def latest_by_user(self, selection: AuditFilter) -> dict[str, datetime]:
         """The newest matching event time per user."""

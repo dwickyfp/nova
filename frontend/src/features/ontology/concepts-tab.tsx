@@ -1,6 +1,19 @@
 import { useDeferredValue, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { BookText, Search as SearchIcon } from 'lucide-react'
+import {
+  BookText,
+  Box,
+  CalendarClock,
+  Play,
+  Workflow,
+  Layers,
+  type LucideIcon,
+  Ruler,
+  Search as SearchIcon,
+  ShieldCheck,
+  Sigma,
+  Target,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -15,21 +28,27 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ontologyApi, type Scope } from './api'
+import { ContextChip, IconTile, ListRow, ListRows, toneFor } from '@/features/intelligence/lake-kit'
+import { ontologyApi, type ConceptKind, type Scope } from './api'
 import { ConceptSheet } from './concept-detail'
 import { KIND_LABELS, useDomains, useOntologyKey } from './model'
 import { BootstrapDialog, ConceptDialog } from './proposal-forms'
 
 const ALL = '__all__'
+
+const KIND_ICONS: Partial<Record<ConceptKind, LucideIcon>> = {
+  METRIC: Sigma,
+  MEASURE: Ruler,
+  DIMENSION: Layers,
+  BUSINESS_ENTITY: Box,
+  TERM: BookText,
+  POLICY: ShieldCheck,
+  GOAL: Target,
+  BUSINESS_EVENT_TYPE: CalendarClock,
+  ACTION_TYPE: Play,
+  PROCESS: Workflow,
+}
 
 export function ConceptsTab() {
   const [scope, setScope] = useState<Scope>('current')
@@ -105,11 +124,11 @@ export function ConceptsTab() {
           <Button variant='outline' onClick={() => setDrafting(true)}>
             Draft from a Semantic View
           </Button>
-          <Button onClick={() => setProposing(true)}>Propose a concept</Button>
+          <Button variant='outline' onClick={() => setProposing(true)}>Propose a concept</Button>
         </div>
       </div>
 
-      <p className='text-xs text-muted-foreground'>
+      <p className='type-caption text-muted-foreground'>
         {scope === 'current'
           ? concepts.data?.release_id
             ? `Release ${concepts.data.release_id}: the definitions Studio uses now.`
@@ -150,51 +169,49 @@ export function ConceptsTab() {
           />
         )
       ) : (
-        <div className='overflow-x-auto rounded-md border'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Concept</TableHead>
-                <TableHead>Kind</TableHead>
-                <TableHead className='hidden md:table-cell'>Unit</TableHead>
-                <TableHead className='hidden lg:table-cell'>Other names</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.map((concept) => (
-                <TableRow key={concept.id}>
-                  <TableCell className='max-w-96'>
-                    <button
-                      type='button'
-                      className='w-full rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-                      onClick={() => setSelected(concept.id)}
-                    >
-                      <span className='block truncate font-medium'>{concept.qualified_name}</span>
-                      <span className='block truncate text-xs text-muted-foreground'>
-                        {concept.label}
-                      </span>
-                    </button>
-                  </TableCell>
-                  <TableCell>
-                    <span className='flex items-center gap-2'>
-                      {KIND_LABELS[concept.kind]}
-                      {concept.status === 'DEPRECATED' ? (
-                        <StatusBadge tone='neutral'>Deprecated</StatusBadge>
-                      ) : null}
-                    </span>
-                  </TableCell>
-                  <TableCell className='hidden md:table-cell'>{concept.unit ?? ''}</TableCell>
-                  <TableCell className='hidden max-w-64 truncate text-muted-foreground lg:table-cell'>
-                    {concept.aliases.join(', ')}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <ListRows>
+          {list.map((concept) => (
+            <ListRow
+              key={concept.id}
+              selected={selected === concept.id}
+              onClick={() => setSelected(concept.id)}
+              tile={
+                <IconTile
+                  icon={KIND_ICONS[concept.kind] ?? BookText}
+                  tone={toneFor(concept.qualified_name.split('.')[0])}
+                  size={28}
+                />
+              }
+              name={
+                <button
+                  type='button'
+                  className='max-w-full truncate rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setSelected(concept.id)
+                  }}
+                >
+                  {concept.qualified_name}
+                </button>
+              }
+              description={`${concept.label} · ${KIND_LABELS[concept.kind]}`}
+              chip={
+                concept.aliases.length ? (
+                  <ContextChip label='Also' value={concept.aliases.join(', ')} />
+                ) : null
+              }
+              stats={concept.unit ? [{ label: 'Unit', value: concept.unit }] : []}
+              end={
+                <StatusBadge tone={concept.status === 'DEPRECATED' ? 'neutral' : 'success'}>
+                  {concept.status === 'DEPRECATED' ? 'Deprecated' : 'Approved'}
+                </StatusBadge>
+              }
+            />
+          ))}
+        </ListRows>
       )}
       {concepts.data?.truncated ? (
-        <p className='text-xs text-muted-foreground'>
+        <p className='type-caption text-muted-foreground'>
           Showing the first {list.length} concepts. Search or choose a domain to narrow the list.
         </p>
       ) : null}

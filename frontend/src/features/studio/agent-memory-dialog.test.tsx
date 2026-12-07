@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StudioAccountMenu } from "./studio-account-menu";
+import { useRef, useState } from "react";
+import { AgentMemoryDialog } from "./agent-memory-dialog";
 import "@/styles/index.css";
 
 vi.mock("@/components/sign-out-dialog", () => ({ SignOutDialog: () => null }));
@@ -10,19 +11,29 @@ vi.mock("@/context/theme-provider", () => ({
   useTheme: () => ({ theme: "dark", setTheme: vi.fn() }),
 }));
 
+// The dialog is opened from an agent's Improve tab; LakeStudio lists the same
+// memories under Capabilities › Memory.
 function MemoryMenu() {
-  return <StudioAccountMenu
-    identity={{ username: "memory_owner", roles: ["analyst"], active_role: "analyst", warehouses: [], active_warehouse: null }}
-    memoryAgentId="sales"
-    collapsed
-    onIdentityChange={() => {}}
-  />;
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={trigger} type="button" onClick={() => setOpen(true)}>Memory</button>
+      <AgentMemoryDialog
+        agentId="sales"
+        open={open}
+        onOpenChange={setOpen}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          trigger.current?.focus();
+        }}
+      />
+    </>
+  );
 }
 
 async function openMemory() {
-  await page.getByRole("button", { name: "memory_owner", exact: true }).click();
-  await expect.element(page.getByRole("menuitem", { name: "Information", exact: true })).not.toBeInTheDocument();
-  await page.getByRole("menuitem", { name: "Memory", exact: true }).click();
+  await page.getByRole("button", { name: "Memory", exact: true }).click();
   await expect.element(page.getByRole("dialog", { name: "Agent memory", exact: true })).toBeVisible();
 }
 
@@ -122,7 +133,7 @@ describe("AgentMemoryDialog", () => {
     await expect.poll(() => document.querySelector('[role="alertdialog"]')).toBeNull();
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
-    await expect.element(page.getByRole("button", { name: "memory_owner", exact: true })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: "Memory", exact: true })).toHaveFocus();
   });
 
   it("keeps the memory dialog inside a narrow viewport", async () => {

@@ -327,11 +327,11 @@ gateway path with the app grammar disabled.
 
 ## Local parse paths kept until step 11
 
-Checked against the source on 7 December 2026: every consumer that runs on
-the LakeSpace engine asks `analyze`, `AnalyzeExpressions`,
-`AnalyzeAutopilotQuery` or `VerifySemanticQuery`. No app path on the LakeSpace
-engine calls the app grammar, so no consumer was left to move. Each local
-parse that remains is kept until the grammar is deleted at W5 step 11 for one
+Checked against the source on 7 December 2026: apart from the four paths in
+the "Open" row below, which arrive with the LakeSpace redesign branch, every
+consumer that runs on the LakeSpace engine asks `analyze`,
+`AnalyzeExpressions`, `AnalyzeAutopilotQuery` or `VerifySemanticQuery`. Each
+other local parse is kept until the grammar is deleted at W5 step 11 for one
 of these reasons.
 
 | Reason | Consumers |
@@ -340,6 +340,8 @@ of these reasons.
 | Only on the app's own StarRocks executor or planner | `streams/sql.py`, `task_orchestration/lowering.py`, `task_orchestration/ddl.py` and `stream_when.compile_when` (LakeSpace task DDL comes from the `task` and `task_alter` details), `query/dialect/`, the destructive-confirmation parse in `sql_pipeline.py` (LakeSpace callers turn the check off or confirm), held worksheet runs and remembered settings (`worksheet_session.py`; a LakeSpace script discards remembered state) |
 | StarRocks data or tools that retire with StarRocks | Ranger policy migration tokenizer, AI function UDF comparison (R9), the legacy catalog lineage harvester and drain (sealed before the switch), the Migration Connector's `FILES()` allowance, Autopilot patched-FE acceptance, the `ai_usage.py` lexer (LakeSpace counts `AI_FUNCTION` audit events) |
 | R8 | `pipes/definition.py`, `sql.py`, `storage.py`, `views.py`: pipes run on the gateway through `pipes/gateway.py` |
+| Open: parses on both engines, moves to `analyze` on the caller's session before step 11 | The bound-table check of an agent's `table_query` (`agents/tools/table_query.py`; the query itself still runs in the caller's gateway session, which authorizes it), grant names in chat (`assistant/chat_grants.py`), a task graph's read and write tables (`task_orchestration/router.py`, `statement_lineage`), and the literal-free audit statement display (`monitoring/audit_projection.py`, which moves to the gateway's redacted statement text) |
+| Imports a name model or helper only; parses nothing | `agents/resources.py` (the `TableName` model and system schema names; columns come from the engine's catalog provider), `viz/calculated.py` (the backtick quoting helper) |
 | Load, not call | The API and the MySQL proxy import the grammar at start through the StarRocks engine adapter and `sql_frontend/parameters.py`; `warm_parser` runs only on StarRocks |
 
 `backend/tests/unit/test_app_parser_users.py` lists every module outside

@@ -424,8 +424,13 @@ class NotebookRuntimeWorker:
             )
         if runtime.nova_attached:
             runtime.nova_error = ""
+        python = result.get("python")
+        runtime.python_version = python if isinstance(python, str) else ""
         await state.update(
-            runtime.id, nova_attached=runtime.nova_attached, nova_error=runtime.nova_error
+            runtime.id,
+            nova_attached=runtime.nova_attached,
+            nova_error=runtime.nova_error,
+            python_version=runtime.python_version,
         )
         return result
 
@@ -739,7 +744,9 @@ class NotebookRuntimeWorker:
         variables: list[dict[str, Any]] | None = None
         try:
             await self._rotate_if_needed(runtime, job)
-            await self.call(runtime, kernel_calls.begin(execution_id))
+            await self.call(
+                runtime, kernel_calls.begin(execution_id, database=job.get("database"))
+            )
             status, message = await self._run_user_code(runtime, job, collector)
             if status != "lost":
                 try:

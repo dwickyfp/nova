@@ -120,7 +120,7 @@ function DecisionWorkspace({ epoch, ...props }: Props & { epoch: number }) {
           ) : !compatibility ? (
             <p role="alert" className="text-sm text-destructive">
               This deployment does not report scenario compatibility. Refresh
-              after Nova is updated.
+              after LakeSpace is updated.
             </p>
           ) : !definition || !resolved ? (
             <p className="text-sm text-muted-foreground">

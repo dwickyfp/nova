@@ -1,392 +1,359 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  FileText,
-  MessageSquare,
-  Plug,
-  Plus,
-  Search,
-  Upload,
-} from "lucide-react";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { Book, Info, Pencil, Power, Sparkles, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth-store";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { skillsApi, studioApi, type Skill } from "@/features/agents/api";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { skillsApi, type Skill } from "@/features/agents/api";
 import { SkillEditor } from "./skill-editor";
 import { skillDocument } from "./skill-document";
-import { SkillUpload } from "./skill-upload";
+import { SkillUploadMain, SkillUploadPanel, useSkillDraft } from "./skill-upload";
+import { CAPABILITY_LABEL, CAPABILITY_TABS, type CapabilityTab } from "./capability-tabs";
+import {
+  capabilitiesApi,
+  capabilityKeys,
+  compactCount,
+  useMemorySummary,
+  type CapabilitySkill,
+} from "./capabilities-api";
+import {
+  Chip,
+  DangerDialog,
+  EmptyState,
+  IconTile,
+  LoadError,
+  Note,
+  RowMenu,
+  SearchField,
+} from "./capability-parts";
+import { ConnectorsTab } from "./capability-connectors";
+import { MemoryTab } from "./capability-memory";
+
+/**
+ * Capabilities (frames C1–C4): Skills and MCP Connectors are what Astro can
+ * do, Memory is what Astro knows about you. A page header with underline tabs,
+ * a toolbar, then list rows (skills), connector rows or the memory table.
+ * Upload a skill (C2) is a page of its own beside a "Verify your skill" panel.
+ */
+export type { CapabilityTab };
 
 export function StudioCapabilities({
   onCreateWithChat,
   creatingChat = false,
+  tab: controlledTab,
+  onTabChange,
+  memoryAgentId = null,
+  memoryAgentName = null,
 }: {
   onCreateWithChat: () => void;
   creatingChat?: boolean;
+  /** The open page, when the caller owns it (the breadcrumb names it). */
+  tab?: CapabilityTab;
+  onTabChange?: (tab: CapabilityTab) => void;
+  /** The agent a new "This agent" memory belongs to; null before one is chosen. */
+  memoryAgentId?: string | null;
+  memoryAgentName?: string | null;
 }) {
-  const [tab, setTab] = useState("skills");
-  const [search, setSearch] = useState("");
-  const [editor, setEditor] = useState<{
-    document: string;
-    id?: string;
-  } | null>(null);
-  const [deleting, setDeleting] = useState<Skill | null>(null);
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const queryClient = useQueryClient();
+  const [ownTab, setOwnTab] = useState<CapabilityTab>("skills");
+  const tab = controlledTab ?? ownTab;
+  const setTab = (next: CapabilityTab) => {
+    setOwnTab(next);
+    onTabChange?.(next);
+  };
   const owner = useAuthStore((state) => state.auth.user?.username);
-  const securityEpoch = useAuthStore((state) => state.securityEpoch);
+  const epoch = useAuthStore((state) => state.securityEpoch);
   const skills = useQuery({
-    queryKey: ["studio", "skills", owner],
-    queryFn: skillsApi.personal,
+    queryKey: capabilityKeys.skills(owner, epoch),
+    queryFn: capabilitiesApi.skills,
   });
-  const caps = useQuery({
-    queryKey: ["studio", "capabilities", owner, securityEpoch],
-    queryFn: studioApi.capabilities,
-    enabled: tab !== "skills",
+  const connectors = useQuery({
+    queryKey: capabilityKeys.connectors(owner, epoch),
+    queryFn: capabilitiesApi.connectors,
   });
-  const remove = useMutation({
-    mutationFn: (id: string) => skillsApi.remove(id),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["studio", "skills"] }),
-        queryClient.invalidateQueries({ queryKey: ["studio", "capabilities"] }),
-        queryClient.invalidateQueries({ queryKey: ["skills"] }),
-      ]);
-      setDeleting(null);
-      toast.success("Skill deleted");
-    },
-  });
-  const query = search.trim().toLowerCase();
-  const visibleSkills = (skills.data?.skills ?? []).filter(
-    (skill) =>
-      skill.source !== "builtin" &&
-      `${skill.name} ${skill.description}`.toLowerCase().includes(query),
-  );
-  const connectors = (caps.data?.connectors ?? []).filter((connector) =>
-    `${connector.name} ${connector.description}`.toLowerCase().includes(query),
-  );
+  const memory = useMemorySummary();
+  const draft = useSkillDraft();
+  const counts: Partial<Record<CapabilityTab, number>> = {
+    skills: skills.data?.count,
+    connectors: connectors.data?.count,
+    memory: memory.data?.count,
+  };
+  const activeTab = tab === "upload" ? "skills" : tab;
 
   return (
-    <>
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <aside className="shrink-0 border-b bg-sidebar px-3 py-5 md:w-60 md:border-r md:border-b-0 md:py-8">
-          <h1 className="px-3 text-lg font-heading">Capabilities</h1>
-          <nav
-            aria-label="Capability categories"
-            className="mt-5 flex flex-wrap gap-1 md:mt-7 md:flex-col"
-          >
-            {[
-              { id: "skills", label: "Skills" },
-              { id: "connectors", label: "MCP Connectors" },
-            ].map((item) => (
-              <Button
-                key={item.id}
-                variant="ghost"
-                aria-current={tab === item.id ? "page" : undefined}
-                className={cn(
-                  "h-auto justify-start px-3 py-3 md:w-full",
-                  tab === item.id && "bg-accent text-accent-foreground",
-                )}
-                onClick={() => {
-                  setTab(item.id);
-                  setSearch("");
-                }}
-              >
-                {item.label}
-              </Button>
-            ))}
-          </nav>
-        </aside>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-6 md:px-10 md:py-8 xl:px-20">
-          <div
-            className={cn(
-              "flex flex-wrap items-start justify-between gap-4 pb-8",
-              tab === "skills" && "border-b",
-            )}
-          >
-            <div>
-              <h2 id="capability-heading" className="text-lg font-heading">
-                {tab === "skills" ? "Your skills" : "MCP Connectors"}
-              </h2>
-              {tab === "connectors" ? (
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Internal MCP connectors managed by your administrator.
-                </p>
-              ) : null}
-            </div>
-            {tab !== "schedules" ? (
-              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-                <div className="relative min-w-0 flex-1 sm:w-40">
-                  <Search
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-                  />
-                  <Input
-                    aria-label={
-                      tab === "skills" ? "Search skills" : "Search connectors"
-                    }
-                    placeholder="Search"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    className="border-transparent bg-muted pl-9 shadow-none"
-                  />
-                </div>
-                {tab === "skills" ? (
-                  <SkillCreateMenu
-                    onChat={onCreateWithChat}
-                    onUpload={() => setUploadOpen(true)}
-                    creatingChat={creatingChat}
-                  >
-                    <Button variant="secondary" className="shadow-none">
-                      <Plus aria-hidden="true" className="size-4" />
-                      Create
-                    </Button>
-                  </SkillCreateMenu>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          {tab === "skills" ? (
-            <section aria-labelledby="capability-heading">
-              {skills.isPending ? (
-                <p
-                  role="status"
-                  className="py-10 text-sm text-muted-foreground"
-                >
-                  Loading your skills…
-                </p>
-              ) : skills.isError ? (
-                <LoadError
-                  label="Your skills could not be loaded."
-                  retry={() => void skills.refetch()}
-                />
-              ) : visibleSkills.length ? (
-                <ul className="divide-y">
-                  {visibleSkills.map((skill) => (
-                    <li
-                      key={skill.skill_id}
-                      className="flex flex-wrap items-center gap-3 py-5"
-                    >
-                      <FileText
-                        aria-hidden="true"
-                        className="size-5 shrink-0 text-muted-foreground"
-                      />
-                      <button
-                        className="min-w-0 flex-1 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                        onClick={() =>
-                          setEditor({
-                            document: skillDocument(skill),
-                            id: skill.skill_id,
-                          })
-                        }
-                      >
-                        <span className="block break-words text-sm font-medium">
-                          {skill.name}
-                        </span>
-                        <span className="mt-1 block break-words text-sm leading-relaxed text-muted-foreground">
-                          {skill.description}
-                        </span>
-                      </button>
-                      <Button
-                        variant="ghost"
-                        className="min-h-11 text-muted-foreground"
-                        aria-label={`Delete ${skill.name}`}
-                        onClick={() => {
-                          remove.reset();
-                          setDeleting(skill);
-                        }}
-                      >
-                        Delete
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              ) : query ? (
-                <p className="py-12 text-sm text-muted-foreground">
-                  No skills match your search.
-                </p>
-              ) : (
-                <div className="mx-auto w-full max-w-sm py-12 md:pt-24">
-                  <h3 className="text-lg font-medium">
-                    Get started with skills
-                  </h3>
-                  <SkillCreateMenu
-                    onChat={onCreateWithChat}
-                    onUpload={() => setUploadOpen(true)}
-                    creatingChat={creatingChat}
-                  >
-                    <Button
-                      variant="outline"
-                      className="mt-4 h-auto w-full flex-col items-start gap-3 whitespace-normal p-4 text-left shadow-none"
-                    >
-                      <span className="flex items-center gap-2">
-                        <FileText aria-hidden="true" className="size-4" />
-                        Create a skill
-                      </span>
-                      <span className="text-sm font-normal leading-relaxed text-muted-foreground">
-                        Turn everyday tasks into workflows Nova can repeat.
-                      </span>
-                    </Button>
-                  </SkillCreateMenu>
-                </div>
-              )}
-            </section>
-          ) : (
-            <section aria-labelledby="capability-heading">
-              {caps.isPending ? (
-                <p
-                  role="status"
-                  className="py-10 text-sm text-muted-foreground"
-                >
-                  Loading connectors…
-                </p>
-              ) : caps.isError ? (
-                <LoadError
-                  label="Connectors could not be loaded."
-                  retry={() => void caps.refetch()}
-                />
-              ) : connectors.length ? (
-                <ul className="divide-y">
-                  {connectors.map((connector) => (
-                    <li
-                      key={connector.server_id}
-                      className="flex items-start gap-4 py-5"
-                    >
-                      <Plug
-                        aria-hidden="true"
-                        className="mt-1 size-5 shrink-0 text-muted-foreground"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <h3 className="break-words text-sm font-medium">
-                          {connector.name}
-                        </h3>
-                        <p className="mt-1 break-words text-sm text-muted-foreground">
-                          {connector.description}
-                        </p>
-                      </div>
-                      <span className="text-xs text-muted-foreground">
-                        {connector.is_active ? "Listed" : "Disabled"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <div className="py-12">
-                  <h3 className="text-sm font-medium">
-                    {query
-                      ? "No connectors match your search"
-                      : "No internal connectors yet"}
-                  </h3>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {query
-                      ? "Try another name."
-                      : "Connectors will appear here when your administrator adds them to the internal catalog."}
-                  </p>
-                </div>
-              )}
-            </section>
-          )}
-        </div>
-      </div>
-      {uploadOpen ? <SkillUpload onClose={() => setUploadOpen(false)} /> : null}
-      {editor ? (
-        <SkillEditor
-          initialDocument={editor.document}
-          skillId={editor.id}
-          onClose={() => setEditor(null)}
-        />
-      ) : null}
-      <Dialog
-        open={Boolean(deleting)}
-        onOpenChange={(open) => {
-          if (!open && !remove.isPending) setDeleting(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete skill?</DialogTitle>
-            <DialogDescription>
-              Delete {deleting?.name} from your skills. Your agents will no
-              longer be able to load it.
-            </DialogDescription>
-          </DialogHeader>
-          {remove.error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {remove.error.message}
+    <div className={cn("flex min-h-0 flex-1", tab === "upload" && "max-lg:flex-col max-lg:overflow-y-auto")}>
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", tab === "upload" && "max-lg:flex-none")}>
+        <header className="flex shrink-0 items-center gap-2.5 px-5 pt-4 pb-2.5">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h1 className="type-title-page text-foreground">Capabilities</h1>
+            <p className="type-caption text-muted-foreground">
+              What Astro can do and what it knows about you. All three shape every chat.
             </p>
-          ) : null}
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setDeleting(null)}
-              disabled={remove.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => deleting && remove.mutate(deleting.skill_id)}
-            >
-              {remove.isPending ? "Deleting…" : "Delete skill"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
-function LoadError({ label, retry }: { label: string; retry: () => void }) {
-  return (
-    <div role="alert" className="flex flex-wrap items-center gap-3 py-10">
-      <p className="text-sm">{label}</p>
-      <Button variant="outline" onClick={retry}>
-        Retry
-      </Button>
+          </div>
+        </header>
+        <Tabs value={activeTab} onValueChange={(next) => setTab(next as CapabilityTab)} className="shrink-0 gap-0">
+          {/* SPEC tabs: 32 px including the bottom rule, as the design draws it. */}
+          <div className="h-8 border-b border-border px-5">
+            <TabsList aria-label="Capability categories" className="h-full gap-[18px] border-b-0">
+              {CAPABILITY_TABS.map((id) => (
+                <TabsTrigger key={id} value={id} className="gap-[5px]">
+                  {CAPABILITY_LABEL[id]}
+                  {counts[id] !== undefined ? (
+                    <span className="type-caption text-muted-foreground tabular-nums">{counts[id]}</span>
+                  ) : null}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+        </Tabs>
+        {tab === "upload" ? null : (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-3.5 pb-5">
+            {tab === "memory" ? (
+              <MemoryTab agentId={memoryAgentId} agentName={memoryAgentName} />
+            ) : tab === "connectors" ? (
+              <ConnectorsTab query={connectors} />
+            ) : (
+              <SkillsTab
+                query={skills}
+                onUpload={() => setTab("upload")}
+                onCreateWithChat={onCreateWithChat}
+                creatingChat={creatingChat}
+              />
+            )}
+          </div>
+        )}
+        {tab === "upload" ? <SkillUploadMain draft={draft} /> : null}
+      </div>
+      {tab === "upload" ? <SkillUploadPanel draft={draft} onDone={() => setTab("skills")} /> : null}
     </div>
   );
 }
 
-function SkillCreateMenu({
-  children,
-  onChat,
+type SkillsQuery = UseQueryResult<Awaited<ReturnType<typeof capabilitiesApi.skills>>>;
+
+const SOURCE_LABEL = (skill: CapabilitySkill) =>
+  skill.source === "mine"
+    ? "Mine"
+    : skill.source === "builtin"
+      ? "Built-in"
+      : `Shared · ${skill.shared_with ?? "Team"}`;
+
+function SkillsTab({
+  query,
   onUpload,
+  onCreateWithChat,
   creatingChat,
 }: {
-  children: React.ReactNode;
-  onChat: () => void;
+  query: SkillsQuery;
   onUpload: () => void;
+  onCreateWithChat: () => void;
   creatingChat: boolean;
 }) {
+  const [search, setSearch] = useState("");
+  const [editor, setEditor] = useState<{ document: string; id: string } | null>(null);
+  const [deleting, setDeleting] = useState<CapabilitySkill | null>(null);
+  const queryClient = useQueryClient();
+  const owner = useAuthStore((state) => state.auth.user?.username);
+  const epoch = useAuthStore((state) => state.securityEpoch);
+  const key = capabilityKeys.skills(owner, epoch);
+  const invalidate = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["studio", "capability-skills"] }),
+      queryClient.invalidateQueries({ queryKey: ["studio", "skills"] }),
+      queryClient.invalidateQueries({ queryKey: ["studio", "capabilities"] }),
+      queryClient.invalidateQueries({ queryKey: ["skills"] }),
+    ]);
+  const toggle = useMutation({
+    mutationFn: async ({ name, enabled }: { name: string; enabled: boolean }) => {
+      const skills = query.data?.skills ?? [];
+      const disabled = skills
+        .filter((skill) => (skill.name === name ? !enabled : !skill.enabled))
+        .map((skill) => skill.name);
+      return capabilitiesApi.savePreferences({ disabled_skills: disabled });
+    },
+    onMutate: ({ name, enabled }) => {
+      queryClient.setQueryData(key, (current: typeof query.data) =>
+        current
+          ? { ...current, skills: current.skills.map((s) => (s.name === name ? { ...s, enabled } : s)) }
+          : current,
+      );
+    },
+    onError: (error) => {
+      toast.error(error.message || "The skill could not be turned on or off");
+      void invalidate();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => skillsApi.remove(id),
+    onSuccess: async () => {
+      await invalidate();
+      setDeleting(null);
+      toast.success("Skill deleted");
+    },
+  });
+  const openEditor = async (skill: CapabilitySkill) => {
+    if (!skill.skill_id) return;
+    const personal = await queryClient.fetchQuery({
+      queryKey: ["studio", "skills", owner],
+      queryFn: skillsApi.personal,
+    });
+    const stored = personal.skills.find((row: Skill) => row.skill_id === skill.skill_id);
+    if (stored) setEditor({ document: skillDocument(stored), id: stored.skill_id });
+  };
+  const words = search.trim().toLowerCase();
+  const visible = (query.data?.skills ?? []).filter((skill) =>
+    `${skill.name} ${skill.description}`.toLowerCase().includes(words),
+  );
+
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={onChat} disabled={creatingChat}>
-          <MessageSquare aria-hidden="true" />
-          {creatingChat ? "Opening chat…" : "Create with chat"}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onUpload}>
+    <>
+      <div className="flex min-h-[26px] flex-wrap items-center gap-2">
+        <SearchField label="Search skills" value={search} onChange={setSearch} />
+        <span className="flex-1" />
+        <Button variant="outline" size="sm" onClick={onUpload}>
           <Upload aria-hidden="true" />
           Upload a skill
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </Button>
+        <Button size="sm" onClick={onCreateWithChat} disabled={creatingChat}>
+          <Sparkles aria-hidden="true" />
+          {creatingChat ? "Opening chat…" : "Create with chat"}
+        </Button>
+      </div>
+      <section aria-label="Skills" className="flex flex-col gap-3">
+        {query.isPending ? (
+          <p role="status" className="py-6 type-body text-muted-foreground">
+            Loading your skills…
+          </p>
+        ) : query.isError ? (
+          <LoadError label="Your skills could not be loaded." retry={() => void query.refetch()} />
+        ) : visible.length ? (
+          <ul className="flex flex-col gap-1.5">
+            {visible.map((skill) => (
+              <SkillRow
+                key={`${skill.source}:${skill.name}`}
+                skill={skill}
+                onOpen={skill.source === "mine" ? () => void openEditor(skill) : undefined}
+                onToggle={(enabled) => toggle.mutate({ name: skill.name, enabled })}
+                onDelete={() => {
+                  remove.reset();
+                  setDeleting(skill);
+                }}
+              />
+            ))}
+          </ul>
+        ) : words ? (
+          <p className="py-6 type-body text-muted-foreground">No skills match your search.</p>
+        ) : (
+          <EmptyState
+            icon={<Book aria-hidden="true" />}
+            title="Get started with skills"
+            description="Turn everyday tasks into workflows Astro can repeat. Create one in a chat or upload a SKILL.md."
+          />
+        )}
+        <Note icon={<Info aria-hidden="true" />}>
+          Shared skills are read-only here. Turning one off hides it from your chats only.
+        </Note>
+      </section>
+      {editor ? (
+        <SkillEditor initialDocument={editor.document} skillId={editor.id} onClose={() => setEditor(null)} />
+      ) : null}
+      <DangerDialog
+        open={Boolean(deleting)}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        title="Delete skill?"
+        description={`${deleting?.name ?? "This skill"} will be removed from your chats. Chats that used it keep their answers.`}
+        confirm="Delete skill"
+        busyLabel="Deleting…"
+        busy={remove.isPending}
+        error={remove.error?.message}
+        onConfirm={() => deleting?.skill_id && remove.mutate(deleting.skill_id)}
+        width={460}
+        top={250}
+      />
+    </>
+  );
+}
+
+/** `K.listRow` for a skill: 52 high, radius 12, padding 0 10 0 12, gap 14. */
+function SkillRow({
+  skill,
+  onOpen,
+  onToggle,
+  onDelete,
+}: {
+  skill: CapabilitySkill;
+  onOpen?: () => void;
+  onToggle: (enabled: boolean) => void;
+  onDelete: () => void;
+}) {
+  const used = skill.used_30d > 0 ? compactCount(skill.used_30d) : "—";
+  const identity = (
+    <>
+      <span className="truncate type-body-medium text-foreground">{skill.name}</span>
+      <span className="truncate type-caption text-muted-foreground">{skill.description}</span>
+    </>
+  );
+  return (
+    <li className="flex h-[52px] items-center gap-3.5 rounded-xl border border-border bg-surface ps-3 pe-2.5">
+      <IconTile tone={skill.source === "mine" ? "lake" : skill.source === "builtin" ? "slate" : "teal"}>
+        {skill.source === "builtin" ? <Sparkles aria-hidden="true" /> : <Book aria-hidden="true" />}
+      </IconTile>
+      {onOpen ? (
+        <button
+          type="button"
+          onClick={onOpen}
+          className="flex min-w-0 flex-1 flex-col rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:w-[400px] md:flex-none"
+        >
+          {identity}
+        </button>
+      ) : (
+        <div className="flex min-w-0 flex-1 flex-col md:w-[400px] md:flex-none">{identity}</div>
+      )}
+      <span className="hidden w-[200px] shrink-0 items-center md:flex">
+        <Chip label="Source" value={SOURCE_LABEL(skill)} />
+      </span>
+      <span className="hidden min-w-0 flex-1 items-center md:flex">
+        <span className="flex h-9 w-[72px] flex-col">
+          <span className="type-caption text-muted-foreground">Used · 30 d</span>
+          <span className="flex h-5 items-baseline">
+            <span className={used === "—" ? "type-figure-small text-muted-foreground" : "type-figure-small text-foreground tabular-nums"}>
+              {used}
+            </span>
+          </span>
+        </span>
+      </span>
+      <span className="flex w-[90px] shrink-0 items-center justify-end gap-3">
+        <Switch
+          checked={skill.enabled}
+          onCheckedChange={onToggle}
+          aria-label={`Use ${skill.name} in your chats`}
+        />
+        <RowMenu label={`Actions for ${skill.name}`}>
+          {skill.source === "mine" ? (
+            <>
+              <DropdownMenuItem onSelect={onOpen}>
+                <Pencil aria-hidden="true" />
+                Edit
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                <Trash2 aria-hidden="true" />
+                Delete
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <DropdownMenuItem onSelect={() => onToggle(!skill.enabled)}>
+              <Power aria-hidden="true" />
+              {skill.enabled ? "Turn off in my chats" : "Turn on in my chats"}
+            </DropdownMenuItem>
+          )}
+        </RowMenu>
+      </span>
+    </li>
   );
 }

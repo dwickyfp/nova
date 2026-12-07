@@ -74,6 +74,18 @@ export interface RunCounts {
   total: number;
   success: number;
   failed: number;
+  /** Average wall time of successful runs; null before the first success. */
+  avg_duration_ms?: number | null;
+  /** Runs started in the last 24 hours and the 24 hours before. */
+  runs_day?: number;
+  runs_prev_day?: number;
+  failed_day?: number;
+  failed_prev_day?: number;
+  /** Successful and finished runs in the last 30 days and the 30 before. */
+  success_30d?: number;
+  finished_30d?: number;
+  success_prev_30d?: number;
+  finished_prev_30d?: number;
 }
 
 export interface GraphSummary {
@@ -93,6 +105,8 @@ export interface GraphSummary {
   created_at: string | null;
   /** `SUSPENDED` graphs run only when someone runs them (Run, EXECUTE TASK). */
   lifecycle_state?: LifecycleState;
+  /** Next scheduled start of a started cron or interval graph (UTC). */
+  next_run_at?: string | null;
 }
 
 export type LifecycleState = "STARTED" | "SUSPENDED";
@@ -202,6 +216,12 @@ export const runGraph = (graphId: string): Promise<GraphRunResponse> =>
     `${BASE}/graphs/${encodeURIComponent(graphId)}/runs`,
   );
 
+/** Delete task: drops every task of the graph, children first, as the active role. */
+export const dropGraph = (graphId: string) =>
+  api.post<{ graph_id: string; dropped: string[] }>(
+    `${BASE}/graphs/${encodeURIComponent(graphId)}/drop`,
+  );
+
 export const fetchTaskSQL = (
   graphId: string,
   taskId: string,
@@ -263,3 +283,15 @@ export const fetchGraphRun = async (
     `${BASE}/runs/${encodeURIComponent(graphRunId)}`,
     signal,
   );
+
+export function fetchSchedulePreview(
+  cron: string,
+  timezone: string,
+  signal: AbortSignal,
+) {
+  const params = new URLSearchParams({ cron, timezone });
+  return api.request<string[]>(
+    "/task-orchestration/schedule-preview?" + params,
+    { signal },
+  );
+}

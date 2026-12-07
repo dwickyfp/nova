@@ -77,6 +77,20 @@ class StarRocksError(LakeSpaceException):
         self.overloaded = overloaded
 
     @property
+    def access_denied(self) -> bool:
+        return self.engine_code in {1044, 1142, 1143, 1227, 5203, 5204}
+
+    @property
+    def deny_reason(self) -> str | None:
+        # Protocol codes describe the scope of the denial without echoing SQL or values.
+        return {
+            1044: "The engine denied access to the database.",
+            1142: "The engine denied the command on the table.",
+            1143: "The engine denied the command on the column.",
+            1227: "The engine requires an additional privilege for this command.",
+        }.get(self.engine_code) if self.engine_code is not None else None
+
+    @property
     def engine_unavailable(self) -> bool:
         """The engine could not be reached, had no capacity or was overloaded:
         not a refusal of the request."""

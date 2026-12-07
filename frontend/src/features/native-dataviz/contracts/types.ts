@@ -32,9 +32,115 @@ export type AxisStyle = {
   "include_zero"?: boolean;
 };
 
+export type Bookmark = {
+  "bookmark_id": string;
+  "name": string;
+  "page_id"?: string | null;
+  "data"?: boolean;
+  "display"?: boolean;
+  "filters"?: Array<BookmarkFilter>;
+  "hidden"?: Array<string>;
+};
+
+export type BookmarkFilter = {
+  "filter_id": string;
+  "values"?: Array<StringValue | IntegerValue | DecimalValue | FloatValue | BooleanValue | DateValue | TimestampValue | null>;
+  "relative"?: RelativeWindow | null;
+};
+
+export type BookmarksReplace = {
+  "op"?: "bookmarks.replace";
+  "bookmarks": Array<Bookmark>;
+};
+
 export type BooleanValue = {
   "type"?: "boolean";
   "value": boolean;
+};
+
+export type ButtonElement = {
+  "element_id": string;
+  "name"?: string;
+  "geometry": Geometry;
+  "locked"?: boolean;
+  "hidden"?: boolean;
+  "decorative"?: boolean;
+  "style"?: ElementStyle;
+  "kind"?: "button";
+  "action"?: "bookmark";
+  "states": Array<ButtonState>;
+  "tooltip"?: string;
+  "selected_fill"?: "background" | "card" | "muted" | "accent" | "brand" | "primary" | "foreground" | "muted-foreground" | "border" | "surface-border" | "success" | "warning" | "destructive" | "chart-1" | "chart-2" | "chart-3" | "chart-4" | "chart-5" | "chart-6" | "chart-7" | "chart-8" | "chart-9";
+  "selected_text"?: "background" | "card" | "muted" | "accent" | "brand" | "primary" | "foreground" | "muted-foreground" | "border" | "surface-border" | "success" | "warning" | "destructive" | "chart-1" | "chart-2" | "chart-3" | "chart-4" | "chart-5" | "chart-6" | "chart-7" | "chart-8" | "chart-9";
+};
+
+export type ButtonState = {
+  "label": string;
+  "icon"?: "activity" | "arrow-down" | "arrow-down-right" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-up-right" | "award" | "banknote" | "briefcase" | "building-2" | "calendar" | "car" | "chart-bar" | "chart-column" | "chart-line" | "chart-pie" | "circle-alert" | "circle-check" | "circle-x" | "clock" | "cloud" | "credit-card" | "database" | "dollar-sign" | "droplet" | "factory" | "flag" | "fuel" | "gauge" | "globe" | "graduation-cap" | "heart" | "heart-pulse" | "house" | "info" | "leaf" | "lightbulb" | "lock" | "mail" | "map" | "map-pin" | "message-square" | "package" | "percent" | "phone" | "plane" | "receipt" | "rotate-ccw" | "server" | "shield-check" | "ship" | "shopping-bag" | "shopping-cart" | "sparkles" | "star" | "store" | "sun" | "target" | "thumbs-down" | "thumbs-up" | "timer" | "trending-down" | "trending-up" | "triangle-alert" | "trophy" | "truck" | "user" | "user-check" | "users" | "wallet" | "warehouse" | "zap" | null;
+  "bookmark_id": string;
+};
+
+export type CalculatedField = {
+  "calculation_id": string;
+  "name": string;
+  "dataset_id": string;
+  "formula": string;
+  "format"?: NumberFormat;
+  "description"?: string;
+};
+
+export type CalculationCheck = {
+  "revision": number;
+  "draft"?: boolean;
+  "context": QueryContext;
+  "formula": string;
+  "name"?: string | null;
+  "preview_by"?: string | null;
+  "preview_window"?: CalculationWindow | null;
+};
+
+export type CalculationDraft = {
+  "formula": string;
+  "notes"?: Array<string>;
+  "scope"?: string;
+  "check": CalculationResult;
+};
+
+export type CalculationDraftRequest = {
+  "revision": number;
+  "draft"?: boolean;
+  "context": QueryContext;
+  "description": string;
+  "name"?: string | null;
+  "preview_by"?: string | null;
+  "preview_window"?: CalculationWindow | null;
+};
+
+export type CalculationProblem = {
+  "message": string;
+  "start": number;
+  "end": number;
+};
+
+export type CalculationResult = {
+  "valid": boolean;
+  "returns"?: string | null;
+  "level"?: "row" | "aggregate" | null;
+  "references"?: Array<string>;
+  "problem"?: CalculationProblem | null;
+  "preview"?: DatasetQueryResult | null;
+  "total"?: DatasetQueryResult | null;
+  "window"?: CalculationWindow | null;
+};
+
+export type CalculationWindow = {
+  "field_id": string;
+  "relative": RelativeWindow;
+};
+
+export type CalculationsReplace = {
+  "op"?: "calculations.replace";
+  "calculations": Array<CalculatedField>;
 };
 
 export type CanvasGrid = {
@@ -78,7 +184,7 @@ export type ChartDefinition = {
   "title": string;
   "dataset_id": string;
   "dataset_revision": number;
-  "visual": "kpi" | "bar" | "line" | "area" | "combo" | "pie" | "scatter" | "heatmap" | "calendar_heatmap" | "histogram" | "funnel" | "gauge" | "table" | "pivot" | "treemap" | "sankey" | "waterfall" | "boxplot" | "map";
+  "visual": "kpi" | "bar" | "line" | "area" | "combo" | "pie" | "scatter" | "heatmap" | "calendar_heatmap" | "histogram" | "funnel" | "gauge" | "table" | "pivot" | "treemap" | "sankey" | "waterfall" | "boxplot" | "map" | "bar_list";
   "encoding": CartesianEncoding | SingleMeasureEncoding | CategoryEncoding | ScatterEncoding | HeatmapEncoding | DistributionEncoding | TableEncoding | HierarchyEncoding | FlowEncoding | MapEncoding;
   "filters"?: FilterTree | null;
   "style"?: ChartStyle;
@@ -118,6 +224,8 @@ export type ChartStyle = {
   "show_axis_titles"?: boolean;
   "palette"?: "neutral" | "categorical" | "single_tone";
   "description"?: string;
+  "subtitle"?: string;
+  "icon"?: "activity" | "arrow-down" | "arrow-down-right" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-up-right" | "award" | "banknote" | "briefcase" | "building-2" | "calendar" | "car" | "chart-bar" | "chart-column" | "chart-line" | "chart-pie" | "circle-alert" | "circle-check" | "circle-x" | "clock" | "cloud" | "credit-card" | "database" | "dollar-sign" | "droplet" | "factory" | "flag" | "fuel" | "gauge" | "globe" | "graduation-cap" | "heart" | "heart-pulse" | "house" | "info" | "leaf" | "lightbulb" | "lock" | "mail" | "map" | "map-pin" | "message-square" | "package" | "percent" | "phone" | "plane" | "receipt" | "rotate-ccw" | "server" | "shield-check" | "ship" | "shopping-bag" | "shopping-cart" | "sparkles" | "star" | "store" | "sun" | "target" | "thumbs-down" | "thumbs-up" | "timer" | "trending-down" | "trending-up" | "triangle-alert" | "trophy" | "truck" | "user" | "user-check" | "users" | "wallet" | "warehouse" | "zap" | null;
   "conditional_formats"?: Array<ConditionalFormat>;
 };
 
@@ -136,9 +244,11 @@ export type ChartWidget = {
 export type ConditionalFormat = {
   "field_id": string;
   "kind": "scale" | "rule";
-  "operator"?: "gt" | "gte" | "lt" | "lte" | "eq" | null;
+  "operator"?: "gt" | "gte" | "lt" | "lte" | "eq" | "between" | null;
   "value"?: DecimalValue | null;
+  "maximum"?: DecimalValue | null;
   "tone"?: "accent" | "positive" | "negative" | "warning";
+  "effect"?: "fill" | "value" | "border_and_value";
 };
 
 export type ConnectorElement = {
@@ -154,6 +264,11 @@ export type ConnectorElement = {
   "end": ElementEndpoint | DatumEndpoint | PointEndpoint;
   "head"?: "none" | "arrow" | "dot";
   "curve"?: "straight" | "arc" | "elbow";
+  "tail"?: "none" | "arrow" | "dot";
+  "label"?: string;
+  "label_at"?: "start" | "middle" | "end";
+  "label_fill"?: "background" | "card" | "muted" | "accent" | "brand" | "primary" | "foreground" | "muted-foreground" | "border" | "surface-border" | "success" | "warning" | "destructive" | "chart-1" | "chart-2" | "chart-3" | "chart-4" | "chart-5" | "chart-6" | "chart-7" | "chart-8" | "chart-9";
+  "layer"?: "front" | "behind" | "background" | null;
 };
 
 export type DashboardCreate = {
@@ -180,6 +295,10 @@ export type DashboardDefinition = {
   "datasets"?: Array<DatasetReference>;
   "filters"?: Array<FilterDefinition>;
   "actions"?: Array<Interaction>;
+  "bookmarks"?: Array<Bookmark>;
+  "calculations"?: Array<CalculatedField>;
+  "parameters"?: Array<WhatIfParameter | FieldParameter>;
+  "theme"?: DashboardTheme | null;
 };
 
 export type DashboardDefinitionV2 = {
@@ -192,6 +311,14 @@ export type DashboardDefinitionV2 = {
   "datasets"?: Array<DatasetReference>;
   "filters"?: Array<FilterDefinition>;
   "actions"?: Array<Interaction>;
+};
+
+export type DashboardTheme = {
+  "name": string;
+  "series": Array<string>;
+  "page"?: string | null;
+  "card_border"?: string | null;
+  "warning"?: string | null;
 };
 
 export type DatasetDefinition = {
@@ -218,6 +345,7 @@ export type DatasetField = {
   "timezone"?: string | null;
   "unit"?: string | null;
   "currency"?: string | null;
+  "semantic"?: "city" | "region" | "country" | "store" | "person" | "product" | "date" | null;
 };
 
 export type DatasetPreview = {
@@ -260,6 +388,7 @@ export type DatasetQueryRequest = {
   "limit"?: number;
   "offset"?: number;
   "parameters"?: Array<ParameterInput>;
+  "context"?: QueryContext | null;
 };
 
 export type DatasetQueryResult = {
@@ -363,6 +492,7 @@ export type DocumentSummary = {
   "current_publication_id": string | null;
   "revision": number;
   "title": string;
+  "widget_count"?: number | null;
 };
 
 export type ElementEndpoint = {
@@ -388,8 +518,15 @@ export type ElementPatch = {
   "asset_id"?: string | null;
   "alt"?: string | null;
   "fit"?: "contain" | "cover" | null;
-  "shape"?: "rect" | "ellipse" | "line" | "pill" | "triangle" | null;
-  "icon"?: "activity" | "arrow-down" | "arrow-down-right" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-up-right" | "award" | "banknote" | "briefcase" | "building-2" | "calendar" | "car" | "chart-bar" | "chart-column" | "chart-line" | "chart-pie" | "circle-alert" | "circle-check" | "circle-x" | "clock" | "cloud" | "credit-card" | "database" | "dollar-sign" | "droplet" | "factory" | "flag" | "fuel" | "gauge" | "globe" | "graduation-cap" | "heart" | "heart-pulse" | "house" | "info" | "leaf" | "lightbulb" | "lock" | "mail" | "map" | "map-pin" | "message-square" | "package" | "percent" | "phone" | "plane" | "server" | "shield-check" | "ship" | "shopping-bag" | "shopping-cart" | "sparkles" | "star" | "store" | "sun" | "target" | "thumbs-down" | "thumbs-up" | "timer" | "trending-down" | "trending-up" | "triangle-alert" | "trophy" | "truck" | "user" | "user-check" | "users" | "wallet" | "warehouse" | "zap" | null;
+  "shape"?: "rect" | "ellipse" | "line" | "pill" | "triangle" | "rounded-rect" | "diamond" | "pentagon" | "hexagon" | "arrow-right" | "arrow-left" | "arrow-up" | "arrow-down" | "arrow-left-right" | "arrow-striped" | "arrow-notched" | "arrow-pentagon" | "arrow-chevron" | "arrow-u-turn" | "arrow-curved" | "arrow-circular" | "flow-process" | "flow-decision" | "flow-data" | "flow-terminator" | "callout-rect" | "callout-rounded" | "callout-oval" | "star-5" | "star-4" | "seal" | "banner" | null;
+  "adjust"?: Array<number> | null;
+  "text_style"?: ShapeTextStyle | null;
+  "pinned_to"?: string | null;
+  "layer"?: "front" | "behind" | "background" | null;
+  "tail"?: "none" | "arrow" | "dot" | null;
+  "label_at"?: "start" | "middle" | "end" | null;
+  "label_fill"?: "background" | "card" | "muted" | "accent" | "brand" | "primary" | "foreground" | "muted-foreground" | "border" | "surface-border" | "success" | "warning" | "destructive" | "chart-1" | "chart-2" | "chart-3" | "chart-4" | "chart-5" | "chart-6" | "chart-7" | "chart-8" | "chart-9" | null;
+  "icon"?: "activity" | "arrow-down" | "arrow-down-right" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-up-right" | "award" | "banknote" | "briefcase" | "building-2" | "calendar" | "car" | "chart-bar" | "chart-column" | "chart-line" | "chart-pie" | "circle-alert" | "circle-check" | "circle-x" | "clock" | "cloud" | "credit-card" | "database" | "dollar-sign" | "droplet" | "factory" | "flag" | "fuel" | "gauge" | "globe" | "graduation-cap" | "heart" | "heart-pulse" | "house" | "info" | "leaf" | "lightbulb" | "lock" | "mail" | "map" | "map-pin" | "message-square" | "package" | "percent" | "phone" | "plane" | "receipt" | "rotate-ccw" | "server" | "shield-check" | "ship" | "shopping-bag" | "shopping-cart" | "sparkles" | "star" | "store" | "sun" | "target" | "thumbs-down" | "thumbs-up" | "timer" | "trending-down" | "trending-up" | "triangle-alert" | "trophy" | "truck" | "user" | "user-check" | "users" | "wallet" | "warehouse" | "zap" | null;
   "label"?: string | null;
   "start"?: ElementEndpoint | DatumEndpoint | PointEndpoint | null;
   "end"?: ElementEndpoint | DatumEndpoint | PointEndpoint | null;
@@ -397,6 +534,13 @@ export type ElementPatch = {
   "curve"?: "straight" | "arc" | "elbow" | null;
   "target"?: DatumAnchor | null;
   "placement"?: "auto" | "n" | "e" | "s" | "w" | null;
+  "states"?: Array<ButtonState> | null;
+  "tooltip"?: string | null;
+  "selected_fill"?: "background" | "card" | "muted" | "accent" | "brand" | "primary" | "foreground" | "muted-foreground" | "border" | "surface-border" | "success" | "warning" | "destructive" | "chart-1" | "chart-2" | "chart-3" | "chart-4" | "chart-5" | "chart-6" | "chart-7" | "chart-8" | "chart-9" | null;
+  "selected_text"?: "background" | "card" | "muted" | "accent" | "brand" | "primary" | "foreground" | "muted-foreground" | "border" | "surface-border" | "success" | "warning" | "destructive" | "chart-1" | "chart-2" | "chart-3" | "chart-4" | "chart-5" | "chart-6" | "chart-7" | "chart-8" | "chart-9" | null;
+  "tooltip_page_id"?: string | null;
+  "parameter_id"?: string | null;
+  "result"?: string | null;
 };
 
 export type ElementPlacement = {
@@ -407,10 +551,10 @@ export type ElementPlacement = {
 export type ElementStyle = {
   "fill"?: SolidFill | GradientFill | ImageFill | null;
   "stroke"?: Stroke | null;
-  "radius"?: 0 | 4 | 8 | 12 | 16 | 9999;
+  "radius"?: number;
   "shadow"?: "none" | "sm" | "md";
   "opacity"?: number;
-  "padding"?: 0 | 4 | 8 | 12 | 16 | 24;
+  "padding"?: number;
 };
 
 export type ElementUpdate = {
@@ -421,7 +565,7 @@ export type ElementUpdate = {
 export type ElementsAdd = {
   "op"?: "elements.add";
   "page_id": string;
-  "elements": Array<VisualElement | FilterElement | TextElement | ImageElement | ShapeElement | IconElement | ConnectorElement | AnnotationElement | GroupElement>;
+  "elements": Array<VisualElement | FilterElement | TextElement | ImageElement | ShapeElement | IconElement | ButtonElement | ParameterElement | ConnectorElement | AnnotationElement | GroupElement>;
   "stack"?: "front" | "back" | StackAbove;
 };
 
@@ -469,6 +613,14 @@ export type EventPage = {
   "next_sequence": number;
 };
 
+export type FavoriteChange = {
+  "favorite": boolean;
+};
+
+export type FavoriteDashboards = {
+  "dashboard_ids"?: Array<string>;
+};
+
 export type FieldBinding = {
   "dataset_id": string;
   "dataset_revision": number;
@@ -479,6 +631,21 @@ export type FieldMapping = {
   "source": FieldBinding;
   "target": FieldBinding;
   "transform"?: "identity";
+};
+
+export type FieldOption = {
+  "field_id": string;
+  "label": string;
+};
+
+export type FieldParameter = {
+  "kind"?: "fields";
+  "parameter_id": string;
+  "title": string;
+  "dataset_id": string;
+  "options": Array<FieldOption>;
+  "default_field_id": string;
+  "targets"?: Array<string>;
 };
 
 export type FilterDefinition = {
@@ -495,6 +662,7 @@ export type FilterDefinition = {
   "include_null"?: boolean;
   "searchable"?: boolean;
   "depends_on"?: Array<string>;
+  "pages"?: Array<FilterPageSync>;
 };
 
 export type FilterElement = {
@@ -508,6 +676,12 @@ export type FilterElement = {
   "kind"?: "filter";
   "title"?: string;
   "filter_id": string;
+};
+
+export type FilterPageSync = {
+  "page_id": string;
+  "sync"?: boolean;
+  "show"?: boolean;
 };
 
 export type FilterScope = {
@@ -547,12 +721,21 @@ export type FlowEncoding = {
   "value": Measure;
 };
 
+export type FunctionDoc = {
+  "name": string;
+  "kind": "row" | "aggregate" | "table" | "lod";
+  "category": string;
+  "syntax": string;
+  "description": string;
+  "returns": string;
+};
+
 export type Geometry = {
   "x": number;
   "y": number;
   "w": number;
   "h": number;
-  "rotation"?: 0 | 90 | 180 | 270;
+  "rotation"?: number;
 };
 
 export type GradientFill = {
@@ -598,7 +781,7 @@ export type GroupElement = {
   "decorative"?: boolean;
   "style"?: ElementStyle;
   "kind"?: "group";
-  "children": Array<VisualElement | FilterElement | TextElement | ImageElement | ShapeElement | IconElement | ConnectorElement | AnnotationElement | GroupElement>;
+  "children": Array<VisualElement | FilterElement | TextElement | ImageElement | ShapeElement | IconElement | ButtonElement | ParameterElement | ConnectorElement | AnnotationElement | GroupElement>;
 };
 
 export type HeatmapEncoding = {
@@ -623,8 +806,9 @@ export type IconElement = {
   "decorative"?: boolean;
   "style"?: ElementStyle;
   "kind"?: "icon";
-  "icon": "activity" | "arrow-down" | "arrow-down-right" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-up-right" | "award" | "banknote" | "briefcase" | "building-2" | "calendar" | "car" | "chart-bar" | "chart-column" | "chart-line" | "chart-pie" | "circle-alert" | "circle-check" | "circle-x" | "clock" | "cloud" | "credit-card" | "database" | "dollar-sign" | "droplet" | "factory" | "flag" | "fuel" | "gauge" | "globe" | "graduation-cap" | "heart" | "heart-pulse" | "house" | "info" | "leaf" | "lightbulb" | "lock" | "mail" | "map" | "map-pin" | "message-square" | "package" | "percent" | "phone" | "plane" | "server" | "shield-check" | "ship" | "shopping-bag" | "shopping-cart" | "sparkles" | "star" | "store" | "sun" | "target" | "thumbs-down" | "thumbs-up" | "timer" | "trending-down" | "trending-up" | "triangle-alert" | "trophy" | "truck" | "user" | "user-check" | "users" | "wallet" | "warehouse" | "zap";
+  "icon": "activity" | "arrow-down" | "arrow-down-right" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-up-right" | "award" | "banknote" | "briefcase" | "building-2" | "calendar" | "car" | "chart-bar" | "chart-column" | "chart-line" | "chart-pie" | "circle-alert" | "circle-check" | "circle-x" | "clock" | "cloud" | "credit-card" | "database" | "dollar-sign" | "droplet" | "factory" | "flag" | "fuel" | "gauge" | "globe" | "graduation-cap" | "heart" | "heart-pulse" | "house" | "info" | "leaf" | "lightbulb" | "lock" | "mail" | "map" | "map-pin" | "message-square" | "package" | "percent" | "phone" | "plane" | "receipt" | "rotate-ccw" | "server" | "shield-check" | "ship" | "shopping-bag" | "shopping-cart" | "sparkles" | "star" | "store" | "sun" | "target" | "thumbs-down" | "thumbs-up" | "timer" | "trending-down" | "trending-up" | "triangle-alert" | "trophy" | "truck" | "user" | "user-check" | "users" | "wallet" | "warehouse" | "zap";
   "label"?: string;
+  "layer"?: "front" | "behind" | "background" | null;
 };
 
 export type ImageElement = {
@@ -810,7 +994,8 @@ export type ObjectSource = {
 export type Operation = {
   "operation_id": string;
   "expected_revision": number;
-  "changes": Array<LayoutChange | WidgetAdd | WidgetReplace | WidgetRemove | PageAdd | PageRemove | PageRename | PageOrder | Rename | FiltersReplace | ActionsReplace | DatasetsReplace | ElementsAdd | ElementsUpdate | ElementsRemove | ElementsArrange | ElementsReorder | ElementsGroup | ElementsUngroup | PageCanvasSet | PageTabOrderSet | PageMobileSet>;
+  "changes": Array<LayoutChange | WidgetAdd | WidgetReplace | WidgetRemove | PageAdd | PageRemove | PageRename | PageOrder | Rename | FiltersReplace | ActionsReplace | DatasetsReplace | BookmarksReplace | CalculationsReplace | ParametersReplace | ThemeSet | ElementsAdd | ElementsUpdate | ElementsRemove | ElementsArrange | ElementsReorder | ElementsGroup | ElementsUngroup | PageCanvasSet | PageTabOrderSet | PageMobileSet>;
+  "origin"?: "person" | "astro";
 };
 
 export type OperationReceipt = {
@@ -830,8 +1015,9 @@ export type Or = {
 export type Page = {
   "page_id": string;
   "title": string;
+  "kind"?: "report" | "tooltip";
   "canvas"?: PageCanvas;
-  "elements"?: Array<VisualElement | FilterElement | TextElement | ImageElement | ShapeElement | IconElement | ConnectorElement | AnnotationElement | GroupElement>;
+  "elements"?: Array<VisualElement | FilterElement | TextElement | ImageElement | ShapeElement | IconElement | ButtonElement | ParameterElement | ConnectorElement | AnnotationElement | GroupElement>;
   "tab_order"?: Array<string>;
   "mobile"?: MobileProjection;
   "legacy_spacers"?: Array<LegacySpacer>;
@@ -912,9 +1098,28 @@ export type ParameterBinding = {
   "parameter_id": string;
 };
 
+export type ParameterElement = {
+  "element_id": string;
+  "name"?: string;
+  "geometry": Geometry;
+  "locked"?: boolean;
+  "hidden"?: boolean;
+  "decorative"?: boolean;
+  "style"?: ElementStyle;
+  "kind"?: "parameter";
+  "title"?: string;
+  "parameter_id": string;
+  "result"?: string | null;
+};
+
 export type ParameterInput = {
   "parameter_id": string;
   "values": Array<StringValue | IntegerValue | DecimalValue | FloatValue | BooleanValue | DateValue | TimestampValue | null>;
+};
+
+export type ParametersReplace = {
+  "op"?: "parameters.replace";
+  "parameters": Array<WhatIfParameter | FieldParameter>;
 };
 
 export type Placement = {
@@ -959,9 +1164,16 @@ export type QueryColumn = {
   "logical_type": "string" | "boolean" | "integer" | "decimal" | "float" | "date" | "timestamp" | "geometry";
   "role": "dimension" | "measure";
   "field_id"?: string | null;
-  "aggregation"?: "sum" | "avg" | "min" | "max" | "count" | "count_distinct" | null;
+  "aggregation"?: "sum" | "avg" | "min" | "max" | "count" | "count_distinct" | "agg" | null;
   "date_grain"?: "day" | "week" | "month" | "quarter" | "year" | null;
   "timezone"?: string | null;
+};
+
+export type QueryContext = {
+  "dashboard_id": string;
+  "revision": number;
+  "draft"?: boolean;
+  "what_if"?: Array<WhatIfValue>;
 };
 
 export type QueryDimension = {
@@ -971,7 +1183,7 @@ export type QueryDimension = {
 
 export type QueryMeasure = {
   "field_id"?: string | null;
-  "aggregation": "sum" | "avg" | "min" | "max" | "count" | "count_distinct";
+  "aggregation": "sum" | "avg" | "min" | "max" | "count" | "count_distinct" | "agg";
 };
 
 export type QuerySort = {
@@ -1032,7 +1244,11 @@ export type RevisionSummary = {
   "schema_version": number;
   "digest": string;
   "author_name": string;
+  "author_kind"?: "person" | "astro";
   "created_at": string;
+  "publication_id"?: string | null;
+  "published_at"?: string | null;
+  "release_notes"?: string;
 };
 
 export type RichText = {
@@ -1108,7 +1324,18 @@ export type ShapeElement = {
   "decorative"?: boolean;
   "style"?: ElementStyle;
   "kind"?: "shape";
-  "shape"?: "rect" | "ellipse" | "line" | "pill" | "triangle";
+  "shape"?: "rect" | "ellipse" | "line" | "pill" | "triangle" | "rounded-rect" | "diamond" | "pentagon" | "hexagon" | "arrow-right" | "arrow-left" | "arrow-up" | "arrow-down" | "arrow-left-right" | "arrow-striped" | "arrow-notched" | "arrow-pentagon" | "arrow-chevron" | "arrow-u-turn" | "arrow-curved" | "arrow-circular" | "flow-process" | "flow-decision" | "flow-data" | "flow-terminator" | "callout-rect" | "callout-rounded" | "callout-oval" | "star-5" | "star-4" | "seal" | "banner";
+  "adjust"?: Array<number>;
+  "text"?: RichText;
+  "text_style"?: ShapeTextStyle | null;
+  "pinned_to"?: string | null;
+  "layer"?: "front" | "behind" | "background" | null;
+};
+
+export type ShapeTextStyle = {
+  "size"?: number;
+  "token"?: "background" | "card" | "muted" | "accent" | "brand" | "primary" | "foreground" | "muted-foreground" | "border" | "surface-border" | "success" | "warning" | "destructive" | "chart-1" | "chart-2" | "chart-3" | "chart-4" | "chart-5" | "chart-6" | "chart-7" | "chart-8" | "chart-9";
+  "align"?: "start" | "center" | "end";
 };
 
 export type SingleMeasureEncoding = {
@@ -1116,6 +1343,9 @@ export type SingleMeasureEncoding = {
   "measure": Measure;
   "comparison"?: Measure | null;
   "target"?: string | null;
+  "comparison_label"?: string;
+  "polarity"?: "higher_is_better" | "lower_is_better";
+  "trend"?: Dimension | null;
 };
 
 export type SolidFill = {
@@ -1186,6 +1416,25 @@ export type StackAbove = {
   "above": string;
 };
 
+export type StagePicture = {
+  "path": string;
+  "name": string;
+  "size": number;
+};
+
+export type StagePictureAdd = {
+  "stage_id": string;
+  "path": string;
+};
+
+export type StagePictures = {
+  "stage_id": string;
+  "stage_name": string;
+  "prefix"?: string;
+  "folders"?: Array<string>;
+  "pictures"?: Array<StagePicture>;
+};
+
 export type StringValue = {
   "type"?: "string";
   "value": string;
@@ -1250,6 +1499,11 @@ export type TextWidget = {
   "style"?: "title" | "body";
 };
 
+export type ThemeSet = {
+  "op"?: "theme.set";
+  "theme"?: DashboardTheme | null;
+};
+
 export type TimestampValue = {
   "type"?: "timestamp";
   "value": string;
@@ -1258,6 +1512,7 @@ export type TimestampValue = {
 export type TooltipStyle = {
   "visible"?: boolean;
   "fields"?: Array<string>;
+  "measures"?: Array<Measure>;
 };
 
 export type TopN = {
@@ -1296,6 +1551,24 @@ export type VisualElement = {
   "chart_ref": ChartReference;
   "overrides"?: ChartOverrides;
   "filters"?: FilterTree | null;
+  "tooltip_page_id"?: string | null;
+};
+
+export type WhatIfParameter = {
+  "kind"?: "what_if";
+  "parameter_id": string;
+  "title": string;
+  "unit"?: "number" | "percent";
+  "minimum": DecimalValue;
+  "maximum": DecimalValue;
+  "step": DecimalValue;
+  "default": DecimalValue;
+  "control"?: "slider" | "input";
+};
+
+export type WhatIfValue = {
+  "parameter_id": string;
+  "value": DecimalValue;
 };
 
 export type WidgetAdd = {

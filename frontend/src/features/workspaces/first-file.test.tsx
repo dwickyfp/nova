@@ -46,8 +46,8 @@ function json(body: unknown) {
  * state: `open_tabs` and `active_tab` still name a file that no longer exists.
  * It keeps the files the page creates.
  */
-function fakeBackend() {
-  const entries: WorkspaceEntry[] = [];
+function fakeBackend(start: WorkspaceEntry[] = []) {
+  const entries: WorkspaceEntry[] = [...start];
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -91,7 +91,9 @@ function fakeBackend() {
 }
 
 describe("Workspaces first file", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    // Desktop width: below 672 px the file panel is a closed overlay.
+    await page.viewport(1280, 800);
     useAuthStore.getState().auth.setUser({
       username: "alice",
       roles: ["marketing"],
@@ -104,6 +106,36 @@ describe("Workspaces first file", () => {
     useAuthStore.getState().auth.setUser(null);
   });
 
+  it("arranges folders with Alt+arrow keys and keeps the order in this browser", async () => {
+    const folder = (id: string, name: string): WorkspaceEntry => ({ id, name, parent_path: "", path: name, entry_type: "folder", size_bytes: 0 });
+    localStorage.removeItem("nova.workspaces.tree-order.personal");
+    fakeBackend([folder("fin", "Finance"), folder("ml", "ML"), folder("sales", "Sales")]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <SidebarProvider>
+          <AssistantProvider>
+            <div className="min-w-0 flex-1">
+              <WorkspacesPage />
+            </div>
+          </AssistantProvider>
+        </SidebarProvider>
+      </QueryClientProvider>,
+    );
+    const tree = page.getByRole("tree");
+    const names = () => tree.getByRole("treeitem").elements().map((element) => element.textContent?.trim());
+    await expect.element(tree.getByRole("treeitem", { name: /Finance/ })).toBeVisible();
+    expect(names()).toEqual(["Finance", "ML", "Sales"]);
+
+    await userEvent.click(tree.getByRole("treeitem", { name: /Finance/ }));
+    await userEvent.keyboard("{Alt>}{ArrowDown}{ArrowDown}{/Alt}");
+    await vi.waitFor(() => expect(names()).toEqual(["ML", "Sales", "Finance"]));
+    await expect.element(page.getByRole("status").filter({ hasText: "Finance moved down" })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("nova.workspaces.tree-order.personal") ?? "{}")).toEqual({ "": ["ml", "sales", "fin"] });
+    localStorage.removeItem("nova.workspaces.tree-order.personal");
+    await screen.unmount();
+  });
+
   it("opens an editor for the first file when saved tabs name deleted files", async () => {
     fakeBackend();
     const errors = vi.spyOn(console, "error");
@@ -112,7 +144,11 @@ describe("Workspaces first file", () => {
       <QueryClientProvider client={client}>
         <SidebarProvider>
           <AssistantProvider>
-            <WorkspacesPage />
+            {/* In the app the page fills the sidebar inset; a bare flex child
+                would take only its content width. */}
+            <div className="min-w-0 flex-1">
+              <WorkspacesPage />
+            </div>
           </AssistantProvider>
         </SidebarProvider>
       </QueryClientProvider>,

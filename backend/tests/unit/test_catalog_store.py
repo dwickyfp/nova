@@ -257,6 +257,9 @@ class MemoryRepo:
     async def get_sync_run(self, run_id):
         return next((dict(row) for row in self.runs if row["id"] == run_id), None)
 
+    async def list_columns(self, catalog, database, obj):
+        return [dict(row) for row in self.columns.get((catalog, database, obj), [])]
+
     async def finish_sync_run(self, run_id, status, *, counts=None, error=None):
         row = next(row for row in self.runs if row["id"] == run_id)
         row.update(status=status, counts=counts or {}, error=error)
@@ -345,7 +348,15 @@ async def test_sync_records_objects_columns_and_the_run(memory_repo):
     run = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
 
     assert run["status"] == "ok"
-    assert run["counts"] == {"databases": 1, "relations": 1, "columns_rewritten": 1, "dropped": 0}
+    assert run["counts"] == {
+        "databases": 1,
+        "relations": 1,
+        "columns_rewritten": 1,
+        "added": 1,
+        "dropped": 0,
+        "changes": [{"change": "added", "database": "sales", "object": "orders"}],
+        "changes_total": 1,
+    }
     assert {
         (o["database_name"], o["object_name"], o["object_type"]) for o in repo.objects.values()
     } == {("sales", "", "database"), ("sales", "orders", "table")}
@@ -359,8 +370,10 @@ async def test_unchanged_columns_are_not_rewritten_and_changes_are(memory_repo):
     repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
     harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders()])})
     await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
-    await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
+    again = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
     assert repo.column_writes == 1
+    # A relation already stored is not counted as added again.
+    assert again["counts"]["added"] == 0
 
     harvester.harvests["lake"] = Harvest(
         ["sales"], [_orders((("id", "bigint"), ("total", "double")))]
@@ -387,6 +400,52 @@ async def test_objects_no_longer_seen_are_marked_dropped_and_return(memory_repo)
     orders = repo.objects[row_id("lake", "sales", "orders", "relation")]
     assert orders["dropped_at"] is None
     assert ("lake", "sales", "orders") in repo.columns
+
+
+async def test_a_sync_records_which_objects_were_added_changed_and_dropped(memory_repo):
+    memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    refunds = Relation(database="sales", name="refunds", object_type="table", columns=[])
+    harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders(), refunds])})
+    await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
+
+    harvester.harvests["lake"] = Harvest(
+        ["sales"], [_orders((("id", "bigint"), ("total", "double")))]
+    )
+    run = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
+
+    assert run["counts"]["changes"] == [
+        {"change": "changed", "database": "sales", "object": "orders",
+         "columns_added": 1, "columns_removed": 0},
+        {"change": "dropped", "database": "sales", "object": "refunds"},
+    ]
+    assert run["counts"]["changes_total"] == 2
+
+
+async def test_a_run_records_at_most_twenty_changes(memory_repo):
+    memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    many = [Relation(database="sales", name=f"t{i}", object_type="table") for i in range(25)]
+    harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], many)})
+    run = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
+    assert len(run["counts"]["changes"]) == sync.MAX_RECORDED_CHANGES == 20
+    assert run["counts"]["changes_total"] == 25
+
+
+async def test_sync_runs_name_only_changes_the_caller_lists(memory_repo, lake_visible, monkeypatch):
+    repo = memory_repo()
+    repo.list_sync_runs = AsyncMock(return_value=[{
+        "id": "r1", "catalog_name": "lake", "trigger": "manual", "status": "ok",
+        "counts": {"added": 2, "changes_total": 3},
+        "changes": [
+            {"change": "added", "database": "sales", "object": "orders"},
+            {"change": "added", "database": "sales", "object": "secret_table"},
+            {"change": "dropped", "database": "sales", "object": "old"},
+        ],
+    }])
+    monkeypatch.setattr(service.visibility, "visible_relations",
+                        AsyncMock(return_value={"orders": "BASE TABLE"}))
+    [run] = await catalog_service(repo).sync_runs("lake", ANALYST)
+    assert [(c.change, c.object) for c in run.changes] == [("added", "orders")]
+    assert run.counts == {"added": 2, "changes_total": 3}
 
 
 async def test_sync_error_is_redacted_on_the_run_and_the_catalog(memory_repo):
@@ -712,6 +771,52 @@ async def test_refresh_of_an_unknown_catalog_is_an_error(memory_repo, monkeypatc
     with pytest.raises(service.CatalogError):
         await catalog_service(memory_repo()).refresh("nowhere", ADMIN)
     assert audits[-1]["status"] == "ERROR"
+
+
+async def test_a_role_that_may_refresh_one_catalog_syncs_it_as_itself(
+    memory_repo, monkeypatch, audits
+):
+    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    run = {"id": "r1", "catalog_name": "lake", "trigger": "manual", "status": "ok"}
+    sync_one = AsyncMock(return_value=run)
+    monkeypatch.setattr(service, "sync_catalog", sync_one)
+    allowed = AsyncMock(return_value=True)
+    monkeypatch.setattr(service, "may_refresh", allowed)
+
+    runs = await catalog_service(repo).refresh("lake", ANALYST)
+
+    assert [r.id for r in runs] == ["r1"]
+    assert allowed.await_args.args[0].active_role == "marketing"
+    assert sync_one.await_args.kwargs["actor"].principal == "alice"
+    assert audits[-1]["status"] == "SUCCESS"
+
+
+async def test_a_role_without_ownership_or_refresh_is_refused_before_any_sync(
+    memory_repo, monkeypatch, audits
+):
+    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    sync_one = AsyncMock()
+    monkeypatch.setattr(service, "sync_catalog", sync_one)
+    monkeypatch.setattr(service, "may_refresh", AsyncMock(return_value=False))
+
+    with pytest.raises(service.CatalogAccessDenied, match="REFRESH"):
+        await catalog_service(repo).refresh("lake", ANALYST)
+
+    sync_one.assert_not_awaited()
+    assert audits[-1]["status"] == "DENIED"
+
+
+async def test_only_a_security_admin_reconciles_an_unrecorded_catalog(
+    memory_repo, monkeypatch, audits
+):
+    reconcile = AsyncMock(return_value=[])
+    monkeypatch.setattr(service, "reconcile_catalogs", reconcile)
+    monkeypatch.setattr(service, "may_refresh", AsyncMock(return_value=True))
+
+    with pytest.raises(service.CatalogError, match="does not exist"):
+        await catalog_service(memory_repo()).refresh("nowhere", ANALYST)
+
+    reconcile.assert_not_awaited()
 
 
 # ── Refresher loop ───────────────────────────────────────────────────────

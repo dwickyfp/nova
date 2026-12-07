@@ -284,6 +284,9 @@ describe("MigrationPage", () => {
     await expect
       .element(screen.getByText("Type MIGRATE 2 DATABASES to confirm"))
       .toBeVisible();
+    const writable = screen.getByRole("switch", { name: "Keep the source writable during the copy" });
+    await expect.element(writable).toBeChecked();
+    await expect.element(writable).toBeDisabled();
     expect(apiMocks.post).toHaveBeenCalledWith("/migration/plan", {
       source: "origin",
       database: "analytics",
@@ -318,6 +321,8 @@ describe("MigrationPage", () => {
     await expect
       .element(screen.getByText("succeeded", { exact: true }))
       .toBeVisible();
+    // The job step replaces the review step; the step rail goes back to it.
+    await userEvent.click(screen.getByRole("button", { name: "Review and run" }));
     await expect
       .element(screen.getByRole("button", { name: "Queue migration job" }))
       .toBeDisabled();
@@ -352,7 +357,9 @@ describe("MigrationPage", () => {
     await expect
       .element(screen.getByText("Type MIGRATE 1 DATABASES to confirm"))
       .toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Choose databases" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "sales" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review and run" }));
     await expect
       .element(screen.getByText("Type MIGRATE 1 DATABASES to confirm"))
       .not.toBeInTheDocument();

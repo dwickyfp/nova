@@ -23,6 +23,9 @@ function renderTabs(
   overrides: {
     onRename?: (id: string, name: string) => Promise<boolean>;
     onReorder?: (fromId: string, toId: string) => void;
+    onClose?: (id: string) => void;
+    onCloseMany?: (ids: string[]) => void;
+    onMoveToSpace?: (id: string, spaceId: string) => void;
   } = {},
 ) {
   function TabHarness() {
@@ -37,7 +40,8 @@ function renderTabs(
         openTabIds={["a", "b", "c"]}
         activeTabId="a"
         onActivate={() => {}}
-        onClose={() => {}}
+        onClose={overrides.onClose ?? (() => {})}
+        onCloseMany={overrides.onCloseMany}
         onReorder={overrides.onReorder ?? (() => {})}
         onRename={async (id, name) => {
           const saved = await (overrides.onRename?.(id, name) ??
@@ -50,6 +54,8 @@ function renderTabs(
           return saved;
         }}
         onNewFile={() => {}}
+        moveTargets={overrides.onMoveToSpace ? () => [{ id: "s1", name: "Sales analytics" }] : undefined}
+        onMoveToSpace={overrides.onMoveToSpace}
       />
     );
   }
@@ -71,8 +77,8 @@ describe("WorkspaceTabStrip", () => {
       options
         .element()
         .querySelector("svg")
-        ?.classList.contains("lucide-ellipsis-vertical"),
-    ).toBe(true);
+        ?.getAttribute("data-design-icon"),
+    ).toBe("ellipsis-vertical");
     const dots = options
       .element()
       .querySelector("svg")!
@@ -86,26 +92,104 @@ describe("WorkspaceTabStrip", () => {
       Math.abs((dots.top + dots.bottom) / 2 - (close.top + close.bottom) / 2),
     ).toBeLessThan(0.5);
     await userEvent.click(options);
-    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
 
+    // Frame 02e: a popover edits the name without the extension, so the tab
+    // keeps its shell and width while the person types.
     const input = screen.getByRole("textbox", { name: "Rename a.sql" });
     await expect.element(input).toBeVisible();
-    expect(shell.contains(input.element())).toBe(true);
+    await expect.element(input).toHaveValue("a");
+    expect(shell.contains(input.element())).toBe(false);
     expect(Math.abs(shell.getBoundingClientRect().width - width)).toBeLessThan(
       1,
     );
-    expect(
-      getComputedStyle(input.element().parentElement!).borderTopStyle,
-    ).toBe("solid");
+    await expect
+      .element(screen.getByText("Keeps the .sql extension. Links to this file still work."))
+      .toBeVisible();
 
     await userEvent.clear(input);
-    await userEvent.type(input, "report.sql");
-    vi.spyOn(input.element(), "blur").mockImplementation(() => {});
+    await userEvent.type(input, "report");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(onRename).toHaveBeenCalledOnce());
     expect(onRename).toHaveBeenCalledWith("a", "report.sql");
     await expect
       .element(screen.getByRole("button", { name: "report.sql", exact: true }))
+      .toBeVisible();
+    await expect.element(input).not.toBeInTheDocument();
+  });
+
+  it("does not rename when the name is unchanged or the rename fails", async () => {
+    const onRename = vi.fn(async () => false);
+    const screen = await renderTabs({ onRename });
+    await userEvent.click(screen.getByRole("button", { name: "Options for a.sql" }));
+    await userEvent.keyboard("{Enter}");
+    expect(onRename).not.toHaveBeenCalled();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Rename a.sql" }))
+      .not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Options for a.sql" }));
+    const input = screen.getByRole("textbox", { name: "Rename a.sql" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "draft");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(onRename).toHaveBeenCalledWith("a", "draft.sql"));
+    // A refused rename keeps the popover open with the typed name.
+    await expect.element(input).toHaveValue("draft");
+    await expect
+      .element(screen.getByRole("button", { name: "a.sql", exact: true }))
+      .toBeVisible();
+  });
+
+  it("closes tabs from the tab menu", async () => {
+    const onClose = vi.fn();
+    const onCloseMany = vi.fn();
+    const screen = await renderTabs({ onClose, onCloseMany });
+    const second = screen.getByRole("button", { name: "b.sql", exact: true });
+
+    await userEvent.click(second, { button: "right" });
+    await expect.element(screen.getByRole("menuitem", { name: /^Rename/ })).toBeVisible();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Close tabs to the right" }));
+    expect(onCloseMany).toHaveBeenCalledWith(["c"]);
+
+    await userEvent.click(second, { button: "right" });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
+    expect(onCloseMany).toHaveBeenLastCalledWith(["a", "c"]);
+
+    await userEvent.click(second, { button: "right" });
+    await userEvent.click(screen.getByRole("menuitem", { name: "Close", exact: true }));
+    expect(onClose).toHaveBeenCalledWith("b");
+  });
+
+  it("moves a tab's file to another workspace from the tab menu", async () => {
+    const onMoveToSpace = vi.fn();
+    const screen = await renderTabs({ onMoveToSpace });
+    await userEvent.click(screen.getByRole("button", { name: "b.sql", exact: true }), { button: "right" });
+    await userEvent.hover(screen.getByRole("menuitem", { name: "Move to workspace" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Sales analytics" }));
+    expect(onMoveToSpace).toHaveBeenCalledWith("b", "s1");
+  });
+
+  it("picks the workspace by keyboard although the item draws no chevron (02f)", async () => {
+    const onMoveToSpace = vi.fn();
+    const screen = await renderTabs({ onMoveToSpace });
+    await userEvent.click(screen.getByRole("button", { name: "b.sql", exact: true }), { button: "right" });
+    const move = screen.getByRole("menuitem", { name: "Move to workspace" });
+    expect(move.element().getAttribute("aria-haspopup")).toBe("menu");
+    expect([...move.element().querySelectorAll("svg")].filter((svg) => getComputedStyle(svg).display !== "none")).toHaveLength(1);
+    (move.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(screen.getByRole("menuitem", { name: "Sales analytics" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onMoveToSpace).toHaveBeenCalledWith("b", "s1");
+  });
+
+  it("starts a rename with F2 on a tab", async () => {
+    const screen = await renderTabs();
+    const first = screen.getByRole("button", { name: "a.sql", exact: true });
+    (first.element() as HTMLElement).focus();
+    await userEvent.keyboard("{F2}");
+    await expect
+      .element(screen.getByRole("textbox", { name: "Rename a.sql" }))
       .toBeVisible();
   });
 
@@ -198,5 +282,85 @@ describe("WorkspaceTabStrip", () => {
     );
     await userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     expect(onReorder).toHaveBeenCalledWith("b", "a");
+  });
+});
+
+describe("WorkspaceTabStrip with editor groups", () => {
+  function renderGroupTabs(split: boolean) {
+    const commands = {
+      split,
+      direction: "row" as const,
+      onSplit: vi.fn(),
+      onMoveToOtherGroup: vi.fn(),
+      onJoinGroups: vi.fn(),
+      onCloseGroup: vi.fn(),
+    };
+    const onClose = vi.fn();
+    const screen = render(
+      <WorkspaceTabStrip
+        tabs={{ a: tab("a"), b: tab("b") }}
+        openTabIds={["a", "b"]}
+        activeTabId="a"
+        onActivate={() => {}}
+        onClose={onClose}
+        onReorder={() => {}}
+        onRename={async () => true}
+        onNewFile={() => {}}
+        focused
+        groupCommands={commands}
+      />,
+    );
+    return { screen, commands, onClose };
+  }
+
+  it("marks the focused group's tab and splits the open file to the right", async () => {
+    const { screen, commands } = renderGroupTabs(false);
+    const rendered = await screen;
+    const active = rendered.getByRole("button", { name: "a.sql", exact: true }).element().parentElement!;
+    expect(active.querySelector("[data-focused-line]")).not.toBeNull();
+    await rendered.getByRole("button", { name: "Split right" }).click();
+    expect(commands.onSplit).toHaveBeenCalledWith("row", "a");
+  });
+
+  it("opens the editor menu from a tab's ⋮ while two groups are open (02v)", async () => {
+    const { screen, commands, onClose } = renderGroupTabs(true);
+    const rendered = await screen;
+    await userEvent.click(rendered.getByRole("button", { name: "Options for a.sql" }));
+    await expect.element(rendered.getByText("Split editor")).toBeVisible();
+    await rendered.getByRole("menuitem", { name: /Split down/ }).click();
+    expect(commands.onSplit).toHaveBeenCalledWith("column", "a");
+
+    await userEvent.click(rendered.getByRole("button", { name: "Options for a.sql" }));
+    await rendered.getByRole("menuitem", { name: /Move to other group/ }).click();
+    expect(commands.onMoveToOtherGroup).toHaveBeenCalledWith("a");
+
+    await userEvent.click(rendered.getByRole("button", { name: "Editor menu" }));
+    await rendered.getByRole("menuitem", { name: /Join groups/ }).click();
+    expect(commands.onJoinGroups).toHaveBeenCalledOnce();
+
+    await userEvent.click(rendered.getByRole("button", { name: "Editor menu" }));
+    await rendered.getByRole("menuitem", { name: /Close group/ }).click();
+    expect(commands.onCloseGroup).toHaveBeenCalledOnce();
+
+    // Rename from the menu opens the rename field on the tab.
+    await userEvent.click(rendered.getByRole("button", { name: "Options for a.sql" }));
+    await rendered.getByRole("menuitem", { name: "Rename" }).click();
+    await expect.element(rendered.getByRole("textbox", { name: "Rename a.sql" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(rendered.getByRole("button", { name: "Options for a.sql" }));
+    await rendered.getByRole("menuitem", { name: /^Close ⌘W$/ }).click();
+    expect(onClose).toHaveBeenCalledWith("a");
+  });
+
+  it("keeps the rename popover on ⋮ with one group (02e) and disables group-only commands", async () => {
+    const { screen } = renderGroupTabs(false);
+    const rendered = await screen;
+    await userEvent.click(rendered.getByRole("button", { name: "Options for a.sql" }));
+    await expect.element(rendered.getByRole("textbox", { name: "Rename a.sql" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(rendered.getByRole("button", { name: "Editor menu" }));
+    await expect.element(rendered.getByRole("menuitem", { name: /Join groups/ })).toHaveAttribute("aria-disabled", "true");
+    await expect.element(rendered.getByRole("menuitem", { name: /Close group/ })).toHaveAttribute("aria-disabled", "true");
   });
 });

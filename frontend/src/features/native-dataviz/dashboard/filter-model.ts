@@ -65,9 +65,23 @@ function expressionFor(field: Binding, value: FilterValue, includeNull = false):
 
 function inScope(filter: FilterDefinition, widgetId: string, pageId: string): boolean {
   const scope = filter.scope
+  // D15 "Sync across pages": once pages are listed, a filter narrows only the pages it syncs to.
+  if (filter.pages?.length && !syncsTo(filter, pageId)) return false
   if (scope.kind === 'global') return true
-  if (scope.kind === 'page') return scope.page_id === pageId
+  if (scope.kind === 'page') return scope.page_id === pageId || Boolean(filter.pages?.length)
   return (scope.widget_ids ?? []).includes(widgetId)
+}
+
+/** Whether a filter narrows this page: every page until pages are listed, then the synced ones. */
+export function syncsTo(filter: FilterDefinition, pageId: string): boolean {
+  if (!filter.pages?.length) return filter.scope.kind !== 'page' || filter.scope.page_id === pageId
+  return filter.pages.some(item => item.page_id === pageId && (item.sync ?? true))
+}
+
+/** Whether a filter's control shows on this page (D15 "Show"); a shown filter always applies there. */
+export function shownOn(filter: FilterDefinition, pageId: string): boolean {
+  if (!filter.pages?.length) return syncsTo(filter, pageId)
+  return filter.pages.some(item => item.page_id === pageId && (item.show ?? true) && (item.sync ?? true))
 }
 
 function sameDataset(binding: Binding, chart: Pick<ChartDefinition, 'dataset_id' | 'dataset_revision'>) {
@@ -79,6 +93,16 @@ export function targetBinding(filter: Pick<FilterDefinition, 'field' | 'mappings
   if (filter.field && sameDataset(filter.field, chart)) return filter.field
   const mapping = (filter.mappings ?? []).find(item => sameDataset(item.target, chart))
   return mapping?.target ?? null
+}
+
+/**
+ * Whether a selection on `source` filters `target` (D15 "When you select…"). A
+ * source with no filter or highlight interaction filters every chart on its
+ * dataset; once it has some, only the Filter targets are narrowed.
+ */
+export function crossFilters(definition: DashboardDefinition, source: string, target: string): boolean {
+  const own = (definition.actions ?? []).filter(item => item.source_widget_id === source && (item.kind === 'filter' || item.kind === 'highlight'))
+  return !own.length || own.some(item => item.kind === 'filter' && (item.target_widget_ids ?? []).includes(target))
 }
 
 /** Typed predicates from viewer state for one chart widget. Filters never apply to unrelated datasets. */
@@ -99,6 +123,7 @@ export function chartContext(input: {
   const groups = new Map<string, Expression[]>()
   for (const cross of input.crossFilters) {
     if (cross.source_widget_id === input.widgetId || !sameDataset(cross.field, input.chart)) continue
+    if (!crossFilters(input.definition, cross.source_widget_id, input.widgetId)) continue
     const expression: Expression = cross.period
       ? { type: 'and', children: [
         predicate(cross.field, 'gte', [{ type: 'date', value: cross.period.from }]),

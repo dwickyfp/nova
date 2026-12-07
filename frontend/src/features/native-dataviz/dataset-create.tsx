@@ -166,20 +166,20 @@ function CreateDataset({ dashboardId, dashboardRevision, securityEpoch, onSaved,
   }
 
   if (phase === 'saved') return <div className='flex min-h-0 flex-1 flex-col gap-3'>
-    <p role='status' className='text-sm'>Dataset saved to this dashboard.</p>
+    <p role='status' className='type-body'>Dataset saved to this dashboard.</p>
     <DatasetPreviewPane datasetId={datasetId} revision={1} draft title={title.trim()} parameters={savedParameters} />
   </div>
 
   return <section aria-label='Add dataset' className='min-w-0 space-y-4'>
     <div className='space-y-1'>
-      <h3 className='text-base font-medium'>Add dataset</h3>
-      <p className='text-sm text-muted-foreground'>Choose a source and inspect its columns. Saving adds the dataset to this dashboard.</p>
-      {activeRole && <p className='break-words text-xs text-muted-foreground'>Current role: {activeRole}</p>}
+      <h3 className='type-title-section'>Add dataset</h3>
+      <p className='type-body text-muted-foreground'>Choose a source and inspect its columns. Saving adds the dataset to this dashboard.</p>
+      {activeRole && <p className='break-words type-caption text-muted-foreground'>Current role: {activeRole}</p>}
     </div>
     <div className='space-y-1'>
       <Label htmlFor={titleId}>Dataset name</Label>
       <Input id={titleId} value={title} maxLength={256} disabled={locked}
-        onChange={event => setTitle(event.target.value)} className='h-11 sm:h-9' />
+        onChange={event => setTitle(event.target.value)} className='h-11 sm:h-7' />
     </div>
     <Select value={kind} disabled={locked} onValueChange={value => {
       setKind(value as SourceKind)
@@ -199,20 +199,20 @@ function CreateDataset({ dashboardId, dashboardRevision, securityEpoch, onSaved,
       <DatasetSqlEditor source={source} disabled={locked} onChange={select} />
     </Suspense>}
     {kind === 'sql' && <DatasetParameterDeclarations drafts={declarations} disabled={locked} onChange={declare} />}
-    {phase === 'inspecting' && <p role='status' className='text-sm text-muted-foreground'>Inspecting source columns…</p>}
-    {phase === 'saving' && <p role='status' className='text-sm text-muted-foreground'>Saving dataset…</p>}
-    {error && <div role='alert' className='space-y-2 text-sm'>
-      <p className='text-destructive'>{error}</p>
+    {phase === 'inspecting' && <p role='status' className='type-body text-muted-foreground'>Inspecting source columns…</p>}
+    {phase === 'saving' && <p role='status' className='type-body text-muted-foreground'>Saving dataset…</p>}
+    {error && <div role='alert' className='space-y-2 type-body'>
+      <p className='text-status-danger'>{error}</p>
       {conflict && <Button type='button' variant='outline' onClick={onReloadDashboard}>Reload dashboard</Button>}
     </div>}
     {inspection && <DatasetInspectionPanel key={inspection.schema_fingerprint} inspection={inspection} />}
     <div className='flex flex-wrap gap-2'>
-      <Button type='button' variant='outline' className='h-11 sm:h-9' disabled={locked || !inspectable}
+      <Button type='button' variant='outline' className='h-11 sm:h-[26px]' disabled={locked || !inspectable}
         onClick={() => void inspect()}>{inspection ? 'Inspect again' : 'Inspect columns'}</Button>
-      <Button type='button' className='h-11 sm:h-9'
+      <Button type='button' className='h-11 sm:h-[26px]'
         disabled={phase !== 'uncertain' && (locked || !inspection || !title.trim())}
         onClick={() => void save()}>{phase === 'uncertain' ? 'Retry save' : 'Save dataset'}</Button>
-      <Button type='button' variant='ghost' className='h-11 sm:h-9' disabled={locked} onClick={onCancel}>Cancel</Button>
+      <Button type='button' variant='ghost' className='h-11 sm:h-[26px]' disabled={locked} onClick={onCancel}>Cancel</Button>
     </div>
   </section>
 }

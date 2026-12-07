@@ -15,6 +15,16 @@ NATIONAL_DAY = dataset.LAST_DAY - timedelta(days=1)
 ONLINE_DAY = dataset.LAST_DAY - timedelta(days=2)
 BANDUNG = ("city", "Bandung")
 TOTAL = (None, None)
+EMPTY_PAPER = {
+    "edition_date": None,
+    "edition_number": None,
+    "sections": [],
+    "read": [],
+    "preferences": {
+        "version": 1, "order": [], "hidden": [], "front_page": "material", "learn": True,
+        "email_critical": False,
+    },
+}
 
 
 @pytest.fixture
@@ -110,13 +120,17 @@ async def test_a_hidden_story_leaves_no_trace_in_the_section(room):
     assert hidden["stories"] == empty["stories"] == []
     assert set(hidden) == set(empty) == {
         "view_id", "name", "edition_date", "pressed_at", "stories",
+        "number", "checks", "timezone", "next_edition_at", "paper_name", "hidden", "conditions",
+    }
+    assert {key: hidden[key] for key in ("checks", "hidden")} == {
+        key: empty[key] for key in ("checks", "hidden")
     }
 
 
 async def test_a_caller_without_access_to_the_view_gets_no_section(room):
     paper = await room.service.newspaper(room.user("news_outsider"), day=BANDUNG_DAY)
 
-    assert paper == {"edition_date": None, "sections": []}
+    assert paper == EMPTY_PAPER
 
 
 async def test_the_reader_runs_the_same_queries_whatever_stories_exist(room):
@@ -142,10 +156,7 @@ async def test_switching_the_view_off_removes_the_edition_at_once(room):
         warehouse.VIEW_ID, NewsSettings(enabled=False), room.user("news_manager")
     )
 
-    assert await room.service.newspaper(room.user("news_manager"), day=BANDUNG_DAY) == {
-        "edition_date": None,
-        "sections": [],
-    }
+    assert await room.service.newspaper(room.user("news_manager"), day=BANDUNG_DAY) == EMPTY_PAPER
 
 
 async def test_a_new_row_filter_hides_the_story_on_the_next_read(room):

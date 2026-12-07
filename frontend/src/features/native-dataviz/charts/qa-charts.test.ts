@@ -3,6 +3,7 @@ import type { ChartDefinition, DatasetQueryResult } from '../contracts'
 import { buildChartOption, OTHER } from './chart-options'
 import { combinesOther, remainderOf } from './chart-data'
 import { chartQueryShape } from './chart-query'
+import { fieldSemantic } from './builder-model'
 import type { VizTokens } from './echart-host'
 
 // Release QA for native chart options (docs/reports/native-dataviz/QA_MATRIX.csv).
@@ -296,5 +297,50 @@ describe('Studio answer charts: numeric identifiers', () => {
       [[s('Jakarta'), d('10'), d('4')]])
     const option = buildChartOption(two, data, tokens, null, 560) as Option
     expect((option.yAxis as Axis[])[0].name).toBeUndefined()
+  })
+})
+
+describe('D4 tooltip values', () => {
+  const withTooltip = chart('bar', {
+    kind: 'cartesian', dimensions: [{ field_id: 'region' }],
+    measures: [{ field_id: 'revenue', aggregation: 'sum' }],
+  }, { tooltip: { visible: true, fields: [], measures: [
+    { field_id: 'orders', aggregation: 'sum', format: { kind: 'number' } },
+    // Already plotted: queried once, not repeated on hover.
+    { field_id: 'revenue', aggregation: 'sum' },
+  ] } } as unknown as Partial<ChartDefinition>)
+
+  it('queries hover-only values after the plotted ones and never draws them', () => {
+    expect(chartQueryShape(withTooltip).measures).toEqual([
+      { field_id: 'revenue', aggregation: 'sum' }, { field_id: 'orders', aggregation: 'sum' }])
+    const data = result([dim('d0', 'region'), meas('m0', 'revenue'), meas('m1', 'orders', 'integer')],
+      [[s('Jakarta'), d('1500000'), { type: 'integer', value: '42' } as Row[number]],
+        [s('Medan'), d('250000'), { type: 'integer', value: '7' } as Row[number]]])
+    const option = buildChartOption(withTooltip, data, tokens, null, 400) as Option & {
+      tooltip: { formatter: (params: unknown) => string } }
+    expect(option.series).toHaveLength(1)
+    expect(option.series[0].data).toEqual([1_500_000, 250_000])
+    const card = option.tooltip.formatter([{ axisValueLabel: 'Medan', seriesName: 'Revenue', seriesIndex: 0, dataIndex: 1, value: 250_000 }])
+    expect(card).toContain('Medan')
+    expect(card).toMatch(/>Sum of orders<\/span><span[^>]*>7</)
+    expect(card).not.toMatch(/>42</)
+  })
+
+  it('leaves a chart without tooltip values querying exactly as before', () => {
+    const plain = { ...withTooltip, tooltip: undefined } as unknown as ChartDefinition
+    expect(chartQueryShape(plain).measures).toEqual([{ field_id: 'revenue', aggregation: 'sum' }])
+  })
+})
+
+describe('D4 field icons', () => {
+  const field = (name: string, logical_type = 'string', semantic?: string) =>
+    ({ field_id: name, name, source_column: name, logical_type, physical_type: 'VARCHAR', semantic_role: 'dimension', nullable: true,
+      ...(semantic ? { semantic } : {}) }) as unknown as Parameters<typeof fieldSemantic>[0]
+  it('reads what a dimension names from its type and name, and the dataset\'s own word first', () => {
+    expect(['city', 'region', 'store_name', 'channel', 'member_tier', 'category'].map(name => fieldSemantic(field(name))))
+      .toEqual(['city', 'region', 'store', null, 'person', 'product'])
+    expect(fieldSemantic(field('order_date', 'date'))).toBe('date')
+    expect(fieldSemantic(field('net_revenue', 'decimal'))).toBeNull()
+    expect(fieldSemantic(field('channel', 'string', 'store'))).toBe('store')
   })
 })

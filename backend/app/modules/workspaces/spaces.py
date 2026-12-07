@@ -2,9 +2,10 @@
 
 Every person has a **personal workspace**: their own files, under their
 username. A **shared workspace** is a named set of files one person owns and
-shares with roles. Anyone who has one of those roles **assigned** (whichever
-role is active) sees it, with the permission the share gives: ``view`` or
-``edit``. The owner may also rename it, change its shares and delete it.
+shares with roles and people. Anyone who has one of those roles **assigned**
+(whichever role is active), and each person it is shared with, sees it, with
+the permission the share gives: ``view`` or ``edit``. The owner may also
+rename it, change its shares and delete it.
 
 Files of a shared workspace live in ``nova_meta.config_workspace_entries`` like
 personal files, under the namespace ``~ws/<id>`` (usernames never contain ``/``), so
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from app.common.audit import write_audit_log
+from app.common.preference_store import read_value
 from app.core.exceptions import StorageError
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.core.metadata_scope import actor_for, current_scope, metadata_transaction
@@ -232,37 +234,117 @@ class SpaceService:
         if space.kind != "shared":
             return []
         async with _sharing(user, read_only=True) as repository:
-            return await repository.shares(space_id)
+            shares = await repository.shares(space_id)
+            names = await repository.member_names(space_id)
+        return await _with_people(shares, names)
+
+    async def member_names(self, user: dict[str, Any], space: Space) -> dict[str, str]:
+        """Preferred names this person may see in a workspace: its members' (02d, 02g).
+
+        In the personal workspace that is only their own.
+        """
+        if space.kind == "shared":
+            async with _sharing(user, read_only=True) as repository:
+                return await repository.member_names(space.id)
+        actor = actor_for(user)
+        name = await read_value(actor, actor.principal, PREFERRED_NAME)
+        return {actor.principal: name.strip()} if name and name.strip() else {}
+
+    async def role_member_counts(
+        self, user: dict[str, Any], roles: list[str],
+    ) -> dict[str, int]:
+        """How many people hold each of the caller's own roles, for a new workspace (02d).
+
+        Only a count: who they are stays with administrators. Roles the caller
+        does not hold are left out.
+        """
+        held = set(user.get("assigned_roles") or user.get("roles") or [])
+        return await _member_counts([role for role in dict.fromkeys(roles) if role in held])
 
     async def set_shares(
         self, user: dict[str, Any], space_id: str, shares: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """Replace the roles a workspace is shared with (owner only)."""
+        """Replace the roles and people a workspace is shared with (owner only).
+
+        Each share names a ``role`` or a ``user``. Every name must exist; a
+        share with the owner is refused because they already hold the workspace.
+        """
         await self._owned(user, space_id)
         from app.modules.users.service import user_service
 
-        known = {str(r["name"]) for r in await user_service.list_roles() if r.get("name")}
-        clean: dict[str, str] = {}
+        roles: dict[str, str] = {}
+        people: dict[str, str] = {}
         for share in shares:
             role = str(share.get("role") or "").strip()
+            person = str(share.get("user") or "").strip()
             permission = str(share.get("permission") or "view")
             if permission not in PERMISSIONS:
                 raise StorageError("Share with view or edit permission", status_code=400)
-            if role not in known:
-                raise StorageError(f"Role {role or '(empty)'} does not exist", status_code=400)
-            clean[role] = permission
+            if bool(role) == bool(person):
+                raise StorageError("Share with one role or one person", status_code=400)
+            if role:
+                roles[role] = permission
+            else:
+                people[person] = permission
+        if roles:
+            known = {str(r["name"]) for r in await user_service.list_roles() if r.get("name")}
+            for role in roles:
+                if role not in known:
+                    raise StorageError(f"Role {role} does not exist", status_code=400)
+        if people:
+            if str(user.get("username") or "") in people:
+                raise StorageError("You already own this workspace", status_code=400)
+            known_people = {str(u.get("username")) for u in await user_service.list_users()}
+            for person in people:
+                if person not in known_people:
+                    raise StorageError(f"No user is named {person}", status_code=400)
         async with _sharing(user) as repository:
             row = await self._current(repository, space_id)
             await repository.replace_shares(
-                space_id, clean, expected_revision=row["metadata_revision"]
+                space_id, roles, users=people, expected_revision=row["metadata_revision"]
             )
-            await _audit(
-                "share_workspace",
-                ", ".join(f"{role}:{permission}" for role, permission in sorted(clean.items()))
-                or "(not shared)",
-                space_id,
-            )
-            return await repository.shares(space_id)
+            detail = [f"{role}:{permission}" for role, permission in sorted(roles.items())]
+            detail += [f"user {name}:{permission}" for name, permission in sorted(people.items())]
+            await _audit("share_workspace", ", ".join(detail) or "(not shared)", space_id)
+            shares = await repository.shares(space_id)
+            names = await repository.member_names(space_id)
+        return await _with_people(shares, names)
+
+
+PREFERRED_NAME = "studio.preferred_name"
+
+
+async def _member_counts(roles: list[str]) -> dict[str, int]:
+    """People holding each role, counted from the engine's role grants."""
+    if not roles:
+        return {}
+    from app.modules.users.service import user_service
+
+    counts: dict[str, int] = {}
+    for role in roles[:50]:
+        try:
+            members = await user_service.get_role_members(role)
+        except Exception:  # noqa: BLE001 - a count is optional; the share still shows
+            continue
+        counts[role] = len({str(item.get("username") or item.get("user") or item)
+                            for item in members.get("users") or []})
+    return counts
+
+
+async def _with_people(
+    shares: list[dict[str, Any]], names: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Shares with each person's preferred name and each role's member count."""
+    counts = await _member_counts([str(s["role"]) for s in shares if s.get("role")])
+    result = []
+    for share in shares:
+        item = dict(share)
+        if item.get("user"):
+            item["display_name"] = names.get(str(item["user"]))
+        elif item.get("role"):
+            item["member_count"] = counts.get(str(item["role"]))
+        result.append(item)
+    return result
 
 
 async def _audit(action: str, detail: str, space_id: str) -> None:

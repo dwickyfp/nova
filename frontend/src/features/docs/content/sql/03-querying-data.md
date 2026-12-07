@@ -174,7 +174,7 @@ ORDER BY order_id;
 
 ## Common functions
 
-| Kind | Examples that ran in Nova |
+| Kind | Examples that ran in LakeSpace |
 | --- | --- |
 | Text | `UPPER(name)`, `LOWER(city)`, `CONCAT(name, ' (', city, ')')`, `LENGTH(name)`, `SUBSTR(name, 1, 2)`, `REPLACE(city, 'a', 'A')` |
 | Missing values | `COALESCE(NULL, city)`, `IFNULL(NULL, 'x')` |
@@ -215,7 +215,7 @@ purchase    "budi"     budi
 
 ## Date and time values
 
-Write dates as `DATE '2026-05-01'` or just `'2026-05-01'`. Nova also accepts
+Write dates as `DATE '2026-05-01'` or just `'2026-05-01'`. LakeSpace also accepts
 the standard `TIMESTAMP '...'` form and treats it as a date and time:
 
 ```sql

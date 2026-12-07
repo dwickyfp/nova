@@ -13,6 +13,7 @@ and ``fe_metrics`` path in ``repository.py`` is unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -105,6 +106,89 @@ def _progress(record: dict) -> dict | None:
         "bytes_read": record.get("bytes_read"),
         "peak_memory_bytes": record.get("peak_memory_bytes"),
     }
+
+
+#: How long the worksheet waits for a finished statement's record before it
+#: answers without statistics.
+_STATISTICS_TIMEOUT_S = 2.0
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else None
+
+
+def _function_calls(value: Any) -> dict[str, int] | None:
+    """``function_calls`` of a ``DESCRIBE QUERY`` row: qualified function name to
+    evaluations. Optional engine contract: absent or unreadable is None, so a
+    caller can tell "not reported" from "called 0 times"."""
+    if value is None:
+        return None
+    if isinstance(value, (str, bytes)):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    if not isinstance(value, dict):
+        return None
+    calls: dict[str, int] = {}
+    for name, count in value.items():
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            return None
+        calls[str(name).casefold()] = count
+    return calls
+
+
+def _statistics(record: dict) -> dict:
+    """The worksheet's statistics from one ``DESCRIBE QUERY`` row."""
+    return {
+        "function_calls": _function_calls(record.get("function_calls")),
+        "rows_scanned": record.get("rows_scanned"),
+        "bytes_read": record.get("bytes_read"),
+        "estimated_rows": record.get("estimated_rows"),
+        "peak_memory_bytes": record.get("peak_memory_bytes"),
+        "pool": record.get("pool") or None,
+        "kind": record.get("kind") or None,
+        "state": record.get("state") or None,
+        "started_at": _iso(record.get("started_at")),
+        "finished_at": _iso(record.get("finished_at")),
+    }
+
+
+async def statement_statistics(
+    actor: SecurityContext, query_ids: list[str], timeout: float = _STATISTICS_TIMEOUT_S
+) -> dict[str, dict]:
+    """Each statement's engine record (``DESCRIBE QUERY``), by query ID.
+
+    Read in the caller's own gateway session, so the gateway shows only the
+    caller's statements. Fail-soft: an ID the gateway does not show, a refused
+    or slow read, or any other failure leaves that statement out, and the
+    worksheet answers without statistics.
+    """
+    wanted = [query_id for query_id in dict.fromkeys(query_ids) if _QUERY_ID.match(query_id)]
+    if not wanted:
+        return {}
+    found: dict[str, dict] = {}
+
+    async def read() -> None:
+        async with _session(actor) as session:
+            for query_id in wanted:
+                try:
+                    result = await session.execute(
+                        f"DESCRIBE QUERY '{query_id}'", role=actor.active_role
+                    )
+                except StarRocksError as exc:
+                    logger.info("No statistics for query %s: %s", query_id, type(exc).__name__)
+                    continue
+                if result.rows:
+                    found[query_id] = _statistics(
+                        dict(zip(result.columns, result.rows[0], strict=False))
+                    )
+
+    try:
+        await asyncio.wait_for(read(), timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 - statistics never fail the statement
+        logger.info("Statement statistics unavailable: %s", type(exc).__name__)
+    return found
 
 
 async def cancel_query(actor: SecurityContext, query_id: str) -> bool:
@@ -433,6 +517,13 @@ async def _show_loads(actor: SecurityContext, db_name: str | None) -> list[dict]
     return [_load_item(dict(zip(result.columns, row, strict=False))) for row in result.rows]
 
 
+#: The console's Finished and Failed filters, in LakeSpace load states.
+_CONSOLE_STATES = {
+    "FINISHED": {"LOADED", "PARTIALLY_LOADED"},
+    "CANCELLED": {"LOAD_FAILED"},
+}
+
+
 async def loads(
     actor: SecurityContext,
     *,
@@ -452,22 +543,24 @@ async def loads(
     if items is None:
         return {"items": [], "total": 0}
     if state:
-        items = [i for i in items if i["state"] == state.upper()]
+        wanted = _CONSOLE_STATES.get(state.upper(), {state.upper()})
+        items = [i for i in items if i["state"] in wanted]
     if load_type:
         items = [i for i in items if i["load_type"] == load_type.upper()]
     return {"items": items[offset : offset + limit], "total": len(items)}
 
 
 async def load_stats(actor: SecurityContext) -> dict:
-    """Load counts over what the caller may see."""
+    """Load counts over what the caller may see, in the console's buckets:
+    a failed load counts as ``cancelled``, as on StarRocks."""
     items = await _show_loads(actor, None) or []
     states = [i["state"] for i in items]
     return {
         "total": len(states),
         "finished": sum(s in ("LOADED", "PARTIALLY_LOADED") for s in states),
-        "cancelled": 0,
+        "cancelled": sum(s == "LOAD_FAILED" for s in states),
         "loading": 0,
-        "other": sum(s == "LOAD_FAILED" for s in states),
+        "other": 0,
     }
 
 

@@ -140,7 +140,7 @@ export function RunHistoryDrawer({
         } satisfies CSSProperties
       }
       className={cn(
-        "pointer-events-auto mx-4 mb-3 flex shrink-0 flex-col overflow-hidden rounded-xl border bg-background shadow-lg",
+        "pointer-events-auto mx-4 mb-3 flex shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-lg",
         resizing
           ? "transition-none"
           : "transition-[height] duration-200 ease-in-out",
@@ -153,19 +153,19 @@ export function RunHistoryDrawer({
           aria-label="Resize run history"
           aria-valuenow={height}
           aria-valuemin={MIN_HEIGHT}
-          className="group flex h-3 w-full shrink-0 cursor-row-resize touch-none items-center justify-center bg-muted/15 hover:bg-muted/30"
+          className="group flex h-3 w-full shrink-0 cursor-row-resize touch-none items-center justify-center"
           onPointerDown={start}
         >
-          <span className="h-1 w-16 rounded-full bg-border transition-colors group-hover:bg-muted-foreground/40" />
+          <span className="h-1 w-10 rounded-full bg-input transition-colors group-hover:bg-muted-foreground" />
         </div>
       ) : null}
 
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-3">
         <button
           type="button"
           aria-label={collapsed ? "Expand run history" : "Collapse run history"}
           aria-expanded={!collapsed}
-          className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="rounded-xs p-0.5 text-muted-foreground transition-colors hover:bg-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           onClick={() => setCollapsed((prev) => !prev)}
         >
           <ChevronDown
@@ -175,7 +175,7 @@ export function RunHistoryDrawer({
             )}
           />
         </button>
-        <span className="flex items-center gap-1.5 text-xs font-medium">
+        <span className="flex items-center gap-1.5 type-body-medium text-foreground">
           <History
             aria-hidden="true"
             className="size-3.5 text-muted-foreground"
