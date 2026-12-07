@@ -1,4 +1,4 @@
-"""The Engine Port (ADR-001 S4): how Nova's app reaches its SQL engine."""
+"""The Engine Port (ADR-001 S4): how LakeSpace's app reaches its SQL engine."""
 
 from app.sql_frontend.engine.port import Engine, EngineAdmin, EngineSession
 from app.sql_frontend.engine.selection import current_engine

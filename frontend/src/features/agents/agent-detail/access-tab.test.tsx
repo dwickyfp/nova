@@ -87,15 +87,15 @@ describe("AgentAccessTab verification", () => {
       .toHaveAttribute("href", "/access-control");
     expect(document.querySelector(".fixed.inset-x-0.bottom-0")).toBeNull();
 
-    const askNeva = screen.getByRole("button", {
+    const askAstro = screen.getByRole("button", {
       name: "Ask Astro to grant missing access",
     });
-    expect(askNeva.element().nextElementSibling).toBe(
+    expect(askAstro.element().nextElementSibling).toBe(
       screen
         .getByRole("button", { name: "Dismiss verification result" })
         .element(),
     );
-    await askNeva.click();
+    await askAstro.click();
     expect(mocks.newChatAndSend).toHaveBeenCalledOnce();
     const prompt = mocks.newChatAndSend.mock.calls[0][0] as string;
     expect(prompt).toContain('role "ACCOUNTADMIN"');

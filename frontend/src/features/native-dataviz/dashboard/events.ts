@@ -1,20 +1,20 @@
 /** Window event raised when the Dataviz assistant commits a change to a native dashboard. */
-export const NATIVE_DASHBOARD_CHANGED = 'nova:native-dashboard-changed'
+export const NATIVE_DASHBOARD_CHANGED = 'lakespace:native-dashboard-changed'
 
 export type NativeDashboardChanged = { dashboard_id: string; revision: number }
 
 /** Window event: a change the Dataviz assistant makes on a native dashboard, and how it went. */
-export const NATIVE_DASHBOARD_ACTIVITY = 'nova:native-dashboard-activity'
+export const NATIVE_DASHBOARD_ACTIVITY = 'lakespace:native-dashboard-activity'
 
-export type NevaAction = 'add' | 'change' | 'move' | 'remove' | 'arrange' | 'filter' | 'data' | 'publish'
+export type AstroAction = 'add' | 'change' | 'move' | 'remove' | 'arrange' | 'filter' | 'data' | 'publish'
 /** saving: the assistant is making the change; saved, failed and stopped are final. */
-export type NevaState = 'saving' | 'saved' | 'failed' | 'stopped'
+export type AstroState = 'saving' | 'saved' | 'failed' | 'stopped'
 export type NativeDashboardActivity =
-  | { kind: 'proposed'; tool_call_id: string; dashboard_id: string; action: NevaAction; widget_ids: string[]; page_id?: string; state: 'saving' }
-  | { kind: 'status'; tool_call_id: string; state: NevaState }
+  | { kind: 'proposed'; tool_call_id: string; dashboard_id: string; action: AstroAction; widget_ids: string[]; page_id?: string; state: 'saving' }
+  | { kind: 'status'; tool_call_id: string; state: AstroState }
 
 /** Window event that asks the Dataviz tab to open one native dashboard. */
-export const NATIVE_DASHBOARD_OPEN = 'nova:native-dashboard-open'
+export const NATIVE_DASHBOARD_OPEN = 'lakespace:native-dashboard-open'
 
 import type { CrossFilter } from './filter-model'
 

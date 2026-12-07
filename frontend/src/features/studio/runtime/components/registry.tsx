@@ -61,7 +61,7 @@ export function DatavizChart({
   }, [props.chart]);
   return (
     <section
-      className={cn("nova-chat-item min-w-0", !inline && "rounded-xl border bg-card px-3.5 py-3")}
+      className={cn("lakespace-chat-item min-w-0", !inline && "rounded-xl border bg-card px-3.5 py-3")}
       aria-label={props.title}
       data-component="DatavizChart"
     >
@@ -89,7 +89,7 @@ export function DatavizChart({
 
 export function KpiTiles({ props }: { props: KpiTilesProps }) {
   return (
-    <section className="nova-chat-item min-w-0" aria-label={props.title || "Key figures"} data-component="KpiTiles">
+    <section className="lakespace-chat-item min-w-0" aria-label={props.title || "Key figures"} data-component="KpiTiles">
       {props.title ? <h3 className="mb-2 type-body-medium">{props.title}</h3> : null}
       <dl className={FIGURE_GRID}>
         {props.items.map((item) => (
@@ -117,7 +117,7 @@ export function GeoMap({ props, compact = false }: { props: GeoMapProps; compact
     [props, compact],
   );
   return (
-    <div className="nova-chat-item min-w-0" data-component="GeoMap">
+    <div className="lakespace-chat-item min-w-0" data-component="GeoMap">
       <UiRuntimeContext.Provider value={MAP_RUNTIME}>
         <MapFieldContext.Provider value={useLocalMapField}>
           <Suspense fallback={<p role="status" className="type-body text-muted-foreground">Loading map…</p>}>

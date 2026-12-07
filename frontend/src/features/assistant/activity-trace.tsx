@@ -5,7 +5,7 @@ export type ActivityTraceProps = {
   message: TranscriptMessage;
 };
 
-/** Neva's work for one answer, shown on the same process rail as Studio. */
+/** Astro's work for one answer, shown on the same process rail as Studio. */
 export function railSteps(message: TranscriptMessage): RailStep[] {
   const steps = message.activity_steps ?? [];
   if (steps.length) {

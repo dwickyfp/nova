@@ -16,8 +16,8 @@ import { AssistantComposer } from "./assistant-composer";
 import { AssistantEmptyState } from "./assistant-empty-state";
 import { MessageList } from "./message-list";
 import type { TurnContext } from "./stream-client";
-import type { NevaSuggestedAction } from "./surface-registry";
-import type { NevaEventInput } from "./app-context";
+import type { AstroSuggestedAction } from "./surface-registry";
+import type { AstroEventInput } from "./app-context";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { ThreadHistory } from "./thread-history";
 import type { ThreadView } from "./thread-client";
@@ -85,9 +85,9 @@ export type AssistantPanelProps = {
   activeRole?: string | null;
   /** Recent conversations listed in the empty state; omitted hides the section. */
   recentThreads?: ThreadView[];
-  suggestedActions?: readonly NevaSuggestedAction[];
-  onExecutionEvent?: (event: NevaEventInput) => void;
-  onFixWithNeva?: (prompt: string) => void;
+  suggestedActions?: readonly AstroSuggestedAction[];
+  onExecutionEvent?: (event: AstroEventInput) => void;
+  onFixWithAstro?: (prompt: string) => void;
 };
 
 function AssistantBody({
@@ -116,7 +116,7 @@ function AssistantBody({
   recentThreads,
   suggestedActions,
   onExecutionEvent,
-  onFixWithNeva,
+  onFixWithAstro,
   activeRole,
   title,
   fileReview,
@@ -221,7 +221,7 @@ function AssistantBody({
                 statusMessage={statusMessage}
                 activeContext={activeContext}
                 onExecutionEvent={onExecutionEvent}
-                onFixWithNeva={onFixWithNeva}
+                onFixWithAstro={onFixWithAstro}
                 streaming={streaming}
                 onStop={onStop}
                 threadId={activeThreadId}

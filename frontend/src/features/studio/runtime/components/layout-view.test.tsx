@@ -8,7 +8,7 @@ import { LayoutView } from "./layout-view";
 import "@/styles/index.css";
 
 const BLOCK: LayoutBlock = {
-  catalog_version: "nova-layout-1",
+  catalog_version: "lakespace-layout-1",
   fallback: "Revenue was 1,200 in June and 1,500 in July.",
   state_defaults: {},
   provenance: { composer: "model", evidence_ids: ["evidence_1"] },

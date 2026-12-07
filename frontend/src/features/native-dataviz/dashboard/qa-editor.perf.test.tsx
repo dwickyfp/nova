@@ -59,8 +59,8 @@ describe('QA grid', { timeout: 30_000 }, () => {
   })
 })
 
-describe('QA Neva layout plan', { timeout: 40_000 }, () => {
-  it('NDV-PERF-008: a twenty-step layout revision from Neva lands in place without a frame stall', async () => {
+describe('QA Astro layout plan', { timeout: 40_000 }, () => {
+  it('NDV-PERF-008: a twenty-step layout revision from Astro lands in place without a frame stall', async () => {
     const ids = Array.from({ length: 20 }, (_, index) => `ffffffff-0000-4000-8000-1000000000${String(index).padStart(2, '0')}`)
     // Four charts among sixteen notes, stacked one per row.
     setWidgets(ids.map((id, index) => index % 5 === 0
@@ -71,7 +71,7 @@ describe('QA Neva layout plan', { timeout: 40_000 }, () => {
     await expect.element(screen.getByText('Note 19')).toBeInTheDocument()
     await wait(500)
     const target = ids.map((id, index) => ({ id, layout: { x: (index % 2) * 6, y: Math.floor(index / 2) * 3, w: 6, h: 3 } }))
-    // Neva's one batch: every widget moves in a single committed revision.
+    // Astro's one batch: every widget moves in a single committed revision.
     otherUserCommits(() => commit([{ op: 'layout.apply', page_id: PAGE, placements: target.map(item => ({ widget_id: item.id, layout: item.layout })) }]))
     const long: number[] = []
     const observer = new PerformanceObserver(list => { for (const entry of list.getEntries()) long.push(entry.duration) })

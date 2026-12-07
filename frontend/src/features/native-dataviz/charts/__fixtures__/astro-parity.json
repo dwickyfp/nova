@@ -1,5 +1,5 @@
 {
-  "_comment": "NDV-AGENT-001: the chart builder (manual) and Neva (neva_specs) must save the same chart. charts/neva-parity.test.ts pins manual to builder-model.toChart; backend tests/unit/test_native_dataviz_assistant_tools.py checks build_chart(neva_specs) against it.",
+  "_comment": "NDV-AGENT-001: the chart builder (manual) and Astro (astro_specs) must save the same chart. charts/astro-parity.test.ts pins manual to builder-model.toChart; backend tests/unit/test_native_dataviz_assistant_tools.py checks build_chart(astro_specs) against it.",
   "dataset_fields": [
     {
       "field_id": "order_id",
@@ -32,7 +32,7 @@
       "semantic_role": "measure"
     }
   ],
-  "neva_specs": {
+  "astro_specs": {
     "bar": {
       "title": "Revenue by city",
       "visual": "bar",

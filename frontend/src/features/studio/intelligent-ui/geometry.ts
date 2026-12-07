@@ -5,7 +5,7 @@ export const MAX_GEO_FEATURES = 1000;
 export const MAX_GEO_POSITIONS = 20_000;
 
 function coordinate(value: unknown): unknown {
-  // Nova transports SQL DECIMAL as strings to preserve precision.
+  // LakeSpace transports SQL DECIMAL as strings to preserve precision.
   if (typeof value === "string" && value.length <= 64 &&
       /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return Number(value);
   return value;

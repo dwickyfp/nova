@@ -514,7 +514,7 @@ so and nothing changes.
 | `LOAD LABEL from a stage takes no storage location, credential or broker properties ...` | A property named a key, endpoint, user or broker. |
 | `LOAD LABEL does not support the property '<name>'` | The property is not in [Job properties](#job-properties). |
 | `LOAD LABEL: a stage path may use letters, digits, ...` | The path had `..`, `.`, an empty folder or another character. |
-| `LOAD ... WITH RESOURCE (Spark Load) is not available in Nova` | Spark Load is not supported. Use `WITH BROKER`. |
+| `LOAD ... WITH RESOURCE (Spark Load) is not available in LakeSpace` | Spark Load is not supported. Use `WITH BROKER`. |
 | `DATA FROM TABLE loads from a Hive table through Spark Load ...` | Not supported. Load files with `DATA INFILE`. |
 | `All files of one LOAD must be in stages on the same storage connection` | Split the job, one per storage connection. |
 | `Stage access denied` | Your active role cannot read one of the stages. Nothing was started. |

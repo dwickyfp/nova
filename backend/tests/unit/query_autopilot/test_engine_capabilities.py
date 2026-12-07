@@ -8,13 +8,13 @@ feature off until LakeSpace serves it.
 from app.modules.query_autopilot.runtime import AuthorizedSQL
 from app.sql_frontend.capabilities import starrocks as starrocks_capabilities
 from app.sql_frontend.engine import selection
-from app.sql_frontend.engine.nova import NovaEngine
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
 
 class Selected:
     """The engine ``current_engine()`` returns, answering as LakeSpace does."""
 
-    capabilities = NovaEngine.capabilities
+    capabilities = LakeSpaceEngine.capabilities
 
 
 async def test_autopilot_asks_the_selected_engine_and_never_starrocks(monkeypatch):

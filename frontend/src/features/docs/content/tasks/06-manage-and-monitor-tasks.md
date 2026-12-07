@@ -189,7 +189,7 @@ Common errors:
 | `This task already has an active run` | The previous run has not finished and the overlap policy is `skip`. Wait for it, or use `OVERLAP_POLICY = queue`. |
 | `Statement 2 of 3 failed: ... (statement 1 ran and is kept)` | A statement in a multi-statement task failed. Earlier statements were not undone. |
 | `Task ... has a run in progress; drop it after the run ends` | `DROP TASK` waits for the current run to end. |
-| `Task ... has a run whose step outcome is not confirmed yet; Nova ends that run by 2026-11-13 10:42 UTC. Drop the task after that` | A step of the current run is `abandoned` and could still be making changes. Run `DROP TASK` again after the time shown. |
+| `Task ... has a run whose step outcome is not confirmed yet; LakeSpace ends that run by 2026-11-13 10:42 UTC. Drop the task after that` | A step of the current run is `abandoned` and could still be making changes. Run `DROP TASK` again after the time shown. |
 | `Tasks clean_a, clean_b, notify_done run after or finalize load_raw; drop them first` | Drop the tasks that depend on this one first. |
 
 ## Who can see and run a task

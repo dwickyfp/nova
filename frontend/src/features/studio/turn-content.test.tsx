@@ -65,7 +65,7 @@ function turn(answer: string, result = table): TranscriptTurn {
 }
 
 const PAGE = {
-  catalog_version: "nova-layout-1",
+  catalog_version: "lakespace-layout-1",
   fallback: "Useful fallback.",
   state_defaults: {},
   provenance: { evidence_ids: [], scope: "verified_result_rows", composer: "model" as const },

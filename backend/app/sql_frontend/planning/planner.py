@@ -13,7 +13,7 @@ from app.sql_frontend.planning.execution import (
     ActionKind,
     EngineSqlPlan,
     ExecutionPlan,
-    NovaActionPlan,
+    LakeSpaceActionPlan,
     PrivateSqlBinding,
     StageBinding,
 )
@@ -91,7 +91,7 @@ class ActionPlanner:
         self.action = action
 
     async def plan(self, logical: LogicalPlan, context: PlanningContext) -> ExecutionPlan:
-        return NovaActionPlan(
+        return LakeSpaceActionPlan(
             self.action,
             action_payload(self.action, logical.source_key, context.validated[logical.source_key]),
             logical.analysis.effects,

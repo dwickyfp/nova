@@ -49,9 +49,9 @@ function emptyDraft(): CustomToolDraft {
 /**
  * Custom tool editor.
  *
- * A Nova-side SQL procedure: a name, a list of typed parameters, one or more
+ * A LakeSpace-side SQL procedure: a name, a list of typed parameters, one or more
  * SQL statements that reference the parameters as ``{{name}}``, and an output
- * mode. This is the procedure layer Nova needs because StarRocks has no
+ * mode. This is the procedure layer LakeSpace needs because StarRocks has no
  * callable stored procedure. The call signature is shown live above the
  * parameters, so what the agent will call stays explicit.
  */

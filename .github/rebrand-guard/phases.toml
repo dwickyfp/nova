@@ -156,9 +156,12 @@ names = ['\bNova\b']
 
 [[phases]]
 id = "R3a"
-done = false
-scope = "SQL backend, proxy types, grammar rules, generated contexts and drift markers. Coordinate with Lane B."
-names = ['\b(?:Nova(?:Engine|Session|ActionPlan|Proxy)|NOVA-(?:BEGIN|END)|Nova\w+Context)\b']
+done = true
+scope = "The SQL frontend's own names (scripts/rebrand/r3a-sql-frontend.py): its engine client types and functions, the engine/nova.py module and the product word in its messages. The vendored StarRocks grammar, its generated Nova*Context classes and the NOVA-BEGIN/NOVA-END drift markers go with the grammar at W5; files the StarRocks and Ranger removal deletes are left to it."
+names = [
+  '\b(?:Nova(?:Engine|Session|ActionPlan|Proxy|Cursor|LifecycleAdmin|CatalogProvider)|NOVA-(?:BEGIN|END)|Nova\w+Context)\b',
+  'open_nova_session|drop_nova_task|\bsql_frontend[./]engine[./]nova\b',
+]
 
 [[phases]]
 id = "R3f"
@@ -183,29 +186,29 @@ names = ['nova-(?:engine-catalog|metadata-ci|metadata-pg)']
 
 [[phases]]
 id = "R6a"
-done = false
-scope = "Redesign branch owns product labels, assets, and user documentation."
+done = true
+scope = "Frontend product labels and user documentation (scripts/rebrand/r6-frontend.py, after the redesign merged in #618): Nova becomes LakeSpace and Neva becomes Astro."
 paths = ["frontend/**"]
 names = ['\b(?:Nova|Neva)\b']
 
 [[phases]]
 id = "R6b"
-done = false
-scope = "Redesign branch owns the page restyles including Dataviz."
+done = true
+scope = "Frontend style class names, including Dataviz (scripts/rebrand/r6-frontend.py): nova-* classes become lakespace-*."
 paths = ["frontend/**"]
 names = ['nova-(?:rail|layout)-']
 
 [[phases]]
 id = "R6c"
-done = false
-scope = "Redesign branch owns responsive layouts and their browser acceptance."
+done = true
+scope = "Frontend layout names and the nova-layout-1 catalog, which the backend shares (scripts/rebrand/r6-frontend.py)."
 paths = ["frontend/**"]
 names = ['nova-layout-']
 
 [[phases]]
 id = "R6d"
-done = false
-scope = "Redesign branch owns component identifiers, CSS, package, and browser storage migration."
+done = true
+scope = "Frontend identifiers, file names, browser storage keys and window events, lint rules and the built-in agent ids shared with the backend (scripts/rebrand/r6-frontend.py). LakeSpace starts fresh, so browser storage moves without a migration."
 paths = ["frontend/**"]
 names = ['(?i)nova[.-]|neva[-_]']
 

@@ -56,7 +56,7 @@ function FieldTable({ label, rows }: { label: string; rows: SemanticViewInsights
  */
 export function SemanticViewObject({ node }: { node: ExplorerNode }) {
   const [tab, setTab] = useState<SemanticTab>('insights')
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   const epoch = useAuthStore((state) => state.securityEpoch)
   const viewId = semanticViewIdOf(node)
   const catalog = node.catalog ?? 'default_catalog'
@@ -97,7 +97,7 @@ export function SemanticViewObject({ node }: { node: ExplorerNode }) {
         facts={facts}
         actions={
           <>
-            <Button variant='outline' size='sm' onClick={() => void askNeva(`Using the ${node.label} semantic view, what can I ask?`)}>
+            <Button variant='outline' size='sm' onClick={() => void askAstro(`Using the ${node.label} semantic view, what can I ask?`)}>
               <Terminal />
               Query
             </Button>

@@ -6,7 +6,7 @@
  * this module is the single place that turns the draft into that YAML. Keeping
  * the serializer pure means the preview and the saved document can never drift.
  *
- * Only the fields Nova's parser accepts are emitted: version 0.1.1, datasets
+ * Only the fields LakeSpace's parser accepts are emitted: version 0.1.1, datasets
  * with a source and ANSI_SQL expressions, relationships with equal-length key
  * arrays, and metrics with an ANSI_SQL expression. Anything else would be
  * rejected by the backend validator, so it is not offered here.

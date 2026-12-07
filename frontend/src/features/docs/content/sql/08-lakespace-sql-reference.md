@@ -30,6 +30,7 @@ role, and goes through the same checks in the worksheet and in MySQL clients.
 | Statement | What it does | More |
 | --- | --- | --- |
 | `LIST [FILES] @<stage>[/<path>]` | Lists files and folders in a stage. | [Query files in a stage](/docs/sql/query-files-in-stages#list-files) |
+| `GET @<stage>/<file>` | Returns one file as a row with its path, size and content. On the LakeSpace engine only; up to 2 MB unless your administrator sets another limit. | [Query files in a stage](/docs/sql/query-files-in-stages#get-one-file) |
 | `SELECT ... FROM @<stage>/<file>` | Reads a CSV, TSV, or Parquet file as a table. Works anywhere a table name does: joins, subqueries, `INSERT ... SELECT`, `CREATE TABLE ... AS`. | [Query files in a stage](/docs/sql/query-files-in-stages#read-a-file) |
 | `COPY INTO <table> FROM @<stage>/<path>` | Loads a file, or files matching a wildcard, into a table, column by column in order. | [Load data from files](/docs/sql/load-data-from-files) |
 | `COPY INTO @<stage>/<folder>/ FROM <table or (query)>` | Writes results to CSV files in a stage, after you confirm. Your active role needs write access to the stage. Refused in MySQL clients. | [Unload data to a stage](/docs/sql/unload-data-to-stages#copy-into-and-insert-into-a-stage) |
@@ -190,9 +191,9 @@ described in [AI SQL functions](/docs/ai-ml/ai-sql-functions).
 | An unload with storage credentials, an endpoint, or broker settings | `<form> to a stage takes no storage location, credential or broker options: the stage supplies them` |
 | `EXPORT TABLE ... WITH BROKER (...)` or `WITH BROKER <name>` | `EXPORT TABLE to a stage takes no broker name or broker properties: ...` |
 | Any unload, `COPY INTO @stage` or `INSERT INTO @stage` from a MySQL client, or from an assistant's read-only query tool | `INTO OUTFILE exports query results to a file and is not read-only.`, `INTO FILES writes to a file path and is not read-only.`, `INTO @stage exports query results and is not read-only.` or `EXPORT TABLE writes table data to files and is not read-only.` |
-| `SET sql_dialect = '<other>'` | `Nova parses StarRocks SQL only; sql_dialect must remain StarRocks` |
+| `SET sql_dialect = '<other>'` | `LakeSpace parses StarRocks SQL only; sql_dialect must remain StarRocks` |
 | `SET GLOBAL <a> = ..., <b> = ...` mixing server-wide and session settings in one `SET` | `Run SET GLOBAL on its own: one SET cannot change a server-wide setting and this worksheet's session together` |
 | `LOAD LABEL` with a storage address, a broker name, broker credentials or a credential property | `LOAD LABEL reads files only from a stage. ...`, `LOAD LABEL from a stage takes no broker name or broker properties ...` or `... takes no storage location, credential or broker properties ...` See [Load files with Broker Load](/docs/sql/load-files-with-broker-load#limits-and-errors). |
-| `LOAD ... WITH RESOURCE` (Spark Load), `DATA FROM TABLE` | `LOAD ... WITH RESOURCE (Spark Load) is not available in Nova ...`, `DATA FROM TABLE loads from a Hive table through Spark Load ...` |
+| `LOAD ... WITH RESOURCE` (Spark Load), `DATA FROM TABLE` | `LOAD ... WITH RESOURCE (Spark Load) is not available in LakeSpace ...`, `DATA FROM TABLE loads from a Hive table through Spark Load ...` |
 | `CREATE REPOSITORY` on a storage address or with properties; any repository, `BACKUP` or `RESTORE` statement without `ACCOUNTADMIN` | See [Back up and restore databases](/docs/administration/backup-and-restore#limits-and-errors). |
 | `CREATE ROUTINE LOAD ...`, `RESUME ROUTINE LOAD ...` | `Routine loads run in the background without your sign-in and active role. Load files with COPY INTO, or schedule a load with CREATE TASK.` |

@@ -48,7 +48,7 @@ def test_history_projection_keeps_ui_only_in_its_original_security_context(chang
                          {"event": "part.start",
                           "data": {"seq": 4, "part_id": "r:1", "type": "text"}},
                      ]},
-                     {"kind": "ui", "program": PAGE, "catalog_version": "nova-layout-1"},
+                     {"kind": "ui", "program": PAGE, "catalog_version": "lakespace-layout-1"},
                      {"kind": "answer"}]}
     projection = router._message_view(row, USER)
     assert any(step.get("kind") == "ui" for step in projection.steps) == visible

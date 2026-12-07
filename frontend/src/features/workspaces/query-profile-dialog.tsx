@@ -48,7 +48,7 @@ export function QueryProfileDialog({
             <div className="flex max-w-[280px] flex-col items-center gap-0.5">
               <p className="type-title-section text-foreground">No profile for this run</p>
               <p className="max-w-[260px] type-caption text-muted-foreground">
-                Only queries the Nova engine runs keep a profile of rows scanned, data read and memory.
+                Only queries the LakeSpace engine runs keep a profile of rows scanned, data read and memory.
               </p>
             </div>
           </div>

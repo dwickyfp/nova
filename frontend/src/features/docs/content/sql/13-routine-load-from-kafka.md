@@ -295,14 +295,14 @@ stopped here, but not resumed or changed.
 | Message | Meaning |
 | --- | --- |
 | `'kafka_broker_list' comes from the Kafka connection; name the connection with "kafka_connection" = "<connection>" instead` | Use a Kafka connection instead of broker addresses or passwords. |
-| `FROM KAFKA names a Nova Kafka connection: ...` | Add `"kafka_connection" = "<name>"`. |
+| `FROM KAFKA names a LakeSpace Kafka connection: ...` | Add `"kafka_connection" = "<name>"`. |
 | `Role marketing may not load from Kafka connection 'events_kafka'` | Ask a security administrator to add your role under **Roles that can load**. |
 | `Role marketing may not write to kafka_demo.orders` | Your role needs `INSERT` on the table. |
 | `Routine load ... belongs to role marketing; only that role or an administrator can change it` | Switch to the owner role. |
 | `Routine load ... cannot resume: Role marketing may no longer write to ...` | LakeSpace paused it because access was removed. |
 | `Routine load ... is stopped; a stopped job cannot be resumed or changed` | Create a new job. |
-| `Routine load ... was not created through Nova` | `RESUME` and `ALTER` work only on jobs created through LakeSpace. |
-| `Nova loads routine loads from Kafka connections only` | Pulsar is not supported. |
+| `Routine load ... was not created through LakeSpace` | `RESUME` and `ALTER` work only on jobs created through LakeSpace. |
+| `LakeSpace loads routine loads from Kafka connections only` | Pulsar is not supported. |
 
 ## Limits
 

@@ -1,24 +1,24 @@
-"""The Nova engine's ``EngineSession``: one gateway session behind the Engine Port.
+"""The LakeSpace engine's ``EngineSession``: one gateway session behind the Engine Port.
 
-A ``NovaSession`` wraps one Nova gateway session (``gateway.GatewaySession``),
+A ``LakeSpaceSession`` wraps one LakeSpace gateway session (``gateway.GatewaySession``),
 opened with an identity assertion for exactly one principal and one active
 role (docs/architecture/native-engine/IDENTITY_ASSERTION.md). It offers the
 same port methods as ``StarRocksSession``, so owners that drive a session
 through the port run unchanged on either engine.
 
-The differences are Nova's rules, not gaps:
+The differences are LakeSpace's rules, not gaps:
 
 * the active role is the assertion's role. ``activate_role`` confirms it and
-  refuses any other: a role switch goes through Nova, which raises the
+  refuses any other: a role switch goes through LakeSpace, which raises the
   security context version and opens a new session with a new assertion;
 * ``wire_values`` never applies; Arrow results carry typed values;
 * bound parameters are refused until the gateway serves prepared statements;
-* each session takes Nova's configured time zone (``LAKESPACE_TIMEZONE``) with
+* each session takes LakeSpace's configured time zone (``LAKESPACE_TIMEZONE``) with
   ``ALTER SESSION SET TIMEZONE`` when it opens, as StarRocks connections pin
   ``time_zone``; a session that cannot take it is closed, not used.
 
 Under ``LAKESPACE_ENGINE=nova`` the ``engine_lifecycle`` administration asks the
-gateway whether it serves (``NovaLifecycleAdmin``): a process does not start,
+gateway whether it serves (``LakeSpaceLifecycleAdmin``): a process does not start,
 and readiness fails, while the gateway is not ready or refuses the configured
 time zone. Neither needs StarRocks: a process starts and serves user data
 with no StarRocks at all, as it must once W5 removes it. The StarRocks
@@ -92,9 +92,13 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 #: Statements that answer with rows; everything else is an update.
-#: ``LIST @stage`` answers with the stage's files (grammar/pipelines.md §1).
+#: ``LIST @stage`` answers with the stage's files and ``GET @stage/path`` with
+#: one file (grammar/pipelines.md §1).
 _ROW_STATEMENTS = frozenset(
-    {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE", "FROM", "LIST"}
+    {
+        "SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE", "FROM",
+        "LIST", "GET",
+    }
 )
 #: Rows handed to a row sink per call, as the StarRocks executor does.
 _SINK_BATCH_ROWS = 1000
@@ -171,10 +175,10 @@ def _rows(batch: pa.RecordBatch) -> list[list]:
     return [list(row) for row in zip(*columns, strict=True)] if columns else []
 
 
-class NovaCursor:
+class LakeSpaceCursor:
     """A DB-API shaped cursor over one gateway session (``EngineCursor``)."""
 
-    def __init__(self, session: NovaSession, *, dicts: bool) -> None:
+    def __init__(self, session: LakeSpaceSession, *, dicts: bool) -> None:
         self._session = session
         self._dicts = dicts
         self._names: list[str] = []
@@ -183,7 +187,7 @@ class NovaCursor:
         self.description: tuple[tuple, ...] | None = None
         self.rowcount = -1
 
-    async def __aenter__(self) -> NovaCursor:
+    async def __aenter__(self) -> LakeSpaceCursor:
         return self
 
     async def __aexit__(self, *exc_info: object) -> None:
@@ -234,7 +238,7 @@ class NovaCursor:
         return [self._shape(row) for row in taken]
 
 
-class NovaSession:
+class LakeSpaceSession:
     """One gateway session as one principal with exactly one active role.
 
     Gateway sessions have a fixed lifetime. When the gateway refuses an
@@ -395,7 +399,9 @@ class NovaSession:
         if not role:
             raise StarRocksError("User-data execution requires exactly one explicit active role")
         if fold_role(role) != self._role:
-            raise StarRocksError("This session's active role is fixed; switch roles through Nova")
+            raise StarRocksError(
+                "This session's active role is fixed; switch roles through LakeSpace"
+            )
 
     async def prepare_worksheet(self, sql: str, schema: str | None) -> StatementAnalysis:
         self._reopen = None
@@ -503,13 +509,13 @@ class NovaSession:
         result.redact_metadata()
         return result
 
-    def cursor(self, *, streaming: bool = False, dicts: bool = False) -> NovaCursor:
+    def cursor(self, *, streaming: bool = False, dicts: bool = False) -> LakeSpaceCursor:
         # Arrow batches already arrive one at a time, so every cursor streams.
         del streaming
-        return NovaCursor(self, dicts=dicts)
+        return LakeSpaceCursor(self, dicts=dicts)
 
     async def select_database(self, name: str) -> None:
-        # Nova names the kind: USE DATABASE, USE SCHEMA or USE ROLE.
+        # LakeSpace names the kind: USE DATABASE, USE SCHEMA or USE ROLE.
         name = check_identifier(name, field="database")
         await self._update(f"USE DATABASE {name}")
         self._database = name  # selected again on a renewed session
@@ -565,15 +571,15 @@ class NovaSession:
         wanted = requested_role or known_default_role or self._role
         if fold_role(wanted) != self._role:
             raise RoleActivationError(
-                "This session's active role is fixed; switch roles through Nova"
+                "This session's active role is fixed; switch roles through LakeSpace"
             )
         return self._role, RoleAssignments((self._role,), self._role)
 
     def __repr__(self) -> str:  # never the gateway session: it holds a bearer token
-        return f"NovaSession(principal={self._principal!r}, role={self._role!r})"
+        return f"LakeSpaceSession(principal={self._principal!r}, role={self._role!r})"
 
 
-def open_nova_session(
+def open_lakespace_session(
     client: GatewayClient,
     key: AssertionKey,
     *,
@@ -585,11 +591,11 @@ def open_nova_session(
     purpose: str | None = None,
     act: dict[str, str] | None = None,
     time_zone: str | None = None,
-) -> NovaSession:
+) -> LakeSpaceSession:
     """Sign an assertion for this identity and open its gateway session.
 
-    The only place Nova builds an assertion: the role is folded to lowercase
-    here, as Nova stores role names (``fold_role``). With ``time_zone`` the
+    The only place LakeSpace builds an assertion: the role is folded to lowercase
+    here, as LakeSpace stores role names (``fold_role``). With ``time_zone`` the
     session takes that zone before it is used; when it cannot, the session
     is closed and the failure raised.
 
@@ -629,10 +635,10 @@ def open_nova_session(
         # Feature View build is not reopened; a task or an automation is.
         work = act.get("work_ref", "")
         reopen = sign_in if "task" in act or work.startswith(AUTOMATION_WORK) else None
-        opened = NovaSession(act["sub"], act["role"], sign_in(), reopen=reopen)
+        opened = LakeSpaceSession(act["sub"], act["role"], sign_in(), reopen=reopen)
         opened.sandbox_database = act.get("sandbox_database")
         return opened
-    return NovaSession(principal, role, sign_in(), reopen=sign_in)
+    return LakeSpaceSession(principal, role, sign_in(), reopen=sign_in)
 
 
 def _string(value: str) -> str:
@@ -656,21 +662,21 @@ def _bound_columns(schema: pa.Schema) -> tuple[BoundColumn, ...]:
 _BOUND_KINDS = {"TABLE": "BASE TABLE", "VIEW": "VIEW"}
 
 
-class NovaCatalogProvider:
-    """The binder's catalog on Nova, read through the caller's own session.
+class LakeSpaceCatalogProvider:
+    """The binder's catalog on LakeSpace, read through the caller's own session.
 
     Tables come from Flight SQL ``GetTables`` with their schemas, which the
     gateway scopes to the session's active role: a table the role cannot
     read is not listed, so it is not found, and its columns are the ones a
     ``SELECT *`` returns under the role's policy.
 
-    Nova names are ``database.schema.table``. The parser reads three parts
+    LakeSpace names are ``database.schema.table``. The parser reads three parts
     as ``catalog.database.table`` and two as ``database.table``, so: three
     parts name all three; two name the schema in the session's database; one
     names the table in the session's database and schema.
     """
 
-    def __init__(self, engine: NovaEngine, context: ExecutionContext) -> None:
+    def __init__(self, engine: LakeSpaceEngine, context: ExecutionContext) -> None:
         self._engine = engine
         self._context = context
 
@@ -686,7 +692,7 @@ class NovaCatalogProvider:
             return await self._exact_table(session, *self._parts(name))
 
     async def _exact_table(
-        self, session: NovaSession, database: str | None, schema: str | None, table: str
+        self, session: LakeSpaceSession, database: str | None, schema: str | None, table: str
     ) -> GatewayTable | None:
         from app.sql_frontend.errors import BindingError
 
@@ -771,7 +777,7 @@ class NovaCatalogProvider:
 
 
 class GatewayNotReady(RuntimeError):
-    """The gateway does not serve, or refuses Nova's configured time zone.
+    """The gateway does not serve, or refuses LakeSpace's configured time zone.
 
     ``waiting`` is true when the gateway may still become ready (it is not
     ready or not reachable), false when it refused the time zone.
@@ -790,8 +796,8 @@ GATEWAY_READY_WAIT_SECONDS = 60.0
 GATEWAY_READY_INTERVAL_SECONDS = 1.0
 
 
-class NovaLifecycleAdmin:
-    """``engine_lifecycle`` on Nova: the gateway, and no StarRocks.
+class LakeSpaceLifecycleAdmin:
+    """``engine_lifecycle`` on LakeSpace: the gateway, and no StarRocks.
 
     What aligned the StarRocks frontend is asked of the gateway, failing
     closed. StarRocks is not needed to start or to be ready:
@@ -828,7 +834,7 @@ class NovaLifecycleAdmin:
         except GatewayFailure as failure:
             reason = "is not ready" if failure.unreachable else "refuses the configured time zone"
             raise GatewayNotReady(
-                f"The Nova gateway {reason}: {failure.message}", waiting=failure.unreachable
+                f"The LakeSpace gateway {reason}: {failure.message}", waiting=failure.unreachable
             ) from None
 
     async def _wait_ready(self) -> None:
@@ -847,7 +853,9 @@ class NovaLifecycleAdmin:
 
     async def execute(self, sql: str, params: list | tuple | None = None) -> dict:
         if " ".join(sql.split()).upper() != READINESS_PROBE or params:
-            raise StarRocksError("Nova lifecycle administration answers only the readiness probe")
+            raise StarRocksError(
+                "LakeSpace lifecycle administration answers only the readiness probe"
+            )
         await self._ready()
         return {"columns": ["1"], "rows": [[1]], "row_count": 1}
 
@@ -875,15 +883,15 @@ class NovaLifecycleAdmin:
         await self._system.stop()
 
     def __repr__(self) -> str:
-        return f"NovaLifecycleAdmin(purpose={self.purpose!r})"
+        return f"LakeSpaceLifecycleAdmin(purpose={self.purpose!r})"
 
 
-class NovaEngine:
-    """The Nova engine behind the Engine Port.
+class LakeSpaceEngine:
+    """The LakeSpace engine behind the Engine Port.
 
     User data runs on gateway sessions opened by identity assertion, one per
     caller identity (principal, active role, security context version and
-    Nova session). Nova never receives the caller's login password. Nova's
+    LakeSpace session). LakeSpace never receives the caller's login password. LakeSpace's
     own control metadata stays with ``system`` (the engine that owns
     ``NOVA_SYSTEM``) until its verified cutover.
 
@@ -914,10 +922,10 @@ class NovaEngine:
             return False
         return True
 
-    def _open(self, identity: SecurityContext) -> NovaSession:
+    def _open(self, identity: SecurityContext) -> LakeSpaceSession:
         from app.core.database import configured_timezone
 
-        opened = open_nova_session(
+        opened = open_lakespace_session(
             self._client,
             self._key,
             principal=identity.principal,
@@ -932,7 +940,7 @@ class NovaEngine:
     @asynccontextmanager
     async def _caller(
         self, username: str, identity: SecurityContext | None, database: str | None
-    ) -> AsyncIterator[NovaSession]:
+    ) -> AsyncIterator[LakeSpaceSession]:
         from app.core.metadata_scope import acting_actor
 
         identity = identity or acting_actor()
@@ -969,17 +977,17 @@ class NovaEngine:
         *,
         database: str | None = None,
         identity: SecurityContext | None = None,
-    ) -> AbstractAsyncContextManager[NovaSession]:
-        del password  # Nova signs in by identity assertion, never with the login
+    ) -> AbstractAsyncContextManager[LakeSpaceSession]:
+        del password  # LakeSpace signs in by identity assertion, never with the login
         return self._caller(username, identity, database)
 
     def _open_service(
         self, principal: str, role: str, purpose: str, act: dict[str, str] | None,
         security_context_version: int = 1,
-    ) -> NovaSession:
+    ) -> LakeSpaceSession:
         from app.core.database import configured_timezone
 
-        return open_nova_session(
+        return open_lakespace_session(
             self._client,
             self._key,
             principal=principal,
@@ -995,15 +1003,15 @@ class NovaEngine:
     @asynccontextmanager
     async def _service(
         self, principal: str, purpose: str, role: str | None, acting_as: ActingAs | None
-    ) -> AsyncIterator[NovaSession]:
+    ) -> AsyncIterator[LakeSpaceSession]:
         if not role:
             # Fail closed: a service signs in under its own named role only.
-            raise ServicePrincipalRefused("A service principal names its own role on Nova")
+            raise ServicePrincipalRefused("A service principal names its own role on LakeSpace")
         act = None
         if acting_as is not None:
             if acting_as.role is None or acting_as.work is None:
                 raise ServicePrincipalRefused(
-                    "On Nova, acting as an owner needs the work's recorded role and a typed "
+                    "On LakeSpace, acting as an owner needs the work's recorded role and a typed "
                     "work reference"
                 )
             if acting_as.work_kind in {"autopilot", "autopilot-sandbox"}:
@@ -1027,7 +1035,7 @@ class NovaEngine:
                        "work_ref": acting_as.work}
             else:
                 raise ServicePrincipalRefused(
-                    f"{acting_as.work_kind} work cannot act as its owner on Nova yet"
+                    f"{acting_as.work_kind} work cannot act as its owner on LakeSpace yet"
                 )
         elif purpose == TASK_WORKER_IMPERSONATION:
             raise ServicePrincipalRefused("The task worker acts only as a task's owner")
@@ -1059,8 +1067,8 @@ class NovaEngine:
         purpose: str,
         role: str | None = None,
         acting_as: ActingAs | None = None,
-    ) -> AbstractAsyncContextManager[NovaSession]:
-        """A gateway session for one of Nova's service principals.
+    ) -> AbstractAsyncContextManager[LakeSpaceSession]:
+        """A gateway session for one of LakeSpace's service principals.
 
         Signed in by a service assertion for ``purpose`` under the service's
         own role. For a task or an enrolled Autopilot job the assertion's
@@ -1068,24 +1076,26 @@ class NovaEngine:
         the work, and the gateway opens the session as that owner after
         checking its ``IMPERSONATE`` grant (IDENTITY_ASSERTION.md).
         """
-        del password  # Nova signs in by identity assertion, never with the login
+        del password  # LakeSpace signs in by identity assertion, never with the login
         return self._service(principal, purpose, role, acting_as)
 
     def adopt_authenticated(
         self, principal: str, reader: _asyncio.StreamReader, writer: _asyncio.StreamWriter
-    ) -> NovaSession:
-        raise StarRocksError("The MySQL proxy reaches Nova over Flight SQL from the W5 cutover")
+    ) -> LakeSpaceSession:
+        raise StarRocksError(
+            "The MySQL proxy reaches LakeSpace over Flight SQL from the W5 cutover"
+        )
 
     def admin(self, purpose: str) -> EngineAdmin:
         system = self._system.admin(purpose)
         if purpose == "engine_lifecycle":
-            return NovaLifecycleAdmin(system, self._client)
+            return LakeSpaceLifecycleAdmin(system, self._client)
         return system
 
     async def capabilities(self) -> EngineCapabilities:
         from app.sql_frontend.capabilities.starrocks import EngineCapabilities, EngineIdentity
 
-        # Conservative: every optional feature stays off until Nova serves it.
+        # Conservative: every optional feature stays off until LakeSpace serves it.
         return EngineCapabilities(
             engine="nova", version="0.0.0", identity=EngineIdentity(product="nova"),
             source="nova-gateway",
@@ -1093,14 +1103,14 @@ class NovaEngine:
 
     def catalog(
         self, context: ExecutionContext, password: Callable[[], str]
-    ) -> NovaCatalogProvider:
+    ) -> LakeSpaceCatalogProvider:
         del password
-        return NovaCatalogProvider(self, context)
+        return LakeSpaceCatalogProvider(self, context)
 
     @asynccontextmanager
-    async def catalog_session(self, context: ExecutionContext) -> AsyncIterator[NovaSession]:
+    async def catalog_session(self, context: ExecutionContext) -> AsyncIterator[LakeSpaceSession]:
         held = context.connection
-        if isinstance(held, NovaSession):
+        if isinstance(held, LakeSpaceSession):
             from app.core.metadata_scope import acting_actor
 
             caller = held._caller

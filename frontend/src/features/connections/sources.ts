@@ -1,5 +1,5 @@
 /**
- * The sources a Nova catalog can read, as the console presents them.
+ * The sources a LakeSpace catalog can read, as the console presents them.
  *
  * One descriptor per backend `CatalogSource` subclass
  * (`backend/app/modules/catalog/sources/`). A descriptor says which address

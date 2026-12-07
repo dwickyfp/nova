@@ -61,7 +61,7 @@ class AnalyzedObject:
 @dataclass(frozen=True)
 class OutputColumn:
     name: str
-    #: The Nova type name, for example ``INT`` or ``VARCHAR``.
+    #: The LakeSpace type name, for example ``INT`` or ``VARCHAR``.
     type: str
     nullable: bool
 

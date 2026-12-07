@@ -295,7 +295,7 @@ async def _rollback(task_row: dict[str, Any], edge_rows: list[dict[str, Any]]) -
         await task_orchestration_repository.delete_task(str(task_row["id"]))
 
 
-async def drop_nova_task(
+async def drop_lakespace_task(
     name: str, database_name: str | None, schema_name: str, user: dict[str, Any]
 ) -> dict[str, Any] | None:
     """Remove a LakeSpace task and the edges that make it a child; ``None`` if absent.

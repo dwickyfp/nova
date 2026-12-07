@@ -27,7 +27,7 @@ from app.modules.streams import router
 from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
-from app.sql_frontend.engine.nova import NovaEngine
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
 from .test_nova_dataset_inspection import catalog_config
 from .test_nova_gateway_e2e import KEY, _studio_user, running_gateway
@@ -92,7 +92,7 @@ def streams(tmp_path, monkeypatch):
     }
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
         client = GatewayClient("grpc://" + address)
-        engine = NovaEngine(
+        engine = LakeSpaceEngine(
             GatewayClient("grpc://" + address, timeout_seconds=30),
             KEY,
             system=starrocks.StarRocksEngine(),

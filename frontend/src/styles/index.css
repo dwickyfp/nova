@@ -198,27 +198,75 @@ input:-webkit-autofill:active {
   }
 }
 
+/* Main sidebar group. Opening and closing ease the height and opacity over
+   180 ms instead of snapping; the chevron turns over the same time. Radix
+   keeps the closing content mounted until this animation ends. */
+.lakespace-nav-group {
+  overflow: hidden;
+}
+.lakespace-nav-group[data-state="open"] {
+  animation: lakespace-nav-group-open 180ms ease-out;
+}
+.lakespace-nav-group[data-state="closed"] {
+  animation: lakespace-nav-group-close 180ms ease-out;
+}
+.lakespace-nav-group-chevron {
+  transition: rotate 180ms ease-out;
+}
+
+@keyframes lakespace-nav-group-open {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+}
+
+@keyframes lakespace-nav-group-close {
+  from {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+  to {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lakespace-nav-group[data-state="open"],
+  .lakespace-nav-group[data-state="closed"] {
+    animation: none;
+  }
+  .lakespace-nav-group-chevron {
+    transition: none;
+  }
+}
+
 /* Studio run rail. Each step hangs off the rail on an elbow; the elbow draws
    itself and the rail grows to the next row as steps arrive, so a live run
    reads as work accumulating rather than lines swapping. The elbow into a live
    row takes the --brand accent. One curve for everything: the same
    cubic-bezier(0.16, 1, 0.3, 1) the subagent panel opens with. */
-.nova-rail-item {
+.lakespace-rail-item {
   --rail-mid: 16px;
   position: relative;
   padding-left: 20px;
   padding-bottom: 4px;
-  animation: nova-rail-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: lakespace-rail-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
   animation-delay: calc(var(--i, 0) * 30ms);
 }
 
 @media (max-width: 39.99rem) {
-  .nova-rail-item:has(> button) {
+  .lakespace-rail-item:has(> button) {
     --rail-mid: 22px;
   }
 }
 
-.nova-rail-item::before {
+.lakespace-rail-item::before {
   content: "";
   position: absolute;
   top: 0;
@@ -229,15 +277,15 @@ input:-webkit-autofill:active {
   border-left: 1px solid var(--border);
   border-bottom-left-radius: 8px;
   transition: border-color 200ms ease-out;
-  animation: nova-rail-draw 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: lakespace-rail-draw 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
   animation-delay: calc(var(--i, 0) * 30ms);
 }
 
-.nova-rail-item[data-live]::before {
+.lakespace-rail-item[data-live]::before {
   border-color: var(--brand);
 }
 
-.nova-rail-item:not(:last-child)::after {
+.lakespace-rail-item:not(:last-child)::after {
   content: "";
   position: absolute;
   top: 0;
@@ -245,10 +293,10 @@ input:-webkit-autofill:active {
   left: 0;
   border-left: 1px solid var(--border);
   transform-origin: top;
-  animation: nova-rail-grow 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: lakespace-rail-grow 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-@keyframes nova-rail-in {
+@keyframes lakespace-rail-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -259,7 +307,7 @@ input:-webkit-autofill:active {
   }
 }
 
-@keyframes nova-rail-draw {
+@keyframes lakespace-rail-draw {
   0% {
     clip-path: inset(0 calc(100% - 1px) 100% 0);
   }
@@ -271,7 +319,7 @@ input:-webkit-autofill:active {
   }
 }
 
-@keyframes nova-rail-grow {
+@keyframes lakespace-rail-grow {
   from {
     transform: scaleY(0);
   }
@@ -282,19 +330,19 @@ input:-webkit-autofill:active {
 
 /* The status mark fills and its check draws once, for a step the reader
    watched finish. */
-.nova-mark-settle .nova-mark-disc {
+.lakespace-mark-settle .lakespace-mark-disc {
   transform-box: fill-box;
   transform-origin: center;
-  animation: nova-mark-pop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: lakespace-mark-pop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.nova-mark-settle .nova-mark-ink {
+.lakespace-mark-settle .lakespace-mark-ink {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: nova-mark-ink 240ms 80ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: lakespace-mark-ink 240ms 80ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-@keyframes nova-mark-pop {
+@keyframes lakespace-mark-pop {
   from {
     opacity: 0;
     transform: scale(0.4);
@@ -305,23 +353,23 @@ input:-webkit-autofill:active {
   }
 }
 
-@keyframes nova-mark-ink {
+@keyframes lakespace-mark-ink {
   to {
     stroke-dashoffset: 0;
   }
 }
 
 /* The run is live: a ring leaves the dot, the way a signal reads as on air. */
-.nova-live-dot::after {
+.lakespace-live-dot::after {
   content: "";
   position: absolute;
   inset: -3px;
   border: 1px solid var(--brand);
   border-radius: 9999px;
-  animation: nova-live-ring 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: lakespace-live-ring 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
-@keyframes nova-live-ring {
+@keyframes lakespace-live-ring {
   from {
     opacity: 0.7;
     transform: scale(0.6);
@@ -334,8 +382,8 @@ input:-webkit-autofill:active {
 
 /* Studio chat — message entrance. Short and subtle: a new turn fades and rises
    a few pixels so the transcript reads as settling, not jumping. */
-.nova-chat-item {
-  animation: nova-chat-in 0.22s ease-out both;
+.lakespace-chat-item {
+  animation: lakespace-chat-in 0.22s ease-out both;
 }
 
 /*
@@ -354,32 +402,32 @@ input:-webkit-autofill:active {
    replay through local typography and spacing instead of CSS zoom: zoom changes
    ScrollArea layout metrics and can create a large empty band above the panes. */
 @media (min-width: 64rem) {
-  .nova-observability-preview {
+  .lakespace-observability-preview {
     font-size: 0.75rem;
     line-height: 1.125rem;
   }
 
-  .nova-observability-preview .nova-chat-item,
-  .nova-observability-preview button,
-  .nova-observability-preview input,
-  .nova-observability-preview h3,
-  .nova-observability-preview p,
-  .nova-observability-preview table {
+  .lakespace-observability-preview .lakespace-chat-item,
+  .lakespace-observability-preview button,
+  .lakespace-observability-preview input,
+  .lakespace-observability-preview h3,
+  .lakespace-observability-preview p,
+  .lakespace-observability-preview table {
     font-size: 0.75rem;
     line-height: 1.125rem;
   }
 
-  .nova-observability-preview [data-testid="process-rail-toggle"] {
+  .lakespace-observability-preview [data-testid="process-rail-toggle"] {
     min-height: 2rem;
     padding-block: 0.25rem;
   }
 
-  .nova-observability-preview th,
-  .nova-observability-preview td {
+  .lakespace-observability-preview th,
+  .lakespace-observability-preview td {
     padding: 0.25rem 0.5rem;
   }
 
-  .nova-trace-pane {
+  .lakespace-trace-pane {
     flex-direction: row;
     flex-basis: 0;
     flex-grow: 1;
@@ -391,13 +439,13 @@ input:-webkit-autofill:active {
       min-width 200ms ease-out;
   }
 
-  .nova-trace-pane[data-collapsed="true"] {
+  .lakespace-trace-pane[data-collapsed="true"] {
     flex-basis: 2.75rem;
     flex-grow: 0;
     min-width: 2.75rem;
   }
 
-  .nova-trace-pane-rail {
+  .lakespace-trace-pane-rail {
     width: 0;
     opacity: 0;
     visibility: hidden;
@@ -409,7 +457,7 @@ input:-webkit-autofill:active {
       border-color 120ms ease-out;
   }
 
-  .nova-trace-pane[data-collapsed="true"] .nova-trace-pane-rail {
+  .lakespace-trace-pane[data-collapsed="true"] .lakespace-trace-pane-rail {
     width: 2.75rem;
     opacity: 1;
     visibility: visible;
@@ -421,7 +469,7 @@ input:-webkit-autofill:active {
       border-color 120ms ease-out 60ms;
   }
 
-  .nova-trace-pane-content {
+  .lakespace-trace-pane-content {
     min-width: 0;
     opacity: 1;
     visibility: visible;
@@ -430,7 +478,7 @@ input:-webkit-autofill:active {
       visibility 0s;
   }
 
-  .nova-trace-pane[data-collapsed="true"] .nova-trace-pane-content {
+  .lakespace-trace-pane[data-collapsed="true"] .lakespace-trace-pane-content {
     opacity: 0;
     visibility: hidden;
     transition:
@@ -440,14 +488,14 @@ input:-webkit-autofill:active {
 }
 
 @media (min-width: 64rem) and (prefers-reduced-motion: reduce) {
-  .nova-trace-pane,
-  .nova-trace-pane-rail,
-  .nova-trace-pane-content {
+  .lakespace-trace-pane,
+  .lakespace-trace-pane-rail,
+  .lakespace-trace-pane-content {
     transition: none;
   }
 }
 
-@keyframes nova-chat-in {
+@keyframes lakespace-chat-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -459,19 +507,19 @@ input:-webkit-autofill:active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nova-chat-item,
-  .nova-rail-item,
-  .nova-rail-item::before,
-  .nova-rail-item::after,
-  .nova-live-dot::after,
-  .nova-mark-settle .nova-mark-disc,
-  .nova-mark-settle .nova-mark-ink {
+  .lakespace-chat-item,
+  .lakespace-rail-item,
+  .lakespace-rail-item::before,
+  .lakespace-rail-item::after,
+  .lakespace-live-dot::after,
+  .lakespace-mark-settle .lakespace-mark-disc,
+  .lakespace-mark-settle .lakespace-mark-ink {
     animation: none;
   }
-  .nova-mark-settle .nova-mark-ink {
+  .lakespace-mark-settle .lakespace-mark-ink {
     stroke-dashoffset: 0;
   }
-  .nova-rail-item::before {
+  .lakespace-rail-item::before {
     transition: none;
   }
   .CollapsibleContent[data-state="open"],
@@ -482,19 +530,19 @@ input:-webkit-autofill:active {
 
 /* Native Dataviz canvas. The column bands are an editing aid only; items keep
    the pixel geometry saved with the page, never these bands. */
-.nova-dataviz-grid {
+.lakespace-dataviz-grid {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-.nova-dataviz-grid > span {
+.lakespace-dataviz-grid > span {
   position: absolute;
   top: 0;
   bottom: 0;
   background: color-mix(in oklab, var(--brand) 6%, transparent);
 }
 /* Where a widget dragged from the toolbar will land. */
-.nova-dataviz-drop {
+.lakespace-dataviz-drop {
   position: absolute;
   z-index: 5;
   pointer-events: none;
@@ -502,13 +550,13 @@ input:-webkit-autofill:active {
   border-radius: var(--radius);
   background: color-mix(in oklab, var(--brand) 8%, transparent);
 }
-/* The item a change Neva proposes would touch. */
-.nova-dataviz-element[data-neva-target] {
+/* The item a change Astro proposes would touch. */
+.lakespace-dataviz-element[data-astro-target] {
   outline: 2px dashed var(--brand);
   outline-offset: 2px;
 }
-.nova-dataviz-element[data-neva-target="failed"],
-.nova-dataviz-element[data-neva-target="stopped"] {
+.lakespace-dataviz-element[data-astro-target="failed"],
+.lakespace-dataviz-element[data-astro-target="stopped"] {
   outline-color: var(--muted-foreground);
 }
 

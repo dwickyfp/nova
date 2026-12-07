@@ -27,7 +27,7 @@ from app.sql_frontend.context import PlanningContext
 from app.sql_frontend.errors import BindingError, SemanticError
 from app.sql_frontend.execution.executor import ActionHandlerRegistry
 from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import NovaActionPlan, SourcePayload
+from app.sql_frontend.planning.execution import LakeSpaceActionPlan, SourcePayload
 from app.sql_frontend.planning.planner import SQLPlanner
 from app.sql_frontend.planning.registry import PlannerRegistry
 from app.sql_frontend.rules.registry import RuleRegistry
@@ -61,7 +61,7 @@ async def test_new_mutation_registers_semantics_binding_rule_and_typed_handler(m
         async def plan(self, logical, context):
             bound = await context.relation_binder.bind_relation("SELECT id AS k FROM t")
             assert [column.name for column in bound.columns] == ["k"]
-            return NovaActionPlan(
+            return LakeSpaceActionPlan(
                 "future_mutation",
                 Payload(logical.source_key, context.validated[logical.source_key]),
                 logical.analysis.effects,
@@ -72,7 +72,7 @@ async def test_new_mutation_registers_semantics_binding_rule_and_typed_handler(m
         name = "future_rule"
 
         def matches(self, plan, context):
-            return isinstance(plan, NovaActionPlan) and isinstance(plan.payload, Payload)
+            return isinstance(plan, LakeSpaceActionPlan) and isinstance(plan.payload, Payload)
 
         async def apply(self, plan, context):
             calls.append("rule")

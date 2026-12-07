@@ -17,11 +17,15 @@ from contextlib import asynccontextmanager
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from app.sql_frontend.engine import nova
+from app.sql_frontend.engine import lakespace
 from app.sql_frontend.engine.admin import StarRocksAdmin
 from app.sql_frontend.engine.assertion import AssertionKey
 from app.sql_frontend.engine.gateway import GatewayClient, GatewayFailure
-from app.sql_frontend.engine.nova import GatewayNotReady, NovaEngine, NovaLifecycleAdmin
+from app.sql_frontend.engine.lakespace import (
+    GatewayNotReady,
+    LakeSpaceEngine,
+    LakeSpaceLifecycleAdmin,
+)
 from tests.unit.test_gateway_client import FakeGateway
 
 
@@ -73,16 +77,16 @@ class SystemEngine:
         return self.admins.setdefault(purpose, SystemAdmin(purpose))
 
 
-def _engine(client: GatewayClient) -> tuple[NovaEngine, SystemEngine]:
+def _engine(client: GatewayClient) -> tuple[LakeSpaceEngine, SystemEngine]:
     system = SystemEngine()
     key = AssertionKey("k1", Ed25519PrivateKey.generate())
-    return NovaEngine(client, key, system=system), system  # type: ignore[arg-type]
+    return LakeSpaceEngine(client, key, system=system), system  # type: ignore[arg-type]
 
 
 @pytest.fixture
 def quick_wait(monkeypatch):
-    monkeypatch.setattr(nova, "GATEWAY_READY_WAIT_SECONDS", 0.2)
-    monkeypatch.setattr(nova, "GATEWAY_READY_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(lakespace, "GATEWAY_READY_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(lakespace, "GATEWAY_READY_INTERVAL_SECONDS", 0.02)
 
 
 @pytest.fixture
@@ -134,7 +138,7 @@ def test_an_unreachable_gateway_is_not_ready() -> None:
 
 def test_only_the_lifecycle_purpose_asks_the_gateway(client) -> None:
     engine, system = _engine(client)
-    assert isinstance(engine.admin("engine_lifecycle"), NovaLifecycleAdmin)
+    assert isinstance(engine.admin("engine_lifecycle"), LakeSpaceLifecycleAdmin)
     assert engine.admin("engine_lifecycle").purpose == "engine_lifecycle"
     assert engine.admin("system_metadata") is system.admins["system_metadata"]
 
@@ -271,8 +275,8 @@ async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
 
 
 def _open(server, client, monkeypatch, zone: str | None):
-    monkeypatch.setattr(nova, "sign_assertion", lambda *a, **k: server.accepted_assertion)
-    return nova.open_nova_session(
+    monkeypatch.setattr(lakespace, "sign_assertion", lambda *a, **k: server.accepted_assertion)
+    return lakespace.open_lakespace_session(
         client, AssertionKey("k1", Ed25519PrivateKey.generate()),
         principal="alice", role="ANALYST", security_context_version=7, session="sid-1",
         time_zone=zone,
@@ -315,9 +319,9 @@ def test_the_engine_opens_each_session_in_the_configured_zone(
 
     def record(*args, **kwargs):
         opened.append(kwargs)
-        return nova.NovaSession(kwargs["principal"], kwargs["role"], object())  # type: ignore[arg-type]
+        return lakespace.LakeSpaceSession(kwargs["principal"], kwargs["role"], object())  # type: ignore[arg-type]
 
-    monkeypatch.setattr(nova, "open_nova_session", record)
+    monkeypatch.setattr(lakespace, "open_lakespace_session", record)
     engine, _ = _engine(client)
     engine._open(SecurityContext(principal="alice", active_role="ANALYST", session_id="sid-1",
                                  security_context_version=4))

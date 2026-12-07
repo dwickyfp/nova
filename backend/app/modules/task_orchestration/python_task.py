@@ -261,7 +261,7 @@ async def _granted_run(
     )
     from app.modules.task_orchestration.delegation import DelegationError, check_principal
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.engine.nova import EngineIdentityRefused
+    from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 
     try:
         check_principal(owner)

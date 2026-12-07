@@ -82,7 +82,7 @@ class StreamPayload(SourcePayload):
 
 @dataclass(frozen=True, slots=True)
 class CatalogPayload(SourcePayload):
-    """A validated Nova Catalog DDL operation. ``secret_ref`` is a reference only."""
+    """A validated LakeSpace Catalog DDL operation. ``secret_ref`` is a reference only."""
 
     operation: str
     name: str
@@ -235,7 +235,7 @@ class EngineSqlPlan:
 
 
 @dataclass(frozen=True, slots=True)
-class NovaActionPlan:
+class LakeSpaceActionPlan:
     action: ActionKind | str
     payload: SourcePayload
     effects: PlanEffects
@@ -278,4 +278,4 @@ class CompositePlan:
         return any(step.requires_confirmation for step in self.steps)
 
 
-ExecutionPlan: TypeAlias = EngineSqlPlan | NovaActionPlan | CompositePlan
+ExecutionPlan: TypeAlias = EngineSqlPlan | LakeSpaceActionPlan | CompositePlan

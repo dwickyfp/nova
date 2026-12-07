@@ -3,14 +3,14 @@ import { chromium } from "playwright";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-const output = resolve(process.env.LAKESPACE_MAP_BENCHMARK_OUTPUT ?? "/tmp/nova-mapcn-benchmark");
+const output = resolve(process.env.LAKESPACE_MAP_BENCHMARK_OUTPUT ?? "/tmp/lakespace-mapcn-benchmark");
 mkdirSync(output, { recursive: true });
-const fixture = resolve(".nova-map-benchmark.html");
+const fixture = resolve(".lakespace-map-benchmark.html");
 const report = {};
 const browser = await chromium.launch({ headless: true });
 try {
   for (const renderer of ["legacy", "mapcn"]) {
-    writeFileSync(fixture, '<!doctype html><html><head><title>Nova map benchmark</title></head><body><div id="root"></div><script type="module" src="/src/test-utils/intelligent-ui-preview.tsx"></script></body></html>');
+    writeFileSync(fixture, '<!doctype html><html><head><title>LakeSpace map benchmark</title></head><body><div id="root"></div><script type="module" src="/src/test-utils/intelligent-ui-preview.tsx"></script></body></html>');
     const outDir = `${output}/${renderer}`;
     try {
       await build({
@@ -28,7 +28,7 @@ try {
           await route.continue();
         });
         const began = performance.now();
-        await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/.nova-map-benchmark.html?component=geo&catalog=v2`);
+        await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/.lakespace-map-benchmark.html?component=geo&catalog=v2`);
         await page.locator('[aria-label="Map viewport"][aria-busy="false"]').waitFor();
         ready.push(performance.now() - began);
         await page.getByText("View locations", { exact: true }).click();

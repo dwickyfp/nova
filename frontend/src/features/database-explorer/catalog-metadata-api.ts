@@ -1,6 +1,6 @@
 import { api } from '@/lib/api-client'
 
-/** Nova Catalog business metadata on securable ids (`/api/v1/catalog`). */
+/** LakeSpace Catalog business metadata on securable ids (`/api/v1/catalog`). */
 
 export interface CatalogTag {
   key: string

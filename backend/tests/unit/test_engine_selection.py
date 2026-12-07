@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from app.common.secret_keys import MissingSecretError
 from app.core.config import Settings
 from app.sql_frontend.engine import selection
-from app.sql_frontend.engine.nova import NovaEngine
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 from app.sql_frontend.engine.selection import (
     EngineConfigurationError,
     build_engine,
@@ -49,7 +49,7 @@ def test_starrocks_is_the_default_engine() -> None:
 
 def test_a_complete_nova_configuration_builds_the_nova_engine() -> None:
     engine = build_engine(_nova())
-    assert isinstance(engine, NovaEngine)
+    assert isinstance(engine, LakeSpaceEngine)
     assert engine.name == "nova"
     # LakeSpace's own control metadata stays with StarRocks until its cutover.
     assert isinstance(engine._system, StarRocksEngine)
@@ -139,4 +139,4 @@ def test_an_old_gateway_variable_refuses_to_start(monkeypatch) -> None:
             build_engine(settings)
         assert "gateway:32010" not in str(refused.value)
     monkeypatch.delenv(old)
-    assert isinstance(build_engine(_nova()), NovaEngine)
+    assert isinstance(build_engine(_nova()), LakeSpaceEngine)

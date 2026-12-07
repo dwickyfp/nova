@@ -447,7 +447,7 @@ describe("MigrationPage", () => {
   });
 
   it("restores a submitted job after reopening the page", async () => {
-    window.sessionStorage.setItem("nova.migration.lastJobId", "job-1");
+    window.sessionStorage.setItem("lakespace.migration.lastJobId", "job-1");
     const screen = await render(<MigrationPage />);
     await expect.element(screen.getByText("job-1")).toBeVisible();
     await expect
@@ -473,7 +473,7 @@ describe("MigrationPage", () => {
       }
       return normalGet?.(path);
     });
-    window.sessionStorage.setItem("nova.migration.lastJobId", "job-1");
+    window.sessionStorage.setItem("lakespace.migration.lastJobId", "job-1");
     const screen = await render(<MigrationPage />);
     await expect
       .element(screen.getByText(/The migration session expired/))
@@ -501,7 +501,7 @@ describe("MigrationPage", () => {
       }
       return normalGet?.(path);
     });
-    window.sessionStorage.setItem("nova.migration.lastJobId", "job-1");
+    window.sessionStorage.setItem("lakespace.migration.lastJobId", "job-1");
     const screen = await render(<MigrationPage />);
     await expect
       .element(screen.getByText(/The worker could not complete the migration/))

@@ -1,4 +1,4 @@
-"""``MERGE INTO``: Nova DML lowered to a Primary Key upsert.
+"""``MERGE INTO``: LakeSpace DML lowered to a Primary Key upsert.
 
 The pinned engine has no ``MERGE``. For a Primary Key table it has the next best
 thing: an ``INSERT`` of a row whose key already exists updates that row. A
@@ -453,7 +453,7 @@ class _Lowering:
     def full_rows(self, values: dict[int, dict[str, str]]) -> tuple[str, tuple[str, ...]]:
         """Every column of each row the upsert writes, as it will be after the MERGE.
 
-        Used when the target has Streams: Nova writes and journals whole rows,
+        Used when the target has Streams: LakeSpace writes and journals whole rows,
         so a matched row keeps every column no clause sets and a new row gets
         the table default for it, exactly as the partial-update upsert would.
         """
@@ -602,7 +602,7 @@ class MergePlanner:
         )
         if name.catalog != INTERNAL_CATALOG:
             raise SemanticError(
-                f"MERGE writes Nova tables only; {name.catalog} is an external catalog. "
+                f"MERGE writes LakeSpace tables only; {name.catalog} is an external catalog. "
                 "Read from it in USING instead"
             )
         if not name.database:
@@ -704,7 +704,7 @@ def _captured_plan(logical, lowering, values, kinds, steps, intent, table) -> En
     # Never meant to reach the engine as written: the coordinator runs the
     # capture queries. If anything sent it natively, it fails closed.
     guard = (
-        "SELECT assert_true(FALSE, 'MERGE into a table with streams must be captured by Nova')"
+        "SELECT assert_true(FALSE, 'MERGE into a table with streams must be captured by LakeSpace')"
     )
     return EngineSqlPlan(
         guard,

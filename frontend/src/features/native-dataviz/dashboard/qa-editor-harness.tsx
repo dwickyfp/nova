@@ -227,7 +227,7 @@ export const geometry = (id: string, root: ParentNode = document) => {
   return cellOf({ x: (box.left - frameBox.left) / scale, y: (box.top - frameBox.top) / scale, w: box.width / scale, h: box.height / scale, rotation: 0 })
 }
 export const frame = (screen: Awaited<ReturnType<typeof mount>>) => screen.getByTestId('frame').element() as HTMLElement
-export const canvasMode = (root: ParentNode = document) => root.querySelector<HTMLElement>('.nova-dataviz-canvas')?.dataset.mode
+export const canvasMode = (root: ParentNode = document) => root.querySelector<HTMLElement>('.lakespace-dataviz-canvas')?.dataset.mode
 
 /** Presses, moves and releases a pointer on an item, the way a person drags it. */
 export async function pointerDrag(target: HTMLElement, dx: number, dy: number) {

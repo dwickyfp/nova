@@ -45,7 +45,7 @@ from app.sql_frontend.ast.builder import ast_builders
 from app.sql_frontend.context import PlanningContext
 from app.sql_frontend.errors import CapabilityUnsupportedError
 from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import NovaActionPlan
+from app.sql_frontend.planning.execution import LakeSpaceActionPlan
 from app.sql_frontend.planning.planner import SQLPlanner
 
 SECRET = "SECRETKEY-do-not-leak-0123456789"
@@ -86,7 +86,7 @@ def plan(sql: str, database: str | None = "sales"):
 def test_every_pipe_statement_plans_to_a_nova_action(sql, operation, action):
     statement, execution = plan(sql)
     assert isinstance(statement, ast.PipeStatement)
-    assert isinstance(execution, NovaActionPlan) and execution.action == "pipe"
+    assert isinstance(execution, LakeSpaceActionPlan) and execution.action == "pipe"
     assert execution.payload.operation == operation
     assert execution.payload.action == action
     # Only DROP asks for confirmation, as DROP TASK does.

@@ -20,10 +20,10 @@ import {
 import { api } from "@/lib/api-client";
 import type { QueryResponse } from "@/features/workspaces/types";
 import {
-  safeNevaSql,
-  summarizeQueryForNeva,
-} from "@/features/workspaces/neva-feedback";
-import type { NevaEventInput } from "./app-context";
+  safeAstroSql,
+  summarizeQueryForAstro,
+} from "@/features/workspaces/astro-feedback";
+import type { AstroEventInput } from "./app-context";
 import type { TurnContext } from "./stream-client";
 import { AstroResultGrid } from "./astro-result-grid";
 
@@ -39,8 +39,8 @@ export type CodeCardProps = {
   runContext?: TurnContext;
   /** Whether this is a SQL card (the only kind that can be run). */
   runnable?: boolean;
-  onExecutionEvent?: (event: NevaEventInput) => void;
-  onFixWithNeva?: (prompt: string) => void;
+  onExecutionEvent?: (event: AstroEventInput) => void;
+  onFixWithAstro?: (prompt: string) => void;
 };
 
 function useCopy() {
@@ -71,7 +71,7 @@ export function CodeCard({
   runContext,
   runnable,
   onExecutionEvent,
-  onFixWithNeva,
+  onFixWithAstro,
 }: CodeCardProps) {
   const { copied, copy } = useCopy();
   const [status, setStatus] = useState<CodeCardStatus>("idle");
@@ -85,7 +85,7 @@ export function CodeCard({
     code,
   );
   const [artifactId] = useState(
-    () => `neva-code-${Date.now()}-${++codeCardSequence}`,
+    () => `astro-code-${Date.now()}-${++codeCardSequence}`,
   );
 
   const canRun = Boolean(runnable && runContext);
@@ -115,10 +115,10 @@ export function CodeCard({
       setDetail(null);
       setTable(null);
       const startedAt = Date.now();
-      const executionId = `neva-card-${startedAt}`;
-      const surfaceId = runContext?.appContext?.surface.id ?? "nova.global";
+      const executionId = `astro-card-${startedAt}`;
+      const surfaceId = runContext?.appContext?.surface.id ?? "lakespace.global";
       const documentId = runContext?.appContext?.editor?.documentId;
-      const safeSql = safeNevaSql(code);
+      const safeSql = safeAstroSql(code);
       const evidence = {
         executionId,
         ...(documentId ? { documentId } : {}),
@@ -151,7 +151,7 @@ export function CodeCard({
           confirm_destructive: confirmed,
         });
         const first = results?.[0];
-        const feedback = summarizeQueryForNeva(
+        const feedback = summarizeQueryForAstro(
           executionId,
           code,
           results ?? [],
@@ -175,7 +175,7 @@ export function CodeCard({
           setStatus("error");
           setDetail(
             failed?.error
-              ? (safeNevaSql(failed.error) ?? "Error details omitted.")
+              ? (safeAstroSql(failed.error) ?? "Error details omitted.")
               : "The statement failed.",
           );
           return;
@@ -201,11 +201,11 @@ export function CodeCard({
           status: "failure",
           payload: {
             ...evidence,
-            errorMessage: safeNevaSql(message) ?? "Error details omitted.",
+            errorMessage: safeAstroSql(message) ?? "Error details omitted.",
           },
         });
         setStatus("error");
-        setDetail(safeNevaSql(message) ?? "Error details omitted.");
+        setDetail(safeAstroSql(message) ?? "Error details omitted.");
       } finally {
         runningRef.current = false;
       }
@@ -310,13 +310,13 @@ export function CodeCard({
           className="flex flex-col items-start gap-2 border-t border-border bg-status-danger-bg p-2.5"
         >
           <p className="type-caption text-status-danger">{detail}</p>
-          {onFixWithNeva && safeNevaSql(code) ? (
+          {onFixWithAstro && safeAstroSql(code) ? (
             <Button
               type="button"
               size="sm"
               variant="secondary"
               onClick={() =>
-                onFixWithNeva(
+                onFixWithAstro(
                   "Fix the failed SQL from this Astro code card. Explain the proposed change and verify it after I run it.",
                 )
               }

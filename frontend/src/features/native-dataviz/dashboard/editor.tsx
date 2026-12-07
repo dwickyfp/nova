@@ -41,7 +41,7 @@ import { viewFilters } from './view-filters'
 import { chartContext, defaultValue, shownOn, type CrossFilter, type FilterDefinition, type FilterValue } from './filter-model'
 import { activeDrop, DROP_TYPE, gridWidgets, sizeFor, slotOnPage, type DropItem, type Element as CanvasElement, type Widget } from './layout'
 import { NATIVE_DASHBOARD_ACTIVITY, NATIVE_DASHBOARD_CHANGED, NATIVE_DASHBOARD_OPEN, type LinkedSelection, type NativeDashboardActivity, type NativeDashboardChanged, type NativeDashboardOpen } from './events'
-import { nevaWords, type NevaActivity } from './neva-pointer'
+import { astroWords, type AstroActivity } from './astro-pointer'
 import { applyLocal, inverseAll, type Change } from './operations'
 import { countElements, tabOrder, type Arrow } from './frame'
 import { PageSettings, PageSizeButton } from './arrange-menu'
@@ -99,7 +99,7 @@ type Props = {
   /** Bumped by the host when the assistant reports a committed change. */
   refreshToken?: number
   onContextChange?: (context: NativeDashboardContext | null) => void
-  onAskNeva?: (prompt: string) => void
+  onAskAstro?: (prompt: string) => void
   /** The host's breadcrumb: the dashboard title, then "Edit" while editing (D2, D17). */
   onCrumbsChange?: (crumbs: string[] | null) => void
   /** The Agent panel uses compact chrome around the same editor. */
@@ -147,7 +147,7 @@ export function DashboardEditor(props: Props) {
   return <Editor key={`${props.dashboardId}:${epoch}`} {...props} epoch={epoch} />
 }
 
-function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChange, onAskNeva, onCrumbsChange, density = 'full', initialSelections, epoch }: Props & { epoch: number }) {
+function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChange, onAskAstro, onCrumbsChange, density = 'full', initialSelections, epoch }: Props & { epoch: number }) {
   const documents = useMemo(() => nativeDocuments(epoch), [epoch])
   const client = useQueryClient()
   const permissions = useQuery({
@@ -186,7 +186,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   const [editing, setEditing] = useState(false)
   const [pageId, setPageId] = useState<string | null>(null)
   const [selection, setSelection] = useState<string[]>([])
-  // The item last picked; comments and Neva's page context follow it.
+  // The item last picked; comments and Astro's page context follow it.
   const selected = selection[selection.length - 1] ?? null
   const clearSelection = () => setSelection([])
   const [status, setStatus] = useState<Status>('saved')
@@ -310,28 +310,28 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
 
   // Changes by the assistant or another editor arrive as committed document events.
   useEffect(() => { if (refreshToken) void reload() }, [refreshToken])
-  const [nevaChanged, setNevaChanged] = useState<string[]>([])
+  const [astroChanged, setAstroChanged] = useState<string[]>([])
   // The assistant's pointer: the change it makes here, until it is saved or dropped.
-  const [neva, setNeva] = useState<NevaActivity | null>(null)
+  const [astro, setAstro] = useState<AstroActivity | null>(null)
   useEffect(() => {
     const listener = (event: Event) => {
       const detail = (event as CustomEvent<NativeDashboardActivity>).detail
       if (!detail) return
       if (detail.kind === 'proposed') {
         if (detail.dashboard_id.toLowerCase() !== dashboardId.toLowerCase()) return
-        setNeva({ tool_call_id: detail.tool_call_id, action: detail.action, widget_ids: detail.widget_ids, page_id: detail.page_id, state: detail.state })
+        setAstro({ tool_call_id: detail.tool_call_id, action: detail.action, widget_ids: detail.widget_ids, page_id: detail.page_id, state: detail.state })
       } else {
-        setNeva(current => current && current.tool_call_id === detail.tool_call_id && current.state !== detail.state
+        setAstro(current => current && current.tool_call_id === detail.tool_call_id && current.state !== detail.state
           && !(['saved', 'failed', 'stopped'] as string[]).includes(current.state) ? { ...current, state: detail.state } : current)
       }
     }
     window.addEventListener(NATIVE_DASHBOARD_ACTIVITY, listener)
     return () => window.removeEventListener(NATIVE_DASHBOARD_ACTIVITY, listener)
   }, [dashboardId])
-  const nevaText = useMemo(() => {
-    if (!neva || !definition) return null
+  const astroText = useMemo(() => {
+    if (!astro || !definition) return null
     const widgets = definition.pages.flatMap(gridWidgets)
-    return nevaWords(neva, id => {
+    return astroWords(astro, id => {
       const widget = widgets.find(item => item.widget_id === id)
       if (!widget) return undefined
       if (widget.kind === 'chart') {
@@ -340,19 +340,19 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
       }
       return 'title' in widget && typeof widget.title === 'string' && widget.title ? widget.title : undefined
     })
-  }, [neva, definition, client, epoch, editing])
-  const nevaShown = neva && nevaText ? { activity: neva, short: nevaText.short } : null
+  }, [astro, definition, client, epoch, editing])
+  const astroShown = astro && astroText ? { activity: astro, short: astroText.short } : null
   useEffect(() => {
-    if (!neva || neva.state === 'saving') return
-    const timer = window.setTimeout(() => setNeva(current => current?.tool_call_id === neva.tool_call_id ? null : current),
-      neva.state === 'saved' ? 2500 : 8000)
+    if (!astro || astro.state === 'saving') return
+    const timer = window.setTimeout(() => setAstro(current => current?.tool_call_id === astro.tool_call_id ? null : current),
+      astro.state === 'saved' ? 2500 : 8000)
     return () => window.clearTimeout(timer)
-  }, [neva])
+  }, [astro])
   useEffect(() => {
-    if (!nevaChanged.length) return
-    const timer = window.setTimeout(() => setNevaChanged([]), 4000)
+    if (!astroChanged.length) return
+    const timer = window.setTimeout(() => setAstroChanged([]), 4000)
     return () => window.clearTimeout(timer)
-  }, [nevaChanged])
+  }, [astroChanged])
   useEffect(() => {
     const listener = (event: Event) => {
       const detail = (event as CustomEvent<NativeDashboardChanged>).detail
@@ -362,7 +362,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
           // Point at what the assistant changed: new widgets and widgets whose content or place moved.
           if (!before || !after) return
           const previous = new Map(before.pages.flatMap(gridWidgets).map(widget => [widget.widget_id, JSON.stringify(widget)]))
-          setNevaChanged(after.pages.flatMap(gridWidgets)
+          setAstroChanged(after.pages.flatMap(gridWidgets)
             .filter(widget => previous.get(widget.widget_id) !== JSON.stringify(widget)).map(widget => widget.widget_id))
         })
         void datasets.refetch()
@@ -921,7 +921,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   const hosted = Boolean(hostSlot) && !editing && !compact
   const readingMenu = (
           <DropdownMenuContent align='end' className='min-w-52'>
-            {onAskNeva && <DropdownMenuItem onSelect={() => onAskNeva(`Help me improve the dashboard “${definition.title}”.`)}><Sparkles />Ask Astro</DropdownMenuItem>}
+            {onAskAstro && <DropdownMenuItem onSelect={() => onAskAstro(`Help me improve the dashboard “${definition.title}”.`)}><Sparkles />Ask Astro</DropdownMenuItem>}
             {hosted && <DropdownMenuItem onSelect={onBack}><ArrowLeft />Back to dashboards</DropdownMenuItem>}
             {tab === 'canvas' && (definition.filters ?? []).length > 0 && <DropdownMenuItem onSelect={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel />Filters</DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => void client.invalidateQueries({ queryKey: ['native-dataviz', 'chart-data'] })}><RefreshCw />Refresh data</DropdownMenuItem>
@@ -941,7 +941,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   <div ref={bodyRef} className='flex min-h-0 min-w-0 flex-1 bg-background'>
   <div className='@container/editor flex min-h-0 min-w-0 flex-1 flex-col'>
     <p role='status' className='sr-only'>{announcement}</p>
-    <p role='status' aria-label='Assistant' data-testid='neva-status' className='sr-only'>{nevaText?.sentence ?? ''}</p>
+    <p role='status' aria-label='Assistant' data-testid='astro-status' className='sr-only'>{astroText?.sentence ?? ''}</p>
     {hosted && hostSlot && createPortal(<>
       {tab === 'canvas' && (definition.filters ?? []).length > 0 && <Button variant='ghost' size='icon' className={tapIcon} aria-label='Filters'
         aria-pressed={dock === 'filters'} onClick={() => setDock(dock === 'filters' ? null : 'filters')}><Funnel className='size-5' /></Button>}
@@ -985,8 +985,8 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
         items={[{ value: 'canvas', label: 'Canvas' }, { value: 'data', label: 'Data' }]} />}
       <div className='ms-auto flex shrink-0 items-center gap-1.5'>
         <PresenceAvatars others={presence.others} more={presence.more} />
-        {onAskNeva && <Button variant='ghost' size='sm' className='@max-md/editor:hidden' aria-label='Ask Astro'
-          onClick={() => onAskNeva(`Help me improve the dashboard “${definition.title}”.`)}>
+        {onAskAstro && <Button variant='ghost' size='sm' className='@max-md/editor:hidden' aria-label='Ask Astro'
+          onClick={() => onAskAstro(`Help me improve the dashboard “${definition.title}”.`)}>
           <Sparkles /><span className={shortLabel}>Ask Astro</span>
         </Button>}
         {/* D2/D17: Download and Refresh belong to reading; while editing the header drops them. */}
@@ -1182,8 +1182,8 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
             onDuplicate={duplicate} onRemove={widget => void apply(removal(widget))}
             linksFor={linksFor} onOpenLink={openLink}
             onEditLink={canEdit ? (widget, chart) => setLinking({ widget, chart }) : undefined}
-            onAskNeva={onAskNeva ? (_widget, chart) => onAskNeva(chart ? `Explain the chart “${chart.title}” on this dashboard and suggest improvements.` : 'Help me with this widget.') : undefined}
-            onExplain={onAskNeva ? (_widget, chart) => onAskNeva(`Explain what changed in “${chart.title}” and why.`) : undefined}
+            onAskAstro={onAskAstro ? (_widget, chart) => onAskAstro(chart ? `Explain the chart “${chart.title}” on this dashboard and suggest improvements.` : 'Help me with this widget.') : undefined}
+            onExplain={onAskAstro ? (_widget, chart) => onAskAstro(`Explain what changed in “${chart.title}” and why.`) : undefined}
             onBringToFront={canEdit ? widget => run(commands.restackCommand(page, [widget.widget_id], 'front')) : undefined}
             selectionFor={widget => {
               const chosen = crossFilters.filter(item => item.source_widget_id === widget.widget_id)
@@ -1195,7 +1195,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
               const labels = crossFilters.filter(item => item.source_widget_id === widget.widget_id).map(item => item.label)
               return labels.length ? labels : null
             }}
-            highlighted={nevaChanged} neva={nevaShown} onDownload={canExport ? (chart, context, format, root) => void downloadChart(chart, context, format, root) : undefined}
+            highlighted={astroChanged} astro={astroShown} onDownload={canExport ? (chart, context, format, root) => void downloadChart(chart, context, format, root) : undefined}
             zoom={zoom} onFitScale={setFitScale} activeBookmark={activeBookmark} onApplyBookmark={applyBookmark}
             // D9: the chart's funnel lists the filters on its dataset and the selections made on other charts.
             visualFilters={(widget, chart) => [

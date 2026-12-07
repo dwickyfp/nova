@@ -94,7 +94,7 @@ function PolicyBadge({ label }: { label: string }) {
 
 /**
  * Frames 04r, 07, 04o and 04q: a group page lists its objects as a table.
- * Tables in Nova's catalog add usage over 30 days from the audit log the
+ * Tables in LakeSpace's catalog add usage over 30 days from the audit log the
  * caller may read, owners from the catalog and the rules that apply to them.
  */
 export function GroupTable({

@@ -1,4 +1,4 @@
-"""Pipe statements: the engine's grammar, run as Nova pipes.
+"""Pipe statements: the engine's grammar, run as LakeSpace pipes.
 
 The pinned StarRocks grammar already parses ``CREATE``/``ALTER``/``DROP PIPE``,
 ``SHOW PIPES`` and ``DESC PIPE``. They are decoded here into a typed,
@@ -15,7 +15,7 @@ from typing import Any
 
 from app.sql_frontend.analysis.effects import PlanEffects
 from app.sql_frontend.ast.statements import PipeStatement, Statement
-from app.sql_frontend.planning.execution import NovaActionPlan, SourcePayload
+from app.sql_frontend.planning.execution import LakeSpaceActionPlan, SourcePayload
 
 ACTION = "pipe"
 
@@ -131,13 +131,13 @@ def validate_pipe(statement: Statement, context) -> PipePayload:
 
 
 class PipePlanner:
-    """Every pipe statement is a Nova action executed by the pipes service."""
+    """Every pipe statement is a LakeSpace action executed by the pipes service."""
 
-    async def plan(self, logical, context) -> NovaActionPlan:
+    async def plan(self, logical, context) -> LakeSpaceActionPlan:
         from dataclasses import replace
 
         payload = context.validated[logical.source_key]
-        return NovaActionPlan(
+        return LakeSpaceActionPlan(
             ACTION,
             replace(payload, source_key=logical.source_key),
             logical.analysis.effects,

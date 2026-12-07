@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -417,7 +418,7 @@ describe("cell", () => {
     expect(onSelect).not.toHaveBeenCalledWith("c1", false);
   });
 
-  it("gives Markdown room for several lines and keeps editing on clicks inside", async () => {
+  it("opens Markdown at its content height and keeps editing on clicks inside", async () => {
     const onSelect = vi.fn();
     const onSource = vi.fn();
     const { screen } = await renderCell({
@@ -429,7 +430,7 @@ describe("cell", () => {
     const box = screen.container.querySelector<HTMLElement>("[data-cell-editor]")!;
     // Frame 03: code lines are 18 px with 2 px above and below the editor.
     const linesHeight = (lines: number) => lines * 18 + 2 * 2;
-    expect(box.getBoundingClientRect().height).toBeGreaterThanOrEqual(linesHeight(4));
+    await expect.poll(() => box.getBoundingClientRect().height).toBe(linesHeight(1));
     // The cell decides on mousedown. Dispatch it directly: a pointer click waits
     // for the growing editor to stop moving, which timed out under suite load.
     box.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
@@ -437,7 +438,56 @@ describe("cell", () => {
     await expect.element(editor).toHaveFocus();
     await userEvent.keyboard("{End}{Enter}a{Enter}b{Enter}c{Enter}d{Enter}e");
     expect(onSource).toHaveBeenLastCalledWith("c1", "Notes\na\nb\nc\nd\ne");
-    await expect.poll(() => box.getBoundingClientRect().height).toBeGreaterThanOrEqual(linesHeight(6));
+    await expect.poll(() => box.getBoundingClientRect().height).toBe(linesHeight(6));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+
+  it.each(["sql", "python"] as const)("keeps a %s cell's height when it is focused and grows it line by line", async (kind) => {
+    const source = kind === "sql" ? "SELECT 42 AS answer" : "result_1.df()";
+    function Host() {
+      const [editing, setEditing] = useState(false);
+      const [value, setValue] = useState(source);
+      return (
+        <DndContext>
+          <SortableContext items={["c1"]}>
+            <NotebookCellView
+              cell={cell({ kind, source: value })}
+              index={1}
+              count={3}
+              run={run()}
+              active
+              editing={editing}
+              canEdit
+              canRun
+              onSelect={(_, edit) => setEditing(Boolean(edit))}
+              onSource={(_, next) => setValue(next)}
+              onKind={vi.fn()}
+              onName={vi.fn()}
+              onEngine={vi.fn()}
+              onKey={vi.fn()}
+              onCommand={vi.fn()}
+            />
+          </SortableContext>
+        </DndContext>
+      );
+    }
+    const screen = await render(<Host />);
+    const preview = screen.container.querySelector<HTMLElement>("[data-cell-preview]")!;
+    // The source block: what the user sees move when the editor changes height.
+    const block = preview.parentElement!;
+    const inactive = block.getBoundingClientRect().height;
+    await userEvent.click(preview);
+    const editor = screen.getByRole("textbox", { name: `${kind === "sql" ? "SQL" : "Python"} cell editor` });
+    await expect.element(editor).toHaveFocus();
+    // Sample every frame while Monaco mounts: no frame may jump, not only the last.
+    const seen = new Set<number>();
+    for (let frame = 0; frame < 20; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      seen.add(screen.container.querySelector<HTMLElement>("[data-cell-editor]")!.parentElement!.getBoundingClientRect().height);
+    }
+    expect([...seen]).toEqual([inactive]);
+    await userEvent.keyboard("{End}{Enter}{Enter}");
+    await expect.poll(() => screen.container.querySelector<HTMLElement>("[data-cell-editor]")!.parentElement!.getBoundingClientRect().height).toBe(inactive + 2 * 18);
     await new Promise((resolve) => setTimeout(resolve, 100));
   });
 
@@ -504,7 +554,7 @@ describe("cell", () => {
     const { screen, onCommand } = await renderCell({ run: run({ status: "failed" }) });
     expect(screen.container.querySelector('[title="Run 3"]')).not.toBeNull();
     await screen.getByRole("button", { name: "Ask Astro" }).click();
-    expect(onCommand).toHaveBeenCalledWith("c1", "ask-neva");
+    expect(onCommand).toHaveBeenCalledWith("c1", "ask-astro");
   });
 
   it("runs but cannot be changed in a view-only workspace", async () => {
@@ -590,7 +640,7 @@ describe("cell", () => {
     await expect.element(screen.getByRole("textbox", { name: "Result name" })).toHaveValue("result_1");
   });
 
-  it("offers to move an older Nova SQL cell to DuckDB", async () => {
+  it("offers to move an older LakeSpace SQL cell to DuckDB", async () => {
     const onEngine = vi.fn();
     const { screen } = await renderCell({ cell: cell({ engine: "nova" }), onEngine });
     await screen.getByRole("button", { name: "Run in DuckDB" }).click();

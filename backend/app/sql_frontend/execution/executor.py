@@ -12,7 +12,7 @@ from app.sql_frontend.planning.execution import (
     CompositePlan,
     EngineSqlPlan,
     ExecutionPlan,
-    NovaActionPlan,
+    LakeSpaceActionPlan,
 )
 
 
@@ -20,7 +20,7 @@ class EngineHandler(Protocol):
     async def __call__(self, plan: EngineSqlPlan, context: ExecutionContext) -> QueryResult: ...
 
 
-ActionHandler = Callable[[NovaActionPlan, ExecutionContext], Awaitable[QueryResult]]
+ActionHandler = Callable[[LakeSpaceActionPlan, ExecutionContext], Awaitable[QueryResult]]
 
 
 class ActionHandlerRegistry:
@@ -88,7 +88,7 @@ class SQLExecutor:
             return result
         if isinstance(plan, EngineSqlPlan):
             return await self.engine(plan, context)
-        if isinstance(plan, NovaActionPlan):
+        if isinstance(plan, LakeSpaceActionPlan):
             try:
                 handler = (
                     self._actions.get(type(plan.payload))
@@ -96,6 +96,6 @@ class SQLExecutor:
                     or self._actions[plan.action]
                 )
             except KeyError:
-                raise SemanticError("No executor for Nova action") from None
+                raise SemanticError("No executor for LakeSpace action") from None
             return await handler(plan, context)
         raise SemanticError("Unsupported execution plan")

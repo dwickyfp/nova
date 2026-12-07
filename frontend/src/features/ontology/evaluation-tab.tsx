@@ -368,7 +368,7 @@ function column(key: unknown) {
   return String(key ?? '').split('.').slice(1).join('.')
 }
 
-/** Joins the data supports, the ones Nova left for review first, then everything else. */
+/** Joins the data supports, the ones LakeSpace left for review first, then everything else. */
 function JoinCandidates({ results, loading }: { results: EvaluationResult[]; loading: boolean }) {
   const [decision, setDecision] = useState('proposed')
   if (loading) return <LoadingLines rows={4} />

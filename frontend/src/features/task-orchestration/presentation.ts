@@ -104,7 +104,7 @@ export function isAccessError(error: unknown): boolean {
 
 /**
  * A task's SQL laid out one clause per line for reading. Statements the
- * formatter does not know (Nova syntax such as `@stage` paths) stay as stored.
+ * formatter does not know (LakeSpace syntax such as `@stage` paths) stay as stored.
  */
 export function formatTaskSql(sql: string): string {
   try {

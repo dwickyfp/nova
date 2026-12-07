@@ -1,8 +1,8 @@
 /**
- * Engine counters for one statement (frames 02n, 02o). The Nova engine
+ * Engine counters for one statement (frames 02n, 02o). The LakeSpace engine
  * records rows scanned, bytes read, the planner's row estimate and peak
  * memory; other engines report none of them, so every field is optional and
- * the page shows only the counters it receives. Nova keeps no data cache, so
+ * the page shows only the counters it receives. LakeSpace keeps no data cache, so
  * there is no cache figure.
  */
 export type QueryStatistics = {

@@ -349,7 +349,7 @@ class ObjectService:
         names the table's schema there (``public`` when empty).
         """
         if on_gateway():
-            from app.sql_frontend.engine.nova import column_type
+            from app.sql_frontend.engine.lakespace import column_type
 
             for table_ in await _gateway_tables(user, role):
                 if (table_.database, table_.schema, table_.name) == (

@@ -164,7 +164,7 @@ with these differences:
 - Role names are shown in lowercase, as LakeSpace stores them.
 - A new user, and a user whose password you reset, must choose a new password
   the next time they sign in.
-- A user has exactly one default role. Nova also gives the user that role if
+- A user has exactly one default role. LakeSpace also gives the user that role if
   you did not grant it.
 - Connection limits, a default catalog or database, and session properties are
   not available. A request that sets them is refused.

@@ -59,6 +59,8 @@ glance: green when the cell ran, blue while it runs, red when it failed and
 grey when the code changed after its last run.
 SQL and Python syntax is highlighted as soon as the notebook opens.
 Syntax colors follow your theme before and during editing.
+A cell's editor is as tall as its code, whether you are editing it or not, and
+grows one line at a time as you type. Very long cells scroll inside the editor.
 
 ## Save and organize
 
