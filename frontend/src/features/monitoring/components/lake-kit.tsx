@@ -264,7 +264,7 @@ export function FilterChip({
       )}
       {...props}
     >
-      <Plus aria-hidden='true' className='size-3' />
+      <Plus aria-hidden='true' className='size-3 text-muted-foreground' />
       {label}
     </button>
   )
@@ -646,7 +646,7 @@ const TILE: Record<Tone, string> = {
   slate: 'bg-tile-slate-bg text-tile-slate',
 }
 
-/** Icon tile (SPEC Icon tile): 28 with a 16 icon, or 24/22 inside rows. */
+/** Icon tile (SPEC Icon tile): 28 and 32 at radius 8 with a 16 icon, 24 at radius 6 with a 14 icon, 22 inside rows. */
 export function IconTile({
   icon: Icon,
   tone = 'lake',
@@ -663,12 +663,12 @@ export function IconTile({
       aria-hidden='true'
       className={cn(
         'inline-flex shrink-0 items-center justify-center',
-        size === 22 ? 'size-[22px] rounded-sm' : size === 24 ? 'size-6 rounded-md' : size === 32 ? 'size-8 rounded-md' : 'size-7 rounded-md',
+        size === 22 ? 'size-[22px] rounded-sm' : size === 24 ? 'size-6 rounded-sm' : size === 32 ? 'size-8 rounded-md' : 'size-7 rounded-md',
         TILE[tone],
         className
       )}
     >
-      <Icon className={size <= 24 ? 'size-[13px]' : 'size-4'} />
+      <Icon className={size === 22 ? 'size-[13px]' : size === 24 ? 'size-3.5' : 'size-4'} />
     </span>
   )
 }
@@ -919,7 +919,7 @@ export function LakeEmpty({
         className
       )}
     >
-      <span className='inline-flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground'>
+      <span className='inline-flex size-9 items-center justify-center rounded-lg bg-muted text-ink-secondary'>
         <Icon aria-hidden='true' className='size-[18px]' />
       </span>
       <div className='flex flex-col items-center gap-0.5'>
