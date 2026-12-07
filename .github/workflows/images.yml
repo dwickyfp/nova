@@ -4,7 +4,7 @@ name: Release images
 # (deploy/production/compose.yaml) for amd64 and arm64 and keeps each as a
 # workflow artifact: `docker save` output, gzip-compressed. Nothing is pushed
 # to a registry. scripts/prod-local-up.sh loads the images for the host's
-# architecture from a run of this workflow (`gh run download`), so a laptop
+# architecture from a run of this workflow (resumable artifact download), so a laptop
 # never compiles the engine. Every image is tagged with the short commit.
 on:
   push:

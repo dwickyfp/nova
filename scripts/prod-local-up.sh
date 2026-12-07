@@ -66,6 +66,23 @@ have_images() {
   for image in $images; do docker image inspect "lakespace-$image:$1" >/dev/null 2>&1 || return 1; done
 }
 
+# One artifact's zip, resumed across stalls: `gh run download` can hang with
+# nothing written on a slow link, and a fresh signed URL lasts only minutes.
+download_artifact() {
+  local run=$1 name=$2 out=$3 repo_name id url attempt
+  repo_name=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+  id=$(gh api "repos/$repo_name/actions/runs/$run/artifacts" \
+    -q ".artifacts[] | select(.name == \"$name\") | .id")
+  [[ -n $id ]] || die "run $run has no artifact $name"
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    url=$(curl -fsS -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $(gh auth token)" \
+      "https://api.github.com/repos/$repo_name/actions/artifacts/$id/zip") || url=
+    [[ -n $url ]] && curl -fsSL -C - --speed-limit 10000 --speed-time 60 -o "$out" "$url" && return
+    say "download of $name stalled; resuming (attempt $attempt)"
+  done
+  die "could not download $name from run $run"
+}
+
 load_images() {
   local run=${LAKESPACE_IMAGES_RUN:-} sha tag image tmp
   if [[ -z $run ]]; then
@@ -84,9 +101,9 @@ load_images() {
     # Peak: the compressed download plus the loaded image.
     case $image in backend|notebook-runtime) need_space 3 ;; *) need_space 1 ;; esac
     say "loading lakespace-$image:$tag ($(arch)) from run $run"
-    gh run download "$run" -n "lakespace-$image-$(arch)" -D "$tmp"
-    gunzip -c "$tmp/lakespace-$image.tar.gz" | docker load -q
-    rm -f "$tmp/lakespace-$image.tar.gz"
+    download_artifact "$run" "lakespace-$image-$(arch)" "$tmp/$image.zip"
+    unzip -p "$tmp/$image.zip" "lakespace-$image.tar.gz" | gunzip -c | docker load -q
+    rm -f "$tmp/$image.zip"
   done
   set_state TAG "$tag"
 }
