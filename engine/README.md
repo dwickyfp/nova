@@ -383,6 +383,17 @@ or opens a listener. For an existing installation, the schema owner grants
 `SELECT` on that ledger to `nova_engine_app` before deploying the binary.
 The catalog bootstrap includes this grant.
 
+When the engine database closes the gateway's connections (it restarted,
+or it reset every connection after a crashed backend), the gateway does not
+need a restart. The next statement that needs a closed connection dials
+again: the object catalog, the connection catalog, the write intents and
+snapshot pins, the maintenance scheduler and the query records. A dial that
+fails waits 100 ms before the next try, doubling to 10 s, and a statement
+inside that wait fails at once with `LAKESPACE_STORAGE_UNAVAILABLE`. A
+statement that was running when its connection closed still fails; it is
+never sent again, because its outcome is unknown. Each close and reopen is
+logged on stderr.
+
 ## Run a recovery drill
 
 `lakespace-dr` works against a running catalog stack (`catalog-stack/`); it never

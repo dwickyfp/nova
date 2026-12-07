@@ -18,9 +18,13 @@ use tokio::sync::Mutex;
 use tokio_postgres::Client;
 use tokio_postgres::error::SqlState;
 
-/// The connections over one database connection.
+/// The connections over one database connection, made again when the
+/// engine database closes it.
 pub struct SourceConnections {
     client: Mutex<Client>,
+    /// libpq settings the connection is made again from. Never printed.
+    config: String,
+    retry: std::sync::Mutex<lakespace_iceberg_write::pg_connection::Backoff>,
     table: String,
     links: String,
     broker: Option<crate::postgres_broker::Broker>,
@@ -105,20 +109,49 @@ impl SourceConnections {
                 "the connection catalog schema name is not a plain identifier",
             ));
         }
-        let (client, connection) = tokio_postgres::connect(config, tokio_postgres::NoTls)
+        let client = lakespace_iceberg_write::pg_connection::dial(config, "connection catalog")
             .await
             .map_err(|_| unavailable())?;
-        tokio::spawn(async move {
-            if connection.await.is_err() {
-                log::warn!("connection catalog connection closed");
-            }
-        });
         Ok(Self {
             client: Mutex::new(client),
+            config: config.to_owned(),
+            retry: std::sync::Mutex::new(Default::default()),
             table: format!("{schema}.engine_connections"),
             links: format!("{schema}.linked_databases"),
             broker: None,
         })
+    }
+
+    /// The connection, made again first when the engine database closed it.
+    /// A failed reconnect is not tried again until its backoff passes.
+    async fn client(&self) -> Result<tokio::sync::MutexGuard<'_, Client>> {
+        let mut client = self.client.lock().await;
+        if !client.is_closed() {
+            return Ok(client);
+        }
+        let ready = self
+            .retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ready(std::time::Instant::now());
+        if !ready {
+            return Err(unavailable());
+        }
+        match lakespace_iceberg_write::pg_connection::dial(&self.config, "connection catalog").await
+        {
+            Ok(fresh) => {
+                *client = fresh;
+                self.retry.lock().unwrap_or_else(|e| e.into_inner()).reset();
+                Ok(client)
+            }
+            Err(_) => {
+                self.retry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .failed(std::time::Instant::now());
+                Err(unavailable())
+            }
+        }
     }
 }
 
@@ -141,7 +174,7 @@ fn read(row: &tokio_postgres::Row) -> Result<ConnectionInfo> {
 #[async_trait]
 impl ConnectionCatalog for SourceConnections {
     async fn create_connection(&self, new: &NewConnection, replace: bool) -> Result<()> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let params: [&(dyn tokio_postgres::types::ToSql + Sync); 7] = [
             &new.name,
             &new.connector_type,
@@ -191,7 +224,7 @@ impl ConnectionCatalog for SourceConnections {
     }
 
     async fn drop_connection(&self, name: &str) -> Result<()> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let dropped = client
             .execute(
                 &format!("DELETE FROM {} WHERE connection_name = $1", self.table),
@@ -206,7 +239,7 @@ impl ConnectionCatalog for SourceConnections {
     }
 
     async fn alter_connection(&self, name: &str, change: &ConnectionChange) -> Result<()> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let row = client
             .query_opt(
                 &format!(
@@ -253,7 +286,7 @@ impl ConnectionCatalog for SourceConnections {
     }
 
     async fn connections(&self, name: Option<&str>) -> Result<Vec<ConnectionInfo>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = match name {
             Some(n) => {
                 client
@@ -295,9 +328,8 @@ impl lakespace_sql::plan::linked::LinkedCatalog for SourceConnections {
             FROM {} l JOIN {} c USING (connection_id) WHERE l.database_name=$1",
             self.links, self.table
         );
-        self.client
-            .lock()
-            .await
+        self.client()
+            .await?
             .query_opt(&sql, &[&database])
             .await
             .map_err(pg)?
@@ -330,9 +362,8 @@ impl lakespace_sql::plan::linked::LinkedCatalog for SourceConnections {
             self.links, self.table
         );
         match self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .execute(
                 &sql,
                 &[
@@ -361,9 +392,8 @@ impl lakespace_sql::plan::linked::LinkedCatalog for SourceConnections {
             self.links
         );
         match self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .execute(&sql, &[&database, &connection_id, &owner])
             .await
             .map_err(pg)?

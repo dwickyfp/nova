@@ -38,6 +38,10 @@ fn pg(e: tokio_postgres::Error) -> Error {
     Error::new(ErrorKind::Unexpected, format!("snapshot pins: {e}"))
 }
 
+fn unavailable(e: crate::pg_connection::Unavailable) -> Error {
+    Error::new(ErrorKind::Unexpected, format!("snapshot pins: {e}"))
+}
+
 fn fenced(pin: &Pin, state: &str) -> Error {
     Error::new(
         ErrorKind::DataInvalid,
@@ -74,7 +78,7 @@ pub struct ExpiryPlan {
 /// Pin admission and expiry admission in the engine database.
 #[derive(Clone)]
 pub struct SnapshotPins {
-    client: Arc<tokio_postgres::Client>,
+    client: crate::pg_connection::PgConnection,
     schema: String,
     ttl: Duration,
 }
@@ -89,7 +93,7 @@ impl std::fmt::Debug for SnapshotPins {
 }
 
 impl SnapshotPins {
-    pub(crate) fn new(client: Arc<tokio_postgres::Client>, schema: String) -> Self {
+    pub(crate) fn new(client: crate::pg_connection::PgConnection, schema: String) -> Self {
         Self {
             client,
             schema,
@@ -123,6 +127,9 @@ impl SnapshotPins {
         // in the same statement only if that state admits the snapshot.
         let row = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query_opt(
                 &format!(
                     "WITH g AS ( \
@@ -223,6 +230,9 @@ impl SnapshotPins {
     pub async fn renew(&self, pin: &Pin) -> Result<()> {
         let n = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .execute(
                 &format!(
                     "UPDATE {}.snapshot_pins SET expires_at = now() + make_interval(secs => $2), \
@@ -243,6 +253,9 @@ impl SnapshotPins {
     /// Ends a pin when its query is terminal. Idempotent.
     pub async fn release(&self, pin: &Pin) -> Result<()> {
         self.client
+            .get()
+            .await
+            .map_err(unavailable)?
             .execute(
                 &format!(
                     "UPDATE {}.snapshot_pins SET state = 'RELEASED', updated_at = now() \
@@ -262,6 +275,9 @@ impl SnapshotPins {
     pub async fn reclaim(&self, pin_id: &str) -> Result<bool> {
         let n = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .execute(
                 &format!(
                     "UPDATE {}.snapshot_pins SET state = 'RECLAIMED', updated_at = now() \
@@ -280,6 +296,9 @@ impl SnapshotPins {
     pub async fn active_metadata_locations(&self, table: &str) -> Result<Vec<String>> {
         let rows = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query(
                 &format!(
                     "SELECT DISTINCT metadata_location FROM {}.snapshot_pins \
@@ -298,6 +317,9 @@ impl SnapshotPins {
     pub async fn protected(&self, table: &str, candidates: &[i64]) -> Result<Vec<i64>> {
         let rows = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query(
                 &format!(
                     "SELECT DISTINCT snapshot_id FROM {}.snapshot_pins \
@@ -318,7 +340,7 @@ impl SnapshotPins {
     pub async fn begin_expiry(&self, table: &str, candidates: &[i64]) -> Result<ExpiryPlan> {
         let s = &self.schema;
         let generation: i64 = self
-            .client
+            .client.get().await.map_err(unavailable)?
             .query_one(
                 &format!(
                     "INSERT INTO {s}.snapshot_pin_gates AS g (table_name, generation, expiring_snapshots) \
@@ -334,6 +356,9 @@ impl SnapshotPins {
             .get(0);
         let rows = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query(
                 &format!(
                     "SELECT pin_id, snapshot_id, expires_at < now() FROM {s}.snapshot_pins \
@@ -380,7 +405,7 @@ impl SnapshotPins {
 
     async fn end_expiry(&self, plan: &ExpiryPlan, expired: &[i64]) -> Result<()> {
         let n = self
-            .client
+            .client.get().await.map_err(unavailable)?
             .execute(
                 &format!(
                     "UPDATE {}.snapshot_pin_gates SET expiring_snapshots = '{{}}', \
