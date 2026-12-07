@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# dev.sh — run every Nova process on the local machine with one command.
+# dev.sh — run every LakeSpace process on the local machine with one command.
 #
 # Runs web (8000), query (8001), MySQL proxy (4406), scheduler and the
 # supervised workload processes separately. Backend and workers reload on
@@ -346,7 +346,7 @@ run() {
 }
 
 # ── start everything ─────────────────────────────────────────────────
-log "starting Nova dev processes..."
+log "starting LakeSpace dev processes..."
 
 RANGER_PASSWORD_VALUE="${RANGER_PASSWORD:-}"
 if [[ -z "$RANGER_PASSWORD_VALUE" ]]; then
@@ -432,7 +432,7 @@ fi
 
 # ── wait ─────────────────────────────────────────────────────────────
 printf '\n'
-ok "Nova is coming up:"
+ok "LakeSpace is coming up:"
 printf '    %-10s %s\n' "web"     "http://localhost:${BACKEND_PORT}"
 printf '    %-10s %s\n' "api"     "http://localhost:${BACKEND_PORT}/docs"
 printf '    %-10s %s\n' "query" "http://localhost:${QUERY_PORT}"
@@ -453,7 +453,7 @@ while ! (cd "$BACKEND_DIR" && "${BACKEND_ENV[@]}" uv run python scripts/dev_read
   sleep 1 &
   wait $!
 done
-ok "all Nova runtimes are ready. Ctrl+C to stop everything."
+ok "all LakeSpace runtimes are ready. Ctrl+C to stop everything."
 
 # Exit if any service dies, so a crashed backend does not leave a half-up stack.
 # (Polled rather than `wait -n`: macOS ships bash 3.2, which lacks it.)

@@ -1442,7 +1442,7 @@ def all_scenarios() -> list[Scenario]:
                 check(
                     "required execution enforced", finished_with("required_capability_incomplete")
                 ),
-                # Only Nova's own fixed "could not finish" words, never the
+                # Only LakeSpace's own fixed "could not finish" words, never the
                 # model's unverified claim.
                 check(
                     "no unsupported text or secrets",

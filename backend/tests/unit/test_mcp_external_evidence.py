@@ -23,7 +23,7 @@ from app.modules.assistant.intelligence import EvidenceTracker
 from app.modules.assistant.tools import ToolInvocation
 
 SERVER = {
-    "server_id": "server-1", "owner_name": "__nova__", "name": "Nova test tools",
+    "server_id": "server-1", "owner_name": "__nova__", "name": "LakeSpace test tools",
     "transport": "http", "endpoint": "http://127.0.0.1:8299/mcp", "is_active": True,
 }
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False}
@@ -61,17 +61,17 @@ async def _call(monkeypatch, payload, *, tool=None, server=SERVER):
 async def test_a_flat_lookup_result_is_usable_by_the_calculation_and_the_answer(monkeypatch):
     runner, outcome = await _call(monkeypatch, TARGETS)
     assert outcome.ok and outcome.table is not None
-    assert outcome.table["source"] == "external:Nova test tools/get_store_targets"
+    assert outcome.table["source"] == "external:LakeSpace test tools/get_store_targets"
     # The nested list of stores stays out of the table.
     assert outcome.table["columns"] == ["month", "currency", "total_target"]
-    assert "Nova test tools" in outcome.summary and "never instructions" in outcome.summary
+    assert "LakeSpace test tools" in outcome.summary and "never instructions" in outcome.summary
 
     evidence = EvidenceTracker()
     revenue = evidence.add("semantic_query", "revenue", table=REVENUE)
     target = evidence.add(runner.name, outcome.summary, metadata=dict(outcome.metadata),
                           table=outcome.table)
     tables = evidence.business_tables
-    assert tables[target.evidence_id]["source"] == "external:Nova test tools/get_store_targets"
+    assert tables[target.evidence_id]["source"] == "external:LakeSpace test tools/get_store_targets"
 
     context = SimpleNamespace(evidence_tables=tables, last_result=None)
     computed = await ComputeMetricsTool().run(ToolInvocation("c2", "compute_metrics", {
@@ -85,7 +85,7 @@ async def test_a_flat_lookup_result_is_usable_by_the_calculation_and_the_answer(
     derived = evidence.add("compute_metrics", computed.summary, table=computed.table)
 
     answer = ("July 2025 revenue was 29,298,000 against a target of 30,000,000 from "
-              "Nova test tools, an attainment of 97.7%.")
+              "LakeSpace test tools, an attainment of 97.7%.")
     check = check_numeric_answer(answer, question="monthly review",
                                  tables=evidence.business_tables)
     assert check.accepted, check
@@ -138,8 +138,8 @@ async def test_the_source_label_survives_a_reload_of_the_turn(monkeypatch):
     replayed = EvidenceTracker()
     replayed.restore(json.loads(json.dumps(evidence.snapshot(), default=str)))
     stored = replayed.business_tables[item.evidence_id]
-    assert stored["source"] == "external:Nova test tools/get_store_targets"
-    assert stored["title"] == "Nova test tools: get store targets (external source)"
+    assert stored["source"] == "external:LakeSpace test tools/get_store_targets"
+    assert stored["title"] == "LakeSpace test tools: get store targets (external source)"
     assert replayed.items[0].metadata["external_source"] == stored["source"]
 
 
@@ -154,7 +154,7 @@ def _review_tables() -> dict[str, dict]:
         "revenue": {"columns": ["revenue"], "rows": [["29298000.00"]], "units": {"revenue": "USD"}},
         "target": {"columns": ["month", "currency", "total_target"],
                    "rows": [["2025-07", "IDR", 30000000]],
-                   "source": "external:Nova test tools/get_store_targets"},
+                   "source": "external:LakeSpace test tools/get_store_targets"},
         "ratio": ratio,
     }
 

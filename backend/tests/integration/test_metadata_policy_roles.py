@@ -1,4 +1,4 @@
-"""Roles and the role hierarchy in the Nova policy store on PG17 (0068):
+"""Roles and the role hierarchy in the LakeSpace policy store on PG17 (0068):
 administrators create, comment and drop roles and grant roles to roles
 through fixed functions only; names fold to lowercase; accountadmin is built
 in and protected; a cycle, a role still held by a user or owning an object,

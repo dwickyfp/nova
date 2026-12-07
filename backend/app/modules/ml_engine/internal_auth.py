@@ -1,4 +1,4 @@
-"""Authentication for Nova's internal machine-to-machine endpoints.
+"""Authentication for LakeSpace's internal machine-to-machine endpoints.
 
 Internal endpoints (``/api/v1/internal/...``) are reachable without a user
 session, so they cannot use the JWT bearer dependency. Two independent gates

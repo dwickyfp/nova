@@ -1,6 +1,6 @@
-"""Nova Backend — FastAPI App Factory.
+"""LakeSpace Backend — FastAPI App Factory.
 
-Nova Enterprise Intelligence OS backend with domain-driven modular architecture.
+LakeSpace Enterprise Intelligence OS backend with domain-driven modular architecture.
 """
 
 import asyncio
@@ -189,10 +189,10 @@ async def lifespan(app: FastAPI):
 async def _serve(app: FastAPI, role: str, service: str):
     """Everything the API process runs once its metadata pool is installed."""
     await current_engine().admin("engine_lifecycle").start()
-    # StarRocks detects its version and mode; Nova answers without StarRocks.
+    # StarRocks detects its version and mode; LakeSpace answers without StarRocks.
     await current_engine().capabilities()
-    # StarRocks: align the engine's global time_zone with Nova's session pin
-    # (advisory; the per-session init_command is the guarantee). Nova: the
+    # StarRocks: align the engine's global time_zone with LakeSpace's session pin
+    # (advisory; the per-session init_command is the guarantee). LakeSpace: the
     # gateway must accept the configured zone, which each session takes.
     await current_engine().admin("engine_lifecycle").apply_global_time_zone()
     await session_store.init()
@@ -264,7 +264,7 @@ async def _serve(app: FastAPI, role: str, service: str):
 def create_app() -> FastAPI:
     """Application factory."""
     app = FastAPI(
-        title="Nova",
+        title="LakeSpace",
         version="0.1.0",
         description=(
             "Enterprise Intelligence OS for governed data, AI agents, "
@@ -348,7 +348,7 @@ def create_app() -> FastAPI:
     app.include_router(monitoring_router, prefix=f"{prefix}/monitoring", tags=["monitoring"])
     app.include_router(functions_router, prefix=f"{prefix}/functions", tags=["functions"])
     # Resource groups / warehouses (roadmap #16). Quota enforcement is the
-    # engine's; Nova only configures and reads back its usage.
+    # engine's; LakeSpace only configures and reads back its usage.
     app.include_router(
         resource_groups_router,
         prefix=f"{prefix}/resource-groups",
@@ -361,7 +361,7 @@ def create_app() -> FastAPI:
     # second gate because every statement runs on the caller's connection.
     app.include_router(backup_router, prefix=f"{prefix}/backup", tags=["backup"])
     app.include_router(tasks_router, prefix=f"{prefix}/tasks", tags=["tasks"])
-    # Nova orchestration metadata (CREATE TASK graphs/runs) — distinct from
+    # LakeSpace orchestration metadata (CREATE TASK graphs/runs) — distinct from
     # `/tasks`, which reads StarRocks' native task surface. Read-only.
     app.include_router(
         task_orchestration_router,
@@ -374,10 +374,10 @@ def create_app() -> FastAPI:
     # process-local (E5a); see docs/specs/nova-61-agentic-assistant-design.md.
     app.include_router(assistant_router, prefix=f"{prefix}/assistant", tags=["assistant"])
     # Phase 12 — Agent Studio: build-your-own agents, semantic models (Ossie),
-    # and user skills, plus the Nova Studio run surface. Composes the Phase 10
+    # and user skills, plus the LakeStudio run surface. Composes the Phase 10
     # assistant loop rather than modifying it. See
     # docs/specs/nova-12-agent-studio-implementation-plan.md.
-    # Nova Studio settings, capabilities, and the Skill/Tools registries.
+    # LakeStudio settings, capabilities, and the Skill/Tools registries.
     # Registered BEFORE the agent router: it has literal paths ("/tools",
     # "/mcp-servers", "/studio/...") that the agent router's dynamic
     # "/{agent_id}" would otherwise capture. FastAPI matches in declaration
@@ -411,14 +411,14 @@ def create_app() -> FastAPI:
     app.include_router(
         business_events_router, prefix=f"{prefix}/intelligence", tags=["business-events"]
     )
-    # Nova Catalog: catalog store, sync, and catalog management.
+    # LakeSpace Catalog: catalog store, sync, and catalog management.
     app.include_router(catalog_router, prefix=f"{prefix}/catalog", tags=["catalog"])
     app.include_router(
         catalog_connections_router, prefix=f"{prefix}/catalog", tags=["catalog"]
     )
-    # Nova Catalog business metadata, search, and lineage on securable ids.
+    # LakeSpace Catalog business metadata, search, and lineage on securable ids.
     app.include_router(catalog_metadata_router, prefix=f"{prefix}/catalog", tags=["catalog"])
-    # External catalogs (Iceberg + Hive, GA-only), an alias of Nova Catalog.
+    # External catalogs (Iceberg + Hive, GA-only), an alias of LakeSpace Catalog.
     app.include_router(
         external_catalogs_router,
         prefix=f"{prefix}/external-catalogs",

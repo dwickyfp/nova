@@ -1,4 +1,4 @@
-"""Offline checks of the Studio capability benchmark harness (no Nova, no model)."""
+"""Offline checks of the Studio capability benchmark harness (no LakeSpace, no model)."""
 
 from __future__ import annotations
 

@@ -1,12 +1,12 @@
-"""The SQL type and error contract Nova users see today (native engine C1 S5).
+"""The SQL type and error contract LakeSpace users see today (native engine C1 S5).
 
 Each ``Contract`` is one statement and the exact result a caller receives
 through ``QueryService`` (the path behind the worksheet, the MySQL proxy,
 Studio and Dataviz), with Python values as the client decodes them. The
-values pin the behavior of the pinned StarRocks image and Nova's frontend, so
+values pin the behavior of the pinned StarRocks image and LakeSpace's frontend, so
 a change to that behavior is caught and recorded. They document today's
 behavior only (ADR-001, consequence 7): they are not compatibility targets for
-the planned Nova dialect or engine.
+the planned LakeSpace dialect or engine.
 
 Expected values are typed: ``Decimal("1.10")`` is not ``Decimal("1.1")``,
 ``1`` is not ``1.0``. ``Predicate`` contracts state a property instead of one
@@ -186,7 +186,7 @@ NULLS: tuple[Contract, ...] = (
 
 ERRORS: tuple[ErrorContract, ...] = (
     ErrorContract("errors.syntax", "SELEC 1", "syntax_error",
-                  note="the Nova parser rejects the statement before the engine"),
+                  note="the LakeSpace parser rejects the statement before the engine"),
     ErrorContract("errors.unknown_table",
                   "SELECT * FROM nova_contract_missing_db.missing_table", "execution_error"),
     ErrorContract("errors.unknown_column", "SELECT missing_column FROM (SELECT 1 AS v) t",

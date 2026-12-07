@@ -88,7 +88,7 @@ class ApiClient:
     async def request(self, method: str, path: str, **kwargs):
         response = await self.client.request(method, path, **kwargs)
         if response.is_error:
-            raise RuntimeError(f"Nova API {method} {path}: HTTP {response.status_code}")
+            raise RuntimeError(f"LakeSpace API {method} {path}: HTTP {response.status_code}")
         return response.json() if response.content else None
 
     async def sql(self, sql: str, *, confirm: bool = False) -> list:
@@ -102,7 +102,7 @@ class ApiClient:
         )
         if not body or any(not item.get("success") for item in body):
             codes = [item.get("error_code") for item in body or []]
-            raise RuntimeError(f"Nova API SQL refused: {codes}")
+            raise RuntimeError(f"LakeSpace API SQL refused: {codes}")
         return body
 
     async def close(self) -> None:

@@ -1,4 +1,4 @@
-"""Nova Catalog connections and foreign catalogs (phase 2).
+"""LakeSpace Catalog connections and foreign catalogs (phase 2).
 
 A *connection* registers an external source (one of :data:`.sources.SOURCES`:
 StarRocks, PostgreSQL, Snowflake, Iceberg REST, Kafka): its endpoint and a
@@ -15,7 +15,7 @@ Rules this module keeps:
   is resolved, so a refused caller never causes a secret lookup.
 * **References, not secrets.** A connection row holds ``secret_ref``. It names a
   secret store entry (``aws://...`` or an ARN) or ``nova://<connection>``, a
-  credential entered through Nova and stored Fernet-encrypted in
+  credential entered through LakeSpace and stored Fernet-encrypted in
   ``CATALOG_CONNECTION_CREDENTIALS``. Entry is write-only: nothing here returns
   a credential, an endpoint, or a reference to a client.
 * **The engine decides the rest.** ``CREATE EXTERNAL CATALOG`` runs as the
@@ -69,7 +69,7 @@ __all__ = [
 ]
 
 MANAGED_SCHEME = "nova://"
-#: The property a Nova foreign catalog stores its connection name under.
+#: The property a LakeSpace foreign catalog stores its connection name under.
 CONNECTION_PROPERTY = "nova.connection"
 
 _ARN = re.compile(r"^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[\w/+=.@-]+$")
@@ -77,7 +77,7 @@ _SCHEMED = re.compile(r"^([a-z][a-z0-9_-]{0,31})://[\w/+=.@:-]{1,1000}$")
 
 
 class CatalogConnectionError(CatalogError):
-    """A connection request Nova refused."""
+    """A connection request LakeSpace refused."""
 
 
 def safe_name(name: str) -> str:
@@ -106,7 +106,7 @@ def validate_secret_ref(value: str) -> str:
         return ref
     raise CatalogConnectionError(
         "SECRET must be a secret reference: aws://<name>, an AWS Secrets Manager "
-        "ARN, or nova://<connection> for credentials entered through Nova"
+        "ARN, or nova://<connection> for credentials entered through LakeSpace"
     )
 
 
@@ -349,7 +349,7 @@ class ConnectionService:
             )
             if ref.startswith(MANAGED_SCHEME) and ref != _managed_ref(name):
                 raise CatalogConnectionError(
-                    f"A Nova-managed credential belongs to one connection: use nova://{name}"
+                    f"A LakeSpace-managed credential belongs to one connection: use nova://{name}"
                 )
             if await self.repo.get(name) is not None:
                 if if_not_exists:
@@ -393,7 +393,7 @@ class ConnectionService:
     async def set_credentials(
         self, name: str, username: str, password: str, user: dict
     ) -> ConnectionSummary | None:
-        """Enter credentials for a connection; it becomes Nova-managed."""
+        """Enter credentials for a connection; it becomes LakeSpace-managed."""
         name = safe_name(name)
         security = await self._authorize(user, "SET_CONNECTION_CREDENTIALS", name)
         try:
@@ -428,7 +428,7 @@ class ConnectionService:
         """Enter, or clear with empty values, the credential notebook writes use.
 
         Only Postgres and Snowflake connections take one: the engine cannot
-        write through their catalogs, so Nova writes with this credential after
+        write through their catalogs, so LakeSpace writes with this credential after
         Ranger allows the caller (:mod:`app.modules.catalog.writeback`).
         """
         name = safe_name(name)
@@ -625,7 +625,7 @@ class ConnectionService:
 
         A named table of an external catalog first has its engine metadata
         cache refreshed (``REFRESH EXTERNAL TABLE``, as the caller); then the
-        catalog is synced into the store. The Nova sync covers the whole
+        catalog is synced into the store. The LakeSpace sync covers the whole
         catalog: a schema or table only narrows the engine refresh.
         """
         from .service import catalog_service

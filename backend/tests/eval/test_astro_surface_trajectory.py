@@ -1,4 +1,4 @@
-"""Current Nova surface facts must win when a Neva conversation changes topic."""
+"""Current LakeSpace surface facts must win when a Neva conversation changes topic."""
 
 from __future__ import annotations
 

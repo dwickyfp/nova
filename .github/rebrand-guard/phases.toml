@@ -162,7 +162,7 @@ names = ['\b(?:Nova(?:Engine|Session|ActionPlan|Proxy)|NOVA-(?:BEGIN|END)|Nova\w
 
 [[phases]]
 id = "R3f"
-done = false
+done = true
 scope = "Remaining Python domains, their test suites and scripts. Review persisted values before renaming."
 paths = ["backend/**"]
 names = ['\bNova\b']

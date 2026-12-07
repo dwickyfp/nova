@@ -92,7 +92,8 @@ class TaskFixtures:
                 setup=(sink,),
                 effects=(EffectCheck("SELECT n FROM task_sink", [[100]]),),
                 prerequisite=(
-                    "Nova orchestration execution requires an isolated stack with a running worker"
+                    "LakeSpace orchestration execution requires an isolated stack "
+                    "with a running worker"
                 ),
             ),
         ]
@@ -148,7 +149,7 @@ class TaskFixtures:
         rows = await self.api.sql(
             "SELECT COUNT(*) FROM NOVA_SYSTEM.CONFIG_TASKS WHERE " + qualifier
         )
-        assert rows[0]["rows"] == [[0]], "Nova task metadata remains"
+        assert rows[0]["rows"] == [[0]], "LakeSpace task metadata remains"
         native = await self.api.sql(
             "SELECT TASK_NAME FROM information_schema.tasks WHERE TASK_NAME="
             + quote(self.native_name)

@@ -1,7 +1,7 @@
 # ═══════════════════════════════════════════════════════════════════
 # Migration SOURCE cluster — an independent StarRocks 4.1.4 stack used
 # to exercise the Migration Connector end-to-end against a *second*,
-# genuinely separate cluster (not the Nova target engine).
+# genuinely separate cluster (not the LakeSpace target engine).
 #
 #   MySQL from host:  mysql -h 127.0.0.1 -P 29040 -u root
 #   HTTP from host:   http://localhost:28040

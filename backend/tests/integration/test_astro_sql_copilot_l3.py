@@ -1,4 +1,4 @@
-"""Disposable accounts on the isolated engine, through real Nova services."""
+"""Disposable accounts on the isolated engine, through real LakeSpace services."""
 
 from types import SimpleNamespace
 from uuid import uuid4

@@ -1,1 +1,1 @@
-"""Prometheus instrumentation for Nova processes."""
+"""Prometheus instrumentation for LakeSpace processes."""

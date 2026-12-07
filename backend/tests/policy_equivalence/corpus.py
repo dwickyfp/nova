@@ -1,6 +1,6 @@
 """Governed corpora for the policy equivalence check (ADR-003 D1.7).
 
-A corpus is what a Nova Ranger snapshot holds (roles and policies) plus the
+A corpus is what a LakeSpace Ranger snapshot holds (roles and policies) plus the
 tables they govern. One corpus is written by hand with one of each form the
 migration translates; the others are generated from a seed: random tables,
 role inheritance, role membership, grants, row filters and masks. Every
@@ -21,7 +21,7 @@ from typing import Any
 #: The Ranger service the snapshot names; any name works offline.
 SERVICE = "nova_starrocks"
 CATALOG = "default_catalog"
-#: The Nova schema the migration puts every table in (NamespaceMap default).
+#: The LakeSpace schema the migration puts every table in (NamespaceMap default).
 NOVA_SCHEMA = "public"
 
 
@@ -139,7 +139,7 @@ class Corpus:
         }
 
     def column_types(self) -> dict[str, str]:
-        """`migrate --column-types`: the Nova type of every column."""
+        """`migrate --column-types`: the LakeSpace type of every column."""
         return {
             f"{self.database}.{table}.{column}": kind.nova
             for table, columns in self.tables.items()
@@ -210,7 +210,7 @@ def fixed() -> Corpus:
     corpus.policies = [
         _access(corpus, "orders", "orders", ["an", "sp"]),
         _access(corpus, "customers", "customers", ["an", "sp"]),
-        # Every table in the database: Nova's ALL TABLES IN SCHEMA.
+        # Every table in the database: LakeSpace's ALL TABLES IN SCHEMA.
         _access(corpus, "all", "*", ["rd"]),
         # First match: an reads the first item, never the second.
         _rows(corpus, "orders", [(["an"], "region = 'north'"), (["sp", "an"], "amount > 100")]),

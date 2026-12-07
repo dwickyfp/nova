@@ -109,7 +109,7 @@ def test_shutdown_allows_worker_drain_beyond_five_seconds(launcher):
         assert process.stdout is not None
         deadline = time.monotonic() + 15
         for line in process.stdout:
-            if "all Nova runtimes are ready" in line:
+            if "all LakeSpace runtimes are ready" in line:
                 break
             assert time.monotonic() < deadline
         assert process.poll() is None

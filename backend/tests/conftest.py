@@ -222,7 +222,7 @@ def _partial_collision_failure() -> str | None:
     ports = ", ".join(str(port) for port in busy)
     return (
         f"test ports {ports} already in use and not all reachable "
-        f"(another Nova stack?) — set {PORT_ENV['starrocks-fe']} / "
+        f"(another LakeSpace stack?) — set {PORT_ENV['starrocks-fe']} / "
         f"{PORT_ENV['minio']} / {PORT_ENV['redis']} (and the matching *_PORT "
         f"env) to free ports"
     )
