@@ -28,7 +28,7 @@ from app.modules.pipes import migration as m
 from app.modules.users import lakespace_roles
 from app.modules.users.lakespace_roles import LakeSpaceRoleAdmin
 from app.modules.users.schemas import RolePrivilegeChange
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -103,8 +103,7 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
         address = cleanup.enter_context(
             running_gateway(config, tmp_path, tmp_path / "audit.log")
         )
-        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
-                            system=starrocks.StarRocksEngine())
+        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         run = m._gateway(m._actor(ADMIN.principal))
         await seed.own_schema(run, schema)
@@ -169,8 +168,7 @@ async def test_a_mask_and_a_row_access_policy_apply_from_the_policy_store(
         address = cleanup.enter_context(
             running_gateway(config, tmp_path, tmp_path / "audit.log")
         )
-        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
-                            system=starrocks.StarRocksEngine())
+        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
         monkeypatch.setattr(selection, "_ENGINE", engine)
         run = m._gateway(m._actor(ADMIN.principal))
         await seed.own_schema(run, schema)

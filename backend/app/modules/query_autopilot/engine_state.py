@@ -164,9 +164,8 @@ async def wait_ready(
 
 
 def _native() -> bool:
-    from app.modules.query_autopilot.actions import native_structure
 
-    return native_structure()
+    return True
 
 
 def compensation_sql(candidate: Candidate, *, database: str | None = None) -> str:
@@ -234,13 +233,7 @@ def baseline_state(result, identity: str | None = None) -> ObjectState:
 
 
 async def baseline_for_sample(sql, sample: str, scope: Scope, connection) -> ObjectState:
-    from app.modules.query_autopilot.actions import native_structure
-    from app.sql_frontend.fingerprint import fingerprint
-
-    if native_structure():
-        await connection.autopilot_structure(sample)
-    elif not fingerprint(sample).replay_eligible:
-        raise ValueError("baseline_requires_deterministic_read_only_sample")
+    await connection.autopilot_structure(sample)
     result = await sql.execute(
         "SHOW BASELINE ON " + sample, scope, connection=connection, category="diagnostic"
     )

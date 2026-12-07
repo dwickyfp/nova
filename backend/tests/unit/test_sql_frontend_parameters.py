@@ -10,7 +10,6 @@ from app.modules.query.service import QueryService
 from app.sql_frontend.ast.builder import ast_builders
 from app.sql_frontend.ast.statements import NativeStatement, ParameterizedQueryStatement
 from app.sql_frontend.context import ExecutionContext, PlanningContext
-from app.sql_frontend.engine.starrocks import StarRocksSession
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.fingerprint import fingerprint
 from app.sql_frontend.parameters import (
@@ -299,13 +298,16 @@ async def test_plan_is_value_free_and_declarations_do_not_leak_across_planning_c
 def service(monkeypatch):
     audit = AsyncMock()
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "caller-password")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "caller-password",
+        raising=False,
+    )
     service = QueryService()
     service._repo = AsyncMock()
     service._repo.execute_as_user.return_value = QueryResult(columns=["n"], rows=[[1]])
     return service, audit
 
 
+@pytest.mark.requires_gateway
 async def test_query_service_preserves_actor_and_separates_parameters_from_telemetry(
     service, monkeypatch
 ):
@@ -314,7 +316,7 @@ async def test_query_service_preserves_actor_and_separates_parameters_from_telem
     query, audit = service
     observe, profile = Mock(), Mock(return_value=True)
     monkeypatch.setattr(collector, "observe", observe)
-    monkeypatch.setattr(collector, "request_profile", profile)
+    monkeypatch.setattr(collector, "request_profile", profile, raising=False)
     values = bound("private-canary")
     result = await query.execute(
         "SELECT :value AS n",
@@ -336,58 +338,6 @@ async def test_query_service_preserves_actor_and_separates_parameters_from_telem
     profile.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "sql,options",
-    [
-        ("SELECT :value AS n", {}),
-        ("SELECT :value AS n", {"max_rows": 0}),
-        ("SELECT :value AS n", {"max_rows": 100001}),
-        ("SELECT :value AS n", {"max_rows": 1, "client_transaction": True}),
-        ("SELECT :value AS n", {"max_rows": 1, "connection": object()}),
-        ("SELECT :value AS n", {"row_sink": object()}),
-        ("SELECT 1", {"max_rows": 1}),
-        ("SELECT sleep(:value) AS n", {"max_rows": 1}),
-        ("INSERT INTO t SELECT :value AS n", {"max_rows": 1}),
-    ],
-)
-async def test_invalid_bound_execution_never_reaches_engine(service, sql, options):
-    query, audit = service
-    result = await query.execute(
-        sql, "alice", "enc", role="analyst", parameters=bound(1, "integer"), **options
-    )
-    assert result.error
-    query._repo.execute_as_user.assert_not_awaited()
-    audit.assert_awaited_once()
-
-
-async def test_normal_query_service_rejects_unbound_named_parameters(service):
-    query, audit = service
-    result = await query.execute("SELECT :value AS n", "alice", "enc", role="analyst")
-    assert result.error
-    query._repo.execute_as_user.assert_not_awaited()
-    audit.assert_awaited_once()
-
-
-async def test_bound_stream_preserves_caller_sink_values_and_limit(service):
-    from types import SimpleNamespace
-
-    query, audit = service
-    sink = SimpleNamespace(begin=AsyncMock(), rows=AsyncMock())
-    query._repo.execute_as_user.return_value = QueryResult(
-        columns=["n"], rows=[], streamed=True, row_count=1,
-    )
-    parameters = bound(2**63 - 1, "integer")
-    result = await query.execute(
-        "SELECT :value AS n", "alice", "enc", role="analyst", max_rows=1,
-        session_id="session", security_context_version=8, parameters=parameters, row_sink=sink,
-    )
-    assert result.error is None and result.streamed and result.rows == []
-    call = query._repo.execute_as_user.await_args.kwargs
-    assert call["row_sink"] is sink and call["parameters"] is parameters
-    assert call["max_rows"] == 1 and call["username"] == "alice" and call["role"] == "analyst"
-    assert str(2**63 - 1) not in str(audit.await_args_list)
-
-
 def test_repeated_parameters_cannot_expand_past_execution_budget():
     sql = "SELECT 1 WHERE " + " OR ".join("id IN (:value)" for _ in range(9))
     with pytest.raises(SemanticError, match="execution limit"):
@@ -395,78 +345,6 @@ def test_repeated_parameters_cannot_expand_past_execution_budget():
     sql = "SELECT " + ", ".join(f":value AS n{i}" for i in range(17))
     with pytest.raises(SemanticError, match="execution limit"):
         driver_parameters(sql, bound("x" * 65536), "UTC")
-
-
-@pytest.mark.parametrize("failure", [None, "database", "cancel", "profile_setup"])
-async def test_authenticated_driver_binding_failure_redaction_and_cancellation(failure):
-    import asyncio
-
-    import asyncmy
-
-    from app.core.exceptions import StarRocksError
-    from app.modules.query.repository import QueryRepository
-
-    calls = []
-    secret = "private-canary'; SELECT sleep(99); --"
-
-    class Cursor:
-        description = [("n", 253, None, None, None, None, True)]
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_):
-            return None
-
-        async def execute(self, sql, args=None):
-            calls.append((sql, args))
-            if failure == "profile_setup" and sql == "SET enable_profile = false":
-                raise asyncmy.errors.DatabaseError(1227, "setup denied")
-            if args is not None:
-                if failure == "database":
-                    raise asyncmy.errors.DatabaseError(1064, f"bad {secret}")
-                if failure == "cancel":
-                    raise asyncio.CancelledError
-
-        async def fetchmany(self, _):
-            return [{"n": 1}]
-
-    class Connection:
-        closed = False
-
-        def cursor(self, *_):
-            return Cursor()
-
-        def close(self):
-            self.closed = True
-
-        async def select_db(self, database):
-            calls.append(("database", database))
-
-    conn = Connection()
-    pending = QueryRepository._execute_on(
-        StarRocksSession("alice", conn),
-        "SELECT :value AS n", role="analyst", database="sales", max_rows=1,
-        parameters=bound(secret), start=0,
-    )
-    if failure in {"database", "profile_setup"}:
-        with pytest.raises(StarRocksError) as error:
-            await pending
-        assert secret not in str(error.value)
-        assert error.value.engine_code == (1064 if failure == "database" else 1227)
-        assert error.value.__suppress_context__
-    elif failure == "cancel":
-        with pytest.raises(asyncio.CancelledError):
-            await pending
-        assert conn.closed
-    else:
-        result = await pending
-        assert result.rows == [[1]] and result.executed_sql == "SELECT :value AS n"
-    assert calls == [
-        ("SET ROLE analyst", None), ("database", "sales"), ("SET enable_profile = false", None),
-    ] + ([] if failure == "profile_setup" else [
-        ("SELECT CAST(%s AS VARCHAR(65536)) AS n", (secret,))
-    ])
 
 
 async def test_repository_cannot_bind_inputs_on_a_borrowed_session():

@@ -49,6 +49,7 @@ from app.modules.auth.user_store import (
     LakeSpaceUserRepository,
     SignInRefused,
     StoredUser,
+    session_role,
 )
 from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.assertion import fold_role
@@ -69,7 +70,7 @@ ER_ACCESS_DENIED = 1045
 
 
 def _on_nova() -> bool:
-    return current_engine().name == "nova"
+    return True
 
 
 class AuthService:
@@ -466,12 +467,13 @@ class AuthService:
 
     async def _login_nova(self, username: str, password: str, credential_epoch: str) -> dict:
         user = await self._nova_sign_in(username, password)
-        roles = sorted(user.roles)
+        roles = sorted(session_role(role) for role in user.roles)
+        default_role = session_role(user.default_role)
         security = {
             "roles": roles,
             "assigned_roles": roles,
-            "default_role": user.default_role,
-            "active_role": user.default_role,
+            "default_role": default_role,
+            "active_role": default_role,
             "security_context_version": 1,
         }
         # The session holds no password: the gateway signs the caller in by
@@ -480,8 +482,8 @@ class AuthService:
             username,
             "",
             roles,
-            default_role=user.default_role,
-            active_role=user.default_role,
+            default_role=default_role,
+            active_role=default_role,
             credential_epoch=credential_epoch,
         )
         if not user.must_change_password:
@@ -521,7 +523,7 @@ class AuthService:
     async def _switch_role_nova(
         self, session_id: str, session: dict, roles: list[str], requested_role: str
     ) -> dict:
-        wanted = fold_role(requested_role.strip())
+        wanted = session_role(fold_role(requested_role.strip()))
         if wanted not in roles:
             raise InvalidCredentialsError("Role is not granted to this user")
         try:

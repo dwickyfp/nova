@@ -22,6 +22,7 @@ def results():
     return evaluate_offline(all_cases(date.today()), bench_model())
 
 
+@pytest.mark.requires_gateway
 def test_every_expected_plan_is_valid_and_compiles(results):
     failed = [f"{item.id}: {item.detail}" for item in results
               if not item.passed and not item.skipped]
@@ -41,6 +42,7 @@ def test_corpus_covers_every_category_the_plan_names():
     } <= categories
 
 
+@pytest.mark.requires_gateway
 def test_every_answer_case_compiles_from_its_expectation():
     from app.modules.agents.semantic.compiler import SemanticCompiler
 

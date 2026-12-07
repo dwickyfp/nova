@@ -39,6 +39,7 @@ from app.modules.ml_engine.spec import (
     MLTask,
 )
 from tests.unit.ml_fakes import MemoryEphemeralRepository
+from tests.unit.single_engine import starrocks_path
 
 SECURITY = MLSecurityContext("alice", "secret", database="analytics", role="analyst")
 BUDGET = ExecutionBudget(5, 10_000, 10_000_000)
@@ -266,6 +267,7 @@ def test_ml_forecast_parser_supports_alias_version_series_and_confidence():
     assert (version.model_id, version.version, version.horizon) == ("model-1", 7, 5)
 
 
+@starrocks_path
 @pytest.mark.asyncio
 async def test_query_service_intercepts_ml_forecast_as_table_semantics(monkeypatch):
     from app.modules.ml_engine import service as ml_service_module

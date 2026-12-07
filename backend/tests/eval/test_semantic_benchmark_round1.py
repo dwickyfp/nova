@@ -51,6 +51,7 @@ def _time(range_value, compare, grain=None):
     return SemanticTime("order_date", grain=grain, range=range_value, compare=compare)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(("time", "expected"), [
     # "Bandingkan pendapatan Juni dan Juli 2025": the two months, each a group.
     (_time("2025-06-01..2025-07-31", "month_over_month"),
@@ -75,6 +76,7 @@ def test_comparisons_are_put_in_a_compilable_shape(time, expected):
     _compiles(SemanticPlan(metrics=("total_revenue",), time=harmonize_time(time)))
 
 
+@pytest.mark.requires_gateway
 def test_a_comparison_drops_an_ordering_on_the_hidden_period():
     plan = SemanticPlan(
         metrics=("total_revenue",), time=_time("2025-07", "month_over_month"),
@@ -93,6 +95,7 @@ def test_from_dict_harmonizes_a_generated_plan():
     assert plan.time == _time("2025-07", "month_over_month")
 
 
+@pytest.mark.requires_gateway
 def test_median_and_percentiles_of_a_metrics_records():
     model = sales_model()
     median = model.metric("median_of_total_revenue")
@@ -117,6 +120,7 @@ def test_a_plan_failure_tells_the_person_what_to_do():
         assert "semantic plan" not in message.lower()
 
 
+@pytest.mark.requires_gateway
 async def test_an_empty_combination_answers_without_the_filter_that_emptied_it(monkeypatch):
     from app.modules.query.service import query_service
 
@@ -186,6 +190,7 @@ def test_a_named_source_the_agent_cannot_use_is_reported(question, expected):
     assert unavailable_sources(question, sales_model()) == expected
 
 
+@pytest.mark.requires_gateway
 async def test_the_answer_is_told_to_say_the_named_source_is_unavailable(monkeypatch):
     from app.modules.assistant.service import LoopContext
     from app.modules.assistant.tools import ToolInvocation

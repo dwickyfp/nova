@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.modules.explorer import router as explorer_router
+from tests.unit.single_engine import starrocks_path
 
 USER = {
     "username": "alice",
@@ -85,6 +86,7 @@ def make_client(
 
 
 class TestCreateDatabase:
+    @starrocks_path
     def test_creates_on_internal_catalog(self, monkeypatch) -> None:
         client, cursor, audit = make_client(monkeypatch=monkeypatch)
 
@@ -103,6 +105,7 @@ class TestCreateDatabase:
         assert status == ["SUCCESS"]
         assert audit.calls[0]["object_name"] == "analytics"
 
+    @starrocks_path
     def test_comment_is_ignored(self, monkeypatch) -> None:
         # StarRocks' CREATE DATABASE takes no COMMENT clause, so an extra field
         # in the request must not leak into the statement.
@@ -144,6 +147,7 @@ class TestCreateDatabase:
         assert response.status_code == 422
         assert cursor.executed == []
 
+    @starrocks_path
     def test_rejects_external_catalog(self, monkeypatch) -> None:
         client, cursor, _ = make_client(monkeypatch=monkeypatch)
 
@@ -176,7 +180,7 @@ class TestCreateOnTheGateway:
 
     @pytest.fixture(autouse=True)
     def gateway(self, monkeypatch) -> None:
-        monkeypatch.setattr(explorer_router, "on_gateway", lambda: True)
+        monkeypatch.setattr(explorer_router, "on_gateway", lambda: True, raising=False)
 
     def test_creates_a_schema_in_the_gateway_database(self, monkeypatch) -> None:
         client, cursor, audit = make_client(monkeypatch=monkeypatch)

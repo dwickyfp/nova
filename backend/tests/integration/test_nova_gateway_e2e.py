@@ -1,9 +1,9 @@
 """W2 exit: the first SELECT from Studio and Dataviz runs end to end on LakeSpace.
 
 Starts the ``lakespace-gateway`` binary (engine/crates/lakespace-gateway) on loopback
-with one Parquet table under a static policy, selects the LakeSpace engine the
-way a deployment does (``LAKESPACE_ENGINE=nova`` with the gateway location and the
-assertion key, read by ``current_engine()``), and drives:
+with one Parquet table under a static policy, configures the engine the way a
+deployment does (the gateway location and the assertion key, read by
+``current_engine()``), and drives:
 
 * Studio's query path: ``QueryService.execute`` (parse, bind through the
   engine's catalog, plan, execute on the caller's own engine session);
@@ -283,7 +283,6 @@ def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
     from app.core.config import settings
 
     raw = KEY.private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "nova")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", f"grpc://{gateway}")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_TIMEOUT_SECONDS", 10.0)
     monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", KEY.kid)

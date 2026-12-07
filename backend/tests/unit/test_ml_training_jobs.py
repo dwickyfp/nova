@@ -22,6 +22,7 @@ from app.modules.access_control.security_context import SecurityContext
 from app.modules.ml_engine import job_worker, jobs
 from app.modules.ml_engine.job_worker import MLJobWorker
 from app.modules.ml_engine.jobs import MLJobSessionRequired, MLJobUnavailable
+from tests.unit.single_engine import starrocks_path, starrocks_path_in_part
 
 USER = {
     "username": "alice",
@@ -267,6 +268,7 @@ async def test_worker_trains_as_the_caller_with_the_callers_role_and_context(que
     assert redis.values == {}
 
 
+@starrocks_path_in_part
 @pytest.mark.parametrize(
     "change",
     [
@@ -582,6 +584,7 @@ TRAIN = dict(
 )
 
 
+@starrocks_path
 async def test_training_goes_to_the_worker_only_when_configured_and_session_bound(
     monkeypatch, queue, trainer
 ):
@@ -601,6 +604,7 @@ async def test_training_goes_to_the_worker_only_when_configured_and_session_boun
     assert await request == RESULT
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(("executor", "session_id"), [("local", "session-1"), ("worker", None)])
 async def test_training_stays_local_without_the_worker_or_without_a_session(
     monkeypatch, queue, trainer, executor, session_id

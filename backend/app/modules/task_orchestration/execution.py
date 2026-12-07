@@ -34,7 +34,6 @@ from asyncmy.errors import MySQLError
 from app.common.identifiers import check_identifier
 from app.core.config import settings
 from app.core.redis import session_store
-from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.task_orchestration.credentials import (
     CredentialUnavailable,
@@ -417,33 +416,18 @@ class DelegateExecutor:
             if not session or session.get("username") != owner:
                 raise CredentialUnavailable("The triggering session expired; sign in and run again")
             engine = current_engine()
-            if engine.signs_in_by_identity:
-                # The gateway signs the starter in by identity: the session's
-                # own user, role and version, never a stored password.
-                try:
-                    identity = SecurityContext.from_session(
-                        {**session, "session_id": session_id}
-                    )
-                except SecurityContextError:
-                    raise CredentialUnavailable(
-                        "The triggering session has no active role; sign in and run again"
-                    ) from None
-                async with engine.connect_as_caller(owner, "", identity=identity) as conn:
-                    yield conn
-                return
+            # The gateway signs the starter in by identity: the session's
+            # own user, role and version, never a stored password.
             try:
-                password = session_password(session["encrypted_password"])
-                connection = engine.connect_as_caller(owner, password)
-                conn = await connection.__aenter__()
-                del password
-            except Exception:
+                identity = SecurityContext.from_session(
+                    {**session, "session_id": session_id}
+                )
+            except SecurityContextError:
                 raise CredentialUnavailable(
-                    "The triggering account could not authenticate"
+                    "The triggering session has no active role; sign in and run again"
                 ) from None
-            try:
+            async with engine.connect_as_caller(owner, "", identity=identity) as conn:
                 yield conn
-            finally:
-                await connection.__aexit__(None, None, None)
             return
         if self._impersonation_user:
             impersonation_password = self._impersonation_password

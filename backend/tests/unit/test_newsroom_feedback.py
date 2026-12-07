@@ -32,6 +32,7 @@ def find(stories, dimension, value):
     return next(row for row in stories if subject(row) == (dimension, value))
 
 
+@pytest.mark.requires_gateway
 async def test_without_reactions_the_most_startling_story_leads(room):
     stories = await room.read("news_manager", NATIONAL_DAY)
 
@@ -45,6 +46,7 @@ async def test_without_reactions_the_most_startling_story_leads(room):
     )
 
 
+@pytest.mark.requires_gateway
 async def test_liking_a_subject_makes_it_the_head_story_for_that_reader_only(room):
     manager = room.user("news_manager")
     stories = await room.read("news_manager", NATIONAL_DAY)
@@ -65,6 +67,7 @@ async def test_liking_a_subject_makes_it_the_head_story_for_that_reader_only(roo
     assert subject((await room.read("news_manager_2", NATIONAL_DAY))[0]) == (None, None)
 
 
+@pytest.mark.requires_gateway
 async def test_a_disliked_story_sinks_but_stays_and_similar_ones_fall(room):
     manager = room.user("news_manager")
     before = await room.read("news_manager", NATIONAL_DAY)
@@ -85,6 +88,7 @@ async def test_a_disliked_story_sinks_but_stays_and_similar_ones_fall(room):
     assert position < len(before) - 2
 
 
+@pytest.mark.requires_gateway
 async def test_clearing_a_reaction_restores_the_order(room):
     manager = room.user("news_manager")
     before = [row["id"] for row in await room.read("news_manager", NATIONAL_DAY)]
@@ -97,6 +101,7 @@ async def test_clearing_a_reaction_restores_the_order(room):
     assert [row["id"] for row in await room.read("news_manager", NATIONAL_DAY)] == before
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("reader", ["news_jakarta", "news_online", "news_outsider"])
 async def test_a_reader_cannot_react_to_a_story_they_cannot_read(room, reader):
     [bandung] = await room.read("news_manager", BANDUNG_DAY)
@@ -108,6 +113,7 @@ async def test_a_reader_cannot_react_to_a_story_they_cannot_read(room, reader):
     assert room.reactions.saved == {}
 
 
+@pytest.mark.requires_gateway
 async def test_the_stored_traits_come_from_the_story_not_the_caller(room):
     [bandung] = await room.read("news_bandung", BANDUNG_DAY)
 
@@ -124,6 +130,7 @@ async def test_the_stored_traits_come_from_the_story_not_the_caller(room):
     assert list(room.reactions.saved) == [("news_bandung", bandung["id"])]
 
 
+@pytest.mark.requires_gateway
 async def test_a_reaction_is_audited_without_story_content(room):
     [bandung] = await room.read("news_manager", BANDUNG_DAY)
     room.audit.reset_mock()
@@ -208,6 +215,7 @@ class Judge:
         return self.verdict
 
 
+@pytest.mark.requires_gateway
 async def test_the_judged_polarity_colours_stories_and_is_reused(monkeypatch):
     judge = Judge("better")
     room = Newsroom(monkeypatch, judge=judge)
@@ -222,6 +230,7 @@ async def test_the_judged_polarity_colours_stories_and_is_reused(monkeypatch):
     assert (await room.read("news_manager", NATIONAL_DAY))[0]["impact"] == "favorable"
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("verdict", [None, RuntimeError("provider down")])
 async def test_an_unjudged_metric_leaves_the_impact_open(monkeypatch, verdict):
     room = Newsroom(monkeypatch, judge=Judge(verdict))
@@ -233,6 +242,7 @@ async def test_an_unjudged_metric_leaves_the_impact_open(monkeypatch, verdict):
     assert (await room.read("news_manager", BANDUNG_DAY))[0]["impact"] is None
 
 
+@pytest.mark.requires_gateway
 async def test_a_template_view_never_asks_the_model_about_polarity(monkeypatch):
     judge = Judge("better")
     room = Newsroom(monkeypatch, judge=judge)
@@ -275,6 +285,7 @@ async def test_polarity_is_accepted_only_as_an_exact_value(content, expected):
     assert "revenue" in sent and "Bandung" not in sent
 
 
+@pytest.mark.requires_gateway
 async def test_highlights_are_only_proven_values(room):
     [bandung] = await room.read("news_manager", BANDUNG_DAY)
 

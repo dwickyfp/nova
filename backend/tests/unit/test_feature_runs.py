@@ -13,6 +13,7 @@ from app.modules.intelligence import feature_runs as runs_module
 from app.modules.intelligence import feature_store as store_module
 from app.modules.intelligence.feature_runs import feature_runs, next_run, schedule_text
 from app.modules.intelligence.feature_store import FeatureRunRefused, FeatureSchedule, feature_store
+from tests.unit.single_engine import starrocks_path
 
 NOW = datetime(2026, 11, 30, 3, 0, tzinfo=UTC)
 VIEW = {
@@ -148,6 +149,7 @@ async def test_tick_skips_runs_not_due_and_manual_views(monkeypatch):
     materialize.assert_not_awaited()
 
 
+@starrocks_path
 async def test_daily_run_refuses_a_day_without_rows(monkeypatch):
     monkeypatch.setattr(runs_module.settings, "LAKESPACE_TIMEZONE", "UTC")
     view = {**VIEW, "schedule": {"daily_at": "03:00"}}
@@ -168,6 +170,7 @@ async def test_daily_run_refuses_a_day_without_rows(monkeypatch):
     )
 
 
+@starrocks_path
 async def test_stalled_run_is_verified_not_rebuilt(monkeypatch):
     view = {**VIEW, "schedule": {"every_minutes": 15}}
     repo = FakeRepo(
@@ -212,6 +215,7 @@ async def test_stalled_run_is_verified_not_rebuilt(monkeypatch):
     assert not any("CREATE" in sql or "DROP" in sql for sql in statements)
 
 
+@starrocks_path
 async def test_stalled_run_without_a_table_fails_with_a_reason(monkeypatch):
     view = {**VIEW, "schedule": {"every_minutes": 15}}
     repo = FakeRepo(

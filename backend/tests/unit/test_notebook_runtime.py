@@ -34,6 +34,7 @@ from app.modules.notebooks.runtime.provider import (
 )
 from app.modules.notebooks.runtime.service import NotebookRuntimeError, NotebookRuntimeService
 from app.modules.notebooks.runtime.worker import NotebookRuntimeWorker
+from tests.unit.single_engine import starrocks_path
 
 PAYLOAD = "application/vnd.nova.payload+json"
 
@@ -296,6 +297,7 @@ async def started(env) -> state.RuntimeState:
     return runtime
 
 
+@starrocks_path
 async def test_start_is_idempotent_and_reaches_ready_with_nova_attached(env):
     first = await env["service"].start(env["user"], "nb-1")
     second = await env["service"].start(env["user"], "nb-1")
@@ -515,6 +517,7 @@ async def test_cells_queued_before_a_restart_do_not_run_after_it(env):
     assert env["store"].executions[0]["status"] == "cancelled"
 
 
+@starrocks_path
 async def test_stop_kills_the_sandbox_and_revokes_nova_access(env):
     runtime = await started(env)
     assert await env["redis"].keys("lakespace:nb:token:*")
@@ -528,6 +531,7 @@ async def test_stop_kills_the_sandbox_and_revokes_nova_access(env):
     assert status["runtime"]["status"] == "STOPPED"
 
 
+@starrocks_path
 async def test_a_role_switch_rotates_the_runtime_credential(env):
     await started(env)
     await session_store.set_active_role(env["user"]["session_id"], "finance")
@@ -700,14 +704,6 @@ async def test_a_ca_file_names_the_certificate_sandboxes_trust(env, monkeypatch,
         v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
     )
     assert json.loads(credential)["tls_ca"].startswith("-----BEGIN CERTIFICATE-----")
-
-
-async def test_on_starrocks_the_sandbox_gets_no_ca(env):
-    await started(env)
-    credential = next(
-        v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
-    )
-    assert json.loads(credential)["tls_ca"] is None
 
 
 async def test_without_a_readable_ca_no_token_is_minted(env, monkeypatch, tmp_path):

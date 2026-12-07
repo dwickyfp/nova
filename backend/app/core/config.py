@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -302,13 +302,6 @@ class Settings(BaseSettings):
     # Public Ed25519 callback keys scoped to this deployment and gateway workload.
     LAKESPACE_GATEWAY_CALLBACK_KEYS: dict[str, str] = Field(default_factory=dict)
     LAKESPACE_TENANT: str = ""
-    #: The engine this deployment runs governed SQL on (``current_engine()``).
-    #: ``starrocks`` until the W5 cutover. ``nova`` runs caller sessions on the
-    #: Rust gateway (docs/architecture/production-refactor/
-    #: ENGINE_PORT_CUTOVER_AUDIT.md lists which paths serve it) and needs the
-    #: gateway location and the assertion key above; a process refuses to
-    #: start without them.
-    LAKESPACE_ENGINE: Literal["starrocks", "nova"] = "starrocks"
     #: The gateway's Flight SQL endpoint on the internal network:
     #: ``grpc+tls://host:port``. Plain ``grpc://`` is accepted for a loopback
     #: host only.
@@ -552,30 +545,11 @@ class WorkspaceStorageConfig:
     base_prefix: str = "workspaces"
 
 
-@dataclass(frozen=True)
-class EngineConfig:
-    deployment_mode: str | None = None
-    feature_overrides: tuple[tuple[str, bool], ...] = ()
-
-    @classmethod
-    def from_mapping(cls, config: dict[str, Any]) -> EngineConfig:
-        from app.sql_frontend.capabilities.starrocks import validate_overrides
-
-        mode = config.get("deployment_mode")
-        if mode not in {None, "shared_data", "shared_nothing"}:
-            raise ValueError("Invalid SQL frontend engine deployment mode")
-        overrides = config.get("feature_overrides", {})
-        if not isinstance(overrides, dict):
-            raise ValueError("Engine feature overrides must be a mapping")
-        validate_overrides(overrides)
-        return cls(mode, tuple(sorted(overrides.items())))
-
 
 @dataclass(frozen=True)
 class LakeSpaceAppConfig:
     storage_connections: dict[str, StorageConnectionConfig]
     workspace: WorkspaceStorageConfig
-    engine: EngineConfig = field(default_factory=EngineConfig)
 
 
 _ENV_PATTERN = re.compile(r"\$\{([^}]+)\}")
@@ -677,15 +651,11 @@ def load_lakespace_app_config() -> LakeSpaceAppConfig:
     return LakeSpaceAppConfig(
         storage_connections=storage_connections,
         workspace=workspace,
-        engine=EngineConfig.from_mapping(parsed.get("sql_frontend", {}).get("engine", {})),
     )
 
 
 def reload_lakespace_app_config() -> LakeSpaceAppConfig:
-    from app.sql_frontend.capabilities.starrocks import capability_provider
-
     load_lakespace_app_config.cache_clear()
-    capability_provider.invalidate()
     return load_lakespace_app_config()
 
 

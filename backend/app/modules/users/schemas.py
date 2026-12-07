@@ -121,6 +121,7 @@ class UserResponse(BaseModel):
     default_role_mode: DefaultRoleMode = "none"
     auth_plugin: str | None = None
     auth_mode: str = "native_password"
+    plugin_user: str | None = None
     password_enabled: bool = False
     last_login: str | None = None
     properties: dict[str, str] = Field(default_factory=dict)
@@ -163,7 +164,6 @@ class UserAuthenticationResponse(BaseModel):
     password_enabled: bool
     auth_plugin: str | None = None
     auth_mode: str = "native_password"
-    plugin_user: str | None = None
 
 
 class UserDefaultRolesResponse(BaseModel):

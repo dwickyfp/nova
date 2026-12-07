@@ -11,10 +11,6 @@ from app.modules.viz.contracts.authoring import DatasetPreviewRequest
 from app.modules.viz.contracts.common import FloatValue
 from app.modules.viz.contracts.datasets import DatasetField
 from app.modules.viz.preview import PreviewRows, preview_value
-from app.sql_frontend.binding.models import BoundColumn
-from app.sql_frontend.errors import SemanticError
-from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.read_queries import preview_query
 
 
 def field(kind, **changes):
@@ -185,25 +181,3 @@ async def test_sink_never_echoes_invalid_values_and_rejects_changed_columns():
 def test_preview_request_has_strict_limits(changes):
     with pytest.raises(ValidationError):
         DatasetPreviewRequest.model_validate({"revision": 1, **changes})
-
-
-def test_sql_preview_preserves_cte_inner_limit_and_string_semicolons():
-    original = "/* c */ WITH t AS (SELECT ';' AS v) SELECT v FROM t ORDER BY v LIMIT 7; -- end"
-    sql = preview_query(
-        parse_statement(original), (BoundColumn("v", "varchar", 1, True),), limit=3, offset=2
-    )
-    assert "WITH t AS (SELECT ';' AS v) SELECT v FROM t ORDER BY v LIMIT 7" in sql
-    assert sql.endswith("AS `nova_preview` ORDER BY `v` LIMIT 3 OFFSET 2")
-    assert sql.startswith("SELECT LEFT(`v`,4097) AS `v` FROM (")
-    assert parse_statement(sql).statement_context is not None
-
-
-@pytest.mark.parametrize(
-    "sql",
-    ["SELECT :private_value AS value", "DELETE FROM t", "SELECT 1; SELECT 2", "SELECT sleep(5)"],
-)
-def test_preview_rejects_unsafe_or_unbound_queries(sql):
-    with pytest.raises((SemanticError, ValueError)):
-        preview_query(
-            parse_statement(sql), (BoundColumn("value", "bigint", 1, True),), limit=2, offset=0
-        )

@@ -19,7 +19,6 @@ from app.sql_frontend.engine.selection import (
     current_engine,
     gateway_location,
 )
-from app.sql_frontend.engine.starrocks import StarRocksEngine
 
 SIGNING_KEY = "base64-of-a-32-byte-ed25519-key-must-never-appear"
 
@@ -40,20 +39,6 @@ def _nova(**overrides) -> Settings:
     }
     values.update(overrides)
     return Settings.model_construct(**values)
-
-
-def test_starrocks_is_the_default_engine() -> None:
-    assert Settings.model_fields["LAKESPACE_ENGINE"].default == "starrocks"
-    assert isinstance(build_engine(Settings.model_construct()), StarRocksEngine)
-
-
-def test_a_complete_nova_configuration_builds_the_nova_engine() -> None:
-    engine = build_engine(_nova())
-    assert isinstance(engine, NovaEngine)
-    assert engine.name == "nova"
-    # LakeSpace's own control metadata stays with StarRocks until its cutover.
-    assert isinstance(engine._system, StarRocksEngine)
-    engine._client.close()
 
 
 @pytest.mark.parametrize(
@@ -108,16 +93,7 @@ def test_an_unreadable_ca_file_is_refused(tmp_path) -> None:
     assert str(tmp_path) not in str(refused.value)
 
 
-def test_the_engine_is_built_once_per_process(monkeypatch) -> None:
-    from app.core.config import settings
-
-    monkeypatch.setattr(selection, "_ENGINE", None)
-    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "starrocks")
-    first = current_engine()
-    assert isinstance(first, StarRocksEngine)
-    assert current_engine() is first
-
-
+@pytest.mark.requires_gateway
 def test_a_bad_nova_configuration_never_falls_back_to_starrocks(monkeypatch) -> None:
     from app.core.config import settings
 

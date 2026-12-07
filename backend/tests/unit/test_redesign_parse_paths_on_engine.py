@@ -150,17 +150,6 @@ async def test_chat_scopes_need_a_role(monkeypatch, no_grammar) -> None:
     ) == frozenset()
 
 
-async def test_off_the_engine_the_grammar_scopes_the_call(monkeypatch) -> None:
-    class StarRocks:
-        analyzes_statements = False
-
-    use(monkeypatch, StarRocks())
-    scopes = await chat_grants.scopes_as_caller(
-        "query_execute", {"sql": "SELECT 1 FROM finance_db.gl"}, database=None,
-        role="analyst", user=USER)
-    assert scopes == {"source:finance_db@ANALYST"}
-
-
 async def test_graph_table_uses_come_from_the_engine(monkeypatch, no_grammar) -> None:
     load = "INSERT INTO finance.public.daily SELECT * FROM orders"
     audit = "INSERT INTO sales.public.audit SELECT * FROM sales.public.orders"

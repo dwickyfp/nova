@@ -171,17 +171,6 @@ async def test_a_feature_lookup_reads_the_source_with_gateway_names_and_literals
     )
 
 
-def test_starrocks_keeps_its_names_and_base64_literals(monkeypatch) -> None:
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine",
-                        lambda: SimpleNamespace(name="starrocks"))
-    assert feature_store.FeatureStoreService._physical(VIEW, 1) == (
-        "`_NOVA_FEATURES`.`FV_0f8fad5bd9cb469fa16570867728950e_V1`"
-    )
-    assert gateway_store.engine_literal("a") == "FROM_BASE64('YQ==')"
-    assert gateway_store.engine_identifier("amount") == "`amount`"
-    assert vector_backend.vector_backend._selected() is vector_backend.vector_backend.starrocks
-
-
 # ── AI Search projections ──────────────────────────────────────────
 
 

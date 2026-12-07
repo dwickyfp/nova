@@ -46,6 +46,7 @@ from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.parser import parse_statement
 from app.sql_frontend.planning.execution import ActionKind, ExecuteTaskPayload
 from app.sql_frontend.planning.payloads import action_payload
+from tests.unit.single_engine import starrocks_path
 
 PAYLOAD = "application/vnd.nova.payload+json"
 SCRIPT = (
@@ -870,6 +871,7 @@ def _manual(env) -> TaskSpec:
 
 
 class TestPythonRunner:
+    @starrocks_path
     async def test_manual_run_prints_and_cleans_up(self, py_env):
         sandbox = py_env.sandbox
         output = await python_task.run_python_task(
@@ -897,6 +899,7 @@ class TestPythonRunner:
         assert not await py_env.redis.keys(f"{data_tokens.TASK.bind_prefix}*")
         assert not await py_env.redis.keys(f"{data_tokens.TASK.token_prefix}*")
 
+    @starrocks_path
     async def test_token_verifies_only_while_the_run_lives(self, py_env, monkeypatch):
         seen = {}
         original = python_task._run_code
@@ -930,6 +933,7 @@ class TestPythonRunner:
         with pytest.raises(data_tokens.DataTokenError):
             await data_tokens.verify_binding(seen["binding"])
 
+    @starrocks_path
     async def test_python_error_fails_with_traceback_and_output(self, py_env):
         with pytest.raises(NodeExecutionError) as caught:
             await python_task.run_python_task(
@@ -978,6 +982,7 @@ class TestPythonRunner:
             )
         assert py_env.sandbox.created == []
 
+    @starrocks_path
     async def test_failed_install(self, py_env):
         py_env.sandbox.install_result = {
             "ok": False,
@@ -995,6 +1000,7 @@ class TestPythonRunner:
         assert py_env.sandbox.denied == [["pypi.org", "files.pythonhosted.org"]]
         assert py_env.sandbox.killed == ["sb-1"]
 
+    @starrocks_path
     async def test_nova_unreachable(self, py_env):
         py_env.sandbox.nova_attached = False
         with pytest.raises(NodeExecutionError, match="could not reach LakeSpace data"):
@@ -1046,6 +1052,7 @@ class TestPythonRunner:
         assert py_env.sandbox.files == {}
         assert not await py_env.redis.keys(f"{data_tokens.TASK.token_prefix}*")
 
+    @starrocks_path
     async def test_timeout_interrupts(self, py_env, monkeypatch):
         monkeypatch.setattr(settings, "TASK_PYTHON_TIMEOUT_SECONDS", 0)
         monkeypatch.setattr(python_task, "HEARTBEAT_SECONDS", 0.01)
@@ -1056,6 +1063,7 @@ class TestPythonRunner:
         assert py_env.sandbox.interrupted
         assert py_env.sandbox.killed == ["sb-1"]
 
+    @starrocks_path
     async def test_write_requests_reach_nova(self, py_env, monkeypatch):
         handled = []
 
@@ -1074,6 +1082,7 @@ class TestPythonRunner:
         assert handled == [(py_env.session_id, request)]
         assert output == "before\nafter\n"
 
+    @starrocks_path
     async def test_scheduled_run_uses_a_delegated_session(self, py_env, monkeypatch):
         handled = []
 
@@ -1210,6 +1219,7 @@ class TestWorkerDispatch:
 
 
 class TestTokensAndSandboxes:
+    @starrocks_path
     async def test_delegated_session_round_trip(self, monkeypatch):
         redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
         monkeypatch.setattr(session_store, "_redis", redis)

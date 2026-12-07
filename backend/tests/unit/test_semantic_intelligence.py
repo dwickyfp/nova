@@ -210,6 +210,7 @@ def test_semantic_model_router_chooses_domain_and_reports_ties():
 
 
 
+@pytest.mark.requires_gateway
 def test_compiler_generates_starrocks_sql_and_graph_join():
     plan = SemanticPlan(
         metrics=("total_revenue",),
@@ -225,6 +226,7 @@ def test_compiler_generates_starrocks_sql_and_graph_join():
     assert compiled.relationship_path == ("orders_region",)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("range_value", ["last 3 months", "last_3_months"])
 def test_compiler_binds_recent_complete_months(range_value):
     compiled = SemanticCompiler().compile(
@@ -238,6 +240,7 @@ def test_compiler_binds_recent_complete_months(range_value):
     assert "`orders`.`order_date` < DATE_TRUNC('month', CURRENT_DATE())" in compiled.sql
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("range_value", ["since_2023", "2023-01-01+"])
 def test_compiler_binds_open_start_to_today(range_value):
     compiled = SemanticCompiler().compile(
@@ -251,6 +254,7 @@ def test_compiler_binds_open_start_to_today(range_value):
     assert "`orders`.`order_date` < DATE_ADD(CURRENT_DATE(), INTERVAL 1 DAY)" in compiled.sql
 
 
+@pytest.mark.requires_gateway
 def test_compiler_builds_deterministic_previous_period_comparison():
     compiled = SemanticCompiler().compile(
         sales_model(),
@@ -296,6 +300,7 @@ def test_relationship_graph_handles_multihop_preference_and_disconnected():
         SemanticGraph(base).path("orders", "missing")
 
 
+@pytest.mark.requires_gateway
 def test_fanout_validator_rejects_one_to_many_and_unknown_cardinality():
     with pytest.raises(UnsafeFanoutError):
         SemanticCompiler().compile(
@@ -342,6 +347,7 @@ def test_additivity_rules_reject_invalid_dimensions_and_time():
 
 
 
+@pytest.mark.requires_gateway
 def test_semantic_validation_lint_quality_and_feedback_are_reviewable():
     model = sales_model(unknown_cardinality=True)
     assert validate_semantic_model_ir(model).valid

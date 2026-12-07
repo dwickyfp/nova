@@ -17,7 +17,7 @@ from app.modules.stages.service import stage_service
 from app.modules.task_orchestration.schedule import ScheduleError, next_fire
 
 from .function_usage import function_language
-from .repository import INTERNAL_CATALOG, caller_metadata, explorer_repo, on_gateway
+from .repository import INTERNAL_CATALOG, caller_metadata, explorer_repo
 from .schemas import (
     CatalogInfo,
     CatalogsResponse,
@@ -316,9 +316,7 @@ class ExplorerService:
             # views are described and previewed like its tables.
             if table not in relations:
                 return None
-            if on_gateway():
-                return await _gateway_table_detail(user, scoped_catalog, database, table)
-            return await _external_table_detail(scoped_catalog, database, table)
+            return await _gateway_table_detail(user, scoped_catalog, database, table)
         if relations.get(table) != "BASE TABLE":
             return None
         raw = await explorer_repo.get_table_detail(database, table)
@@ -693,45 +691,6 @@ async def _stored_objects(catalog: str, database: str) -> dict[str, dict]:
     return {row["object_name"]: row for row in rows if row["object_type"] != "database"}
 
 
-async def _external_table_detail(
-    catalog: str, database: str, table: str
-) -> TableDetailResponse:
-    """An external relation the caller can list, described by the catalog store.
-
-    Columns come from the last sync. A table the store has not seen yet is
-    described live on the system pool, after the caller's visibility gate.
-    """
-    stored = (await _stored_objects(catalog, database)).get(table, {})
-    try:
-        columns = [
-            ColumnInfo(
-                name=row["column_name"],
-                ordinal_position=row["ordinal"],
-                data_type=row.get("data_type") or "",
-                is_nullable=_yes_no(row.get("is_nullable")),
-                column_comment=row.get("column_comment"),
-            )
-            for row in await catalog_repo.list_columns(catalog, database, table)
-        ]
-    except Exception:  # noqa: BLE001
-        log.debug("Catalog store unavailable", exc_info=True)
-        columns = []
-    if not columns:
-        columns = await _describe_live(catalog, database, table)
-    return TableDetailResponse(
-        name=table,
-        database=database,
-        catalog=catalog,
-        columns=columns,
-        properties=TableProperties(),
-        partitions=[],
-        row_count=stored.get("row_count"),
-        data_size=stored.get("data_size"),
-        object_type=stored.get("object_type") or "table",
-        kind=_source_kind(stored),
-    )
-
-
 async def _gateway_table_detail(
     user: dict, catalog: str, database: str, table: str
 ) -> TableDetailResponse | None:
@@ -765,38 +724,10 @@ async def _gateway_table_detail(
     )
 
 
-async def _describe_live(catalog: str, database: str, table: str) -> list[ColumnInfo]:
-    from app.common.identifiers import check_identifier
-
-    catalog = check_identifier(catalog, field="catalog")
-    database = check_identifier(database, field="database")
-    table = check_identifier(table, field="table name")
-    try:
-        result = await _admin().execute(f"DESC `{catalog}`.`{database}`.`{table}`")
-    except Exception:  # noqa: BLE001 - an unreachable catalog shows no columns
-        log.debug("Cannot describe %s.%s.%s", catalog, database, table, exc_info=True)
-        return []
-    return [
-        ColumnInfo(
-            name=str(row[0]),
-            ordinal_position=index,
-            data_type=str(row[1]) if len(row) > 1 and row[1] else "",
-            is_nullable=str(row[2]) if len(row) > 2 and row[2] is not None else None,
-        )
-        for index, row in enumerate(result.get("rows") or [], start=1)
-    ]
-
-
 def _source_kind(row: dict) -> str | None:
     """The source's own kind of a relation; the engine's generic ``JDBC`` is not one."""
     kind = row.get("engine")
     return None if not kind or str(kind).upper() == "JDBC" else str(kind)
-
-
-def _yes_no(value: object) -> str | None:
-    if value is None:
-        return None
-    return "YES" if value else "NO"
 
 
 def _relation_name(value: object) -> str:

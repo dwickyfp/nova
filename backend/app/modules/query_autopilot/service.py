@@ -14,7 +14,6 @@ from app.modules.access_control.security_context import SecurityContext
 from app.modules.query_autopilot.actions import (
     GATEWAY_RECOMMENDATIONS,
     action_sql,
-    native_structure,
     require_native_action,
     require_native_apply,
 )
@@ -66,7 +65,6 @@ from app.modules.query_autopilot.runtime import (
 from app.sql_frontend.autopilot import (
     clone_materialized_view,
     deterministic_order,
-    map_snapshot,
     quote_path,
 )
 
@@ -192,9 +190,8 @@ class AutopilotService:
                 policy_revision=revision,
             )
             async with self.sql.connection(scope, session_id=user["session_id"]) as connection:
-                from app.sql_frontend.engine import current_engine
 
-                if value.enabled and current_engine().signs_in_by_identity:
+                if value.enabled:
                     await connection.check_autopilot_sandbox(
                         value.execution_principal, value.execution_role, value.sandbox_database,
                     )
@@ -229,14 +226,13 @@ class AutopilotService:
         caller_scope: Scope | None = None,
     ) -> tuple[str, ...]:
         statements = action_sql(candidate, targets=targets, sample_sql=sample_sql)
-        if native_structure():
-            async with self.sql.connection(caller_scope or candidate.scope,
-                                           session_id=session_id) as caller:
-                for statement in statements:
-                    result = await caller.analyze(statement)
-                    if (result.error or len(result.statements) != 1
-                            or result.statements[0].error):
-                        raise ValueError("action_unsupported_by_native_engine")
+        async with self.sql.connection(caller_scope or candidate.scope,
+                                       session_id=session_id) as caller:
+            for statement in statements:
+                result = await caller.analyze(statement)
+                if (result.error or len(result.statements) != 1
+                        or result.statements[0].error):
+                    raise ValueError("action_unsupported_by_native_engine")
         return statements
 
     async def save_candidate(self, candidate: Candidate, user: dict) -> Candidate:
@@ -283,21 +279,17 @@ class AutopilotService:
             "DESTRUCTIVE",
             "SECURITY_POLICY",
         }
-        if native_structure():
-            # A LakeSpace recommendation is a gateway statement; the caller's
-            # session analyzes it before it is saved.
-            unchecked -= GATEWAY_RECOMMENDATIONS
+        # A LakeSpace recommendation is a gateway statement; the caller's
+        # session analyzes it before it is saved.
+        unchecked -= GATEWAY_RECOMMENDATIONS
         if candidate.kind not in unchecked:
-            if native_structure():
-                caller = SecurityContext.from_session(user, database=candidate.scope.database)
-                scope = candidate.scope.model_copy(update={
-                    "principal": caller.principal, "active_role": caller.active_role,
-                    "security_context_version": caller.security_context_version,
-                })
-                await self.validated_actions(candidate, session_id=user["session_id"],
-                                             caller_scope=scope)
-            else:
-                action_sql(candidate)
+            caller = SecurityContext.from_session(user, database=candidate.scope.database)
+            scope = candidate.scope.model_copy(update={
+                "principal": caller.principal, "active_role": caller.active_role,
+                "security_context_version": caller.security_context_version,
+            })
+            await self.validated_actions(candidate, session_id=user["session_id"],
+                                         caller_scope=scope)
         elif candidate.kind in {"PLAN_BASELINE", "NATIVE_FEEDBACK"} and candidate.parameters:
             raise ValueError("unexpected_candidate_parameters")
         elif candidate.kind == "MATERIALIZED_VIEW":
@@ -671,7 +663,6 @@ class AutopilotService:
     async def enrich(self, bound: list[tuple[Enrollment, dict]] | None = None) -> None:
         # A bounded sweep lets the next scheduler tick make progress without
         # turning every user statement into a diagnostic replay.
-        from app.sql_frontend.engine import current_engine
 
         families = bound if bound is not None else await self.discovery_batch("enrich", limit=4)
         for enrollment, family in families:
@@ -681,7 +672,7 @@ class AutopilotService:
                 minutes=5
             ):
                 continue
-            if bound is None and current_engine().signs_in_by_identity:
+            if bound is None:
                 policy = await self.policy()
                 if policy.collection_enabled:
                     job_id = "enrich:" + digest([enrollment.id, enrollment.version,
@@ -753,16 +744,11 @@ class AutopilotService:
                             enrollment.production_resource_group,
                             connection,
                         )
-                    from app.sql_frontend.autopilot import materialized_view_shape
+                    structure = await connection.autopilot_structure(sample)
+                    from app.sql_frontend.autopilot import MVShape
 
-                    if native_structure():
-                        structure = await connection.autopilot_structure(sample)
-                        from app.sql_frontend.autopilot import MVShape
-
-                        mv = MVShape(structure.aggregate, None if structure.aggregate
-                                     else "grouped_aggregate_required")
-                    else:
-                        mv = materialized_view_shape(sample)
+                    mv = MVShape(structure.aggregate, None if structure.aggregate
+                                 else "grouped_aggregate_required")
                     # Exact canonical shapes have compatible grouping and
                     # predicates. Different shapes require separate proof.
                     replay_records = await self.repo.page(
@@ -936,7 +922,7 @@ class AutopilotService:
         run is refused here, before anyone is shown it. A refused
         recommendation is blocked with the reason; nothing is executed.
         """
-        if candidate.kind not in GATEWAY_RECOMMENDATIONS or not native_structure():
+        if candidate.kind not in GATEWAY_RECOMMENDATIONS:
             return {"state": "BLOCKED", "reason": "unsupported_operation"}
         if candidate.state != State.PROPOSED:
             return {"state": "COMPLETED", "reason": "recommendation_already_decided"}
@@ -1003,22 +989,15 @@ class AutopilotService:
             )
             control_sql = await self.sample(control_candidate)
             structures = {}
-            if native_structure():
-                async with self.sql.connection(candidate.scope) as source:
-                    for is_control, statement in [(False, original), (True, control_sql)]:
-                        structures[is_control] = await source.autopilot_structure(
-                            statement, mapping=enrollment.table_mapping,
-                            sandbox=enrollment.sandbox_database,
-                        )
-                replay, control = structures[False].replay, structures[True].replay
-                if not replay or not control:
-                    raise ValueError("gateway_snapshot_mapping_unavailable")
-            else:
-                replay, control = (
-                    map_snapshot(statement, enrollment.table_mapping, candidate.scope.database,
-                                 enrollment.sandbox_database)
-                    for statement in (original, control_sql)
-                )
+            async with self.sql.connection(candidate.scope) as source:
+                for is_control, statement in [(False, original), (True, control_sql)]:
+                    structures[is_control] = await source.autopilot_structure(
+                        statement, mapping=enrollment.table_mapping,
+                        sandbox=enrollment.sandbox_database,
+                    )
+            replay, control = structures[False].replay, structures[True].replay
+            if not replay or not control:
+                raise ValueError("gateway_snapshot_mapping_unavailable")
             sandbox = Scope(
                 principal=enrollment.execution_principal,
                 active_role=enrollment.execution_role,
@@ -1027,7 +1006,7 @@ class AutopilotService:
                 policy_revision=candidate.scope.policy_revision,
             )
             targets = tuple(enrollment.table_mapping[t] for t in candidate.targets)
-            if native_structure() and candidate.kind == "MATERIALIZED_VIEW":
+            if candidate.kind == "MATERIALIZED_VIEW":
                 return await self.dynamic_table_experiment(
                     candidate, enrollment, policy, job, sandbox=sandbox, targets=targets,
                     original=original, replay=replay, control=control, structures=structures,

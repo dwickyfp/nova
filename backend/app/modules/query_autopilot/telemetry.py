@@ -111,28 +111,6 @@ class Collector:
             # gateway proof leaves the execution ineligible for sample retention.
             identity.gateway_sample = None
 
-    def request_profile(self, identity: ExecutionIdentity, sql: str, arguments: dict) -> bool:
-        identity.policy_revision = self.policy_revision
-        if not self.enabled or PURPOSE.get() != "workload" or not self.enrollments:
-            return False
-        try:
-            if int(identity.id.replace("-", "")[:8], 16) / 0x100000000 >= self.profile_sample_rate:
-                return False
-            from app.modules.query_autopilot.payloads import eligible_sample
-
-            shape = fingerprint(sql)
-            scope = Scope(
-                principal=arguments["username"],
-                active_role=arguments.get("role") or None,
-                security_context_version=arguments.get("security_context_version", 1),
-                database=arguments.get("database") or "",
-                policy_revision=identity.policy_revision,
-                settings_hash=shape.settings_hash,
-            )
-            return any(eligible_sample(sql, scope, e) for e in self.enrollments)
-        except Exception:
-            return False
-
     def observes(self, sql: str) -> bool:
         """Whether ``observe`` would record this statement; counts an oversize drop."""
         if not self.enabled or PURPOSE.get() != "workload":

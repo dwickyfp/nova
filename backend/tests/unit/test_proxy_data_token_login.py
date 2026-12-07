@@ -26,6 +26,7 @@ from app.modules.access_control.role_activation import RoleAssignments
 from app.modules.task_orchestration import delegation
 from app.proxy.protocol import scramble_native_password
 from app.proxy.server import MySQLProxyServer
+from tests.unit.single_engine import starrocks_path
 
 
 @pytest.fixture
@@ -72,7 +73,7 @@ async def _proxy(monkeypatch, upstream, activation):
     monkeypatch.setattr(
         "app.proxy.connection.open_starrocks_login", AsyncMock(return_value=upstream)
     )
-    monkeypatch.setattr("app.proxy.session.role_activation_service", activation)
+    monkeypatch.setattr("app.proxy.session.role_activation_service", activation, raising=False)
     monkeypatch.setattr("app.proxy.connection.write_audit_log", AsyncMock())
     server = MySQLProxyServer(host="127.0.0.1", port=0)
     await server.start()
@@ -100,6 +101,7 @@ async def _notebook_token(redis, *, password: str = "EnginePw#1") -> tuple[str, 
     return session_id, issued.token
 
 
+@starrocks_path
 async def test_a_notebook_token_completes_the_engine_login_with_the_session_credential(
     redis, monkeypatch
 ):
@@ -114,6 +116,7 @@ async def test_a_notebook_token_completes_the_engine_login_with_the_session_cred
     assert activation.requested == ["finance"]
 
 
+@starrocks_path
 async def test_a_token_from_a_changed_session_is_refused(redis, monkeypatch):
     session_id, token = await _notebook_token(redis)
     await session_store.set_active_role(session_id, "marketing")
@@ -127,6 +130,7 @@ async def test_a_token_from_a_changed_session_is_refused(redis, monkeypatch):
     assert error.value.args[0] == 1045 and upstream.finished == []
 
 
+@starrocks_path
 async def test_a_token_from_outside_the_sandbox_networks_is_only_relayed(redis, monkeypatch):
     _, token = await _notebook_token(redis)
     monkeypatch.setattr(settings, "NOTEBOOK_SANDBOX_NETWORKS", "10.9.0.0/16")
@@ -151,6 +155,7 @@ async def _task_token(redis) -> str:
     return issued.token
 
 
+@starrocks_path
 async def test_a_task_token_logs_in_through_owner_impersonation(redis, monkeypatch):
     opened: list[tuple[str, str, str]] = []
 
@@ -159,7 +164,7 @@ async def test_a_task_token_logs_in_through_owner_impersonation(redis, monkeypat
         opened.append((username, role, run))
         yield object()
 
-    monkeypatch.setattr(delegation, "owner_session", owner_session)
+    monkeypatch.setattr(delegation, "owner_session", owner_session, raising=False)
     token = await _task_token(redis)
     upstream, activation = FakeUpstream(), FakeActivation()
     server = await _proxy(monkeypatch, upstream, activation)
@@ -171,13 +176,14 @@ async def test_a_task_token_logs_in_through_owner_impersonation(redis, monkeypat
     assert upstream.finished == [] and activation.requested == ["marketing"]
 
 
+@starrocks_path
 async def test_a_refused_delegated_login_is_denied(redis, monkeypatch):
     @asynccontextmanager
     async def owner_session(username, role, run=""):
         raise delegation.DelegationError("not authorized")
         yield
 
-    monkeypatch.setattr(delegation, "owner_session", owner_session)
+    monkeypatch.setattr(delegation, "owner_session", owner_session, raising=False)
     token = await _task_token(redis)
     server = await _proxy(monkeypatch, FakeUpstream(), FakeActivation())
     try:
@@ -197,12 +203,14 @@ def test_privileged_and_malformed_principals_are_never_delegated(username, monke
         delegation.check_principal(username)
 
 
+@starrocks_path
 def test_delegation_needs_a_configured_worker_account(monkeypatch):
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_USER", "")
     with pytest.raises(delegation.DelegationError, match="worker account"):
         delegation._executor()
 
 
+@starrocks_path
 async def test_owner_sessions_activate_exactly_the_requested_role(monkeypatch):
     from app.modules.task_orchestration.credentials import CredentialUnavailable
 
@@ -225,7 +233,7 @@ async def test_owner_sessions_activate_exactly_the_requested_role(monkeypatch):
 
     activate = AsyncMock(return_value=("marketing", RoleAssignments(("marketing",), "marketing")))
     monkeypatch.setattr(delegation.role_activation_service, "activate", activate)
-    monkeypatch.setattr(delegation, "_executor", lambda: Executor(False))
+    monkeypatch.setattr(delegation, "_executor", lambda: Executor(False), raising=False)
     async with delegation.owner_session("alice", "marketing") as connection:
         assert connection is not None
     # The worker acts for the owner under the run's role, and for the run.
@@ -236,16 +244,17 @@ async def test_owner_sessions_activate_exactly_the_requested_role(monkeypatch):
     with pytest.raises(delegation.DelegationError, match="could not be activated"):
         async with delegation.owner_session("alice", "marketing"):
             pass
-    monkeypatch.setattr(delegation, "_executor", lambda: Executor(True))
+    monkeypatch.setattr(delegation, "_executor", lambda: Executor(True), raising=False)
     with pytest.raises(delegation.DelegationError, match="not authorized"):
         async with delegation.owner_session("alice", "marketing"):
             pass
 
 
+@starrocks_path
 async def test_owner_sessions_are_refused_on_lakespace_and_without_a_role(monkeypatch):
     """On LakeSpace a delegated run signs in with its run grant, never here (W5 R7)."""
     opened = []
-    monkeypatch.setattr(delegation, "_executor", lambda: opened.append("executor"))
+    monkeypatch.setattr(delegation, "_executor", lambda: opened.append("executor"), raising=False)
     monkeypatch.setattr(delegation, "current_engine",
                         lambda: SimpleNamespace(signs_in_by_identity=True))
     with pytest.raises(delegation.DelegationError, match="signed run grant"):
@@ -273,6 +282,7 @@ class _UnadoptableUpstream(FakeUpstream):
         self.closed += 1
 
 
+@starrocks_path
 async def test_an_upstream_that_cannot_become_a_session_is_still_closed(redis, monkeypatch):
     _, token = await _notebook_token(redis)
     upstream = _UnadoptableUpstream()
@@ -300,6 +310,7 @@ class _TrackedUpstream(FakeUpstream):
             self.released += 1
 
 
+@starrocks_path
 async def test_the_engine_session_lives_until_the_mysql_client_disconnects(redis, monkeypatch):
     _, token = await _notebook_token(redis)
     upstream = _TrackedUpstream()

@@ -76,6 +76,7 @@ async def stories(monkeypatch):
     return bandung, room.stories(NATIONAL_DAY)[0]
 
 
+@pytest.mark.requires_gateway
 async def test_a_grounded_draft_is_published_with_server_rendered_figures(stories):
     bandung, _ = stories
     provider = ScriptedProvider(GROUNDED)
@@ -91,6 +92,7 @@ async def test_a_grounded_draft_is_published_with_server_rendered_figures(storie
     assert not any("{" in text for text in narrative.model_dump().values())
 
 
+@pytest.mark.requires_gateway
 async def test_the_provider_receives_only_this_story_and_published_business_rules(stories):
     bandung, _ = stories
     provider = ScriptedProvider(GROUNDED)
@@ -112,6 +114,7 @@ async def test_the_provider_receives_only_this_story_and_published_business_rule
     assert "digest" not in sent and "proof" not in sent
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     ("field", "text", "reason"),
     [
@@ -132,6 +135,7 @@ async def test_an_ungrounded_draft_is_rejected(stories, field, text, reason):
         validate_draft(GROUNDED | {field: text}, bandung, config(), KNOWN)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     ("verdict", "reason"),
     [
@@ -151,6 +155,7 @@ async def test_a_draft_is_published_only_on_a_clean_review(stories, verdict, rea
         await write_story(bandung, config(), IR, KNOWN, provider=provider)
 
 
+@pytest.mark.requires_gateway
 async def test_a_structurally_rejected_draft_is_never_sent_for_review(stories):
     bandung, _ = stories
     provider = ScriptedProvider(GROUNDED | {"headline": "{metric} fell 35% in {slice}"})
@@ -161,6 +166,7 @@ async def test_a_structurally_rejected_draft_is_never_sent_for_review(stories):
     assert len(provider.requests) == 1
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "draft",
     [
@@ -177,6 +183,7 @@ async def test_a_malformed_response_is_rejected(stories, draft):
         await write_story(bandung, config(), IR, KNOWN, provider=ScriptedProvider(draft))
 
 
+@pytest.mark.requires_gateway
 async def test_a_figure_copied_verbatim_from_a_slot_is_accepted_and_any_other_is_not(stories):
     bandung, _ = stories
     literal = GROUNDED | {
@@ -196,6 +203,7 @@ async def test_a_figure_copied_verbatim_from_a_slot_is_accepted_and_any_other_is
         )
 
 
+@pytest.mark.requires_gateway
 async def test_a_fenced_json_response_is_accepted(stories):
     bandung, _ = stories
     provider = ScriptedProvider("```json\n" + json.dumps(GROUNDED) + "\n```")
@@ -205,6 +213,7 @@ async def test_a_fenced_json_response_is_accepted(stories):
     assert narrative.headline == "Revenue fell sharply in Bandung"
 
 
+@pytest.mark.requires_gateway
 async def test_a_total_story_may_name_its_drivers_but_has_no_slice_placeholder(stories):
     _, total = stories
     draft = GROUNDED | {
@@ -227,6 +236,7 @@ async def test_a_total_story_may_name_its_drivers_but_has_no_slice_placeholder(s
         validate_draft(draft | {"deck": "{after} with Online ahead."}, total, config(), KNOWN)
 
 
+@pytest.mark.requires_gateway
 async def test_a_slow_provider_times_out(stories, monkeypatch):
     bandung, _ = stories
     monkeypatch.setattr(newsroom_writer, "TIMEOUT_SECONDS", 0.05)
@@ -244,6 +254,7 @@ def _writer(provider):
     return write
 
 
+@pytest.mark.requires_gateway
 async def test_the_cycle_publishes_an_accepted_draft(monkeypatch):
     room = Newsroom(monkeypatch, writer=_writer(ScriptedProvider(GROUNDED)))
     await room.enable(narrative="model")
@@ -260,6 +271,7 @@ async def test_the_cycle_publishes_an_accepted_draft(monkeypatch):
     assert await room.read("news_jakarta", BANDUNG_DAY) == []
 
 
+@pytest.mark.requires_gateway
 async def test_the_cycle_keeps_the_template_when_the_draft_is_rejected(monkeypatch):
     hallucinated = GROUNDED | {"headline": "Revenue fell 35% in Bandung as Jakarta surged"}
     room = Newsroom(monkeypatch, writer=_writer(ScriptedProvider(hallucinated)))
@@ -273,6 +285,7 @@ async def test_the_cycle_keeps_the_template_when_the_draft_is_rejected(monkeypat
     assert story.narrative.headline == "Revenue fell 34.6% in Bandung"
 
 
+@pytest.mark.requires_gateway
 async def test_the_cycle_keeps_the_template_when_the_review_finds_a_cause(monkeypatch):
     provider = ScriptedProvider(GROUNDED, CLEAN | {"states_cause": True})
     room = Newsroom(monkeypatch, writer=_writer(provider))
@@ -284,6 +297,7 @@ async def test_the_cycle_keeps_the_template_when_the_review_finds_a_cause(monkey
     assert room.stories(BANDUNG_DAY)[0].narrative_source == "template"
 
 
+@pytest.mark.requires_gateway
 async def test_the_cycle_keeps_the_template_when_the_provider_fails(monkeypatch):
     class Unavailable(ScriptedProvider):
         async def resolve(self, **_kwargs):
@@ -298,6 +312,7 @@ async def test_the_cycle_keeps_the_template_when_the_provider_fails(monkeypatch)
     assert room.stories(BANDUNG_DAY)[0].narrative_source == "template"
 
 
+@pytest.mark.requires_gateway
 async def test_the_cycle_never_calls_the_model_for_a_template_view(monkeypatch):
     provider = ScriptedProvider(GROUNDED)
     room = Newsroom(monkeypatch, writer=_writer(provider))
@@ -309,6 +324,7 @@ async def test_the_cycle_never_calls_the_model_for_a_template_view(monkeypatch):
     assert provider.requests == []
 
 
+@pytest.mark.requires_gateway
 async def test_the_cycle_drafts_at_most_three_stories_and_never_rewrites_one(monkeypatch):
     total_draft = GROUNDED | {
         "headline": "{metric} {direction} on {date}",

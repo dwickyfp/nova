@@ -99,6 +99,7 @@ def labels(proposal: dict) -> set[str]:
     }
 
 
+@pytest.mark.requires_gateway
 async def test_one_engine_proposal_per_domain_with_evidence(lab):
     result = await lab.propose()
     proposals = {p["title"]: p for p in result["proposals"]}
@@ -126,6 +127,7 @@ async def test_one_engine_proposal_per_domain_with_evidence(lab):
     assert {"Outlet", "Product", "Employee"} <= shared
 
 
+@pytest.mark.requires_gateway
 async def test_rerunning_never_duplicates_open_work(lab):
     first = await lab.propose()
     assert first["proposals"]
@@ -133,6 +135,7 @@ async def test_rerunning_never_duplicates_open_work(lab):
     assert again["proposals"] == []
 
 
+@pytest.mark.requires_gateway
 async def test_the_caller_cannot_approve_and_stewards_apply_by_domain(lab):
     result = await lab.propose()
     sales = next(p for p in result["proposals"] if p["title"].endswith("Penjualan"))
@@ -143,6 +146,7 @@ async def test_the_caller_cannot_approve_and_stewards_apply_by_domain(lab):
     assert applied.status == "APPLIED"
 
 
+@pytest.mark.requires_gateway
 async def test_shared_entities_go_home_and_link_once_their_ends_exist(lab):
     first = await lab.propose()
     sales = next(p for p in first["proposals"] if p["title"].endswith("Penjualan"))
@@ -156,6 +160,7 @@ async def test_shared_entities_go_home_and_link_once_their_ends_exist(lab):
     assert any("role salesman" in c["justification"] for c in links)
 
 
+@pytest.mark.requires_gateway
 async def test_an_unknown_shared_domain_is_refused(lab):
     with pytest.raises(HTTPException) as refused:
         await lab.propose(shared="dom_missing")

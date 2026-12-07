@@ -134,24 +134,6 @@ class MonitoringRepository:
             )
             return list(await cursor.fetchall())
 
-    async def ai_query_usage(
-        self, actor: SecurityContext, start: datetime, end: datetime,
-        *, patterns: tuple[str, ...], limit: int,
-    ) -> list[dict]:
-        """Candidate AI calls from PG audit history, still subject to its RLS."""
-        if not patterns:
-            return []
-        async with metadata_transaction(actor, read_only=True) as scope:
-            cursor = await scope.connection.execute(
-                "SELECT log_id,event_time,user_name,sql_text,status,duration_ms,active_role "
-                "FROM nova_meta.audit_log WHERE event_type='query' "
-                "AND event_time>=%s AND event_time<%s "
-                f"AND ({' OR '.join(['UPPER(sql_text) LIKE %s'] * len(patterns))}) "
-                "ORDER BY event_time DESC,log_id DESC LIMIT %s",
-                (start, end, *patterns, limit),
-            )
-            return list(await cursor.fetchall())
-
     async def ai_function_batches(
         self, actor: SecurityContext, start: datetime, end: datetime, *, limit: int,
     ) -> list[dict]:
@@ -291,14 +273,10 @@ class MonitoringRepository:
             rows = await reader.audit_page(selection, limit=limit, offset=offset)
             people = await reader.audit_people(replace(selection, user_name=None, users=()))
 
-        from app.sql_frontend.engine import current_engine
 
         # On LakeSpace the gateway writes the literal-free text; elsewhere the
         # StarRocks lexer does (audit_projection).
-        shown = (
-            await audit_statements(row["sql_text"] for row in rows)
-            if current_engine().analyzes_statements else None
-        )
+        shown = await audit_statements(row["sql_text"] for row in rows)
 
         def project() -> list[dict]:
             items = []

@@ -493,29 +493,18 @@ def operation_base(user: dict[str, Any], idempotency_key: str, ref: str, target:
 async def source_database(sql: str, user: dict[str, Any]) -> str:
     """The database the result's query reads, from its own qualified names."""
     from app.modules.assistant.tools.policy import analyze_as_caller, classify_analysis
-    from app.sql_frontend.analysis.lineage import read_query_sources
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.errors import SQLFrontendError
-    from app.sql_frontend.parser import parse_statement_async, run_sql_cpu
 
     fallback = str(user.get("database") or "")
     engine = current_engine()
-    if engine.analyzes_statements:
-        analysis = await analyze_as_caller(sql, user=user, database=fallback or None, engine=engine)
-        database = None
-        if (analysis and len(analysis.statements) == 1
-                and analysis.statements[0].kind == "query"
-                and classify_analysis(sql, analysis)[0] == "read_only"):
-            sources = analysis.statements[0].objects_with("read")
-            database = next((obj.name[0] for obj in sources
-                             if obj.kind == "relation" and len(obj.name) == 3), None)
-    else:
-        try:
-            parsed = await parse_statement_async(sql)
-            names = await run_sql_cpu(len(sql), read_query_sources, parsed, database=fallback)
-        except SQLFrontendError:
-            names = ()
-        database = next((name.database for name in names if name.database), None)
+    analysis = await analyze_as_caller(sql, user=user, database=fallback or None, engine=engine)
+    database = None
+    if (analysis and len(analysis.statements) == 1
+            and analysis.statements[0].kind == "query"
+            and classify_analysis(sql, analysis)[0] == "read_only"):
+        sources = analysis.statements[0].objects_with("read")
+        database = next((obj.name[0] for obj in sources
+                         if obj.kind == "relation" and len(obj.name) == 3), None)
     if not database:
         raise PublishError(
             "The query behind this result does not name the database it reads, so Dataviz "

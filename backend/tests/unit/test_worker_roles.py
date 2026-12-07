@@ -122,6 +122,7 @@ async def test_drain_timeout_cancels_work():
     assert cancelled.is_set()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("role", supervisor.ROLES)
 async def test_single_role_owns_only_its_lifecycle(role, monkeypatch, metadata):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
@@ -165,6 +166,7 @@ async def test_single_role_owns_only_its_lifecycle(role, monkeypatch, metadata):
     assert len(run.call_args.kwargs["monitors"]) == 1
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("failure", ["pool", "session", "ping", "build", "metrics"])
 async def test_partial_startup_releases_opened_dependencies(failure, monkeypatch, metadata):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
@@ -347,6 +349,7 @@ async def test_shutdown_while_waiting_returns_without_workload():
     assert await entry.await_dependencies(prepare, stop, role="notebook") is None
 
 
+@pytest.mark.requires_gateway
 async def test_role_waits_for_engine_instead_of_exiting(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     monkeypatch.setattr(entry, "validate_role", Mock())
@@ -393,6 +396,7 @@ async def test_parent_watch_ends_with_normal_shutdown():
     await asyncio.wait_for(task, 1)
 
 
+@pytest.mark.requires_gateway
 async def test_metrics_port_held_by_draining_role_is_retried(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     monkeypatch.setattr(entry, "validate_role", Mock())

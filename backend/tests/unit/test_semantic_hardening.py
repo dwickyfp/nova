@@ -25,6 +25,7 @@ from app.modules.assistant.intelligence import (
 from tests.unit.test_semantic_intelligence import sales_model
 
 
+@pytest.mark.requires_gateway
 def test_yoy_selects_two_disjoint_months_not_entire_year():
     model = sales_model()
     plan = SemanticPlan(
@@ -37,6 +38,7 @@ def test_yoy_selects_two_disjoint_months_not_entire_year():
     assert sql.count("< DATE_") == 2
 
 
+@pytest.mark.requires_gateway
 def test_catalog_scope_filters_expression_dependencies_and_round_trips_facts():
     model = sales_model()
     leaked = SemanticMetricIR("secret_metric", "SUM(regions.secret)", "orders")
@@ -60,6 +62,7 @@ def _two_fact_model():
     )
 
 
+@pytest.mark.requires_gateway
 def test_two_fact_totals_are_aggregated_separately_then_joined():
     # Each fact is aggregated on its own, so neither is fanned out by the other.
     sql = SemanticCompiler().compile(
@@ -71,6 +74,7 @@ def test_two_fact_totals_are_aggregated_separately_then_joined():
     assert "CROSS JOIN f1" in sql
 
 
+@pytest.mark.requires_gateway
 def test_two_facts_join_on_a_shared_dimension():
     sql = SemanticCompiler().compile(
         _two_fact_model(),
@@ -80,6 +84,7 @@ def test_two_facts_join_on_a_shared_dimension():
     assert "COALESCE(f0.`region`, f1.`region`) AS `region`" in sql
 
 
+@pytest.mark.requires_gateway
 def test_fact_metrics_refuse_unproven_combination():
     model = _two_fact_model()
     # ``city`` lives on orders; reaching it from regions would fan population out.
@@ -97,6 +102,7 @@ def test_fact_metrics_refuse_unproven_combination():
         )
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "expression", ["amount; DROP TABLE t", "amount -- comment", "(SELECT amount FROM secret)"]
 )
@@ -105,6 +111,7 @@ def test_expression_parser_rejects_unbounded_sql(expression):
         qualify_expression(expression, "orders")
 
 
+@pytest.mark.requires_gateway
 def test_expression_qualification_preserves_literals_and_functions():
     expression = "SUM(CASE WHEN status = 'amount' THEN amount ELSE 0 END)"
     qualified = qualify_expression(expression, "orders")

@@ -494,6 +494,7 @@ async def test_reviewed_regression_candidate_becomes_pinned_case_once(metadata, 
     assert len(cases) == 2
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_semantic_application_reuses_existing_owner_proposal_after_crash(
     metadata, drafts, monkeypatch

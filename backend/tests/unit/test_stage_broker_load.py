@@ -334,6 +334,7 @@ async def _run(service, sql, role="analyst", **kwargs):
     return result
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_load_runs_after_read_authorization_and_returns_only_stage_paths(monkeypatch):
     service, engine, seen = _service(monkeypatch)
@@ -350,6 +351,7 @@ async def test_load_runs_after_read_authorization_and_returns_only_stage_paths(m
     assert "@raw/input/file1.csv" in result.executed_sql
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_load_without_read_access_is_refused_before_any_secret(monkeypatch):
     service, engine, seen = _service(monkeypatch, deny={"other"})
@@ -363,6 +365,7 @@ async def test_load_without_read_access_is_refused_before_any_secret(monkeypatch
     assert seen.resolved == [] and engine.calls == []
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_a_load_reads_and_needs_no_stage_write_access(monkeypatch):
     service, engine, seen = _service(monkeypatch, deny={"write"})
@@ -371,6 +374,7 @@ async def test_a_load_reads_and_needs_no_stage_write_access(monkeypatch):
     assert {action for _, action in seen.checks} == {"read"}
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_load_errors_name_the_stage(monkeypatch):
     service, engine, _ = _service(
@@ -417,6 +421,7 @@ def test_other_queries_keep_their_values(sql, database):
     assert not _shows_exports(_build(sql), database)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_show_load_rows_name_stages_the_caller_may_read(monkeypatch):
     from app.core import config as config_module
@@ -533,6 +538,7 @@ BACKUP_STATEMENTS = [
 ]
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 @pytest.mark.parametrize("sql", BACKUP_STATEMENTS)
 async def test_backup_statements_need_accountadmin_before_any_stage_or_secret(monkeypatch, sql):
@@ -548,6 +554,7 @@ async def test_backup_statements_need_accountadmin_before_any_stage_or_secret(mo
     assert len(engine.calls) == 1
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_create_repository_checks_stage_write_before_secrets(monkeypatch):
     service, engine, seen = _service(monkeypatch, deny={"write"})
@@ -557,6 +564,7 @@ async def test_create_repository_checks_stage_write_before_secrets(monkeypatch):
     assert engine.calls == []
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_create_repository_output_and_audit_hide_location_and_credentials(monkeypatch):
     service, engine, seen = _service(monkeypatch)
@@ -569,6 +577,7 @@ async def test_create_repository_output_and_audit_hide_location_and_credentials(
     assert "@backups/nightly" in result.executed_sql
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_repository_needs_a_context_that_may_write_to_stages(monkeypatch):
     service, engine, seen = _service(monkeypatch)

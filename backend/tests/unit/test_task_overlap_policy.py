@@ -26,6 +26,7 @@ from app.modules.task_orchestration.scheduler import (
     should_enqueue,
 )
 from app.modules.task_orchestration.worker import GraphRunJob, GraphRunWorker
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_task_orchestration_worker import FakeRepository, RecordingExecutor
 from tests.unit.test_task_scheduler_tick import (
     FakeRepository as SchedulerFakeRepository,
@@ -228,6 +229,7 @@ class TestSchedulerEnqueue:
 
 
 class TestWorkerQueueDeferral:
+    @starrocks_path
     async def test_oldest_pending_run_proceeds_with_pending_siblings(self, audit) -> None:
         repo = FakeRepository()
         repo.add_task("A")
@@ -282,6 +284,7 @@ class TestWorkerQueueDeferral:
         active = await repo.list_active_graph_runs("id_A")
         assert {r["id"] for r in active} == {"gr_active", "gr_queued"}
 
+    @starrocks_path
     async def test_queue_run_proceeds_when_no_other_run_is_active(self, audit) -> None:
         repo = FakeRepository()
         repo.add_task("A")
@@ -293,6 +296,7 @@ class TestWorkerQueueDeferral:
         assert state == GraphState.SUCCESS
         assert [spec.name for spec, _ in executor.submissions] == ["A"]
 
+    @starrocks_path
     async def test_allow_run_proceeds_alongside_an_active_run(self, audit) -> None:
         repo = FakeRepository()
         repo.add_task("A")
@@ -305,6 +309,7 @@ class TestWorkerQueueDeferral:
         assert state == GraphState.SUCCESS
         assert [spec.name for spec, _ in executor.submissions] == ["A"]
 
+    @starrocks_path
     async def test_skip_run_is_not_blocked_by_the_worker(self, audit) -> None:
         # `skip` is enforced at enqueue; if such a row exists it must still run
         # rather than stall forever.

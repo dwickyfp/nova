@@ -15,6 +15,7 @@ import pytest
 from app.common.sql_guard import _POPULATED_CREDENTIAL, _normalized_value
 from app.core.exceptions import ForbiddenSQLError
 from app.modules.ml_engine.service import MLEngineService
+from tests.unit.single_engine import starrocks_path
 
 STAGE_ACCESS_KEY = "STAGE_CFG_ACCESS"
 STAGE_SECRET_KEY = "STAGE_CFG_SECRET"
@@ -100,6 +101,7 @@ class TestPredictionSqlIsGuarded:
 class TestPredictionSqlTranslation:
     """`@stage` in prediction SQL is rewritten and credential-injected."""
 
+    @starrocks_path
     async def test_stage_reference_is_translated(self, service):
         engine_sql = await service._prepare_user_sql(
             sql="SELECT * FROM @stage1.data.csv",
@@ -110,6 +112,7 @@ class TestPredictionSqlTranslation:
         assert "FILES(" in engine_sql
         assert f"'{STAGE_ACCESS_KEY}'" in engine_sql
 
+    @starrocks_path
     async def test_plain_select_passes_through_unchanged(self, service):
         engine_sql = await service._prepare_user_sql(
             sql="SELECT age FROM customers",
@@ -119,6 +122,7 @@ class TestPredictionSqlTranslation:
         assert engine_sql == "SELECT age FROM customers"
         assert "aws.s3.access_key" not in engine_sql
 
+    @starrocks_path
     async def test_translation_error_names_the_stage(self, service):
         """An unresolvable stage fails as a ValueError, not a raw dialect error."""
         with pytest.raises(ValueError, match="not found|unknown|stage"):
@@ -132,6 +136,7 @@ class TestPredictionSqlTranslation:
 class TestPredictionSqlCredentialInvariant:
     """No credential may survive into the redacted form of prediction SQL."""
 
+    @starrocks_path
     async def test_redacted_form_is_credential_free(self, service):
         engine_sql = await service._prepare_user_sql(
             sql="SELECT * FROM @stage1.data.csv",

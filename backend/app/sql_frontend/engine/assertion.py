@@ -26,7 +26,7 @@ from typing import Literal
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.common.secret_keys import MissingSecretError
-from app.sql_frontend.engine.starrocks import SERVICE_PURPOSES
+from app.sql_frontend.engine.port import SERVICE_PURPOSES
 
 ISSUER = "lakespace-app"
 AUDIENCE = "lakespace-gateway"

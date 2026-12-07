@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from app.modules.agents.semantic.plan_contract import semantic_plan_schema, validate_generated_plan
 from app.modules.agents.semantic.planning import SemanticPlanError
 from app.modules.agents.semantic.verification import verify_sql_compatibility
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_semantic_intelligence import sales_model
 
 
@@ -156,6 +157,7 @@ async def test_verified_query_view_rejects_contradiction_before_new_version(monk
     audit.assert_not_awaited()
 
 
+@starrocks_path
 async def test_verified_query_view_saves_owner_and_new_version_fingerprint(monkeypatch):
     from app.modules.agents.semantic.ir import SemanticModelIR
     from app.modules.intelligence.semantic_views import SemanticViewVerifiedQueryCreate
@@ -247,6 +249,7 @@ def test_a_comparison_over_two_whole_months_is_those_two_months(time, expected):
     assert plan.time.range == time["range"]
 
 
+@pytest.mark.requires_gateway
 def test_an_order_field_may_name_its_dimension_qualified_or_not():
     import json
 

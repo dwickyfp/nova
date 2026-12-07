@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.core.metadata_migrations import migrate
 from app.modules.pipes import migration as m
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
 
@@ -151,8 +151,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             address = cleanup.enter_context(
                 running_gateway(config, tmp_path, tmp_path / "audit.log")
             )
-            engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
-                                system=starrocks.StarRocksEngine())
+            engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
             monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
             run = m._gateway(m._actor("cutover"))
 

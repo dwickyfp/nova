@@ -30,8 +30,6 @@ import re
 from typing import Any
 
 from app.common.audit import write_audit_log
-from app.common.sql_guard import split_sql_statements
-from app.core.security import session_can_connect
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 from app.modules.assistant.tools.query_execute import (
@@ -243,8 +241,6 @@ class CustomToolRunner:
         if sql is None:
             return "denied"
         engine = current_engine()
-        if not engine.analyzes_statements:
-            return self._classify_sql(sql)
         from app.modules.assistant.tools import policy
 
         analysis = await policy.analyze_as_caller(
@@ -276,7 +272,7 @@ class CustomToolRunner:
         user = getattr(context, "user", None) or {}
         username = user.get("username")
         encrypted_password = str(user.get("encrypted_password") or "")
-        if not username or not session_can_connect(encrypted_password):
+        if not username:
             return ToolOutcome(ok=False, summary="", error="No user connection is available.")
 
         kind = self.tool.get("kind")
@@ -293,24 +289,18 @@ class CustomToolRunner:
 
         engine = current_engine()
         try:
-            if engine.analyzes_statements:
-                from app.common.sql_guard import guard_sql
-                from app.modules.assistant.tools import policy
+            from app.common.sql_guard import guard_sql
+            from app.modules.assistant.tools import policy
 
-                analysis = await policy.analyze_as_caller(
-                    sql, user=user, engine=engine,
-                    database=self.tool.get("database_name") or getattr(context, "database", None),
-                )
-                if analysis is None or analysis.error or any(s.error for s in analysis.statements):
-                    raise ValueError("Engine analysis unavailable")
-                statements = [analysis.text(sql, s) for s in analysis.statements]
-                for statement in statements:
-                    guard_sql(statement, allow_stage_export=True)
-            else:
-                from app.modules.query.sql_pipeline import guard_user_statement
-
-                statements = split_sql_statements(sql)
-                guard_user_statement(sql, confirm_destructive=True, allow_stage_export=True)
+            analysis = await policy.analyze_as_caller(
+                sql, user=user, engine=engine,
+                database=self.tool.get("database_name") or getattr(context, "database", None),
+            )
+            if analysis is None or analysis.error or any(s.error for s in analysis.statements):
+                raise ValueError("Engine analysis unavailable")
+            statements = [analysis.text(sql, s) for s in analysis.statements]
+            for statement in statements:
+                guard_sql(statement, allow_stage_export=True)
             if not statements:
                 return ToolOutcome(ok=False, summary="", error="This tool has no SQL to run.")
         except Exception:
@@ -463,15 +453,7 @@ class CustomToolRunner:
     def _classify_sql(sql: str) -> ToolClassification:
         """The grammar's answer. Where the engine analyses statements, only the
         caller's session can (``classify``), so this never claims read-only."""
-        from app.modules.assistant.tools import policy
-
-        if current_engine().analyzes_statements:
-            return "destructive"
-        statements = split_sql_statements(sql)
-        if not statements:
-            return "denied"
-        classification, _ = policy.classify_statements(statements)
-        return "read_only" if classification == "read_only" else "destructive"
+        return "destructive"
 
     def _function_sql(self, invocation: ToolInvocation) -> str | ToolOutcome:
         """``SELECT db.fn(arg, ...)`` with identifier-validated names.

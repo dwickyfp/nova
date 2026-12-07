@@ -41,10 +41,7 @@ def _http(exc: StreamError) -> HTTPException:
 @router.get("")
 async def list_streams(database: str, user: dict = current_user) -> dict[str, Any]:
     try:
-        if gateway.on_gateway():
-            streams = await gateway.list_streams(database, actor_for(user))
-        else:
-            streams = await stream_service.list_streams(database, _caller(user))
+        streams = await gateway.list_streams(database, actor_for(user))
     except StreamError as exc:
         raise _http(exc) from None
     return {"streams": streams, "count": len(streams)}
@@ -53,9 +50,7 @@ async def list_streams(database: str, user: dict = current_user) -> dict[str, An
 @router.get("/{database}/{name}")
 async def stream_status(database: str, name: str, user: dict = current_user) -> dict[str, Any]:
     try:
-        if gateway.on_gateway():
-            return await gateway.status(database, name, actor_for(user))
-        return await stream_service.status(StreamName(database, name), _caller(user))
+        return await gateway.status(database, name, actor_for(user))
     except StreamError as exc:
         raise _http(exc) from None
 
@@ -63,9 +58,7 @@ async def stream_status(database: str, name: str, user: dict = current_user) -> 
 @router.get("/{database}/{name}/backlog")
 async def stream_backlog(database: str, name: str, user: dict = current_user) -> dict[str, Any]:
     try:
-        if gateway.on_gateway():
-            return await gateway.backlog(database, name, actor_for(user))
-        return await stream_service.backlog(StreamName(database, name), _caller(user))
+        return await gateway.backlog(database, name, actor_for(user))
     except StreamError as exc:
         raise _http(exc) from None
 
@@ -91,9 +84,6 @@ async def stream_consumptions(
 ) -> dict[str, Any]:
     """Recent consumptions: offsets moved, target, state. Never SQL or rows."""
     try:
-        if gateway.on_gateway():
-            raise StreamError("STREAM_NOT_SERVED", gateway.NO_CONSUMPTION_HISTORY)
-        items = await stream_service.consumptions(StreamName(database, name), _caller(user), limit)
+        raise StreamError("STREAM_NOT_SERVED", gateway.NO_CONSUMPTION_HISTORY)
     except StreamError as exc:
         raise _http(exc) from None
-    return {"consumptions": items, "count": len(items)}

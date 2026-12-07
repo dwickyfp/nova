@@ -215,6 +215,7 @@ async def test_outcome_keeps_recorded_causal_label_and_does_not_upgrade_associat
     assert result["observations"][0]["state"] == "INFERRED"
 
 
+@pytest.mark.requires_gateway
 async def test_learning_proposal_retries_recover_same_reviewable_candidate(monkeypatch):
     body, _, published, _ = proposal_setup(monkeypatch)
     learning = request()
@@ -243,6 +244,7 @@ async def test_learning_proposal_retries_recover_same_reviewable_candidate(monke
     assert error.value.status_code == 409
 
 
+@pytest.mark.requires_gateway
 async def test_absent_learning_fields_preserve_existing_proposal_request_digest(monkeypatch):
     body, _, _, _ = proposal_setup(monkeypatch)
     expected = fingerprint(
@@ -339,6 +341,7 @@ async def test_deliverable_uses_only_pinned_factual_sources_and_never_markdown(m
     assert "PRIVATE" not in str(result) and "markdown" not in str(result)
 
 
+@pytest.mark.requires_gateway
 async def test_learning_review_refuses_revoked_sources_before_preview(monkeypatch):
     body, _, published, _ = proposal_setup(monkeypatch)
     learning = request()

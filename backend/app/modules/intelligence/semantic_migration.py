@@ -26,7 +26,7 @@ from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.agents.semantic.ossie import SUPPORTED_VERSIONS
 from app.modules.agents.semantic.planning import SemanticPlan
 from app.modules.agents.semantic.runtime import validate_semantic_model_ir
-from app.modules.agents.semantic.verification import gateway_verifies, verify_sql_compatibility
+from app.modules.agents.semantic.verification import verify_sql_compatibility
 from app.modules.assistant.skills import contains_credential_shape
 from app.modules.assistant.tools import policy
 from app.modules.intelligence.metadata_repository import (
@@ -321,19 +321,18 @@ async def migrate_legacy_semantic_models() -> dict[str, Any]:
         # writes commit together, so a rerun sees either nothing or the whole import.
         attempt = {**report, "drafts_needing_review": [], "unresolved": []}
         try:
-            if gateway_verifies():
-                key = (model_id, owner)
-                has_verified = key in invalid_verified_models or bool(verified_by_model.get(key))
-                if not has_verified:
-                    original = _value(model["definition"])
-                    has_verified = isinstance(original, dict) and bool(
-                        original.get("verified_queries")
-                    )
-                if has_verified:
-                    report["needs_caller_bound_import"].append({
-                        "model_id": model_id, "owner": owner,
-                    })
-                    continue
+            key = (model_id, owner)
+            has_verified = key in invalid_verified_models or bool(verified_by_model.get(key))
+            if not has_verified:
+                original = _value(model["definition"])
+                has_verified = isinstance(original, dict) and bool(
+                    original.get("verified_queries")
+                )
+            if has_verified:
+                report["needs_caller_bound_import"].append({
+                    "model_id": model_id, "owner": owner,
+                })
+                continue
             if (model_id, owner) in invalid_verified_models:
                 raise ValueError("a legacy verified query cannot be decoded")
             async with intelligence_metadata(actor) as repo:

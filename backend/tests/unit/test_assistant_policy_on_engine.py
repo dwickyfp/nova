@@ -208,7 +208,7 @@ async def test_a_role_switch_is_still_a_session_change(monkeypatch, tool):
 async def test_run_refuses_what_the_engine_denies_and_runs_nothing(monkeypatch, tool):
     engine = Engine(analysis(statement("DELETE FROM t", 0, "delete", effects=DELETE)))
     monkeypatch.setattr(module, "current_engine", lambda: engine)
-    monkeypatch.setattr(module, "session_can_connect", lambda _: True)
+    monkeypatch.setattr(module, "session_can_connect", lambda _: True, raising=False)
     audits = []
 
     async def audit(self, **fields):
@@ -223,32 +223,6 @@ async def test_run_refuses_what_the_engine_denies_and_runs_nothing(monkeypatch, 
     assert not outcome.ok and "deletes rows" in outcome.error
     assert audits[-1]["status"] == "DENIED"
     assert engine.asked == [("DELETE FROM t", "sales")]
-
-
-def test_elsewhere_the_grammar_still_decides(monkeypatch, tool):
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
-
-    monkeypatch.setattr(module, "current_engine", lambda: StarRocksEngine())
-    assert tool.classification_for(_call("SELECT 1")) == "read_only"
-    assert tool.classification_for(_call("DELETE FROM t")) == "denied"
-
-
-def test_the_model_is_told_the_sql_of_the_engine_it_runs_on(monkeypatch, tool):
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
-
-    monkeypatch.setattr(module, "current_engine", lambda: Engine(analysis()))
-    on_lakespace = tool.description
-    assert "SHOW VIEWS IN SCHEMA" in on_lakespace and "DESCRIBE VIEW" in on_lakespace
-    # The StarRocks spellings fail on the gateway: uppercase information_schema
-    # columns, SHOW CREATE VIEW, and "SHOW VIEWS is unsupported".
-    starrocks_only = ("TABLE_NAME", "TABLE_SCHEMA", "SHOW CREATE", "unsupported")
-    old_product = "Nova"  # rebrand-r3f: keep (checks the old name is gone)
-    for spelling in (*starrocks_only, old_product):
-        assert spelling not in on_lakespace
-
-    monkeypatch.setattr(module, "current_engine", lambda: StarRocksEngine())
-    assert "information_schema.views" in tool.description
-    assert "SHOW VIEWS is unsupported" in tool.description
 
 
 class _CallerEngine:

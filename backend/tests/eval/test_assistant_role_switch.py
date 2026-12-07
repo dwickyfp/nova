@@ -37,6 +37,7 @@ def test_role_change_requires_separate_approval(sql):
     )
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "sql",
     [
@@ -58,6 +59,7 @@ def test_invalid_role_changes_remain_denied(sql):
     )
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 @pytest.mark.parametrize("approved,granted", [(True, True), (False, True), (True, False)])
 async def test_role_switch_trajectory(monkeypatch, approved, granted):

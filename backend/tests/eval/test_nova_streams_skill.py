@@ -11,6 +11,7 @@ from app.modules.assistant.state import AssistantThread
 from tests.benchmark.harness import ScriptedProvider, text_frame, tool_call_frame
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "prompt,answer",
     [

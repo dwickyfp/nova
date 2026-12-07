@@ -81,6 +81,7 @@ def setup_tool(monkeypatch, plan=None):
     return tool, provider, execute
 
 
+@pytest.mark.requires_gateway
 def test_calendar_year_is_bounded_without_period_comparison():
     model = sales_model()
     plan = SemanticPlan(
@@ -101,6 +102,7 @@ async def test_catalog_includes_default_time_dimension_in_any_language():
     assert any(item["name"] == "order_date" and item["is_time"] for item in catalog["dimensions"])
 
 
+@pytest.mark.requires_gateway
 async def test_natural_guidance_uses_validated_fallback_and_required_filters(monkeypatch):
     tool, provider, execute = setup_tool(monkeypatch)
     outcome = await tool.run(
@@ -156,6 +158,7 @@ async def test_fallback_still_blocks_explicit_clarification_rule():
     provider.resolve.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_a_plan_that_drops_the_users_year_gets_it_back_from_the_frame(monkeypatch):
     from app.modules.assistant.intent import IntentFrame
 

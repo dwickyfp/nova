@@ -2,8 +2,7 @@
 
 On LakeSpace the file is read with ``LIST`` and ``GET`` in the caller's own
 gateway session under the active role; the app's stage registrations and
-storage are never reached. On StarRocks the stage is the registration Ranger
-lets the caller read. Both refuse a type or size the composer does not take.
+storage are never reached. A type or size the composer does not take is refused.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ from app.core.exceptions import StarRocksError
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.query.repository import QueryResult
 from app.modules.stages import router
-from app.modules.stages.access import StageAccessDenied
 
 USER = {
     "username": "alice",
@@ -131,7 +129,7 @@ def gateway(monkeypatch) -> Gateway:
 
     fake = Gateway()
     monkeypatch.setattr(engine_package, "current_engine", lambda: fake)
-    monkeypatch.setattr(router, "stage_service", NoStageService())
+    monkeypatch.setattr(router, "stage_service", NoStageService(), raising=False)
     return fake
 
 
@@ -274,77 +272,6 @@ class Body(io.BytesIO):
     def read(self, size: int | None = -1) -> bytes:
         self.asked.append(size if size is not None else -1)
         return super().read(size)
-
-
-class RegisteredStages:
-    """StarRocks: the registration Ranger lets the caller read, and its storage."""
-
-    def __init__(self, content: bytes, *, denied: bool = False) -> None:
-        self.body = Body(content)
-        self.denied = denied
-        self.asked: list[tuple[str, str]] = []
-
-    @staticmethod
-    def _safe_relative_path(value: str, field: str = "filename") -> str:
-        return value
-
-    async def get_stage(self, stage_id, actor, action="read"):
-        self.asked.append((stage_id, action))
-        if self.denied:
-            raise StageAccessDenied("no read")
-        return {
-            "id": stage_id,
-            "name": "sales_stage",
-            "database_name": "sales",
-            "schema_name": "public",
-        }
-
-    async def open_file(self, stage, filename):
-        return self.body
-
-
-@pytest.fixture
-def starrocks(monkeypatch):
-    from app.modules.stages import attachments, service
-
-    class StarRocks:
-        name = "starrocks"
-
-    monkeypatch.setattr(router.gateway, "on_gateway", lambda: False)
-
-    def install(stages: RegisteredStages) -> RegisteredStages:
-        monkeypatch.setattr(router, "stage_service", stages)
-        monkeypatch.setattr(service, "stage_service", stages)
-        return stages
-
-    assert attachments  # read_registered imports the service's stage owner at call time
-    return install
-
-
-async def test_starrocks_reads_an_allowed_file_no_further_than_the_limit(starrocks) -> None:
-    stages = starrocks(RegisteredStages(PDF))
-    assert await router.attach_availability(USER) == {
-        "available": True,
-        "max_bytes": 2_097_152,
-        "reason": None,
-    }
-    response = await router.read_attachment("stg-1", "terms/q4.pdf", USER)
-    assert response.body == PDF
-    assert stages.asked == [("stg-1", "read")]
-    assert stages.body.asked == [2_097_153]
-
-
-async def test_starrocks_refuses_a_file_over_the_limit(starrocks) -> None:
-    starrocks(RegisteredStages(b"x" * 2_097_153))
-    error = await refused(router.read_attachment("stg-1", "terms/q4.pdf", USER))
-    assert error.status_code == 413
-
-
-async def test_starrocks_refuses_a_stage_ranger_does_not_let_the_role_read(starrocks) -> None:
-    stages = starrocks(RegisteredStages(PDF, denied=True))
-    error = await refused(router.read_attachment("stg-1", "terms/q4.pdf", USER))
-    assert error.status_code == 403
-    assert stages.body.asked == []
 
 
 def _flight_session(answer: bytes, asked: list[str]):

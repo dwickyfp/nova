@@ -19,6 +19,7 @@ from app.modules.stages import router, service
 from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.schemas import StageCreate
 from app.sql_frontend.execution.stages import StageRuntime
+from tests.unit.single_engine import starrocks_path
 
 DATA = {
     "name": "files",
@@ -78,7 +79,7 @@ def registration(monkeypatch, fake_metadata_db):
     )
     monkeypatch.setattr(metadata_module.StageMetadataService, "_scope", authorized)
     monkeypatch.setattr(metadata_module.StageMetadataService, "_bound_actor", AsyncMock())
-    monkeypatch.setattr(metadata_module, "check_stage_access", AsyncMock())
+    monkeypatch.setattr(metadata_module, "check_stage_access", AsyncMock(), raising=False)
     monkeypatch.setattr(
         config,
         "load_lakespace_app_config",
@@ -208,6 +209,7 @@ def test_blank_registration_fields_are_rejected(field):
         StageCreate(**{**DATA, field: "  "})
 
 
+@starrocks_path
 @pytest.mark.parametrize(
     "role,prefix,connection,expected",
     [
@@ -237,7 +239,7 @@ def test_http_registration_uses_active_role_and_audits_outcome(
     }
     authorize = AsyncMock()
     audit = AsyncMock()
-    monkeypatch.setattr(metadata_module, "check_stage_access", authorize)
+    monkeypatch.setattr(metadata_module, "check_stage_access", authorize, raising=False)
     monkeypatch.setattr(router, "write_audit_log", audit)
     with TestClient(app) as client:
         response = client.post(
@@ -253,6 +255,7 @@ def test_http_registration_uses_active_role_and_audits_outcome(
     assert prefix not in str(audit.await_args) if prefix else True
 
 
+@pytest.mark.requires_gateway
 async def test_scope_refusal_is_audited_before_any_registration(registration, monkeypatch):
     from fastapi import HTTPException
 
@@ -261,8 +264,7 @@ async def test_scope_refusal_is_audited_before_any_registration(registration, mo
     monkeypatch.setattr(
         metadata_module,
         "check_stage_access",
-        AsyncMock(side_effect=HTTPException(403, "Stage access denied")),
-    )
+        AsyncMock(side_effect=HTTPException(403, "Stage access denied")), raising=False)
     with pytest.raises(HTTPException):
         await router.create_stage(
             StageCreate(**DATA),
@@ -273,6 +275,7 @@ async def test_scope_refusal_is_audited_before_any_registration(registration, mo
     assert audit.await_args.kwargs["error_message"] == "HTTPException"
 
 
+@starrocks_path
 @pytest.mark.parametrize(
     "folder,filename,expected",
     [

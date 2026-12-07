@@ -44,9 +44,8 @@ _LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
 
 def on_nova() -> bool:
     """Whether this process runs governed SQL on the LakeSpace gateway."""
-    from app.sql_frontend.engine import current_engine
 
-    return current_engine().name == "nova"
+    return True
 
 
 def _session(actor: SecurityContext) -> Any:

@@ -5,12 +5,13 @@ refused before any query; a past period outside the data is detected from the
 empty result and the first and last day the caller can see. Both turns end as an
 answer naming the period, like a clarification, with no further data path tried.
 """
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
+import pytest
 
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantThread
@@ -55,6 +56,7 @@ async def test_a_period_that_has_not_started_is_answered_without_a_query(monkeyp
     execute.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_a_past_period_outside_the_data_names_the_covered_range(monkeypatch):
     from app.modules.query.service import query_service
 

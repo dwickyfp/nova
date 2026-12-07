@@ -25,12 +25,10 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from typing import Any
 
 from app.common.audit import write_audit_log
-from app.common.sql_guard import redact_sql_credentials, strip_sql_comments
-from app.core.security import session_can_connect
+from app.common.sql_guard import redact_sql_credentials
 from app.modules.assistant.data_evidence import sql_evidence_kind
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import (
@@ -123,20 +121,6 @@ _LAKESPACE_DESCRIPTION = (
 )
 
 
-def _is_show_views(statements: list[str]) -> bool:
-    """One ``SHOW VIEWS`` statement, which the tool answers with a repair hint.
-
-    A form the policy's lexical deny layer refuses (a leading comment, a second
-    statement) is not this case and is refused as before.
-    """
-    return (
-        len(statements) == 1
-        and policy.lexically_allowed(statements[0])
-        and re.match(r"SHOW\s+VIEWS\b", strip_sql_comments(statements[0]).strip(), re.IGNORECASE)
-        is not None
-    )
-
-
 class QueryExecuteTool:
     """The ``query_execute`` assistant tool.
 
@@ -164,9 +148,7 @@ class QueryExecuteTool:
     @property
     def description(self) -> str:
         """The model's guidance in the SQL of the engine this process runs."""
-        if current_engine().analyzes_statements:
-            return _LAKESPACE_DESCRIPTION
-        return _STARROCKS_DESCRIPTION
+        return _LAKESPACE_DESCRIPTION
 
     def __init__(self, *, max_rows: int = ASSISTANT_MAX_ROWS) -> None:
         self.max_rows = max_rows
@@ -196,16 +178,9 @@ class QueryExecuteTool:
             return "denied"
         if not sql:
             return "denied"
-        from app.common.sql_guard import split_sql_statements
-
-        if current_engine().analyzes_statements:
-            # Only the engine classifies here (``classify``); until it has,
-            # the payload is never read-only.
-            return "destructive"
-        if _is_show_views(split_sql_statements(sql)):
-            # Answered with a repair hint; nothing reaches the engine.
-            return "read_only"
-        return policy.tool_classification(sql)
+        # Only the engine classifies here (``classify``); until it has,
+        # the payload is never read-only.
+        return "destructive"
 
     async def classify(self, invocation: ToolInvocation, context: Any) -> ToolClassification:
         """The classification consent is decided on (W5 R11).
@@ -217,9 +192,7 @@ class QueryExecuteTool:
         is classified as it runs.
         """
         classification = self.classification_for(invocation)
-        if classification in ("session_change", "denied") or not (
-            current_engine().analyzes_statements
-        ):
+        if classification in ("session_change", "denied"):
             return classification
         classification, _ = await _classify_on_engine(_sql_from(invocation), context)
         self._classification = classification
@@ -234,7 +207,7 @@ class QueryExecuteTool:
         user = getattr(context, "user", None) or {}
         username = user.get("username")
         encrypted_password = str(user.get("encrypted_password") or "")
-        if not username or not session_can_connect(encrypted_password):
+        if not username:
             # Without the requesting user's credential there is no delegate-first
             # path. Refuse rather than fall back to a service identity.
             return ToolOutcome(
@@ -273,37 +246,7 @@ class QueryExecuteTool:
         if requested_role is not None:
             return await self._switch_role(requested_role, sql, context)
 
-        on_engine = current_engine().analyzes_statements
-        # The engine has no SHOW VIEWS, so the grammar refuses it; answer with
-        # the supported spelling instead of a bare refusal. Nothing executes.
-        if not on_engine and _is_show_views(statements):
-            detail = (
-                "StarRocks does not support SHOW VIEWS. Query TABLE_NAME from "
-                "information_schema.views, filtering TABLE_SCHEMA to the requested database. "
-                "For one view's definition, use SHOW CREATE VIEW db.view_name."
-            )
-            await self._audit(
-                context=context,
-                username=username,
-                sql=_safe_redact(sql),
-                status="ERROR",
-                decision="approved",
-                error_message=detail,
-                rows_affected=0,
-            )
-            return ToolOutcome(
-                ok=False,
-                summary="",
-                error=detail,
-                error_class="UNSUPPORTED_SQL",
-                recoverable=True,
-            )
-
-        classification, decisions = (
-            await _classify_on_engine(sql, context)
-            if on_engine
-            else policy.classify_statements(statements)
-        )
+        classification, decisions = await _classify_on_engine(sql, context)
         self._classification = classification
 
         safe_sql = _safe_redact(sql)

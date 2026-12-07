@@ -427,20 +427,6 @@ class LLMFunctionService:
             "details": details,
         }
 
-    async def _engine_functions(self) -> set[str]:
-        conn = await self._connect()
-        names: set[str] = set()
-        try:
-            async with conn.cursor() as cur:
-                await cur.execute("SHOW GLOBAL FUNCTIONS")
-                for row in await cur.fetchall():
-                    name = row[0] if isinstance(row, tuple) else row.get("Function", "")
-                    if name:
-                        names.add(str(name).split("(", 1)[0].strip().upper())
-        finally:
-            conn.close()
-        return names
-
     async def get_udf_status(self, *, actor: SecurityContext | None = None) -> list[dict]:
         """Which ``AI_*`` functions the engine currently has, per selected alias.
 
@@ -449,31 +435,21 @@ class LLMFunctionService:
         model and provider exist and are turned on. Otherwise ``error`` says
         why, as the SQL caller would be told. No engine is asked.
         """
-        from app.sql_frontend.engine import current_engine
 
         selected: dict[str, dict] = {}
         for alias in await self.list_aliases(actor=actor):
             function_type = alias["function_type"]
             if function_type not in selected or alias.get("is_default"):
                 selected[function_type] = alias
-        if current_engine().serves_ai_functions:
-            from app.modules.llm_functions.engine_api import selected_function_alias
+        from app.modules.llm_functions.engine_api import selected_function_alias
 
-            items = []
-            for function_type in UDF_TEMPLATES:
-                _, refusal = await selected_function_alias(function_type)
-                item = _status_item(function_type, selected.get(function_type), refusal is None)
-                item["error"] = refusal[1] if refusal else None
-                items.append(item)
-            return items
-        registered = await self._engine_functions()
-        return [
-            _status_item(
-                function_type, selected.get(function_type),
-                template["function_name"] in registered,
-            )
-            for function_type, template in UDF_TEMPLATES.items()
-        ]
+        items = []
+        for function_type in UDF_TEMPLATES:
+            _, refusal = await selected_function_alias(function_type)
+            item = _status_item(function_type, selected.get(function_type), refusal is None)
+            item["error"] = refusal[1] if refusal else None
+            items.append(item)
+        return items
 
     @staticmethod
     def _deserialize_row(row: dict) -> dict:

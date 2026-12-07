@@ -4,6 +4,7 @@ import pytest
 
 from app.modules.task_orchestration import ownership_migration as om
 from app.modules.task_orchestration.ownership_migration import plan_ownership
+from tests.unit.single_engine import starrocks_path
 
 
 def task(name, handler="sql", schema="public"):
@@ -490,6 +491,7 @@ async def test_rewrite_and_restore_bodies_round_trip_and_never_overwrite(metadat
     assert "INSERT" not in str(result)
 
 
+@starrocks_path
 def test_a_kept_task_selects_its_gateway_scope_only_on_lakespace(monkeypatch):
     from types import SimpleNamespace
 

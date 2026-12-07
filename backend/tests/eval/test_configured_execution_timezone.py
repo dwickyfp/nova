@@ -1,7 +1,8 @@
 """Scripted semantic turns retain the runtime business calendar."""
-
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
+
+import pytest
 
 from app.core.config import settings
 from app.modules.agents import turns
@@ -16,6 +17,7 @@ from tests.unit.test_semantic_llm_planner import _plan, setup_tool
 NOW = datetime(2026, 1, 1, 0, 30, tzinfo=UTC)
 
 
+@pytest.mark.requires_gateway
 async def test_configured_utc_semantic_turn_uses_injected_clock(monkeypatch):
     monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", " UTC ")
     monkeypatch.setattr(assistant_service, "_now", lambda: NOW)

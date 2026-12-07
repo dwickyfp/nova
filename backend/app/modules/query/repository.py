@@ -256,18 +256,12 @@ def _worksheet_connection(connected: Any) -> bool:
 
 
 def _runs_its_own_statements(session: Any) -> bool:
-    """An engine session other than StarRocks', which executes statements itself.
+    """A LakeSpace engine session, which executes statements itself.
 
-    The executor below speaks StarRocks' session SQL (``SET ROLE``, profile
-    variables), so only a StarRocks session, or a raw driver connection, runs
-    through it. The marker is compared with ``is True`` because a test double
-    answers every attribute.
+    The marker is compared with ``is True`` because a test double answers
+    every attribute.
     """
-    from app.sql_frontend.engine.starrocks import StarRocksSession
-
-    return getattr(session, "is_engine_session", False) is True and not isinstance(
-        session, StarRocksSession
-    )
+    return getattr(session, "is_engine_session", False) is True
 
 
 def _worker_session(connected: Any, username: str) -> bool:

@@ -53,6 +53,7 @@ def calls(monkeypatch):
     return recorded
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "operation",
     [
@@ -96,6 +97,7 @@ async def test_invalid_identifiers_never_reach_pipeline(name, database, calls):
     assert calls == []
 
 
+@pytest.mark.requires_gateway
 async def test_invisible_pipe_does_not_query_file_metadata(monkeypatch):
     queries = []
 
@@ -108,6 +110,7 @@ async def test_invisible_pipe_does_not_query_file_metadata(monkeypatch):
     assert queries == ["SHOW PIPES FROM `db` WHERE NAME = 'p'"]
 
 
+@pytest.mark.requires_gateway
 async def test_engine_failure_is_redacted_before_exposure(monkeypatch):
     async def execute(**kwargs):
         return SimpleNamespace(error="Invalid aws.s3.secret_key='PIPE_SECRET_SENTINEL'")
@@ -171,6 +174,7 @@ def http_client(monkeypatch):
     return TestClient(app), user
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "method,url",
     [
@@ -213,6 +217,7 @@ def test_unsafe_pipe_properties_rejected(field, value, http_client, calls):
     assert calls == []
 
 
+@pytest.mark.requires_gateway
 async def test_listing_without_a_database_reads_every_visible_pipe(calls):
     """``SHOW PIPES`` needs a current database; the caller-scoped catalog does not."""
     result = await PipeService().list_pipes(**CALLER)

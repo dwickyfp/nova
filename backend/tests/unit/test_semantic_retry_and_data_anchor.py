@@ -44,6 +44,7 @@ def _utc(monkeypatch):
     monkeypatch.setattr("app.core.config.settings.LAKESPACE_TIMEZONE", "UTC")
 
 
+@pytest.mark.requires_gateway
 async def test_a_failed_turn_plan_is_planned_again_from_the_rewrite(monkeypatch):
     # trend-003: the turn planner read "week over week" as a comparison with no
     # period; the compiler refuses that every time, so the retry must replan.
@@ -64,6 +65,7 @@ async def test_a_failed_turn_plan_is_planned_again_from_the_rewrite(monkeypatch)
     assert "DATE_TRUNC('week'" in answer_queries(execute)[-1].kwargs["sql"]
 
 
+@pytest.mark.requires_gateway
 async def test_the_last_7_days_of_the_data_count_back_from_its_last_day(monkeypatch):
     # date_relative-002: "Pendapatan 7 hari terakhir dari data yang ada?"
     tool, _provider, execute = setup_tool(monkeypatch)
@@ -79,6 +81,7 @@ async def test_the_last_7_days_of_the_data_count_back_from_its_last_day(monkeypa
     assert "counted back from that day" in outcome.summary
 
 
+@pytest.mark.requires_gateway
 async def test_a_month_without_a_year_moves_to_the_one_year_the_data_holds(monkeypatch):
     # what_if-006: "target pendapatan Juli" read as July 2026.
     tool, _provider, execute = setup_tool(monkeypatch)
@@ -93,6 +96,7 @@ async def test_a_month_without_a_year_moves_to_the_one_year_the_data_holds(monke
     assert "2025-07" in outcome.summary
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(("frame", "first", "rng"), [
     # Two Julys in the data: which one is the user's to say.
     (IntentFrame(range="2026-07", anchor="data"), "2024-01-01", "2026-07"),

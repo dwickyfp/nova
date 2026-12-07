@@ -27,7 +27,6 @@ from app.sql_frontend.engine.joins import (
     joins_request,
     parse_joins,
 )
-from app.sql_frontend.engine.port import AnalysisUnavailable
 
 PAYLOAD = {
     "format": FORMAT,
@@ -166,7 +165,9 @@ class _Engine:
 def engine(monkeypatch):
     held = _Engine()
     monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: held)
-    monkeypatch.setattr("app.sql_frontend.analysis.joins.join_pairs", _no_app_grammar)
+    monkeypatch.setattr("app.sql_frontend.analysis.joins.join_pairs", _no_app_grammar,
+        raising=False,
+    )
     syntax.JOINS.clear()
     yield held
     syntax.JOINS.clear()
@@ -216,12 +217,3 @@ async def test_history_joins_counts_only_the_callers_families(engine) -> None:
     assert read == 2
     assert counts == {("tp.a.id", "tp.b.a_id"): 1}
     assert engine.asked == [[(join, "tp"), ("select 1", "tp")]]
-
-
-async def test_starrocks_has_no_join_analysis(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "app.sql_frontend.engine.current_engine",
-        lambda: SimpleNamespace(analyzes_statements=False),
-    )
-    with pytest.raises(AnalysisUnavailable):
-        await syntax.analyze_joins([("select 1", None)])

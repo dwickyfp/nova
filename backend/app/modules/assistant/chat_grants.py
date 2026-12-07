@@ -43,8 +43,6 @@ async def scopes_as_caller(
     from app.sql_frontend.engine import current_engine
 
     engine = current_engine()
-    if not engine.analyzes_statements:
-        return call_scopes(tool_name, arguments, database=database, role=role)
     who = (role or "").strip().upper()
     if not who:
         return frozenset()

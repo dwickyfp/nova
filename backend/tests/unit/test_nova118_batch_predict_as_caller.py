@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.modules.ml_engine.execution.job_runner import InlineJobRunner
 from app.modules.ml_engine.service import MLEngineService
+from tests.unit.single_engine import starrocks_path
 
 BATCH_PATH = "/api/v1/ml/predict/batch"
 SECRET_PASSWORD = "s3cr3t-caller-password"
@@ -56,7 +57,9 @@ class TestRouteForwardsCallerIdentity:
             }
 
         monkeypatch.setattr(service_module.ml_engine_service, "batch_predict", fake_batch_predict)
-        monkeypatch.setattr(router_module, "session_password", lambda _enc: SECRET_PASSWORD)
+        monkeypatch.setattr(router_module, "session_password", lambda _enc: SECRET_PASSWORD,
+            raising=False,
+        )
 
         async def caller():
             return _user()
@@ -94,7 +97,7 @@ class TestRouteForwardsCallerIdentity:
         def boom(_encrypted):
             raise ValueError("no key")
 
-        monkeypatch.setattr(router_module, "session_password", boom)
+        monkeypatch.setattr(router_module, "session_password", boom, raising=False)
 
         async def caller():
             return _user()
@@ -166,6 +169,7 @@ def service(monkeypatch):
 
 
 class TestPredictionSqlUsesCallerScope:
+    @pytest.mark.requires_gateway
     @pytest.mark.parametrize("sql", QA_ALLOWED_STATEMENTS)
     async def test_allowed_statement_keeps_caller_context(self, service, sql):
         with pytest.raises(RuntimeError, match="stop-after-fetch"):
@@ -194,6 +198,7 @@ class TestPredictionSqlUsesCallerScope:
             )
         assert service.recording_source.calls == []
 
+    @starrocks_path
     async def test_system_identity_cannot_substitute_for_caller(self, service):
         with pytest.raises(ValueError, match="System identity cannot run prediction"):
             await service.batch_predict(
@@ -204,6 +209,7 @@ class TestPredictionSqlUsesCallerScope:
             )
         assert service.recording_source.calls == []
 
+    @pytest.mark.requires_gateway
     async def test_native_grant_is_rejected_before_extraction(self, service):
         from app.modules.access_control.service import AccessControlError
 
@@ -215,6 +221,7 @@ class TestPredictionSqlUsesCallerScope:
             )
         assert service.recording_source.calls == []
 
+    @starrocks_path
     async def test_authenticated_proxy_connection_needs_no_password(self, service, monkeypatch):
         async def successful_predict(*args, **kwargs):
             del args, kwargs

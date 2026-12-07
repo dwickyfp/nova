@@ -71,11 +71,7 @@ def parse_expression(value: str) -> ExpressionStructure:
     """The structure of a semantic expression; ``SemanticPlanError`` when it is not one."""
     if not value.strip() or len(value) > 16000:
         raise SemanticPlanError("Semantic expression is empty or too large.")
-    from app.sql_frontend.engine import current_engine
-
-    if current_engine().analyzes_statements:
-        return _gateway_structure(value)
-    return _local_structure(value)
+    return _gateway_structure(value)
 
 
 def _gateway_structure(value: str) -> ExpressionStructure:
@@ -105,59 +101,6 @@ def _gateway_structure(value: str) -> ExpressionStructure:
         ),
         whole=analysis.whole,
     )
-
-
-def _local_structure(value: str) -> ExpressionStructure:
-    """StarRocks only: the app grammar's reading of the expression. The
-    LakeSpace path never imports the grammar (W5 R11)."""
-    from app.sql_dialect.grammar import StarRocksParser
-
-    tree = _parse_tree(value)
-    columns: list[ExpressionColumn] = []
-    for node in walk(tree):
-        if not isinstance(node, StarRocksParser.ColumnReferenceContext):
-            continue
-        reference = node.parentCtx
-        while isinstance(reference.parentCtx, StarRocksParser.DereferenceContext):
-            reference = reference.parentCtx
-        if not isinstance(reference, StarRocksParser.DereferenceContext):
-            reference = node
-        parts = tuple(part.strip("`") for part in reference.getText().split("."))
-        column = ExpressionColumn(parts=parts, start=reference.start.start,
-                                  end=reference.stop.stop + 1)
-        if column not in columns:
-            columns.append(column)
-    aggregates: list[ExpressionAggregate] = []
-    for node in walk(tree):
-        if not isinstance(node, StarRocksParser.AggregationFunctionContext):
-            continue
-        parent = node.parentCtx
-        while parent is not None and not isinstance(
-            parent, StarRocksParser.AggregationFunctionContext
-        ):
-            parent = parent.parentCtx
-        if parent is not None:
-            continue
-        start, end = node.start.start, node.stop.stop + 1
-        text = node.getText()
-        argument = next(
-            (child for child in node.children or []
-             if isinstance(child, StarRocksParser.ExpressionContext)),
-            None,
-        )
-        terms = _additive_terms(argument) if argument is not None else []
-        aggregates.append(ExpressionAggregate(
-            function=text.split("(", 1)[0].strip().upper(),
-            distinct="DISTINCT" in text.upper()[:16],
-            text=text,
-            columns=tuple(i for i, c in enumerate(columns) if start <= c.start and c.end <= end),
-            terms=tuple(term.getText() for term in terms) if len(terms) >= 2 else (),
-        ))
-    canonical = tree.getText().replace("`", "").replace(" ", "").casefold()
-    whole = len(aggregates) == 1 and canonical == (
-        aggregates[0].text.replace("`", "").replace(" ", "").casefold()
-    )
-    return ExpressionStructure(columns=tuple(columns), aggregates=tuple(aggregates), whole=whole)
 
 
 def _additive_terms(expression: Any) -> list:

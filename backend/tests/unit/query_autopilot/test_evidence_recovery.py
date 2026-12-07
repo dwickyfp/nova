@@ -11,6 +11,7 @@ from app.modules.query_autopilot.profile import analyzed_profile_summary, profil
 from app.modules.query_autopilot.statistics_evidence import statistics_summary
 from app.sql_frontend.autopilot import deterministic_order
 from tests.unit.query_autopilot.test_service import MemoryRepository
+from tests.unit.single_engine import starrocks_path
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "query_autopilot"
 
@@ -258,6 +259,7 @@ def test_log_diagnosis_requires_exact_execution_error_not_temporal_proximity():
     assert neutral["facts"] == {}
 
 
+@starrocks_path
 async def test_local_log_adapter_binds_cohort_and_hides_configured_paths(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 

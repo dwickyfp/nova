@@ -25,6 +25,7 @@ from app.modules.catalog.metadata_repository import CatalogMetadataRepository
 from app.modules.catalog.repository import row_id
 from app.modules.catalog.router import router
 from app.modules.catalog.sync import EngineHarvester, Harvest, Relation
+from tests.unit.single_engine import starrocks_path
 
 ADMIN = {
     "username": "nova_admin",
@@ -1076,6 +1077,7 @@ async def test_alter_runs_as_the_caller_and_keeps_the_definition(
     assert detail is not None and detail.storage_connection == "production"
 
 
+@starrocks_path
 async def test_create_statement_is_redacted_or_absent(monkeypatch):
     monkeypatch.setattr(
         core_database.db,
@@ -1398,6 +1400,7 @@ async def test_a_failing_source_does_not_uncache_the_others(monkeypatch):
     assert asked.count("sf") == 2
 
 
+@starrocks_path
 async def test_a_refusal_is_a_real_answer_and_an_outage_is_not():
     from app.modules.explorer.repository import CallerMetadata
 

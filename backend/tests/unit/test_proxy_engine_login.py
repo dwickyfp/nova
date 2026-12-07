@@ -168,9 +168,9 @@ def store(monkeypatch) -> Store:
 @pytest.fixture
 def engine(monkeypatch) -> Engine:
     held = Engine()
-    monkeypatch.setattr(engine_login, "current_engine", lambda: held)
-    monkeypatch.setattr(server_module, "current_engine", lambda: held)
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: held)
+    monkeypatch.setattr(engine_login, "current_engine", lambda: held, raising=False)
+    monkeypatch.setattr(server_module, "current_engine", lambda: held, raising=False)
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: held, raising=False)
     return held
 
 

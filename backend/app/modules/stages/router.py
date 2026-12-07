@@ -20,25 +20,22 @@ is read with ``GET @stage/path`` in that same session (``attachments.py``).
 
 import hashlib
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
 
 from app.common.audit import write_audit_log
 from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for
 from app.modules.stages import attachments, gateway
-from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.schemas import (
     StageCreate,
     StageListResponse,
     StageResponse,
 )
-from app.modules.stages.service import StagePathError, StageRegistrationError, stage_service
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -55,18 +52,10 @@ async def _authorized_stage(stage_id: str, user: dict, action: str) -> dict:
     On LakeSpace, the gateway stage of this ``object_id`` that the active role
     may see; the statement run on it checks ``action`` itself.
     """
-    if gateway.on_gateway():
-        found = await gateway.find_stage(stage_id, actor_for(user))
-        if found is None:
-            raise HTTPException(status_code=404, detail="Stage not found")
-        return found
-    try:
-        stage = await stage_service.get_stage(stage_id, actor_for(user), action=action)
-    except StageAccessDenied as exc:
-        raise HTTPException(status_code=403, detail="Stage access denied") from exc
-    if stage is None:
+    found = await gateway.find_stage(stage_id, actor_for(user))
+    if found is None:
         raise HTTPException(status_code=404, detail="Stage not found")
-    return stage
+    return found
 
 
 @asynccontextmanager
@@ -114,10 +103,7 @@ async def list_stages(
     user: dict = require_user,
 ):
     """List the registered stages in schemas the caller may read."""
-    if gateway.on_gateway():
-        rows = await gateway.list_stages(actor_for(user))
-    else:
-        rows = await stage_service.list_stages(actor_for(user))
+    rows = await gateway.list_stages(actor_for(user))
     stages = [StageResponse(**row) for row in rows]
     return StageListResponse(stages=stages, count=len(stages))
 
@@ -149,17 +135,7 @@ async def create_stage(
     data = body.model_dump()
     actor = actor_for(user)
     async with _stage_mutation_audit(data, user, "CREATE_STAGE", data["name"]):
-        if gateway.on_gateway():
-            return StageResponse(**await gateway.create_stage(data, actor))
-        # Ranger authorizes the schema inside the registration transaction,
-        # before the storage connection is checked or anything is written.
-        try:
-            stage = await stage_service.create_stage(data, actor)
-        except StageAccessDenied as exc:
-            raise HTTPException(status_code=403, detail="Stage access denied") from exc
-        except (StagePathError, StageRegistrationError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return StageResponse(**stage)
+        return StageResponse(**await gateway.create_stage(data, actor))
 
 
 @router.delete("/{stage_id}")
@@ -170,15 +146,8 @@ async def delete_stage(
     """Delete a stage by ID."""
     stage = await _authorized_stage(stage_id, user, "delete")
     async with _stage_mutation_audit(stage, user, "DELETE_STAGE", stage_id):
-        if gateway.on_gateway():
-            await gateway.drop_stage(stage, actor_for(user))
-            return {"success": True, "message": f"Stage '{stage['name']}' deleted"}
-        try:
-            deleted = await stage_service.delete_stage(stage_id, actor_for(user))
-        except StageAccessDenied as exc:
-            raise HTTPException(status_code=403, detail="Stage access denied") from exc
-        if not deleted:
-            raise HTTPException(status_code=404, detail=f"Stage '{stage_id}' not found")
+        await gateway.drop_stage(stage, actor_for(user))
+        return {"success": True, "message": f"Stage '{stage['name']}' deleted"}
     return {"success": True, "message": f"Stage '{stage_id}' deleted"}
 
 
@@ -192,22 +161,8 @@ async def list_files(
     user: dict = require_user,
 ):
     """List files in a stage's storage path."""
-    if gateway.on_gateway():
-        stage = await _authorized_stage(stage_id, user, "read")
-        files = await gateway.list_files(stage, prefix, actor_for(user))
-        return {"files": files, "prefix": prefix, "count": len(files)}
-    try:
-        if prefix:
-            stage_service._safe_relative_path(prefix, field="prefix")
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    try:
-        stage = await _authorized_stage(stage_id, user, "read")
-        files = await stage_service.list_files(stage, prefix=prefix)
-    except StagePathError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    stage = await _authorized_stage(stage_id, user, "read")
+    files = await gateway.list_files(stage, prefix, actor_for(user))
     return {"files": files, "prefix": prefix, "count": len(files)}
 
 
@@ -219,26 +174,7 @@ async def upload_file(
     path: Annotated[str, Form()] = "",
 ):
     """Upload a file to the stage's storage path."""
-    if gateway.on_gateway():
-        raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
-    try:
-        filename = stage_service._safe_relative_path(file.filename or "unknown")
-        if path:
-            folder = stage_service._safe_relative_path(path, field="folder")
-            filename = f"{folder}/{filename}"
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    try:
-        stage = await _authorized_stage(stage_id, user, "write")
-        async with _stage_mutation_audit(
-            stage, user, "UPLOAD_STAGE_FILE", f"{stage_id}/{filename}"
-        ):
-            result = await stage_service.upload_stream(stage, filename, file.file)
-    except StagePathError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    return {"success": True, "file": result}
+    raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
 
 
 @router.get("/{stage_id}/attachment/{filename:path}")
@@ -254,29 +190,17 @@ async def read_attachment(
     """
     try:
         media_type = attachments.media_type(filename)
-        if gateway.on_gateway():
-            # The gateway says first whether it serves GET; nothing else runs where it does not.
-            served = await attachments.availability(actor_for(user))
-            if not served["available"]:
-                raise attachments.StageAttachmentError(attachments.UNAVAILABLE, status_code=501)
-            stage = await _authorized_stage(stage_id, user, "read")
-            content = await attachments.read_gateway(
-                stage, filename, actor_for(user), int(served["max_bytes"])
-            )
-        else:
-            stage_service._safe_relative_path(filename)
-            stage = await _authorized_stage(stage_id, user, "read")
-            try:
-                content = await attachments.read_registered(stage, filename)
-            except attachments.StageAttachmentError:
-                raise
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=404, detail="The file was not found in the stage"
-                ) from exc
+        # The gateway says first whether it serves GET; nothing else runs where it does not.
+        served = await attachments.availability(actor_for(user))
+        if not served["available"]:
+            raise attachments.StageAttachmentError(attachments.UNAVAILABLE, status_code=501)
+        stage = await _authorized_stage(stage_id, user, "read")
+        content = await attachments.read_gateway(
+            stage, filename, actor_for(user), int(served["max_bytes"])
+        )
     except attachments.StageAttachmentError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    except (StagePathError, gateway.GatewayStageError) as exc:
+    except gateway.GatewayStageError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return Response(content=content, media_type=media_type)
 
@@ -288,34 +212,7 @@ async def download_file(
     user: dict = require_user,
 ):
     """Download a file from the stage's storage path."""
-    if gateway.on_gateway():
-        raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
-    try:
-        stage_service._safe_relative_path(filename)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    stage = await _authorized_stage(stage_id, user, "read")
-    try:
-        body = await stage_service.open_file(stage, filename)
-    except StagePathError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except Exception as e:
-        raise HTTPException(status_code=404, detail=f"File '{filename}' not found") from e
-
-    def chunks() -> Iterator[bytes]:
-        try:
-            yield from body.iter_chunks(chunk_size=64 * 1024)
-        finally:
-            body.close()
-
-    download_name = quote(filename.split("/")[-1], safe="")
-    return StreamingResponse(
-        chunks(),
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{download_name}"},
-    )
+    raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
 
 
 @router.delete("/{stage_id}/files/{filename:path}")
@@ -325,28 +222,12 @@ async def delete_file(
     user: dict = require_user,
 ):
     """Delete a file from the stage's storage path."""
-    if gateway.on_gateway():
-        stage = await _authorized_stage(stage_id, user, "delete")
-        async with _stage_mutation_audit(
-            stage, user, "DELETE_STAGE_FILE", f"{stage_id}/{filename}"
-        ):
-            try:
-                await gateway.remove_file(stage, filename, actor_for(user))
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"success": True, "message": f"File '{filename}' deleted"}
-    try:
-        stage_service._safe_relative_path(filename)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    try:
-        stage = await _authorized_stage(stage_id, user, "delete")
-        async with _stage_mutation_audit(
-            stage, user, "DELETE_STAGE_FILE", f"{stage_id}/{filename}"
-        ):
-            await stage_service.delete_file(stage, filename)
-    except StagePathError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    stage = await _authorized_stage(stage_id, user, "delete")
+    async with _stage_mutation_audit(
+        stage, user, "DELETE_STAGE_FILE", f"{stage_id}/{filename}"
+    ):
+        try:
+            await gateway.remove_file(stage, filename, actor_for(user))
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"success": True, "message": f"File '{filename}' deleted"}
