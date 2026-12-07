@@ -5,15 +5,15 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { AssistantProvider } from "./assistant-provider";
-import { useNevaSurface } from "./neva-surface-hook";
-import { defineNevaCapability } from "./surface-registry";
+import { useAstroSurface } from "./astro-surface-hook";
+import { defineAstroCapability } from "./surface-registry";
 
 function HistoryPage() {
   const [status, setStatus] = useState("");
-  const { askNeva } = useNevaSurface({
+  const { askAstro } = useAstroSurface({
     id: "monitoring.query_history", route: "/query-history", title: "Query history",
     context: () => ({ view: { filters: { status } } }),
-    capabilities: [defineNevaCapability({
+    capabilities: [defineAstroCapability({
       name: "surface.set_filter", risk: "safe",
       argsSchema: z.object({ filter: z.literal("status"), value: z.enum(["", "ERROR", "SUCCESS"]) }),
       execute: ({ value }) => setStatus(value),
@@ -22,12 +22,12 @@ function HistoryPage() {
   });
   return <div>
     <span data-testid="status">{status || "all"}</span>
-    <button onClick={() => void askNeva("Show only failed queries.")}>filter with Neva</button>
-    <button onClick={() => void askNeva("Did that filter work?")}>ask outcome</button>
+    <button onClick={() => void askAstro("Show only failed queries.")}>filter with Astro</button>
+    <button onClick={() => void askAstro("Did that filter work?")}>ask outcome</button>
   </div>;
 }
 
-describe("Neva page integration", () => {
+describe("Astro page integration", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("sends active context, executes a validated UI action, and returns outcome evidence next turn", async () => {
@@ -61,7 +61,7 @@ describe("Neva page integration", () => {
         <AssistantProvider loadWorkspaceDefaults={false}><HistoryPage /></AssistantProvider>
       </QueryClientProvider>,
     );
-    await screen.getByRole("button", { name: "filter with Neva" }).click();
+    await screen.getByRole("button", { name: "filter with Astro" }).click();
     await expect.element(screen.getByTestId("status")).toHaveTextContent("ERROR");
     // A done action shows on the page; the panel adds no status line.
     await vi.waitFor(() => expect(acknowledged).toHaveLength(1));
@@ -88,17 +88,17 @@ describe("Neva page integration", () => {
       .mockResolvedValueOnce("ready")
       .mockRejectedValue(new Error("Refresh failed"));
     function RefreshPage() {
-      const query = useQuery({ queryKey: ["neva-refresh-test"], queryFn: load, retry: false });
-      const { askNeva } = useNevaSurface({
+      const query = useQuery({ queryKey: ["astro-refresh-test"], queryFn: load, retry: false });
+      const { askAstro } = useAstroSurface({
         id: "roles.list", route: "/roles", context: () => ({}),
-        capabilities: [defineNevaCapability({
+        capabilities: [defineAstroCapability({
           name: "surface.refresh", risk: "safe", argsSchema: z.object({}).strict(),
           execute: () => query.refetch({ throwOnError: true }),
         })],
       });
       return <div>
         <span data-testid="query-status">{query.data ?? "loading"}</span>
-        <button onClick={() => void askNeva("Refresh this view.")}>refresh with Neva</button>
+        <button onClick={() => void askAstro("Refresh this view.")}>refresh with Astro</button>
       </div>;
     }
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -129,7 +129,7 @@ describe("Neva page integration", () => {
       </QueryClientProvider>,
     );
     await expect.element(screen.getByTestId("query-status")).toHaveTextContent("ready");
-    await screen.getByRole("button", { name: "refresh with Neva" }).click();
+    await screen.getByRole("button", { name: "refresh with Astro" }).click();
     await vi.waitFor(() => expect(failed).toHaveBeenCalledWith("Refresh failed"));
     expect(acknowledged).toEqual([expect.objectContaining({
       type: "ui_action_failed", correlationId: "refresh-1", status: "failure",

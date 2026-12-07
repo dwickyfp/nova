@@ -70,7 +70,7 @@ export const AnswerSources = memo(function AnswerSources({
   const origin = answerOrigin(evidence, chips);
   if (!origin && !chips.length) return null;
   return (
-    <div className="nova-chat-item flex min-h-[22px] flex-wrap items-center gap-1.5" data-testid="answer-sources">
+    <div className="lakespace-chat-item flex min-h-[22px] flex-wrap items-center gap-1.5" data-testid="answer-sources">
       {origin?.trusted ? (
         <>
           <ShieldCheck aria-hidden="true" className="size-[13px] shrink-0 text-status-success" />

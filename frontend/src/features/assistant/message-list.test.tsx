@@ -44,7 +44,7 @@ describe("MessageList", () => {
       suggestions: ["Which city grew fastest?"],
     };
     const screen = await render(
-      <MessageList messages={[userMessage, answer]} onFixWithNeva={onAsk} />,
+      <MessageList messages={[userMessage, answer]} onFixWithAstro={onAsk} />,
     );
     await expect.element(screen.getByText("Net revenue by city")).toBeVisible();
     await expect.element(screen.getByRole("cell", { name: "Jakarta" })).toBeVisible();
@@ -63,7 +63,7 @@ describe("MessageList", () => {
       suggestions: ["Next?"],
     };
     const screen = await render(
-      <MessageList messages={[streaming]} onFixWithNeva={vi.fn()} />,
+      <MessageList messages={[streaming]} onFixWithAstro={vi.fn()} />,
     );
     expect(screen.getByRole("button", { name: "Next?" }).elements()).toHaveLength(0);
   });

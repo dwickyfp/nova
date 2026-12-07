@@ -36,14 +36,14 @@ export type CatalogInfo = {
   type: string
   comment: string | null
   databases: string[]
-  /** Created through Nova; only these can be dropped from the UI. */
+  /** Created through LakeSpace; only these can be dropped from the UI. */
   managed?: boolean
-  /** Who first recorded it in the Nova Catalog: `nova` or `engine`. */
+  /** Who first recorded it in the LakeSpace Catalog: `nova` or `engine`. */
   source?: string | null
   /** Outcome of the last metadata sync: `ok` or `error`. */
   sync_status?: string | null
   last_sync_at?: string | null
-  /** The system the catalog reads: `internal` (Nova), `postgres`, `snowflake`, ... */
+  /** The system the catalog reads: `internal` (LakeSpace), `postgres`, `snowflake`, ... */
   source_type?: string
   source_label?: string
   /** Explorer groups the catalog shows, in order (`tables`, `views`, ...). */
@@ -246,7 +246,7 @@ export type DatabaseObjectsResponse = {
   materialized_views: MVSummary[]
   functions: FunctionSummary[]
   pipes: PipeSummary[]
-  /** Change streams of Nova's catalog the caller may read. */
+  /** Change streams of LakeSpace's catalog the caller may read. */
   streams?: StreamSummary[]
   /** Routine loads whose target table the caller can see. */
   routine_loads?: RoutineLoadSummary[]

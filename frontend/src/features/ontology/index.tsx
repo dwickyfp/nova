@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Network } from 'lucide-react'
 import { getRouteApi } from '@tanstack/react-router'
 import { z } from 'zod'
-import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
-import { defineNevaCapability } from '@/features/assistant/surface-registry'
+import { useAstroSurface } from '@/features/assistant/astro-surface-hook'
+import { defineAstroCapability } from '@/features/assistant/surface-registry'
 import { GitBranch, Plus } from 'lucide-react'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -83,18 +83,18 @@ export function BusinessOntology({
     setTab(value as OntologyTab)
     onTabChange?.(value as OntologyTab)
   }
-  useNevaSurface({
+  useAstroSurface({
     id: 'business_ontology',
     route: '/business-ontology',
     title: 'Business Ontology',
     context: () => ({ view: { activeTab: view === 'graph' ? 'graph' : tab, focus: focus?.label ?? null, filters: { proposalsInReview: inReview } } }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'tab.open', risk: 'safe',
         argsSchema: z.object({ tab: z.enum(ONTOLOGY_TABS) }),
         execute: ({ tab: next }) => { setView('list'); change(next) },
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'concept.focus', risk: 'safe',
         argsSchema: z.object({ concept: z.string().min(1).max(200) }),
         execute: ({ concept }) => {
@@ -104,7 +104,7 @@ export function BusinessOntology({
           openConcept(found.id)
         },
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.refresh', risk: 'safe', argsSchema: z.object({}),
         execute: () => Promise.all([pending.refetch({ throwOnError: true }), graph.refetch({ throwOnError: true })]),
       }),

@@ -80,16 +80,16 @@ describe('collectMatchingAncestorIds', () => {
   const tree: ExplorerNode[] = [
     {
       id: 'catalog-default_catalog',
-      label: 'Nova Catalog',
+      label: 'LakeSpace Catalog',
       type: 'catalog',
-      path: ['Nova Catalog'],
+      path: ['LakeSpace Catalog'],
       metadata: [],
       children: [
         {
           id: 'db-default_catalog-analytics',
           label: 'analytics',
           type: 'database',
-          path: ['Nova Catalog', 'analytics'],
+          path: ['LakeSpace Catalog', 'analytics'],
           metadata: [],
           children: [
             group('analytics-tables', 'Tables', [
@@ -170,7 +170,7 @@ describe('buildDatabaseChildren', () => {
       ['view', 'jakarta_orders', 'pg_shop'],
       ['materialized_view', 'city_totals', 'pg_shop'],
     ])
-    // A source table names its source's kind, not Nova's table model.
+    // A source table names its source's kind, not LakeSpace's table model.
     expect(leaves[0].metadata).toEqual([{ label: 'Kind', value: 'Partitioned table' }])
   })
 

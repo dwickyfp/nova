@@ -64,7 +64,7 @@ async def test_an_overview_is_a_checked_page_with_a_native_chart(monkeypatch):
         table=MONTHLY,
     )
     [opened] = _payloads(frames, "ui")
-    assert opened["payload"]["catalog_version"] == "nova-layout-1"
+    assert opened["payload"]["catalog_version"] == "lakespace-layout-1"
     deltas = [item["text"] for item in _payloads(frames, "ui_delta")]
     names = [text.split(" =")[0] for text in deltas]
     assert names == ["root", "header", "$uplift", "scenario", "jun", "jul", "kpis", "trend",

@@ -12,7 +12,7 @@ const LIMIT = 4;
  * Astro, which answers as your active role.
  */
 export function AstroSuggestionsCard() {
-  const { askNeva } = useAssistant();
+  const { askAstro } = useAssistant();
   // Same query as the pin picker, so Home lists agents once.
   const agents = useQuery({ queryKey: ["home", "pin-agents"], queryFn: () => agentsApi.list(), staleTime: 60_000 });
   const questions = [
@@ -46,7 +46,7 @@ export function AstroSuggestionsCard() {
             <li key={question}>
               <button
                 type="button"
-                onClick={() => void askNeva(question)}
+                onClick={() => void askAstro(question)}
                 className="group flex min-h-8 w-full items-center gap-2.5 rounded-md px-1.5 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />

@@ -128,7 +128,7 @@ describe('native dashboard editor', () => {
     await expect.element(screen.getByRole('heading', { name: 'Sales overview' })).toBeVisible()
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
     await expect.element(screen.getByText('<b>Plain</b> notes')).toBeVisible()
-    expect(document.querySelector('.nova-dataviz-canvas b')).toBeNull()
+    expect(document.querySelector('.lakespace-dataviz-canvas b')).toBeNull()
     const query = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/query'))!
     expect(JSON.parse(query[1].body)).toMatchObject({ revision: 1, draft: false, measures: [{ field_id: 'units', aggregation: 'sum' }] })
   })
@@ -297,20 +297,20 @@ describe('native dashboard editor', () => {
     expect(operations).toHaveLength(0)
   })
 
-  it('reloads when Neva reports a committed change to this dashboard', async () => {
+  it('reloads when Astro reports a committed change to this dashboard', async () => {
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
     revision = 6
-    definition = { ...definition, title: 'Sales overview by Neva' }
+    definition = { ...definition, title: 'Sales overview by Astro' }
     window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_CHANGED, { detail: { dashboard_id: DASHBOARD, revision: 6 } }))
-    await expect.element(screen.getByRole('heading', { name: 'Sales overview by Neva' })).toBeVisible()
-    // A widget Neva changed is pointed out; unchanged widgets are not.
+    await expect.element(screen.getByRole('heading', { name: 'Sales overview by Astro' })).toBeVisible()
+    // A widget Astro changed is pointed out; unchanged widgets are not.
     definition = { ...definition, pages: [{ ...(definition.pages as { widgets: Record<string, unknown>[] }[])[0],
       widgets: [(definition.pages as { widgets: Record<string, unknown>[] }[])[0].widgets[0],
-        { ...(definition.pages as { widgets: Record<string, unknown>[] }[])[0].widgets[1], text: 'Neva wrote this' }] }] } as Record<string, unknown>
+        { ...(definition.pages as { widgets: Record<string, unknown>[] }[])[0].widgets[1], text: 'Astro wrote this' }] }] } as Record<string, unknown>
     revision = 7
     window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_CHANGED, { detail: { dashboard_id: DASHBOARD, revision: 7 } }))
-    await expect.element(screen.getByText('Neva wrote this')).toBeVisible()
+    await expect.element(screen.getByText('Astro wrote this')).toBeVisible()
     await expect.element(screen.getByText('Changed by Astro')).toBeVisible()
     expect(screen.container.querySelectorAll('[role="status"]').length).toBeGreaterThan(0)
   })

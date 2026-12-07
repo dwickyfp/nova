@@ -1,7 +1,7 @@
 import { api, apiBase, authHeaders } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 import { parseAssistantEvent, readSseFrames } from "./events";
-import type { NevaAppContext } from "./app-context";
+import type { AstroAppContext } from "./app-context";
 import type {
   AssistantEvent,
   ConsentDecision,
@@ -25,7 +25,7 @@ export type TurnContext = {
   model?: string | null;
   providerId?: string | null;
   /** Versioned, bounded application state for contextual references. */
-  appContext?: NevaAppContext;
+  appContext?: AstroAppContext;
   /** Files the person attached: text as text, PDFs and images as base64. */
   files?: SentFile[];
   /** The chat's approval mode (A6c); the server asks before read-only queries unless it is "always_allow_read_only". */
@@ -39,7 +39,7 @@ export type SentFile = { name: string; mediaType: string; content?: string; uplo
  * Opens one assistant turn and drives the caller's reducer with typed events.
  * Contract: docs/specs/nova-61-agentic-assistant-design.md §4.
  *
- * `fetch` + `ReadableStream` rather than `EventSource`, because Nova's bearer
+ * `fetch` + `ReadableStream` rather than `EventSource`, because LakeSpace's bearer
  * token lives in Zustand and `EventSource` cannot send an Authorization header.
  * No auto-reconnect: a replayed stream could duplicate a tool call.
  *

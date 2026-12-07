@@ -14,7 +14,7 @@ function proposal(before: string, after: string): ProposedRewrite {
     sourceContent: before,
     sql: after,
     hunks: buildRewriteHunks(before, after),
-    sourceMessageId: "neva-1",
+    sourceMessageId: "astro-1",
   };
 }
 

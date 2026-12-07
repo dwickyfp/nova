@@ -535,7 +535,7 @@ function applyEvent(
           turn_state: "error",
         },
       ];
-    // Dashboard changes and Neva's pointer are handled by the dashboard page.
+    // Dashboard changes and Astro's pointer are handled by the dashboard page.
     case "ping":
     case "client_action":
     case "dashboard_changed":

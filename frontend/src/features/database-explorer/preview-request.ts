@@ -6,7 +6,7 @@ function quoteIdentifier(identifier: string) {
 
 /**
  * The preview statement. A relation in another catalog is named in full,
- * `catalog.schema.relation`, and runs without a database context: Nova's
+ * `catalog.schema.relation`, and runs without a database context: LakeSpace's
  * session database lives in its own catalog.
  */
 /** A preview filter: a date column within the last N days, or a column equal to a value. */

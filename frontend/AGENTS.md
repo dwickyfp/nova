@@ -28,7 +28,7 @@ commands run from `frontend/`.
 
 - Add ordinary product screens through the existing router and feature owners.
   If the user explicitly requests a separate app, define its navigation and
-  deployment boundary while reusing Nova's authenticated backend contracts,
+  deployment boundary while reusing LakeSpace's authenticated backend contracts,
   authorization and domain services. A new shell does not create a new source
   of permission or a second metadata write path.
 - Resolve API ownership and request/response contracts before wiring UI actions.
@@ -89,11 +89,11 @@ frames area by area.
   `Responsive ·` frames.
 - **Product names (owner decision, 2026-12-01):** the UI says LakeSpace for the
   product, LakeStudio for Studio (the sidebar item keeps the frame's label
-  "Studio") and Astro for the assistant (formerly Neva). Code identifiers,
+  "Studio") and Astro for the assistant (formerly Astro). Code identifiers,
   routes, API fields, package names and SQL keep their existing names.
 
 For route/page-shell/scroll changes, read the
-[Nova page-layout skill](../skills/lakespace-page-layout/SKILL.md). Console pages
+[LakeSpace page-layout skill](../skills/lakespace-page-layout/SKILL.md). Console pages
 retain a visible header and viewport-bounded content. Use the established
 `Main` modes and flex/minimum-size chain; long content scrolls inside its owning
 region while headers/toolbars remain outside. Use `overflow-x-auto` for tables
@@ -105,7 +105,7 @@ concern: [UI](../.agents/skills/antislop-ui/SKILL.md),
 [accessibility](../.agents/skills/antislop-human/SKILL.md), or
 [responsive layout](../.agents/skills/antislop-layoutmobile/SKILL.md).
 Apply guidance during clear implementation work; explicit audits use audit
-mode. Do not stop to ask which mode applies. Nova design and layout contracts
+mode. Do not stop to ask which mode applies. LakeSpace design and layout contracts
 remain authoritative when generic skill advice conflicts.
 
 Verify loading, empty, error, populated, and detail states; visible actions must

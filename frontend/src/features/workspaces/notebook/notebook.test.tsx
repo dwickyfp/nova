@@ -504,7 +504,7 @@ describe("cell", () => {
     const { screen, onCommand } = await renderCell({ run: run({ status: "failed" }) });
     expect(screen.container.querySelector('[title="Run 3"]')).not.toBeNull();
     await screen.getByRole("button", { name: "Ask Astro" }).click();
-    expect(onCommand).toHaveBeenCalledWith("c1", "ask-neva");
+    expect(onCommand).toHaveBeenCalledWith("c1", "ask-astro");
   });
 
   it("runs but cannot be changed in a view-only workspace", async () => {
@@ -590,7 +590,7 @@ describe("cell", () => {
     await expect.element(screen.getByRole("textbox", { name: "Result name" })).toHaveValue("result_1");
   });
 
-  it("offers to move an older Nova SQL cell to DuckDB", async () => {
+  it("offers to move an older LakeSpace SQL cell to DuckDB", async () => {
     const onEngine = vi.fn();
     const { screen } = await renderCell({ cell: cell({ engine: "nova" }), onEngine });
     await screen.getByRole("button", { name: "Run in DuckDB" }).click();

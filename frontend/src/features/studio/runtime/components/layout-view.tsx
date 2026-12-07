@@ -1,6 +1,6 @@
 /**
- * A page-like answer: the layout program (catalog `nova-layout-1`) drawn with
- * Nova's own components as it streams.
+ * A page-like answer: the layout program (catalog `lakespace-layout-1`) drawn with
+ * LakeSpace's own components as it streams.
  *
  * The server checks every statement before it is sent, so the program holds
  * only verified figures, native `DatavizChart`s and `ResultTable` rows. The
@@ -62,7 +62,7 @@ function Page({ props, renderNode }: { props: Props; renderNode: (value: unknown
   const title = headTitle(children[0]);
   return (
     <article
-      className="nova-layout flex min-w-0 flex-col gap-3 rounded-xl border bg-card px-3.5 py-3"
+      className="lakespace-layout flex min-w-0 flex-col gap-3 rounded-xl border bg-card px-3.5 py-3"
       data-component="Page"
       aria-busy={streaming}
       aria-label={title ?? undefined}
@@ -225,7 +225,7 @@ function GeoMap({ props }: { props: Props }) {
 /** Public places and road routes, fetched and checked when the page was written. */
 function PlaceMap({ props }: { props: Props }) {
   return (
-    <div className="nova-chat-item min-w-0">
+    <div className="lakespace-chat-item min-w-0">
       <Suspense fallback={<p role="status" className="type-body text-muted-foreground">Loading map…</p>}>
         <PlaceMapView {...(props as unknown as PlaceMapProps)} />
       </Suspense>
@@ -503,7 +503,7 @@ export function LayoutView({
   }
   return (
     <PageRuntime.Provider value={runtime}>
-      <div className="nova-chat-item min-w-0" data-catalog={block.catalog_version}>
+      <div className="lakespace-chat-item min-w-0" data-catalog={block.catalog_version}>
         <Renderer
           response={program}
           library={library}

@@ -405,7 +405,7 @@ describe("Studio personal capabilities", () => {
         await expect.element(save).toBeInViewport();
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
         await page.screenshot({
-          path: `__screenshots__/nova-skill-upload-${theme}-${width}.png`,
+          path: `__screenshots__/lakespace-skill-upload-${theme}-${width}.png`,
         });
       }
     }
@@ -468,7 +468,7 @@ describe("Studio personal capabilities", () => {
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
         if (width !== 768)
           await page.screenshot({
-            path: `__screenshots__/nova-capabilities-${theme}-${width}.png`,
+            path: `__screenshots__/lakespace-capabilities-${theme}-${width}.png`,
           });
       }
     }

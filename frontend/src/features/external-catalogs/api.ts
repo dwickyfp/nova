@@ -1,12 +1,12 @@
 import { api } from '@/lib/api-client'
 
-/** A catalog the caller can see, described by the Nova Catalog store. */
+/** A catalog the caller can see, described by the LakeSpace Catalog store. */
 export type CatalogSummary = {
   name: string
   /** `native` for the engine's internal catalog, `external` otherwise. */
   kind: string
   catalog_type: string
-  /** Created through Nova (only these can be dropped from the UI). */
+  /** Created through LakeSpace (only these can be dropped from the UI). */
   managed: boolean
   /** Who first recorded it: `nova`, or `engine` for one made in SQL. */
   source: string

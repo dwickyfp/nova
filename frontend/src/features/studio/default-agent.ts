@@ -1,7 +1,7 @@
 import { SKILL_AUTHOR_ID } from "./skill-document";
 
 /** Per-browser key for the agent the user last chose or chatted with. */
-export const LAST_AGENT_KEY = "nova.studio.lastAgent";
+export const LAST_AGENT_KEY = "lakespace.studio.lastAgent";
 
 export function readLastAgent(): string | null {
   try {

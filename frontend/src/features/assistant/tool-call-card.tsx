@@ -457,7 +457,7 @@ function WorkStepCard({
               <Input
                 ref={passwordRef}
                 type="password"
-                name="neva-new-user-password"
+                name="astro-new-user-password"
                 autoComplete="new-password"
                 required
                 disabled={busy}

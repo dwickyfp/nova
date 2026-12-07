@@ -123,7 +123,7 @@ export type TranscriptTurn = {
   suggestions?: string[];
   error?: string;
   /**
-   * A Nova-initiated turn (the reconsider pass), not something the user asked.
+   * A LakeSpace-initiated turn (the reconsider pass), not something the user asked.
    * It renders as a labelled continuation rather than as a user message.
    */
   origin?: "user" | "reconsider";

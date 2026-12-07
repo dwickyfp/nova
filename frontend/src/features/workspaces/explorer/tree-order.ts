@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
  */
 export type TreeOrder = Readonly<Record<string, readonly string[]>>;
 
-const key = (spaceId: string) => `nova.workspaces.tree-order.${spaceId}`;
+const key = (spaceId: string) => `lakespace.workspaces.tree-order.${spaceId}`;
 
 function read(spaceId: string): TreeOrder {
   try {

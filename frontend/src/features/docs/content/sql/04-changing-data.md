@@ -223,7 +223,7 @@ against the new version. SQLSTATE `08007` means the commit outcome is uncertain.
 Keep the original query ID and use `DESCRIBE QUERY` with that ID after reconnecting.
 A `succeeded` record confirms the commit. If the record says `interrupted`,
 check the same ID again before submitting another MERGE. You can also use the
-original ID for time travel after reconnecting. Once Nova verifies the commit,
+original ID for time travel after reconnecting. Once LakeSpace verifies the commit,
 `AT` reads the source as the MERGE saw it or the target as the MERGE left it.
 `BEFORE` reads the preceding snapshot of the selected table.
 

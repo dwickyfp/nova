@@ -474,7 +474,7 @@ const Map = forwardRef<MapRef, MapProps>(function Map(
     <MapContext.Provider value={contextValue}>
       <div
         ref={containerRef}
-        className={cn("nova-map relative h-full w-full", className)}
+        className={cn("lakespace-map relative h-full w-full", className)}
         aria-label="Map viewport"
         aria-busy={!isLoaded && !failed}
       >

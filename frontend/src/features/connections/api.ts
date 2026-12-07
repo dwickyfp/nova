@@ -12,7 +12,7 @@ export type ConnectorType = SourceType
 export type ConnectionSummary = {
   name: string
   connector_type: string
-  /** `managed`: entered through Nova. `external`: a secret store reference. `none`: not needed. */
+  /** `managed`: entered through LakeSpace. `external`: a secret store reference. `none`: not needed. */
   credential_source: 'managed' | 'external' | 'none' | string
   has_credentials: boolean
   /** A write credential is set: notebooks may write to its catalogs where Ranger allows. */
@@ -84,7 +84,7 @@ export function clearConnectionWriteCredentials(name: string) {
   return api.delete<ConnectionSummary>(`${BASE}/${encodeURIComponent(name)}/write-credentials`)
 }
 
-/** Source types Nova can write to from notebooks. */
+/** Source types LakeSpace can write to from notebooks. */
 export const WRITABLE_TYPES = new Set(['postgres', 'snowflake'])
 
 /** The roles that may create routine loads from a Kafka connection (replaces the list). */

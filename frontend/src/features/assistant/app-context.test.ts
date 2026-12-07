@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { boundAppContext } from "./app-context";
 
-describe("Neva app-context redaction", () => {
+describe("Astro app-context redaction", () => {
   it("scrubs quoted multiword credentials from every free-form context section", () => {
     const poisoned =
       'password="correct horse battery staple" followed by private text';
@@ -99,7 +99,7 @@ describe("page facts and choices", () => {
     capabilities: [],
   };
 
-  it("keeps the page's summary and filter choices for Neva", () => {
+  it("keeps the page's summary and filter choices for Astro", () => {
     const bound = boundAppContext({
       ...base,
       view: {

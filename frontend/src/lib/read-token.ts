@@ -111,7 +111,7 @@ export function readToken(name: string, fallback: string): string {
 /**
  * Reads a token for an explicit mode instead of the live document theme.
  *
- * Monaco themes are defined for both `nova-light` and `nova-dark` in a single
+ * Monaco themes are defined for both `lakespace-light` and `lakespace-dark` in a single
  * call, so reading the current document class is wrong: whichever mode the
  * document happens to be in would be baked into *both* definitions, and the
  * first call (which can run before the theme provider swaps the class) would

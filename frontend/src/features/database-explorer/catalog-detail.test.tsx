@@ -182,7 +182,7 @@ describe('catalog detail view', () => {
   })
 
   it('resolves the renamed default catalog through the explicit fallback', async () => {
-    const renamingNode = catalogNode('Nova Catalog')
+    const renamingNode = catalogNode('LakeSpace Catalog')
     const { container } = await render(
       <QueryClientProvider client={new QueryClient()}>
         <ExplorerDetail

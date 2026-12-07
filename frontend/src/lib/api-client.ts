@@ -38,8 +38,8 @@ export function tokenSecondsLeft(token: string, now = Date.now()): number | null
 let renewing: Promise<boolean> | null = null
 
 /**
- * Exchange the current token for a fresh one while the Nova session is still
- * alive (activity in Nova or in Dataviz keeps it alive). Renewal itself is not
+ * Exchange the current token for a fresh one while the LakeSpace session is still
+ * alive (activity in LakeSpace or in Dataviz keeps it alive). Renewal itself is not
  * activity: an idle session still ends, and then this resolves false.
  */
 export function renewAccessToken(): Promise<boolean> {

@@ -46,7 +46,7 @@ export function useOpenDashboard() {
     const destination = { dashboardId: saved.dashboard_id, workspaceId: saved.workspace_id };
     window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_OPEN, { detail: destination }));
     try {
-      localStorage.setItem("nova.dataviz.native.open", JSON.stringify(destination));
+      localStorage.setItem("lakespace.dataviz.native.open", JSON.stringify(destination));
     } catch {
       // The Dataviz tab already received the event; a reload starts on its list.
     }

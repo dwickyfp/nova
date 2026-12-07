@@ -1,4 +1,4 @@
-// Serve Monaco from Nova's own bundle. The editor package otherwise loads its
+// Serve Monaco from LakeSpace's own bundle. The editor package otherwise loads its
 // code from a public CDN, which leaves the editor blank on a deployment
 // without internet access and adds an outside origin to every SQL session.
 import { loader } from "@monaco-editor/react";

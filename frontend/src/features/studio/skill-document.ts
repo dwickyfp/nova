@@ -13,7 +13,7 @@ export const SKILL_FILE_TYPES: Record<string, string> = {
   yaml: "application/yaml",
   yml: "application/yaml",
 };
-export const SKILL_AUTHOR_ID = "nova-skill-author";
+export const SKILL_AUTHOR_ID = "lakespace-skill-author";
 
 export function skillDocument(skill: Skill): string {
   if (skill.body.trimStart().startsWith("---")) return skill.body;

@@ -143,7 +143,7 @@ describe('reuse a dataset in the shared Data tab', () => {
     await expect.element(screen.getByText('No editable datasets are available on this page.')).toBeVisible()
     await expect.element(screen.getByRole('table', { name: 'Inspected dataset fields' })).not.toBeInTheDocument()
     await expect.element(screen.getByRole('button', { name: 'Add selected revision' })).toBeDisabled()
-    const request = new URL(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0], 'https://nova.invalid')
+    const request = new URL(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0], 'https://lakespace.invalid')
     expect(request.searchParams.get('before_id')).toBe(id(52))
     expect(request.searchParams.get('before_time')).toBe('2026-11-14T00:00:00Z')
     await screen.getByRole('button', { name: 'Reload list' }).click()

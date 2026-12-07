@@ -60,7 +60,7 @@ const fixture: AIUsage = {
     total_tokens: index === 6 ? 10000 : 0,
   })),
   actions: [
-    { ...stats, name: "Nova Studio / Assistant" },
+    { ...stats, name: "LakeStudio / Assistant" },
     {
       ...stats,
       name: "AI_COMPLETE",
@@ -101,7 +101,7 @@ const fixture: AIUsage = {
     at: "2026-09-25T10:00:00Z",
     user_name: "analyst-a",
     source: "assistant",
-    action: "Nova Studio / Assistant",
+    action: "LakeStudio / Assistant",
     model: "test-model",
     input_tokens: 100,
     output_tokens: 20,
@@ -175,7 +175,7 @@ async function mount({
         >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="shrink-0 border-b p-3">
-              Nova console test header
+              LakeSpace console test header
             </header>
             <Main fixed fluid className="min-h-0 p-0">
               <div className="minimal-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
