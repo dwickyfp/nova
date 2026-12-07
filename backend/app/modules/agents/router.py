@@ -846,19 +846,13 @@ async def _single_read(sql: str, user: dict, database: str | None) -> bool:
     from app.sql_frontend.engine import current_engine
 
     engine = current_engine()
-    if engine.analyzes_statements:
-        analysis = await policy.analyze_as_caller(
-            sql, user=user, database=database, engine=engine
-        )
-        if analysis is None or analysis.error is not None or len(analysis.statements) != 1:
-            return False
-        classification, _ = policy.classify_analysis(sql, analysis)
-        return classification == "read_only"
-    from app.common.sql_guard import split_sql_statements
-
-    statements = split_sql_statements(sql)
-    classification, _ = policy.classify_statements(statements)
-    return len(statements) == 1 and classification == "read_only"
+    analysis = await policy.analyze_as_caller(
+        sql, user=user, database=database, engine=engine
+    )
+    if analysis is None or analysis.error is not None or len(analysis.statements) != 1:
+        return False
+    classification, _ = policy.classify_analysis(sql, analysis)
+    return classification == "read_only"
 
 
 @router.post(

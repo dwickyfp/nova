@@ -438,6 +438,7 @@ async def test_no_automatic_seed_is_derived_from_failed_or_unbounded_execution(m
     assert not outcome.ok and outcome.business_result is None
 
 
+@pytest.mark.requires_gateway
 async def test_time_context_is_durable_before_query(monkeypatch):
     from app.modules.assistant.service import LoopContext
     from app.modules.assistant.tools import ToolInvocation

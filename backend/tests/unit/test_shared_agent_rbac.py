@@ -112,6 +112,7 @@ async def test_shared_semantic_model_uses_owner_metadata_but_caller_sql(monkeypa
     ]
 
 
+@pytest.mark.requires_gateway
 def test_city_question_preserves_explicit_forbidden_city_filter() -> None:
     definition = parse_ossie(
         (Path(__file__).resolve().parents[3] / "workspace/rbac_city_demo/city_sales.ossie.yaml")

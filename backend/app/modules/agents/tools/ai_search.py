@@ -7,7 +7,6 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.core.security import session_can_connect
 from app.modules.agents.resources import scoped_filters
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
@@ -54,7 +53,7 @@ class AISearchTool:
 
     async def run(self, invocation: ToolInvocation, context: Any) -> ToolOutcome:
         user = getattr(context, "user", None) or {}
-        if not user.get("username") or not session_can_connect(user.get("encrypted_password")):
+        if not user.get("username"):
             return ToolOutcome(ok=False, summary="", error="User connection unavailable")
         name = invocation.arguments.get("index")
         if not isinstance(name, str) or not name:

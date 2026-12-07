@@ -194,38 +194,3 @@ def _row(identity, schema):
         "id": identity, "name": "raw", "database_name": "db", "schema_name": schema,
         "storage_connection": "production", "base_prefix": "db/raw",
     }
-
-
-@pytest.mark.usefixtures("fake_metadata_db")
-async def test_a_missing_stage_is_named_as_written(monkeypatch):
-    service = _stage_service(monkeypatch, [_row("s1", "default")])
-    [result] = await service.execute_statements(
-        sql="SELECT * FROM @nostage_here/x.csv", username="alice", encrypted_password="enc",
-        role="analyst", database="db",
-    )
-    assert result.error == "Stage 'nostage_here' not found in db"
-    assert result.error_code == "stage_not_found"
-    assert "__nova_stage_" not in str(result.warnings)
-
-
-@pytest.mark.usefixtures("fake_metadata_db")
-async def test_a_missing_stage_without_a_database_says_so(monkeypatch):
-    service = _stage_service(monkeypatch, [_row("s1", "default")])
-    [result] = await service.execute_statements(
-        sql="SELECT * FROM @nostage_here/x.csv", username="alice", encrypted_password="enc",
-        role="analyst",
-    )
-    assert result.error == "Stage 'nostage_here' not found (no database is selected)"
-    assert result.error_code == "stage_not_found"
-
-
-@pytest.mark.usefixtures("fake_metadata_db")
-async def test_an_ambiguous_stage_is_named_as_written(monkeypatch):
-    service = _stage_service(monkeypatch, [_row("s1", "default"), _row("s2", "other")])
-    [result] = await service.execute_statements(
-        sql="SELECT * FROM @raw/x.csv", username="alice", encrypted_password="enc",
-        role="analyst", database="db",
-    )
-    assert result.error.startswith("Stage 'raw' matches more than one stage in db")
-    assert result.error_code == "stage_ambiguous"
-    assert "__nova_stage_" not in result.error

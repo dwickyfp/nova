@@ -36,7 +36,6 @@ from .links import ENTITY, SEMANTIC_VIEW, LinkRepository, link_repo
 from .metadata import MetadataRepository, metadata_repo
 from .metadata_schemas import (
     AnnotationWrite,
-    LineageNode,
     LineageResponse,
     LinkedOwner,
     SearchHit,
@@ -426,40 +425,9 @@ class GovernanceService:
         self, securable_id: str, user: dict, live_name: tuple[str, str, str] | None = None,
     ) -> LineageResponse:
         from app.modules.catalog.native_lineage import lookup
-        from app.sql_frontend.engine import current_engine
-
-        if current_engine().records_catalog_lineage is True:
-            if live_name is not None and relation_id(*live_name) != securable_id:
-                raise MetadataNotFound()
-            return await lookup(user, securable_id, live_name)
-        view = CallerView(user)
-        row = await self._visible(securable_id, view)
-        if not row.is_relation:
-            raise MetadataInvalid("Lineage is recorded between tables and views")
-        edges = await self.edges.edges_of(row.id)
-        other_ids = [
-            edge["source_id"] if edge["target_id"] == row.id else edge["target_id"]
-            for edge in edges
-        ]
-        known = {item.id: item for item in await self.securables.get_many(other_ids)}
-        upstream: list[LineageNode] = []
-        downstream: list[LineageNode] = []
-        for edge, other_id in zip(edges, other_ids, strict=True):
-            name = edge["source_name"] if other_id == edge["source_id"] else edge["target_name"]
-            other = known.get(other_id) or _unregistered(other_id, name)
-            if other is None or not await view.can_see(other):
-                continue
-            node = LineageNode(
-                id=other.id,
-                full_name=other.full_name,
-                status=_status(other),
-                statement_kind=edge["statement_kind"],
-                last_seen_at=edge.get("last_seen_at"),
-            )
-            (upstream if edge["target_id"] == row.id else downstream).append(node)
-        return LineageResponse(
-            id=row.id, full_name=row.full_name, upstream=upstream, downstream=downstream
-        )
+        if live_name is not None and relation_id(*live_name) != securable_id:
+            raise MetadataNotFound()
+        return await lookup(user, securable_id, live_name)
 
 
 def _safe_error(error: str) -> str:
@@ -471,17 +439,6 @@ def _safe_error(error: str) -> str:
         return redact_sql_credentials(error)[:1000]
     except Exception:  # noqa: BLE001 - never let redaction drop the audit row
         return "Error details withheld: they could not be redacted"
-
-
-def _unregistered(securable_id: str, name: str) -> Securable | None:
-    """A lineage endpoint the sync has not registered yet, by its recorded name."""
-    parts = name.split(".", 2)
-    if len(parts) != 3:
-        return None
-    return Securable(
-        id=securable_id, securable_type="table", catalog_name=parts[0],
-        database_name=parts[1], object_name=parts[2],
-    )
 
 
 def _rank(row: Securable, term: str | None, why: set[str]) -> tuple:

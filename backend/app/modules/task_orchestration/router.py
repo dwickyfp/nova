@@ -984,9 +984,7 @@ async def _table_uses(
     from app.sql_frontend.engine import current_engine
 
     engine = current_engine()
-    if engine.analyzes_statements:
-        return await _gateway_table_uses(tasks, user, engine)
-    return _grammar_table_uses(tasks)
+    return await _gateway_table_uses(tasks, user, engine)
 
 
 #: The written object kinds a graph's "Writes" shows.

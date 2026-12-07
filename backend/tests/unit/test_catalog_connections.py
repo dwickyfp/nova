@@ -195,6 +195,7 @@ async def _managed(svc):
     )
 
 
+@pytest.mark.requires_gateway
 async def test_non_admin_is_refused_and_audited_before_any_credential_is_read(audits, engine):
     svc = _service()
     await _managed(svc)
@@ -216,6 +217,7 @@ async def test_non_admin_is_refused_and_audited_before_any_credential_is_read(au
     assert len(denied) == 6 and all(a["user_name"] == "alice" for a in denied)
 
 
+@pytest.mark.requires_gateway
 async def test_managed_connection_never_shows_endpoint_reference_or_credentials(audits):
     svc = _service()
     summary = await _managed(svc)
@@ -246,6 +248,7 @@ async def test_create_needs_exactly_one_credential_source(audits):
     assert audits[-1]["status"] == "ERROR"
 
 
+@pytest.mark.requires_gateway
 async def test_duplicate_connection_is_an_error_unless_if_not_exists(audits):
     svc = _service()
     await _managed(svc)
@@ -256,6 +259,7 @@ async def test_duplicate_connection_is_an_error_unless_if_not_exists(audits):
     assert again is not None and svc.repo.rows["pg_shop"]["database_name"] == "shop"
 
 
+@pytest.mark.requires_gateway
 async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connection(
     audits, engine
 ):
@@ -278,6 +282,7 @@ async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connect
     assert summary is not None and summary.catalogs == ["pg_x"]
 
 
+@pytest.mark.requires_gateway
 async def test_foreign_catalog_needs_entered_credentials(audits, engine):
     svc = _service()
     await svc.create(name="pg_shop", connector_type="postgres", endpoint="pg/shop",
@@ -309,6 +314,7 @@ async def test_external_reference_is_resolved_only_at_create(audits, engine, mon
     assert "'jdbc_uri' = 'jdbc:mariadb://sr-fe:9031'" in engine.await_args.args[0]
 
 
+@pytest.mark.requires_gateway
 async def test_a_connection_of_a_retired_type_cannot_back_a_new_catalog(audits, engine):
     svc = _service()
     await svc.create(name="pg_shop", connector_type="postgres", endpoint="pg/shop",
@@ -319,6 +325,7 @@ async def test_a_connection_of_a_retired_type_cannot_back_a_new_catalog(audits, 
     engine.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_engine_refusal_is_audited_and_nothing_is_recorded(audits, engine):
     engine.side_effect = CatalogError("Access denied; you need CREATE EXTERNAL CATALOG")
     svc = _service()
@@ -330,6 +337,7 @@ async def test_engine_refusal_is_audited_and_nothing_is_recorded(audits, engine)
     assert audits[-1]["status"] == "ERROR"
 
 
+@pytest.mark.requires_gateway
 async def test_a_connection_in_use_cannot_be_dropped(audits, engine):
     svc = _service()
     await _managed(svc)
@@ -534,6 +542,7 @@ def client():
     return TestClient(app)
 
 
+@pytest.mark.requires_gateway
 def test_rest_create_takes_write_only_credentials_and_returns_no_secret(client, monkeypatch):
     svc = _service()
     monkeypatch.setattr(connections, "write_audit_log", AsyncMock())
@@ -587,6 +596,7 @@ def test_rest_maps_refusals_to_403_and_bad_input_to_400(client, monkeypatch):
 # ── Unmodified consumers: QueryService and the MySQL proxy ────────────────
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("proxy", [False, True])
 @pytest.mark.parametrize(
     ("sql", "method"),
@@ -602,7 +612,7 @@ async def test_catalog_ddl_runs_through_query_service_and_proxy(monkeypatch, pro
     from app.modules.query.service import QueryService, query_service
     from app.proxy.executor import ProxyQueryExecutor
     from app.proxy.session import SessionState
-    from app.sql_frontend.capabilities.starrocks import EngineCapabilities
+    from app.sql_frontend.engine.capabilities import EngineCapabilities
 
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
     monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
@@ -627,6 +637,7 @@ async def test_catalog_ddl_runs_through_query_service_and_proxy(monkeypatch, pro
     repository.execute_as_user.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_a_write_credential_is_kept_apart_and_never_shown(audits):
     svc = _service()
     await _managed(svc)
@@ -641,6 +652,7 @@ async def test_a_write_credential_is_kept_apart_and_never_shown(audits):
     assert cleared is not None and not cleared.writable
 
 
+@pytest.mark.requires_gateway
 async def test_only_an_admin_sets_a_write_credential_and_only_where_writes_exist(audits):
     svc = _service()
     await _managed(svc)

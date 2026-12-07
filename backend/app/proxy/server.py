@@ -32,7 +32,6 @@ from app.observability.metrics import (
 )
 from app.proxy import engine_login
 from app.proxy.connection import ProxyConnection
-from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +82,7 @@ class MySQLProxyServer:
         On the gateway engine the proxy signs clients in over TLS only, so it
         does not start without its certificate and key (``ProxyTLSError``).
         """
-        if self._tls is None and current_engine().name == "nova":
+        if self._tls is None:
             self._tls = engine_login.tls_context()
         self._server = await asyncio.start_server(
             self._on_client,

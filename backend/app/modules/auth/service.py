@@ -69,7 +69,7 @@ ER_ACCESS_DENIED = 1045
 
 
 def _on_nova() -> bool:
-    return current_engine().name == "nova"
+    return True
 
 
 class AuthService:
@@ -480,8 +480,8 @@ class AuthService:
             username,
             "",
             roles,
-            default_role=user.default_role,
-            active_role=user.default_role,
+            default_role=default_role,
+            active_role=default_role,
             credential_epoch=credential_epoch,
         )
         if not user.must_change_password:

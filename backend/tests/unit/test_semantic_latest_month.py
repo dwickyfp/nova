@@ -22,6 +22,7 @@ LATEST_MONTH = {
 }
 
 
+@pytest.mark.requires_gateway
 def test_latest_month_plan_compiles_to_the_last_month_with_data():
     model = guided_model()
     plan = SemanticPlan.from_dict(LATEST_MONTH)
@@ -32,6 +33,7 @@ def test_latest_month_plan_compiles_to_the_last_month_with_data():
     assert "CURRENT_DATE" not in sql
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "question",
     ["What is the latest month with data for revenue?", "収益データがある最新の月は？"],
@@ -72,6 +74,7 @@ async def test_latest_month_does_not_bypass_clarification_rule():
     provider.resolve.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 def test_sales_ossie_latest_month_compiles_with_filtered_metric():
     source = Path(__file__).parents[3] / "workspace/sales_agent/nova_sales_360.ossie.yaml"
     parsed = parse_ossie(source.read_text())
@@ -86,6 +89,7 @@ def test_sales_ossie_latest_month_compiles_with_filtered_metric():
     assert "ORDER BY `order_date` DESC\nLIMIT 1" in sql
 
 
+@pytest.mark.requires_gateway
 def test_expression_parser_accepts_spacing_but_rejects_comments():
     parse_expression("sales.order_status <> 'Cancelled'")
     with pytest.raises(SemanticPlanError, match="Comments are not allowed"):

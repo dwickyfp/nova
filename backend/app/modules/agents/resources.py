@@ -91,7 +91,7 @@ def table_bindings(bindings: dict | None) -> dict[str, frozenset[str]]:
 
 async def table_columns(user: dict, name: Any) -> tuple[str, ...]:
     """A table's column names, read from the catalog as ``user`` with their role."""
-    from app.core.security import session_can_connect, session_password
+    from app.core.security import session_password
     from app.modules.query.service import delegated_connection_for
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.selection import current_engine
@@ -99,8 +99,6 @@ async def table_columns(user: dict, name: Any) -> tuple[str, ...]:
 
     encrypted = str(user.get("encrypted_password") or "")
     delegated = delegated_connection_for(str(user["username"]))
-    if delegated is None and not session_can_connect(encrypted):
-        raise HTTPException(401, "Sign in again to check table access")
     context = ExecutionContext(
         username=str(user["username"]), role=user.get("active_role"),
         session_id=user.get("session_id"),

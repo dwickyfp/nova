@@ -19,6 +19,7 @@ async def run(tool):
                        arguments={"question": "Revenue by city"}),
         LoopContext(user_name="alice", user={**USER, "security_context_version": 7}),
     )
+@pytest.mark.requires_gateway
 async def test_successful_published_execution_has_unknown_freshness_without_watermark(monkeypatch):
     tool, provider, execute = setup_tool(monkeypatch, _plan(dimensions=["city"]))
     tool._resolve_model.return_value.update(
@@ -37,6 +38,7 @@ async def test_successful_published_execution_has_unknown_freshness_without_wate
     assert '"confidence"' not in dumps(outcome.envelope(tool_name="semantic_query"))
     provider.complete.assert_awaited_once()
     assert execute.await_args.kwargs["security_context_version"] == 7
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("results, expected", [
     ([QueryResult(columns=["total_revenue"], rows=[[100]], truncated=True)], "truncated"),
     ([QueryResult(columns=["total_revenue"], rows=[[n] for n in range(51)])], "truncated"),
@@ -50,6 +52,7 @@ async def test_fetch_and_preview_bounds_reduce_coverage(monkeypatch, results, ex
     outcome = await run(tool)
     assert outcome.evidence["health"]["facts"]["coverage"] == expected
     assert outcome.evidence["health"]["label"] in {"limited", "insufficient"}
+@pytest.mark.requires_gateway
 async def test_clarification_and_execution_failure_never_claim_strong_evidence(monkeypatch):
     from app.modules.agents.repository import agent_repository
 

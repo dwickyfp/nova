@@ -1,16 +1,11 @@
-from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
 
-from app.core import database
-from app.core import database as core_database
-from app.modules.task_orchestration import access, router
-from app.modules.task_orchestration.credentials import CredentialUnavailable
+from app.modules.task_orchestration import router
 from app.modules.task_orchestration.dag import GraphState
 from app.modules.task_orchestration.ddl import parse_create_task
-from app.modules.task_orchestration.execution import DelegateExecutor
 from app.modules.task_orchestration.lowering import TaskLoweringError, persist_lowered_task
 from app.modules.task_orchestration.worker import GraphRunJob, GraphRunWorker
 from tests.unit.test_task_ddl_lowering import FakeLoweringRepository
@@ -118,24 +113,6 @@ def test_mixed_or_unowned_graph_cannot_run(role_api, role):
     assert client.post("/api/v1/task-orchestration/graphs/db1.default.root/runs").status_code == 409
 
 
-async def test_live_role_check_does_not_trust_cached_assignment(monkeypatch):
-    @asynccontextmanager
-    async def connection(*args, **kwargs):
-        yield object()
-
-    monkeypatch.setattr(access, "session_password", lambda value: "transient")
-    monkeypatch.setattr(database.db, "user_conn", connection)
-    activate = AsyncMock(side_effect=PermissionError("revoked secret-detail"))
-    from app.modules.access_control.role_activation import role_activation_service
-
-    monkeypatch.setattr(role_activation_service, "activate", activate)
-    with pytest.raises(HTTPException) as exc:
-        await access.verify_active_role({**caller(), "encrypted_password": "encrypted"})
-    assert exc.value.status_code == 403
-    assert "secret-detail" not in exc.value.detail
-    activate.assert_awaited_once()
-
-
 @pytest.mark.parametrize("change", ["ownership", "mixed", "binding", "missing_snapshot"])
 async def test_queued_run_rechecks_ownership_and_service_binding(monkeypatch, change):
     repo = WorkerRepository()
@@ -180,40 +157,3 @@ async def test_dependency_requires_same_role_before_metadata_write(monkeypatch, 
         with pytest.raises(TaskLoweringError, match="owner role"):
             await persist_lowered_task(child, created_by="bob", owner_role="analyst")
         assert len(repo.tasks) == 1 and repo.edges == []
-
-
-@pytest.mark.parametrize("session", [None, {"username": "mallory", "encrypted_password": "x"}])
-async def test_manual_session_expired_or_wrong_user_never_delegates(monkeypatch, session):
-    from app.modules.task_orchestration import execution
-
-    monkeypatch.setattr(execution.session_store, "get", AsyncMock(return_value=session))
-    connect = AsyncMock()
-    monkeypatch.setattr(core_database.db, "user_conn", connect)
-    executor = DelegateExecutor(None, impersonation_user="worker", impersonation_password="secret")
-    with pytest.raises(CredentialUnavailable, match="session expired"):
-        async with executor._owner_conn("bob", "exact-session"):
-            pytest.fail("No connection should be opened")
-    connect.assert_not_called()
-
-
-async def test_manual_uses_exact_session_and_authenticated_account(monkeypatch):
-    from app.modules.task_orchestration import execution
-
-    lookup = AsyncMock(return_value={"username": "bob", "encrypted_password": "cipher"})
-    monkeypatch.setattr(execution.session_store, "get", lookup)
-    monkeypatch.setattr(execution, "session_password", lambda value: "ephemeral")
-    calls = []
-
-    @asynccontextmanager
-    async def connect(username, password):
-        calls.append((username, password))
-        yield "user-connection"
-
-    monkeypatch.setattr(core_database.db, "user_conn", connect)
-    executor = DelegateExecutor(
-        None, impersonation_user="worker", impersonation_password="worker-secret"
-    )
-    async with executor._owner_conn("bob", "exact-session") as conn:
-        assert conn.principal == "bob" and conn.handle == "user-connection"  # a port session
-    lookup.assert_awaited_once_with("exact-session")
-    assert calls == [("bob", "ephemeral")]

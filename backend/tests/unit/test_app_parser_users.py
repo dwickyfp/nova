@@ -29,8 +29,6 @@ _HELPERS = "imports run_sql_cpu or parsing_scope only; parses nothing"
 
 #: Module -> what keeps its parse off LakeSpace, or why it stays to step 11.
 RECORDED: dict[str, str] = {
-    "main.py": "warm_parser runs only on StarRocks",
-    "proxy/__main__.py": "warm_parser runs only on StarRocks",
     "modules/agents/resources.py":
         "the TableName model only; columns come from the engine's catalog provider",
     "modules/agents/tools/table_query.py":
@@ -59,19 +57,11 @@ RECORDED: dict[str, str] = {
     "modules/catalog/lineage.py":
         "the legacy harvester reads nothing once the drain is sealed, and native "
         "lineage refuses an unsealed drain",
-    "modules/catalog/lineage_drain.py":
-        "drains the legacy audit log before the switch; nothing on LakeSpace afterwards",
     "modules/llm_functions/service.py":
         "function_body_matches compares StarRocks global UDFs (R9); deleted at step 11",
     "modules/migration/service.py":
         "the StarRocks Migration Connector's FILES() allowance; lakespace-migrate "
         "moves tables to LakeSpace",
-    "modules/ml_engine/service.py":
-        "prepare_stream_sql only where the engine does not analyze statements",
-    "modules/monitoring/ai_usage.py":
-        "LakeSpace counts AI calls from the gateway's AI_FUNCTION audit events",
-    "modules/ontology/evidence/discovery.py":
-        "join pairs from analyze where analyzes_statements",
     "modules/pipes/definition.py": "R8: pipes run on the gateway (pipes/gateway.py)",
     "modules/pipes/sql.py": "R8: pipes run on the gateway (pipes/gateway.py)",
     "modules/pipes/storage.py": "R8: pipes run on the gateway (pipes/gateway.py)",
@@ -89,14 +79,8 @@ RECORDED: dict[str, str] = {
     "modules/query/worksheet_session.py":
         "held runs and remembered settings are StarRocks only; a LakeSpace script "
         "discards remembered state",
-    "modules/query_autopilot/acceptance.py":
-        "patched-FE acceptance, refused where native_structure()",
-    "modules/query_autopilot/actions.py":
-        "AnalyzeAutopilotQuery where native_structure(); local shapes on StarRocks",
     "modules/query_autopilot/engine_state.py":
         "gateway samples where analyzes_autopilot; local fingerprints on StarRocks",
-    "modules/query_autopilot/evidence.py":
-        "quote_path only, which splits names without the grammar",
     "modules/query_autopilot/payloads.py":
         "eligible_sample runs only without a gateway workload digest",
     "modules/query_autopilot/service.py":
@@ -117,9 +101,6 @@ RECORDED: dict[str, str] = {
         "where binds_dataset_queries",
     "modules/viz/dataset_service.py":
         "the gateway describes and binds dataset sources where binds_dataset_queries",
-    "modules/viz/studio_publish.py":
-        "source databases from the gateway's resolved relations where "
-        "binds_dataset_queries",
     "proxy/connection.py":
         "prepared statements are checked with analyze on the held gateway session",
     "proxy/executor.py":

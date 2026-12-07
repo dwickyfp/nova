@@ -6,7 +6,6 @@ import asyncio
 import re
 from typing import Any
 
-from app.core.security import session_can_connect
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
 from app.modules.agents.semantic.ir import SemanticModelIR
 
@@ -19,7 +18,7 @@ async def search_literal_candidates(
 
     user = getattr(context, "user", None) or {}
     tokens = re.findall(r"[\w]+", literal.lower())[:8]
-    if not tokens or not session_can_connect(user.get("encrypted_password")):
+    if not tokens:
         return {}
     output: dict[str, list[str]] = {}
     fields = [
@@ -78,7 +77,7 @@ async def field_values(
     tokens = [token for token in dict.fromkeys(
         re.findall(r"\w+", " ".join(words).lower())) if len(token) > 1][:8]
     if (field is None or not field.search_strategy or field.kind.value != "dimension"
-            or not tokens or not session_can_connect(user.get("encrypted_password"))):
+            or not tokens):
         return []
     dataset = model.dataset(field.dataset)
     if dataset is None or not re.fullmatch(r"`?[A-Za-z_][\w$ ]*`?", field.expression):

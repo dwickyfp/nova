@@ -41,7 +41,6 @@ from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.feature_store import (
     FeatureRunRefused,
     FeatureSchedule,
-    _admin,
     _audit,
     _column_stats,
     _literal,
@@ -451,15 +450,7 @@ class FeatureRuns:
         local = now.astimezone(_zone()).date()
         day = local - timedelta(days=1)
         try:
-            if gateway_store.on_gateway():
-                count = await _owner_count_for_day(view, day.isoformat(), local.isoformat())
-            else:
-                column = quote_identifier(view["event_timestamp"])
-                result = await _admin().execute(
-                    f"SELECT COUNT(*) FROM {quote_source(view['source_relation'])} "
-                    f"WHERE {column}>='{day.isoformat()}' AND {column}<'{local.isoformat()}'"
-                )
-                count = int(result["rows"][0][0])
+            count = await _owner_count_for_day(view, day.isoformat(), local.isoformat())
         except Exception:
             return None
         if count:
@@ -468,44 +459,8 @@ class FeatureRuns:
 
     async def _verify(self, view: dict, run: dict, actor) -> None:
         """A stalled run is finished from what the engine holds, never rebuilt."""
-        if gateway_store.on_gateway():
-            await self._verify_on_gateway(view, run, actor)
-            return
-        table = f"FV_{view['id'].replace('-', '')}_V{run['version']}"
-        relation = feature_store._physical(view["id"], int(run["version"]))
-        try:
-            found = await _admin().execute(
-                "SELECT COUNT(*) FROM information_schema.tables "
-                f"WHERE TABLE_SCHEMA='_NOVA_FEATURES' AND TABLE_NAME={_literal(table)}"
-            )
-            exists = int(found["rows"][0][0]) > 0
-            count = None
-            stats = None
-            if exists:
-                features = view["feature_columns"]
-                measured = await _admin().execute(
-                    "SELECT COUNT(*)"
-                    + "".join(f",COUNT({quote_identifier(column)})" for column in features)
-                    + f" FROM {relation}"
-                )
-                counts = [int(value or 0) for value in measured["rows"][0]]
-                count = counts[0] or None
-                if count:
-                    types = await feature_store._starrocks_types(view["id"], int(run["version"]))
-                    stats = _column_stats(features, counts, types)
-        except Exception as exc:
-            logger.warning("Feature run verification failed: %s", type(exc).__name__)
-            return
-        async with intelligence_metadata(actor) as repo:
-            await repo.finish_feature_view_version(
-                view["name"],
-                int(run["version"]),
-                row_count=count,
-                error=None if count else "The run stopped before it finished.",
-                column_stats=stats,
-            )
-        if not count:
-            await feature_store._discard(relation, {})
+        await self._verify_on_gateway(view, run, actor)
+        return
 
     async def _verify_on_gateway(self, view: dict, run: dict, actor) -> None:
         """Finish a stalled run from the table the owner's session reads.

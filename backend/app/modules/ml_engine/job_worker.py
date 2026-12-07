@@ -15,7 +15,7 @@ from app.common.audit import write_audit_log
 from app.core.config import settings
 from app.core.metadata_scope import acting_as_sync
 from app.core.redis import session_store
-from app.core.security import session_can_connect, session_password
+from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.ml_engine.execution.progress import TrainingProgress
 from app.modules.ml_engine.execution.progress import current as training_tracker
@@ -114,7 +114,6 @@ class MLJobWorker:
             not session_id
             or session_fingerprint(session_id) != job["session_fingerprint"]
             or not session
-            or not session_can_connect(session.get("encrypted_password"))
             or session.get("username") != job["actor"]
             or session.get("active_role") != job["active_role"]
             or int(session.get("security_context_version") or 1)

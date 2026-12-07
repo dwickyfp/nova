@@ -7,6 +7,7 @@ from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentia
 from app.modules.query.repository import QueryResult
 from app.proxy.executor import ProxyQueryExecutor
 from app.proxy.session import SessionState
+from tests.unit.single_engine import starrocks_path
 
 
 @pytest.mark.parametrize("secret", ["sentinel-key", 'sentinel-"quoted-tail', "sentinel-\\tail"])
@@ -50,6 +51,7 @@ def test_malformed_json_credential_refuses_readback():
         redact_sql_credentials('{"api_key":unquoted-secret}')
 
 
+@starrocks_path
 async def test_udf_registration_failure_cannot_echo_resolved_config(monkeypatch, caplog):
     import hashlib
     import json

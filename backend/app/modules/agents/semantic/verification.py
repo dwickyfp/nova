@@ -8,17 +8,8 @@ from app.modules.agents.semantic.expressions import walk
 from app.modules.agents.semantic.planning import SemanticPlanError
 
 
-def gateway_verifies() -> bool:
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().verifies_semantic_queries
-
-
 async def verify_as_caller(expected: str, supplied: str, user: dict | None,
                            database: str | None) -> None:
-    if not gateway_verifies():
-        verify_sql_compatibility(expected, supplied)
-        return
     from app.modules.access_control.security_context import SecurityContext
     from app.sql_frontend.engine import current_engine
 

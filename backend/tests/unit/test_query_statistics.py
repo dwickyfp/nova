@@ -15,6 +15,7 @@ import pytest
 
 from app.core.exceptions import StarRocksError
 from app.modules.query.repository import QueryResult
+from tests.unit.single_engine import starrocks_path
 
 QUERY_ID = "0193a3c0-0000-7000-8000-000000000001"
 OTHER_ID = "0193a3c0-0000-7000-8000-000000000002"
@@ -117,7 +118,7 @@ def run(monkeypatch):
         monkeypatch.setattr(query_service, "_repo", Repo())
         monkeypatch.setattr(query_service, "_resolve_stage_refs", stage_refs)
         monkeypatch.setattr(query_service, "_detect_csv_params", csv_params)
-        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
         monkeypatch.setattr(service_module, "write_audit_log", no_audit)
         app = FastAPI()
         register_exception_handlers(app)
@@ -131,6 +132,7 @@ def run(monkeypatch):
     return _run
 
 
+@starrocks_path
 def test_on_nova_the_statement_carries_its_engine_record_read_as_the_caller(run):
     gateway = FakeGateway()
     body = run(engine=gateway)[0]
@@ -148,6 +150,7 @@ def test_on_nova_the_statement_carries_its_engine_record_read_as_the_caller(run)
     assert gateway.calls == [("analyst", f"DESCRIBE QUERY '{QUERY_ID}'", "analyst")]
 
 
+@starrocks_path
 def test_function_calls_pass_through_when_the_engine_reports_them(run, monkeypatch):
     # The optional engine contract: a `function_calls` column on DESCRIBE QUERY.
     monkeypatch.setattr(
@@ -163,18 +166,7 @@ def test_function_calls_pass_through_when_the_engine_reports_them(run, monkeypat
     assert body["statistics"]["function_calls"] == {"sales_db.net_revenue": 4100}
 
 
-def test_on_starrocks_no_record_is_read(run):
-    class StarRocks(FakeGateway):
-        def __init__(self):
-            super().__init__()
-            self.name = "starrocks"
-
-    engine = StarRocks()
-    body = run(engine=engine)[0]
-    assert body["statistics"] is None
-    assert engine.calls == []
-
-
+@starrocks_path
 @pytest.mark.parametrize(
     "gateway",
     [
@@ -191,6 +183,7 @@ def test_a_record_that_cannot_be_read_leaves_the_statement_as_it_ran(run, gatewa
     assert body["statistics"] is None
 
 
+@starrocks_path
 def test_without_an_engine_query_id_nothing_is_read(run):
     gateway = FakeGateway()
     body = run(engine=gateway, query_ids=())[0]

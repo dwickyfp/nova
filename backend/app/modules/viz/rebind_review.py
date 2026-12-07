@@ -16,7 +16,6 @@ from app.modules.viz.contracts.datasets import DatasetDefinition, DatasetField
 from app.modules.viz.dataset_service import native_dataset_service
 from app.modules.viz.document_service import document_transaction
 from app.modules.viz.documents import canonical
-from app.sql_frontend.engine import current_engine
 
 
 class Approval(Contract):
@@ -97,10 +96,6 @@ async def review(
     approval: Approval | None = None,
 ) -> dict:
     """Inspect as the owner, then compare and record the approved proposal in a short PG unit."""
-    if current_engine().binds_dataset_queries is not True:
-        raise LakeSpaceException(
-            "Review requires a caller-bound gateway inspection", status_code=409
-        )
     async with document_transaction(
         user, action="REBIND_REVIEW", identity=identity, read_only=True
     ) as repo:

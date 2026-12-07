@@ -1,10 +1,10 @@
 """Explorer insights over orchestration graphs: next run, table uses, stream consumers."""
-
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
 
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_task_orchestration_api import (  # noqa: F401 - autouse fixtures
     FakeRepository,
     alice,
@@ -33,6 +33,7 @@ def _repo() -> FakeRepository:
     return repo
 
 
+@starrocks_path
 def test_graph_insights_name_tables_and_next_run_without_sql() -> None:
     client = make_client(_repo(), alice())
     body = client.get("/api/v1/task-orchestration/graphs/db1.default.rollup/insights").json()

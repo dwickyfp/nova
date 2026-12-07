@@ -13,7 +13,6 @@ import re
 from typing import Any
 
 from app.common.sql_guard import redact_sql_credentials, split_sql_statements
-from app.core.security import session_can_connect
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 from app.sql_frontend.engine import current_engine
@@ -86,21 +85,11 @@ class ValidateSQLTool:
         sql = invocation.arguments.get("sql")
         if not isinstance(sql, str):
             return ToolOutcome(ok=False, summary="", error="SQL is required.")
-        if current_engine().analyzes_statements:
-            try:
-                checks, verified = await _check_on_engine(sql, context)
-            except Exception:
-                return ToolOutcome(ok=False, summary="", error="SQL could not be checked safely.")
-            valid, problem = all(c["valid"] for c in checks), None
-        else:
-            try:
-                checks = check_sql(sql)
-            except Exception:
-                return ToolOutcome(ok=False, summary="", error="SQL could not be checked safely.")
-            valid = all(c["valid"] for c in checks)
-            verified, problem = (
-                await _plan_as_caller(sql, context) if valid and len(checks) == 1 else (False, None)
-            )
+        try:
+            checks, verified = await _check_on_engine(sql, context)
+        except Exception:
+            return ToolOutcome(ok=False, summary="", error="SQL could not be checked safely.")
+        valid, problem = all(c["valid"] for c in checks), None
         if problem:
             checks[0]["valid"] = False
             checks[0]["errors"] = [problem]
@@ -135,58 +124,6 @@ _TABLE_FUNCTION = re.compile(
 )
 #: A planning check is bounded; a slow catalog only means "not verified".
 PLAN_TIMEOUT_SECONDS = 15.0
-
-
-async def _plan_as_caller(sql: str, context: Any) -> tuple[bool, str | None]:
-    """Ask the database to plan one read statement as the caller (EXPLAIN only).
-
-    It checks that the tables and columns exist and that the active role may
-    read them, without running the query or reading a row. Stage references are
-    left out: planning them would resolve storage credentials.
-    """
-    from app.common.sql_guard import strip_sql_comments
-    from app.core.exceptions import StarRocksError
-    from app.modules.assistant.tools.query_execute import (
-        _active_role,
-        _context_value,
-        _is_privilege_error,
-        _safe_redact,
-    )
-    from app.modules.query.service import query_service
-
-    statement = strip_sql_comments(sql).strip()
-    user = getattr(context, "user", None) or {}
-    if (
-        not _READ.match(statement)
-        or "@" in statement
-        or _TABLE_FUNCTION.search(statement)
-        or not user.get("username")
-        or not session_can_connect(user.get("encrypted_password"))
-    ):
-        return False, None
-    try:
-        result = await asyncio.wait_for(
-            query_service.explain(
-                sql=statement,
-                username=user["username"],
-                encrypted_password=user["encrypted_password"],
-                database=_context_value(context, "database"),
-                schema=_context_value(context, "schema_name"),
-                role=_active_role(context),
-            ),
-            timeout=PLAN_TIMEOUT_SECONDS,
-        )
-    except StarRocksError as exc:
-        # The engine answered and refused the plan: that is the check's result.
-        # Without an engine code the connection failed, which verifies nothing.
-        if exc.engine_code is None:
-            return False, None
-        return True, _plan_problem(exc.message, _is_privilege_error, _safe_redact)
-    except Exception:  # noqa: BLE001 - an unplanned check is "not verified", not a failure
-        return False, None
-    if not result.error:
-        return True, None
-    return True, _plan_problem(result.error, _is_privilege_error, _safe_redact)
 
 
 async def _check_on_engine(sql: str, context: Any) -> tuple[list[dict[str, Any]], bool]:
@@ -226,12 +163,6 @@ async def _check_on_engine(sql: str, context: Any) -> tuple[list[dict[str, Any]]
     ]
     verified = all(s.error is None and s.columns is not None for s in analysis.statements)
     return checks, verified
-
-
-def _plan_problem(message: str, denied: Any, redact: Any) -> str:
-    if denied(message):
-        return "the active role may not read one of these tables."
-    return str(redact(message))[:300]
 
 
 validate_sql_tool = ValidateSQLTool()

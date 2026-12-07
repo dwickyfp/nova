@@ -27,7 +27,7 @@ from app.core.deps import get_current_user, require_role
 from app.core.metadata_db import MetadataConflict, MetadataIntegrityViolation
 from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.agents.semantic.expressions import quote_identifier, quote_source
+from app.modules.agents.semantic.expressions import quote_source
 from app.modules.intelligence import gateway_store
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.entities import entity_registry
@@ -349,9 +349,7 @@ class FeatureStoreService:
         compact = view_id.replace("-", "")
         if not re.fullmatch(r"[0-9a-f]{32}", compact) or version < 1:
             raise ValueError("Invalid Feature View identity")
-        if gateway_store.on_gateway():
-            return gateway_store.table(gateway_store.FEATURE_SCHEMA, f"fv_{compact}_v{version}")
-        return f"`_NOVA_FEATURES`.`FV_{compact}_V{version}`"
+        return gateway_store.table(gateway_store.FEATURE_SCHEMA, f"fv_{compact}_v{version}")
 
     async def _authorized_view(self, name: str, user: dict) -> dict:
         view = await self._view(name, user)
@@ -433,17 +431,11 @@ class FeatureStoreService:
                 )
             raise FeatureRunRefused(refuse_empty)
         try:
-            if gateway_store.on_gateway():
-                counts = await self._materialize_on_gateway(
-                    relation, columns, features, source, user, scheduled=scheduled
-                )
-                # The gateway reports no column types here; nulls are still measured.
-                types: dict[str, str] = {}
-            else:
-                counts = await self._materialize_on_starrocks(
-                    relation, keys, timestamp, columns, features, source
-                )
-                types = await self._starrocks_types(view_id, version)
+            counts = await self._materialize_on_gateway(
+                relation, columns, features, source, user, scheduled=scheduled
+            )
+            # The gateway reports no column types here; nulls are still measured.
+            types: dict[str, str] = {}
             count = counts[0]
             stats = _column_stats(features, counts, types)
         except gateway_store.FeatureBuildRefused as refused:
@@ -522,53 +514,15 @@ class FeatureStoreService:
         return [int(value or 0) for value in rows[0]]
 
     @staticmethod
-    async def _materialize_on_starrocks(
-        relation: str, keys: list[str], timestamp: str, columns: list[str],
-        features: list[str], source: str,
-    ) -> list[int]:
-        """Create the version's table on StarRocks; returns its row count, then
-        each feature column's count of non-null values."""
-        await _admin().execute("CREATE DATABASE IF NOT EXISTS `_NOVA_FEATURES`")
-        await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
-        await _admin().execute(
-            f"CREATE TABLE {relation} DUPLICATE KEY("
-            + ",".join(quote_identifier(column) for column in [*keys, timestamp])
-            + ") DISTRIBUTED BY HASH("
-            + ",".join(quote_identifier(column) for column in keys)
-            + ') BUCKETS 1 PROPERTIES("replication_num"="1") AS SELECT '
-            + ",".join(quote_identifier(column) for column in columns)
-            + f" FROM {quote_source(source)}"
-        )
-        result = await _admin().execute(
-            "SELECT COUNT(*)"
-            + "".join(f",COUNT({quote_identifier(column)})" for column in features)
-            + f" FROM {relation}"
-        )
-        return [int(value or 0) for value in result["rows"][0]]
-
-    @staticmethod
-    async def _starrocks_types(view_id: str, version: int) -> dict[str, str]:
-        """The built table's column types, by folded column name (frame 19a)."""
-        table = f"FV_{view_id.replace('-', '')}_V{version}"
-        described = await _admin().execute(
-            "SELECT COLUMN_NAME, DATA_TYPE FROM information_schema.columns "
-            f"WHERE TABLE_SCHEMA='_NOVA_FEATURES' AND TABLE_NAME={_literal(table)}"
-        )
-        return {str(row[0]).casefold(): str(row[1]).upper() for row in described["rows"]}
-
-    @staticmethod
     async def _discard(relation: str, user: dict, *, scheduled: dict | None = None) -> None:
         """Drop a version's table: on LakeSpace in the caller's gateway session,
         or as the view's owner for a scheduled run."""
         try:
-            if gateway_store.on_gateway():
-                opened, role = _build_session(user, scheduled)
-                async with opened as session:
-                    await gateway_store.run(
-                        session, f"DROP TABLE IF EXISTS {relation}", role=role,
-                    )
-            else:
-                await _admin().execute(f"DROP TABLE IF EXISTS {relation}")
+            opened, role = _build_session(user, scheduled)
+            async with opened as session:
+                await gateway_store.run(
+                    session, f"DROP TABLE IF EXISTS {relation}", role=role,
+                )
         except Exception:
             logger.warning("Feature table cleanup failed")
 
@@ -876,7 +830,7 @@ class FeatureStoreService:
                 }
             )
         try:
-            sql = compile_training_query(labels, features, gateway=gateway_store.on_gateway())
+            sql = compile_training_query(labels, features, gateway=True)
         except FeaturePlanError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         range_result = await query_service.execute(

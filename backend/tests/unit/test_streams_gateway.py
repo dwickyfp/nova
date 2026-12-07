@@ -132,7 +132,7 @@ def engine(monkeypatch) -> Engine:
     from app.sql_frontend import engine as engine_package
 
     fake = Engine()
-    monkeypatch.setattr(engine_package, "current_engine", lambda: fake)
+    monkeypatch.setattr(engine_package, "current_engine", lambda: fake, raising=False)
     monkeypatch.setattr(router, "stream_service", NoStreamService())
     return fake
 
@@ -277,13 +277,3 @@ async def test_the_app_stream_writer_refuses_to_open_on_lakespace(engine) -> Non
 
     assert refused.value.code == "STREAM_NOT_SERVED"
     assert engine.opened == []
-
-
-def test_off_lakespace_the_app_streams_serve(monkeypatch) -> None:
-    from app.sql_frontend import engine as engine_package
-
-    class StarRocks:
-        name = "starrocks"
-
-    monkeypatch.setattr(engine_package, "current_engine", lambda: StarRocks())
-    assert gateway.on_gateway() is False

@@ -1,34 +1,22 @@
-"""The Nova engine's ``EngineSession``: one gateway session behind the Engine Port.
+"""LakeSpace's ``EngineSession``: one gateway session behind the Engine Port.
 
-A ``NovaSession`` wraps one Nova gateway session (``gateway.GatewaySession``),
-opened with an identity assertion for exactly one principal and one active
-role (docs/architecture/native-engine/IDENTITY_ASSERTION.md). It offers the
-same port methods as ``StarRocksSession``, so owners that drive a session
-through the port run unchanged on either engine.
-
-The differences are Nova's rules, not gaps:
+LakeSpace is the only engine. A ``NovaSession`` wraps one gateway session
+(``gateway.GatewaySession``), opened with an identity assertion for exactly one
+principal and one active role
+(docs/architecture/native-engine/IDENTITY_ASSERTION.md).
 
 * the active role is the assertion's role. ``activate_role`` confirms it and
-  refuses any other: a role switch goes through Nova, which raises the
-  security context version and opens a new session with a new assertion;
+  refuses any other: a role switch raises the security context version and
+  opens a new session with a new assertion;
 * ``wire_values`` never applies; Arrow results carry typed values;
 * bound parameters are refused until the gateway serves prepared statements;
-* each session takes Nova's configured time zone (``LAKESPACE_TIMEZONE``) with
-  ``ALTER SESSION SET TIMEZONE`` when it opens, as StarRocks connections pin
-  ``time_zone``; a session that cannot take it is closed, not used.
+* each session takes the configured time zone (``LAKESPACE_TIMEZONE``) with
+  ``ALTER SESSION SET TIMEZONE`` when it opens; a session that cannot take it
+  is closed, not used.
 
-Under ``LAKESPACE_ENGINE=nova`` the ``engine_lifecycle`` administration asks the
-gateway whether it serves (``NovaLifecycleAdmin``): a process does not start,
-and readiness fails, while the gateway is not ready or refuses the configured
-time zone. Neither needs StarRocks: a process starts and serves user data
-with no StarRocks at all, as it must once W5 removes it. The StarRocks
-administrative pool opens only when a StarRocks administration surface is
-first used, and fails that use while StarRocks cannot be reached.
-
-A deployment selects this engine with ``LAKESPACE_ENGINE=nova``
-(``selection.py``); StarRocks stays the default until the W5 cutover
-(ADR-001, ADR-003). Which product paths serve it is tracked in
-docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md.
+The ``engine_lifecycle`` administration asks the gateway whether it serves
+(``NovaLifecycleAdmin``): a process does not start, and readiness fails, while
+the gateway is not ready or refuses the configured time zone.
 """
 
 from __future__ import annotations
@@ -82,10 +70,10 @@ if TYPE_CHECKING:
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
     from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
-    from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.analysis import StatementAnalysis
-    from app.sql_frontend.engine.port import Engine, EngineAdmin
+    from app.sql_frontend.engine.capabilities import EngineCapabilities
+    from app.sql_frontend.engine.port import EngineAdmin
     from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
@@ -891,20 +879,10 @@ class NovaEngine:
     """
 
     name = "nova"
-    signs_in_by_identity = True
-    records_catalog_lineage = True
-    binds_dataset_queries = True
-    analyzes_autopilot = True
 
-    verifies_semantic_queries = True
-    guards_worksheets = True
-    analyzes_statements = True
-    serves_ai_functions = True
-
-    def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
+    def __init__(self, client: GatewayClient, key: AssertionKey) -> None:
         self._client = client
         self._key = key
-        self._system = system
 
     async def serving(self) -> bool:
         """Whether the gateway answers its ``Ready`` action now, without a session."""
@@ -1077,19 +1055,23 @@ class NovaEngine:
         raise StarRocksError("The MySQL proxy reaches Nova over Flight SQL from the W5 cutover")
 
     def admin(self, purpose: str) -> EngineAdmin:
-        system = self._system.admin(purpose)
+        system = self._system_admin(purpose)
         if purpose == "engine_lifecycle":
             return NovaLifecycleAdmin(system, self._client)
         return system
 
-    async def capabilities(self) -> EngineCapabilities:
-        from app.sql_frontend.capabilities.starrocks import EngineCapabilities, EngineIdentity
+    @staticmethod
+    def _system_admin(purpose: str) -> EngineAdmin:
+        """Control-metadata administration, until it moves to PostgreSQL."""
+        from app.sql_frontend.engine.admin import StarRocksAdmin
 
-        # Conservative: every optional feature stays off until Nova serves it.
-        return EngineCapabilities(
-            engine="nova", version="0.0.0", identity=EngineIdentity(product="nova"),
-            source="nova-gateway",
-        )
+        return StarRocksAdmin(purpose)
+
+    async def capabilities(self) -> EngineCapabilities:
+        from app.sql_frontend.engine.capabilities import EngineCapabilities
+
+        # Conservative: every optional feature stays off until the engine serves it.
+        return EngineCapabilities(engine="nova", source="nova-gateway")
 
     def catalog(
         self, context: ExecutionContext, password: Callable[[], str]
@@ -1138,16 +1120,6 @@ class NovaEngine:
                 or any((c.data_type, c.nullable) != expected[c.name] for c in projected)):
             raise SemanticError("Source projection changed during inspection")
         return projected
-
-    def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]:
-        from app.sql_frontend.binding.models import BoundColumn
-
-        return tuple(
-            BoundColumn(name=name, data_type=kind, ordinal=position, nullable=None)
-            for position, (name, kind) in enumerate(
-                zip(result.columns, result.column_types, strict=True), 1
-            )
-        )
 
     def transaction_runner(
         self,

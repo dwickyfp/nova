@@ -20,8 +20,6 @@ from psycopg.pq import TransactionStatus
 from app.modules.llm_functions import engine_api, registration_worker, service
 from app.modules.llm_functions.engine_api import ALIAS_OFF, PROVIDER_OFF
 from app.modules.llm_functions.registrations import FunctionRegistrationRepository
-from app.sql_frontend.engine.nova import NovaEngine
-from app.sql_frontend.engine.starrocks import StarRocksEngine
 
 
 @pytest.fixture
@@ -29,11 +27,6 @@ def lakespace(monkeypatch):
     engine = SimpleNamespace(serves_ai_functions=True)
     monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: engine)
     return engine
-
-
-def test_only_the_lakespace_engine_serves_the_functions():
-    assert NovaEngine.serves_ai_functions is True
-    assert StarRocksEngine.serves_ai_functions is False
 
 
 async def test_an_alias_change_queues_no_registration(lakespace):

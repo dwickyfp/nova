@@ -707,8 +707,6 @@ class MLEngineService:
         from app.sql_frontend.engine.nova import NovaSession
 
         engine = current_engine()
-        if not engine.signs_in_by_identity:
-            return
         if not username or not role:
             raise ValueError("Training requires caller credentials")
         identity = SecurityContext(
@@ -1292,15 +1290,9 @@ class MLEngineService:
         what: str | None = None,
     ) -> str:
         del what
-        from app.sql_frontend.engine import current_engine
 
         security = security or MLSecurityContext(username="", password="", database=database_name)
-        if current_engine().analyzes_statements:
-            return await self._gateway_read(sql, security)
-        from app.sql_frontend.preparation import prepare_stream_sql
-
-        prepared = await prepare_stream_sql(sql, security)
-        return prepared.engine_sql
+        return await self._gateway_read(sql, security)
 
     @staticmethod
     async def _gateway_read(sql: str, security: MLSecurityContext) -> str:

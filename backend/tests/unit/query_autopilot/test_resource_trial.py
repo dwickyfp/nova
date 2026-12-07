@@ -4,7 +4,7 @@ import pytest
 
 from app.modules.query.repository import QueryResult
 from app.modules.query_autopilot.engine_state import compensation_sql, inspect_object
-from app.modules.query_autopilot.models import ActionKind, Candidate, State
+from app.modules.query_autopilot.models import ActionKind
 from app.modules.query_autopilot.resource_trial import (
     trial_group_statement,
     validate_resource_baseline,
@@ -103,80 +103,6 @@ async def test_cleanup_binding_detects_replaced_group_or_new_classifier():
     assert compensation_sql(candidate) == "DROP RESOURCE GROUP `nova_ap_trial`"
     with pytest.raises(ValueError, match="ownership_required"):
         compensation_sql(candidate.model_copy(update={"owned_object": None}))
-
-
-async def test_full_trial_uses_temporary_group_and_verifies_cleanup(setup, monkeypatch):
-    service, repo, candidate, enrollment, _, user = setup
-    enrollment = enrollment.model_copy(update={"production_resource_group": "production"})
-    await repo.put("enrollments", enrollment.id, enrollment.model_dump(mode="json"))
-    candidate = candidate.model_copy(
-        update={
-            "kind": ActionKind.RESOURCE_GROUP,
-            "parameters": {"resource_group": "production", "properties": {"concurrency_limit": 1}},
-        }
-    )
-    await service._candidate(candidate)
-    original_execute = service.sql.execute
-    temporary = None
-    production_identity = "38"
-
-    async def execute(statement, scope, **options):
-        nonlocal temporary
-        if statement == "SHOW RESOURCE GROUPS ALL":
-            result = inventory(enrollment.budget.resource_group)
-            result.rows += inventory("production", production_identity).rows
-            if temporary:
-                result.rows += inventory(temporary, "99", concurrency_limit="1").rows
-            return result
-        if statement.startswith("CREATE RESOURCE GROUP"):
-            assert any(
-                kind == "experiments" and value.get("state") == "APPLYING"
-                for (kind, _), value in repo.records.items()
-            )
-            temporary = statement.split("`")[1]
-            service.sql.optimized = True
-        if statement.startswith("DROP RESOURCE GROUP"):
-            assert statement == f"DROP RESOURCE GROUP `{temporary}`"
-            assert any(
-                value.get("kind") == "EXPERIMENT_CLEANUP" and value["state"] == "APPLYING"
-                for value in repo.records.values()
-            )
-            temporary = None
-        return await original_execute(statement, scope, **options)
-
-    service.sql.execute = execute
-    job = await service.mutate(
-        candidate.id, "experiment", version=1, idempotency_key="isolated-resource", user=user
-    )
-    assert (await service.run_operation(await repo.get("jobs", job["id"])))["state"] == "COMPLETED"
-    ready = Candidate.model_validate(await repo.get("opportunities", candidate.id))
-    assert ready.state == State.READY_APPROVAL
-    result = await repo.get("experiments", ready.experiment_id)
-    assert result["cleanup"] == "verified_object_removed"
-    assert temporary is None
-    statements = [call[0] for call in service.sql.calls]
-    assert not any(statement.startswith("ALTER RESOURCE GROUP") for statement in statements)
-    restored = f"SET resource_group = '{enrollment.budget.resource_group}'"
-    assert statements.count(restored) == 2
-    assert result["resource_source"]["identity"] == "38"
-    assert result["resource_budget"]["identity"] == "12"
-    await service.mutate(
-        candidate.id, "approve", version=ready.version,
-        idempotency_key="resource-approval", user=user,
-    )
-    approved = Candidate.model_validate(await repo.get("opportunities", candidate.id))
-    production_identity = "39"
-    from app.modules.query_autopilot.service import session_store
-
-    monkeypatch.setattr(session_store, "get", AsyncMock(return_value=user))
-    apply = await service.mutate(
-        candidate.id, "apply", version=approved.version,
-        idempotency_key="resource-apply", user=user,
-    )
-    blocked = await service.run_operation(await repo.get("jobs", apply["id"]))
-    assert blocked == {"state": "BLOCKED", "reason": "resource_group_changed_since_experiment"}
-    assert (await repo.get("opportunities", candidate.id))["state"] == "BLOCKED"
-    assert not any(call[2] == "maintenance" for call in service.sql.calls)
 
 
 @pytest.mark.parametrize("changes", [

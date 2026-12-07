@@ -478,23 +478,6 @@ class AuditReader:
             params,
         )
 
-    async def role_nesting_grants(self, edges: list[str]) -> dict[str, dict[str, Any]]:
-        """Latest recorded grant for each current edge, excluding superseded grants."""
-        if not edges:
-            return {}
-        rows = await self._fetch(
-            "SELECT DISTINCT ON (object_name) object_name,action,user_name,event_time "
-            "FROM nova_meta.audit_log WHERE event_type='security_admin' "
-            "AND object_type='ROLE_HIERARCHY' AND status='SUCCESS' "
-            "AND action IN ('GRANT_ROLE_TO_ROLE','REVOKE_ROLE_FROM_ROLE') "
-            "AND object_name=ANY(%s) ORDER BY object_name,event_time DESC,log_id DESC",
-            [edges],
-        )
-        return {
-            row["object_name"]: {"granted_by": row["user_name"], "granted_at": row["event_time"]}
-            for row in rows if row["action"] == "GRANT_ROLE_TO_ROLE"
-        }
-
     async def current_creation(self, kind: str, identity: str) -> dict[str, Any] | None:
         if kind not in {"role", "user"}:
             raise ValueError("Unsupported directory object")
@@ -526,15 +509,6 @@ class AuditReader:
             "ORDER BY revision DESC LIMIT 1),'') FROM recent r WHERE event_type='viz') activity "
             "ORDER BY event_time DESC LIMIT 3", [username, created_at],
         )
-
-    async def role_use(self, role: str, users: list[str]) -> dict[str, datetime]:
-        rows = await self._fetch(
-            "SELECT user_name,max(event_time) AS last_used FROM nova_meta.audit_log "
-            "WHERE active_role=%s AND user_name=ANY(%s) AND event_type='query' "
-            "AND status='SUCCESS' "
-            "GROUP BY user_name", [role, users],
-        )
-        return {row["user_name"]: row["last_used"] for row in rows}
 
     async def membership_grants(self, edges: list[str], host: str) -> dict[str, dict[str, Any]]:
         if not edges:

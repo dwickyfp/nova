@@ -1,14 +1,9 @@
-from dataclasses import dataclass, replace
-from unittest.mock import AsyncMock
+from dataclasses import replace
 
 import pytest
 
-from app.modules.query.repository import QueryResult
-from app.modules.query.service import QueryService
 from app.sql_frontend.analysis.effects import PlanEffects
-from app.sql_frontend.analysis.semantics import StatementSemantics, default_semantics
-from app.sql_frontend.ast.builder import AstBuilderRegistry, ast_builders
-from app.sql_frontend.ast.statements import Statement
+from app.sql_frontend.ast.builder import ast_builders
 from app.sql_frontend.binding.models import (
     BoundColumn,
     BoundOutputColumn,
@@ -22,118 +17,11 @@ from app.sql_frontend.binding.types import (
     TypeCompatibilityChecker,
     parse_sql_type,
 )
-from app.sql_frontend.capabilities.starrocks import StarRocksCapabilityProvider
 from app.sql_frontend.context import PlanningContext
 from app.sql_frontend.errors import BindingError, SemanticError
-from app.sql_frontend.execution.executor import ActionHandlerRegistry
 from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import NovaActionPlan, SourcePayload
 from app.sql_frontend.planning.planner import SQLPlanner
-from app.sql_frontend.planning.registry import PlannerRegistry
 from app.sql_frontend.rules.registry import RuleRegistry
-
-
-async def test_new_mutation_registers_semantics_binding_rule_and_typed_handler(monkeypatch):
-    calls = []
-
-    class Mutation(Statement):
-        pass
-
-    @dataclass(frozen=True)
-    class Payload(SourcePayload):
-        value: int
-
-    def analyze(statement):
-        calls.append("analyze")
-        return statement
-
-    def validate(statement, context):
-        calls.append("validate")
-        return 42
-
-    semantics = default_semantics()
-    effects = PlanEffects(reads_data=True, writes_data=True, deletes_rows=True, changes_schema=True)
-    semantics.register(
-        Mutation, StatementSemantics(lambda _: effects, analyzer=analyze, validator=validate)
-    )
-
-    class Planner:
-        async def plan(self, logical, context):
-            bound = await context.relation_binder.bind_relation("SELECT id AS k FROM t")
-            assert [column.name for column in bound.columns] == ["k"]
-            return NovaActionPlan(
-                "future_mutation",
-                Payload(logical.source_key, context.validated[logical.source_key]),
-                logical.analysis.effects,
-                logical.analysis.requires_confirmation,
-            )
-
-    class Rule:
-        name = "future_rule"
-
-        def matches(self, plan, context):
-            return isinstance(plan, NovaActionPlan) and isinstance(plan.payload, Payload)
-
-        async def apply(self, plan, context):
-            calls.append("rule")
-            return replace(plan, payload=replace(plan.payload, value=43))
-
-    registry = PlannerRegistry()
-    registry.register(Mutation, Planner())
-    rules = RuleRegistry()
-    rules.register(Rule())
-    builders = AstBuilderRegistry()
-    builders.register("QueryStatementContext", Mutation)
-    handlers = ActionHandlerRegistry()
-    handler = AsyncMock(return_value=QueryResult(affected_rows=1))
-    handlers.register(Payload, handler)
-    monkeypatch.setattr("app.sql_frontend.execution.executor.action_handler_registry", handlers)
-    monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    catalog = AsyncMock()
-    catalog.resolve_table.side_effect = lambda name: BoundTable(name, "BASE TABLE")
-    catalog.get_columns.return_value = (BoundColumn("id", "INT", 1, False),)
-    service = QueryService(
-        builders=builders,
-        planner=SQLPlanner(registry, rules, semantics),
-        catalog_provider_factory=lambda *args: catalog,
-        capability_resolver=AsyncMock(return_value=StarRocksCapabilityProvider().for_version()),
-    )
-    refusal = await service.execute_statements(
-        "SELECT 1", "alice", "enc", role="analyst", database="db",
-    )
-    assert refusal[0].needs_confirmation and refusal[0].effects["deletes_rows"]
-    assert "validate" not in calls
-    handler.assert_not_awaited()
-    result = await service.execute_statements(
-        "SELECT 1", "alice", "enc", role="analyst", database="db", confirm_destructive=True
-    )
-    assert result[0].success and result[0].destructive and not result[0].needs_confirmation
-    assert result[0].effects["changes_schema"]
-    assert handler.await_args.args[0].payload.value == 43
-    assert calls.count("validate") == 1 and calls.count("rule") == 1
-
-
-async def test_warm_native_lifecycle_has_zero_binding_and_capability_network_calls(monkeypatch):
-    provider = StarRocksCapabilityProvider()
-    reader = AsyncMock(return_value="4.1.4-4a9848e")
-    warmed = await provider.detect("target", reader)
-
-    async def resolve():
-        return await provider.detect("target", reader)
-
-    catalog = AsyncMock()
-    service = QueryService(
-        capability_resolver=resolve, catalog_provider_factory=lambda *args: catalog
-    )
-    service._repo.execute_as_user = AsyncMock(return_value=QueryResult(rows=[[1]]))
-    monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "pw")
-    for _ in range(10):
-        result = await service.execute_statements("SELECT 1", "alice", "enc", role="analyst")
-        assert result[0].success
-    reader.assert_awaited_once()
-    assert catalog.mock_calls == []
-    assert warmed.identity.version.prerelease is None and warmed.identity.build == "4a9848e"
 
 
 @pytest.mark.parametrize(

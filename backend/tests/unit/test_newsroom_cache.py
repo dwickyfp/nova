@@ -95,6 +95,7 @@ async def subjects(room, name, day=TODAY):
     return [subject(story) for story in await room.read(name, day)]
 
 
+@pytest.mark.requires_gateway
 async def test_a_second_read_runs_no_query_and_shows_the_same_stories(room):
     first = await subjects(room, "news_bandung")
     spent = queries(room, "news_bandung")
@@ -106,6 +107,7 @@ async def test_a_second_read_runs_no_query_and_shows_the_same_stories(room):
     assert queries(room, "news_bandung") == spent
 
 
+@pytest.mark.requires_gateway
 async def test_opening_and_reacting_reuse_the_same_proof(room):
     [story] = await room.read("news_bandung", TODAY)
     spent = queries(room, "news_bandung")
@@ -116,6 +118,7 @@ async def test_opening_and_reacting_reuse_the_same_proof(room):
     assert queries(room, "news_bandung") == spent
 
 
+@pytest.mark.requires_gateway
 async def test_a_proof_is_never_reused_by_another_reader(room):
     assert await subjects(room, "news_bandung") == [BANDUNG]
 
@@ -127,6 +130,7 @@ async def test_a_proof_is_never_reused_by_another_reader(room):
     assert hidden.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 async def test_a_new_session_or_role_switch_proves_again(room):
     await subjects(room, "news_bandung")
     user = room.user("news_bandung")
@@ -139,6 +143,7 @@ async def test_a_new_session_or_role_switch_proves_again(room):
     assert [subject(row) for row in switched["sections"][0]["stories"]] == [BANDUNG]
 
 
+@pytest.mark.requires_gateway
 async def test_an_access_change_through_nova_retires_every_proof_at_once(room):
     assert await subjects(room, "news_manager") == [BANDUNG]
     room.warehouse.principals["news_manager"].scopes = {"city": {"Jakarta"}}
@@ -150,6 +155,7 @@ async def test_an_access_change_through_nova_retires_every_proof_at_once(room):
     assert await subjects(room, "news_manager") == []
 
 
+@pytest.mark.requires_gateway
 async def test_no_proof_is_kept_while_an_access_change_is_still_reaching_the_engine(room):
     await room.cache.bump()
     spent = queries(room, "news_manager")
@@ -166,6 +172,7 @@ async def test_no_proof_is_kept_while_an_access_change_is_still_reaching_the_eng
     assert queries(room, "news_manager") == spent + 12
 
 
+@pytest.mark.requires_gateway
 async def test_a_change_outside_nova_is_bounded_by_the_cache_lifetime(room, monkeypatch):
     assert await subjects(room, "news_manager") == [BANDUNG]
     room.warehouse.principals["news_manager"].scopes = {"city": {"Jakarta"}}
@@ -177,6 +184,7 @@ async def test_a_change_outside_nova_is_bounded_by_the_cache_lifetime(room, monk
     assert await subjects(room, "news_manager") == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_repressed_edition_is_proven_again(room):
     await subjects(room, "news_manager")
     spent = queries(room, "news_manager")
@@ -187,6 +195,7 @@ async def test_a_repressed_edition_is_proven_again(room):
     assert queries(room, "news_manager") == spent + 4
 
 
+@pytest.mark.requires_gateway
 async def test_a_view_the_reader_cannot_read_is_remembered_as_unreadable(room):
     paper = await room.service.newspaper(room.user("news_outsider"), day=TODAY)
     room.warehouse.principals["news_outsider"].can_read = True
@@ -198,6 +207,7 @@ async def test_a_view_the_reader_cannot_read_is_remembered_as_unreadable(room):
     assert (await room.service.newspaper(room.user("news_outsider"), day=TODAY))["sections"]
 
 
+@pytest.mark.requires_gateway
 async def test_every_reader_still_matches_the_access_oracle_with_the_cache_on(room):
     await room.press(TODAY - timedelta(days=1))
     leaks = []
@@ -215,6 +225,7 @@ async def test_every_reader_still_matches_the_access_oracle_with_the_cache_on(ro
     assert leaks == []
 
 
+@pytest.mark.requires_gateway
 async def test_zero_lifetime_turns_the_cache_off(room, monkeypatch):
     monkeypatch.setattr(newsroom_cache.settings, "NEWS_PROOF_CACHE_SECONDS", 0)
 
@@ -225,6 +236,7 @@ async def test_zero_lifetime_turns_the_cache_off(room, monkeypatch):
     assert room.redis.values == {}
 
 
+@pytest.mark.requires_gateway
 async def test_an_unavailable_cache_falls_back_to_proving(room):
     room.redis.down = True
 
@@ -233,6 +245,7 @@ async def test_an_unavailable_cache_falls_back_to_proving(room):
     assert queries(room, "news_bandung") == 8
 
 
+@pytest.mark.requires_gateway
 async def test_the_cache_holds_digests_and_counts_only(room):
     await subjects(room, "news_manager")
 
@@ -259,6 +272,7 @@ def sessions(room, monkeypatch):
     return live
 
 
+@pytest.mark.requires_gateway
 async def test_the_refresher_renews_a_stale_proof_so_reads_stay_free(room, sessions):
     await subjects(room, "news_bandung")
     spent = queries(room, "news_bandung")
@@ -278,6 +292,7 @@ async def test_the_refresher_renews_a_stale_proof_so_reads_stay_free(room, sessi
     assert queries(room, "news_bandung") == spent + 4
 
 
+@pytest.mark.requires_gateway
 async def test_the_refresher_picks_up_an_access_change_made_outside_nova(room, sessions):
     assert await subjects(room, "news_manager") == [BANDUNG]
     room.warehouse.principals["news_manager"].scopes = {"city": {"Jakarta"}}
@@ -288,6 +303,7 @@ async def test_the_refresher_picks_up_an_access_change_made_outside_nova(room, s
     assert await subjects(room, "news_manager") == []
 
 
+@pytest.mark.requires_gateway
 async def test_the_refresher_drops_expired_idle_and_unentitled_sessions(room, sessions):
     await subjects(room, "news_bandung")
     await subjects(room, "news_manager")
@@ -305,6 +321,7 @@ async def test_the_refresher_drops_expired_idle_and_unentitled_sessions(room, se
     assert await room.cache.readers(20) == []
 
 
+@pytest.mark.requires_gateway
 async def test_one_failing_reader_does_not_stop_the_pass(room, sessions, monkeypatch):
     await subjects(room, "news_bandung")
     await subjects(room, "news_manager")
@@ -323,6 +340,7 @@ async def test_one_failing_reader_does_not_stop_the_pass(room, sessions, monkeyp
 # ── City RBAC with the cache on ─────────────────────────────────────────────
 
 
+@pytest.mark.requires_gateway
 async def test_same_role_readers_of_different_cities_never_share_a_proof(room):
     bandung, jakarta = room.user("news_bandung"), room.user("news_jakarta")
     assert bandung["active_role"] == jakarta["active_role"] == "news_reader"
@@ -340,6 +358,7 @@ async def test_same_role_readers_of_different_cities_never_share_a_proof(room):
     assert queries(room, "news_bandung") == queries(room, "news_jakarta") == 4
 
 
+@pytest.mark.requires_gateway
 async def test_a_reader_moved_to_another_city_loses_the_old_city_at_once(room):
     assert await subjects(room, "news_bandung") == [BANDUNG]
 
@@ -354,6 +373,7 @@ async def test_a_reader_moved_to_another_city_loses_the_old_city_at_once(room):
     assert hidden.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 async def test_a_reader_whose_role_is_revoked_loses_the_section_at_once(room):
     assert await subjects(room, "news_bandung") == [BANDUNG]
 
@@ -364,6 +384,7 @@ async def test_a_reader_whose_role_is_revoked_loses_the_section_at_once(room):
     assert paper["sections"] == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_cached_proof_cannot_be_used_under_another_active_role(room):
     assert await subjects(room, "news_manager") == [BANDUNG]
     switched = room.user("news_manager") | {
@@ -376,6 +397,7 @@ async def test_a_cached_proof_cannot_be_used_under_another_active_role(room):
     assert (await room.service.newspaper(switched, day=TODAY))["sections"] == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_like_cannot_be_recorded_from_a_cache_the_reader_does_not_own(room):
     [listed] = await room.read("news_manager", TODAY)
     await room.read("news_manager", TODAY)
@@ -387,6 +409,7 @@ async def test_a_like_cannot_be_recorded_from_a_cache_the_reader_does_not_own(ro
     assert room.reactions.saved == {}
 
 
+@pytest.mark.requires_gateway
 async def test_city_readers_keep_their_city_on_every_desk_with_the_cache_on(monkeypatch):
     from tests.unit._newsroom import Desks
 

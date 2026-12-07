@@ -8,8 +8,6 @@ engine that remembers committed labels, as StarRocks does.
 from __future__ import annotations
 
 import asyncio
-import logging
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -31,14 +29,7 @@ from app.modules.pipes.definition import (
     render_batch,
 )
 from app.modules.pipes.repository import LeaseLost
-from app.modules.pipes.runner import (
-    EngineFailure,
-    LabelState,
-    PipeRun,
-    PipeRuntime,
-    classify,
-    safe_message,
-)
+from app.modules.pipes.runner import EngineFailure, classify, safe_message
 from app.sql_frontend.analysis.semantics import semantics_registry
 from app.sql_frontend.ast import statements as ast
 from app.sql_frontend.ast.builder import ast_builders
@@ -47,6 +38,7 @@ from app.sql_frontend.errors import CapabilityUnsupportedError
 from app.sql_frontend.parser import parse_statement
 from app.sql_frontend.planning.execution import NovaActionPlan
 from app.sql_frontend.planning.planner import SQLPlanner
+from tests.unit.single_engine import starrocks_path
 
 SECRET = "SECRETKEY-do-not-leak-0123456789"
 CREATE = (
@@ -346,263 +338,11 @@ class Config:
     storage_connection: str = "production"
 
 
-class Engine:
-    """Commits labels like StarRocks: a FINISHED label is refused again."""
-
-    def __init__(self, bad=(), refuse=False, lose=()):
-        self.labels: dict[str, int] = {}
-        self.statements: list[str] = []
-        self.bad = set(bad)
-        self.refuse = refuse
-        self.lose = set(lose)
-
-    async def insert(self, sql):
-        self.statements.append(sql)
-        label = sql.split("WITH LABEL ", 1)[1].split()[0]
-        if self.refuse:
-            raise EngineFailure("access", "Access denied; you need the INSERT privilege")
-        if label in self.labels:
-            raise EngineFailure("duplicate_label", f"Label [{label}] has already been used.")
-        broken = [name for name in self.bad if name in sql]
-        if broken:
-            raise EngineFailure("data", f"Insert has filtered data in s3://nova-stages/"
-                                        f"sales/sales/landing/{broken[0]}")
-        rows = sql.count("FILES(") * 10
-        self.labels[label] = rows
-        if label in self.lose:
-            self.lose.discard(label)
-            raise EngineFailure("unknown", "Lost connection to the engine")
-        return rows
-
-    async def label_state(self, database, label):
-        if label in self.labels:
-            return LabelState(finished=True, rows=self.labels[label])
-        return LabelState()
-
-
-def make_run(monkeypatch, *, listing, engine, access=None, stage_ok=True, auto_ingest=True,
-             form="files", fmt="parquet"):
-    pipe_id = uuid4()
-    pipe = {
-        "id": pipe_id, "state": "RUNNING", "owner_role": "LOADER", "wake_count": 0,
-        "claim_token": None, "claim_generation": 0, "last_error": None, "task_id": "task-1",
-        "target_table": "sales.orders", "auto_ingest": auto_ingest, "last_polled_at": None,
-        "batch_files": 2, "batch_size": 10**9,
-        "definition": decode_create(parse_statement(CREATE), "sales").insert_sql,
-        "source": {"form": form, "stage_name": "landing", "path": ["orders"],
-                   "pattern": "*." + fmt, "format": fmt, "options": [],
-                   "stage_id": "stage-1", "stage_label": "@sales.sales.landing",
-                   "segments": ["orders", "*." + fmt], "session_database": "sales"},
-    }
-    ledger = Ledger(pipe)
-
-    @asynccontextmanager
-    async def fake_ledger():
-        yield ledger
-
-    monkeypatch.setattr(runner_module, "_ledger", fake_ledger)
-
-    async def table_access(owner, role, database, table):
-        return access
-
-    async def authorize_stage(owner, role, stage_id):
-        if not stage_ok:
-            from app.modules.stages.access import StageAccessDenied
-
-            raise StageAccessDenied("denied")
-        return {"id": stage_id}
-
-    async def list_files(config, segments):
-        return list(listing)
-
-    async def csv_layout(config, relative):
-        return {"csv.column_separator": ","}, ["id", "name"]
-
-    @asynccontextmanager
-    async def open_engine(owner, role, database):
-        yield engine
-
-    runtime = PipeRuntime(
-        table_access=table_access, authorize_stage=authorize_stage,
-        storage_config=lambda stage: Config(), list_files=list_files, csv_layout=csv_layout,
-        engine=open_engine,
-    )
-    return PipeRun(pipe_id, "svc_loader", "LOADER", runtime), ledger
-
-
 def stamp():
     return datetime(2026, 11, 16, tzinfo=UTC)
 
 
-def test_new_files_load_once_in_labelled_batches(monkeypatch, caplog):
-    caplog.set_level(logging.DEBUG)
-    listing = [(f"orders/{n}.parquet", f"e{n}", 10, stamp()) for n in "abc"]
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=listing, engine=engine)
-    summary = asyncio.run(run.run())
-    assert "3 new file(s) found; 3 file(s) loaded in 2 batch(es)" in summary
-    assert len(engine.statements) == 2 and all(SECRET in sql for sql in engine.statements)
-    assert {f["load_state"] for f in ledger.files.values()} == {"FINISHED"}
-    # The next poll finds nothing new and runs nothing.
-    run2, _ = PipeRun(run.pipe_id, "svc_loader", "LOADER", run.runtime), None
-    assert "0 new file(s) found; 0 file(s) loaded" in asyncio.run(run2.run())
-    assert len(engine.statements) == 2
-    # Credentials reach only the engine: never the ledger, summary or logs.
-    assert SECRET not in repr(ledger.files) + repr(ledger.batches) + repr(ledger.pipe)
-    assert SECRET not in summary and SECRET not in caplog.text
-
-
-def test_a_changed_file_version_loads_again_but_the_same_version_never(monkeypatch):
-    engine = Engine()
-    listing = [("orders/a.parquet", "e1", 10, stamp())]
-    run, ledger = make_run(monkeypatch, listing=listing, engine=engine)
-    asyncio.run(run.run())
-    listing.append(("orders/a.parquet", "e2", 12, stamp()))
-    asyncio.run(PipeRun(run.pipe_id, "svc_loader", "LOADER", run.runtime).run())
-    assert len(engine.statements) == 2
-    assert sorted((k[1], f["load_state"]) for k, f in ledger.files.items()) == [
-        ("e1", "FINISHED"), ("e2", "FINISHED")]
-
-
-def test_a_lost_outcome_is_settled_by_its_label_not_replayed(monkeypatch):
-    listing = [("orders/a.parquet", "e1", 10, stamp())]
-    label = None
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=listing, engine=engine)
-    label = batch_label(run.pipe_id, [PipeFile("orders/a.parquet", "e1", 10)])
-    engine.lose.add(label)
-    summary = asyncio.run(run.run())
-    assert "the next run settles it by its label" in summary
-    assert ledger.state("orders/a.parquet") == "LOADING" and engine.labels == {label: 10}
-    # The next run asks the engine about the label and records the load.
-    asyncio.run(PipeRun(run.pipe_id, "svc_loader", "LOADER", run.runtime).run())
-    assert ledger.state("orders/a.parquet") == "FINISHED"
-    assert len(engine.statements) == 1
-
-
-def test_a_lost_submission_is_sent_again_under_the_same_label(monkeypatch):
-    """Intent recorded, statement never reached the engine: the same label again."""
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.parquet", "e1", 10, stamp())],
-                           engine=engine)
-    asyncio.run(ledger.claim(run.pipe_id, "t", seconds=1))
-    asyncio.run(ledger.stage_files(run.pipe_id, "t", 1, [("orders/a.parquet", "e1", 10, None)]))
-    label = batch_label(run.pipe_id, [PipeFile("orders/a.parquet", "e1", 10)])
-    asyncio.run(ledger.begin_batch(run.pipe_id, "t", 1, label, [("orders/a.parquet", "e1")], 10))
-    ledger.pipe["claim_token"] = None  # the earlier run's lease expired
-    asyncio.run(run.run())
-    assert ledger.state("orders/a.parquet") == "FINISHED"
-    assert [s.split("WITH LABEL ")[1].split()[0] for s in engine.statements] == [label]
-
-
-def test_a_duplicate_label_counts_as_loaded_after_checking(monkeypatch):
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.parquet", "e1", 10, stamp())],
-                           engine=engine)
-    label = batch_label(run.pipe_id, [PipeFile("orders/a.parquet", "e1", 10)])
-    engine.labels[label] = 7  # committed by an earlier attempt whose receipt was lost
-    asyncio.run(run.run())
-    assert ledger.state("orders/a.parquet") == "FINISHED"
-    assert ledger.batches[label]["rows"] == 7
-
-
-def test_a_bad_file_fails_alone_and_retry_loads_it(monkeypatch):
-    listing = [(f"orders/{n}.parquet", f"e{n}", 10, stamp()) for n in "ab"]
-    engine = Engine(bad={"orders/b.parquet"})
-    run, ledger = make_run(monkeypatch, listing=listing, engine=engine)
-    summary = asyncio.run(run.run())
-    assert "1 file(s) failed" in summary
-    assert ledger.state("orders/a.parquet") == "FINISHED"
-    assert ledger.state("orders/b.parquet") == "ERROR"
-    bad = ledger.files[("orders/b.parquet", "eb")]
-    assert "@sales.sales.landing/orders/b.parquet" in bad["error_msg"]
-    assert "s3://" not in bad["error_msg"] and "orders/b.parquet" in ledger.pipe["last_error"]
-    # Fixed in place under the same version: RETRY FILE queues it, the next run loads it.
-    engine.bad.clear()
-    bad.update(load_state="UNLOADED", error_msg=None, batch_label=None)
-    asyncio.run(PipeRun(run.pipe_id, "svc_loader", "LOADER", run.runtime).run())
-    assert ledger.state("orders/b.parquet") == "FINISHED"
-
-
-@pytest.mark.parametrize(("access", "stage_ok", "reason"), [
-    ("The role LOADER can no longer insert into sales.orders", True, "insert into"),
-    (None, False, "can no longer read the stage"),
-])
-def test_revoked_access_suspends_the_pipe_and_loads_nothing(monkeypatch, access, stage_ok,
-                                                            reason):
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.parquet", "e1", 10, stamp())],
-                           engine=engine, access=access, stage_ok=stage_ok)
-    summary = asyncio.run(run.run())
-    assert "suspended" in summary and engine.statements == [] and ledger.files == {}
-    assert ledger.pipe["state"] == "SUSPENDED" and reason in ledger.pipe["last_error"]
-    assert ledger.suspended_tasks == ["task-1"]
-
-
-def test_an_engine_refusal_suspends_and_requeues_the_batch(monkeypatch):
-    engine = Engine(refuse=True)
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.parquet", "e1", 10, stamp())],
-                           engine=engine)
-    asyncio.run(run.run())
-    assert ledger.pipe["state"] == "SUSPENDED" and ledger.state("orders/a.parquet") == "UNLOADED"
-
-
-def test_a_suspended_pipe_runs_nothing(monkeypatch):
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.parquet", "e1", 10, stamp())],
-                           engine=engine)
-    ledger.pipe["state"] = "SUSPENDED"
-    assert "SUSPENDED" in asyncio.run(run.run()) and engine.statements == []
-
-
-def test_a_held_lease_keeps_a_second_run_out(monkeypatch):
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.parquet", "e1", 10, stamp())],
-                           engine=engine)
-    ledger.pipe["claim_token"] = uuid4()
-    assert asyncio.run(run.run()) == "Another run is loading this pipe"
-    assert engine.statements == []
-
-
-def test_without_auto_ingest_the_pipe_lists_once_and_finishes(monkeypatch):
-    listing = [("orders/a.parquet", "e1", 10, stamp())]
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=listing, engine=engine, auto_ingest=False)
-    asyncio.run(run.run())
-    assert ledger.pipe["state"] == "FINISHED"
-    listing.append(("orders/b.parquet", "e2", 10, stamp()))
-    ledger.pipe["state"] = "RUNNING"
-    asyncio.run(PipeRun(run.pipe_id, "svc_loader", "LOADER", run.runtime).run())
-    assert list(ledger.files) == [("orders/a.parquet", "e1")]
-
-
-def test_the_shorthand_csv_form_reads_named_header_columns(monkeypatch):
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.csv", "e1", 10, stamp())],
-                           engine=engine, form="stage", fmt="csv")
-    asyncio.run(run.run())
-    assert "`$1` AS `id`, `$2` AS `name`" in engine.statements[0]
-    assert "'csv.column_separator'=','" in engine.statements[0]
-
-
-def test_a_replaced_file_version_is_not_read_under_its_old_version(monkeypatch):
-    """Retrying a version that was replaced would load the new content twice."""
-    listing = [("orders/a.parquet", "e1", 10, stamp())]
-    engine = Engine(bad={"orders/a.parquet"})
-    run, ledger = make_run(monkeypatch, listing=listing, engine=engine)
-    asyncio.run(run.run())
-    assert ledger.state("orders/a.parquet") == "ERROR"
-    engine.bad.clear()
-    listing[0] = ("orders/a.parquet", "e2", 11, stamp())  # corrected copy uploaded
-    ledger.files[("orders/a.parquet", "e1")].update(load_state="UNLOADED", error_msg=None,
-                                                    batch_label=None)  # RETRY FILE
-    asyncio.run(PipeRun(run.pipe_id, "svc_loader", "LOADER", run.runtime).run())
-    old, new = ledger.files[("orders/a.parquet", "e1")], ledger.files[("orders/a.parquet", "e2")]
-    assert new["load_state"] == "FINISHED"
-    assert old["load_state"] == "ERROR" and "no longer in the stage" in old["error_msg"]
-    assert len(engine.labels) == 1
-
-
+@starrocks_path
 def test_engine_failures_can_be_raised_from_a_cause():
     """The real engine path raises ``classify(exc) from None``."""
     from asyncmy.errors import ProgrammingError
@@ -627,21 +367,3 @@ def test_engine_failures_can_be_raised_from_a_cause():
     with pytest.raises(EngineFailure) as raised:
         asyncio.run(engine.insert("INSERT INTO t WITH LABEL l SELECT 1"))
     assert raised.value.kind == "data" and "filtered data" in raised.value.message
-
-
-def test_a_cancelled_single_file_batch_is_an_error_not_a_retry_loop(monkeypatch):
-    engine = Engine()
-    run, ledger = make_run(monkeypatch, listing=[("orders/a.parquet", "e1", 10, stamp())],
-                           engine=engine)
-    label = batch_label(run.pipe_id, [PipeFile("orders/a.parquet", "e1", 10)])
-
-    async def cancelled(database, asked):
-        return LabelState(cancelled=True, error="type:LOAD_RUN_FAIL; msg:Cancelled")
-
-    engine.label_state = cancelled
-    asyncio.run(ledger.claim(run.pipe_id, "t", seconds=1))
-    asyncio.run(ledger.stage_files(run.pipe_id, "t", 1, [("orders/a.parquet", "e1", 10, None)]))
-    asyncio.run(ledger.begin_batch(run.pipe_id, "t", 1, label, [("orders/a.parquet", "e1")], 10))
-    ledger.pipe["claim_token"] = None
-    asyncio.run(run.run())
-    assert ledger.state("orders/a.parquet") == "ERROR" and engine.statements == []

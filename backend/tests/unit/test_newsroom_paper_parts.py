@@ -46,6 +46,7 @@ async def room(monkeypatch):
     return newsroom
 
 
+@pytest.mark.requires_gateway
 async def test_each_new_edition_day_takes_the_next_number(room):
     numbers = {row.edition_date: row.number for row in room.editions()}
     assert numbers == {ONLINE_DAY: 1, NATIONAL_DAY: 2, BANDUNG_DAY: 3}
@@ -58,6 +59,7 @@ async def test_each_new_edition_day_takes_the_next_number(room):
     assert paper["sections"][0]["number"] == 3
 
 
+@pytest.mark.requires_gateway
 async def test_conditions_are_the_whole_view_totals_and_need_the_total_proof(room):
     manager = await room.service.newspaper(room.user("news_manager"), day=NATIONAL_DAY)
     [condition] = manager["sections"][0]["conditions"]
@@ -75,6 +77,7 @@ async def test_conditions_are_the_whole_view_totals_and_need_the_total_proof(roo
     assert partial["sections"][0]["conditions"] == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_story_names_the_queries_its_reader_reproduced(room):
     [story] = await room.read("news_manager", BANDUNG_DAY)
 
@@ -85,6 +88,7 @@ async def test_a_story_names_the_queries_its_reader_reproduced(room):
     assert paper["sections"][0]["checks"] >= story["verified_queries"]
 
 
+@pytest.mark.requires_gateway
 async def test_whole_view_drivers_carry_their_weeks(room):
     stories = await room.read("news_manager", NATIONAL_DAY)
     totals = [story for story in stories if not story["slice"]]
@@ -94,6 +98,7 @@ async def test_whole_view_drivers_carry_their_weeks(room):
         assert driver["weeks"][-1] == driver["after"]
 
 
+@pytest.mark.requires_gateway
 async def test_the_month_lists_edition_days_without_revealing_unproven_stories(room):
     month = await room.service.editions(room.user("news_manager"), month=BANDUNG_DAY)
 
@@ -106,6 +111,7 @@ async def test_the_month_lists_edition_days_without_revealing_unproven_stories(r
     assert outsider["days"] == []
 
 
+@pytest.mark.requires_gateway
 async def test_hidden_desks_and_order_belong_to_the_reader(room):
     reader = room.user("news_manager")
     await room.service.set_preferences(
@@ -119,6 +125,7 @@ async def test_hidden_desks_and_order_belong_to_the_reader(room):
     assert other["sections"][0]["hidden"] is False
 
 
+@pytest.mark.requires_gateway
 async def test_reactions_stop_reordering_when_the_reader_turns_learning_off(room):
     reader = room.user("news_manager")
     stories = await room.read("news_manager", NATIONAL_DAY)
@@ -131,6 +138,7 @@ async def test_reactions_stop_reordering_when_the_reader_turns_learning_off(room
     assert not any(reason.startswith("Matches stories you liked") for reason in reasons)
 
 
+@pytest.mark.requires_gateway
 async def test_only_a_proven_story_is_marked_read(room):
     reader = room.user("news_manager")
     [story] = await room.read("news_manager", BANDUNG_DAY)
@@ -144,6 +152,7 @@ async def test_only_a_proven_story_is_marked_read(room):
     assert denied.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 async def test_the_masthead_name_comes_from_the_view_settings(room):
     paper = await room.service.newspaper(room.user("news_manager"), day=BANDUNG_DAY)
     assert paper["sections"][0]["paper_name"] is None
@@ -153,6 +162,7 @@ async def test_the_masthead_name_comes_from_the_view_settings(room):
     assert paper["sections"][0]["paper_name"] == "Toko Nusantara Daily"
 
 
+@pytest.mark.requires_gateway
 async def test_city_drivers_carry_map_centres_from_the_city_reference(room):
     stories = await room.read("news_manager", NATIONAL_DAY)
     [total] = [story for story in stories if not story["slice"] and story["drivers"]][:1]
@@ -171,6 +181,7 @@ async def test_city_drivers_carry_map_centres_from_the_city_reference(room):
     )
 
 
+@pytest.mark.requires_gateway
 async def test_the_email_wish_is_kept_with_the_reader_preferences(room):
     reader = room.user("news_manager")
     await room.service.set_preferences(reader, NewsPreferences(email_critical=True))
@@ -179,6 +190,7 @@ async def test_the_email_wish_is_kept_with_the_reader_preferences(room):
     assert paper["preferences"]["email_critical"] is True
 
 
+@pytest.mark.requires_gateway
 async def test_a_slice_story_compares_with_its_peers_only_for_a_whole_reader(room):
     [story] = await room.read("news_manager", BANDUNG_DAY)
     assert story["slice"] == {"dimension": "city", "value": "Bandung"}

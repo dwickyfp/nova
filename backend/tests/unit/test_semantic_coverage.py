@@ -1,8 +1,9 @@
 """A period without data is reported, not answered with an empty result."""
-
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
+import pytest
 
 from app.modules.agents.semantic.coverage import (
     DataWindow,
@@ -106,6 +107,7 @@ async def test_no_window_claim_without_dated_rows():
     assert await data_window(plan(), empty) is None
 
 
+@pytest.mark.requires_gateway
 async def test_semantic_query_reports_a_period_outside_the_data(monkeypatch):
     from app.modules.query.service import query_service
 

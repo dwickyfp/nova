@@ -39,7 +39,6 @@ from zoneinfo import ZoneInfo
 
 from app.common.sql_guard import redact_sql_credentials
 from app.core.database import configured_timezone
-from app.core.security import session_can_connect
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.repository import agent_repository
 from app.modules.agents.semantic.compiler import SemanticCompiler
@@ -226,7 +225,7 @@ class SemanticQueryTool:
         user = getattr(context, "user", None) or {}
         username = user.get("username")
         encrypted_password = str(user.get("encrypted_password") or "")
-        if not username or not session_can_connect(encrypted_password):
+        if not username:
             return ToolOutcome(
                 ok=False,
                 summary="",

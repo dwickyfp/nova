@@ -20,7 +20,6 @@ from app.common.ml_intercept import (
 )
 from app.common.sql_guard import CredentialsRedactionError
 from app.core.exceptions import ForbiddenSQLError, StarRocksError
-from app.core.security import session_can_connect
 from app.modules.query.dialect.force_password_change import parse_force_password_change
 from app.modules.query.dialect.ml_model import parse_create_ml_model
 from app.modules.query.dialect.parser import CommandType, ParsedSQL
@@ -352,17 +351,11 @@ class FeatureAdapters:
 
     async def pipe_statement(self, plan: NovaActionPlan, context: ExecutionContext):
         """CREATE/ALTER/DROP PIPE, SHOW PIPES and DESC PIPE through the pipes service."""
-        from app.modules.pipes.gateway import on_gateway
-        from app.modules.pipes.sql import handle
-
-        if on_gateway():
-            raise CapabilityUnsupportedError(
-                "On LakeSpace a pipe is the gateway's (CREATE PIPE ... AS COPY INTO); "
-                "this worksheet statement is the StarRocks pipe form. Manage pipes "
-                "from Pipes"
-            )
-
-        return await handle(self, plan, context)
+        raise CapabilityUnsupportedError(
+            "On LakeSpace a pipe is the gateway's (CREATE PIPE ... AS COPY INTO); "
+            "this worksheet statement is the StarRocks pipe form. Manage pipes "
+            "from Pipes"
+        )
 
     async def catalog(self, plan: NovaActionPlan, context: ExecutionContext) -> QueryResult:
         """Run a Nova Catalog DDL statement through the catalog services.
@@ -574,8 +567,6 @@ class FeatureAdapters:
 
     @asynccontextmanager
     async def _transaction_connection(self, context):
-        if not session_can_connect(context.encrypted_password):
-            raise SemanticError("Dedicated authenticated transaction connection is unavailable")
         async with current_engine().connect_as_caller(
             context.username, self._decrypt(context.encrypted_password)
         ) as session:
@@ -707,15 +698,6 @@ class FeatureAdapters:
         handled = await stream_sql.intercept(self, plan, context)
         if handled is not None:
             return handled
-        from app.modules.pipes.gateway import on_gateway
-        from app.modules.pipes.sql import intercept as pipe_views
-
-        # information_schema.pipes / pipe_files are the app's StarRocks pipes, not
-        # the engine's. On LakeSpace the gateway's pipes are the only pipes.
-        if not on_gateway():
-            handled = await pipe_views(self, plan, context)
-            if handled is not None:
-                return handled
         return await self.execute_engine_sql(plan, context)
 
     async def execute_engine_sql(

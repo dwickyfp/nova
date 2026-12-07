@@ -33,6 +33,7 @@ def room(monkeypatch):
     return Newsroom(monkeypatch)
 
 
+@pytest.mark.requires_gateway
 async def test_enabling_stores_the_configuration_and_schedules_the_bound_account(room):
     view = await room.enable(cadence_minutes=30)
 
@@ -50,6 +51,7 @@ async def test_enabling_stores_the_configuration_and_schedules_the_bound_account
     ]
 
 
+@pytest.mark.requires_gateway
 async def test_the_execution_account_is_never_taken_from_the_request(room):
     view = await room.enable(execution_user="nova_admin")
 
@@ -101,6 +103,7 @@ async def test_a_manager_must_hold_the_execution_role(room):
     assert room.warehouse.view["news_enabled"] is False
 
 
+@pytest.mark.requires_gateway
 async def test_an_account_administrator_may_choose_a_bound_business_role(room):
     view = await room.service.configure(
         warehouse.VIEW_ID, NewsSettings(enabled=True, config=config()), ADMIN
@@ -136,6 +139,7 @@ async def test_an_unpublished_view_cannot_enable_news(room):
     )
 
 
+@pytest.mark.requires_gateway
 async def test_switching_off_stops_the_schedule_and_keeps_the_configuration(room):
     await room.enable()
     room.schedules.clear()
@@ -151,6 +155,7 @@ async def test_switching_off_stops_the_schedule_and_keeps_the_configuration(room
     ]
 
 
+@pytest.mark.requires_gateway
 async def test_any_manager_may_switch_news_off_without_the_execution_role(room):
     await room.enable()
 
@@ -159,6 +164,7 @@ async def test_any_manager_may_switch_news_off_without_the_execution_role(room):
     assert view["news_enabled"] is False
 
 
+@pytest.mark.requires_gateway
 async def test_a_changed_execution_account_retires_the_old_schedule_first(room):
     await room.enable()
     room.schedules.clear()
@@ -173,6 +179,7 @@ async def test_a_changed_execution_account_retires_the_old_schedule_first(room):
     assert room.warehouse.view["news_config"]["execution_user"] == "nova_task_service_news_2"
 
 
+@pytest.mark.requires_gateway
 async def test_switch_changes_are_audited(room):
     await room.enable()
     await room.service.configure(

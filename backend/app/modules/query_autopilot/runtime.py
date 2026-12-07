@@ -112,13 +112,10 @@ class AuthorizedSQL:
                 yield engine_session
         elif self.executor is not None:
             try:
-                if current_engine().signs_in_by_identity:
-                    binding = await self.job_binding(scope, sandbox=sandbox)
-                    connection = self.executor.autopilot_connection(binding)
-                else:
-                    connection = self.executor.owner_connection(scope.principal)
+                binding = await self.job_binding(scope, sandbox=sandbox)
+                connection = self.executor.autopilot_connection(binding)
                 async with connection as conn:
-                    if current_engine().analyzes_autopilot and not sandbox:
+                    if not sandbox:
                         await conn.select_database(scope.database)
                     yield conn
             except CredentialUnavailable:
@@ -137,9 +134,8 @@ class AuthorizedSQL:
         confirm: bool = False,
     ):
         from app.modules.query.service import query_service
-        from app.sql_frontend.engine import current_engine
 
-        if current_lease() is not None and current_engine().signs_in_by_identity:
+        if current_lease() is not None:
             sandbox = bool(getattr(connection, "sandbox_database", None))
             await self.job_binding(scope, sandbox=sandbox)
         await validate_policy_revision(scope)

@@ -61,10 +61,6 @@ class SessionStatement:
     #: Source spans (start, end) of every user-variable value, for redaction.
     value_spans: tuple[tuple[int, int], ...] = field(default=(), repr=False)
 
-    @property
-    def needs_session(self) -> bool:
-        return self.kind is not None
-
 
 def _scope(variable: Any) -> Any:
     scope = variable.varType()
@@ -200,26 +196,3 @@ def redact_user_variable_text(sql: str) -> str:
     except ValueError:
         return "SET @... = ?"
     return sql if redacted is None else redacted
-
-
-def setting_statement(assignment: str) -> Any:
-    """Re-check one remembered ``name = value`` before it is applied again.
-
-    Returns the built statement for ``SET <assignment>`` when it is exactly one
-    session system-variable assignment, and raises ``ValueError`` otherwise.
-    """
-    from app.sql_frontend.analysis.validation import _native_session_settings
-    from app.sql_frontend.ast.builder import ast_builders
-    from app.sql_frontend.parser import parse_statement
-
-    statement = ast_builders.build(parse_statement("SET " + assignment))
-    root = statement.parsed.statement_context
-    if type(root).__name__ != "SetStatementContext":
-        raise ValueError("Not a SET statement")
-    items = root.setVar()
-    if len(items) != 1 or type(items[0]).__name__ != "SetSystemVarContext" or _is_global(
-        items[0]
-    ):
-        raise ValueError("Not one session setting")
-    _native_session_settings(statement)
-    return statement

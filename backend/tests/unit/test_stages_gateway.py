@@ -111,8 +111,8 @@ def engine(monkeypatch) -> Engine:
     from app.sql_frontend import engine as engine_package
 
     fake = Engine()
-    monkeypatch.setattr(engine_package, "current_engine", lambda: fake)
-    monkeypatch.setattr(router, "stage_service", NoStageService())
+    monkeypatch.setattr(engine_package, "current_engine", lambda: fake, raising=False)
+    monkeypatch.setattr(router, "stage_service", NoStageService(), raising=False)
     return fake
 
 

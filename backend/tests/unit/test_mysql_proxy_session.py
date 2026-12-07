@@ -963,15 +963,3 @@ class TestGatewayStageNames:
 
         state = self._state(n="5")
         assert await gateway_stage_names("SELECT @n", state, connection) == frozenset()
-
-    async def test_without_statement_analysis_the_app_classifies(self, monkeypatch):
-        from types import SimpleNamespace
-
-        from app.proxy.session import gateway_stage_names
-
-        monkeypatch.setattr(
-            "app.sql_frontend.engine.current_engine",
-            lambda: SimpleNamespace(analyzes_statements=False),
-        )
-        assert await gateway_stage_names("SELECT @n", self._state(n="1"), self._Session()) is None
-        assert await gateway_stage_names("SELECT @n", self._state(n="1"), object()) is None

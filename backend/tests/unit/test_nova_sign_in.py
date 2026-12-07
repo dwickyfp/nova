@@ -330,28 +330,6 @@ async def test_a_password_change_for_another_user_is_refused(gateway, own_passwo
     assert own_password[0] == []
 
 
-async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch, sessions) -> None:
-    class StarRocks:
-        name = "starrocks"
-        signs_in_by_identity = False
-
-    monkeypatch.setattr(service_module, "current_engine", lambda: StarRocks())
-
-    class Untouched:
-        def __init__(self, database) -> None:
-            raise AssertionError("the user store was asked on StarRocks")
-
-    monkeypatch.setattr(service_module, "LakeSpaceSignIn", Untouched)
-
-    async def refused(username, password):
-        return False
-
-    service = AuthService()
-    monkeypatch.setattr(service, "verify_credentials", refused)
-    with pytest.raises(InvalidCredentialsError):
-        await service.login("alice", "wrong")
-
-
 # ── Role lists (Studio's role picker and completions) ────────────────────
 
 
@@ -478,14 +456,6 @@ def test_a_session_without_a_password_opens_with_none_on_the_gateway(monkeypatch
 
     monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(True))
     assert session_password("") == "" and session_password(None) == ""
-
-
-def test_a_session_without_a_password_is_unusable_on_starrocks(monkeypatch) -> None:
-    from app.core.security import session_password
-
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(False))
-    with pytest.raises(ValueError):
-        session_password("")
 
 
 def test_a_stored_password_still_decrypts(monkeypatch) -> None:

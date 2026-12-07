@@ -172,6 +172,7 @@ async def test_semantic_metadata_denial_stops_before_provider(monkeypatch) -> No
     create_view.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_semantic_create_cannot_silently_update_existing_name(monkeypatch) -> None:
     metadata = [

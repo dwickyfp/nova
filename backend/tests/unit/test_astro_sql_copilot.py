@@ -14,6 +14,7 @@ from app.modules.assistant.tools.provision_user import ProvisionUserTool
 from app.modules.assistant.tools.query_mutate import QueryMutateTool, validated_write_sql
 from app.modules.assistant.tools.search_knowledge import search_references
 from app.modules.query.repository import QueryResult
+from tests.unit.single_engine import starrocks_path
 
 
 def context(role="ACCOUNTADMIN"):
@@ -168,6 +169,7 @@ def test_planning_context_is_bounded_and_new_threads_are_empty():
     assert _planning_history(AssistantThread("two", "user", "two"), "user tadi") == []
 
 
+@starrocks_path
 async def test_sql_batch_stops_on_returned_error(monkeypatch):
     from app.modules.query.service import QueryService
 
@@ -294,6 +296,7 @@ def test_invalid_or_unimplemented_drafts_fail_validation(sql):
     assert any(not check["valid"] for check in check_sql(sql))
 
 
+@starrocks_path
 def test_packaged_grammar_is_searchable_including_uncommon_admin_sql():
     from app.modules.assistant.sql_reference import grammar_rules
     from app.sql_dialect.grammar import StarRocksParser
@@ -321,6 +324,7 @@ async def test_password_input_cleared_on_validation_failure(monkeypatch):
     assert not outcome.ok and secret == {} and ctx.secure_input is None
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "role,target,exists",
     [
@@ -461,7 +465,7 @@ def test_lakespace_syntax_lookup_reads_the_lakespace_grammar(monkeypatch):
     def _no_starrocks_grammar():
         raise AssertionError("the StarRocks grammar is not read on the LakeSpace engine")
 
-    monkeypatch.setattr(sql_reference, "grammar_rules", _no_starrocks_grammar)
+    monkeypatch.setattr(sql_reference, "grammar_rules", _no_starrocks_grammar, raising=False)
     rules = sql_reference.lakespace_rules()
     assert "MUST_CHANGE_PASSWORD" in rules["create_user"]
     assert "-- source: governance.md#" in rules["create_user"]

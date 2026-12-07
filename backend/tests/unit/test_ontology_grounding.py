@@ -321,6 +321,7 @@ async def alice_world(world, monkeypatch):
     return world
 
 
+@pytest.mark.requires_gateway
 async def test_a_grounded_question_plans_and_answers_with_the_official_metric(
     alice_world, monkeypatch,
 ):
@@ -344,6 +345,7 @@ async def test_a_grounded_question_plans_and_answers_with_the_official_metric(
     assert len(answer_queries(execute)) == 1
 
 
+@pytest.mark.requires_gateway
 async def test_a_plan_that_skips_the_official_metric_is_refused(alice_world, monkeypatch):
     world = alice_world
     await bind(world, world.finance, "NetRevenue", aliases=["omzet"])
@@ -356,6 +358,7 @@ async def test_a_plan_that_skips_the_official_metric_is_refused(alice_world, mon
     execute.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_the_turn_planner_plan_is_replanned_when_it_misses_the_concept(
     alice_world, monkeypatch,
 ):
@@ -400,6 +403,7 @@ async def test_an_unbound_concept_stops_before_planning(alice_world, monkeypatch
     provider.complete.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_without_a_release_semantic_query_is_unchanged(alice_world, monkeypatch):
     tool, provider, execute = setup_tool(monkeypatch, alice_world, _plan())
     outcome, ctx = await _run(tool, "revenue")
@@ -433,6 +437,7 @@ def _required(**concepts):
     })
 
 
+@pytest.mark.requires_gateway
 def test_a_word_that_describes_the_planned_metric_is_not_a_second_request():
     from app.modules.ontology.grounding import grounding_gaps
 
@@ -449,6 +454,7 @@ def test_a_word_that_describes_the_planned_metric_is_not_a_second_request():
     assert grounding_gaps(grounding, ("gross_margin",), ir)[0] == []
 
 
+@pytest.mark.requires_gateway
 def test_an_input_of_the_planned_metric_is_explained_by_its_formula():
     from app.modules.ontology.grounding import grounding_gaps
 
@@ -458,6 +464,7 @@ def test_an_input_of_the_planned_metric_is_explained_by_its_formula():
     assert explained == ["Penjualan.SalesBeforeReturns: an input of planned metric net_revenue"]
 
 
+@pytest.mark.requires_gateway
 def test_a_mention_after_per_that_the_planned_metric_counts_by_is_its_unit():
     from dataclasses import replace as copy
 
@@ -485,6 +492,7 @@ def test_a_mention_after_per_that_the_planned_metric_counts_by_is_its_unit():
     ]
 
 
+@pytest.mark.requires_gateway
 def test_substitution_is_still_refused():
     from app.modules.ontology.grounding import grounding_gaps
 

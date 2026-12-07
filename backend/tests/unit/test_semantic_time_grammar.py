@@ -143,6 +143,7 @@ def test_incompatible_comparison_is_rejected(value, comparison):
 
 # ── audit regressions through the planner and compiler ──────────────────────
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("range_value", [
     "previous_quarter", "previous_year", "2025-Q2", "2025-01-01..2025-03-31", "last_7_days", "ytd",
 ])
@@ -160,6 +161,7 @@ def test_a_period_compiles_to_its_window_without_a_grain(range_value):
 
 
 
+@pytest.mark.requires_gateway
 def test_compiler_builds_year_over_year_for_an_absolute_quarter():
     sql = SemanticCompiler().compile(
         sales_model(),

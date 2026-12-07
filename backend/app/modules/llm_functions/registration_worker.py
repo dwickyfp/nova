@@ -51,8 +51,6 @@ logger = logging.getLogger(__name__)
 
 #: The durable job kind this participant owns on the maintenance queue.
 JOB_KIND = "ai.function.reconcile"
-#: The intent's participant identity.
-PARTICIPANT = "starrocks.ai_function"
 
 Transaction = Callable[[], AbstractAsyncContextManager[Connection]]
 
@@ -142,7 +140,6 @@ class AIFunctionRegistrationParticipant:
         async with self._transaction() as connection:
             registrations = FunctionRegistrationRepository(connection)
             definition = await registrations.definition(job["definition_ref"])
-            head = await registrations.head(definition["function_type"]) if definition else None
         valid = (
             definition is not None
             and definition["version"] == job["definition_version"]
@@ -155,34 +152,9 @@ class AIFunctionRegistrationParticipant:
 
         refused = False
         if job["state"] == "LEASED":
-            from app.sql_frontend.engine import current_engine
-
-            superseded = head is None or head["version"] != job["definition_version"]
-            # A job queued before the switch to an engine that serves the
-            # functions itself installs nothing; one already submitted is
-            # still verified below.
-            if rendered is None or superseded or current_engine().serves_ai_functions:
-                async with self._transaction() as connection:
-                    row = await JobRepository(connection).cancel_unprepared(lease)
-                return str(row["state"])
             async with self._transaction() as connection:
-                row = await JobRepository(connection).prepare(
-                    lease, participant=PARTICIPANT, request_digest=_digest(rendered.create_sql)
-                )
-            lease = JobLease.from_record(row)
-            async with self._transaction() as connection:
-                row = await JobRepository(connection).submitted(lease)
-            lease = JobLease.from_record(row)
-            try:
-                await self._engine.apply(rendered)
-            except EngineRefusal:
-                refused = True
-                logger.warning("Engine refused the AI function %s", rendered.function_name)
-            except Exception as exc:  # noqa: BLE001 - outcome is verified below
-                logger.warning("AI function apply outcome unknown: %s", type(exc).__name__)
-            async with self._transaction() as connection:
-                row = await JobRepository(connection).verifying(lease)
-            lease = JobLease.from_record(row)
+                row = await JobRepository(connection).cancel_unprepared(lease)
+            return str(row["state"])
         elif job["state"] != "VERIFYING":
             raise ValueError("Unexpected AI function registration job state")
         return await self._verify(lease, rendered, refused=refused)

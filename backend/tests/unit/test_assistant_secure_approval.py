@@ -13,6 +13,7 @@ from app.modules.assistant.consent import ConsentApproval, ConsentBroker
 from app.modules.assistant.router import resolve_tool_call, resolve_upload_tool_call
 from app.modules.assistant.schemas import ConsentDecisionRequest
 from app.modules.assistant.state import thread_store
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_assistant_consent_ownership import _signed_in
 
 
@@ -64,6 +65,7 @@ async def test_secure_approval_requires_the_owner_and_exact_password_field(monke
         broker.clear()
 
 
+@starrocks_path
 @pytest.mark.asyncio
 async def test_user_creation_failure_never_returns_password(monkeypatch) -> None:
     user = {

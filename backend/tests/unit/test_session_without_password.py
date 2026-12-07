@@ -13,10 +13,10 @@ import pytest
 from fastapi.security import HTTPAuthorizationCredentials
 
 from app.core import deps
-from app.core.exceptions import SessionExpiredError
 from app.core.redis import session_store
 from app.core.security import create_access_token
 from app.modules.access_control import data_tokens
+from tests.unit.single_engine import starrocks_path
 
 
 class _Engine:
@@ -64,14 +64,6 @@ async def test_a_gateway_session_without_a_password_authenticates_requests(
     assert user["encrypted_password"] == ""
 
 
-async def test_a_starrocks_session_without_a_password_is_expired(redis, monkeypatch) -> None:
-    _on(monkeypatch, STARROCKS)
-    session_id = await _session()
-    with pytest.raises(SessionExpiredError):
-        await _request_user(session_id)
-    assert await session_store.get(session_id) is None  # and removed
-
-
 async def test_a_data_token_binds_to_a_gateway_session_without_a_password(
     redis, monkeypatch
 ) -> None:
@@ -81,35 +73,7 @@ async def test_a_data_token_binds_to_a_gateway_session_without_a_password(
     assert session.encrypted_password == ""
 
 
-async def test_no_data_token_for_a_starrocks_session_without_a_password(
-    redis, monkeypatch
-) -> None:
-    _on(monkeypatch, STARROCKS)
-    with pytest.raises(data_tokens.DataTokenError):
-        await data_tokens.resolve_session(await _session())
-
-
-@pytest.mark.parametrize(
-    ("engine", "usable"), [(GATEWAY, True), (STARROCKS, False)], ids=["gateway", "starrocks"]
-)
-def test_a_tool_runs_as_a_password_less_caller_only_on_the_gateway(
-    monkeypatch, engine, usable
-) -> None:
-    from types import SimpleNamespace
-
-    from app.modules.assistant.tools import catalog_search
-
-    _on(monkeypatch, engine)
-    context = SimpleNamespace(
-        user={"username": "alice", "encrypted_password": "", "active_role": "analyst"},
-        role="analyst", audit_session_id="s1",
-    )
-    caller = catalog_search._user(context)
-    assert (caller is not None) is usable
-    if caller is not None:
-        assert (caller["username"], caller["active_role"]) == ("alice", "analyst")
-
-
+@starrocks_path
 def test_a_session_with_its_password_can_connect_on_either_engine(monkeypatch) -> None:
     from app.core.security import session_can_connect
 

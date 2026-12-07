@@ -103,7 +103,7 @@ def _context():
 
 def _install(monkeypatch, answer):
     engine = Engine(answer)
-    monkeypatch.setattr(module, "current_engine", lambda: engine)
+    monkeypatch.setattr(module, "current_engine", lambda: engine, raising=False)
     return engine
 
 
@@ -166,24 +166,13 @@ async def test_an_unrenderable_call_is_denied_before_the_engine(monkeypatch):
     assert engine.asked == []
 
 
-async def test_elsewhere_the_grammar_still_decides(monkeypatch):
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
-
-    monkeypatch.setattr(module, "current_engine", lambda: StarRocksEngine())
-    assert await _runner("SELECT {{value}}").classify(_call(), _context()) == "read_only"
-    assert (
-        await _runner("INSERT INTO log VALUES ({{value}})").classify(_call(), _context())
-        == "destructive"
-    )
-
-
 async def test_unanswered_execution_preflight_refuses_and_audits(monkeypatch):
     from unittest.mock import AsyncMock
 
     from app.modules.query.service import query_service
 
     engine = _install(monkeypatch, RuntimeError("unreachable"))
-    monkeypatch.setattr(module, "session_can_connect", lambda password: True)
+    monkeypatch.setattr(module, "session_can_connect", lambda password: True, raising=False)
     audit = AsyncMock()
     execute = AsyncMock()
     monkeypatch.setattr(module, "write_audit_log", audit)

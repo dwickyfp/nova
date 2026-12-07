@@ -389,6 +389,7 @@ async def _run(service, sql, **kwargs):
     return result
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 @pytest.mark.parametrize("sql", UNLOAD_FORMS)
 async def test_unload_runs_after_write_authorization_and_returns_only_stage_paths(
@@ -411,6 +412,7 @@ async def test_unload_runs_after_write_authorization_and_returns_only_stage_path
     assert "@exports/daily/" in result.executed_sql
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 @pytest.mark.parametrize("sql", UNLOAD_FORMS)
 async def test_unload_without_stage_write_access_is_refused_before_secrets(monkeypatch, sql):
@@ -422,6 +424,7 @@ async def test_unload_without_stage_write_access_is_refused_before_secrets(monke
     assert "__nova_stage_" not in str(result.executed_sql)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 async def test_read_access_alone_does_not_allow_an_unload(monkeypatch):
     service, engine, seen = _service(monkeypatch, deny={"write"})
@@ -431,6 +434,7 @@ async def test_read_access_alone_does_not_allow_an_unload(monkeypatch):
     assert refused.error == "Stage access denied"
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 @pytest.mark.parametrize("sql", UNLOAD_FORMS)
 async def test_unload_without_confirmation_asks_for_it(monkeypatch, sql):
@@ -440,6 +444,7 @@ async def test_unload_without_confirmation_asks_for_it(monkeypatch, sql):
     assert engine.calls == [] and seen.checks == [] and seen.resolved == []
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.usefixtures("fake_metadata_db")
 @pytest.mark.parametrize("sql", ALL_FORMS)
 async def test_contexts_without_stage_export_refuse(monkeypatch, sql):

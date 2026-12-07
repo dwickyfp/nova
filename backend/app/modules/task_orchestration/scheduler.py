@@ -224,10 +224,6 @@ def _scheduled_here(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The tasks this process schedules. On LakeSpace a pipe is the gateway's
     and the gateway runs its loads: the app's ``pipe.load`` tasks (StarRocks
     pipes, W5 R8) are not started."""
-    from app.modules.pipes.gateway import on_gateway
-
-    if not on_gateway():
-        return tasks
     return [task for task in tasks if task.get("handler") != "pipe.load"]
 
 
