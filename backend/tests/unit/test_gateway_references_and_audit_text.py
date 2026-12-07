@@ -43,7 +43,13 @@ from app.sql_frontend.engine.audit_text import (
 )
 from app.sql_frontend.engine.gateway import GatewaySession
 from app.sql_frontend.errors import SemanticError
-from app.sql_frontend.read_queries import _ENGINE_NAMES, _READ_FUNCTIONS, ENGINE_READ_FUNCTIONS
+from app.sql_frontend.read_queries import (
+    _ENGINE_NAMES,
+    _READ_FUNCTIONS,
+    ENGINE_DATE_FUNCTIONS,
+    ENGINE_READ_FUNCTIONS,
+    engine_functions_refused,
+)
 
 USER = {
     "username": "alice",
@@ -134,6 +140,29 @@ def test_the_approved_functions_are_mapped_to_the_engines_canonical_names() -> N
         assert absent not in ENGINE_READ_FUNCTIONS
     # Spellings the engine keeps approve themselves.
     assert {"abs", "sum", "count", "upper", "concat", "round"} <= ENGINE_READ_FUNCTIONS
+    # Every date function the zone helpers may come with is itself approved.
+    assert len(ENGINE_DATE_FUNCTIONS) == 8
+
+
+def test_read_only_window_functions_are_approved_and_unnest_is_not() -> None:
+    windows = ["row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile",
+               "lag", "lead", "first_value", "last_value", "nth_value"]
+    assert engine_functions_refused(windows) == ()
+    # An approved aggregate used as a window reports its own name.
+    assert engine_functions_refused(["sum", "avg", "row_number"]) == ()
+    assert engine_functions_refused(["row_number", "unnest"]) == ("unnest",)
+
+
+def test_zone_helpers_are_approved_only_with_an_approved_date_function() -> None:
+    helpers = ["lakespace$from_local", "lakespace$to_local"]
+    for date in ("date_trunc", "date_part", "to_char", "lakespace$date_add"):
+        assert engine_functions_refused([date, *helpers]) == (), date
+    # Without a date function, or with only an aggregate, they are refused.
+    assert engine_functions_refused(helpers) == tuple(helpers)
+    assert engine_functions_refused(["sum", "lakespace$to_local"]) == ("lakespace$to_local",)
+    # Only the two named helpers: the TRY_ and nanosecond forms are not approved.
+    assert engine_functions_refused(["date_part", "lakespace$try_from_local"]) == (
+        "lakespace$try_from_local",)
 
 
 def test_audit_text_request_and_answer() -> None:
@@ -322,6 +351,10 @@ async def test_a_query_inside_the_binding_passes_on_the_callers_session(
     # The written alias is not what the engine reports, so it approves nothing.
     (_analysis(references=[("sales.public.orders", ["id"])], functions=("length",)),
      "not an approved read-only built-in: length"),
+    # A zone helper without an approved date function.
+    (_analysis(references=[("sales.public.orders", ["id"])],
+               functions=("lakespace$to_local", "sum")),
+     "not an approved read-only built-in: lakespace$to_local"),
 ])
 async def test_anything_outside_the_binding_or_unreportable_is_refused(
     monkeypatch, no_grammar, answer, reason
@@ -337,8 +370,8 @@ async def test_anything_outside_the_binding_or_unreportable_is_refused(
 async def test_approved_functions_pass_by_their_canonical_names(
     monkeypatch, no_grammar
 ) -> None:
-    called = ("btrim", "character_length", "coalesce", "date_part", "lakespace$date_add",
-              "substr", "sum")
+    called = ("btrim", "character_length", "coalesce", "date_part", "lag", "lakespace$date_add",
+              "lakespace$to_local", "row_number", "substr", "sum")
     _use(monkeypatch, _Engine(_analysis(
         references=[("sales.public.orders", ["region", "amount"])], functions=called)))
 

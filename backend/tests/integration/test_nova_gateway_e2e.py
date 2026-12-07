@@ -169,12 +169,31 @@ def gateway_extra(tmp_path: Path, request: pytest.FixtureRequest) -> dict:
 
 
 @pytest.fixture
+def events(tmp_path: Path) -> dict:
+    """A second table for a test that asks for it: ``nova.public.events``, with
+    a ``TIMESTAMPTZ`` column, granted to alice's analyst role unfiltered."""
+    path = tmp_path / "events.parquet"
+    pq.write_table(
+        pa.table({
+            "name": ["ana", "ana", "bo"],
+            "amount": pa.array([10, 20, 30], pa.int64()),
+            "ts": pa.array([1_719_792_000_000_000, 1_719_878_400_000_000, 1_719_964_800_000_000],
+                           pa.timestamp("us", tz="UTC")),
+        }),
+        path,
+    )
+    return {"table": {"name": "nova.public.events", "parquet": str(path)},
+            "grant": {"table": "nova.public.events"}}
+
+
+@pytest.fixture
 def gateway(
     tmp_path: Path, gateway_audit: Path, gateway_ttl: int, gateway_extra: dict,
     request: pytest.FixtureRequest,
 ) -> Iterator[str]:
     """The gateway on loopback: alice's analyst role reads eng rows, salary
-    masked, and may create models in ``nova.public``; bob's reader may not."""
+    masked, and may create models in ``nova.public``; bob's reader may not.
+    With the ``events`` fixture, analyst also reads ``nova.public.events``."""
     emp = tmp_path / "emp.parquet"
     pq.write_table(
         pa.table({
@@ -210,6 +229,10 @@ def gateway(
         ],
         **gateway_extra,
     }
+    if "events" in request.fixturenames:
+        extra = request.getfixturevalue("events")
+        settings["tables"].append(extra["table"])
+        settings["roles"][0]["grants"].append(extra["grant"])
     try:
         with running_gateway(settings, tmp_path, gateway_audit) as address:
             yield address
@@ -908,6 +931,78 @@ async def test_the_assistant_checks_sql_with_the_gateways_own_analysis(nova) -> 
     assert [s["dialect"] for s in script.data["statements"]] == [
         "LakeSpace query", "LakeSpace delete"]
     assert not script.data["objects_verified"]
+
+
+async def _bound_functions(sql: str) -> tuple[str, ...] | None:
+    """The canonical function names the gateway reports for alice's ``sql``."""
+    identity = SecurityContext.from_session(_studio_user())
+    async with current_engine().connect_as_caller(
+        identity.principal, "", identity=identity
+    ) as session:
+        analysis = await session.analyze(sql, bind=True, references=True)
+    (statement,) = analysis.statements
+    assert statement.error is None, statement.error
+    return statement.functions
+
+
+async def test_table_query_checks_functions_by_the_gateways_canonical_names(
+    nova, events, audited
+) -> None:
+    # W5 R11: an agent's table_query compares the functions the gateway reports
+    # with the approved read-only built-ins, by the engine's own names.
+    from types import SimpleNamespace
+
+    from app.modules.agents.tools.table_query import TableQueryTool
+    from app.modules.assistant.tools import ToolInvocation
+
+    tool = TableQueryTool({"tables": [
+        {"table": "nova.events", "columns": ["name", "amount", "ts"]}]})
+    alice = {**_studio_user(), "encrypted_password": ""}
+
+    async def ask(sql: str):
+        return await tool.run(ToolInvocation("t1", "table_query", {"sql": sql}),
+                              SimpleNamespace(user=alice))
+
+    window = ("SELECT name, row_number() OVER (ORDER BY ts) AS n, "
+              "lag(amount) OVER (ORDER BY ts) AS prev, "
+              "sum(amount) OVER (PARTITION BY name) AS total "
+              "FROM nova.public.events ORDER BY ts")
+    dates = ("SELECT date_trunc(day, ts) AS d, date_part(year, ts) AS y, "
+             "date_add(day, 1, ts) AS next_day, to_varchar(ts, '%Y-%m') AS m "
+             "FROM nova.public.events ORDER BY ts")
+    strings = ("SELECT upper(name) AS u, length(name) AS l, substring(name, 1, 2) AS s, "
+               "trim(name) AS t, concat(name, '!') AS c, replace(name, 'a', 'o') AS r "
+               "FROM nova.public.events ORDER BY ts")
+    refused = "SELECT reverse(name) AS r FROM nova.public.events"
+
+    # The names CI proves the mapping with.
+    assert await _bound_functions(window) == ("lag", "row_number", "sum")
+    reported_dates = await _bound_functions(dates)
+    assert reported_dates is not None
+    assert {"date_trunc", "date_part", "lakespace$date_add", "to_char"} <= set(reported_dates)
+    # Any engine addition is only a session-zone helper.
+    assert set(reported_dates) - {"date_trunc", "date_part", "lakespace$date_add",
+                                  "to_char"} <= {"lakespace$to_local", "lakespace$from_local"}
+    assert await _bound_functions(strings) == (
+        "btrim", "character_length", "concat", "replace", "substr", "upper")
+    assert await _bound_functions(refused) == ("reverse",)
+
+    ran = await ask(window)
+    assert ran.ok, ran.error
+    assert ran.table["rows"] == [["ana", 1, None, 30], ["ana", 2, 10, 30], ["bo", 3, 20, 30]]
+    ran = await ask(dates)
+    assert ran.ok, ran.error
+    assert [row[1] for row in ran.table["rows"]] == [2024, 2024, 2024]
+    assert [row[3] for row in ran.table["rows"]] == ["2024-07", "2024-07", "2024-07"]
+    ran = await ask(strings)
+    assert ran.ok, ran.error
+    assert ran.table["rows"][0] == ["ANA", 3, "an", "ana", "ana!", "ono"]
+
+    denied = await ask(refused)
+    assert not denied.ok
+    assert denied.error == "Query function is not an approved read-only built-in: reverse"
+    # The runs and the refusal are audited under alice.
+    assert {(a.principal, ok) for a, _e, ok in audited} >= {("alice", True), ("alice", False)}
 
 
 async def test_task_runs_and_tasks_are_read_in_the_callers_gateway_session(nova) -> None:

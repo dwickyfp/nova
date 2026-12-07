@@ -44,7 +44,7 @@ from app.modules.assistant.tools.query_execute import (
 from app.sql_frontend.binding.models import TableName
 from app.sql_frontend.bound_select import SYSTEM_SCHEMAS, BoundSelect, validate_bound_select
 from app.sql_frontend.errors import SemanticError
-from app.sql_frontend.read_queries import ENGINE_READ_FUNCTIONS
+from app.sql_frontend.read_queries import engine_functions_refused
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +209,7 @@ async def check_on_engine(sql: str, bindings: dict, user: dict, engine: Any) -> 
         why = statement.functions_error.message if statement.functions_error else (
             "its functions could not be checked")
         raise SemanticError(f"Only approved read-only built-in functions can run: {why}")
-    refused = sorted(set(statement.functions) - ENGINE_READ_FUNCTIONS)
+    refused = engine_functions_refused(statement.functions)
     if refused:
         raise SemanticError(
             f"Query function is not an approved read-only built-in: {', '.join(refused)}")

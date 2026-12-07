@@ -271,10 +271,24 @@ spellings of `read_queries._READ_FUNCTIONS`; `read_queries.ENGINE_READ_FUNCTIONS
 holds each one by the name the engine reports (`length` and `char_length` as
 `character_length`, `substring` as `substr`, `trim` as `btrim`, `year` and
 the other date parts as `date_part`, `date_add` as `lakespace$date_add`), and
-a spelling LakeSpace has no function for (`date_sub`, `monthname`,
-`concat_ws`) approves nothing.
+`date_sub`, `monthname` and `concat_ws` approve nothing and are left out
+on purpose (decided 7 December 2026): LakeSpace has no function under those
+names, so an agent's query that writes them fails in the engine. The
+read-only window functions the StarRocks grammar let through are approved
+by their engine names (`read_queries.ENGINE_WINDOW_FUNCTIONS`: `row_number`,
+`rank`, `dense_rank`, `percent_rank`, `cume_dist`, `ntile`, `lag`, `lead`,
+`first_value`, `last_value`, `nth_value`), and an approved aggregate used as
+a window reports its own name; `unnest` stays refused. The engine's
+`TIMESTAMPTZ` session-zone helpers, `lakespace$to_local` and
+`lakespace$from_local` (no other form), are approved only with an approved
+date function (`read_queries.ENGINE_DATE_FUNCTIONS`). `functions` is a flat
+list, so "with" means the same query calls one; the list is read before the
+analyzer rule that adds these helpers runs, so today they are not reported.
 Tests: the gateway's `analyze.rs` `reference_tests`; the app's
-`test_gateway_references_and_audit_text.py`.
+`test_gateway_references_and_audit_text.py`; the gateway end-to-end
+`test_table_query_checks_functions_by_the_gateways_canonical_names`, which
+asserts the reported names of window, `TIMESTAMPTZ` date and string
+functions and one refused function against the gateway binary.
 
 ## Literal-free audit text
 
