@@ -1,7 +1,7 @@
 """The LakeSpace policy store's roles, privileges and impersonation, for the app.
 
 ADR-003 D1.1 keeps roles, the role hierarchy and object privileges in
-``nova_control.nova_meta`` (migrations 0068-0070; POLICY_STORE.md). The store is
+``lakespace_control.nova_meta`` (migrations 0068-0070; POLICY_STORE.md). The store is
 changed only through its fixed functions, which check the actor, take the
 role-change lock, bump the store revision and write the audit record in the
 same transaction. This repository calls those functions inside the caller's

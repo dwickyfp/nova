@@ -51,7 +51,7 @@ async def pooler(metadata, tmp_path):
     assert output.startswith(f"PgBouncer {VERSION}\n".encode())
     parameters = conninfo_to_dict(metadata.dsn)
     assert parameters["host"] in {"localhost", "127.0.0.1"}
-    assert parameters["dbname"] == "nova_control" and parameters["sslmode"] == "verify-full"
+    assert parameters["dbname"] == "lakespace_control" and parameters["sslmode"] == "verify-full"
     backend_port = int(parameters["port"])
     assert 1 <= backend_port <= 65535
     # The fixture's CA (sslrootcert) and the server certificate it signed,
@@ -73,7 +73,7 @@ async def pooler(metadata, tmp_path):
         port = allocation.getsockname()[1]
     configuration = tmp_path / "pgbouncer.ini"
     configuration.write_text(f"""[databases]
-nova_control = host={parameters['host']} port={backend_port} dbname=nova_control
+lakespace_control = host={parameters['host']} port={backend_port} dbname=lakespace_control
 [pgbouncer]
 listen_addr = 127.0.0.1
 listen_port = {port}

@@ -43,7 +43,7 @@ def test_gateway_signature_binds_actor_and_destination():
 
 @pytest.mark.parametrize("changes", [
     {"iss": "notebook"}, {"aud": "other"}, {"tenant": "other"}, {"op": "write"},
-    {"database": "nova_control"}, {"exp": 0}, {"scv": 0}, {"endpoint_revision": 0},
+    {"database": "lakespace_control"}, {"exp": 0}, {"scv": 0}, {"endpoint_revision": 0},
 ])
 def test_callbacks_for_another_workload_or_context_are_refused(changes):
     token, keys = signed_request(**changes)

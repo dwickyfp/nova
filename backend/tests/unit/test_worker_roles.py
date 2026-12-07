@@ -18,7 +18,7 @@ from app.worker.health import healthy
 
 @pytest.fixture(autouse=True)
 def metadata(monkeypatch):
-    """Every role first admits itself to nova_control; stand that in here."""
+    """Every role first admits itself to lakespace_control; stand that in here."""
     state = SimpleNamespace(
         database=object(),
         open=AsyncMock(),

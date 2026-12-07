@@ -106,7 +106,7 @@ async def disposable_environment():
         )
     if os.environ.get("LAKESPACE_TEST_METADATA_DISPOSABLE") != "acknowledged":
         pytest.fail("Disposable database acknowledgement is required")
-    assert conninfo_to_dict(dsn).get("dbname") == "nova_control"
+    assert conninfo_to_dict(dsn).get("dbname") == "lakespace_control"
     deployment_id = uuid4()
     marker = f"nova-control-bootstrap:v1:{deployment_id}"
     async with await psycopg.AsyncConnection.connect(
@@ -163,19 +163,19 @@ async def disposable_environment():
                 ))
             for row in roles:
                 await admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(row["rolname"])))
-            await admin.execute("REVOKE ALL ON DATABASE nova_control FROM PUBLIC")
+            await admin.execute("REVOKE ALL ON DATABASE lakespace_control FROM PUBLIC")
             await admin.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
             for privilege in database_public:
                 assert privilege in {"CONNECT", "CREATE", "TEMPORARY"}
-                await admin.execute(sql.SQL("GRANT {} ON DATABASE nova_control TO PUBLIC").format(
-                    sql.SQL(privilege),
-                ))
+                await admin.execute(sql.SQL(
+                    "GRANT {} ON DATABASE lakespace_control TO PUBLIC"
+                ).format(sql.SQL(privilege)))
             for privilege in schema_public:
                 assert privilege in {"CREATE", "USAGE"}
                 await admin.execute(sql.SQL("GRANT {} ON SCHEMA public TO PUBLIC").format(
                     sql.SQL(privilege),
                 ))
-            await admin.execute(sql.SQL("COMMENT ON DATABASE nova_control IS {}").format(
+            await admin.execute(sql.SQL("COMMENT ON DATABASE lakespace_control IS {}").format(
                 sql.Literal(original_comment),
             ))
 
@@ -348,11 +348,11 @@ async def test_wrong_replay_password_is_refused_without_rotation(environment):
 @pytest.mark.parametrize("drift", [
     "ALTER ROLE nova_meta_web SUPERUSER",
     "GRANT nova_meta_owner TO nova_meta_agent",
-    "GRANT TEMP ON DATABASE nova_control TO PUBLIC",
-    "GRANT CONNECT ON DATABASE nova_control TO pg_monitor",
+    "GRANT TEMP ON DATABASE lakespace_control TO PUBLIC",
+    "GRANT CONNECT ON DATABASE lakespace_control TO pg_monitor",
     "GRANT USAGE ON SCHEMA public TO PUBLIC",
     "ALTER ROLE nova_meta_web SET statement_timeout=0",
-    "ALTER ROLE nova_meta_web IN DATABASE nova_control SET search_path=public",
+    "ALTER ROLE nova_meta_web IN DATABASE lakespace_control SET search_path=public",
     "ALTER ROLE nova_meta_web RESET log_min_messages",
     "ALTER ROLE nova_meta_web SET log_min_messages=error",
     "ALTER ROLE nova_meta_web SET log_statement='all'",
@@ -370,7 +370,7 @@ async def test_privilege_drift_is_refused_without_silently_repairing(environment
     finally:
         if "pg_monitor" in drift:
             await environment.admin.execute(
-                "REVOKE CONNECT ON DATABASE nova_control FROM pg_monitor"
+                "REVOKE CONNECT ON DATABASE lakespace_control FROM pg_monitor"
             )
 
 

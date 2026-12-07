@@ -31,6 +31,7 @@ from app.core.metadata_logging import (
     provision_role_logging,
 )
 from app.core.metadata_migrations import METADATA_ROLES
+from app.core.metadata_schema import metadata_database
 
 WORKLOAD_ROLES = tuple(f"nova_meta_{name}" for name in (
     "web", "query", "proxy", "agent", "scheduler", "task", "ingestion", "ml",
@@ -137,9 +138,9 @@ async def _create_login_role(
 
 async def _grant_connect(conn: psycopg.AsyncConnection[dict[str, Any]], role: str) -> None:
     await provision_role_logging(conn, role)
-    await conn.execute(sql.SQL(
-        "GRANT CONNECT ON DATABASE nova_control TO {}"
-    ).format(sql.Identifier(role)))
+    await conn.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+        sql.Identifier(metadata_database()), sql.Identifier(role),
+    ))
 
 
 async def _verify_roles(conn: psycopg.AsyncConnection[dict[str, Any]], marker: str) -> None:
@@ -330,21 +331,21 @@ async def bootstrap(
                         await _create_login_role(
                             conn, role, credentials.passwords.get(role), marker,
                         )
-                    await conn.execute(
-                        "REVOKE ALL ON DATABASE nova_control FROM PUBLIC; "
+                    await conn.execute(sql.SQL(
+                        "REVOKE ALL ON DATABASE {database} FROM PUBLIC; "
                         "REVOKE ALL ON SCHEMA public FROM PUBLIC; "
-                        "GRANT CREATE ON DATABASE nova_control TO nova_meta_owner; "
+                        "GRANT CREATE ON DATABASE {database} TO nova_meta_owner; "
                         "GRANT nova_meta_owner TO nova_meta_migrator "
                         "WITH ADMIN FALSE, INHERIT FALSE, SET TRUE"
-                    )
+                    ).format(database=sql.Identifier(metadata_database())))
                     for role in LOGIN_ROLES:
                         await _grant_connect(conn, role)
                     for role in WORKLOAD_ROLES:
                         await conn.execute(sql.SQL(
                             "GRANT nova_meta_app TO {} WITH ADMIN FALSE, INHERIT TRUE, SET FALSE"
                         ).format(sql.Identifier(role)))
-                    await conn.execute(sql.SQL("COMMENT ON DATABASE nova_control IS {}").format(
-                        sql.Literal(marker),
+                    await conn.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+                        sql.Identifier(metadata_database()), sql.Literal(marker),
                     ))
                     created = True
                 elif database["marker"] != marker:

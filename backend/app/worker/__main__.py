@@ -2,7 +2,7 @@
 
 Production containers select one ``--role`` for independent limits and scaling.
 The default launcher keeps all workloads active for existing development commands.
-Every role connects to ``nova_control`` with its own workload login at the
+Every role connects to ``lakespace_control`` with its own workload login at the
 published schema and epoch before it opens any other dependency.
 """
 

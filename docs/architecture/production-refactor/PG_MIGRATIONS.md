@@ -14,7 +14,7 @@ installer, and it cannot publish a metadata epoch or import legacy rows.
 
 ## Ownership and admission
 
-The database must be PostgreSQL 17 `nova_control`, with an explicit TCP hostname
+The database must be PostgreSQL 17 `lakespace_control`, with an explicit TCP hostname
 and `sslmode=verify-full`. Unix sockets are refused because their TLS setting
 would not authenticate a server. Bootstrap must provision the named roles from
 the [approved source specification](source/NOVA_PRODUCTION_ARCHITECTURE_REFACTOR_SPEC.md):

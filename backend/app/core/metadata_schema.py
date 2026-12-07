@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -11,6 +12,20 @@ from typing import Any
 
 MIGRATION_DIRECTORY = Path(__file__).resolve().parents[2] / "metadata_migrations"
 _NAME = re.compile(r"([0-9]{4})_[a-z][a-z0-9_]*\.sql")
+
+#: The control-metadata PostgreSQL database. A deployment names its own with
+#: ``LAKESPACE_METADATA_DATABASE``; every process and tool selects it, and the
+#: connection brokers never vend a reader for it.
+DEFAULT_METADATA_DATABASE = "lakespace_control"
+_DATABASE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def metadata_database() -> str:
+    """The configured control-metadata database name."""
+    name = os.environ.get("LAKESPACE_METADATA_DATABASE", DEFAULT_METADATA_DATABASE)
+    if not _DATABASE.fullmatch(name):
+        raise ValueError("LAKESPACE_METADATA_DATABASE is not a valid database name")
+    return name
 
 
 class SchemaManifestError(ValueError):

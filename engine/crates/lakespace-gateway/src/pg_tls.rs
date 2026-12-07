@@ -218,14 +218,15 @@ mod tests {
 
     #[test]
     fn settings_split_with_quotes() {
-        let got = pairs(r"host=db port = 5432 password='a b\'c\\' dbname=nova_control").unwrap();
+        let got =
+            pairs(r"host=db port = 5432 password='a b\'c\\' dbname=lakespace_control").unwrap();
         assert_eq!(
             got,
             vec![
                 ("host".into(), "db".into()),
                 ("port".into(), "5432".into()),
                 ("password".into(), r"a b'c\".into()),
-                ("dbname".into(), "nova_control".into()),
+                ("dbname".into(), "lakespace_control".into()),
             ]
         );
         assert!(pairs("host").is_err());

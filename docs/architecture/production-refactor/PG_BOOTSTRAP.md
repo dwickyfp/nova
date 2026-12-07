@@ -1,7 +1,7 @@
 # PostgreSQL identity provisioning
 
 `python -m app.core.metadata_bootstrap` provisions identities before the schema
-installer. It requires a dedicated PostgreSQL 17 `nova_control` database, verified
+installer. It requires a dedicated PostgreSQL 17 `lakespace_control` database, verified
 TLS and its password-authenticated superuser database owner. Use the direct PG
 endpoint. The command does not create a database, install domain tables, publish
 an epoch, rotate existing passwords or connect to StarRocks.
@@ -16,7 +16,7 @@ The separate settings class reads these environment values without `.env`:
 
 | Variable | Value |
 | --- | --- |
-| `LAKESPACE_METADATA_BOOTSTRAP_DSN` | Direct administrative DSN with `dbname=nova_control`, explicit TCP hostname and `sslmode=verify-full` |
+| `LAKESPACE_METADATA_BOOTSTRAP_DSN` | Direct administrative DSN with `dbname=lakespace_control`, explicit TCP hostname and `sslmode=verify-full` |
 | `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | Stable, nonzero deployment UUID; keep the same value across restarts |
 | `LAKESPACE_METADATA_BOOTSTRAP_ROLE_PASSWORDS` | JSON object from every login name below to its distinct password |
 | `LAKESPACE_METADATA_BOOTSTRAP_STATEMENT_TIMEOUT_MS` | Optional statement budget, 60,000 ms by default |

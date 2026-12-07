@@ -1,6 +1,6 @@
 """Restore drill for LakeSpace control metadata and Workspace objects (NDV-STORE-012, NDV-OPS-007).
 
-Recovers a verified ``pg_dump`` backup of ``nova_control`` onto a *disposable*
+Recovers a verified ``pg_dump`` backup of ``lakespace_control`` onto a *disposable*
 PostgreSQL 17 server the way an operator would: provision the deployment's
 roles with the normal bootstrap (new passwords; roles are cluster objects that a
 database dump does not carry), restore the dump with its owners, grants and
@@ -24,7 +24,7 @@ usable together with the Workspace object storage it points at:
    Workspace reconciler, on the maintenance login, sees exactly the referenced
    keys, and another identity on that login sees none.
 
-The disposable server's ``nova_control`` must be empty (the PG17 test fixture's
+The disposable server's ``lakespace_control`` must be empty (the PG17 test fixture's
 state); the schema and roles are removed afterwards. Run it with
 ``LAKESPACE_TEST_METADATA_ADMIN_DSN`` and ``LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged``
 under the PG17 fixture lock. Nothing is written to the source database or to

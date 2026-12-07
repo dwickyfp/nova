@@ -57,8 +57,8 @@ async def metadata():
         pytest.skip("Dedicated PG17 TLS fixture requires LAKESPACE_TEST_METADATA_ADMIN_DSN")
     if os.environ.get("LAKESPACE_TEST_METADATA_DISPOSABLE") != "acknowledged":
         pytest.fail("PG fixture requires an explicit disposable database acknowledgement")
-    if conninfo_to_dict(dsn).get("dbname") != "nova_control":
-        pytest.fail("PG fixture must select nova_control")
+    if conninfo_to_dict(dsn).get("dbname") != "lakespace_control":
+        pytest.fail("PG fixture must select lakespace_control")
     role = "nova_meta_test_" + uuid4().hex[:12]
     epoch = str(uuid4())
     password = secrets.token_urlsafe(30)
@@ -82,7 +82,9 @@ async def metadata():
             )
             await provision_role_logging(admin, role)
             await admin.execute(
-                sql.SQL("GRANT CONNECT ON DATABASE nova_control TO {}").format(sql.Identifier(role))
+                sql.SQL("GRANT CONNECT ON DATABASE lakespace_control TO {}").format(
+                    sql.Identifier(role)
+                )
             )
             await admin.execute("CREATE SCHEMA nova_meta")
             await admin.execute(
@@ -150,7 +152,7 @@ async def metadata():
                 pytest.fail("Fixture ownership changed; refusing cleanup")
             await admin.execute("DROP SCHEMA nova_meta CASCADE")
             await admin.execute(
-                sql.SQL("REVOKE CONNECT ON DATABASE nova_control FROM {}").format(
+                sql.SQL("REVOKE CONNECT ON DATABASE lakespace_control FROM {}").format(
                     sql.Identifier(role)
                 )
             )
@@ -281,7 +283,7 @@ async def test_broad_inherited_database_privileges_refuse_startup(metadata, inhe
 async def test_database_create_grant_refuses_startup(metadata):
     _, admin, dsn, epoch = metadata
     role = conninfo_to_dict(dsn)["user"]
-    await admin.execute(sql.SQL("GRANT CREATE ON DATABASE nova_control TO {}").format(
+    await admin.execute(sql.SQL("GRANT CREATE ON DATABASE lakespace_control TO {}").format(
         sql.Identifier(role),
     ))
     try:
@@ -289,7 +291,7 @@ async def test_database_create_grant_refuses_startup(metadata):
         with pytest.raises(MetadataSchemaMismatch):
             await app.open(schema_version=len(load_migrations()), metadata_epoch=epoch)
     finally:
-        await admin.execute(sql.SQL("REVOKE CREATE ON DATABASE nova_control FROM {}").format(
+        await admin.execute(sql.SQL("REVOKE CREATE ON DATABASE lakespace_control FROM {}").format(
             sql.Identifier(role),
         ))
 

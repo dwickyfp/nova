@@ -9,7 +9,7 @@ on its own path.
 ## What it holds
 
 Migration `backend/metadata_migrations/0065_nova_users.sql`, in
-`nova_control.nova_meta`:
+`lakespace_control.nova_meta`:
 
 | Table | Holds |
 |---|---|

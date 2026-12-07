@@ -1,6 +1,6 @@
 """Open, readiness-check and close the one metadata pool an application process owns.
 
-Each process role connects to `nova_control` with its own workload login, at
+Each process role connects to `lakespace_control` with its own workload login, at
 the schema revision and epoch this deployment was released against. Startup
 fails closed: a missing configuration, a schema or epoch mismatch, an
 unpublished epoch or a privileged login stops the process. Only a transient
@@ -33,6 +33,7 @@ from app.core.metadata_db import (
     MetadataUnavailable,
 )
 from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
+from app.core.metadata_schema import metadata_database
 from app.observability.metrics import METADATA_WRITES_PAUSED, set_metadata_ready
 
 logger = logging.getLogger(__name__)
@@ -141,12 +142,12 @@ def pool_config(settings: MetadataRuntimeSettings, workload: str) -> MetadataPoo
     parameters: dict[str, str | int] = {
         "host": host,
         "port": settings.port,
-        "dbname": "nova_control",
+        "dbname": metadata_database(),
         "user": login,
         "password": password.get_secret_value(),
         "sslmode": "verify-full",
         "sslrootcert": str(settings.sslrootcert),
-        "application_name": f"nova-{workload}",
+        "application_name": f"lakespace-{workload}",
     }
     if settings.hostaddr:
         parameters["hostaddr"] = settings.hostaddr

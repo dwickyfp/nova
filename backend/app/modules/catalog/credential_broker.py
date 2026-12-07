@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.common.audit import write_audit_log
 from app.core.config import settings
+from app.core.metadata_schema import metadata_database
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
 
@@ -78,7 +79,7 @@ def verify(token: str, keys: dict[str, str], tenant: str) -> Vend:
             claims.op != OPERATION
             or claims.tenant != tenant
             or claims.exp <= time.time()
-            or claims.database.casefold() == "nova_control"
+            or claims.database.casefold() == metadata_database()
             or not 0 < claims.exp - claims.iat <= 60
         ):
             raise VendRefused

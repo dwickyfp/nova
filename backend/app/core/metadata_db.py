@@ -25,6 +25,7 @@ from app.core.metadata_logging import logging_is_private
 from app.core.metadata_schema import (
     SchemaManifestError,
     load_migrations,
+    metadata_database,
     verify_applied_migrations,
 )
 from app.modules.access_control.security_context import SecurityContext
@@ -135,8 +136,8 @@ class MetadataPoolConfig:
             not host or host.startswith(("/", "@")) for host in hostname.split(",")
         ):
             raise ValueError("Metadata connections require an explicit TLS hostname")
-        if parameters.get("dbname") != "nova_control":
-            raise ValueError("Metadata connections must select nova_control")
+        if parameters.get("dbname") != metadata_database():
+            raise ValueError("Metadata connections must select the metadata database")
         budgets = (
             self.max_size,
             self.max_waiting,

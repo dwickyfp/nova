@@ -174,7 +174,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 ### 1.12 Metadata control plane
 
-- **Exists:** PostgreSQL 17 `nova_control.nova_meta` as the control metadata
+- **Exists:** PostgreSQL 17 `lakespace_control.nova_meta` as the control metadata
   owner, with actor-bound units of work, grants/RLS and CAS revisions
   (`backend/metadata_migrations/AGENTS.md`); legacy `NOVA_SYSTEM` for domains
   not yet cut over.
