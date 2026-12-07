@@ -130,7 +130,7 @@ def ai_app(monkeypatch) -> Iterator[dict]:
     async def audit(**event) -> None:
         state["audits"].append(event)
 
-    monkeypatch.setattr(engine_api, "_selected", selected)
+    monkeypatch.setattr(engine_api, "selected_function_alias", selected)
     monkeypatch.setattr(engine_api.llm_gateway, "resolve", resolve)
     monkeypatch.setattr(engine_api.llm_gateway, "send", send)
     monkeypatch.setattr(engine_api, "write_audit_log", audit)
