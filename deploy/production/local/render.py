@@ -6,7 +6,8 @@
 
 Fills every __REQUIRED__ the way an owner would and fits the stack on one
 small machine (a laptop's Docker VM): it caps each service's `cpus` at the
-VM's CPU count, publishes the edge on 127.0.0.1 only (HTTPS on --https-port,
+VM's CPU count (and, below four CPUs, checks worker readiness every 60 s
+instead of 15 s), publishes the edge on 127.0.0.1 only (HTTPS on --https-port,
 MySQL on 4406) and shrinks the gateway's query memory, spill and container
 limit together so check-compose.py's rules still hold. Nothing else in the
 template changes. The output holds no secret: those stay in secrets/.
@@ -33,7 +34,7 @@ GATEWAY = {
 def render(text: str, args: argparse.Namespace) -> str:
     def sub(pattern: str, replacement: str, count: int = 0) -> None:
         nonlocal text
-        text, found = re.subn(pattern, replacement, text, count=count, flags=re.M)
+        text, found = re.subn(pattern, replacement, text, count=count, flags=re.MULTILINE)
         if not found:
             sys.exit(f"render.py: the template has no match for {pattern!r}")
 
@@ -58,7 +59,15 @@ def render(text: str, args: argparse.Namespace) -> str:
     def cap(match: re.Match[str]) -> str:
         return f"{match.group(1)}{min(float(match.group(2)), args.cpus):.2f}"
 
-    text = re.sub(r"^(\s+cpus: )([0-9.]+)\s*$", cap, text, flags=re.M)
+    text = re.sub(r"^(\s+cpus: )([0-9.]+)\s*$", cap, text, flags=re.MULTILINE)
+    if args.cpus < 4:
+        # Each worker's readiness check starts a Python process that imports
+        # the app (about one CPU-second). Every 15 s, eight of them saturate a
+        # two-CPU VM until metadata connections miss their deadline.
+        text, found = re.subn(
+            r"(app\.worker\.health[^\n]*\n\s+interval: )15s", r"\g<1>60s", text)
+        if not found:
+            sys.exit("render.py: the template has no worker readiness check")
     for name, value in GATEWAY.items():
         sub(rf'({name}: )"[0-9]+".*$', rf'\1"{value}"', 1)
     gateway = text.index("  lakespace-gateway:\n")
