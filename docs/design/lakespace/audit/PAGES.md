@@ -18,11 +18,11 @@ Every one of the 398 design frames, grouped by the page or app area it belongs t
 | 11 Access | 23 | 23 | 0 | 0 | 0 | 0 |
 | 12 Operations · Tasks and Monitor | 28 | 23 | 0 | 0 | 0 | 5 (accepted deviations; 51a, 51b, 52a W5 follow-up) |
 | 13 Admin | 13 | 13 | 0 | 0 | 0 | 0 |
-| 14 LakeStudio · Chat and Capabilities | 36 | 22 | 2 | 1 (M3 blocked by the F4 decision) | 0 | 11 (2 boards, 4 owner decisions, 5 in group 16) |
+| 14 LakeStudio · Chat and Capabilities | 36 | 21 | 4 | 0 | 0 | 11 (2 boards, 4 owner decisions, 5 in group 16) |
 | 15 LakeStudio · News | 13 | 12 | 0 | 0 | 0 | 1 |
 | 16 LakeStudio · Artifacts and My files | 26 | 5 | 13 | 0 | 0 | 8 (6 accepted deviations) |
 | 17 LakeStudio · Dashboards | 33 | 11 | 15 | 0 | 0 | 7 (6 accepted deviations) |
-| **Total** (2026-12-06) | **398** | **281** | **50** | **1** | **0** | **66** |
+| **Total** (2026-12-07) | **398** | **280** | **52** | **0** | **0** | **66** |
 
 ## 00 Design system
 
@@ -395,7 +395,7 @@ Round 12 (6 December 2026), full viewport light / dark %, threshold 24/255. Shot
 | Row · Chat | board caption | n/a | [responsive-lakestudio](responsive-lakestudio.md) |
 | M1 Phone · Chat · Welcome | 390, Chat history › New chat | match: 4.25 / 4.30 % (r12) | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | M2 Phone · Chat · Answer | 390, thread t1 with the L5 answer (L5=1), scrolled to its start | fixed · 13.04 / 12.91 % (the L5 fixture now draws the chart; 11.67 before). Built: Jump to latest, two KPI tiles per row, no composer note, the 44 px brain "Thought for" row, deltas in points and red for a rise (decision B), inline chart (decision A). Left: header ⋯ (the recorded M6 deviation: Rename and Delete have no other path on a phone), the frame's phone status bar, 3 KPI tiles against 4 (fixture) |
-| M3 Phone · Chat · Attach sheet | 390, thread › Attach | partial, blocked by decision: 18.13 / 7.43 %; sheet built; the missing From a stage row is the F4 decision and accounts for most of the difference | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
+| M3 Phone · Chat · Attach sheet | 390, thread › Attach | fixed (2026-12-07, owner decision: build From a stage): four 60 px rows on the frame's 64 px pitch, header and rows within 1 px of the sheet top, light and dark; From a stage names the stages the role can read. Left: the note is one line (recorded decision) and the browser draws no home indicator | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | M4 Phone · Chat · @ mention sheet | 390, type `@fin` | match: 6.09 / 6.76 % (harness data) | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | M5 Phone · Chat · Chats | 390, Chat history | match: 6.90 / 6.79 % (harness dates) | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | M6 Tablet · Chat beside an artifact | 820, thread t1 with the Refunds by courier sheet open | match: 4.09 / 6.19 %; read-only sheet table beside the chat, Full screen to edit; recorded deviations in the report | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
@@ -425,7 +425,7 @@ Round 12 (6 December 2026), full viewport light / dark %, threshold 24/255. Shot
 | F2 File preview | — | other group (16) | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | F3 File menu | — | other group (16) | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | F3b Delete files | — | other group (16) | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
-| F4 Attach from My files | composer › Attach | match: 1.61 / 1.66 % | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
+| F4 Attach from My files | composer › Attach | fixed (2026-12-07): From a stage added; menu 236×96, radius 10, padding 4, 28 px rows on a 29 px pitch, 14 px icons, as the frame, light and dark | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | F4b Pick from My files | Attach › From My files, two picked | match: 2.79 / 2.93 % | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 | F4c Attached from My files | after Attach in the picker | match: 1.65 / 1.75 % | [impl-14-15-studio-chat](impl-14-15-studio-chat.md) |
 

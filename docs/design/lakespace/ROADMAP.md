@@ -51,7 +51,7 @@ owner yang tercatat.
 - [ ] Temuan bersama yang masih terbuka:
   - [ ] Select `size="sm"` dan `ItemText` yang tidak melebar
   - [ ] Padding Button `sm`
-  - [ ] Tinggi MetricCard 113 vs 108 (perlu keputusan desain)
+  - [x] Tinggi MetricCard 113 vs 108: diputuskan 2026-12-06, sekarang 280×108 seperti frame halaman
   - [ ] Jarak header ke body 16 vs 18
   - [ ] `formatDuration` (contoh: "48s", "1.4 s")
   - [ ] AlertDialog belum punya anchor
@@ -104,24 +104,27 @@ Angka per 2026-12-06, dari ringkasan [audit/PAGES.md](audit/PAGES.md).
 
 ## Fase 5 — LakeStudio (tahap 5i)
 
-Angka per 2026-12-06 dari [audit/PAGES.md](audit/PAGES.md):
+Angka per 2026-12-07 dari [audit/PAGES.md](audit/PAGES.md):
 
 | Grup | Frame | match | fixed | partial | n/a / deviasi |
 | --- | --- | --- | --- | --- | --- |
-| 14 Chat dan Capabilities | 36 | 22 | 0 | 3 (M3 menunggu keputusan F4; L5 dan M2 menunggu keputusan answer-frame dan Metric) | 11 |
+| 14 Chat dan Capabilities | 36 | 21 | 4 | 0 | 11 (2 board, 4 keputusan owner, 5 di grup 16) |
 | 15 News | 13 | 12 | 0 | 0 | 1 |
 | 16 Artifacts dan My files | 26 | 5 | 13 | 0 | 8 (6 deviasi yang diterima) |
-| 17 Dashboards | 33 | 11 | 14 | 1 (D3: keputusan Format pane dan zoom) | 7 (6 deviasi yang diterima) |
+| 17 Dashboards | 33 | 11 | 15 | 0 | 7 (6 deviasi yang diterima) |
 
-Total 398 frame: 281 match, 47 fixed, 4 partial, 0 belum dibangun, 66 n/a atau
-deviasi yang diterima. Empat frame partial (M2, M3, L5, D3) semuanya menunggu
-keputusan owner.
+Total 398 frame: 280 match, 52 fixed, 0 partial, 0 belum dibangun, 66 n/a atau
+deviasi yang diterima. Tidak ada frame yang masih terbuka: M2, L5 dan D3
+diperbaiki setelah keputusan owner 2026-12-06, dan M3 diperbaiki setelah
+keputusan owner 2026-12-07 untuk membangun **From a stage** (F4 dan M3).
 
 ### Chat AI dan Capabilities (grup 14, 36 frame) dan News (grup 15, 13 frame)
 
 - [x] Restyle awal sidebar, composer, transcript, Capabilities, dan News
 - [x] Perbaikan audit: slash menu 400, submenu akun, tab Capabilities, inset News
-- [ ] Presisi 100% untuk sidebar, top bar thread, composer (Attach, agent, model, memori), @ mention, slash menu, transcript (kartu thinking, tool, dan approval), chip memori, kartu artifact, retry/stop, Capabilities, dan News — *sedang dikerjakan*
+- [x] Presisi 100% untuk sidebar, top bar thread, composer (Attach, agent, model, memori), @ mention, slash menu, transcript (kartu thinking, tool, dan approval), chip memori, kartu artifact, retry/stop, Capabilities, dan News: semua frame grup 14 dan 15 match, fixed, atau punya keputusan owner
+- [x] **From a stage** di Attach (F4, M3): hanya stage dan file yang bisa dibaca role aktif, dibaca sebagai pemanggil (`GET @stage/path` di LakeSpace, stage yang diizinkan Ranger di StarRocks), dengan batas tipe dan ukuran composer
+- [ ] Contoh SQL `GET @stage/path` di `/docs`: menunggu run LakeSpace dengan stage storage (gateway e2e di CI tidak punya stage storage)
 
 ### Artifacts dan My files (grup 16, 26 frame)
 
@@ -168,11 +171,12 @@ keputusan owner.
   - [x] vitest penuh 2.499/2.500 lulus; satu tes (`comments-panel`) gagal karena timeout poll di bawah beban, lulus sendiri 3/3, lalu batas poll-nya dinaikkan ke 5 s
   - [x] `test:perf` lulus; tsc bersih; lint 0 error; build OK
   - [x] `pnpm check:bundle` lulus tanpa menaikkan budget: total 3.974 dari 4.000 kB, chunk terbesar 145 dari 175 kB, firstLoad 539 dari 690 kB, notices lulus. Caranya: ikon menu artefak lewat peta tetap (bukan seluruh set Lucide), penulis .xlsx sendiri (SheetJS hanya untuk tes), Monaco hanya fitur editor yang dipakai, sql-formatter hanya dialek MySQL, konten docs per bagian, dan tampilan Studio selain chat dimuat saat dibuka. Sekaligus memperbaiki editor SQL yang macet di build produksi (warna token `#fff` dari minifier CSS)
-  - [ ] `pnpm test:coverage` dan integrasi engine berjalan di CI (coverage lokal tidak dijalankan sesuai instruksi)
+  - [x] `pnpm test:coverage` dan integrasi engine berjalan di CI dan lulus pada #618 (coverage lokal tidak dijalankan sesuai instruksi)
 - [ ] Gate backend untuk contract drift berjalan di CI
-- [x] Semua frame di-screenshot ulang dan dibandingkan; `audit/PAGES.md` diperbarui (total 398: 281 match, 47 fixed, 4 partial, 66 n/a)
+- [x] Semua frame di-screenshot ulang dan dibandingkan; `audit/PAGES.md` diperbarui (total 398 per 2026-12-07: 280 match, 52 fixed, 0 partial, 66 n/a atau keputusan owner)
+- [x] Harness screenshot sudah dihapus: tidak ada skrip `.shot-*`, `harness/` atau halaman harness di `main` (diperiksa 2026-12-07)
 - [ ] Verifikasi dengan data asli (butuh backend jalan)
-- [ ] Commit, push, dan buka PR ke `main` (dengan persetujuan owner)
+- [x] Commit, push, dan buka PR ke `main` (dengan persetujuan owner): #618 digabung ke `main` sebagai `7a5ce9833`
 
 ---
 
@@ -186,7 +190,7 @@ keputusan owner.
 - [ ] **Label tombol primary di dark mode.** Sekarang putih (4.98:1); warna desain hanya 3.56:1 dan gagal AA.
 - [ ] **Tombol notifikasi (G5).** Belum ada API notifikasi.
 - [ ] **Persona Astro (D3).** Teks yang dibaca model masih "Nova" supaya cocok dengan kontrak backend.
-- [ ] **Tinggi MetricCard.** 108 di frame vs 111 + border dari isi frame itu sendiri.
+- [x] **Tinggi MetricCard.** Diputuskan 2026-12-06: ikuti frame halaman (280×108), lihat `audit/components.md` Round 14 (sebelumnya 108 di frame vs 111 + border dari isi frame itu sendiri).
 - [ ] **Generator desain `s3.mjs`.** Menggambar radius 16, sedangkan RULES §6 menyebut 12/14. Build mengikuti RULES; file desain perlu dibuat ulang.
 
 Perilaku produk yang sudah diputuskan dan tetap berlaku walaupun frame

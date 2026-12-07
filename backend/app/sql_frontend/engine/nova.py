@@ -373,6 +373,10 @@ class NovaSession:
         await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
                                 role=fold_role(role), database=database))
 
+    async def gateway_capabilities(self) -> dict[str, Any]:
+        """What this gateway session serves (``lakespace-capabilities/1``)."""
+        return await self._run(GatewaySession.capabilities)
+
     async def gateway_metrics(self) -> str:
         """The gateway's Prometheus exposition, for a session under ``accountadmin``."""
         return await self._run(GatewaySession.metrics)

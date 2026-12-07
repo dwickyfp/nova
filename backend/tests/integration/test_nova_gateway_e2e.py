@@ -1131,6 +1131,28 @@ async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
     assert nova.opened == [("alice", "analyst", 3)] * 2
 
 
+async def test_from_a_stage_asks_the_gateway_what_it_serves_as_the_caller(nova) -> None:
+    """LakeStudio "From a stage" (frames F4, M3): the app asks the gateway's
+    ``Capabilities`` action in the caller's own session whether ``GET
+    @stage/path`` is served. This gateway has no stage storage, so it is not:
+    the Attach row says so and a read is refused before any statement runs."""
+    from fastapi import HTTPException
+
+    from app.modules.stages import router
+    from app.modules.stages.attachments import UNAVAILABLE
+
+    user = _studio_user()
+    assert await router.attach_availability(user) == {
+        "available": False, "max_bytes": None, "reason": UNAVAILABLE,
+    }
+    assert nova.opened == [("alice", "analyst", 3)]
+    with pytest.raises(HTTPException) as read:
+        await router.read_attachment("stage-id", "terms/q4.pdf", user)
+    assert (read.value.status_code, read.value.detail) == (501, UNAVAILABLE)
+    # The read asked only for the capability: no SHOW STAGES, LIST or GET.
+    assert nova.opened == [("alice", "analyst", 3)] * 2
+
+
 async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
     nova, audited, monkeypatch
 ) -> None:

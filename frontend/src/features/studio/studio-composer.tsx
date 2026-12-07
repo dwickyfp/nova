@@ -6,11 +6,13 @@ import { cn } from "@/lib/utils";
 import type { Agent } from "@/features/agents/api";
 import type { SelectedModel } from "@/features/assistant/assistant-provider";
 import { SKILL_AUTHOR_ID } from "./skill-document";
-import { ACCEPTED_EXTENSIONS, MAX_FILES, readingMeta, type FileInProgress, type PendingAttachment } from "./studio-attachments";
+import { ACCEPTED_EXTENSIONS, MAX_BINARY_BYTES, MAX_FILES, readingMeta, type FileInProgress, type PendingAttachment } from "./studio-attachments";
 import { AttachMenu, FileCard, MemoryIndicator, ModelPicker, PHONE_PILL, PILL } from "./composer-parts";
 import { ComposerMenu, mentionQuery, menuOptionId, PhoneMentionSheet, slashQuery, useMentionItems, useSkillItems, type MenuItem } from "./composer-menus";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { MyFilesPicker } from "./composer-file-picker";
+import { StagePicker } from "./composer-stage-picker";
+import { stageAttachApi, stageKeys, type StagePick } from "./stage-attach";
 import { fileSize, myFilesApi, fileKeys, type MyFile } from "./files/api";
 import { useQuery } from "@tanstack/react-query";
 
@@ -64,6 +66,7 @@ function AgentPicker({
 /** What a pending attachment's card says under its name. */
 function attachmentMeta(item: PendingAttachment): string {
   if (item.fromMyFiles !== undefined) return item.fromMyFiles ? `From My files · ${item.fromMyFiles}` : "From My files";
+  if (item.fromStage) return `From @${item.fromStage} · ${fileSize(item.sizeBytes)}`;
   const kind = item.mediaType === "application/pdf"
     ? "PDF"
     : item.mediaType.startsWith("image/")
@@ -92,6 +95,7 @@ export const Composer = ({
   attachments,
   onAddFiles,
   onAttachMyFiles,
+  onAttachStageFiles,
   onRemoveAttachment,
   streaming,
   awaitingAnswer = false,
@@ -137,6 +141,8 @@ export const Composer = ({
   onAddFiles: (files: FileList | File[]) => void;
   /** Attach files kept in My files; absent where My files is not offered. */
   onAttachMyFiles?: (files: MyFile[]) => void;
+  /** Attach files from stages the active role can read (F4, M3); absent where stages are not offered. */
+  onAttachStageFiles?: (picks: StagePick[]) => void;
   onRemoveAttachment: (id: string) => void;
   streaming: boolean;
   /**
@@ -168,6 +174,7 @@ export const Composer = ({
   const [dismissedAt, setDismissedAt] = useState<string | null>(null);
   const [activeState, setActiveState] = useState({ key: "", index: 0 });
   const [picking, setPicking] = useState(false);
+  const [pickingStage, setPickingStage] = useState(false);
   const slash = slashQuery(value);
   const mention = slash === null ? mentionQuery(value, caret) : null;
   const kind = slash !== null ? "skills" : mention ? "mention" : null;
@@ -186,6 +193,23 @@ export const Composer = ({
     queryKey: fileKeys.list,
     queryFn: ({ signal }) => myFilesApi.list(signal),
     enabled: Boolean(onAttachMyFiles),
+    staleTime: 30_000,
+  });
+  // F4/M3: whether this workspace reads stage files into a chat, and its limit.
+  const stageReads = useQuery({
+    queryKey: stageKeys.availability,
+    queryFn: ({ signal }) => stageAttachApi.availability(signal),
+    enabled: Boolean(onAttachStageFiles),
+    staleTime: 60_000,
+  });
+  const stageUnavailable = stageReads.data && !stageReads.data.available
+    ? (stageReads.data.reason ?? "Files cannot be read from a stage into a chat on this workspace yet")
+    : null;
+  // M3 names the readable stages in the phone sheet's row.
+  const stages = useQuery({
+    queryKey: stageKeys.list,
+    queryFn: ({ signal }) => stageAttachApi.stages(signal),
+    enabled: Boolean(onAttachStageFiles) && phone && stageReads.data?.available === true,
     staleTime: 30_000,
   });
   const stoppable = streaming && !awaitingAnswer;
@@ -356,6 +380,9 @@ export const Composer = ({
             onUpload={() => fileInputRef.current?.click()}
             onPhoto={() => photoInputRef.current?.click()}
             onMyFiles={onAttachMyFiles ? () => setPicking(true) : undefined}
+            stageNames={stages.data ? stages.data.stages.map((stage) => stage.name) : null}
+            stageUnavailable={stageUnavailable}
+            onStage={onAttachStageFiles ? () => setPickingStage(true) : undefined}
           />
 
           {agentPicker ? (
@@ -430,6 +457,10 @@ export const Composer = ({
       ) : null}
       {onAttachMyFiles ? (
         <MyFilesPicker open={picking} onOpenChange={setPicking} limit={Math.max(room, 0)} onAttach={onAttachMyFiles} />
+      ) : null}
+      {onAttachStageFiles ? (
+        <StagePicker open={pickingStage} onOpenChange={setPickingStage} limit={Math.max(room, 0)}
+          maxBytes={stageReads.data?.max_bytes ?? MAX_BINARY_BYTES} onAttach={onAttachStageFiles} />
       ) : null}
     </div>
   );

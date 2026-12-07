@@ -126,14 +126,24 @@ view, metric or file to choose it, or **Close** to keep typing.
 
 ## Attach files
 
-Click the paperclip (**Attach**) and choose **Upload from computer** or **From
-My files**. **From My files** opens **Attach from My files**: search, switch
+Click the paperclip (**Attach**) and choose **Upload from computer**, **From
+My files** or **From a stage**. **From My files** opens **Attach from My files**: search, switch
 between **Recent** and **All**, tick the files and click **Attach file** (or
 **Attach 2 files**). Each attached file shows as a card with its type and
 size, or "From My files" with its rows, sheets or pages; click **×** on a card
 to remove it. A message takes up to three files: text, CSV, PDF, Excel
 workbooks (.xlsx) and images. The agent reads each sheet of a workbook as a
 table of values; formulas are not run.
+
+**From a stage** opens **Attach from a stage**. Pick a stage under **Stage**:
+the list shows only the stages your active role can read. Open a folder to see
+its files, tick up to three and click **Attach file** (or **Attach 2 files**).
+The file is read as you, under your active role, and its card says **From
+@stage_name** with its size. A file of another type, or over the size limit,
+is listed with the reason, for example **Over 32 KB**, and cannot be ticked.
+If your role cannot read a stage's files, the picker says so and lists none.
+Where your workspace cannot read stage files into a chat, **From a stage** is
+turned off and shows **Not available**.
 
 While a large file is read, its card shows **Reading** with how much is done.
 A file that cannot be added stays as a red card that says why, for example
@@ -142,8 +152,9 @@ it. If a file could not be read, click the retry button on its card to try
 again.
 
 On a phone, **Attach** opens **Add to this chat**: **Upload from device**,
-**Take a photo** to use the camera, and **From My files**. Files stay in this
-chat; they are not added to your data.
+**Take a photo** to use the camera, **From My files**, and **From a stage**,
+which names the stages your role can read. Files stay in this chat; they are
+not added to your data.
 
 ## Memory
 
