@@ -95,8 +95,11 @@ sudo sh "$here/init-secrets.sh" "$work" >/dev/null
 [ "$before" = "$(digest)" ] \
   && pass "init-secrets.sh keeps existing files" || fail "init-secrets.sh changed a file"
 
+# The long-running services first, then the one-shot storage setup, which
+# must exit 0: `up --wait` reports a listed one-shot that exits as a failure.
 if compose up -d --wait --wait-timeout 300 \
-    lakespace-redis lakespace-metadata-db lakespace-lake lakespace-lake-init lakespace-catalog-db; then
+    lakespace-redis lakespace-metadata-db lakespace-lake lakespace-catalog-db &&
+  compose up lakespace-lake-init --exit-code-from lakespace-lake-init >/dev/null; then
   pass "infrastructure services healthy"
 else
   fail "infrastructure services did not become healthy"
