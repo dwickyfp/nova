@@ -53,7 +53,7 @@ pnpm --version
 Semua perintah di bawah diasumsikan dijalankan dari root project:
 
 ```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova
+cd "$(git rev-parse --show-toplevel)"
 ```
 
 ---
@@ -168,7 +168,7 @@ Alamat development:
 Buka terminal baru:
 
 ```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova/backend
+cd "$(git rev-parse --show-toplevel)/backend"
 ```
 
 ### Siapkan environment
@@ -438,7 +438,7 @@ dikenal di dalam container, sehingga backend di host akan gagal dengan
 Buka terminal baru:
 
 ```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova/frontend
+cd "$(git rev-parse --show-toplevel)/frontend"
 ```
 
 Install dependency:
@@ -558,7 +558,7 @@ engine dan menangani pemeliharaan Streams; eksekusi SQL task dimiliki worker.
 Buka terminal baru:
 
 ```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova/backend
+cd "$(git rev-parse --show-toplevel)/backend"
 uv run python -m app.scheduler
 ```
 
@@ -615,7 +615,7 @@ koneksi user pemilik task, sehingga RBAC StarRocks ditegakkan engine.
 Untuk satu proses task (replikanya berbagi stream lewat consumer group):
 
 ```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova/backend
+cd "$(git rev-parse --show-toplevel)/backend"
 uv run python -m app.worker --role task
 ```
 
@@ -862,7 +862,7 @@ berjalan di host lewat satu perintah, sehingga perubahan kode langsung berlaku
 tanpa rebuild image:
 
 ```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova
+cd "$(git rev-parse --show-toplevel)"
 docker stop lakespace-backend lakespace-worker   # sekali, jika profil app pernah dijalankan
 UV_NO_SYNC=1 ./dev.sh
 ```
@@ -947,7 +947,7 @@ jadwal. Berikan akun worker impersonation terbatas untuk setiap pemilik yang
 jadwalnya perlu berjalan:
 
 ```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova/backend
+cd "$(git rev-parse --show-toplevel)/backend"
 uv run python scripts/provision_task_worker_access.py --owner <username>
 ```
 

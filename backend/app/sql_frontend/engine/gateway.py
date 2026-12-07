@@ -528,6 +528,21 @@ class GatewaySession:
         )
         return b"".join(reply.body.to_pybytes() for reply in replies).decode("utf-8", "replace")
 
+    def capabilities(self) -> dict[str, Any]:
+        """The gateway's ``Capabilities`` answer for this session (``lakespace-capabilities/1``).
+
+        It says whether ``GET @stage/path`` is served (``stage_get``) and its
+        size limit (``stage_get_max_bytes``). A gateway without the action fails
+        the call, which callers read as "not served".
+        """
+        request = flight.Action("Capabilities", b"")
+        replies = self._client._call(
+            lambda: list(self._client._flight.do_action(request, self._options())), first=True
+        )
+        body = b"".join(reply.body.to_pybytes() for reply in replies)
+        answer = json.loads(body) if body else {}
+        return answer if isinstance(answer, dict) else {}
+
     def tables(
         self,
         *,
