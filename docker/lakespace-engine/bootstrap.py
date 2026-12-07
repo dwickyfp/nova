@@ -362,6 +362,12 @@ def policy() -> dict[str, Any]:
     analysis and AI Search services) is added when the file does not name
     it, with its role. A governance script holds roles itself and must create
     and grant those roles.
+
+    With the policy store (``LAKESPACE_POLICY_STORE_DSN``), the store alone
+    grants (W5 R2): the file keeps identities, the service principals and
+    the names of their roles, and their roles' privileges are granted in the
+    store. A governance script, a role's grants or privileges and a user's
+    roles are refused here, as the gateway refuses them.
     """
     path = os.environ.get("LAKESPACE_ENGINE_POLICY", "")
     if not path or not Path(path).is_file():
@@ -373,6 +379,9 @@ def policy() -> dict[str, Any]:
         raise SystemExit(f"LAKESPACE_ENGINE_POLICY may hold only {sorted(allowed)}")
     users = loaded.setdefault("users", [])
     governed = "governance" in loaded
+    stored = bool(os.environ.get("LAKESPACE_POLICY_STORE_DSN", "").strip())
+    if stored:
+        store_only(loaded)
     database = os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake")
     for user, role in services(database):
         if any(existing.get("name") == user["name"] for existing in users):
@@ -380,8 +389,24 @@ def policy() -> dict[str, Any]:
         users.append({**user, "roles": [] if governed else [role["name"]]})
         roles = loaded.setdefault("roles", []) if not governed else None
         if roles is not None and not any(r.get("name") == role["name"] for r in roles):
-            roles.append(role)
+            roles.append({"name": role["name"], "grants": []} if stored else role)
     return loaded
+
+
+def store_only(loaded: dict[str, Any]) -> None:
+    """Refuses what the policy store grants: a governance script, a role's
+    grants or privileges, and a user's roles. Names only, never values."""
+    if "governance" in loaded:
+        raise SystemExit("LAKESPACE_ENGINE_POLICY: with the policy store, roles, privileges "
+                         "and policies are granted in the store, not in a governance script")
+    for role in loaded.get("roles", []):
+        if role.get("grants") or role.get("privileges"):
+            raise SystemExit(f"LAKESPACE_ENGINE_POLICY: role {role.get('name')} has grants or "
+                             "privileges; with the policy store they are granted in the store")
+    for user in loaded["users"]:
+        if user.get("kind", "user") == "user" and user.get("roles"):
+            raise SystemExit(f"LAKESPACE_ENGINE_POLICY: user {user.get('name')}'s roles are "
+                             "granted in the policy store")
 
 
 def stage_vendor(lake_endpoint: str) -> dict[str, Any]:

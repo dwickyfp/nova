@@ -12,9 +12,10 @@ engine object ID as ownership is (decided 2026-12-05), and on the account, a
 database and the `ALL` and `FUTURE` scopes keyed by name. Migration **0070**
 adds who may act as which user (`IMPERSONATE`), which the gateway reads for
 the task worker's assertions. Migration **0079** adds row access and masking
-policies and where they are attached. Until the engine
-reads this store, `lakespace-policy` answers roles and privileges from a loaded
-governance script.
+policies and where they are attached. A gateway with `policy_store` reads
+roles, privileges and policies only from this store; without it,
+`lakespace-policy` answers them from its configuration or a loaded governance
+script.
 
 ## Tables and functions (0066)
 
@@ -425,8 +426,9 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   says which scanned name is a view or a stream. A granted table is read through
   `PolicyProvider::granted_table_policy`, which applies the table's row
   access and masking policies (below). Grants too old to answer fail the
-  statement. A gateway without a governance script refuses these reads
-  (fail closed).
+  statement. With the store as the only source of grants (below) the
+  gateway serves these reads itself; a provider that does not know them,
+  with no policy store, refuses them (fail closed).
 - **Row access and masking policies.** A session runs `CREATE [IF NOT
   EXISTS] ROW ACCESS | MASKING POLICY`, `DROP ROW ACCESS | MASKING POLICY
   [IF EXISTS]`, `ALTER TABLE t ADD | DROP ROW ACCESS POLICY p` and `ALTER
@@ -510,14 +512,55 @@ app's maintenance process.
   starts after `lakespace-metadata-migrate`. `check-compose.py` checks this
   wiring. The development stack sets no DSN and reads no store.
 
+## The only source of grants (W5 R2)
+
+With `policy_store` set, the store is the gateway's only source of roles'
+privileges, users' roles and row access and masking policies:
+
+- **Configuration.** `GatewayConfig::check` refuses a governance script, a
+  configured role with grants or privileges, and a user (kind `user`) with
+  roles. The configuration keeps identities: service principals with their
+  purposes and the names of the roles they activate, which hold privileges
+  only in the store. `lakespace-engine-bootstrap` refuses the same in the
+  operator's policy file when `LAKESPACE_POLICY_STORE_DSN` is set, and writes
+  the app's service roles (`syntax_analysis`, `ai_search`) as names only.
+- **Reads.** A table the store grants `SELECT` on, with `USAGE` on its
+  database and schema, is read as the table itself with the store's row
+  access and masking policies (`WithOwners::granted_table_policy`). The
+  owner the store records reads its table only with `USAGE` on the
+  database and schema granted in the store (`GrantLookup::owner_may_read`,
+  asked by the planner before it treats the table as owned); owning the
+  schema does not grant `USAGE`, as owning it does not grant `CREATE`. No
+  grant, or a grant in another database, reads nothing.
+- **Without `policy_store`** (the development stack, the gateway's end-to-end
+  fixtures and the offline Ranger equivalence and apply gate, which compare
+  against Ranger on StarRocks), the static configuration or a governance
+  script grants, and `PolicyProvider::owner_table_policy` and
+  `granted_table_policy` keep the trait's default: refused.
+- Tests: `ownership.rs` (`a_read_granted_in_the_store_applies_its_row_access_and_masking`,
+  `an_owner_without_usage_in_the_store_reads_nothing`,
+  `no_grant_or_a_grant_elsewhere_reads_nothing`,
+  `without_store_only_a_store_granted_read_is_the_providers`), `config.rs`
+  (`the_policy_store_is_the_only_source_of_grants`), lakespace-sql
+  `an_owner_without_usage_in_the_policy_store_is_refused`, and the stack
+  tests that seed the store (`tests/integration/policy_store_seed.py`).
+
+Waits for the cutover window (W5 step 6), because each needs the
+deployment's database names: `GRANT USAGE, CREATE SCHEMA ON DATABASE <engine
+database> TO ROLE ai_search`, and `accountadmin`'s `USAGE` and `CREATE
+SCHEMA` on each migrated database. The built-in roles `syntax_analysis` and
+`ai_search` come with a metadata migration numbered after the redesign
+branch (#618).
+
 ## Open until W5
 
 - **The rest of D1.1:**
   - The engine reads roles, the hierarchy and privileges from this store for
-    DDL and users' roles for role activation (above), in addition to the
-    governance script, `SELECT` for reads, and row access and masking
-    policies (above). Still open: model grants (deferred after W5), and
-    retiring the governance script's roles, privileges and policies.
+    DDL and users' roles for role activation, `SELECT` for reads, and row
+    access and masking policies (above); with `policy_store` it is the only
+    source (above). Still open: model grants (deferred after W5), the
+    built-in service roles' migration (after #618) and the window grants
+    above.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls
     `grant_impersonation`. The task worker's Engine Port (W5 R7) adds it.

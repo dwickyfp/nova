@@ -80,6 +80,9 @@ in one JSON file, kept outside Git with the deployment's other files:
 - `governance` names a LakeSpace governance script instead: roles, role and
   privilege grants, and row access and masking policies, such as the Ranger
   migration plan (`docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md`).
+  It is refused beside `policy_store`, which is then the only source of
+  grants: roles keep only names, for service principals, and users have no
+  roles in the file (`docs/architecture/native-engine/POLICY_STORE.md`).
   The `lakespace-policy` engine then answers every read, role activation and DDL
   check, `roles` and each user's `roles` stay empty, and a user's
   `default_role` must be granted to it in the script. A script that does not
