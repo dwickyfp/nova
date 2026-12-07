@@ -245,6 +245,10 @@ describe("Nova Intelligence", () => {
     const screen = await renderIntelligence("features");
     await userEvent.click(screen.getByRole("button", { name: "customer_activity" }));
     await expect.element(screen.getByLabelText("Feature Groups").getByText("Version 2")).toBeVisible();
+    // The sheet slides in for 500 ms. A click while it moves can land on the
+    // backdrop, which closes the sheet, so let it come to rest first.
+    const sheet = page.getByRole("dialog").element();
+    await Promise.all(sheet.getAnimations().map((animation) => animation.finished));
     await userEvent.click(screen.getByRole("button", { name: /customer_features/ }));
     await userEvent.click(screen.getByRole("button", { name: "Label table database" }));
     await userEvent.click(screen.getByRole("button", { name: "NOVA_SYSTEM" }));
