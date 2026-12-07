@@ -23,6 +23,7 @@ from cryptography.fernet import Fernet
 from pydantic import SecretStr
 
 from app.core.config import settings
+from tests.unit.caller_session_fake import caller_sessions  # noqa: F401
 from tests.unit.caller_session_xfail import (
     CALLER_SESSION_TESTS,
     caller_session_key,
@@ -55,12 +56,34 @@ def pytest_collection_modifyitems(config, items):
         config._lakespace_gateway_deselected = len(needs_gateway)
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Keep why a listed caller-session test failed, for the run's summary."""
+    outcome = yield
+    report = outcome.get_result()
+    if (
+        call.excinfo is not None
+        and getattr(report, "wasxfail", None) is not None
+        and caller_session_key(item) in CALLER_SESSION_TESTS
+    ):
+        failures = item.config.__dict__.setdefault("_caller_session_failures", [])
+        crash = getattr(call.excinfo.getrepr(style="short"), "reprcrash", None)
+        where = f"{crash.path}:{crash.lineno}" if crash is not None else ""
+        message = str(call.excinfo.value).splitlines()[0][:300] if str(call.excinfo.value) else ""
+        failures.append(f"{item.nodeid} [{call.when}] {call.excinfo.typename}: {message} @ {where}")
+
+
 def pytest_terminal_summary(terminalreporter, config):
     count = getattr(config, "_lakespace_gateway_deselected", 0)
     if count:
         terminalreporter.write_line(
             f"{count} {MARKER} tests deselected: set LAKESPACE_GATEWAY_BIN to run them"
         )
+    failures = getattr(config, "_caller_session_failures", [])
+    if failures:
+        terminalreporter.section("caller-session tests still failing")
+        for line in failures:
+            terminalreporter.write_line(line)
 
 
 @pytest.fixture(scope="session")
@@ -84,6 +107,8 @@ def _gateway_for_marked_tests(request, monkeypatch):
     monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", KEY_ID)
     monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(signing_key))
     monkeypatch.setattr(selection, "_ENGINE", None)
+    if caller_session_key(request.node) in CALLER_SESSION_TESTS:
+        request.getfixturevalue("caller_sessions")
     yield
     monkeypatch.setattr(selection, "_ENGINE", None)
 

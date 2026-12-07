@@ -1,23 +1,22 @@
 """Gateway unit and eval tests that open a caller session (single-engine follow-up).
 
-The unit gateway (``tests/unit/gateway_syntax.py``) serves syntax analysis as
-``svc_syntax`` only, so a test that also opens a caller session there is
-refused the caller's identity (``EngineIdentityRefused``) or reports its
-effect (a refused sign-in, an unchecked statement, an unavailable source).
-Some also still patch a helper that R11 removed; the follow-up replaces those
-patches when it gives the test a caller session. Each is an expected failure,
-not strict because it fails only with ``LAKESPACE_GATEWAY_BIN``, until it gets
-a caller-session fake. Node IDs come from CI runs 47784954471, 47791115411
-and 47794337290 (the gateway job's requires_gateway unit and eval steps);
-parameters are left out, so every case of a listed test is marked. The eval
-conftest reuses this hook, so eval tests are listed here too.
+The unit gateway (``tests/unit/gateway_syntax.py``) serves syntax analysis and
+holds no tables. Each test listed here runs with the recording caller-session
+fake (``caller_session_fake.py``): its statements are analysed on the unit
+gateway and recorded, not run. A test is listed while it still fails that way;
+the run's summary names why ("caller-session tests still failing"). Each is an
+expected failure, not strict because it fails only with
+``LAKESPACE_GATEWAY_BIN``; a test leaves the list once it passes with the fake,
+or moves to the gateway end-to-end tests when it needs real data, sign-in or
+a role switch. Parameters are left out, so every case of a listed test is
+marked. The eval conftest reuses this hook, so eval tests are listed here too.
 """
 
 import pytest
 
 caller_session_on_syntax_gateway = pytest.mark.xfail(
-    reason="Opens a caller session on the syntax-only unit gateway; give it a "
-    "caller-session fake (single-engine follow-up)",
+    reason="Still fails with the recording caller-session fake (single-engine "
+    "follow-up)",
     strict=False,
 )
 
@@ -228,24 +227,6 @@ CALLER_SESSION_TESTS = frozenset({
     "test_studio_lifecycle_closure.py::test_same_turn_provider_uses_canonical_hypotheses_after_final_verification",
     "test_view_listing_repair.py::test_view_listing_repair_runs_read_only_as_the_user",
     "test_worker_roles.py::test_partial_startup_releases_opened_dependencies",
-    "test_worksheet_session_statements.py::test_default_clears_a_remembered_setting",
-    "test_worksheet_session_statements.py::test_failure_inside_a_transaction_rolls_back",
-    "test_worksheet_session_statements.py::test_null_clears_a_user_variable",
-    "test_worksheet_session_statements.py::test_open_transaction_at_end_of_run_is_rolled_back_and_reported",
-    "test_worksheet_session_statements.py::test_refusals_still_run_nothing",
-    "test_worksheet_session_statements.py::test_role_switch_clears_the_remembered_state",
-    "test_worksheet_session_statements.py::test_script_with_session_statement_runs_on_one_held_connection",
-    "test_worksheet_session_statements.py::test_script_without_session_statements_keeps_the_per_statement_path",
-    "test_worksheet_session_statements.py::test_settings_persist_to_the_next_run_of_the_same_worksheet_in_order",
-    "test_worksheet_session_statements.py::test_state_never_reaches_another_worksheet_user_session_or_role",
-    "test_worksheet_session_statements.py::test_statements_inside_a_transaction_reuse_the_prepared_session",
-    "test_worksheet_session_statements.py::test_stored_state_is_encrypted_and_holds_no_plain_values",
-    "test_worksheet_session_statements.py::test_tampered_state_is_dropped_not_applied",
-    "test_worksheet_session_statements.py::test_transaction_rollback_and_commit_run_in_one_session",
-    "test_worksheet_session_statements.py::test_undecryptable_state_is_discarded",
-    "test_worksheet_session_statements.py::test_user_variables_are_read_back_and_applied_next_run",
-    "test_worksheet_session_statements.py::test_variable_values_never_reach_audit",
-    "test_worksheet_session_statements.py::test_vertical_terminator_is_removed_and_marked",
 })
 
 

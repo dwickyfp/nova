@@ -268,15 +268,6 @@ class SessionStore:
         value = await self._redis.hget(key, file_id)
         return value.decode() if isinstance(value, bytes) else value
 
-    async def set_worksheet_state(self, session_id: str, file_id: str, value: str) -> bool:
-        """Store one worksheet's state for as long as the sign-in session lives."""
-        if not self._redis:
-            return False
-        key = f"{WORKSHEET_SESSION_PREFIX}{session_id}"
-        await self._redis.hset(key, file_id, value)
-        await self._redis.expire(key, settings.SESSION_TTL_SECONDS)
-        return True
-
     async def clear_worksheet_state(self, session_id: str, file_id: str) -> None:
         if self._redis:
             key = f"{WORKSHEET_SESSION_PREFIX}{session_id}"
