@@ -2,13 +2,6 @@
 # LakeSpace Configuration
 # ═══════════════════════════════════════════════════════════════
 
-starrocks:
-  host: localhost      # Use 'starrocks-fe' in Docker network
-  port: 9030
-  http_port: 8030
-  user: root           # For system operations (Docker internal)
-  password: ""         # Root has no password (Docker internal only)
-
 redis:
   host: localhost      # Use 'redis' in Docker network
   port: 6379
