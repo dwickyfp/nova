@@ -8,6 +8,8 @@ export type PendingAttachment = {
   mediaType: string;
   /** F4c: picked from My files; what the file holds ("18,240 rows", "3 sheets"). */
   fromMyFiles?: string;
+  /** F4/M3: read from this stage under the active role. */
+  fromStage?: string;
 };
 
 export type SentAttachment = Pick<

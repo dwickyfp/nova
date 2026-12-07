@@ -8,11 +8,14 @@ Endpoints:
   GET    /stages/{id}/files               → list files in stage
   POST   /stages/{id}/files               → upload file
   GET    /stages/{id}/files/{filename}    → download file
+  GET    /stages/{id}/attachment/{filename} → a file for a chat attachment (frames F4, M3)
+  GET    /stages/attach-availability      → whether the caller can read stage files into a chat
   DELETE /stages/{id}/files/{filename}    → delete file
 
 On LakeSpace the stages are the gateway's (``gateway.py``): each route runs
 the stage statement in the caller's gateway session, a stage's ID is its
-``object_id``, and file upload and download are refused.
+``object_id``, and file upload and download are refused. A chat attachment
+is read with ``GET @stage/path`` in that same session (``attachments.py``).
 """
 
 import hashlib
@@ -23,12 +26,12 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from app.common.audit import write_audit_log
 from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for
-from app.modules.stages import gateway
+from app.modules.stages import attachments, gateway
 from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.schemas import (
     StageCreate,
@@ -117,6 +120,14 @@ async def list_stages(
         rows = await stage_service.list_stages(actor_for(user))
     stages = [StageResponse(**row) for row in rows]
     return StageListResponse(stages=stages, count=len(stages))
+
+
+@router.get("/attach-availability")
+async def attach_availability(
+    user: dict = require_user,
+):
+    """Whether "From a stage" can read files into a chat for the caller, and the largest file."""
+    return await attachments.availability(actor_for(user))
 
 
 @router.get("/{stage_id}", response_model=StageResponse)
@@ -228,6 +239,46 @@ async def upload_file(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     return {"success": True, "file": result}
+
+
+@router.get("/{stage_id}/attachment/{filename:path}")
+async def read_attachment(
+    stage_id: str,
+    filename: str,
+    user: dict = require_user,
+):
+    """A stage file for a chat attachment, within the composer's type and size limits.
+
+    The stage must be one the caller's active role can read. The file is
+    refused before it is read when its type or size is over the limit.
+    """
+    try:
+        media_type = attachments.media_type(filename)
+        if gateway.on_gateway():
+            # The gateway says first whether it serves GET; nothing else runs where it does not.
+            served = await attachments.availability(actor_for(user))
+            if not served["available"]:
+                raise attachments.StageAttachmentError(attachments.UNAVAILABLE, status_code=501)
+            stage = await _authorized_stage(stage_id, user, "read")
+            content = await attachments.read_gateway(
+                stage, filename, actor_for(user), int(served["max_bytes"])
+            )
+        else:
+            stage_service._safe_relative_path(filename)
+            stage = await _authorized_stage(stage_id, user, "read")
+            try:
+                content = await attachments.read_registered(stage, filename)
+            except attachments.StageAttachmentError:
+                raise
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=404, detail="The file was not found in the stage"
+                ) from exc
+    except attachments.StageAttachmentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    except (StagePathError, gateway.GatewayStageError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(content=content, media_type=media_type)
 
 
 @router.get("/{stage_id}/files/{filename:path}")

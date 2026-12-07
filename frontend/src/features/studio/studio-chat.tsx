@@ -112,6 +112,7 @@ import { artifactPlaceholder, artifactTurnInput, artifactWorkDetail, regionIcon,
 import { artifactScope } from "./runtime/artifacts/scope";
 import { STUDIO_HANDOFF_EVENT, takeChatHandoffs } from "./studio-handoff";
 import { errorText, fileBlob } from "./files/api";
+import { stageFileBlob, type StagePick } from "./stage-attach";
 
 function activity(detail: NativeDashboardActivity) {
   window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_ACTIVITY, { detail }));
@@ -605,7 +606,7 @@ export function StudioChat({
   const [dragging, setDragging] = useState(0);
   /** L3b: files still being read, and files that were not added. */
   const [fileStates, setFileStates] = useState<FileInProgress[]>([]);
-  const addFiles = useCallback(async (files: FileList | File[], fromMyFiles?: (file: File) => string | undefined) => {
+  const addFiles = useCallback(async (files: FileList | File[], source?: (file: File) => Partial<PendingAttachment> | undefined) => {
     setReadingFiles(true);
     // Each file joins as soon as it is read, so a slow file does not hold the others (L3b).
     const accept = (added: PendingAttachment[]) => {
@@ -641,8 +642,7 @@ export function StudioChat({
           const item = await readAttachment(file, (loaded) =>
             setFileStates((current) => current.map((entry) => (entry.id === id && entry.state === "reading" ? { ...entry, loaded } : entry))));
           update(null);
-          const held = fromMyFiles?.(file);
-          accept([held === undefined ? item : { ...item, fromMyFiles: held }]);
+          accept([{ ...item, ...source?.(file) }]);
         } catch (error) {
           // A refused file stays in the composer as a red card that says why.
           const refused = error instanceof AttachmentRefused;
@@ -674,11 +674,34 @@ export function StudioChat({
         }),
       );
       setReadingFiles(false);
-      await addFiles(files, (file) => held.get(file));
+      await addFiles(files, (file) => (held.has(file) ? { fromMyFiles: held.get(file) } : undefined));
     } catch (error) {
       toast.error((error as Error).message);
       setReadingFiles(false);
     }
+  }, [addFiles]);
+  // Frames F4 and M3: files from a stage are read under the active role, then
+  // sent like any other attachment. A file the stage refuses stays as a red
+  // card that gives the reason.
+  const attachStageFiles = useCallback(async (picks: StagePick[]) => {
+    setReadingFiles(true);
+    const stageOf = new Map<File, string>();
+    const files: File[] = [];
+    await Promise.all(picks.map(async (pick) => {
+      const name = pick.path.split("/").pop() ?? pick.path;
+      try {
+        const read = new File([await stageFileBlob(pick)], name);
+        stageOf.set(read, pick.stage.name);
+        files.push(read);
+      } catch (error) {
+        setFileStates((current) => [...current, {
+          id: crypto.randomUUID(), name, state: "refused", meta: `From @${pick.stage.name} · not added`,
+          message: (error as Error).message,
+        }]);
+      }
+    }));
+    setReadingFiles(false);
+    if (files.length) await addFiles(files, (file) => ({ fromStage: stageOf.get(file) }));
   }, [addFiles]);
 
   const openingConversation = loadingThread || Boolean(
@@ -1078,6 +1101,7 @@ export function StudioChat({
           attachments={attachments}
           onAddFiles={(files) => void addFiles(files)}
           onAttachMyFiles={variant === "full" ? (files) => void attachMyFiles(files) : undefined}
+          onAttachStageFiles={variant === "full" ? (picks) => void attachStageFiles(picks) : undefined}
           model={model}
           onModel={variant === "full" ? setModel : undefined}
           onOpenMemory={variant === "full" ? onOpenMemory : undefined}

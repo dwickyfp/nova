@@ -111,8 +111,12 @@ model-facing text in `studio/runtime/components/schemas.ts` and `layout.ts` is u
   tests drive the page through `StudioCapabilities`.
 - **No Deep research button** (RULES §10b). Deep research stays reachable as `/deep-research`.
 - **No approval-mode control, no tables in `@`** (owner decisions).
-- **"From a stage" left out of Attach:** chat attachments are read per message; stage files reach an
-  agent through `@stage` in its queries. Needs an owner call if the frame's item must exist.
+- **"From a stage" in Attach (owner decision 2026-12-07: build it):** F4 and M3 now offer it. The
+  picker lists only the stages and files the active role can read, and each file is read as the
+  caller under that role: on StarRocks through the stage Ranger lets the caller read, on LakeSpace
+  with `GET @stage/path` in the caller's gateway session. The composer's type and size limits apply,
+  capped by the gateway's `stage_get_max_bytes`. Where the gateway does not serve `GET` (its
+  `Capabilities` action), the row is turned off and says why.
 - **Agent/Dataviz switch in the top bar:** no LakeStudio frame draws it, but it is the only way into
   the Dataviz workspace (Dashboards in the sidebar opens the dashboards list). Removing it belongs to
   the dashboards groups and needs an owner decision.
@@ -717,3 +721,20 @@ The numbers are slightly above round 14 (6.43 / 6.88). The "Interactive answer" 
 - the source line
 
 The M2 header ⋯ follows the recorded M6 deviation.
+
+## Round 4 · From a stage (2026-12-07)
+
+Owner decision: build "From a stage" on desktop (F4) and phone (M3) and match the frames.
+
+| Frame | Measured (built vs frame) | Status |
+| --- | --- | --- |
+| F4 Attach menu | 236×96, radius 10, padding 4, rows 28 on a 29 px pitch, 14 px icons, x 5 px left of Attach, light and dark: equal to the frame (frame top 648, bottom 743). The frame's grey row is the hover on From My files. | fixed |
+| M3 Attach sheet | Four 60 px rows on a 64 px pitch; header and every row within 1 px of the sheet's top edge (rows end 128, 192, 256 px below it vs 127, 191, 255). From a stage reads "@sales_stage, @finance_stage". The sheet is 54 px shorter: the one-line note (16 px, recorded decision), the 34 px home indicator a browser does not draw, and 4 px of the frame's fixed 410 px height. | fixed |
+
+Measured in the browser at 1440×900 and 390×844 with a throwaway test (deleted), composites
+`F4-comp-{light,dark}.png` and `M3-comp-{light,dark}.png`.
+
+The picker ("Attach from a stage") has no frame; it is the F4b dialog with a Stage select, folders
+and the same 44 px checkbox rows. A file of another type or over the limit is listed with the reason
+and cannot be ticked.
+
