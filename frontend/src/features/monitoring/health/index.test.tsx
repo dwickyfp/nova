@@ -112,7 +112,7 @@ it("shows alert rules while the slower readiness audit is still loading", async 
   expect(view.container.textContent).not.toContain("Refreshing");
   finish(readiness);
   await expect
-    .element(view.getByText("Three replicas configured."))
+    .element(view.getByText("The LakeSpace gateway answers its readiness check."))
     .toBeVisible();
   await expect
     .element(view.getByRole("status", { name: "Loading readiness audit" }))
@@ -127,7 +127,7 @@ it("keeps the readiness audit when alert rules fail to load", async () => {
     .element(view.getByText("Could not load alert rules"))
     .toBeVisible();
   await expect
-    .element(view.getByText("Three replicas configured."))
+    .element(view.getByText("The LakeSpace gateway answers its readiness check."))
     .toBeVisible();
   vi.mocked(fetchAlerts).mockResolvedValue(alerts);
   await view.getByRole("button", { name: "Retry" }).click();
@@ -147,7 +147,7 @@ it("shows the compact Monitor tab with the over-threshold rules on a phone (P10)
     .toHaveAttribute("aria-current", "page");
   await expect.element(view.getByText("P95 query latency high")).toBeVisible();
   await expect
-    .element(view.getByText("Three replicas configured."))
+    .element(view.getByText("The LakeSpace gateway answers its readiness check."))
     .toBeVisible();
   expect(view.container.querySelector("table")).toBeNull();
 });
