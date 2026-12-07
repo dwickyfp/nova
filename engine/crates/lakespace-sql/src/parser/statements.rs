@@ -128,6 +128,16 @@ fn parse_statement_inner(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
             }
         }
         "COPY" => parse_copy(p, ctx).map(|c| Statement::Copy(Box::new(c))),
+        "GET" => {
+            p.next_token();
+            let at = p.peek_token();
+            let stage = parse_stage_ref(p)?;
+            if stage.path.is_none() {
+                return Err(syntax_at(&at, "GET reads one file of a stage")
+                    .with_hint("write GET @stage/path/to/file"));
+            }
+            Ok(Statement::Get(stage))
+        }
         "LIST" | "REMOVE" => {
             p.next_token();
             let stage = parse_stage_ref(p)?;

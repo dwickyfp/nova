@@ -184,6 +184,8 @@ pub struct LakeSpaceSession {
     reader_session: Option<(String, u64)>,
     /// Keeps the databases' stages, and reads their files.
     stages: Option<Arc<dyn stages::StageCatalog>>,
+    /// The largest file `GET @stage/path` returns, in bytes.
+    stage_get_max_bytes: u64,
     stage_storage: Option<Arc<dyn stages::StageStorage>>,
     /// Keeps the databases' SQL functions.
     functions: Option<Arc<dyn sql_functions::FunctionCatalog>>,
@@ -287,6 +289,7 @@ impl LakeSpaceSession {
             reader_session: None,
             stages: None,
             stage_storage: None,
+            stage_get_max_bytes: stages::STAGE_GET_MAX_BYTES,
             functions: None,
             function_stack: std::sync::Mutex::new(Vec::new()),
             queries: None,
@@ -470,6 +473,20 @@ impl LakeSpaceSession {
 
     pub fn set_stage_storage(&mut self, storage: Arc<dyn stages::StageStorage>) {
         self.stage_storage = Some(storage);
+    }
+
+    /// The largest file `GET @stage/path` returns, in bytes
+    /// ([`stages::STAGE_GET_MAX_BYTES`] unless set).
+    pub fn set_stage_get_max_bytes(&mut self, bytes: u64) {
+        self.stage_get_max_bytes = bytes;
+    }
+
+    /// `GET @stage/path` is served: the session reads stage files, and
+    /// returns them up to this many bytes.
+    pub fn stage_get(&self) -> Option<u64> {
+        self.stage_storage
+            .as_ref()
+            .map(|_| self.stage_get_max_bytes)
     }
 
     /// Serves `SHOW QUERIES`, `DESCRIBE QUERY` and `CANCEL QUERY`. Without
@@ -2938,7 +2955,7 @@ fn account_or_stage(statement: &Statement) -> bool {
             ObjectKind::Connection | ObjectKind::Stage | ObjectKind::Function
         ),
         Statement::Alter(a) => matches!(a.kind, ObjectKind::Connection | ObjectKind::Stage),
-        Statement::List(_) | Statement::Remove(_) => true,
+        Statement::List(_) | Statement::Remove(_) | Statement::Get(_) => true,
         _ => false,
     }
 }
@@ -2995,6 +3012,7 @@ impl LakeSpaceSession {
             }
             Statement::List(files) => rows_of(self.list_stage(files).await?),
             Statement::Remove(files) => rows_of(self.remove_stage_files(files).await?),
+            Statement::Get(stage) => rows_of(self.get_stage_file(stage).await?),
             _ => {
                 return Err(LakeSpaceError::new(
                     ErrorCode::Internal,
