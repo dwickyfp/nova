@@ -304,6 +304,15 @@ pub enum PolicyChange {
         definition: String,
         if_not_exists: bool,
     },
+    /// `CREATE OR REPLACE ROW ACCESS | MASKING POLICY`: the policy's body
+    /// changes in one store transaction and its attachments stay. `arity`
+    /// is the number of parameters, which every attachment must still bind.
+    Replace {
+        name: String,
+        masking: bool,
+        definition: String,
+        arity: usize,
+    },
     /// `DROP ROW ACCESS | MASKING POLICY [IF EXISTS]`.
     Drop {
         name: String,

@@ -161,8 +161,11 @@ Decision Q5: a policy body is one top-level `CASE` whose branches test only
   policed table's name keeps its policies: the gateway compiles them against
   the new table's columns, and a table whose policy no longer compiles (for
   example a dropped attached column) is refused to every role until the
-  policy is detached or fixed. `CREATE OR REPLACE` of a stored policy is
-  refused; drop it and create it again.
+  policy is detached or fixed. `CREATE OR REPLACE` of a stored policy
+  changes its body in one store transaction while its attachments stay
+  (0120), so a table is never unfiltered and a column never unmasked in
+  between. A replacement that reads a different number of columns than an
+  attachment binds is refused until the policy is detached.
 
 ## 4. Masking policy `[v1]`
 

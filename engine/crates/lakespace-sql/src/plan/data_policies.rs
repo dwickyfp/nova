@@ -1,7 +1,8 @@
 //! Row access and masking policies in the LakeSpace policy store
 //! (grammar/governance.md sections 3 and 4, POLICY_STORE.md, W5 R2).
 //!
-//! `CREATE ROW ACCESS POLICY`, `CREATE MASKING POLICY`, `DROP` of either,
+//! `CREATE [OR REPLACE] ROW ACCESS POLICY`, `CREATE [OR REPLACE] MASKING
+//! POLICY`, `DROP` of either,
 //! `ALTER TABLE ... ADD | DROP ROW ACCESS POLICY` and `ALTER TABLE ... ALTER
 //! COLUMN ... SET | UNSET MASKING POLICY` are recorded in the store, as the
 //! signed-in user and its active role; the store decides who may (an
@@ -76,29 +77,37 @@ impl LakeSpaceSession {
             .await
     }
 
-    /// `CREATE [IF NOT EXISTS] ROW ACCESS | MASKING POLICY`.
+    /// `CREATE [OR REPLACE] [IF NOT EXISTS] ROW ACCESS | MASKING POLICY`.
+    /// A replacement keeps where the policy is attached, so a table is never
+    /// unfiltered and a column never unmasked while its body changes.
     pub(super) async fn create_data_policy(&self, create: &Create) -> Result<()> {
-        let masking = match &create.body {
-            CreateBody::RowAccessPolicy(_) => false,
-            CreateBody::MaskingPolicy(_) => true,
+        let (masking, policy) = match &create.body {
+            CreateBody::RowAccessPolicy(p) => (false, p),
+            CreateBody::MaskingPolicy(p) => (true, p),
             _ => unreachable!("only policies are created here"),
         };
-        if create.or_replace {
-            return Err(LakeSpaceError::new(
-                ErrorCode::FeatureUnsupported,
-                "CREATE OR REPLACE of a policy is not supported; drop it and create it again",
-            ));
-        }
         let (d, s, p) = self.full_parts(&create.name)?;
-        // Stored with its full name, as the engine loads it.
+        // Stored with its full name, as the engine loads it, as a plain CREATE.
         let mut stored = create.clone();
+        stored.or_replace = false;
         stored.if_not_exists = false;
         stored.name = ObjectName(vec![quoted(&d), quoted(&s), quoted(&p)]);
-        self.change_policy(PolicyChange::Create {
-            name: format!("{d}.{s}.{p}"),
-            masking,
-            definition: stored.to_string(),
-            if_not_exists: create.if_not_exists,
+        let name = format!("{d}.{s}.{p}");
+        let definition = stored.to_string();
+        self.change_policy(if create.or_replace {
+            PolicyChange::Replace {
+                name,
+                masking,
+                definition,
+                arity: policy.params.len(),
+            }
+        } else {
+            PolicyChange::Create {
+                name,
+                masking,
+                definition,
+                if_not_exists: create.if_not_exists,
+            }
         })
         .await
     }

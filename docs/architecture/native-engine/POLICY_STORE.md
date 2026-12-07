@@ -188,6 +188,19 @@ statement before it is stored, and compiles it when it loads it.
   79`). The audit history and the store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_data_policies.py`
   on PG17 in CI's metadata job.
+- **Replacing a policy (0120).** `replace_data_policy(name, kind,
+  definition, arity)` serves `CREATE OR REPLACE`: it creates the policy when
+  the name is free (`created`) and otherwise changes the definition in the
+  same transaction, with its attachments kept (`replaced`). A table is never
+  unfiltered and a column never unmasked while a policy changes, as a detach,
+  drop, create and attach would leave them. A name held by the other kind
+  is `42710`. `arity` is the number of parameters the gateway read from the
+  statement; a replacement that differs from the columns an attachment
+  binds is `42P13`, so the policy must be detached first. 0120 extends the
+  audit trigger to `UPDATE`, recorded as `REPLACE_POLICY` without the body.
+  The web login and the engine's login may call it. Reverse with
+  `rollback/0120_policy_store_replace_data_policy.sql` (`--revert 120`).
+  Tests: `backend/tests/integration/test_metadata_policy_replace_data_policy.py`.
 
 ## App API
 
@@ -425,14 +438,16 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   statement. With the store as the only source of grants (below) the
   gateway serves these reads itself; a provider that does not know them,
   with no policy store, refuses them (fail closed).
-- **Row access and masking policies.** A session runs `CREATE [IF NOT
+- **Row access and masking policies.** A session runs `CREATE [OR REPLACE] [IF NOT
   EXISTS] ROW ACCESS | MASKING POLICY`, `DROP ROW ACCESS | MASKING POLICY
   [IF EXISTS]`, `ALTER TABLE t ADD | DROP ROW ACCESS POLICY p` and `ALTER
   TABLE t ALTER COLUMN c SET | UNSET MASKING POLICY p` against this store
   (`GrantLookup::change_policy`), as the signed-in user and its active role;
   the store decides who may. Names are taken in full (the session's database
-  and schema complete a short one). `CREATE OR REPLACE` of a policy is
-  refused (`LAKESPACE_FEATURE_UNSUPPORTED`): drop it and create it again.
+  and schema complete a short one). `CREATE OR REPLACE` of a policy changes its
+  body in one store transaction and keeps its attachments (0120); a
+  replacement that reads a different number of columns than an attachment
+  binds is refused (`LAKESPACE_DEPENDENT_OBJECTS`): detach it first.
   After a change the gateway reads the store again. With each read the
   gateway compiles the stored policies against each table's live schema, as
   it compiles the governance script's: a query reads the branches of the
