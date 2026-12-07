@@ -79,6 +79,8 @@ async def _config(store: Any, database: str) -> dict[str, Any]:  # noqa: F811
         "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
+        # Identities only: users and their roles are in the store.
+        "users": [],
     }
 
 

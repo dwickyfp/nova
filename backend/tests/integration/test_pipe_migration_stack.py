@@ -130,6 +130,8 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             "policy_store": {"db": env.role_config("nova_meta_engine").dsn,
                              "epoch": epoch, "reconcile_secs": 5},
             "databases": [{"name": database, "iceberg": iceberg}],
+            # Identities only: users and their roles are in the store.
+            "users": [],
         }
         async with AsyncExitStack() as cleanup:
             cleanup.push_async_callback(cleanup_store)

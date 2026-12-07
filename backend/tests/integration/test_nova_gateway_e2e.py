@@ -240,7 +240,11 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
                 yield line.strip().rsplit(" ", 1)[-1]
                 break
             if not line:
-                details = "".join(startup).strip()
+                # Why it stopped is on stderr, which goes to the audit file:
+                # a refused setting is named there, never its value.
+                audit.flush()
+                stderr = gateway_audit.read_text().strip().splitlines()[-5:]
+                details = "\n".join(["".join(startup).strip(), *stderr]).strip()
                 raise AssertionError(details or "lakespace-gateway exited before listening")
     finally:
         process.terminate()
