@@ -262,7 +262,7 @@ function Overview({ data, onOpen }: { data: OntologyMetrics; onOpen?: Open }) {
   )
 }
 
-/** What Nova learned from the data itself: joins, their probabilities, and what it decided. */
+/** What LakeSpace learned from the data itself: joins, their probabilities, and what it decided. */
 function JoinPanels({ joins, onOpen }: { joins: JoinSummary | null; onOpen?: Open }) {
   const score = joins?.joins_reviewed ?? joins?.joins
   const reviewed = Boolean(joins?.joins_reviewed)

@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { applyNovaSqlTheme } from './monaco-theme'
+import { applyLakeSpaceSqlTheme } from './monaco-theme'
 import { formatBytes, formatTimestamp } from './file-history-format'
 import type { FileVersion, FileVersionResponse, FileVersionsResponse } from './types'
 
@@ -107,7 +107,7 @@ export function FileHistoryDialog({
     () => (_editor: unknown, monaco: Monaco) => {
       monacoRef.current = monaco
       setMonacoReady(true)
-      applyNovaSqlTheme(monaco, resolvedTheme === 'dark')
+      applyLakeSpaceSqlTheme(monaco, resolvedTheme === 'dark')
     },
     [resolvedTheme]
   )
@@ -120,7 +120,7 @@ export function FileHistoryDialog({
     const monaco = monacoRef.current
     if (!monaco) return
     const frame = requestAnimationFrame(() => {
-      applyNovaSqlTheme(monaco, resolvedTheme === 'dark')
+      applyLakeSpaceSqlTheme(monaco, resolvedTheme === 'dark')
     })
     return () => cancelAnimationFrame(frame)
   }, [resolvedTheme, monacoReady])
@@ -156,7 +156,7 @@ export function FileHistoryDialog({
               <Editor
                 height='100%'
                 language='sql'
-                theme={resolvedTheme === 'dark' ? 'nova-dark' : 'nova-light'}
+                theme={resolvedTheme === 'dark' ? 'lakespace-dark' : 'lakespace-light'}
                 value={content}
                 onMount={handleMount}
                 options={{

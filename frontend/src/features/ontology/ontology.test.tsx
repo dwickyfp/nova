@@ -403,7 +403,7 @@ it('shows derived entities with roles, official links and how metrics are built'
     derived({ key: 'rel:c', item_type: 'relation', relation_type: 'RELATED_TO', source_key: 'dimension:retail.employees.city', target_key: 'entity:retail.employees' }),
     derived({ key: 'rel:r', item_type: 'relation', relation_type: 'RELATED_TO', source_key: 'entity:retail.sales_orders', target_key: 'entity:retail.employees', role: 'salesman' }),
   ]
-  vi.spyOn(ontologyApi, 'derived').mockResolvedValue({ items, compilations: [], compiler_version: 'nova-derived:1' })
+  vi.spyOn(ontologyApi, 'derived').mockResolvedValue({ items, compilations: [], compiler_version: 'lakespace-derived:1' })
   const screen = await mount(<DerivedTab />)
 
   await expect.element(screen.getByText('driver, salesman')).toBeVisible()
@@ -414,7 +414,7 @@ it('shows derived entities with roles, official links and how metrics are built'
 })
 
 it('offers to compile when nothing is derived yet', async () => {
-  vi.spyOn(ontologyApi, 'derived').mockResolvedValue({ items: [], compilations: [], compiler_version: 'nova-derived:1' })
+  vi.spyOn(ontologyApi, 'derived').mockResolvedValue({ items: [], compilations: [], compiler_version: 'lakespace-derived:1' })
   const compile = vi.spyOn(ontologyApi, 'compileDerived').mockResolvedValue({ compilations: [] })
   const screen = await mount(<DerivedTab />)
   await expect.element(screen.getByText('Nothing derived yet')).toBeVisible()
@@ -426,7 +426,7 @@ it('drafts proposals per domain from the derived layer and says what it left out
   const items: DerivedItem[] = [
     derived({ key: 'entity:retail.outlets', concept_kind: 'BUSINESS_ENTITY', label: 'Outlet' }),
   ]
-  vi.spyOn(ontologyApi, 'derived').mockResolvedValue({ items, compilations: [], compiler_version: 'nova-derived:2' })
+  vi.spyOn(ontologyApi, 'derived').mockResolvedValue({ items, compilations: [], compiler_version: 'lakespace-derived:2' })
   const propose = vi.spyOn(ontologyApi, 'proposeDerived').mockResolvedValue({
     proposals: [proposal({ id: 'prp_e', title: 'Derived meaning for Finance', source: 'ENGINE' })],
     skipped: [{ key: 'entity:retail.outlets', label: 'Outlet', reason: 'Several domains use this entity; choose a domain for shared entities' }],
@@ -447,7 +447,7 @@ it('labels engine proposals and shows why each link was proposed', async () => {
     proposal({
       source: 'ENGINE',
       changes: [
-        { target: 'relation', op: 'create', source_id: 'con_rev', type: 'DERIVES', target_id: 'con_rev', justification: 'Derived by Nova (95%) from retail_sales v3 metric:net_revenue' },
+        { target: 'relation', op: 'create', source_id: 'con_rev', type: 'DERIVES', target_id: 'con_rev', justification: 'Derived by LakeSpace (95%) from retail_sales v3 metric:net_revenue' },
       ],
     }),
   ])
@@ -579,7 +579,7 @@ it('shows measured accuracy with its interval, n and the ontology effect', async
   await expect.element(screen.getByText('Wrong answer')).toBeVisible()
 })
 
-it('shows the joins found in the data, what Nova decided and how honest its probability is', async () => {
+it('shows the joins found in the data, what LakeSpace decided and how honest its probability is', async () => {
   const measured = (successes: number, n: number) => ({
     value: n ? successes / n : null,
     successes,

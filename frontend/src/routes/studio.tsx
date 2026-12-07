@@ -4,10 +4,10 @@ import { StudioApp } from '@/features/studio'
 import { useAuthStore } from '@/stores/auth-store'
 
 /**
- * Nova Studio — a **standalone** surface.
+ * LakeStudio — a **standalone** surface.
  *
  * This route lives outside `/_authenticated` on purpose: Studio does not inherit
- * Nova's sidebar, header, or content frame, so it renders its own full-page
+ * LakeSpace's sidebar, header, or content frame, so it renders its own full-page
  * layout like Snowflake CoWork. It still requires a session, checked here with
  * the same store the rest of the app uses; an anonymous visitor is redirected to
  * sign-in and returned to the same Studio URL afterwards.

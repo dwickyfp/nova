@@ -183,29 +183,29 @@ names = ['nova-(?:engine-catalog|metadata-ci|metadata-pg)']
 
 [[phases]]
 id = "R6a"
-done = false
-scope = "Redesign branch owns product labels, assets, and user documentation."
+done = true
+scope = "Frontend product labels and user documentation (scripts/rebrand/r6-frontend.py, after the redesign merged in #618): Nova becomes LakeSpace and Neva becomes Astro."
 paths = ["frontend/**"]
 names = ['\b(?:Nova|Neva)\b']
 
 [[phases]]
 id = "R6b"
-done = false
-scope = "Redesign branch owns the page restyles including Dataviz."
+done = true
+scope = "Frontend style class names, including Dataviz (scripts/rebrand/r6-frontend.py): nova-* classes become lakespace-*."
 paths = ["frontend/**"]
 names = ['nova-(?:rail|layout)-']
 
 [[phases]]
 id = "R6c"
-done = false
-scope = "Redesign branch owns responsive layouts and their browser acceptance."
+done = true
+scope = "Frontend layout names and the nova-layout-1 catalog, which the backend shares (scripts/rebrand/r6-frontend.py)."
 paths = ["frontend/**"]
 names = ['nova-layout-']
 
 [[phases]]
 id = "R6d"
-done = false
-scope = "Redesign branch owns component identifiers, CSS, package, and browser storage migration."
+done = true
+scope = "Frontend identifiers, file names, browser storage keys and window events, lint rules and the built-in agent ids shared with the backend (scripts/rebrand/r6-frontend.py). LakeSpace starts fresh, so browser storage moves without a migration."
 paths = ["frontend/**"]
 names = ['(?i)nova[.-]|neva[-_]']
 

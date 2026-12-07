@@ -220,3 +220,18 @@ removed_in = "R4"
 glob = "backend/app/modules/task_orchestration/router.py"
 reason = "feat/w5-engine-all changes this file; its product word is renamed with R3f's script once that branch merges (#685)."
 removed_in = "R8"
+
+[[tokens]]
+pattern = '\bnova\.(?:<database>|(?:notebook_examples|DOCS_QA_\w+)\b)'
+reason = "The physical catalog name in notebook and task SQL examples; it becomes lakespace with the R7 physical names."
+removed_in = "R7"
+
+[[tokens]]
+pattern = 'nova-openui-\d+'
+reason = "Catalog versions stored in saved answers; the reader keeps them readable."
+removed_in = "never"
+
+[[tokens]]
+pattern = 'docs/specs/nova-\d+-[\w-]+\.md'
+reason = "Paths of historical specs named after their NOVA-<n> ticket, which stays."
+removed_in = "never"

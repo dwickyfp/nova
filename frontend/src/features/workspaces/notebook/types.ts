@@ -17,7 +17,7 @@ export type NotebookCell = {
 
 export type NotebookDocument = {
   revision: number;
-  /** The Nova database table names without a database are looked up in. */
+  /** The LakeSpace database table names without a database are looked up in. */
   database?: string | null;
   cells: NotebookCell[];
 };
@@ -101,7 +101,7 @@ export type TablePayload = {
   total_rows: number | null;
   truncated: boolean;
   origin: "local_duckdb" | "nova" | "python_memory" | string;
-  /** The Nova statement that reproduces this table, checked by Nova when it ran. */
+  /** The LakeSpace statement that reproduces this table, checked by LakeSpace when it ran. */
   nova_sql?: string | null;
 };
 

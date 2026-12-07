@@ -8,7 +8,7 @@ call, into the same Studio registry components the model uses:
   governed query (built by the caller-supplied ``chart`` callback);
 * one-row metrics become ``KpiTiles`` whose values are read from the rows;
 * a located result becomes a ``GeoMap``; ordered stops are drawn as routes;
-* a multi-column grid becomes a page layout (``nova-layout-1``) holding a
+* a multi-column grid becomes a page layout (``lakespace-layout-1``) holding a
   ``ResultTable``, checked by the same statement checker as model pages.
 
 Results with no recognisable shape get no view.

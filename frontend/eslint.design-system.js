@@ -284,7 +284,7 @@ const REPOSITORY_CHECKS = [
   [STORAGE_VENDOR_PATTERN, STORAGE_MESSAGE],
 ]
 
-export const novaPlugin = {
+export const lakespacePlugin = {
   rules: {
     'semantic-tokens': gate(REPOSITORY_CHECKS, { allowTokenFallback: true }),
     'semantic-tokens-features': gate(FEATURE_CHECKS, {
@@ -307,18 +307,18 @@ export default [
   {
     files: ['src/**/*.{ts,tsx}'],
     ignores: [TEST_FILE],
-    plugins: { nova: novaPlugin },
+    plugins: { lakespace: lakespacePlugin },
     rules: {
-      'nova/semantic-tokens': 'error',
-      'nova/type-scale': 'error',
+      'lakespace/semantic-tokens': 'error',
+      'lakespace/type-scale': 'error',
     },
   },
   {
     files: ['src/features/**/*.{ts,tsx}'],
     ignores: [TEST_FILE],
     rules: {
-      'nova/semantic-tokens': 'off',
-      'nova/semantic-tokens-features': 'error',
+      'lakespace/semantic-tokens': 'off',
+      'lakespace/semantic-tokens-features': 'error',
     },
   },
 ]

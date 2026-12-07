@@ -2,7 +2,7 @@ import { createServer as createHttpServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { createServer, type ViteDevServer } from 'vite'
-import novaConfig from '../vite.config'
+import lakespaceConfig from '../vite.config'
 
 const upstreams: Server[] = []
 let proxy: ViteDevServer
@@ -21,9 +21,9 @@ async function upstream(owner: string) {
 beforeAll(async () => {
   vi.stubEnv('LAKESPACE_WEB_API_URL', await upstream('web'))
   vi.stubEnv('LAKESPACE_QUERY_API_URL', await upstream('query'))
-  const config = typeof novaConfig === 'function'
-    ? await novaConfig({ command: 'serve', mode: 'test' })
-    : await novaConfig
+  const config = typeof lakespaceConfig === 'function'
+    ? await lakespaceConfig({ command: 'serve', mode: 'test' })
+    : await lakespaceConfig
   proxy = await createServer({
     configFile: false,
     logLevel: 'silent',

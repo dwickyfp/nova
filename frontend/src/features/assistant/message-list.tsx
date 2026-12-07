@@ -9,7 +9,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { Markdown } from "./markdown";
 import type { AttachedQuery } from "./query-attach";
 import type { TurnContext } from "./stream-client";
-import type { NevaEventInput } from "./app-context";
+import type { AstroEventInput } from "./app-context";
 import { ToolCallCard, type ToolCallCardProps } from "./tool-call-card";
 import type { TranscriptMessage } from "./use-assistant-transcript";
 import type { AnswerSource, TableBlock } from "./types";
@@ -26,8 +26,8 @@ export type MessageListProps = {
   statusMessage?: string | null;
   /** Context a SQL code card's Run button executes against. */
   activeContext?: TurnContext;
-  onExecutionEvent?: (event: NevaEventInput) => void;
-  onFixWithNeva?: (prompt: string) => void;
+  onExecutionEvent?: (event: AstroEventInput) => void;
+  onFixWithAstro?: (prompt: string) => void;
   /** True while a turn streams: the thinking block counts and tools can stop. */
   streaming?: boolean;
   onStop?: () => void;
@@ -71,7 +71,7 @@ export function MessageList({
   statusMessage,
   activeContext,
   onExecutionEvent,
-  onFixWithNeva,
+  onFixWithAstro,
   streaming,
   onStop,
   threadId,
@@ -111,7 +111,7 @@ export function MessageList({
               busy={decidingToolCallId === item.message.tool_call_id}
               runContext={activeContext}
               onExecutionEvent={onExecutionEvent}
-              onFixWithNeva={onFixWithNeva}
+              onFixWithAstro={onFixWithAstro}
               turnRunning={Boolean(streaming) && messages.indexOf(item.message) === lastActivity}
               answering={answering}
               output={item.message.tool_call_id ? outputs.get(item.message.tool_call_id) : undefined}
@@ -226,7 +226,7 @@ function MessageBubble({
   busy,
   runContext,
   onExecutionEvent,
-  onFixWithNeva,
+  onFixWithAstro,
   turnRunning = false,
   answering = false,
   output,
@@ -241,8 +241,8 @@ function MessageBubble({
   onDecide?: ToolCallCardProps["onDecide"];
   busy?: boolean;
   runContext?: TurnContext;
-  onExecutionEvent?: (event: NevaEventInput) => void;
-  onFixWithNeva?: (prompt: string) => void;
+  onExecutionEvent?: (event: AstroEventInput) => void;
+  onFixWithAstro?: (prompt: string) => void;
   turnRunning?: boolean;
   answering?: boolean;
   output?: TableBlock;
@@ -328,7 +328,7 @@ function MessageBubble({
           "rounded-lg bg-status-danger-bg px-3 py-2.5 text-status-danger",
       )}
     >
-      <Markdown runContext={runContext} onExecutionEvent={onExecutionEvent} onFixWithNeva={onFixWithNeva}>{text}</Markdown>
+      <Markdown runContext={runContext} onExecutionEvent={onExecutionEvent} onFixWithAstro={onFixWithAstro}>{text}</Markdown>
       <AnswerBlocks message={message} shownInCards={shownInCards} />
       {message.turn_state === "streaming" ? (
         <span
@@ -345,7 +345,7 @@ function MessageBubble({
         <SourceLabel source={message.source} />
       ) : null}
       {message.turn_state !== "streaming" && message.suggestions?.length ? (
-        <FollowUps suggestions={message.suggestions} onAsk={onFixWithNeva} />
+        <FollowUps suggestions={message.suggestions} onAsk={onFixWithAstro} />
       ) : null}
       {message.role === "assistant" && message.turn_state === "done" && text ? (
         <AnswerActions
@@ -354,7 +354,7 @@ function MessageBubble({
           messageId={message.message_id}
           feedback={message.feedback}
           question={question}
-          onAsk={onFixWithNeva}
+          onAsk={onFixWithAstro}
         />
       ) : null}
     </div>

@@ -33,7 +33,7 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 /**
- * Search the Nova Catalog by name, tag, description, or owner. `tag:key` or
+ * Search the LakeSpace Catalog by name, tag, description, or owner. `tag:key` or
  * `tag:key=value` filters by tag. Results are the objects the active role can
  * list in the engine; choosing one opens it in the explorer.
  */

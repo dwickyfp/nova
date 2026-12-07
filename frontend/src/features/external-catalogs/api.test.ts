@@ -33,7 +33,7 @@ function requestedMethod(index = 0) {
   return fetchMock.mock.calls[index][1]?.method ?? 'GET'
 }
 
-describe('Nova Catalog API calls', () => {
+describe('LakeSpace Catalog API calls', () => {
   it('lists catalogs', async () => {
     await fetchCatalogs()
 

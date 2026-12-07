@@ -42,7 +42,7 @@ from uuid import uuid4
 
 import httpx
 
-AGENT = "nova-dataviz-assistant"
+AGENT = "lakespace-dataviz-assistant"
 SQL = "SELECT city, amount FROM analytics.sales"
 RUN = uuid4().hex[:4]
 

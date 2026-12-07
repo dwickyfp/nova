@@ -116,8 +116,8 @@ describe("CodeCard", () => {
       elapsed_ms: 5, columns: [], warnings: [],
     }]), { status: 200, headers: { "Content-Type": "application/json" } }));
     const onExecutionEvent = vi.fn();
-    const onFixWithNeva = vi.fn();
-    const screen = await renderCard({ onExecutionEvent, onFixWithNeva });
+    const onFixWithAstro = vi.fn();
+    const screen = await renderCard({ onExecutionEvent, onFixWithAstro });
     await screen.getByRole("button", { name: "Run statement" }).click();
     await expect.element(screen.getByText("Failed")).toBeInTheDocument();
     expect(onExecutionEvent).toHaveBeenCalledWith(expect.objectContaining({
@@ -128,7 +128,7 @@ describe("CodeCard", () => {
       payload: expect.objectContaining({ sql: "CREATE TABLE t (id BIGINT);", errorMessage: "Table does not exist" }),
     }));
     await screen.getByRole("button", { name: "Fix with Astro" }).click();
-    expect(onFixWithNeva).toHaveBeenCalledWith(expect.stringContaining("Fix the failed SQL"));
+    expect(onFixWithAstro).toHaveBeenCalledWith(expect.stringContaining("Fix the failed SQL"));
   });
 
   it("runs without a native confirmation prompt", async () => {

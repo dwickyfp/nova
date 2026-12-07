@@ -16,7 +16,7 @@ describe("row limit", () => {
   });
 
   it("ignores a stored value that is not a menu choice", async () => {
-    localStorage.setItem("nova.workspaces.row-limit", "777");
+    localStorage.setItem("lakespace.workspaces.row-limit", "777");
     expect((await renderHook(() => useRowLimit())).result.current[0]).toBe(1_000);
   });
 

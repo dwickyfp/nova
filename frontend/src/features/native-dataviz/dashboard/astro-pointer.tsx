@@ -1,28 +1,28 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 import { CircleAlert, Sparkles } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { NevaAction, NevaState } from './events'
+import type { AstroAction, AstroState } from './events'
 
 /** A change the Dataviz assistant makes on this dashboard and how far it got. */
-export type NevaActivity = {
+export type AstroActivity = {
   tool_call_id: string
-  action: NevaAction
+  action: AstroAction
   widget_ids: string[]
   page_id?: string
-  state: NevaState
+  state: AstroState
 }
 
-const DOING: Record<NevaAction, string> = {
+const DOING: Record<AstroAction, string> = {
   add: 'add a chart', change: 'change', move: 'move', remove: 'remove', arrange: 'rearrange',
   filter: 'change the filters', data: 'add data', publish: 'publish the dashboard',
 }
 
-const SHORT: Record<NevaState, string> = {
+const SHORT: Record<AstroState, string> = {
   saving: 'Saving…', saved: 'Saved', failed: 'Not saved', stopped: 'Stopped',
 }
 
 /** What the assistant is doing, as one sentence for screen readers and a short chip label. */
-export function nevaWords(activity: NevaActivity, titleOf: (widgetId: string) => string | undefined) {
+export function astroWords(activity: AstroActivity, titleOf: (widgetId: string) => string | undefined) {
   const names = activity.widget_ids.map(id => titleOf(id)).filter((name): name is string => !!name)
   const target = ['change', 'move', 'remove', 'arrange'].includes(activity.action)
     ? `${DOING[activity.action]} ${names.length ? names.slice(0, 3).map(name => `“${name}”`).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '') : 'a widget'}`
@@ -45,7 +45,7 @@ function reducedMotion() {
  * Decorative and never focusable: the editor announces the same state in a
  * status region, so typing and focus stay with the person.
  */
-export function NevaPointer({ activity, host, short }: { activity: NevaActivity; host: RefObject<HTMLDivElement | null>; short: string }) {
+export function AstroPointer({ activity, host, short }: { activity: AstroActivity; host: RefObject<HTMLDivElement | null>; short: string }) {
   const [spot, setSpot] = useState<{ left: number; top: number } | null>(null)
   const [arrived, setArrived] = useState(false)
   const key = activity.widget_ids.join(',')
@@ -81,7 +81,7 @@ export function NevaPointer({ activity, host, short }: { activity: NevaActivity;
   }, [activity.tool_call_id])
   if (!spot) return null
   const failed = activity.state === 'failed' || activity.state === 'stopped'
-  return <div aria-hidden data-neva-pointer={activity.state} data-arrived={arrived}
+  return <div aria-hidden data-astro-pointer={activity.state} data-arrived={arrived}
     className='pointer-events-none absolute z-30 flex -translate-x-full -translate-y-1/2 items-center gap-0.5 select-none motion-safe:transition-[left,top,opacity] motion-safe:duration-700 motion-safe:ease-out'
     style={arrived ? { left: spot.left, top: spot.top } : { left: '100%', top: spot.top, opacity: 0 }}>
     <span className={cn('flex max-w-56 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] leading-4 font-medium shadow-sm',

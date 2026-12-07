@@ -41,7 +41,7 @@ export function AccessDeniedCard({ refusal }: { refusal: AccessRefusal }) {
   return (
     <div
       data-testid="access-denied-card"
-      className="nova-chat-item flex flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 py-3"
+      className="lakespace-chat-item flex flex-col gap-2 rounded-xl border border-border bg-surface px-3.5 py-3"
     >
       <div className="flex min-h-[22px] items-center gap-2">
         <Lock aria-hidden="true" className="size-[15px] shrink-0 text-ink-secondary" />

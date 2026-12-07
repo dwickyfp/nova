@@ -9,7 +9,7 @@ describe("isSqlPreview", () => {
   });
 
   it("keeps sentences that start with Call as prose", () => {
-    expect(isSqlPreview('Call external tool fx_convert on Nova test tools with {"amount": 250}')).toBe(false);
-    expect(isSqlPreview("External tool fx_convert on Nova test tools")).toBe(false);
+    expect(isSqlPreview('Call external tool fx_convert on LakeSpace test tools with {"amount": 250}')).toBe(false);
+    expect(isSqlPreview("External tool fx_convert on LakeSpace test tools")).toBe(false);
   });
 });

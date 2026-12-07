@@ -24,7 +24,7 @@ describe("column formats (02h, 02q)", () => {
 
   it("ignores stored values it does not know", () => {
     localStorage.setItem(
-      "nova.workspaces.column-formats.f-orders",
+      "lakespace.workspaces.column-formats.f-orders",
       JSON.stringify({ A: { kind: "currency", currency: "XXX" }, B: { kind: "percent" }, C: "bad" }),
     );
     expect(readColumnFormats("f-orders")).toEqual({ B: { kind: "percent" } });

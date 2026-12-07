@@ -156,7 +156,7 @@ pg_shop  ok      1          6          NULL
 
 `SHOW CONNECTIONS`, `DESCRIBE CONNECTION`, `CREATE CONNECTION`,
 `DROP CONNECTION`, and `CREATE FOREIGN CATALOG` do the same from SQL. See
-[LakeSpace SQL reference](/docs/sql/nova-sql-reference#connections-and-external-catalogs).
+[LakeSpace SQL reference](/docs/sql/lakespace-sql-reference#connections-and-external-catalogs).
 
 ## Limits and errors
 

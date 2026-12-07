@@ -49,10 +49,10 @@ SELECT docs_udf_examples.add_one(41) AS answer
 The result is `42`.
 
 ```sql
-SELECT docs_udf_examples.greet('Nova') AS greeting
+SELECT docs_udf_examples.greet('LakeSpace') AS greeting
 ```
 
-The result is `Hello, Nova`.
+The result is `Hello, LakeSpace`.
 
 To see the functions in a database, open **Database Explorer** and expand the
 database; its **Functions** appear with its other objects.

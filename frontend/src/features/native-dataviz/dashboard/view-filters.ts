@@ -22,7 +22,7 @@ function values(value: FilterValue): Raw[] {
   }
 }
 
-/** What is filtered or selected on screen, bounded, for Neva's next answer. */
+/** What is filtered or selected on screen, bounded, for Astro's next answer. */
 export function viewFilters(definition: DashboardDefinition, applied: Record<string, FilterValue>, crossFilters: CrossFilter[]): NativeViewFilter[] {
   const items: NativeViewFilter[] = []
   for (const filter of definition.filters ?? []) {

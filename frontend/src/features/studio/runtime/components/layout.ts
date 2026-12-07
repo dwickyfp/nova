@@ -4,7 +4,7 @@
  * A layout is an OpenUI Lang program (`name = Component(args)` per line) that
  * arranges registry components into a page: a header, sections, KPI tiles,
  * native charts, short narrative and local what-if controls. It is one
- * registry component (`Layout`, catalog `nova-layout-1`), not a second runtime:
+ * registry component (`Layout`, catalog `lakespace-layout-1`), not a second runtime:
  * charts inside it are always native `DatavizChart`s bound to a governed draft,
  * and KPIs are `KpiTiles`.
  *
@@ -23,7 +23,7 @@
 import { markReactive } from "@openuidev/lang-core";
 import { z } from "zod";
 
-export const LAYOUT_CATALOG = "nova-layout-1";
+export const LAYOUT_CATALOG = "lakespace-layout-1";
 export const LAYOUT_ROOT = "Page";
 
 /** Who may write a component: the model, the server's rewrite, or both. */
@@ -204,7 +204,7 @@ export const LAYOUT_COMPONENTS = {
   Metric: { author: "both", description: "One KPI tile inside KpiTiles.", props: metric },
   Chart: {
     author: "model",
-    description: "A native chart of one verified result. Nova binds it to the result's governed query.",
+    description: "A native chart of one verified result. LakeSpace binds it to the result's governed query.",
     props: chart,
   },
   DatavizChart: { author: "server", description: "A native Dataviz chart.", props: datavizChart },
@@ -252,13 +252,13 @@ export const valueFunction = z.object({
 const RULES = [
   "Write a layout only when the person asks for a dashboard, an overview, a page, a comparison of several figures, a what-if/scenario, a map, a route or a picture. Answer a single figure, a short list or a plain question in Markdown without a layout: one number never becomes a page.",
   "A layout replaces the Markdown answer. Write it in exactly one ```openui fence. After the fence write at most one plain sentence; put the narrative in Text blocks inside the page.",
-  "Start with `root = Page([...])`, then define each referenced statement on its own line, top to bottom in reading order: Header first, then sections. Nova shows each statement as soon as its line is complete, so define blocks in the order they appear.",
+  "Start with `root = Page([...])`, then define each referenced statement on its own line, top to bottom in reading order: Header first, then sections. LakeSpace shows each statement as soon as its line is complete, so define blocks in the order they appear.",
   "Every figure comes from a verified result: write @Value(\"result-id\", \"column\", \"sum\") or a statement holding one, never a number you typed. Derived figures (differences, shares, scenarios) are arithmetic over those values and $variables, e.g. scenario = base * (1 + $uplift / 100). Use exact result ids and column names.",
   "Charts are Chart(\"result-id\", \"line\", \"month\", \"revenue\", \"Revenue by month\"): name the visual and exact result columns. Each chart draws one verified result; do not chart a scenario.",
   "Metric(label, value, format, delta, badge): delta is a fraction computed from verified values, e.g. (jul - jun) / jun. badge is a few words such as \"6 months\". Use format \"currency\" with a currency code only when the data states one; otherwise use \"number\". Do not remark on a missing currency. For a rate (format \"percent\") compared with an earlier rate, pass delta_unit \"points\" and delta = new - old, e.g. Metric(\"Refund rate\", now, \"percent\", now - before, \"since Oct 27\", null, null, \"points\", \"down\"). Pass better \"down\" when a fall is good (refunds, costs, late deliveries).",
   "Comparing periods or groups: show the latest period's figures once, each with its delta against the earlier one and a badge such as \"vs. June\", rather than one row of tiles per period. Chart the full series beside them.",
   "What-if: declare each control's state with a literal default ($uplift = 10), put Slider/Segmented/Toggle nodes in a Controls panel above the figures they change, and label scenario values as scenarios. Controls only recompute values already on the page; they never fetch data.",
-  "Maps: DataMap(\"result-id\", \"latitude\", \"longitude\", \"city\", \"revenue\", \"Revenue by city\") maps verified rows that have coordinates; when the result has none, name its city column instead, DataMap(\"result-id\", null, null, \"city\", \"revenue\", \"Revenue by city\"), and Nova places each row at that city's centre. RouteMap(title, [{label: \"Jakarta\", lat: -6.2088, lon: 106.8456}, ...], true) shows public places such as cities and, with true, the road route through them in order, with distance and travel time; add true as the fourth argument to visit them in the shortest order from the first. Use RouteMap only for public places by name, never for customer addresses or other private locations. A map asked for on its own is still one block: root = Page([map]).",
+  "Maps: DataMap(\"result-id\", \"latitude\", \"longitude\", \"city\", \"revenue\", \"Revenue by city\") maps verified rows that have coordinates; when the result has none, name its city column instead, DataMap(\"result-id\", null, null, \"city\", \"revenue\", \"Revenue by city\"), and LakeSpace places each row at that city's centre. RouteMap(title, [{label: \"Jakarta\", lat: -6.2088, lon: 106.8456}, ...], true) shows public places such as cities and, with true, the road route through them in order, with distance and travel time; add true as the fourth argument to visit them in the shortest order from the first. Use RouteMap only for public places by name, never for customer addresses or other private locations. A map asked for on its own is still one block: root = Page([map]).",
   "Images: SearchImage(\"Borobudur temple\", \"Borobudur temple at sunrise\") shows a public Wikimedia Commons picture; use one only when the person asks for a picture of a public place or thing.",
   "Keep it to one Header, at most four sections, at most six KPI tiles per row and at most three charts. Text blocks are one to three sentences and state only figures shown on the page.",
 ];

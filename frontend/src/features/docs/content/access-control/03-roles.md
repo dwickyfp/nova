@@ -83,7 +83,7 @@ SHOW GRANTS FOR ROLE DOCS_QA_ACL_VIEWER;
 
 ```text
 Role                Policy                                                                   Authorization  PolicyHealth
-DOCS_QA_ACL_VIEWER  nova-managed/access/DOCS_QA_ACL_VIEWER/default_catalog/DOCS_QA_ACL/orders  Ranger         ACTIVE
+DOCS_QA_ACL_VIEWER  lakespace-managed/access/DOCS_QA_ACL_VIEWER/default_catalog/DOCS_QA_ACL/orders  Ranger         ACTIVE
 ```
 
 List every role with `SHOW ROLES;`.

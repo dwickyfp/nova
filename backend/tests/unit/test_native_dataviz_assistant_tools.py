@@ -911,14 +911,14 @@ def test_the_change_event_carries_only_the_dashboard_and_revision():
 # ── NDV-AGENT-001: Neva saves what the chart builder saves ───────────
 
 PARITY = json.loads((Path(__file__).parents[3] / "frontend/src/features/native-dataviz/charts"
-                     / "__fixtures__/neva-parity.json").read_text())
+                     / "__fixtures__/astro-parity.json").read_text())
 
 
 @pytest.mark.parametrize("name", ["bar", "line", "kpi"])
 def test_astro_builds_the_chart_the_chart_builder_saves(name):
     # The frontend test pins PARITY["manual"] to builder-model.toChart.
     manual = ChartDefinition.model_validate(PARITY["manual"][name])
-    neva = native.build_chart(native.ChartSpec.model_validate(PARITY["neva_specs"][name]),
+    neva = native.build_chart(native.ChartSpec.model_validate(PARITY["astro_specs"][name]),
                               chart_id=manual.chart_id, dataset_id=DATASET, revision=1,
                               dataset=DATASET_DEF)
     assert neva.model_dump(mode="json") == manual.model_dump(mode="json")
@@ -927,7 +927,7 @@ def test_astro_builds_the_chart_the_chart_builder_saves(name):
 @pytest.mark.asyncio
 async def test_added_chart_is_stored_as_built_under_the_tool_derived_operation(docs):
     outcome = await _run("native_dashboard_add_charts",
-                         {"charts": [PARITY["neva_specs"]["bar"]]}, call_id="call-parity")
+                         {"charts": [PARITY["astro_specs"]["bar"]]}, call_id="call-parity")
     assert outcome.ok, outcome.error
     [(_, stored)] = docs.created
     expected = ChartDefinition.model_validate(PARITY["manual"]["bar"]).model_dump(mode="json")

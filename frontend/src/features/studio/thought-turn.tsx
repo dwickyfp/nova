@@ -38,12 +38,12 @@ import { formatSpan, isFailedStatus, isLiveStatus, isStoppedStatus, reasoningPre
  * own elbow and the rail grows as steps arrive. When the answer is done the run folds back into one summary line, so the
  * answer stays the thing a reader sees first.
  *
- * Every row is a real event Nova recorded. There is no invented chain-of-
+ * Every row is a real event LakeSpace recorded. There is no invented chain-of-
  * thought: `thinking` frames carry phase labels and redacted status lines. A
  * provider that streams a reasoning summary gets its own "Model reasoning" row
  * (label `model`), and what the model said before calling a tool is a
  * narration row (label `narration`); both are redacted by the server.
- * Durations are only shown when Nova measured them, either while this view
+ * Durations are only shown when LakeSpace measured them, either while this view
  * watched the step run or from the times the run journal recorded.
  */
 
@@ -168,7 +168,7 @@ function spanLabel(span: Span | undefined, now: number, recorded?: number): stri
 type MarkState = "running" | "live" | "done" | "failed" | "stopped";
 
 /**
- * The status mark, Nova's signature on the rail: a ring whose arc turns while
+ * The status mark, LakeSpace's signature on the rail: a ring whose arc turns while
  * a step works and which fills into a check when it finishes. `strong` marks a
  * result (a whole run) in the success colour; ordinary steps
  * settle into a quiet check. A stopped run or step shows a neutral square:
@@ -189,7 +189,7 @@ function StatusMark({ state, strong = false, settle = false }: { state: MarkStat
   if (state === "live") {
     return (
       <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
-        <span className="nova-live-dot relative size-2 rounded-full bg-brand" />
+        <span className="lakespace-live-dot relative size-2 rounded-full bg-brand" />
       </span>
     );
   }
@@ -220,15 +220,15 @@ function StatusMark({ state, strong = false, settle = false }: { state: MarkStat
         data-mark={state}
         className={cn(
           "size-4",
-          settle && "nova-mark-settle",
+          settle && "lakespace-mark-settle",
           failed ? "text-destructive" : strong ? "text-success" : "text-muted-foreground",
         )}
       >
         {strong || failed ? (
-          <circle className="nova-mark-disc" cx="8" cy="8" r="7" fill="currentColor" />
+          <circle className="lakespace-mark-disc" cx="8" cy="8" r="7" fill="currentColor" />
         ) : null}
         <path
-          className="nova-mark-ink"
+          className="lakespace-mark-ink"
           pathLength={1}
           d={failed ? "M5.5 5.5l5 5M10.5 5.5l-5 5" : "M4.75 8.25l2.25 2.25 4.25-4.75"}
           fill="none"
@@ -361,7 +361,7 @@ export function ProcessRail({
         setOpen(next);
       }}
       // SPEC "Tool group": the run folds into one bordered card, r10.
-      className="nova-chat-item overflow-hidden rounded-[10px] border border-border bg-surface"
+      className="lakespace-chat-item overflow-hidden rounded-[10px] border border-border bg-surface"
       data-running={running || undefined}
     >
       <CollapsibleTrigger
@@ -406,13 +406,13 @@ export function ProcessRail({
       </CollapsibleTrigger>
 
       <CollapsibleContent className="CollapsibleContent">
-        <ul aria-label="Run steps" className="nova-rail border-t border-divider py-1 ps-[17px] pe-2.5">
+        <ul aria-label="Run steps" className="lakespace-rail border-t border-divider py-1 ps-[17px] pe-2.5">
           {steps.map((step, index) => (
             <li
               key={step.id}
               data-step-id={step.id}
               tabIndex={-1}
-              className="nova-rail-item focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+              className="lakespace-rail-item focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
               data-live={isLiveStatus(step.status) || undefined}
               style={{ "--i": Math.min(index, 8) } as CSSProperties}
             >
@@ -620,7 +620,7 @@ export function SqlDisclosure({ preview }: { preview: string }) {
 /** A terminated run, so the rail can explain why there is no answer. */
 export function StopNotice({ text }: { text: string }) {
   return (
-    <div className="nova-chat-item flex items-center gap-2 type-body text-muted-foreground">
+    <div className="lakespace-chat-item flex items-center gap-2 type-body text-muted-foreground">
       <Square aria-hidden="true" className="size-3 fill-current" />
       <span>{text}</span>
     </div>

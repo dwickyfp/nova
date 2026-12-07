@@ -89,7 +89,7 @@ export function PhoneTablePage({
   onTabChange: (tab: TableTab) => void
   onQuery: (sql: string) => void
 }) {
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   const ddl = detail.properties.create_ddl
   const tabs: Array<[PhoneTab, string, number?]> = [
     ...(isSourceRelation ? [] : [['insights', 'Insights'] as [PhoneTab, string]]),
@@ -123,7 +123,7 @@ export function PhoneTablePage({
         <button
           type='button'
           className={cn(tapButton, 'border border-input bg-surface text-foreground hover:bg-subtle')}
-          onClick={() => void askNeva(`Explain what ${qualified} holds and how to query it.`)}
+          onClick={() => void askAstro(`Explain what ${qualified} holds and how to query it.`)}
         >
           <Sparkles aria-hidden='true' />
           Ask Astro

@@ -19,7 +19,7 @@ export const CURRENCIES: Array<[code: string, label: string]> = [
 
 type Formats = Record<string, ColumnFormat>;
 
-const KEY = (fileId: string) => `nova.workspaces.column-formats.${fileId}`;
+const KEY = (fileId: string) => `lakespace.workspaces.column-formats.${fileId}`;
 const listeners = new Set<() => void>();
 const cache = new Map<string, { raw: string | null; value: Formats }>();
 const EMPTY: Formats = {};

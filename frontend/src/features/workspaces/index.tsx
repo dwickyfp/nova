@@ -77,9 +77,9 @@ import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import { RoleMenuItems } from "@/components/layout/role-menu";
 import {
-  defineNevaCapability,
+  defineAstroCapability,
   useAssistant,
-  useNevaSurface,
+  useAstroSurface,
 } from "@/features/assistant";
 import type { TurnContext } from "@/features/assistant";
 import { createThread } from "@/features/assistant/thread-client";
@@ -149,11 +149,11 @@ import {
   getStageCompletionSortText,
   shouldTriggerStageSuggestions,
 } from "./stage-completion";
-import { novaCompletionFields } from "./sql-completion-fields";
+import { lakespaceCompletionFields } from "./sql-completion-fields";
 import { SqlCompletionPopover } from "./sql-completion-popover";
 import { functionCompletions } from "./sql-functions";
 import { useTheme } from "@/context/theme-provider";
-import { applyNovaSqlTheme } from "./monaco-theme";
+import { applyLakeSpaceSqlTheme } from "./monaco-theme";
 import { HistoryPanel, loadPastVersion, useLastSave, VersionBar, VersionDiff, type PastVersion } from "./history-panel";
 import { type EditorGroupCommands, type TabDragOut, WorkspaceTabStrip } from "./workspace-tab-strip";
 import { dropTargetAt, TabDropOverlay } from "./tab-drop-overlay";
@@ -194,12 +194,12 @@ import {
   statementAtOffset,
 } from "./sql-statements";
 import {
-  editorTextForNeva,
+  editorTextForAstro,
   replaceAttachedSql,
-  safeNevaSql,
-  summarizeQueryForNeva,
+  safeAstroSql,
+  summarizeQueryForAstro,
   type WorkspaceExecutionFeedback,
-} from "./neva-feedback";
+} from "./astro-feedback";
 import type {
   FileVersion,
   HistoryResponse,
@@ -253,18 +253,18 @@ const EDITOR_MIN_HEIGHT = 160;
 const RUN_ALL_RESULTS_HEIGHT = 330;
 
 const NO_DATABASES: string[] = [];
-/** Id prefix of SQL Neva suggests for the editor, as opposed to a repair. */
-const NEVA_SUGGESTION = "neva-";
+/** Id prefix of SQL Astro suggests for the editor, as opposed to a repair. */
+const ASTRO_SUGGESTION = "astro-";
 
 /**
- * A repair asks Neva to review every run; a suggestion only when its run
+ * A repair asks Astro to review every run; a suggestion only when its run
  * fails, since a run that worked needs no follow-up turn.
  */
 /** Where pinned tabs lived before they were saved with the workspace state. */
-const LEGACY_PINNED_TABS_KEY = "nova:workspace-pinned-tabs";
+const LEGACY_PINNED_TABS_KEY = "lakespace:workspace-pinned-tabs";
 
-function isNevaSuggestion(id: string): boolean {
-  return id.startsWith(NEVA_SUGGESTION);
+function isAstroSuggestion(id: string): boolean {
+  return id.startsWith(ASTRO_SUGGESTION);
 }
 const NO_EXPANDED: Record<string, boolean> = {};
 const NO_SCHEMAS: { name: string }[] = [];
@@ -874,14 +874,14 @@ function newGroupSlice(patch: Partial<WorkspaceGroupSlice> = {}): WorkspaceGroup
 /** Results from before a reload, so the first group shows them again. */
 function cachedQueryResults(): QueryResponse[] | null {
   try {
-    const cached = sessionStorage.getItem("nova:last-query-results");
+    const cached = sessionStorage.getItem("lakespace:last-query-results");
     if (cached) return JSON.parse(cached) as QueryResponse[];
     // Backward compat: try old single-result key
-    const old = sessionStorage.getItem("nova:last-query-result");
+    const old = sessionStorage.getItem("lakespace:last-query-result");
     if (old) {
       const r = JSON.parse(old) as QueryResponse;
-      sessionStorage.removeItem("nova:last-query-result");
-      sessionStorage.setItem("nova:last-query-results", JSON.stringify([r]));
+      sessionStorage.removeItem("lakespace:last-query-result");
+      sessionStorage.setItem("lakespace:last-query-results", JSON.stringify([r]));
       return [r];
     }
     return null;
@@ -989,7 +989,7 @@ export function WorkspacesPage() {
   // Closed entirely (02h), remembered for this viewer; the File menu opens it again.
   const [historyClosed, setHistoryClosedState] = useState(() => {
     try {
-      return localStorage.getItem("nova.workspaces.query-history-closed") === "1";
+      return localStorage.getItem("lakespace.workspaces.query-history-closed") === "1";
     } catch {
       return false;
     }
@@ -997,7 +997,7 @@ export function WorkspacesPage() {
   const setHistoryClosed = (closed: boolean) => {
     setHistoryClosedState(closed);
     try {
-      localStorage.setItem("nova.workspaces.query-history-closed", closed ? "1" : "0");
+      localStorage.setItem("lakespace.workspaces.query-history-closed", closed ? "1" : "0");
     } catch {
       // Private windows keep it for this page only.
     }
@@ -1214,9 +1214,9 @@ export function WorkspacesPage() {
     );
     return schema && table ? `${schema}.${table.name}` : null;
   }, [welcomeTablesQuery.data, activeTab?.content, activeTab?.schema]);
-  const nevaCapabilities = useMemo(
+  const astroCapabilities = useMemo(
     () => [
-      defineNevaCapability({
+      defineAstroCapability({
         name: "tab.open",
         risk: "safe",
         argsSchema: z
@@ -1232,15 +1232,15 @@ export function WorkspacesPage() {
           setResultsCollapsed(false);
         },
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "editor.focus",
         risk: "safe",
         argsSchema: z.object({}).strict(),
         execute: () => activeSqlEditorInstance?.focus(),
       }),
-      // Neva's SQL becomes a suggested change in the open file: the person
+      // Astro's SQL becomes a suggested change in the open file: the person
       // sees the diff and accepts or dismisses it. Nothing runs or saves here.
-      defineNevaCapability({
+      defineAstroCapability({
         name: "editor.propose_sql",
         risk: "draft",
         argsSchema: z
@@ -1277,7 +1277,7 @@ export function WorkspacesPage() {
           }
           if (next === before)
             throw new Error("The SQL is already in the editor.");
-          const id = `${NEVA_SUGGESTION}${crypto.randomUUID()}`;
+          const id = `${ASTRO_SUGGESTION}${crypto.randomUUID()}`;
           setProposedRewrite({
             attachmentId: id,
             tabId,
@@ -1291,8 +1291,8 @@ export function WorkspacesPage() {
     ],
     [setProposedRewrite, setResultsTab, setResultsPane, setResultsCollapsed],
   );
-  const { publishEvent: publishWorkspaceEvent, askNeva: askFromWorkspace } =
-    useNevaSurface({
+  const { publishEvent: publishWorkspaceEvent, askAstro: askFromWorkspace } =
+    useAstroSurface({
       id: "workspace.sql",
       route: "/workspaces",
       title: activeTab?.title ?? "SQL Workspace",
@@ -1301,7 +1301,7 @@ export function WorkspacesPage() {
         const selection = editor?.getSelection();
         const selectedText =
           selection && !selection.isEmpty()
-            ? safeNevaSql(editor?.getModel()?.getValueInRange(selection) ?? "")
+            ? safeAstroSql(editor?.getModel()?.getValueInRange(selection) ?? "")
             : undefined;
         const cursor = editor?.getPosition();
         return {
@@ -1317,7 +1317,7 @@ export function WorkspacesPage() {
                   language: "sql",
                   selectedText,
                   // Sent as written, so the cursor's line matches the text.
-                  text: editorTextForNeva(
+                  text: editorTextForAstro(
                     editor?.getModel()?.getValue() ?? activeTab.content ?? "",
                   ),
                   cursor: cursor
@@ -1360,7 +1360,7 @@ export function WorkspacesPage() {
           },
         };
       },
-      capabilities: activeTab ? nevaCapabilities : [],
+      capabilities: activeTab ? astroCapabilities : [],
       suggestedActions: activeTab
         ? [
             {
@@ -1832,7 +1832,7 @@ export function WorkspacesPage() {
     if (queryResults) {
       try {
         sessionStorage.setItem(
-          "nova:last-query-results",
+          "lakespace:last-query-results",
           JSON.stringify(queryResults),
         );
       } catch {
@@ -2339,7 +2339,7 @@ export function WorkspacesPage() {
     elapsed: number,
     correlationId?: string,
   ): WorkspaceExecutionFeedback {
-    const feedback = summarizeQueryForNeva(executionId, sql, results, elapsed);
+    const feedback = summarizeQueryForAstro(executionId, sql, results, elapsed);
     setLastExecutionByTab((previous) => ({ ...previous, [tabId]: feedback }));
     publishWorkspaceEvent({
       source: "execution",
@@ -2783,7 +2783,7 @@ export function WorkspacesPage() {
     const sql =
       sourceSql ??
       getSqlForExecution(editorContentRef.current || activeTab.content);
-    const safeSql = safeNevaSql(sql);
+    const safeSql = safeAstroSql(sql);
     if (!safeSql) {
       void askFromWorkspace(prompt);
       return;
@@ -2887,7 +2887,7 @@ export function WorkspacesPage() {
       );
       if (
         outcome === "error" ||
-        (outcome === "success" && !isNevaSuggestion(rewrite.sourceMessageId))
+        (outcome === "success" && !isAstroSuggestion(rewrite.sourceMessageId))
       ) {
         await askFromWorkspace(
           "Review the execution after the SQL rewrite. Report a verified fix only if the new query succeeded; if it failed, use the latest error to continue the repair.",
@@ -4955,7 +4955,7 @@ export function WorkspacesPage() {
                 pending.correlationId &&
                 (outcome === "error" ||
                   (outcome === "success" &&
-                    !isNevaSuggestion(pending.correlationId)))
+                    !isAstroSuggestion(pending.correlationId)))
               )
                 void askFromWorkspace(
                   "Review the execution after the SQL rewrite. Report a verified fix only if the new query succeeded; if it failed, use the latest error to continue the repair.",
@@ -5001,9 +5001,9 @@ function PanelTab({
 
 /**
  * Query details (frame 02n): what the last run was and where its time went.
- * Compile is Nova's own work (parse, bind, policy), execute the engine round
+ * Compile is LakeSpace's own work (parse, bind, policy), execute the engine round
  * trip and read rows the transfer of the result. Engine counters (rows
- * scanned, data read, peak memory) show when the engine reports them; Nova
+ * scanned, data read, peak memory) show when the engine reports them; LakeSpace
  * keeps no data cache, so there is no cache figure.
  */
 function QueryDetails({
@@ -5952,7 +5952,7 @@ function MonacoSqlEditor({
     completionRequestRef.current = null;
   }, [database, schema]);
 
-  // Re-define and re-select the Nova SQL theme on first mount and whenever the
+  // Re-define and re-select the LakeSpace SQL theme on first mount and whenever the
   // resolved theme changes. `onMount` runs once, so without this the editor
   // keeps whatever was selected at mount and a later light/dark toggle never
   // repaints it.
@@ -5960,7 +5960,7 @@ function MonacoSqlEditor({
     const monaco = monacoRef.current;
     if (!monaco) return;
     const frame = requestAnimationFrame(() => {
-      applyNovaSqlTheme(monaco, resolvedTheme === "dark");
+      applyLakeSpaceSqlTheme(monaco, resolvedTheme === "dark");
     });
     return () => cancelAnimationFrame(frame);
   }, [resolvedTheme, monacoReady]);
@@ -5992,8 +5992,8 @@ function MonacoSqlEditor({
         range: new monaco.Range(hunk.startLine, 1, hunk.endLine, 1),
         options: {
           isWholeLine: true,
-          className: "nova-rewrite-old-line",
-          linesDecorationsClassName: "nova-rewrite-old-gutter",
+          className: "lakespace-rewrite-old-line",
+          linesDecorationsClassName: "lakespace-rewrite-old-gutter",
         },
       });
     }
@@ -6024,7 +6024,7 @@ function MonacoSqlEditor({
       {
         range: new monaco.Range(line, start, line, end),
         options: {
-          inlineClassName: "nova-problem-underline",
+          inlineClassName: "lakespace-problem-underline",
           // One card: the title, then the hint in muted text (02p).
           hoverMessage: {
             value: `**${problem.title}**${problem.detail ? `\n\n${problem.detail}` : ""}`,
@@ -6037,7 +6037,7 @@ function MonacoSqlEditor({
         : [
             {
               range: new monaco.Range(line, 1, line, 1),
-              options: { isWholeLine: true, linesDecorationsClassName: "nova-problem-dot" },
+              options: { isWholeLine: true, linesDecorationsClassName: "lakespace-problem-dot" },
             },
           ]),
     ]);
@@ -6056,7 +6056,7 @@ function MonacoSqlEditor({
         .map((step, index) => ({
           range: new monaco.Range(step.line, 1, step.line, 1),
           options: {
-            lineNumberClassName: `nova-step nova-step-${step.state}`,
+            lineNumberClassName: `lakespace-step lakespace-step-${step.state}`,
             lineNumberHoverMessage: { value: `Query ${index + 1}: ${step.state.replace("-", " ")}` },
           },
         })),
@@ -6067,26 +6067,26 @@ function MonacoSqlEditor({
   // Colour tokens for the diff decorations live here because Monaco injects
   // them outside the module CSS scope.
   useEffect(() => {
-    const styleId = "nova-rewrite-diff-styles";
+    const styleId = "lakespace-rewrite-diff-styles";
     if (document.getElementById(styleId)) return;
     const style = document.createElement("style");
     style.id = styleId;
     style.textContent = `
-      .nova-rewrite-old-line { background: color-mix(in srgb, var(--destructive) 14%, transparent); }
-      .nova-rewrite-old-gutter { border-left: 3px solid var(--destructive); }
-      .nova-rewrite-new-line { background: color-mix(in srgb, var(--success) 14%, transparent); }
-      .nova-rewrite-new-gutter { border-left: 3px solid var(--success); }
-      .nova-problem-underline { text-decoration: underline 2px var(--status-danger); text-underline-offset: 3px; }
+      .lakespace-rewrite-old-line { background: color-mix(in srgb, var(--destructive) 14%, transparent); }
+      .lakespace-rewrite-old-gutter { border-left: 3px solid var(--destructive); }
+      .lakespace-rewrite-new-line { background: color-mix(in srgb, var(--success) 14%, transparent); }
+      .lakespace-rewrite-new-gutter { border-left: 3px solid var(--success); }
+      .lakespace-problem-underline { text-decoration: underline 2px var(--status-danger); text-underline-offset: 3px; }
       ${STEP_MARK_STYLES}
       /* Line numbers end 36 px into the editor and the code starts 16 px later (frame 02). */
-      .nova-sql-editor .monaco-editor .margin-view-overlays .line-numbers { width: 36px !important; }
+      .lakespace-sql-editor .monaco-editor .margin-view-overlays .line-numbers { width: 36px !important; }
       /* The problem card (02p): 260 px, 8/10 px padding, 2 px between its caption lines, 5 px under the line. */
-      .nova-sql-editor .monaco-editor .monaco-hover { width: 260px !important; max-width: none !important; margin: 4px 0 0 -1px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); box-shadow: var(--shadow-popover); color: var(--foreground); }
-      .nova-sql-editor .monaco-editor .monaco-hover .hover-row .hover-contents { padding: 8px 10px !important; }
-      .nova-sql-editor .monaco-editor .monaco-hover .markdown-hover p { margin: 0; font-family: var(--font-sans); font-size: 11px; line-height: 14px; }
-      .nova-sql-editor .monaco-editor .monaco-hover .markdown-hover p + p { margin-top: 2px; color: var(--muted-foreground); }
-      .nova-sql-editor .monaco-editor .monaco-hover .markdown-hover strong { font-weight: 500; }
-      .nova-problem-dot::after { content: ""; position: absolute; left: -14px; top: 6px; width: 6px; height: 6px; border-radius: 9999px; background: var(--status-danger); }
+      .lakespace-sql-editor .monaco-editor .monaco-hover { width: 260px !important; max-width: none !important; margin: 4px 0 0 -1px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); box-shadow: var(--shadow-popover); color: var(--foreground); }
+      .lakespace-sql-editor .monaco-editor .monaco-hover .hover-row .hover-contents { padding: 8px 10px !important; }
+      .lakespace-sql-editor .monaco-editor .monaco-hover .markdown-hover p { margin: 0; font-family: var(--font-sans); font-size: 11px; line-height: 14px; }
+      .lakespace-sql-editor .monaco-editor .monaco-hover .markdown-hover p + p { margin-top: 2px; color: var(--muted-foreground); }
+      .lakespace-sql-editor .monaco-editor .monaco-hover .markdown-hover strong { font-weight: 500; }
+      .lakespace-problem-dot::after { content: ""; position: absolute; left: -14px; top: 6px; width: 6px; height: 6px; border-radius: 9999px; background: var(--status-danger); }
     `;
     document.head.appendChild(style);
   }, []);
@@ -6257,8 +6257,8 @@ function MonacoSqlEditor({
         column: event.position.column,
       }),
     );
-    // Define and select the Nova SQL themes (shared with the version preview).
-    applyNovaSqlTheme(monaco, resolvedTheme === "dark");
+    // Define and select the LakeSpace SQL themes (shared with the version preview).
+    applyLakeSpaceSqlTheme(monaco, resolvedTheme === "dark");
 
     providerRef.current?.dispose();
     providerRef.current = monaco.languages.registerCompletionItemProvider(
@@ -6340,7 +6340,7 @@ function MonacoSqlEditor({
                     : item.type === "object" && item.detail
                       ? { label: item.label, description: item.detail }
                       : item.label,
-                ...novaCompletionFields(item, {
+                ...lakespaceCompletionFields(item, {
                   catalog: relation?.type === "object" ? relation.database : databaseRef.current,
                   database: relationDatabase,
                 }),
@@ -6483,7 +6483,7 @@ function MonacoSqlEditor({
 
   return (
     <div
-      className="nova-sql-editor relative h-full min-h-0"
+      className="lakespace-sql-editor relative h-full min-h-0"
       onPointerDownCapture={(event) => {
         // Monaco moves the caret on a right click once its own menu is off;
         // keep the selection the person right-clicked inside (02w).
@@ -6500,7 +6500,7 @@ function MonacoSqlEditor({
         setMenuAt({ x: event.clientX - box.left, y: event.clientY - box.top });
       }}
       onKeyDown={(event) => {
-        // Escape dismisses Neva's suggestion, unless the editor used the key
+        // Escape dismisses Astro's suggestion, unless the editor used the key
         // itself (closing its own suggestion list).
         if (
           event.key === "Escape" &&
@@ -6524,7 +6524,7 @@ function MonacoSqlEditor({
       <Editor
         height="100%"
         language="sql"
-        theme={resolvedTheme === "dark" ? "nova-dark" : "nova-light"}
+        theme={resolvedTheme === "dark" ? "lakespace-dark" : "lakespace-light"}
         value={value}
         onChange={onChange}
         onMount={handleMount}
