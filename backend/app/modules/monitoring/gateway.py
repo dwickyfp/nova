@@ -1,14 +1,13 @@
-"""Monitoring on the LakeSpace gateway (``LAKESPACE_ENGINE=nova``).
+"""Monitoring on the LakeSpace gateway.
 
 Running statements come from ``SHOW QUERIES`` and stopping one is ``CANCEL
 QUERY``, both in the caller's own gateway session: the gateway decides whose
 statements a caller sees or stops (their own; everyone's under the active role
 ``ACCOUNTADMIN``). Gateway metrics come from its ``Metrics`` Flight action,
-which only ``ACCOUNTADMIN`` may read. No statement text leaves the gateway, and
-LakeSpace never substitutes an administrative identity for the caller here.
-
-StarRocks stays the default engine; its ``SHOW PROCESSLIST``, ``KILL QUERY``
-and ``fe_metrics`` path in ``repository.py`` is unchanged.
+which a caller reads only under ``ACCOUNTADMIN``. The operational health
+sampler reads them as the monitoring service, whose session may read the
+metrics and nothing else. No statement text leaves the gateway, and LakeSpace
+never substitutes an administrative identity for a caller here.
 """
 
 from __future__ import annotations
@@ -240,8 +239,8 @@ def _number(value: float) -> int | float:
 def summarize(text: str) -> dict:
     """The monitoring summary from the gateway's exposition.
 
-    Keys match the StarRocks frontend summary the page shows; latency is the
-    gateway's time until a statement's result is ready, in milliseconds.
+    Latency is the gateway's time until a statement's result is ready, in
+    milliseconds.
     """
     total = ok = errors = cancelled = 0.0
     latency_sum = latency_count = 0.0
@@ -316,7 +315,36 @@ async def alert_metrics(actor: SecurityContext) -> AlertMetrics:
     metrics = AlertMetrics(gateway_serving=serving, engine_reachable=serving)
     if not serving:
         return metrics
-    summary = await metrics_summary(actor)
+    return _observed(metrics, await metrics_summary(actor))
+
+
+async def sampled_metrics() -> AlertMetrics:
+    """The gateway's readiness, error ratio and p95 latency, for the sampler.
+
+    Read as the monitoring service, whose session may read the gateway's
+    metrics and nothing else; no caller's identity is involved. When the
+    gateway is not serving, the error ratio and latency stay unknown.
+    """
+    from app.core.config import settings
+    from app.modules.monitoring.alerts import AlertMetrics
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.assertion import MONITORING
+    from app.sql_frontend.engine.lakespace import LakeSpaceEngine
+
+    engine = current_engine()
+    if not isinstance(engine, LakeSpaceEngine) or not await engine.serving():
+        return AlertMetrics(gateway_serving=False, engine_reachable=False)
+    metrics = AlertMetrics(gateway_serving=True, engine_reachable=True)
+    async with engine.connect_as_service_principal(
+        settings.LAKESPACE_MONITORING_PRINCIPAL, "", purpose=MONITORING,
+        role=settings.LAKESPACE_MONITORING_ROLE,
+    ) as session:
+        text = await session.gateway_metrics()
+    return _observed(metrics, summarize(text))
+
+
+def _observed(metrics: AlertMetrics, summary: dict) -> AlertMetrics:
+    """``metrics`` with the error ratio and p95 latency of a metrics summary."""
     total = summary.get("query_total")
     if total:
         metrics.query_err_rate = summary.get("query_err", 0) / total

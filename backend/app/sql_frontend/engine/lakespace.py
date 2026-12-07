@@ -40,6 +40,7 @@ from app.core.exceptions import StarRocksError
 from app.sql_frontend.engine.analysis import AnalysisFormatError
 from app.sql_frontend.engine.assertion import (
     AUTOMATION_WORK,
+    MONITORING,
     STREAM_TRIGGER_CHECK,
     SYNTAX_ANALYSIS,
     TASK_WORKER_IMPERSONATION,
@@ -380,7 +381,8 @@ class LakeSpaceSession:
         return await self._run(GatewaySession.capabilities)
 
     async def gateway_metrics(self) -> str:
-        """The gateway's Prometheus exposition, for a session under ``accountadmin``."""
+        """The gateway's Prometheus exposition, for a session under ``accountadmin``
+        or the monitoring service's session."""
         return await self._run(GatewaySession.metrics)
 
     def _require_role(self, role: str | None) -> None:
@@ -976,8 +978,11 @@ class LakeSpaceEngine:
             purpose=purpose,
             act=act,
             # The gateway answers a syntax analysis session only analysis
-            # requests, which read no data and need no time zone.
-            time_zone=None if purpose == SYNTAX_ANALYSIS else configured_timezone(),
+            # requests and a monitoring session only its metrics; neither
+            # reads data or needs a time zone.
+            time_zone=(
+                None if purpose in (SYNTAX_ANALYSIS, MONITORING) else configured_timezone()
+            ),
         )
 
     @asynccontextmanager

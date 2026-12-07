@@ -34,8 +34,10 @@
 //!
 //! - The `Metrics` action answers the gateway's Prometheus exposition (as
 //!   `/metrics` on `metrics_listen`, which stays on loopback) to a session
-//!   whose active role is `accountadmin`, and `PermissionDenied` to any
-//!   other. LakeSpace's monitoring reads it through its caller's own session.
+//!   whose active role is `accountadmin` or to the monitoring service
+//!   (purpose `monitoring`), and `PermissionDenied` to any other. The
+//!   monitoring service may read nothing else: every other request from its
+//!   session is refused and audited (`monitoring_only`).
 //!
 //! - The `AuthorizeCreateModel` action asks the policy engine whether the
 //!   session's active role may create an ML model in its current schema
@@ -620,15 +622,19 @@ impl FlightSqlGateway {
     }
 
     /// The session a request's bearer token names, for anything but syntax
-    /// analysis: a syntax analysis service session is refused and audited.
+    /// analysis and metrics: a syntax analysis or monitoring service session
+    /// is refused and audited.
     fn session(&self, metadata: &MetadataMap) -> Result<Arc<GatewaySession>, Status> {
         let session = self.any_session(metadata)?;
         refuse_syntax_only(&session)?;
+        refuse_metrics_only(&session)?;
         Ok(session)
     }
 
     /// The session a request's bearer token names, including a syntax
-    /// analysis service session; only syntax analysis and `CloseSession` use it.
+    /// analysis or monitoring service session; only syntax analysis,
+    /// `Metrics` and `CloseSession` use it, and each refuses the other
+    /// confined service itself.
     fn any_session(&self, metadata: &MetadataMap) -> Result<Arc<GatewaySession>, Status> {
         self.session_token(metadata).map(|(s, _)| s)
     }
@@ -649,6 +655,22 @@ fn basic_credentials(metadata: &MetadataMap) -> Option<(String, String)> {
 /// How long a sign-in handshake waits for the client's message, and then for
 /// the client to close its side. Bounds a client that does neither.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
+
+/// Refuses a monitoring service session anything but the `Metrics` action,
+/// with an audit record.
+pub(crate) fn refuse_metrics_only(session: &GatewaySession) -> Result<(), Status> {
+    if !session.metrics_only() {
+        return Ok(());
+    }
+    AuditRecord {
+        reason: Some("monitoring_only"),
+        ..session_record("request", "denied", session, &session.principal.role)
+    }
+    .emit();
+    Err(Status::permission_denied(
+        "this service principal may only read the gateway's metrics",
+    ))
+}
 
 /// Refuses a syntax analysis service session anything but syntax analysis,
 /// with an audit record.
@@ -1426,8 +1448,9 @@ impl FlightSqlService for FlightSqlGateway {
             return Ok(Response::new(output));
         }
         if request.get_ref().r#type == METRICS {
-            let session = self.session(request.metadata())?;
-            if active_role(&session).await != cancel::ACCOUNTADMIN {
+            let session = self.any_session(request.metadata())?;
+            refuse_syntax_only(&session)?;
+            if !session.metrics_only() && active_role(&session).await != cancel::ACCOUNTADMIN {
                 return Err(Status::permission_denied(
                     "only accountadmin reads the gateway's metrics",
                 ));
@@ -1537,6 +1560,7 @@ impl FlightSqlService for FlightSqlGateway {
                 "analyze_statements"
             };
             let session = self.any_session(request.metadata())?;
+            refuse_metrics_only(&session)?;
             // Syntax-only actions: they read no catalog and no data.
             if !expressions && !joins && !audit_text {
                 refuse_syntax_only(&session)?;

@@ -70,9 +70,18 @@ impl GatewaySession {
     /// Whether this is a syntax analysis service session, which may only ask
     /// for analysis that reads no catalog and no data (W5 R11).
     pub fn syntax_only(&self) -> bool {
+        self.service_purpose(crate::assertion::SYNTAX_ANALYSIS)
+    }
+
+    /// Whether this is a monitoring service session, which may only read the
+    /// gateway's metrics.
+    pub fn metrics_only(&self) -> bool {
+        self.service_purpose(crate::assertion::MONITORING)
+    }
+
+    fn service_purpose(&self, purpose: &str) -> bool {
         self.asserted.as_ref().is_some_and(|a| {
-            a.kind == crate::assertion::Kind::Service
-                && a.purpose.as_deref() == Some(crate::assertion::SYNTAX_ANALYSIS)
+            a.kind == crate::assertion::Kind::Service && a.purpose.as_deref() == Some(purpose)
         })
     }
 

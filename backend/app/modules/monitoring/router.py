@@ -4,13 +4,13 @@ Endpoints under /api/v1/monitoring:
   GET  /queries/history        → paginated query execution history
   GET  /queries/stats          → aggregate query stats (cards)
   GET  /audit                  → paginated audit trail (all event types)
-  GET  /queries/active         → live processlist
-  POST /queries/kill           → kill a running query
+  GET  /queries/active         → running statements on the gateway
+  POST /queries/kill           → stop a running statement
   GET  /tasks/runs             → paginated task run history
   GET  /tasks                  → list defined tasks
   GET  /cost/history           → paginated query cost history
   GET  /cost/aggregation       → time-bucketed cost aggregation (chart)
-  GET  /metrics/fe             → FE metrics summary
+  GET  /metrics/fe             → gateway metrics summary
   GET  /runtime-health         → gateway readiness, Redis, scheduler and worker liveness
   GET  /loads                  → paginated data load history
   GET  /loads/stats            → load stats summary
@@ -19,8 +19,8 @@ Endpoints under /api/v1/monitoring:
 
 Authorization: every endpoint is gated with ``require_active_role``. Reads use
 ``READ_ROLES``; ``POST /queries/kill`` uses the (identical) ``KILL_ROLES`` set
-kept separate so tightening the kill surface later is a one-line change. See the
-constants below for why the system-pool reads still need a backend gate.
+kept separate so tightening the kill surface later is a one-line change. The
+gateway still decides what each caller sees, in the caller's own session.
 """
 
 from datetime import UTC, datetime
@@ -120,8 +120,8 @@ class QueryStatsResponse(BaseModel):
 
 
 class KillQueryRequest(BaseModel):
-    # A StarRocks connection ID, or a LakeSpace query ID under LAKESPACE_ENGINE=nova.
-    connection_id: int | str
+    # The LakeSpace query ID of the statement to stop.
+    connection_id: str
 
 
 class MetricsResponse(BaseModel):
@@ -240,7 +240,7 @@ async def kill_query(
     req: KillQueryRequest,
     user: dict = require_kill,
 ):
-    """Kill a running query by connection ID."""
+    """Stop a running statement by its query ID."""
     success = await monitoring_service.kill_query(req.connection_id, actor=actor_for(user))
     if not success:
         raise HTTPException(status_code=400, detail="Failed to kill query")
@@ -258,8 +258,7 @@ async def get_task_runs(
     state: str | None = None,
     user: dict = require_read,
 ):
-    """Paginated task run history: ``information_schema.task_runs`` on StarRocks,
-    ``SHOW TASK RUNS`` in the caller's own session on LakeSpace."""
+    """Paginated task run history: ``SHOW TASK RUNS`` in the caller's own session."""
     result = await monitoring_service.get_task_runs(
         actor=actor_for(user),
         limit=limit,
@@ -274,8 +273,7 @@ async def get_task_runs(
 async def get_tasks(
     user: dict = require_read,
 ):
-    """List defined tasks: ``information_schema.tasks`` on StarRocks, ``SHOW
-    TASKS`` in the caller's own session on LakeSpace."""
+    """List defined tasks: ``SHOW TASKS`` in the caller's own session."""
     return await monitoring_service.get_tasks(actor=actor_for(user))
 
 
@@ -325,7 +323,7 @@ async def get_cost_aggregation(
 async def get_fe_metrics(
     user: dict = require_read,
 ):
-    """Key FE metrics, or the gateway's metrics for ACCOUNTADMIN on LakeSpace."""
+    """The gateway's metrics summary; empty unless the active role is ACCOUNTADMIN."""
     result = await monitoring_service.get_fe_metrics_summary(actor=actor_for(user))
     return MetricsResponse(metrics=result)
 
@@ -350,9 +348,8 @@ async def get_data_loads(
     load_type: str | None = None,
     user: dict = require_read,
 ):
-    """Paginated load history: ``information_schema.loads`` on StarRocks, ``SHOW
-    LOADS`` in the caller's own session on LakeSpace (with rejected rows, the
-    first rejected row's place and the load log)."""
+    """Paginated load history: ``SHOW LOADS`` in the caller's own session (with
+    rejected rows, the first rejected row's place and the load log)."""
     result = await monitoring_service.get_data_loads(
         actor=actor_for(user),
         limit=limit,

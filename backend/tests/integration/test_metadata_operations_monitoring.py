@@ -176,3 +176,69 @@ async def test_pending_transfer_freezes_graph_until_target_accepts(agents):  # n
             ("TASK_TRANSFER_PENDING", "ACCOUNTADMIN"),
             ("TASK_TRANSFER_ACCEPTED", "FINANCE_ETL"),
         ]
+
+
+SEEDED_DISK_RULE = "6f6345b8-27d9-478b-a0d4-6890139264fa"
+
+
+async def _rule_signals(admin):
+    cursor = await admin.execute(
+        "SELECT rule_id::text AS rule_id, definition->>'signal' AS signal "
+        "FROM nova_meta.operational_alert_revisions ORDER BY rule_id, revision"
+    )
+    return [(row["rule_id"], row["signal"]) for row in await cursor.fetchall()]
+
+
+async def _sample_columns(admin):
+    cursor = await admin.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema='nova_meta' AND table_name='operational_health_samples'"
+    )
+    return {row["column_name"] for row in await cursor.fetchall()}
+
+
+async def test_alert_rules_keep_only_gateway_signals_and_reverse(environment, tmp_path):  # noqa: F811
+    """0125 deletes every rule that named a disk or compaction signal, refuses
+    them afterwards and samples gateway readiness; its reversal restores them."""
+    import shutil
+
+    from psycopg.errors import CheckViolation
+    from psycopg.types.json import Jsonb
+
+    from app.core.metadata_migrations import migrate, revert
+    from app.core.metadata_schema import MIGRATION_DIRECTORY
+    from tests.integration.test_metadata_admin_roles_any_case import _directory
+
+    migration = 125
+    directory = _directory(tmp_path, migration - 1)
+    await environment.bootstrap()
+    migrator = environment.role_config("nova_meta_migrator")
+    await migrate(migrator, app_version="e" * 40, directory=directory)
+    admin = environment.admin
+    assert await _rule_signals(admin) == [(SEEDED_DISK_RULE, "be.disk_used_pct")]
+
+    [path] = MIGRATION_DIRECTORY.glob(f"{migration:04d}_*.sql")
+    shutil.copy(path, directory / path.name)
+    await migrate(migrator, app_version="e" * 40, directory=directory)
+    assert await _rule_signals(admin) == []
+    columns = await _sample_columns(admin)
+    assert {"gateway_ready", "query_latency_ms", "query_error_ratio"} <= columns
+    assert not {"disk_used_pct", "compaction_failures"} & columns
+    disk = {"name": "Disk", "signal": "be.disk_used_pct", "direction": "above",
+            "threshold": 85, "severity": "warning"}
+    async with admin.transaction():
+        await admin.execute("SET LOCAL session_replication_role=replica")
+        with pytest.raises(CheckViolation):
+            await admin.execute(
+                "INSERT INTO nova_meta.operational_alert_revisions"
+                "(rule_id,revision,action,definition,user_name,active_role,session_id) "
+                "VALUES (gen_random_uuid(),1,'create',%s,'t','OPS_ADMIN','t')",
+                (Jsonb(disk),),
+            )
+
+    assert (await revert(migrator, version=migration, directory=directory)).schema_version == (
+        migration - 1)
+    assert await _rule_signals(admin) == [(SEEDED_DISK_RULE, "be.disk_used_pct")]
+    columns = await _sample_columns(admin)
+    assert {"disk_used_pct", "compaction_failures"} <= columns
+    assert "gateway_ready" not in columns

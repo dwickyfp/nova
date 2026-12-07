@@ -87,9 +87,8 @@ or **Started**, and click a row for its details and full SQL.
 
 **CPU time** is the time the engine spent computing the query, added up over
 all its parallel work, so it can be longer than **Duration**. It shows a dash
-when the engine does not report it: on StarRocks, for queries run before CPU
-time was recorded, and for other users' queries unless your active role is
-`ACCOUNTADMIN`.
+when the engine does not report it: for a query the engine no longer lists,
+and for other users' queries unless your active role is `ACCOUNTADMIN`.
 
 ## Autopilot
 

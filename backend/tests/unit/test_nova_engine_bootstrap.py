@@ -78,6 +78,7 @@ def test_without_a_policy_file_the_gateway_knows_no_user(bootstrap, monkeypatch)
 
 
 SYNTAX = {"name": "svc_syntax", "kind": "service", "purposes": ["syntax_analysis"]}
+MONITORING = {"name": "svc_monitoring", "kind": "service", "purposes": ["monitoring"]}
 AI_SEARCH = {"name": "svc_ai_search", "kind": "service", "purposes": ["ai_search"]}
 
 
@@ -91,23 +92,28 @@ def test_a_policy_file_gains_the_apps_service_principals_with_their_roles(
     monkeypatch.setenv("LAKESPACE_ENGINE_DATABASE", "lake")
     loaded = bootstrap.policy()
     assert loaded["users"][1:] == [{**SYNTAX, "roles": ["syntax_analysis"]},
+                                   {**MONITORING, "roles": ["monitoring"]},
                                    {**AI_SEARCH, "roles": ["ai_search"]}]
-    # The syntax analysis role holds no privilege; the AI Search role may
-    # create its projection schema in the engine database, and nothing else.
+    # The syntax analysis and monitoring roles hold no privilege; the AI
+    # Search role may create its projection schema in the engine database,
+    # and nothing else.
     assert {"name": "syntax_analysis", "grants": []} in loaded["roles"]
+    assert {"name": "monitoring", "grants": []} in loaded["roles"]
     assert {"name": "ai_search", "grants": [],
             "privileges": [{"privilege": "create", "on": "lake"}]} in loaded["roles"]
 
     # A governance script grants roles itself; the services are listed without one.
     policy.write_text(json.dumps({"users": [], "governance": "/policy/governance.sql"}))
     governed = bootstrap.policy()
-    assert governed["users"] == [{**SYNTAX, "roles": []}, {**AI_SEARCH, "roles": []}]
+    assert governed["users"] == [{**SYNTAX, "roles": []}, {**MONITORING, "roles": []},
+                                 {**AI_SEARCH, "roles": []}]
     assert "roles" not in governed
 
     # An operator who names a service keeps their entry.
     own = {**SYNTAX, "roles": ["syntax_analysis"], "enabled": False}
     policy.write_text(json.dumps({"users": [own], "roles": []}))
-    assert bootstrap.policy()["users"] == [own, {**AI_SEARCH, "roles": ["ai_search"]}]
+    assert bootstrap.policy()["users"] == [own, {**MONITORING, "roles": ["monitoring"]},
+                                           {**AI_SEARCH, "roles": ["ai_search"]}]
 
 
 STORE_DSN = ("host=lakespace-control-pg dbname=nova_control user=nova_meta_engine "
@@ -125,8 +131,10 @@ def test_with_the_policy_store_the_services_keep_only_their_role_names(
     monkeypatch.setenv("LAKESPACE_POLICY_STORE_DSN", STORE_DSN)
     loaded = bootstrap.policy()
     assert loaded["users"] == [{**SYNTAX, "roles": ["syntax_analysis"]},
+                               {**MONITORING, "roles": ["monitoring"]},
                                {**AI_SEARCH, "roles": ["ai_search"]}]
     assert loaded["roles"] == [{"name": "syntax_analysis", "grants": []},
+                               {"name": "monitoring", "grants": []},
                                {"name": "ai_search", "grants": []}]
 
 
