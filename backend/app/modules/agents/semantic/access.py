@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.security import session_can_connect
 from app.modules.agents.semantic.ir import SemanticModelIR
 
 
@@ -48,7 +47,7 @@ async def load_authorized_models(context: Any) -> list[dict[str, Any]]:
     if cached is not None:
         return cached
     user = _caller(context)
-    if not user.get("username") or not session_can_connect(user.get("encrypted_password")):
+    if not user.get("username"):
         return []
 
     from app.modules.intelligence.semantic_views import semantic_view_service

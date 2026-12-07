@@ -13,8 +13,8 @@ three steps:
 2. **Show a person only some rows**, such as only the cities they look after.
 3. **Hide a sensitive column**, such as email addresses.
 
-LakeSpace turns each step into a rule (a *policy*) that Apache Ranger enforces on
-every query.
+LakeSpace turns each step into a rule (a *policy*) that its query engine enforces
+on every query.
 
 ## Before you start
 

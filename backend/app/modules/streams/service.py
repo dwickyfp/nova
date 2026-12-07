@@ -7,7 +7,7 @@ committed offset and the source's verified head (``reducer.py``). Reading
 only after the target insert is verified visible (``consumption.py``).
 
 Every read re-checks, at that moment: the stream exists and is READY; the
-caller's active role may read the source (Ranger); the source has no row
+caller's active role may read the source (the policy store); the source has no row
 filter or mask; the source is verified against the engine (no bypassing
 write, same table); the interval's commits form one unbroken, digest-checked
 sequence. Any doubt is an error, never an empty or partial result.
@@ -777,17 +777,6 @@ class StreamService:
             "consumes_today": len(applied),
             "rows_applied_today": rows_applied,
         }
-
-    @_as_caller
-    async def consumptions(
-        self, name: StreamName, caller: StreamCaller, limit: int = 50
-    ) -> list[dict[str, Any]]:
-        """Recent consumptions of a stream: offsets, target, state. No SQL or rows."""
-        record = await self.repository.current(name)
-        if record is None or record.status not in {READY, STALE}:
-            raise StreamError("STREAM_NOT_FOUND", "Stream does not exist or is not accessible")
-        await self.authorize_read(caller, record.source.database, record.source.name)
-        return await self.journal.recent(record.stream_id, max(1, min(limit, 200)))
 
     # ── consumption ─────────────────────────────────────────────────────
 

@@ -4,7 +4,7 @@ StarRocks reads these sources through JDBC catalogs but cannot write to them
 (4.1.4: INSERT/UPDATE/DELETE fail to open a transaction), so a notebook's
 ``con.write`` / ``con.merge_into`` into such a catalog lands here. The rules:
 
-* **Ranger first.** The caller's active role must be allowed the write on the
+* **The gateway first.** The caller's active role must be allowed the write on the
   exact ``catalog.schema.table`` (INSERT to append; INSERT and UPDATE to merge
   with updates; DELETE to overwrite or delete matches), checked before any
   credential is read. Deny items win.

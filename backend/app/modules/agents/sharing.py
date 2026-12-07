@@ -4,7 +4,7 @@ A share grants *visibility of the work*, never of the owner's rows. A shared
 thread is a snapshot of the text and the governed plans behind each answer with
 every result row removed; a shared dashboard is its layout. Opening either
 re-runs each result as the viewer, so the viewer sees exactly what their own
-StarRocks role and Ranger policies allow, which may be nothing.
+StarRocks role and policy store grants allow, which may be nothing.
 """
 
 from __future__ import annotations
@@ -18,19 +18,6 @@ from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.metadata_repository import AgentMetadataRepository, agent_metadata
 
-SHARES_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_SHARES (
-    share_id VARCHAR(64) NOT NULL,
-    object_type VARCHAR(16) NOT NULL,
-    object_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    target_type VARCHAR(8) NOT NULL,
-    target_name VARCHAR(128) NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(share_id)
-DISTRIBUTED BY HASH(share_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 _COLUMNS = "share_id, object_type, object_id, owner_name, target_type, target_name, created_at"
 MAX_SHARES_PER_OBJECT = 50
 

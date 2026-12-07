@@ -140,7 +140,7 @@ async def test_preference_audit_contains_identity_and_revision_without_value(reg
     assert "synthetic-private-value" not in json.dumps(records, default=str)
 
 
-async def test_ai_default_move_audits_every_changed_row_with_jobs(registry):
+async def test_ai_default_move_audits_every_changed_row_without_jobs(registry):
     async with registry() as (_, connection):
         service = AIConfigurationService(connection)
         await service.create_provider("provider-1", provider())
@@ -150,8 +150,9 @@ async def test_ai_default_move_audits_every_changed_row_with_jobs(registry):
         await service.create_alias("alias-2", replace(alias, alias_name="Second"))
         cursor = await connection.execute("SELECT * FROM nova_meta.audit_log")
         records = await cursor.fetchall()
+        # The gateway reads the selected alias per batch: nothing is queued.
         cursor = await connection.execute("SELECT count(*) AS n FROM nova_meta.job_queue")
-        assert (await cursor.fetchone())["n"] == 2
+        assert (await cursor.fetchone())["n"] == 0
     assert len(records) == 5
     aliases = [r for r in records if r["metadata_table"] == "config_model_aliases"]
     assert {(r["object_name"], r["metadata_revision"]) for r in aliases} == {
@@ -332,7 +333,7 @@ async def test_privileged_alias_import_is_not_runtime_intent_or_success_audit(
             expected_revision=17,
         )
         assert change.record["created_by"] is None
-        assert len(change.registration_jobs) == 1
+        assert change.registration_jobs == ()
         cursor = await connection.execute(
             "SELECT metadata_revision FROM nova_meta.audit_log "
             "WHERE metadata_table='config_model_aliases'"
@@ -384,7 +385,14 @@ async def test_audit_projection_hides_literals_without_changing_query_history(
         async with registry("web", actor) as (_, connection):
             yield SimpleNamespace(connection=connection)
 
+    async def analyze_audit_text(texts):
+        # The gateway's literal-free reading (AnalyzeAuditText); this job has no gateway.
+        return {sql: sql.replace("'sample@example.com'", "?") for sql in texts}
+
+    from app.sql_frontend.engine import syntax
+
     monkeypatch.setattr(repository, "metadata_transaction", transaction)
+    monkeypatch.setattr(syntax, "analyze_audit_text", analyze_audit_text)
     repo = repository.monitoring_repo
     audit = await repo.get_audit_trail(actor=ALICE, users=("alice",))
     assert sorted(row["result"] for row in audit["items"]) == [
@@ -403,7 +411,7 @@ async def test_audit_projection_hides_literals_without_changing_query_history(
     assert all(row["sql_text"] == statement for row in history["items"])
 
 
-async def test_directory_uses_current_account_creation_and_role_activity(registry):
+async def test_directory_uses_current_account_creation_and_activity(registry):
     name = "'alice'@'%'"
     made = event(event_type="security_admin", object_type="user", action="create_user",
                  object_name=name)
@@ -417,7 +425,6 @@ async def test_directory_uses_current_account_creation_and_role_activity(registr
         assert await reader.current_creation("user", "'alice'@'localhost'") is None
         activity = await reader.recent_activity("alice", creation["event_time"])
         assert [item["label"] for item in activity] == ["Ran 2 queries on sales"]
-        assert (await reader.role_use(ALICE.active_role, ["alice"]))["alice"]
     await append(registry, identity(), replace(made, action="drop_user"), actor=ADMIN)
     async with registry("web", ADMIN, read_only=True) as (_, conn):
         assert await AuditReader(conn).current_creation("user", name) is None

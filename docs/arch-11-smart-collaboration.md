@@ -298,9 +298,8 @@ The Smart worker gives such a run the identity a scheduled agent run has:
   still names that owner, that role and Smart.
 - Each participant executes inside `DelegateExecutor.owner_connection`, with the
   automation's role as the one active role, bound through `delegated_connection`.
-  The worker account needs scoped impersonation of the owner, provisioned with
-  `scripts/provision_task_worker_access.py`; a native grant is not enough under
-  Ranger.
+  The worker account needs `IMPERSONATE` on the owner, which the gateway reads
+  from the policy store.
 - A worker without the execution account, an automation that changed, or an
   impersonation the engine refuses ends the run as `scheduled_run_unauthorized`.
   It does not wait for a sign-in and nothing falls back to a service identity.

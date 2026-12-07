@@ -17,7 +17,6 @@ import logging
 from typing import Any
 
 from app.common.audit import write_audit_log
-from app.core.security import session_can_connect
 from app.modules.agents.repository import agent_repository
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
@@ -142,8 +141,6 @@ class CreateAgentTool:
         ):
             return ToolOutcome(ok=False, summary="", error="Select at most 16 Semantic Views.")
         user = getattr(context, "user", None) or {}
-        if names and not session_can_connect(user.get("encrypted_password")):
-            return ToolOutcome(ok=False, summary="", error="No user connection is available.")
         from app.modules.intelligence.semantic_views import semantic_view_service
 
         available_views = (

@@ -32,8 +32,8 @@ For every query, LakeSpace checks three things:
 3. **The policies for that role**: which tables it may use, which rows are
    shown, and which columns are hidden.
 
-LakeSpace uses Apache Ranger, an authorization service, to store and enforce these
-policies. LakeSpace passes your user and active role along with every query it runs
+LakeSpace stores these policies itself, and its query engine enforces them on
+every query. LakeSpace passes your user and active role along with every query it runs
 for you, so features built on top of SQL, such as AI agents, work within your
 access rather than around it.
 
@@ -43,8 +43,8 @@ access rather than around it.
 
 ## Changes take a few seconds
 
-When you give or remove access, the change is sent to Ranger at once, then
-reaches the query engine within a few seconds. The **Data Access** page shows
+When you give or remove access, LakeSpace saves the change at once, and the
+query engine applies it within a few seconds. The **Data Access** page shows
 how many changes are still syncing. Test a new rule after a short wait.
 
 ## The ACCOUNTADMIN role

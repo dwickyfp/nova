@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import psycopg
@@ -19,7 +19,6 @@ from app.core.metadata_db import (
     MetadataConflict,
     MetadataDatabase,
     MetadataIntegrityViolation,
-    MetadataOperationFailed,
     MetadataPermissionDenied,
     MetadataReadOnlyMaintenance,
 )
@@ -508,121 +507,6 @@ async def test_tags_keep_creator_and_steward_rules(catalogs):
     assert all("finance" not in str(r) and "gold" not in str(r) for r in audit)
 
 
-async def test_lineage_maintenance_projection_and_legacy_watermark(catalogs, monkeypatch):
-    from dataclasses import replace
-    from zoneinfo import ZoneInfo
-
-    from app.common.metadata_audit import AuditEvent, AuditIdentity, AuditRepository
-    from app.core.metadata_actor import acting_as
-    from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
-    from app.modules.catalog.lineage import LineageRepository, harvest_lineage
-    from app.modules.catalog.metadata_repository import CATALOG_REFRESHER
-
-    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Asia/Jakarta")
-    now = datetime.now(UTC)
-    for event_type, status, statement in (
-        ("query", "SUCCESS", "INSERT INTO archive SELECT * FROM orders"),
-        ("query", "FAILED", "INSERT INTO failed SELECT * FROM orders"),
-        ("query", "SUCCESS", "SELECT * FROM orders"),
-        ("login", "SUCCESS", "INSERT INTO other SELECT * FROM orders"),
-    ):
-        async with catalogs.transaction(name="query-author", active="ANALYST") as (_, conn):
-            await AuditRepository(conn).append(
-                AuditIdentity(uuid4(), now),
-                AuditEvent(event_type, "EXECUTE", "TABLE", "orders", status,
-                           sql_text=statement, database_name="sales"),
-            )
-    legacy = (now - timedelta(minutes=1)).astimezone(ZoneInfo("Asia/Jakarta")).replace(tzinfo=None)
-    async with catalogs.transaction("maintenance") as (repo, _):
-        await repo.create_sync_run_once({"id": "old-lineage", "catalog_name": "lineage:audit",
-                                         "trigger": "lineage"})
-        await repo.finish_sync_run("old-lineage", "ok", counts={"watermark": legacy.isoformat()})
-    database = MetadataDatabase(catalogs.environment.role_config("nova_meta_maintenance"))
-    await database.open(schema_version=len(load_migrations()), metadata_epoch=catalogs.epoch)
-    install_metadata_db(database)
-    try:
-        with acting_as(CATALOG_REFRESHER):
-            rows = await LineageRepository().statements(now - timedelta(minutes=2))
-            assert len(rows) == 1 and rows[0][3] == "INSERT INTO archive SELECT * FROM orders"
-            for _ in range(2):
-                run = await harvest_lineage()
-                assert run["status"] == "ok" and run["counts"]["edges"] == 1
-                assert datetime.fromisoformat(run["counts"]["watermark"]).utcoffset() is not None
-        async with database.transaction(CATALOG_REFRESHER, read_only=True) as conn:
-            cursor = await conn.execute("SELECT sql_text FROM nova_meta.audit_log")
-            assert await cursor.fetchall() == []
-            row = await (await conn.execute("SELECT current_user AS login")).fetchone()
-            assert row["login"] == "nova_meta_maintenance"
-        for limit in (0, 5001, None):
-            with pytest.raises(MetadataOperationFailed):
-                async with database.transaction(CATALOG_REFRESHER, read_only=True) as conn:
-                    await conn.execute("SELECT * FROM nova_meta.catalog_lineage_statements(%s,%s)",
-                                       (now - timedelta(minutes=2), limit))
-        for actor in (
-            replace(CATALOG_REFRESHER, principal_type="USER"),
-            replace(CATALOG_REFRESHER, principal="other-maintenance"),
-            replace(CATALOG_REFRESHER, active_role="ANALYST"),
-        ):
-            with pytest.raises(MetadataPermissionDenied):
-                async with database.transaction(actor, read_only=True) as conn:
-                    await conn.execute("SELECT * FROM nova_meta.catalog_lineage_statements(%s,1)",
-                                       (now - timedelta(minutes=2),))
-        with pytest.raises(MetadataPermissionDenied):
-            async with catalogs.transaction("web", read_only=True) as (_, conn):
-                await conn.execute("SELECT * FROM nova_meta.catalog_lineage_statements(%s,1)",
-                                   (now - timedelta(minutes=2),))
-    finally:
-        uninstall_metadata_db(database)
-        await database.close()
-    async with catalogs.transaction("maintenance", read_only=True) as (repo, _):
-        source_id = row_id("default_catalog", "sales", "orders", "relation")
-        edges = await repo.lineage_edges_of(source_id)
-        assert len(edges) == 1 and edges[0]["first_seen_at"] == now
-    grants = await catalogs.admin(
-        "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname=ANY(%s) AND "
-        "has_function_privilege(rolname,'nova_meta.catalog_lineage_statements(timestamptz,integer)',"
-        "'EXECUTE')", (list(WORKLOAD_ROLES),),
-    )
-    assert [row["rolname"] for row in grants] == ["nova_meta_maintenance"]
-    web = MetadataDatabase(catalogs.environment.role_config("nova_meta_web"))
-    await web.open(schema_version=len(load_migrations()), metadata_epoch=catalogs.epoch)
-    install_metadata_db(web)
-    try:
-        for name, count in (("query-author", 1), ("different-author", 0)):
-            with acting_as(SecurityContext(name, "ANALYST")):
-                rows = await LineageRepository().statements(now - timedelta(minutes=2))
-                assert len(rows) == count
-    finally:
-        uninstall_metadata_db(web)
-        await web.close()
-
-
-async def test_lineage_spans_only_widen(catalogs):
-    t0 = datetime(2026, 11, 1, tzinfo=UTC)
-    source, target = row_id("c", "d", "a", "relation"), row_id("c", "d", "b", "relation")
-    edge = {"source_id": source, "target_id": target, "source_name": "c.d.a",
-            "target_name": "c.d.b", "statement_kind": "insert"}
-    async with catalogs.transaction("maintenance") as (repo, _):
-        await repo.upsert_lineage([{**edge, "first_seen_at": t0, "last_seen_at": t0,
-                                    "last_query_id": "q2"}])
-        # An older audit row arrives late, from an overlapping pass.
-        await repo.upsert_lineage([{**edge, "first_seen_at": t0 - timedelta(days=1),
-                                    "last_seen_at": t0 - timedelta(days=1),
-                                    "last_query_id": "q1"}])
-        stored = (await repo.lineage_edges_of(source))[0]
-    assert stored["first_seen_at"] == t0 - timedelta(days=1)
-    assert stored["last_seen_at"] == t0 and stored["last_query_id"] == "q2"
-    assert stored["id"] == row_id(source, target, "lineage")
-    with pytest.raises(ValueError):
-        async with catalogs.transaction("maintenance") as (repo, _):
-            await repo.upsert_lineage([{**edge, "first_seen_at": datetime(2026, 1, 1),
-                                        "last_seen_at": datetime(2026, 1, 1)}])
-    with pytest.raises(MetadataIntegrityViolation):
-        async with catalogs.transaction("maintenance") as (repo, _):
-            await repo.upsert_lineage([{**edge, "statement_kind": "select",
-                                        "first_seen_at": t0, "last_seen_at": t0}])
-
-
 async def test_owner_links_are_replaced_as_one_set(catalogs):
     links = [link_row("semantic_view", "sv1", "lake.sales.v", source)
              for source in ("sales.orders", "lake.sales.items")]
@@ -729,73 +613,3 @@ async def test_import_runs_only_under_maintenance_and_keeps_legacy_rows(catalogs
     async with catalogs.transaction("maintenance") as (repo, _):
         # An orphan whose catalog never had a row can still be retired.
         assert await repo.retire_catalog_objects("gone", generation=None) == 1
-
-
-async def test_lineage_rollback_starts_fresh_epoch_and_quarantines_late_rows(catalogs):
-    from app.common.metadata_audit import AuditEvent, AuditIdentity, AuditRepository
-    from app.core.metadata_actor import acting_as
-    from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
-    from app.modules.catalog.lineage import LineageRepository
-    from app.modules.catalog.lineage_drain import drain
-    from app.modules.catalog.lineage_pin import rollback, verify_cutover
-    from app.modules.catalog.metadata_repository import CATALOG_REFRESHER
-
-    async def append(at, target):
-        record = uuid4()
-        async with catalogs.transaction(name="writer", active="ANALYST") as (_, conn):
-            await AuditRepository(conn).append(
-                AuditIdentity(record, at),
-                AuditEvent(
-                    "query",
-                    "EXECUTE",
-                    "TABLE",
-                    target,
-                    "SUCCESS",
-                    sql_text=f"INSERT INTO {target} SELECT * FROM orders",
-                    database_name="sales",
-                ),
-            )
-        return record
-
-    first = datetime.now(UTC)
-    await append(first, "first_target")
-    database = MetadataDatabase(catalogs.environment.role_config("nova_meta_maintenance"))
-    await database.open(schema_version=len(load_migrations()), metadata_epoch=catalogs.epoch)
-    install_metadata_db(database)
-    try:
-        assert await drain(first) == 1
-        late = await append(first, "late_target")
-        async with catalogs.transaction() as (_, conn):
-            items = await (
-                await conn.execute("SELECT record_id FROM nova_meta.catalog_lineage_late_audit")
-            ).fetchall()
-            assert items == [{"record_id": late}]
-        config = catalogs.environment.role_config("nova_meta_migrator")
-        with pytest.raises(ValueError, match="sealed map"):
-            await verify_cutover(config, 1)
-        from app.core.metadata_cutover import _admit, _connect
-
-        async with await _connect(config) as conn, conn.transaction():
-            await _admit(conn)
-            await conn.execute(
-                "INSERT INTO nova_meta.catalog_lineage_cutover"
-                "(epoch,evidence_sha256,operator_name) VALUES(1,%s,'operator')", ("0" * 64,),
-            )
-        assert (await verify_cutover(config, 1))["drained_rows"] == 1
-        assert await rollback(config, 1, "operator") == 2
-        with pytest.raises(ValueError, match="current lineage epoch"):
-            await verify_cutover(config, 1)
-        await append(datetime.now(UTC), "second_target")
-        with acting_as(CATALOG_REFRESHER):
-            rows = await LineageRepository().statements(first - timedelta(seconds=1))
-        assert [r[3] for r in rows] == ["INSERT INTO second_target SELECT * FROM orders"]
-        assert await drain(datetime.now(UTC)) == 1
-        assert await catalogs.admin(
-            "SELECT epoch,drained_rows FROM nova_meta.catalog_lineage_drain ORDER BY epoch"
-        ) == [{"epoch": 1, "drained_rows": 1}, {"epoch": 2, "drained_rows": 1}]
-        assert (
-            len(await catalogs.admin("SELECT * FROM nova_meta.catalog_lineage_frozen_edges")) == 2
-        )
-    finally:
-        uninstall_metadata_db(database)
-        await database.close()

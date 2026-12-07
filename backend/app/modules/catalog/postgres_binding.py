@@ -51,8 +51,6 @@ async def gateway_binding(
     from .sources import parse_endpoint
 
     engine = current_engine()
-    if engine.name != "nova":
-        return None
     identifier = safe_catalog_name(name).replace('"', '""')
     async with engine.connect_as_caller(identity.principal, "", identity=identity) as session:
         result = await session.execute(

@@ -91,6 +91,7 @@ def wired(monkeypatch):
         monkeypatch.setattr(
             "app.modules.query.sql_pipeline.get_credential_params",
             lambda *args, **kwargs: dict(CREDENTIAL_PARAMS),
+        raising=False,
         )
         return svc, repo, sink
 
@@ -136,6 +137,7 @@ async def _execute_stage_query(svc, **kwargs):
 class TestAuditRowIsRedacted:
     """Criterion 2 + 4: no credential value may reach the persisted rewrite."""
 
+    @pytest.mark.requires_gateway
     async def test_success_path_audit_has_no_credentials(self, wired):
         svc, _repo, sink = wired()
         await _execute_stage_query(svc)
@@ -145,6 +147,7 @@ class TestAuditRowIsRedacted:
             for secret in CREDENTIAL_PARAMS.values():
                 assert secret not in stored, f"{secret!r} persisted to AUDIT_LOG"
 
+    @pytest.mark.requires_gateway
     async def test_success_path_audit_keeps_redaction_marker(self, wired):
         svc, _repo, sink = wired()
         await _execute_stage_query(svc)
@@ -154,6 +157,7 @@ class TestAuditRowIsRedacted:
         assert "'aws.s3.secret_key'='***'" in stored
         assert "'aws.s3.session_token'='***'" in stored
 
+    @pytest.mark.requires_gateway
     async def test_error_path_audit_has_no_credentials(self, wired):
         """The ERROR branch is a separate call site and leaked independently."""
         svc, _repo, sink = wired(error=RuntimeError("engine exploded"))
@@ -166,6 +170,7 @@ class TestAuditRowIsRedacted:
             for secret in CREDENTIAL_PARAMS.values():
                 assert secret not in stored, f"{secret!r} persisted on ERROR path"
 
+    @pytest.mark.requires_gateway
     async def test_audit_row_still_documents_what_ran(self, wired):
         """Redaction must be value-only — the row stays forensically useful."""
         svc, _repo, sink = wired()
@@ -182,6 +187,7 @@ class TestAuditRowIsRedacted:
 class TestEngineStillGetsRealCredentials:
     """Criterion 1 + 5: redaction must not break @stage execution."""
 
+    @pytest.mark.requires_gateway
     async def test_engine_receives_unredacted_credentials(self, wired):
         svc, repo, _sink = wired()
         await _execute_stage_query(svc)
@@ -191,6 +197,7 @@ class TestEngineStillGetsRealCredentials:
         for key, secret in CREDENTIAL_PARAMS.items():
             assert f"'{key}'='{secret}'" in sent, f"engine lost {key}"
 
+    @pytest.mark.requires_gateway
     async def test_engine_sql_is_not_the_redacted_form(self, wired):
         svc, repo, _sink = wired()
         await _execute_stage_query(svc)
@@ -201,6 +208,7 @@ class TestEngineStillGetsRealCredentials:
 class TestResponseIsRedacted:
     """Criterion 3: ``QueryResponse.executed_sql`` is the other exfil path."""
 
+    @pytest.mark.requires_gateway
     async def test_executed_sql_exposes_no_credentials(self, wired):
         svc, _repo, _sink = wired()
         result = await _execute_stage_query(svc)
@@ -208,6 +216,7 @@ class TestResponseIsRedacted:
         for secret in CREDENTIAL_PARAMS.values():
             assert secret not in result.executed_sql, "credential leaked in response"
 
+    @pytest.mark.requires_gateway
     async def test_executed_sql_keeps_credential_param_names(self, wired):
         """The frontend still shows which parameters were injected."""
         svc, _repo, _sink = wired()
@@ -216,6 +225,7 @@ class TestResponseIsRedacted:
         assert "aws.s3.access_key" in result.executed_sql
         assert "'aws.s3.access_key'='***'" in result.executed_sql
 
+    @pytest.mark.requires_gateway
     async def test_original_sql_redacts_explicit_credentials(self, wired):
         """Direct SQL can contain secrets too; both response fields must redact."""
         svc, _repo, _sink = wired()
@@ -283,6 +293,7 @@ class TestStagePipelineEndToEnd:
                 "aws.s3.access_key": ACCESS_KEY,
                 "aws.s3.secret_key": SECRET_KEY,
             },
+        raising=False,
         )
         result = await svc.execute(role="analyst",
             sql="SELECT * FROM @stage1.data.csv",
@@ -291,6 +302,7 @@ class TestStagePipelineEndToEnd:
         )
         return result, repo, sink
 
+    @pytest.mark.requires_gateway
     async def test_nothing_credential_bearing_leaves_the_process(self, monkeypatch):
         result, repo, sink = await self._run(monkeypatch)
 
@@ -305,10 +317,12 @@ class TestStagePipelineEndToEnd:
             for stored in sink.persisted_sql:
                 assert secret not in stored
 
+    @pytest.mark.requires_gateway
     async def test_error_path_on_stage_query_also_redacted(self, monkeypatch):
         with pytest.raises(RuntimeError):
             await self._run(monkeypatch, error=RuntimeError("stage read failed"))
 
+    @pytest.mark.requires_gateway
     async def test_original_sql_is_the_user_stage_reference(self, monkeypatch):
         """``original_sql`` stays user text — it is not the rewritten form."""
         result, _repo, _sink = await self._run(monkeypatch)

@@ -163,7 +163,7 @@ async def run(database: str, output: Path, *, repeats: int = 30) -> dict:
             - statistics.mean(
                 m["nova_process_cpu_mean_ms"] for m in measurements if not m["collection_enabled"]
             ),
-            "ranger_acceptance": "NOT_RUN",
+            "policy_acceptance": "NOT_RUN",
             "note": (
                 "Includes paired query and drilldown round trips through "
                 "QueryService; JSON bytes exclude indexes and replicas."
@@ -177,7 +177,7 @@ async def run(database: str, output: Path, *, repeats: int = 30) -> dict:
             f"Collection overhead: {enabled - disabled:.2f} ms "
             f"({100 * (enabled / disabled - 1):.1f}%). "
             f"Observation JSON growth: {after['json_bytes'] - before['json_bytes']} bytes.\n\n"
-            "Containerized MySQL CLI: 4/4 passed. Ranger acceptance is a separate required check.\n"
+            "Containerized MySQL CLI: 4/4 passed. Policy acceptance is a separate required check.\n"
         )
         return report
     finally:

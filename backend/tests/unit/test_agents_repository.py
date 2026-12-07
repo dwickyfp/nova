@@ -26,7 +26,7 @@ from app.modules.agents import repository
 from tests.unit.agent_metadata_fakes import install_agent_store
 
 #: Column names that would indicate a credential or a statement at rest. None may
-#: appear in an Agent Studio DDL.
+#: appear in an Agent Studio table.
 _FORBIDDEN_COLUMNS = {
     "password",
     "encrypted_password",
@@ -42,41 +42,33 @@ _FORBIDDEN_COLUMNS = {
 }
 
 
-def _ddl_columns(ddl: str) -> list[str]:
-    """Extract declared column names from a CREATE TABLE body.
+def _pg_columns(table: str) -> set[str]:
+    """The columns the metadata migrations give ``nova_meta.<table>``: its
+    ``CREATE TABLE`` list plus every later ``ADD COLUMN``."""
+    import re
 
-    The body is between the first ``(`` and its matching ``)``. Each column
-    declaration is the first token on its line; table-level clauses (``PRIMARY
-    KEY``, ``DISTRIBUTED BY``, ``PROPERTIES``) are not column names and are
-    excluded by keyword.
-    """
-    body = ddl[ddl.index("(") + 1 :]
-    # Cut at the closing paren of the column list (before DISTRIBUTED/PROPERTIES).
-    for terminator in ("\n) PRIMARY KEY", "\n) DISTRIBUTED", "\n)  PRIMARY"):
-        if terminator in body:
-            body = body.split(terminator)[0]
-            break
-    columns: list[str] = []
-    for raw in body.splitlines():
-        line = raw.strip().rstrip(",")
-        if not line:
-            continue
-        token = line.split()[0]
-        if token.upper() in {"PRIMARY", "DISTRIBUTED", "PROPERTIES"}:
-            continue
-        columns.append(token)
+    from app.core.metadata_schema import load_migrations
+
+    sql = "\n".join(m.statement for m in load_migrations())
+    create = re.search(rf"CREATE TABLE nova_meta\.{table} \((.*?)\n\);", sql, re.S)
+    assert create, table
+    columns = {
+        line.split()[0].strip('"').lower()
+        for line in create.group(1).splitlines()
+        if line.strip() and not line.strip().upper().startswith(
+            ("PRIMARY", "UNIQUE", "CHECK", "CONSTRAINT", "FOREIGN", "EXCLUDE", "--", ")"))
+    }
+    columns |= {name.lower() for name in re.findall(
+        rf"ALTER TABLE nova_meta\.{table}\b[^;]*?ADD COLUMN (?:IF NOT EXISTS )?(\w+)", sql)}
     return columns
 
 
 def test_no_agent_studio_column_can_hold_a_credential_or_statement() -> None:
-    for ddl in (
-        repository.AGENTS_DDL,
-        repository.AGENT_SKILLS_DDL,
-    ):
-        columns = {c.lower() for c in _ddl_columns(ddl)}
-        assert columns  # the extractor found the columns
+    for table in ("config_agents", "config_agent_skills"):
+        columns = _pg_columns(table)
+        assert "owner_name" in columns  # the extractor found the columns
         overlap = columns & _FORBIDDEN_COLUMNS
-        assert not overlap, f"forbidden column(s) in DDL: {overlap}"
+        assert not overlap, f"forbidden column(s) in {table}: {overlap}"
 
 
 def test_agent_row_normalises_json_and_defaults() -> None:

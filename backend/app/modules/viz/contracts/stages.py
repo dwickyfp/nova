@@ -2,7 +2,7 @@
 
 A stage is named to the user as ``@name``; its storage location never leaves
 the server. Listing and reading run as the caller, through the stage service's
-Ranger check on the stage's schema.
+check on the stage's schema.
 """
 
 from __future__ import annotations

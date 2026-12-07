@@ -9,7 +9,7 @@ Later streams on a registered source change nothing for its writers and need
 only SELECT. A stream is a new name in its database, so it needs CREATE TABLE
 there, as a table of that name would.
 
-StarRocks has no privilege-test function, and Ranger decides privileges inside
+StarRocks has no privilege-test function, and the gateway decides privileges inside
 the engine. Each proof therefore runs, on the caller's own session with the
 active role, a statement that the engine authorizes before it fails for a
 reason that cannot change anything:
@@ -22,7 +22,7 @@ reason that cannot change anything:
 An access-denied error is a refusal. Any other outcome than the expected
 error (another error, a lost connection, an unexpected success) is not proof,
 so the stream is refused as unverified. The random names use the stream
-journal prefix, which Ranger denies to every user and LakeSpace SQL refuses.
+journal prefix, which the gateway denies to every user and LakeSpace SQL refuses.
 """
 
 from __future__ import annotations

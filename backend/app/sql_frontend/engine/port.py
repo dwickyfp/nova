@@ -16,9 +16,8 @@ Identity rules from the root contract hold at this boundary:
 * every statement names exactly one active role (``execute`` refuses none);
 * credentials pass through and are never kept on the session or in results.
 
-StarRocks (``app.sql_frontend.engine.starrocks``) is the default
-implementation and LakeSpace (``app.sql_frontend.engine.lakespace``) the other;
-``LAKESPACE_ENGINE`` selects one per deployment (``selection.py``).
+LakeSpace (``app.sql_frontend.engine.lakespace``) is the only implementation
+(``selection.py``).
 """
 
 from __future__ import annotations
@@ -35,16 +34,18 @@ if TYPE_CHECKING:
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.query.repository import QueryResult, RowSink
     from app.sql_frontend.binding.models import BoundColumn, BoundTable
-    from app.sql_frontend.capabilities.starrocks import EngineCapabilities
     from app.sql_frontend.context import ExecutionContext
     from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.autopilot import AutopilotStructure
+    from app.sql_frontend.engine.capabilities import EngineCapabilities
     from app.sql_frontend.engine.dataset import DatasetQuery
     from app.sql_frontend.engine.expressions import AnalyzedExpressions
     from app.sql_frontend.engine.joins import AnalyzedJoins
-    from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
+
+#: The service principals LakeSpace runs engine work as, by purpose.
+SERVICE_PURPOSES = frozenset({"task_worker_impersonation", "stream_writer"})
 
 #: The kinds of work a service principal may act as an owner for. Task,
 #: Autopilot, automation and Feature View work sign in on LakeSpace; the
@@ -111,9 +112,6 @@ class ActingAs:
     @property
     def work_kind(self) -> str | None:
         return self.work.split(":", 1)[0] if self.work else None
-
-class AnalysisUnavailable(RuntimeError):
-    """This engine's sessions do not analyse statements (``analyze``)."""
 
 
 class EngineCursor(Protocol):
@@ -305,40 +303,6 @@ class Engine(Protocol):
     @property
     def name(self) -> str: ...
 
-    @property
-    def signs_in_by_identity(self) -> bool:
-        """Whether a caller's session opens by identity assertion, without a password."""
-        ...
-
-    @property
-    def records_catalog_lineage(self) -> bool: ...
-
-    @property
-    def binds_dataset_queries(self) -> bool: ...
-
-    @property
-    def analyzes_autopilot(self) -> bool: ...
-
-    @property
-    def verifies_semantic_queries(self) -> bool: ...
-
-    @property
-    def guards_worksheets(self) -> bool: ...
-
-    @property
-    def serves_ai_functions(self) -> bool:
-        """Whether the engine answers the ``AI_*`` SQL functions itself, from
-        the app's internal function API (W5 R9), so no engine function is
-        installed or observed for them."""
-        ...
-
-    @property
-    def analyzes_statements(self) -> bool:
-        """Whether its sessions answer ``analyze`` (W5 R11). A consumer of the
-        app's grammar moves to ``analyze`` where this holds, and keeps its
-        current path elsewhere until the grammar is deleted at W5."""
-        ...
-
     def connect_as_caller(
         self,
         username: str,
@@ -389,12 +353,3 @@ class Engine(Protocol):
     async def describe_table_projection(
         self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
     ) -> tuple[BoundColumn, ...]: ...
-
-    def output_schema(self, result: QueryResult) -> tuple[BoundColumn, ...]: ...
-
-    def transaction_runner(
-        self,
-        open_session: Callable[[ExecutionContext], AbstractAsyncContextManager[Any]],
-        audit: AuditCallback,
-    ) -> TransactionRunner: ...
-

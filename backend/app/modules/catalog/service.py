@@ -5,7 +5,7 @@
   description, never visibility.
 * **Changes run as the caller.** ``CREATE/ALTER/DROP CATALOG`` goes through the
   shared ``QueryService`` pipeline on the caller's connection, so the engine and
-  Ranger decide who may manage catalogs, and the guard, audit row, and
+  the gateway decide who may manage catalogs, and the guard, audit row, and
   credential redaction apply exactly as for a typed statement.
 * **No secret leaves.** Storage secrets are resolved by the connector at
   statement-build time; the store keeps a connection *name*; ``SHOW CREATE
@@ -374,21 +374,9 @@ async def redacted_create_statement(name: str) -> str | None:
     is the guarantee, not the engine's own masking.
     """
     name = safe_catalog_name(name)
-    from app.modules.explorer.repository import on_gateway
-
-    if on_gateway():
-        # Gateway databases are not StarRocks catalogs: never describe one by a
-        # name it happens to share with a catalog on the system pool.
-        return None
-    try:
-        result = await _admin().execute(f"SHOW CREATE CATALOG `{name}`")
-    except Exception as exc:  # noqa: BLE001 - e.g. the internal catalog
-        log.debug("SHOW CREATE CATALOG %s failed: %s", name, exc)
-        return None
-    rows: list[Any] = result.get("rows") or []
-    if not rows or len(rows[0]) < 2 or not rows[0][1]:
-        return None
-    return redact_sql_credentials(str(rows[0][1]))
+    # Gateway databases are not StarRocks catalogs: never describe one by a
+    # name it happens to share with a catalog on the system pool.
+    return None
 
 
 async def _restore(

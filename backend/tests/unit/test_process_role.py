@@ -8,6 +8,7 @@ standalone proxy port; ``all`` retains the embedded proxy for development.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,12 +16,11 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app import main
-from app.core import database
 from app.core.config import Settings, settings
 
 CONTROL = {"bootstrap"}
 MAINTENANCE = {"ml_schema", "ml_sweep", "search_start", "newsroom", "search_stop", "catalog"}
-EVERY_ROLE = {"system_pool", "capabilities", "session_store", "autopilot"}
+EVERY_ROLE = {"system_pool", "session_store", "autopilot"}
 
 
 @pytest.fixture
@@ -55,7 +55,6 @@ def duties(monkeypatch):
     from app.modules.intelligence.search import search_service
     from app.modules.ml_engine.service import ml_engine_service
     from app.modules.query_autopilot.telemetry import collector
-    from app.sql_frontend.capabilities import starrocks
 
     monkeypatch.setattr(main, "require_configured_secrets", lambda: None)
     monkeypatch.setattr(main, "log_studio_capabilities", lambda *args: None)
@@ -66,10 +65,11 @@ def duties(monkeypatch):
 
     monkeypatch.setattr(main, "open_process_metadata", open_metadata)
     monkeypatch.setattr(main, "close_process_metadata", record("close_metadata"))
-    monkeypatch.setattr(database.db, "init_system_pool", record("system_pool"))
-    monkeypatch.setattr(database.db, "close_system_pool", record("close_pool"))
-    monkeypatch.setattr(database.db, "apply_global_time_zone", record("time_zone"))
-    monkeypatch.setattr(starrocks, "resolve_engine_capabilities", record("capabilities"))
+    lifecycle = SimpleNamespace(
+        start=record("system_pool"), stop=record("close_pool"),
+        apply_global_time_zone=record("time_zone"), execute=record("ready"),
+    )
+    monkeypatch.setattr(main, "current_engine", lambda: SimpleNamespace(admin=lambda _: lifecycle))
     monkeypatch.setattr(main.session_store, "init", record("session_store"))
     monkeypatch.setattr(main.session_store, "close", record("close_sessions"))
     monkeypatch.setattr(main, "_bootstrap_exclusively", record("bootstrap"))
@@ -180,7 +180,7 @@ def probe(monkeypatch):
                 raise state["metadata"]
             return state["paused"]
 
-    async def execute_system(sql):
+    async def execute(sql, params=None):
         if state["engine"]:
             raise state["engine"]
         return {"rows": [[1]]}
@@ -191,7 +191,8 @@ def probe(monkeypatch):
                 raise state["redis"]
             return True
 
-    monkeypatch.setattr(database.db, "execute_system", execute_system)
+    lifecycle = SimpleNamespace(execute=execute)
+    monkeypatch.setattr(main, "current_engine", lambda: SimpleNamespace(admin=lambda _: lifecycle))
     monkeypatch.setattr(main.session_store, "_redis", Redis())
     monkeypatch.setattr(main.app.state, "started", True, raising=False)
     monkeypatch.setattr(main.app.state, "metadata", Metadata(), raising=False)

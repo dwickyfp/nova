@@ -14,6 +14,11 @@ from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.analysis import AnalyzedStatement
 from app.sql_frontend.engine.port import EngineSession
 
+#: What the SQL Workspace sends, and ``list_schemas`` offers, when no schema
+#: is chosen. It is not a schema name: the session keeps the database's
+#: current schema.
+NO_SCHEMA = "default"
+
 
 @dataclass
 class WorksheetResult:
@@ -70,7 +75,7 @@ async def run_worksheet(
     async with engine.connect_as_caller(
         identity.principal, "", database=database, identity=identity
     ) as session:
-        analysis = await session.prepare_worksheet(sql, schema)
+        analysis = await session.prepare_worksheet(sql, None if schema == NO_SCHEMA else schema)
         database, schema = analysis.database, analysis.schema
 
         def refused(message: str, code: str, stmt: AnalyzedStatement | None = None):
@@ -162,8 +167,8 @@ async def run_worksheet(
                     SQL_SOURCE.reset(token)
             except Exception as error:
                 result = _refusal(str(error), getattr(error, "code", "execution_error"), stmt)
-            # A binary cell, such as GET's file content, is shown as the
-            # StarRocks path shows it: UTF-8 text when it is, else 0x hex.
+            # A binary cell, such as GET's file content, is shown as text:
+            # UTF-8 when it is, else 0x hex.
             if result.rows:
                 result.rows = _text_rows(result.rows)
             result.original_sql = (

@@ -51,6 +51,7 @@ def _with_order_count(model: SemanticModelIR) -> SemanticModelIR:
 # ── NDV-METRIC-005: count distinct with duplicate join rows ──────────────
 
 
+@pytest.mark.requires_gateway
 def test_count_distinct_across_a_many_to_one_join_stays_at_the_fact_grain():
     compiled = SemanticCompiler().compile(
         _with_order_count(sales_model()),
@@ -63,6 +64,7 @@ def test_count_distinct_across_a_many_to_one_join_stays_at_the_fact_grain():
     assert compiled.sql.rstrip().endswith("GROUP BY `regions`.`region`")
 
 
+@pytest.mark.requires_gateway
 def test_a_join_that_duplicates_fact_rows_is_refused_not_counted():
     # order_items repeats each order once per product: grouping orders by product
     # would duplicate fact rows, so the compiler refuses instead of guessing.
@@ -112,6 +114,7 @@ def _many_to_many(cardinality: str) -> SemanticModelIR:
                    relationships=(*base.relationships, relationship))
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("cardinality", ["many_to_many", "many-to-many", "MANY_TO_MANY", "n:n"])
 def test_many_to_many_relationship_is_an_explicit_semantic_error(cardinality):
     with pytest.raises(UnsafeFanoutError) as error:
@@ -122,6 +125,7 @@ def test_many_to_many_relationship_is_an_explicit_semantic_error(cardinality):
     assert "does not prove a fanout-safe cardinality" in str(error.value)
 
 
+@pytest.mark.requires_gateway
 def test_metrics_not_crossing_the_many_to_many_join_still_compile():
     compiled = SemanticCompiler().compile(
         _many_to_many("many_to_many"),
@@ -161,6 +165,7 @@ def many_to_many_source(setup, monkeypatch):  # noqa: F811 - pytest fixture inje
     return SimpleNamespace(**vars(setup), request=request, owner=owner, model=model)
 
 
+@pytest.mark.requires_gateway
 async def test_a_native_semantic_dataset_over_many_to_many_is_refused_before_any_query(
     many_to_many_source,
 ):
@@ -224,6 +229,7 @@ def test_a_native_dataset_metric_formula_never_becomes_sql(formula):
         module.NativeDatasetService._selection(document)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("expression", [
     "total_revenue; DROP TABLE orders",
     "total_revenue -- order_count",
@@ -241,6 +247,7 @@ def test_derived_semantic_metrics_refuse_raw_sql_constructs(expression):
                                    SemanticPlan(metrics=("derived",)))
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("expression", [
     "SUM(orders.amount); DROP TABLE orders",
     "SUM(orders.amount) -- x",
@@ -259,6 +266,7 @@ def test_base_semantic_metric_expressions_are_parsed_not_pasted(expression):
 # ── NDV-METRIC-003: a ratio over a zero denominator ──────────────────────
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(("expression", "guarded"), [
     ("total_revenue / order_count", "/ NULLIF((COUNT(DISTINCT `orders`.`order_id`)), 0)"),
     ("total_revenue / (order_count - 1)",

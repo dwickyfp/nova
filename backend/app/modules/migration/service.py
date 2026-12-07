@@ -81,7 +81,6 @@ from app.modules.migration.source import (
 )
 from app.modules.query.dialect.injector import get_credential_params
 from app.modules.query.service import query_service
-from app.sql_frontend.file_reads import internal_file_read
 
 logger = logging.getLogger(__name__)
 
@@ -582,9 +581,9 @@ class MigrationService:
     async def _check_caller_access(
         self, *, actor: str, role: str | None, requests: list[AccessRequest]
     ) -> list[bool]:
-        """Ask Ranger whether the caller's active role holds each access.
+        """Ask the gateway whether the caller's active role holds each access.
 
-        A missing active role or an unreachable Ranger reports every access as
+        A missing active role or an unreachable policy store reports every access as
         missing: the preflight fails closed rather than guessing.
         """
         if not role:
@@ -594,7 +593,7 @@ class MigrationService:
                 principal=actor, active_role=role, requests=requests
             )
         except Exception:  # noqa: BLE001 - an unreadable policy set is reported as missing
-            logger.warning("Migration preflight could not read Ranger policies", exc_info=True)
+            logger.warning("Migration preflight could not read policy store grants", exc_info=True)
             return [False for _ in requests]
 
     @staticmethod
@@ -932,21 +931,14 @@ class MigrationService:
 
         rows_imported = 0
         if not export_error:
-            # 2. Import on the target, as the caller. LakeSpace refuses FILES() reads
-            # in SQL; this run's own transfer folder, read with exactly the
-            # properties LakeSpace injected, is the one exception.
-            with internal_file_read(
-                plan.stage_path,
-                root=stage_root,
-                properties={"format": "parquet", **credential_params},
-            ):
-                import_error, import_result = await self._run_on_target(
-                    plan.import_sql,
-                    actor=actor,
-                    encrypted_password=encrypted_password,
-                    session_id=session_id,
-                    role=role,
-                )
+            # 2. Import on the target, as the caller.
+            import_error, import_result = await self._run_on_target(
+                plan.import_sql,
+                actor=actor,
+                encrypted_password=encrypted_password,
+                session_id=session_id,
+                role=role,
+            )
             if import_error:
                 errors.append(f"import: {import_error}")
             else:

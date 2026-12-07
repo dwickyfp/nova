@@ -4,7 +4,7 @@ A *connection* registers an external source (one of :data:`.sources.SOURCES`:
 StarRocks, PostgreSQL, Snowflake, Iceberg REST, Kafka): its endpoint and a
 secret reference, in ``nova_meta.catalog_connections``. A *foreign catalog* is
 an engine catalog built from a connection (JDBC, or the engine's Iceberg
-catalog), so the engine and Ranger govern every query against it like any
+catalog), so the engine and the gateway govern every query against it like any
 other catalog. A Kafka connection backs no catalog: Routine Load jobs name it,
 and a security admin chooses the roles that may load from it.
 
@@ -19,7 +19,7 @@ Rules this module keeps:
   ``CATALOG_CONNECTION_CREDENTIALS``. Entry is write-only: nothing here returns
   a credential, an endpoint, or a reference to a client.
 * **The engine decides the rest.** ``CREATE EXTERNAL CATALOG`` runs as the
-  caller through the shared query pipeline, so Ranger authorizes it and the
+  caller through the shared query pipeline, so the gateway authorizes it and the
   audit row holds the redacted statement.
 """
 
@@ -429,7 +429,7 @@ class ConnectionService:
 
         Only Postgres and Snowflake connections take one: the engine cannot
         write through their catalogs, so LakeSpace writes with this credential after
-        Ranger allows the caller (:mod:`app.modules.catalog.writeback`).
+        the gateway allows the caller (:mod:`app.modules.catalog.writeback`).
         """
         name = safe_name(name)
         security = await self._authorize(user, "SET_CONNECTION_WRITE_CREDENTIALS", name)

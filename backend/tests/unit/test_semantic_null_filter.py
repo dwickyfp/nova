@@ -15,6 +15,7 @@ from app.modules.agents.semantic.planning import SemanticFilter, SemanticPlan, S
 from tests.unit.test_semantic_intelligence import sales_model
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(("operator", "predicate"), [
     ("!=", "`orders`.`city` IS NOT NULL"),
     ("=", "`orders`.`city` IS NULL"),
@@ -30,6 +31,7 @@ def test_a_missing_value_filter_compiles_to_is_null(operator, predicate):
     assert "= NULL" not in sql and "!= NULL" not in sql
 
 
+@pytest.mark.requires_gateway
 def test_an_ordering_comparison_with_a_missing_value_is_refused():
     plan = SemanticPlan(metrics=("total_revenue",),
                         filters=(SemanticFilter("city", ">", None),))

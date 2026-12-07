@@ -23,55 +23,6 @@ from app.modules.agents.metadata_repository import agent_metadata
 class AgentMetadataUnavailable(RuntimeError):
     """Scoped agent access could not be verified."""
 
-#: One row per agent. Only configuration; the behavioral contract is assembled
-#: by ``service``/``prompt`` from these fields at run time.
-AGENTS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENTS (
-    agent_id                   VARCHAR(64) NOT NULL,
-    owner_name                 VARCHAR(128) NOT NULL,
-    database_name              VARCHAR(128),
-    schema_name                VARCHAR(128),
-    name                       VARCHAR(128) NOT NULL,
-    description                TEXT,
-    avatar                     VARCHAR(256),
-    color                      VARCHAR(32),
-    model_provider_id          VARCHAR(64),
-    model_name                 VARCHAR(128),
-    instructions_response      TEXT,
-    instructions_orchestration TEXT,
-    response_style             VARCHAR(64),
-    sample_questions           JSON,
-    budget_seconds             INT,
-    budget_tokens              INT,
-    tool_not_accessible        VARCHAR(16),
-    default_tools              JSON,
-    default_skills             JSON,
-    discoverable_skills        JSON,
-    compiled_instructions      JSON,
-    harness_mode               VARCHAR(16),
-    policy                     VARCHAR(32),
-    semantic_model_id          VARCHAR(64),
-    semantic_model_ids         JSON,
-    semantic_view_ids          JSON,
-    visibility                 VARCHAR(16),
-    created_at                 DATETIME NOT NULL,
-    updated_at                 DATETIME NOT NULL,
-    resource_bindings          JSON,
-    config_revision            VARCHAR(64),
-    budget_profile             VARCHAR(16),
-    release_manifest_id        VARCHAR(64),
-    harness_policy             JSON
-) PRIMARY KEY(agent_id)
-DISTRIBUTED BY HASH(agent_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-#: Historical bindings remain readable for the one-time View migration.
-#: New agent writes use ``semantic_view_ids`` only.
-AGENTS_SEMANTIC_IDS_DDL = "ALTER TABLE NOVA_SYSTEM.CONFIG_AGENTS ADD COLUMN semantic_model_ids JSON"
-AGENTS_SEMANTIC_VIEW_IDS_DDL = (
-    "ALTER TABLE NOVA_SYSTEM.CONFIG_AGENTS ADD COLUMN semantic_view_ids JSON"
-)
 
 AGENT_INTELLIGENCE_COLUMNS = (
     ("resource_bindings", "JSON"),
@@ -84,34 +35,6 @@ AGENT_INTELLIGENCE_COLUMNS = (
     ("harness_policy", "JSON"),
 )
 
-#: One row per user-defined skill (SKILL.md compatible). ``body`` is the whole
-#: playbook; it is screened for credential shapes before insert.
-AGENT_SKILLS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_SKILLS (
-    skill_id    VARCHAR(64) NOT NULL,
-    owner_name  VARCHAR(128) NOT NULL,
-    name        VARCHAR(128) NOT NULL,
-    description VARCHAR(1024),
-    body        TEXT,
-    scope       VARCHAR(16),
-    created_at  DATETIME NOT NULL,
-    updated_at  DATETIME NOT NULL
-) PRIMARY KEY(skill_id)
-DISTRIBUTED BY HASH(skill_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-SKILL_BODY_CHUNKS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_SKILL_BODY_CHUNKS (
-    skill_id VARCHAR(64) NOT NULL,
-    revision VARCHAR(64) NOT NULL,
-    part_index INT NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    content VARCHAR(65533) NOT NULL
-) PRIMARY KEY(skill_id, revision, part_index)
-DISTRIBUTED BY HASH(skill_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 
 #: Columns returned for an agent, in a stable order.
 _AGENT_COLUMNS = (
@@ -146,89 +69,6 @@ _TOOL_COLUMNS = (
     "created_at, updated_at, annotations"
 )
 
-
-#: One row per registered MCP server. A server is a connection descriptor: a
-#: name, a transport (``stdio`` | ``http`` | ``sse``), an endpoint/command, and
-#: optional headers/args. Credentials (if any) are handled by the operator's
-#: environment, never stored here.
-MCP_SERVERS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_MCP_SERVERS (
-    server_id   VARCHAR(64) NOT NULL,
-    owner_name  VARCHAR(128) NOT NULL,
-    name        VARCHAR(128) NOT NULL,
-    description TEXT,
-    transport   VARCHAR(16) NOT NULL,
-    endpoint    VARCHAR(1024),
-    command     VARCHAR(1024),
-    args        JSON,
-    is_active   BOOLEAN NOT NULL DEFAULT "true",
-    last_status VARCHAR(32),
-    created_at  DATETIME NOT NULL,
-    updated_at  DATETIME NOT NULL
-) PRIMARY KEY(server_id)
-DISTRIBUTED BY HASH(server_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-#: One row per tool exposed by a registry source. ``source`` is ``builtin`` for
-#: LakeSpace's own tools, or ``mcp:<server_id>`` for a tool discovered from an MCP
-#: server. ``input_schema`` is the JSON Schema the model is given.
-TOOLS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_TOOLS (
-    tool_id      VARCHAR(64) NOT NULL,
-    owner_name   VARCHAR(128) NOT NULL,
-    name         VARCHAR(128) NOT NULL,
-    description  TEXT,
-    source       VARCHAR(160) NOT NULL,
-    input_schema JSON,
-    is_enabled   BOOLEAN NOT NULL DEFAULT "true",
-    created_at   DATETIME NOT NULL,
-    updated_at   DATETIME NOT NULL
-) PRIMARY KEY(tool_id)
-DISTRIBUTED BY HASH(tool_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-
-#: Access control: which StarRocks roles may use an agent. ``grant`` records
-#: whether the role got USAGE or also OWNERSHIP, mirroring StarRocks' own
-#: privilege names so Verify Access can compare like for like.
-AGENT_ROLES_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_ROLES (
-    agent_id    VARCHAR(64) NOT NULL,
-    role_name   VARCHAR(128) NOT NULL,
-    owner_name  VARCHAR(128) NOT NULL,
-    grant_type  VARCHAR(32) NOT NULL,
-    verified_fingerprint VARCHAR(64),
-    verified_at DATETIME,
-    created_at  DATETIME NOT NULL,
-    updated_at  DATETIME NOT NULL
-) PRIMARY KEY(agent_id, role_name)
-DISTRIBUTED BY HASH(agent_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-#: Custom tools defined in LakeSpace. Two kinds:
-#:   * ``function`` — a StarRocks FUNCTION/UDF, called as ``SELECT fn(args)``.
-#:   * ``procedure`` — a LakeSpace-side SQL procedure: an ordered list of statements
-#:     with named parameters, since StarRocks has no callable stored procedure.
-#: ``definition`` holds the kind-specific body (SQL text, parameter list).
-CUSTOM_TOOLS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_CUSTOM_TOOLS (
-    tool_id     VARCHAR(64) NOT NULL,
-    owner_name  VARCHAR(128) NOT NULL,
-    name        VARCHAR(128) NOT NULL,
-    description TEXT,
-    kind        VARCHAR(16) NOT NULL,
-    database_name VARCHAR(128),
-    function_name VARCHAR(256),
-    definition  JSON,
-    created_at  DATETIME NOT NULL,
-    updated_at  DATETIME NOT NULL
-) PRIMARY KEY(tool_id)
-DISTRIBUTED BY HASH(tool_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
@@ -391,7 +231,6 @@ def _usage_actor(
             or actor.security_context_version != int(security_context_version)):
         raise MetadataPermissionDenied()
     return actor
-
 
 
 def _usage_row(row: dict[str, Any]) -> dict:

@@ -25,8 +25,9 @@ def no_app_grammar(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("the app grammar is not used for gateway task statements")
 
-    monkeypatch.setattr("app.sql_frontend.parser.parse_statement", refuse)
-    monkeypatch.setattr("app.modules.query.dialect.parser.parse_sql", refuse)
+    # The app has no grammar (W5 R11); nothing local may parse a task again.
+    monkeypatch.setattr("app.modules.task_orchestration.ddl.parse_create_task", refuse,
+                        raising=False)
 
 
 def _definition(**changes) -> TaskDefinition:
@@ -151,12 +152,12 @@ async def _apply(item):
 async def test_create_persists_the_lowered_task_as_the_caller(monkeypatch, repository) -> None:
     saved = []
 
-    async def persist(task, *, created_by, owner_role, route_stream_body, bind_streams):
-        saved.append((task.qualified_name, created_by, owner_role, route_stream_body))
+    async def persist(task, *, created_by, owner_role, bind_streams):
+        saved.append((task.qualified_name, created_by, owner_role))
 
     monkeypatch.setattr("app.modules.task_orchestration.lowering.persist_lowered_task", persist)
     summary = await _apply(_item(task=_definition(name="nightly")))
-    assert saved == [("etl.public.nightly", "alice", "etl", False)]
+    assert saved == [("etl.public.nightly", "alice", "etl")]
     assert "saved" in summary
     assert "already exists" in await _apply(_item(task=_definition(if_not_exists=True)))
     with pytest.raises(TaskLoweringError, match="drop the task first"):

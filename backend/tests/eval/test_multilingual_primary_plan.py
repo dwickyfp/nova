@@ -4,8 +4,9 @@ The turn planner routes the turn, fills the intent frame, and writes the first
 query's plan in one call. The loop runs that query before the first model call,
 and the user's own constraints (here "top 3", read from Japanese) hold.
 """
-
 from __future__ import annotations
+
+import pytest
 
 from app.modules.assistant.service import AssistantLoop
 from app.modules.assistant.state import AssistantThread
@@ -16,6 +17,7 @@ from tests.unit.test_semantic_llm_planner import _context, _plan, setup_tool
 QUESTION = "今年売上上位3都市"
 
 
+@pytest.mark.requires_gateway
 async def test_japanese_top_three_runs_the_planned_query_and_answers_once(monkeypatch):
     tool, tool_planner, execute = setup_tool(monkeypatch)
     registry = ToolRegistry()

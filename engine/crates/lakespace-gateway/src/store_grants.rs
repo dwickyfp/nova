@@ -44,8 +44,8 @@ use lakespace_policy::provider::object_of;
 use lakespace_policy::{Governance, LakeSpacePolicy, Object, ScopedKind, TableName};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
-    Actor, GrantLookup, GrantOn, GrantRow, PolicyChange, Privilege, PrivilegeChange, Securable,
-    TablePolicy,
+    Actor, GrantLookup, GrantOn, GrantRow, Inspection, PolicyChange, Privilege, PrivilegeChange,
+    Securable, TablePolicy,
 };
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
@@ -671,6 +671,26 @@ impl GrantLookup for StoreGrants {
     /// From the snapshot, which must be fresh: each grant to `role`, an
     /// object grant under the live name of its object ID (left out when the
     /// object is gone).
+    /// An administrator role reads a role's access with the policies'
+    /// expressions; a role that holds `role` reads it without them.
+    async fn inspection(&self, role: &str, actor: &Actor) -> Result<Inspection> {
+        let policy = self.current().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the privileges of the policy store are not loaded",
+            )
+        })?;
+        Ok(
+            if ADMINISTRATORS.contains(&actor.role.to_lowercase().as_str()) {
+                Inspection::Expressions
+            } else if policy.may_list(&actor.role, role) {
+                Inspection::Effects
+            } else {
+                Inspection::Refused
+            },
+        )
+    }
+
     async fn grants_to(&self, role: &str, actor: &Actor) -> Result<Vec<GrantRow>> {
         let policy = self.current().ok_or_else(|| {
             LakeSpaceError::new(
@@ -1113,6 +1133,19 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(e.code, ErrorCode::PermissionDenied);
+        // SHOW EFFECTIVE ACCESS follows the same rule, with the policies'
+        // expressions for an administrator role only.
+        for (who, seen) in [
+            ("securityadmin", Inspection::Expressions),
+            ("analyst", Inspection::Effects),
+            ("outsider", Inspection::Refused),
+        ] {
+            assert_eq!(
+                grants.inspection("reader", &actor(who)).await.unwrap(),
+                seen,
+                "{who}"
+            );
+        }
     }
 
     /// [`Catalog`], where the table is a view.

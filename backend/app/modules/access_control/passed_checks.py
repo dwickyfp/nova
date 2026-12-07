@@ -1,7 +1,7 @@
 """Identical access checks that run at the same time share one run.
 
 Some checks repeat across the parallel requests of one page load and each costs
-a Ranger round trip and an engine plan: an agent's dependency check
+a policy store round trip and an engine plan: an agent's dependency check
 (:func:`app.modules.agents.access.has_verified_access`) and a Semantic View's
 source check. Concurrent callers with the same key wait for one run of the
 check and all get its answer.

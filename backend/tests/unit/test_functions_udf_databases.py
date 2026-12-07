@@ -15,6 +15,7 @@ import asyncmy.errors
 import pytest
 
 from app.modules.functions.service import FunctionService
+from tests.unit.single_engine import starrocks_path
 
 COLUMNS = ["Signature", "Return Type", "Function Type", "Intermediate Type", "Properties"]
 GLOBAL = [("ai_complete(VARCHAR)", "VARCHAR", "SQL", "NULL", "concat(...)")]
@@ -89,6 +90,7 @@ def engine(monkeypatch):
     return executed, fail
 
 
+@starrocks_path
 async def test_lists_global_and_database_functions_with_parsed_signatures(engine):
     functions, databases = await FunctionService().list_udfs_with_databases()
     assert databases == ["analytics", "reporting", "we`ird"]
@@ -100,6 +102,7 @@ async def test_lists_global_and_database_functions_with_parsed_signatures(engine
     assert len(functions) == 5
 
 
+@starrocks_path
 async def test_never_issues_the_unqualified_listing(engine):
     executed, _ = engine
     await FunctionService().list_udfs_with_databases()
@@ -107,6 +110,7 @@ async def test_never_issues_the_unqualified_listing(engine):
     assert "SHOW FULL FUNCTIONS FROM `we``ird`" in executed
 
 
+@starrocks_path
 async def test_filter_narrows_functions_but_keeps_every_choice(engine):
     functions, databases = await FunctionService().list_udfs_with_databases(
         database="reporting"
@@ -115,11 +119,13 @@ async def test_filter_narrows_functions_but_keeps_every_choice(engine):
     assert databases == ["analytics", "reporting", "we`ird"]
 
 
+@starrocks_path
 async def test_database_without_functions_is_not_a_choice(engine):
     _, databases = await FunctionService().list_udfs_with_databases()
     assert "empty_db" not in databases and "" not in databases
 
 
+@starrocks_path
 async def test_database_dropped_during_scan_is_skipped(engine):
     _, fail = engine
     fail["SHOW FULL FUNCTIONS FROM `reporting`"] = asyncmy.errors.OperationalError(
@@ -130,6 +136,7 @@ async def test_database_dropped_during_scan_is_skipped(engine):
     assert "fmt_it" not in {f.name for f in functions}
 
 
+@starrocks_path
 async def test_other_engine_failures_propagate(engine):
     _, fail = engine
     fail["SHOW FULL FUNCTIONS FROM `analytics`"] = asyncmy.errors.OperationalError(
@@ -139,6 +146,7 @@ async def test_other_engine_failures_propagate(engine):
         await FunctionService().list_udfs_with_databases()
 
 
+@starrocks_path
 async def test_list_udfs_returns_only_the_functions(engine):
     functions = await FunctionService().list_udfs(database="analytics")
     assert [f.name for f in functions] == ["score_it", "bucket_it"]

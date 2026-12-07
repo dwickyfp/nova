@@ -346,7 +346,6 @@ async def test_open_lakespace_session_signs_one_identity_and_opens_its_session(
         ("(SELECT 1)", True),
         ("DESC t", True),
         ("LIST @sales.public.landing/orders", True),
-        ("GET @sales.public.landing/orders/q4.csv", True),
         ("INSERT INTO t VALUES (1)", False),
         ("USE sales", False),
         ("", False),
@@ -371,8 +370,9 @@ class StandInEngine(lakespace.LakeSpaceEngine):
     """The LakeSpace engine on the stand-in, which accepts one fixed assertion."""
 
     def __init__(self, server, client, system=None) -> None:
-        super().__init__(client, AssertionKey("k1", Ed25519PrivateKey.generate()),
-                         system=system or object())  # type: ignore[arg-type]
+        super().__init__(client, AssertionKey("k1", Ed25519PrivateKey.generate()))
+        if system is not None:
+            self._system_admin = system.admin  # type: ignore[method-assign]
         self.server = server
         self.identities: list = []
 
@@ -502,18 +502,10 @@ async def test_the_binder_refuses_a_gateway_kind_it_does_not_know(server, client
 def test_engine_surface_outside_user_data(server, client) -> None:
     from unittest.mock import MagicMock
 
-    from app.modules.query.repository import QueryResult
-
     system = MagicMock()
     engine = StandInEngine(server, client, system)
     assert engine.admin("system_metadata") is system.admin.return_value
     system.admin.assert_called_once_with("system_metadata")
-    schema = engine.output_schema(
-        QueryResult(columns=["n", "s"], column_types=("BIGINT", "VARCHAR"))
-    )
-    assert [(c.name, c.ordinal, c.sql_type.kind) for c in schema] == [
-        ("n", 1, "INTEGER"), ("s", 2, "VARCHAR")
-    ]
     with pytest.raises(StarRocksError):
         engine.adopt_authenticated("alice", None, None)  # type: ignore[arg-type]
 
@@ -534,39 +526,6 @@ async def test_capabilities_keep_every_optional_feature_off(server, client) -> N
 )
 def test_arrow_types_read_as_sql_types(arrow, sql) -> None:
     assert lakespace._sql_type(arrow) == sql
-
-
-async def test_the_executor_hands_a_lakespace_session_its_own_statements(server, session) -> None:
-    from unittest.mock import MagicMock
-
-    from app.modules.query.repository import QueryRepository, _runs_its_own_statements
-    from app.sql_frontend.engine.starrocks import StarRocksSession
-
-    result = await QueryRepository().execute_as_user(
-        "SELECT * FROM orders", "alice", "", role="ANALYST", connected=session
-    )
-    assert result.row_count == 5
-    # Only the statement itself reaches LakeSpace: no SET ROLE or profile variables.
-    assert server.statements == [("CommandStatementQuery", "SELECT * FROM orders")]
-    assert not _runs_its_own_statements(StarRocksSession("alice", object()))
-    assert not _runs_its_own_statements(MagicMock())  # a double answers every attribute
-
-
-def test_the_binder_catalog_comes_from_the_current_engine(monkeypatch) -> None:
-    from unittest.mock import MagicMock
-
-    from app.modules.query import service
-    from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
-    from app.sql_frontend.context import ExecutionContext
-    from app.sql_frontend.engine import selection
-
-    context = ExecutionContext(username="alice")
-    provider = service._engine_catalog(MagicMock(), context, lambda: "")
-    assert isinstance(provider, StarRocksCatalogProvider)  # unchanged on StarRocks
-    other = MagicMock()
-    monkeypatch.setattr(selection, "_ENGINE", other)
-    assert service._engine_catalog(MagicMock(), context, lambda: "") is \
-        other.catalog.return_value
 
 
 async def test_a_refused_assertion_reads_as_an_engine_refusal(server, client) -> None:
@@ -844,3 +803,22 @@ async def test_a_refused_service_assertion_reads_as_an_engine_refusal(
 def test_acting_as_names_an_owner_and_a_typed_work_reference(fields) -> None:
     with pytest.raises(ServicePrincipalRefused):
         ActingAs(**fields)
+
+
+def test_only_a_syntax_analysis_session_opens_without_the_time_zone(monkeypatch, client) -> None:
+    """The gateway answers a syntax analysis session nothing but analysis, so
+    it must not be sent ``ALTER SESSION SET TIMEZONE`` when it opens."""
+    from app.sql_frontend.engine.assertion import SYNTAX_ANALYSIS, TASK_WORKER_IMPERSONATION
+
+    opened: dict[str, str | None] = {}
+
+    def record(*_args, purpose, time_zone=None, **_kwargs):
+        opened[purpose] = time_zone
+        return object()
+
+    monkeypatch.setattr(lakespace, "open_lakespace_session", record)
+    monkeypatch.setattr("app.core.database.configured_timezone", lambda: "Asia/Jakarta")
+    engine = lakespace.LakeSpaceEngine(client, AssertionKey("k1", Ed25519PrivateKey.generate()))
+    for purpose in (SYNTAX_ANALYSIS, TASK_WORKER_IMPERSONATION):
+        engine._open_service("svc", "svc_role", purpose, None)
+    assert opened == {SYNTAX_ANALYSIS: None, TASK_WORKER_IMPERSONATION: "Asia/Jakarta"}

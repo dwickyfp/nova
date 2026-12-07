@@ -49,8 +49,6 @@ product behavior unless it says so.
 - [StarRocks → Iceberg v3 table migration](TABLE_MIGRATION.md): cutover
   tooling that maps tables exactly or reports them, and verifies each copy
   by row count and content digest (ADR-003 D4).
-- [Ranger → LakeSpace policy migration](RANGER_POLICY_MIGRATION.md): cutover tooling
-  that translates Ranger roles and policies exactly or reports them (ADR-003 D1.6).
 
 ## Phase C1 status
 

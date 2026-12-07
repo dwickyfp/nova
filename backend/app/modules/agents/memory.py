@@ -34,22 +34,6 @@ from app.modules.intelligence.contracts import (
 
 logger = logging.getLogger(__name__)
 
-MEMORY_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_MEMORIES (
-    memory_id VARCHAR(64) NOT NULL,
-    user_name VARCHAR(128) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    fact_key VARCHAR(160) NOT NULL,
-    fact TEXT NOT NULL,
-    source_quote VARCHAR(512) NOT NULL,
-    source_thread_id VARCHAR(64) NOT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
-) PRIMARY KEY(memory_id)
-DISTRIBUTED BY HASH(memory_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 
 _SECRET = re.compile(
     r"\b(?:password|passwd|api[_ -]?key|secret[_ -]?key|access[_ -]?token|bearer)\b"

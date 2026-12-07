@@ -20,6 +20,10 @@ to preserve saved provider credentials across backend restarts.
 
 ## Reproduce locally
 
+The seed and Python verification scripts below ran on the StarRocks and Ranger
+stack. They were removed with Ranger in W5 and have no LakeSpace engine
+replacement yet; the steps are kept as a record of the earlier acceptance.
+
 Start the StarRocks, Ranger, proxy, and backend stack. With the backend container
 running, copy the fixture and credentials into it, then seed the data and policy:
 

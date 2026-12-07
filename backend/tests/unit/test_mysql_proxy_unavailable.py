@@ -5,8 +5,10 @@ import pytest
 
 from app.proxy.auth import AuthenticationError
 from app.proxy.server import MySQLProxyServer
+from tests.unit.single_engine import starrocks_path
 
 
+@starrocks_path
 async def test_unavailable_engine_login_is_a_valid_initial_error_packet(monkeypatch):
     monkeypatch.setattr(
         "app.proxy.connection.open_starrocks_login",

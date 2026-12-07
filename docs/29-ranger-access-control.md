@@ -1,5 +1,9 @@
 # Module 29: Ranger Access Control
 
+> **Historical.** Ranger was removed on 2026-12-07 (W5). Access Control now runs on the
+> [policy store](architecture/native-engine/POLICY_STORE.md) and the gateway enforces it.
+> This page records the earlier design only.
+
 > LakeSpace manages authorization centrally in Apache Ranger while StarRocks roles remain session markers.
 
 ---
@@ -168,12 +172,8 @@ Pinned components:
 | Nashorn expression engine | 15.4, SHA-256 `6f816e84dfd63a81d4eaa7829c08337bbaff3ec683ff3bf6bbd90d017a00dc6f` |
 | ASM Commons | 9.4, SHA-256 `0c128a9ec3f33c98959272f6d16cf14247b508f58951574bcdbd2b56d6326364` |
 
-The repository patch is `patches/starrocks/4.1.4-ranger-active-role.patch`.
-Verify it against a clean upstream checkout:
-
-```bash
-./patches/starrocks/verify.sh
-```
+The StarRocks FE patches were removed from the repository with StarRocks
+(W5, 2026-12-07); LakeSpace is the only engine.
 
 Mask policies accept only the mask types that service definition declares:
 `MASK`, `MASK_HASH`, `MASK_NULL`, `MASK_NONE`, `MASK_DATE_SHOW_YEAR`, and

@@ -24,7 +24,7 @@ from app.modules.query.worksheet_session import (
     FAILED_TRANSACTION_ROLLED_BACK,
     OPEN_TRANSACTION_ROLLED_BACK,
 )
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
@@ -65,8 +65,7 @@ def lake(tmp_path, monkeypatch):
         ],
     }
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
-        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
-                            system=starrocks.StarRocksEngine())
+        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         try:
             yield schema, table

@@ -571,6 +571,10 @@ impl Analyzer<'_> {
                     ShowGrants::ToUser(u) => {
                         self.ident(ObjectKind::User, u, Access::Read);
                     }
+                    ShowGrants::Effective { role, table } => {
+                        self.ident(ObjectKind::Role, role, Access::Read);
+                        self.object(Some(ObjectKind::Table), table, Access::Read);
+                    }
                 }
                 READS
             }

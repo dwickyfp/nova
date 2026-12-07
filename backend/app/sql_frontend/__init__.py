@@ -1,1 +1,1 @@
-"""LakeSpace's SQL semantics and execution planning above the StarRocks engine."""
+"""The LakeSpace engine port, statement effects and the shared SQL types."""

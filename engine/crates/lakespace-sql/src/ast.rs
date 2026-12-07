@@ -750,6 +750,12 @@ pub enum ShowGrants {
     ToRole(Ident),
     ToUser(Ident),
     OfRole(Ident),
+    /// `SHOW EFFECTIVE ACCESS TO ROLE role ON TABLE table`: what the role
+    /// may do with the table, through every grant, ownership and policy.
+    Effective {
+        role: Ident,
+        table: ObjectName,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1181,6 +1187,9 @@ impl fmt::Display for Statement {
                 ShowGrants::ToRole(r) => write!(f, "SHOW GRANTS TO ROLE {r}"),
                 ShowGrants::ToUser(u) => write!(f, "SHOW GRANTS TO USER {u}"),
                 ShowGrants::OfRole(r) => write!(f, "SHOW GRANTS OF ROLE {r}"),
+                ShowGrants::Effective { role, table } => {
+                    write!(f, "SHOW EFFECTIVE ACCESS TO ROLE {role} ON TABLE {table}")
+                }
             },
             Statement::Describe(d) => match d {
                 Describe::Object(k, n) => write!(f, "DESCRIBE {k} {n}"),

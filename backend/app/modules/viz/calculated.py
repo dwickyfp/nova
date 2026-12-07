@@ -26,9 +26,9 @@ from app.modules.viz.calc.analyzer import CalcInfo, DataType, Resolver, _Checker
 from app.modules.viz.calc.functions import FUNCTIONS
 from app.modules.viz.calc.lower import Lowerer
 from app.modules.viz.calc.syntax import CalcError, Node
-from app.sql_frontend.binding.starrocks import _identifier
 from app.sql_frontend.errors import SemanticError
 
+from .aggregate import _identifier
 from .contracts.charts import ChartDefinition, Measure
 from .contracts.common import LogicalType
 from .contracts.dashboards import CalculatedField, DashboardDefinition, WhatIfParameter

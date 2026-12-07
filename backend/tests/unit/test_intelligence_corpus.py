@@ -25,6 +25,7 @@ def test_corpus_counts_categories_languages_and_separation():
     assert not any("holdout" in row.content.lower() for row in learning)
 
 
+@pytest.mark.requires_gateway
 def test_expected_metric_plans_compile_without_using_gold_sql():
     model = SemanticModelIR.from_ossie(
         apply_changes(
@@ -68,6 +69,7 @@ def test_frozen_holdout_tampering_is_rejected(tmp_path):
         read_frozen_corpora(destination, manifest)
 
 
+@pytest.mark.requires_gateway
 def test_qualified_dimension_alias_survives_grouping_and_ordering():
     model = SemanticModelIR.from_ossie(starter_definition())
     plan = SemanticPlan.from_dict(

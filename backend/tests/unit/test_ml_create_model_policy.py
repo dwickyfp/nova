@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.core.exceptions import StarRocksError
 from app.modules.ml_engine.service import MLEngineService
 from app.sql_frontend.engine.lakespace import LakeSpaceSession, ModelCreationRefused
+from tests.unit.single_engine import starrocks_path
 
 REFUSAL = "SQL error: role analyst lacks CREATE MODEL (LAKESPACE_PERMISSION_DENIED, SQLSTATE 42501)"
 
@@ -138,6 +139,7 @@ async def test_a_session_that_is_not_the_gateway_s_fails_closed(service, monkeyp
     service._check_named_columns.assert_not_awaited()
 
 
+@starrocks_path
 async def test_starrocks_is_not_asked(service, monkeypatch):
     engine = _engine(monkeypatch, by_identity=False)
     with pytest.raises(Stop):
@@ -164,7 +166,9 @@ def test_the_train_endpoint_answers_a_refusal_with_403(monkeypatch):
         "train_model",
         AsyncMock(side_effect=ModelCreationRefused(REFUSAL)),
     )
-    monkeypatch.setattr("app.modules.ml_engine.router.session_password", lambda _: "")
+    monkeypatch.setattr("app.modules.ml_engine.router.session_password", lambda _: "",
+        raising=False,
+    )
 
     async def caller():
         return {

@@ -3,12 +3,12 @@
 Pure logic: SQL rendering for both tool kinds, literal safety, and the
 structural registration of custom tools. No engine, no network.
 """
-
 from __future__ import annotations
 
 from app.modules.agents.registry import add_custom_tools
 from app.modules.agents.tools.custom_tool import CustomToolRunner, _literal
 from app.modules.assistant.tools import ToolInvocation, ToolRegistry
+from tests.unit.single_engine import starrocks_path
 
 
 def test_literal_quotes_and_escapes_strings() -> None:
@@ -106,6 +106,7 @@ async def test_add_custom_tools_registers_selected(monkeypatch) -> None:
     assert registry.get("custom_OTHER") is None
 
 
+@starrocks_path
 async def test_run_output_mode_reports_no_rows(monkeypatch) -> None:
     """output_mode='run' returns a status line, not the result rows."""
 
@@ -149,6 +150,7 @@ async def test_run_output_mode_reports_no_rows(monkeypatch) -> None:
     assert "|" not in outcome.summary
 
 
+@starrocks_path
 async def test_configured_sql_data_and_catalog_have_distinct_evidence(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock

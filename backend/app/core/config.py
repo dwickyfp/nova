@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -302,13 +302,6 @@ class Settings(BaseSettings):
     # Public Ed25519 callback keys scoped to this deployment and gateway workload.
     LAKESPACE_GATEWAY_CALLBACK_KEYS: dict[str, str] = Field(default_factory=dict)
     LAKESPACE_TENANT: str = ""
-    #: The engine this deployment runs governed SQL on (``current_engine()``).
-    #: ``starrocks`` until the W5 cutover. ``nova`` runs caller sessions on the
-    #: Rust gateway (docs/architecture/production-refactor/
-    #: ENGINE_PORT_CUTOVER_AUDIT.md lists which paths serve it) and needs the
-    #: gateway location and the assertion key above; a process refuses to
-    #: start without them.
-    LAKESPACE_ENGINE: Literal["starrocks", "nova"] = "starrocks"
     #: The gateway's Flight SQL endpoint on the internal network:
     #: ``grpc+tls://host:port``. Plain ``grpc://`` is accepted for a loopback
     #: host only.
@@ -317,22 +310,6 @@ class Settings(BaseSettings):
     #: to. Empty uses the system's trusted roots.
     LAKESPACE_GATEWAY_TLS_ROOT_CERTS: str = ""
     LAKESPACE_GATEWAY_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=600)
-
-    # --- Centralized authorization (Apache Ranger) ---
-    # Ranger is always on: every session activates exactly one named role and
-    # user data access is governed by Ranger policies through the patched FE.
-    RANGER_ADMIN_URL: str = "http://localhost:6080"
-    RANGER_SERVICE_NAME: str = "nova_starrocks"
-    RANGER_USERNAME: str = "admin"
-    RANGER_PASSWORD: str = ""
-    RANGER_TLS_VERIFY: bool = True
-    RANGER_CONNECT_TIMEOUT_SECONDS: float = 3.0
-    RANGER_READ_TIMEOUT_SECONDS: float = 10.0
-    RANGER_MAX_RETRIES: int = 2
-    RANGER_RETRY_BACKOFF_SECONDS: float = 0.25
-    RANGER_RETRY_MAX_BACKOFF_SECONDS: float = 2.0
-    RANGER_MANAGED_POLICY_PREFIX: str = "nova-managed"
-    RANGER_POLICY_PROPAGATION_SECONDS: float = 30.0
 
     # --- Internal machine-to-machine channel (/api/v1/internal/*) ---
     # Pre-shared secret for callers with no LakeSpace session (e.g. the Java UDF
@@ -412,7 +389,7 @@ class Settings(BaseSettings):
     NOTEBOOK_PACKAGE_INDEX_HOSTS: str = "pypi.org,files.pythonhosted.org"
     # ── LakeSpace Streams (docs/sql_docs/13-nova-streams.md) ────────────────────
     #: The dedicated account that commits captured writes to stream sources
-    #: together with their change journal (scripts/provision_stream_writer.py).
+    #: together with their change journal on StarRocks.
     #: Unset means Streams cannot be created (fail closed).
     STREAM_WRITER_USER: str = ""
     STREAM_WRITER_PASSWORD: str = ""
@@ -420,7 +397,7 @@ class Settings(BaseSettings):
     #: How long a process trusts its list of stream sources and stream names.
     #: Registration waits this long before taking a source's baseline.
     STREAM_REGISTRY_CACHE_SECONDS: float = Field(default=3.0, ge=0.5, le=60)
-    #: How long registration waits for Ranger to grant the writer a new source.
+    #: How long registration waits until the writer can read a new source.
     STREAM_WRITER_GRANT_WAIT_SECONDS: float = Field(default=120.0, ge=5, le=900)
     #: How long a write waits for another captured write to the same source.
     STREAM_WRITE_LOCK_WAIT_SECONDS: float = Field(default=30.0, ge=1, le=600)
@@ -568,30 +545,11 @@ class WorkspaceStorageConfig:
     base_prefix: str = "workspaces"
 
 
-@dataclass(frozen=True)
-class EngineConfig:
-    deployment_mode: str | None = None
-    feature_overrides: tuple[tuple[str, bool], ...] = ()
-
-    @classmethod
-    def from_mapping(cls, config: dict[str, Any]) -> EngineConfig:
-        from app.sql_frontend.capabilities.starrocks import validate_overrides
-
-        mode = config.get("deployment_mode")
-        if mode not in {None, "shared_data", "shared_nothing"}:
-            raise ValueError("Invalid SQL frontend engine deployment mode")
-        overrides = config.get("feature_overrides", {})
-        if not isinstance(overrides, dict):
-            raise ValueError("Engine feature overrides must be a mapping")
-        validate_overrides(overrides)
-        return cls(mode, tuple(sorted(overrides.items())))
-
 
 @dataclass(frozen=True)
 class LakeSpaceAppConfig:
     storage_connections: dict[str, StorageConnectionConfig]
     workspace: WorkspaceStorageConfig
-    engine: EngineConfig = field(default_factory=EngineConfig)
 
 
 _ENV_PATTERN = re.compile(r"\$\{([^}]+)\}")
@@ -693,15 +651,11 @@ def load_lakespace_app_config() -> LakeSpaceAppConfig:
     return LakeSpaceAppConfig(
         storage_connections=storage_connections,
         workspace=workspace,
-        engine=EngineConfig.from_mapping(parsed.get("sql_frontend", {}).get("engine", {})),
     )
 
 
 def reload_lakespace_app_config() -> LakeSpaceAppConfig:
-    from app.sql_frontend.capabilities.starrocks import capability_provider
-
     load_lakespace_app_config.cache_clear()
-    capability_provider.invalidate()
     return load_lakespace_app_config()
 
 

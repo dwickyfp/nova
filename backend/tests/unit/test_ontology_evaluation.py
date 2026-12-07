@@ -30,6 +30,7 @@ from app.modules.ontology.evaluation.service import (
 from app.modules.ontology.grounding import Grounding
 from tests.benchmark.retail_field.views import VIEWS
 from tests.unit._ontology import ADMIN, FakeRepository, user
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_ontology_derived import lab_catalog
 
 pytestmark = pytest.mark.usefixtures("fake_metadata_db")
@@ -119,6 +120,7 @@ def test_breakdowns_skip_keys_coordinates_and_amounts():
     assert all("[" in label for _, label in gold.breakdowns(ir, "net_revenue"))
 
 
+@pytest.mark.requires_gateway
 def test_intents_are_deterministic_and_valid_for_every_lab_view():
     from app.modules.agents.semantic.compiler import SemanticCompiler
     from app.modules.agents.semantic.planning import validate_plan
@@ -280,6 +282,7 @@ def lab(monkeypatch):
     return Lab(monkeypatch)
 
 
+@pytest.mark.requires_gateway
 async def test_a_gold_set_has_answerable_unanswerable_and_ambiguous_cases(lab):
     await lab.compile()
     run = await lab.service.start_gold(
@@ -310,6 +313,7 @@ async def test_a_gold_set_has_answerable_unanswerable_and_ambiguous_cases(lab):
     assert second.version == 2
 
 
+@starrocks_path
 async def test_rejected_cases_never_enter_the_gold_set(monkeypatch):
     lab = Lab(monkeypatch)
     lab.model.verdicts = {}
@@ -392,6 +396,7 @@ def fake_grounding(monkeypatch):
     monkeypatch.setattr(grounding_module, "ground", ground)
 
 
+@pytest.mark.requires_gateway
 async def test_answer_runs_measure_the_ontology_against_the_same_cases(lab, monkeypatch):
     await lab.compile()
     gold_run = await lab.finish(
@@ -461,6 +466,7 @@ async def test_answer_runs_measure_the_ontology_against_the_same_cases(lab, monk
     assert "Answer accuracy needs a completed run with the ontology" not in shown["not_measured"]
 
 
+@pytest.mark.requires_gateway
 async def test_claims_are_audited_by_stratum_with_calibration_and_kappa(monkeypatch):
     lab = Lab(monkeypatch)
     await lab.compile()
@@ -520,6 +526,7 @@ async def test_only_administrators_start_runs_and_only_the_starter_advances(lab)
     assert missing.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 async def test_an_external_reviewer_can_reject_a_gold_case(lab):
     await lab.compile()
     await lab.finish(
@@ -542,6 +549,7 @@ async def test_an_external_reviewer_can_reject_a_gold_case(lab):
     assert again.status == "REJECTED" and again.reviews[-1].reviewer == "claude-opus-5.5"
 
 
+@pytest.mark.requires_gateway
 async def test_the_overview_shows_only_what_was_measured(lab):
     await lab.compile()
     empty = await overview(ADMIN, lab.service)
@@ -554,6 +562,7 @@ async def test_the_overview_shows_only_what_was_measured(lab):
     assert len(measured["not_measured"]) == 3
 
 
+@pytest.mark.requires_gateway
 async def test_a_case_that_breaks_is_recorded_not_fatal(lab, monkeypatch):
     await lab.compile()
     await lab.finish(
@@ -581,6 +590,7 @@ async def test_a_case_that_breaks_is_recorded_not_fatal(lab, monkeypatch):
     assert run.summary["answer_accuracy"]["successes"] == 0
 
 
+@starrocks_path
 async def test_a_provider_timeout_is_retried_and_a_failed_run_resumes(lab):
     from app.modules.assistant.provider import AssistantProviderError
 
@@ -611,6 +621,7 @@ async def test_a_provider_timeout_is_retried_and_a_failed_run_resumes(lab):
         await lab.service.resume(run.id, OTHER_ADMIN)
 
 
+@starrocks_path
 async def test_negatives_wait_when_views_cannot_be_read(lab):
     run = await lab.service.start_gold(
         GoldRequest(set_name="outage", view_ids=["outlet_stock"], per_metric=1), ADMIN
@@ -634,6 +645,7 @@ async def test_negatives_wait_when_views_cannot_be_read(lab):
     assert all(case.view_id for case in await lab.service.cases("outage"))
 
 
+@starrocks_path
 async def test_a_plan_the_compiler_refuses_is_dropped_not_fatal(lab, monkeypatch):
     from app.modules.agents.semantic import compiler
 
@@ -726,6 +738,7 @@ def test_business_intents_carry_their_words_and_ask_per_entity():
     assert entity.terms == ["penjualan bersih", "sopir"]
 
 
+@starrocks_path
 async def test_a_question_without_its_business_words_never_enters_the_set(lab, monkeypatch):
     original = lab.model.complete
 
@@ -759,6 +772,7 @@ async def test_a_question_without_its_business_words_never_enters_the_set(lab, m
     assert all(any(r.reviewer == "nova:vocabulary" for r in c.reviews) for c in answerable)
 
 
+@pytest.mark.requires_gateway
 async def test_without_a_view_hint_the_run_routes_and_reports_view_accuracy(lab, monkeypatch):
     await lab.compile()
     await lab.finish(
@@ -806,6 +820,7 @@ async def test_without_a_view_hint_the_run_routes_and_reports_view_accuracy(lab,
     assert all(r.detail["error"] == "no view answers the question" for r in unrouted)
 
 
+@pytest.mark.requires_gateway
 async def test_a_period_outside_the_data_is_scored_as_an_abstention(lab, monkeypatch):
     from datetime import date
 
@@ -840,6 +855,7 @@ async def test_a_period_outside_the_data_is_scored_as_an_abstention(lab, monkeyp
     assert answered[0].detail["data_window"] == ["2026-05-01", "2026-11-04"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_gold_set_is_judged_again_under_the_current_rubric(lab):
     from app.modules.ontology.evaluation.service import RUBRIC, JudgeRunRequest, ReviewBatch
     from app.modules.ontology.evaluation.service import ReviewItem as Item

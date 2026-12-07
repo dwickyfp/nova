@@ -4,6 +4,7 @@ import pytest
 
 from app.modules.query.column_types import display_type, display_types
 from app.modules.query.repository import QueryResult
+from tests.unit.single_engine import starrocks_path
 
 
 @pytest.mark.parametrize(
@@ -31,6 +32,7 @@ def test_display_types_keeps_column_order():
     assert display_types(("(253, 4, 0)", "(246, 18, 2)")) == ["VARCHAR", "DECIMAL(18,2)"]
 
 
+@starrocks_path
 def test_execute_response_carries_types_and_time_split(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -63,9 +65,9 @@ def test_execute_response_carries_types_and_time_split(monkeypatch):
                 "active_role": "analyst", "encrypted_password": "enc"}
 
     monkeypatch.setattr(query_service, "_repo", Engine())
-    monkeypatch.setattr(query_service, "_resolve_stage_refs", stage_refs)
-    monkeypatch.setattr(query_service, "_detect_csv_params", csv_params)
-    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+    monkeypatch.setattr(query_service, "_resolve_stage_refs", stage_refs, raising=False)
+    monkeypatch.setattr(query_service, "_detect_csv_params", csv_params, raising=False)
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
     monkeypatch.setattr(service_module, "write_audit_log", no_audit)
     app = FastAPI()
     register_exception_handlers(app)

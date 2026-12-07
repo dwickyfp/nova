@@ -71,7 +71,7 @@ async def test_grant_without_verified_postcondition_never_composes_success(monke
     audits = []
 
     class Service:
-        async def list_roles(self):
+        async def list_roles(self, security=None):
             return [{"name": "analyst"}]
 
         async def grant_access(self, security, **kwargs):

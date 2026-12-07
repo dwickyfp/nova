@@ -23,7 +23,7 @@ jobs:
     # none of the heavy jobs.
     #
     # `full` is false for a pull request stacked on another branch: it runs
-    # only the cheap checks (backend static, grammar drift, engine rustfmt).
+    # only the cheap checks (backend static, engine rustfmt).
     # The full suite runs once the pull request targets main; retargeting
     # does not trigger a run, so close and reopen it (or push) after
     # retargeting.
@@ -152,7 +152,6 @@ jobs:
               "tests/integration/test_metadata_ai_registry.py",
               "tests/integration/test_metadata_model_aliases.py",
               "tests/integration/test_metadata_ai_configuration.py",
-              "tests/integration/test_metadata_function_registration.py",
               "tests/integration/test_metadata_audit.py",
               "tests/integration/test_metadata_operations_monitoring.py",
               "tests/integration/test_metadata_retained_legacy.py",
@@ -176,6 +175,7 @@ jobs:
               "tests/integration/test_metadata_astro_memory.py",
               "tests/integration/test_metadata_user_import.py",
               "tests/integration/test_metadata_first_admin.py",
+              "tests/integration/test_metadata_fresh_install.py",
               "tests/integration/test_metadata_policy_ownership.py",
               "tests/integration/test_metadata_policy_roles.py",
               "tests/integration/test_metadata_policy_service_roles.py",
@@ -187,6 +187,10 @@ jobs:
               "tests/integration/test_metadata_policy_user_roles.py",
               "tests/integration/test_metadata_policy_grant_login.py",
               "tests/integration/test_metadata_policy_data_policies.py",
+              "tests/integration/test_metadata_policy_replace_data_policy.py",
+              "tests/integration/test_metadata_admin_roles_any_case.py",
+              "tests/integration/test_metadata_policy_session_reads.py",
+              "tests/integration/test_metadata_autopilot_acceptance_names.py",
               "tests/integration/test_metadata_policy_engine_login.py",
               "tests/integration/test_metadata_workspace_objects.py",
               "tests/integration/test_metadata_workspace_files.py",
@@ -308,69 +312,13 @@ jobs:
             exit 0
           fi
           echo "$CHANGED"
-          # `--force-exclude` so the pyproject exclusions (the generated ANTLR
-          # parser under app/sql_dialect/grammar/) still apply to files named
-          # explicitly on the command line. Without it, a generated file in the
-          # diff would be linted and fail on machine-emitted formatting.
+          # `--force-exclude` so the pyproject exclusions still apply to files
+          # named explicitly on the command line.
           uv run ruff check --force-exclude $CHANGED
 
       - name: mypy (blocking)
         working-directory: backend
         run: uv run mypy app --no-error-summary
-
-  grammar-drift:
-    # NOVA-54 PR 1. Two independent guarantees, both offline apart from the
-    # ANTLR jar download:
-    #
-    #   1. the vendored .g4 files are still pinned to upstream and carry no
-    #      edit outside a NOVA-BEGIN/END block (`check_grammar_drift.py`),
-    #   2. the committed Python artifacts are byte-for-byte what the pinned
-    #      grammar generates (`generate_grammar.sh` + `git diff --exit-code`).
-    #
-    # Java is build-time only; the runtime stays pure Python. This job is a
-    # hard gate: a fuzzy grammar edit or a stale artifact must fail the build.
-    name: Grammar drift (ANTLR regenerate-and-diff)
-    needs: [changes]
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Java (ANTLR generator, build time only)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        working-directory: backend
-        run: uv sync --locked
-
-      - name: Grammar pin + marked-changes-only drift check
-        working-directory: backend
-        run: uv run python scripts/check_grammar_drift.py
-
-      - name: Regenerate the parser and require a byte-identical tree
-        run: |
-          # The generated artifacts are committed; regenerating them must be a
-          # no-op. A diff means someone edited a generated file or forgot to
-          # regenerate after changing a .g4 -- either way, fail loudly.
-          bash backend/scripts/generate_grammar.sh
-          if ! git diff --exit-code -- backend/app/sql_dialect/grammar; then
-            echo "::error::committed ANTLR artifacts do not match the vendored grammar; run backend/scripts/generate_grammar.sh and commit the result"
-            exit 1
-          fi
-          UNTRACKED=$(git ls-files --others --exclude-standard -- backend/app/sql_dialect/grammar)
-          if [ -n "$UNTRACKED" ]; then
-            echo "::error::generator produced untracked files that are not committed:"
-            echo "$UNTRACKED"
-            exit 1
-          fi
 
   engine:
     # Rust engine workspace (engine/). Not in the product path; see
@@ -564,7 +512,7 @@ jobs:
         run: |
           LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
           export LAKESPACE_TEST_METADATA_ADMIN_DSN
-          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py tests/integration/test_task_worker_owner_run_stack.py -m gateway -v -rs
+          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py tests/integration/test_access_control_policy_store_stack.py tests/integration/test_task_worker_owner_run_stack.py -m gateway -v -rs
 
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh
@@ -598,6 +546,68 @@ jobs:
           if [ -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" ]; then
             docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v
           fi
+
+  engine-tpch:
+    # W5 R14: TPC-H SF1 on a release gateway over the catalog stack (Polaris
+    # + MinIO, single host), loaded into Iceberg and checked against DuckDB.
+    # The report is the run's artifact; numbers are recorded in BASELINE.md.
+    name: Engine TPC-H SF1 benchmark (gateway, Iceberg)
+    needs: [changes]
+    if: needs.changes.outputs.engine_stack == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: engine
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+          key: tpch-release
+
+      - name: Start the catalog stack
+        working-directory: engine/catalog-stack
+        run: |
+          ./init-env.sh
+          docker compose up -d --wait
+          ./bootstrap.sh
+
+      - name: Build the release gateway
+        run: cargo build --locked --release -p lakespace-gateway --bin lakespace-gateway
+
+      - uses: astral-sh/setup-uv@v5
+      - name: TPC-H SF1 through Flight SQL, cold and warm
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/release/lakespace-gateway
+          LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
+          LAKESPACE_BENCH_PROFILE: release
+        run: uv run --locked --with duckdb==1.1.3 python -m tests.benchmark.engine.tpch_gateway --scale 1 --warm 5 --out "$RUNNER_TEMP/tpch"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpch-sf1-gateway
+          path: |
+            ${{ runner.temp }}/tpch/*.json
+            ${{ runner.temp }}/tpch/*.jsonl
+            ${{ runner.temp }}/tpch/report.md
+          if-no-files-found: warn
+
+      - name: Tear down the catalog stack
+        if: always()
+        working-directory: engine/catalog-stack
+        run: if [ -f .env ]; then docker compose down -v; fi
 
   engine-policy-store:
     # The gateway's policy store client against PostgreSQL 17 with the LakeSpace
@@ -763,8 +773,7 @@ jobs:
   gateway-e2e:
     # W2 exit: Studio's and Dataviz's query path on the LakeSpace engine, set inside
     # the test only, against the lakespace-gateway binary built from this commit.
-    # Also the policy equivalence check (ADR-003 D1.7). No Docker and no
-    # StarRocks. The product engine stays StarRocks until W5.
+    # No Docker and no StarRocks.
     name: LakeSpace gateway end to end
     needs: [changes]
     if: (needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true') && needs.changes.outputs.full == 'true'
@@ -785,26 +794,15 @@ jobs:
         with:
           workspaces: engine -> target
 
-      - name: Build lakespace-gateway and the policy decisions runner
+      - name: Build lakespace-gateway
         working-directory: engine
-        run: |
-          cargo build --locked -p lakespace-gateway --bin lakespace-gateway
-          cargo build --locked -p lakespace-policy --example policy_decisions
+        run: cargo build --locked -p lakespace-gateway --bin lakespace-gateway
 
-      # The policy equivalence check (ADR-003 D1.7) runs Ranger's own policy
-      # engine in a JVM: no Ranger admin, no StarRocks, no Docker.
-      - name: JDK 17 for Ranger's policy engine
+      - name: JDK 17 for Connector/J
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Restore Maven and the Ranger jars
-        id: ranger-tools
-        uses: actions/cache/restore@v4
-        with:
-          path: engine/.tools
-          key: ranger-tools-${{ hashFiles('engine/fixtures/ranger-java/pom.xml', 'engine/fixtures/ranger-oracle.sh') }}-mvn-3.9.11
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -823,6 +821,21 @@ jobs:
           # Each test's gateway log: timestamped audit records, no secrets.
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
+
+      # Unit tests whose logic needs the gateway's SQL analysis: a session
+      # gateway (tests/unit/gateway_syntax.py) answers syntax.analyze_*. The
+      # plain unit run deselects them.
+      - name: Unit and agent trajectory tests that need the gateway's SQL analysis
+        id: gateway-unit
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+        run: |
+          uv run pytest tests/unit -m requires_gateway -q -rs
+          FERNET_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())') \
+          SECRET_KEY=$(openssl rand -hex 32) \
+            uv run pytest tests/eval -m requires_gateway -q -rs
 
       # Sign-in on the LakeSpace engine: the user store on the metadata job's
       # disposable PG17 TLS fixture, the gateway on loopback.
@@ -916,53 +929,16 @@ jobs:
           export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run pytest tests/integration/test_proxy_gateway_e2e.py -m "gateway and metadata_pg" -v -rs
 
-      - name: Ranger decisions after applying grants to PostgreSQL 17
-        working-directory: backend
-        env:
-          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
-        run: |
-          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
-          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
-          uv run pytest tests/integration/test_ranger_applied_gate.py -m "metadata_pg and policy_equivalence" -v -rs --junitxml="$RUNNER_TEMP/ranger-applied.xml"
-          python -c 'import sys, xml.etree.ElementTree as E; s=E.parse(sys.argv[1]).find("testsuite"); assert int(s.attrib["tests"]) > 0 and s.attrib["skipped"] == "0"' "$RUNNER_TEMP/ranger-applied.xml"
-
       - name: Tear down PostgreSQL
         if: always()
         run: docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v || true
 
       - name: Upload the gateway logs
-        if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure' || steps.proxy-e2e.outcome == 'failure')
+        if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.gateway-unit.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure' || steps.proxy-e2e.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: gateway-e2e-logs
           path: ${{ runner.temp }}/gateway-logs
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: Policy equivalence (Ranger's policy engine against lakespace-policy)
-        working-directory: backend
-        env:
-          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
-          LAKESPACE_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
-          LAKESPACE_POLICY_EQUIVALENCE_SEEDS: "200"
-          LAKESPACE_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
-        run: uv run pytest tests/policy_equivalence -m policy_equivalence -v -rs
-
-      - name: Save Maven and the Ranger jars
-        if: always() && steps.ranger-tools.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: engine/.tools
-          key: ranger-tools-${{ hashFiles('engine/fixtures/ranger-java/pom.xml', 'engine/fixtures/ranger-oracle.sh') }}-mvn-3.9.11
-
-      - name: Upload the policy equivalence report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: policy-equivalence
-          path: backend/policy-equivalence.json
           retention-days: 7
           if-no-files-found: ignore
 
@@ -1062,7 +1038,7 @@ jobs:
             echo "LAKESPACE_ASSERTION_SIGNING_KEY=$signing_key"
             echo "LAKESPACE_ASSERTION_KEY_ID=compose-ci"
             # Unselected services of the file still need their values to parse.
-            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY RANGER_ADMIN_PASSWORD LAKESPACE_OPENSANDBOX_API_KEY; do
+            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY LAKESPACE_OPENSANDBOX_API_KEY; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
           } 2>&1 >> "$GITHUB_ENV" | cat
@@ -1113,223 +1089,6 @@ jobs:
       - name: Tear down the profile
         if: always()
         run: $COMPOSE down -v --remove-orphans || true
-
-  backend-integration:
-    name: Backend integration (L3, real engine)
-    needs: [changes, backend-unit]
-    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.full == 'true'
-    # Pinned: on the ubuntu-latest 26.04 image the compose engine stopped
-    # accepting connections on 127.0.0.1:29030 within a minute of the suite
-    # starting (run 41998251723), while the same stack completes on 24.04.
-    runs-on: ubuntu-24.04
-    env:
-      LAKESPACE_TEST_FE_HEAP_MB: "2048"
-      COMPOSE_FILE: docker-compose.test.yml:docker-compose.test-ranger.yml
-      RANGER_ADMIN_URL: http://127.0.0.1:6080
-      RANGER_SERVICE_NAME: nova_starrocks_ci
-      RANGER_USERNAME: admin
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        working-directory: backend
-        run: uv sync --locked
-
-      - name: Prepare private PG17 metadata fixture
-        working-directory: backend
-        run: uv run python tests/integration/prepare_metadata_fixture.py "$RUNNER_TEMP/lakespace-engine-pg"
-
-      - name: Start PG17 alongside the governed engine
-        run: |
-          docker compose ls
-          docker ps --format '{{.Names}} {{.Ports}}'
-          docker compose -p backend -f "$RUNNER_TEMP/lakespace-engine-pg/compose.yaml" up -d --wait
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          dsn = json.loads((Path(os.environ["RUNNER_TEMP"]) / "lakespace-engine-pg/connection.json").read_text())["admin_dsn"]
-          print("::add-mask::" + dsn)
-          with open(os.environ["GITHUB_ENV"], "a") as handle:
-              handle.write("LAKESPACE_TEST_METADATA_ADMIN_DSN=" + dsn + "\n")
-              handle.write("LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged\n")
-          PY
-
-      # The proxy acceptance suite self-gates on a local `mysql:8.0` image
-      # (test_mysql_proxy_cli.py:50-62) because it runs a *real* client against
-      # the proxy. Without this the whole module skips, which is the vacuous
-      # state this job exists to catch.
-      - name: Pull the MySQL client image
-        run: docker pull mysql:8.0
-
-      - name: Generate disposable CI credentials
-        run: |
-          admin_password="CiA9$(openssl rand -hex 24)"
-          db_password="CiD9$(openssl rand -hex 24)"
-          signing_key="$(openssl rand -hex 32)"
-          encryption_key="$(openssl rand -base64 32 | tr '+/' '-_')"
-          sandbox_key="$(openssl rand -hex 32)"
-          echo "::add-mask::$admin_password"
-          echo "::add-mask::$db_password"
-          echo "::add-mask::$signing_key"
-          echo "::add-mask::$encryption_key"
-          echo "::add-mask::$sandbox_key"
-          {
-            echo "RANGER_ADMIN_PASSWORD=$admin_password"
-            echo "RANGER_PASSWORD=$admin_password"
-            echo "RANGER_DB_PASSWORD=$db_password"
-            echo "SECRET_KEY=$signing_key"
-            echo "FERNET_KEY=$encryption_key"
-            # Compose also interpolates the unselected app-profile services
-            # in the file from which the Ranger definitions are inherited.
-            echo "LAKESPACE_SECRET_KEY=$signing_key"
-            echo "LAKESPACE_FERNET_KEY=$encryption_key"
-            # The notebook sandbox server (not started here) refuses to run
-            # without an API key, so Compose requires one to read the file.
-            echo "LAKESPACE_OPENSANDBOX_API_KEY=$sandbox_key"
-          } >> "$GITHUB_ENV"
-
-      - name: Start the real engine and Ranger control plane
-        working-directory: backend
-        run: |
-          docker compose config --quiet
-          docker compose up -d --wait starrocks-fe starrocks-be minio redis ranger-admin
-          docker compose run --rm ranger-bootstrap
-
-      - name: Verify authenticated Ranger service and policy revision
-        working-directory: backend
-        run: |
-          uv run python - <<'PY'
-          import asyncio
-          from app.integrations.ranger.client import ranger_client
-
-          async def verify():
-              health = await ranger_client.health()
-              assert health["service_exists"], "Ranger service bootstrap is missing"
-              assert await ranger_client.policy_revision(), "Ranger policy revision is unavailable"
-              print("Authenticated Ranger service and policy revision are ready")
-
-          asyncio.run(verify())
-          PY
-
-      # The suite assumes a populated environment and provisions none of it.
-      # Same script a developer runs locally; see its header.
-      - name: Seed the engine for the acceptance suite
-        working-directory: backend
-        run: bash tests/integration/seed_engine.sh
-
-      - name: Run integration suite against real StarRocks/Redis/MinIO
-        working-directory: backend
-        env:
-          # The engine is reached through the compose file's published ports,
-          # not the app's localhost defaults (9030/6379/9000 all differ).
-          # `engine_reachable` reads settings.STARROCKS_HOST/PORT and the proxy
-          # calls db.init_system_pool() with the same values, so these have to
-          # match docker-compose.test.yml.
-          STARROCKS_HOST: 127.0.0.1
-          STARROCKS_FE_MYSQL_PORT: "29030"
-          REDIS_URL: redis://127.0.0.1:26379/0
-          S3_ENDPOINT: http://127.0.0.1:29000
-          # The suite runs a MySQL client container per query. Host networking
-          # lets it reach the proxy bound in the pytest process at
-          # 127.0.0.1:<ephemeral>, so no compose network name and no
-          # host.docker.internal (injected by Docker Desktop, absent on the
-          # runner's Engine) has to be involved.
-          LAKESPACE_PROXY_E2E_NETWORK: host
-          LAKESPACE_PROXY_E2E_HOST: 127.0.0.1
-        run: |
-          # Three distinct states, and only one of them is a pass:
-          #
-          #   (a) no test files at all         -> FAIL: missing suite is tracked debt
-          #   (b) files exist, none collected  -> FAIL: a selection or import mistake
-          #   (c) collected, but all skipped   -> FAIL: the engine was never used
-          #
-          # (c) is why this guard counts skips. pytest exits 0 when every test
-          # skips, so a suite that never reached StarRocks would report green —
-          # a vacuous pass, which is worse than a red failure: a red job gets
-          # investigated, a green one ships. `-rs` prints every skip reason, so
-          # "nothing ran" comes with the reason attached.
-          #
-          # `-m engine` selects the suites that need the real stack. Both files
-          # under tests/integration carry the marker, so the filter is
-          # meaningful rather than a deselect-everything no-op.
-          set +e
-          # `--log-cli-level=WARNING` surfaces the application's own warnings
-          # in the job log. Without it pytest captures them and a failing
-          # assertion only shows its symptom, not the pipeline state that
-          # produced it — which cost several CI cycles on test_ac3.
-          uv run pytest tests/integration -m engine -v -rs \
-            --log-cli-level=WARNING --junit-xml=integration.xml
-          status=$?
-          set -e
-
-          if [ ! -f integration.xml ]; then
-            # pytest died before writing a report (bad option, collection
-            # crash, interpreter error). Surface the exit code rather than
-            # reading a missing file as "no tests".
-            echo "::error::pytest produced no report (exit $status); see the log above"
-            exit "${status:-1}"
-          fi
-
-          read -r collected skipped failures errors <<<"$(python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-
-          root = ET.parse("integration.xml").getroot()
-          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-          totals = {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
-          for suite in suites:
-              for key in totals:
-                  totals[key] += int(suite.get(key, 0))
-          print(totals["tests"], totals["skipped"], totals["failures"], totals["errors"])
-          PY
-          )"
-
-          echo "collected=$collected skipped=$skipped failures=$failures errors=$errors"
-
-          # (a) and (b): nothing collected. Which message applies is decided by
-          # whether test files exist, so the two states stay distinguishable
-          # rather than collapsing into one.
-          if [ "$collected" -eq 0 ]; then
-            if [ -n "$(find tests/integration -name 'test_*.py' -print -quit)" ]; then
-              echo "::error::test files exist but none were collected — a selection or import mistake, not a missing suite"
-            else
-              echo "::error::L3 suite missing — tests/integration holds no test files. Tracked debt (NOVA-28); do not clear this without adding the suite."
-            fi
-            exit 1
-          fi
-
-          # (c): collected, but every one skipped. The engine was not used.
-          # pytest exits 0 here, so this is the only thing standing between a
-          # suite that never ran and a green job.
-          if [ "$skipped" -eq "$collected" ]; then
-            echo "::error::all $collected collected tests skipped — the engine was never used. See the -rs reasons above; this is not a pass."
-            exit 1
-          fi
-
-          exit "$status"
-
-      - name: Dump compose logs on failure
-        if: failure()
-        working-directory: backend
-        run: docker compose logs --no-color || true
-
-      - name: Upload integration report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-integration
-          path: backend/integration.xml
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: Tear down the engine stack
-        if: always()
-        working-directory: backend
-        run: docker compose down -v || true
 
   frontend-image:
     # The production frontend image (docker/frontend.Dockerfile, W5 R12):

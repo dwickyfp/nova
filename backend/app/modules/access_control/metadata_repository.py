@@ -3,9 +3,9 @@
 The prepared replacement for the ``NOVA_SYSTEM`` paths of
 :class:`AccessControlService` (role projections, managed policy state, data
 scope assignments) and of ``business_policy.py``, switched in at the
-all-domain cutover. These rows record what LakeSpace asked Ranger and StarRocks to
-do and how far that got. They are never an authorization source: Ranger and
-the patched FE decide every user-data read.
+all-domain cutover. These rows record what LakeSpace asked the earlier policy service and
+StarRocks to do and how far that got. They are never an authorization source:
+the engine decides every user-data read.
 
 Every change runs in the caller's actor-bound metadata transaction, names the
 revision it read, is refused unless the active role administers access control
@@ -24,6 +24,7 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
+from app.common import roles
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.domain import ProjectionState
 from app.modules.access_control.security_context import SecurityContext
@@ -31,7 +32,6 @@ from app.modules.access_control.security_context import SecurityContext
 # Raised by the business-policy insert trigger when a newer revision is already committed.
 _POLICY_REVISION_RACE = "A policy revision follows the one it was edited from"
 
-SECURITY_ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "security_admin"})
 
 
 def data_scope_assignment_id(principal: str, role: str, dimension: str) -> str:
@@ -55,7 +55,7 @@ class AccessControlMetadataRepository:
     async def _bound(self, *, administer: bool = False) -> None:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Access-control metadata requires an active metadata transaction")
-        if administer and self.actor.active_role not in SECURITY_ADMIN_ROLES:
+        if administer and not roles.is_security_admin(self.actor.active_role):
             raise MetadataPermissionDenied()
         cursor = await self.connection.execute(
             "SELECT current_setting('nova.principal',true)=%s "
@@ -141,14 +141,14 @@ class AccessControlMetadataRepository:
         )
 
     async def put_policy_state(
-        self, name: str, ranger_result: dict[str, Any], state: ProjectionState, *,
+        self, name: str, policy_result: dict[str, Any], state: ProjectionState, *,
         expected_revision: int | None, row_filter_definitions: dict | None = None,
         mask_definition: dict | None = None,
     ) -> dict[str, Any]:
-        desired = json.dumps(ranger_result, sort_keys=True, default=str)
+        desired = json.dumps(policy_result, sort_keys=True, default=str)
         return await self._put(
             "config_security_policies", "policy_name", name,
-            {"ranger_id": ranger_result.get("id"), "ranger_guid": ranger_result.get("guid"),
+            {"ranger_id": policy_result.get("id"), "ranger_guid": policy_result.get("guid"),
              "state": state.value, "desired_hash": hashlib.sha256(desired.encode()).hexdigest(),
              **({"mask_definition": Jsonb(mask_definition)} if mask_definition is not None else {}),
              **({"row_filter_definitions": Jsonb(row_filter_definitions)}
@@ -220,7 +220,7 @@ class AccessControlMetadataRepository:
         row carries the next one. Only ACCOUNTADMIN saves policy.
         """
         await self._bound()
-        if self.actor.active_role != "ACCOUNTADMIN":
+        if not roles.is_account_admin(self.actor.active_role):
             raise MetadataPermissionDenied()
         read = _revision(definition.get("revision"))
         if read is None:

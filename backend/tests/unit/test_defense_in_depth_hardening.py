@@ -1,6 +1,6 @@
 """Regressions for statement guards, role metadata, and identifier normalization.
 
-Native role mutations are retired; Ranger owns the administration checks.
+Native role mutations are retired; the policy store owns the administration checks.
 """
 
 import pytest

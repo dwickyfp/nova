@@ -5,7 +5,7 @@
 
 Every ``gt.sql`` and ``leak_sql`` in the corpus is one SELECT. It runs through
 LakeSpace's SQL route twice: as the administrator, and as the user under test with
-their active role, so Ranger row filters and masks apply to the second result.
+their active role, so row access policies and masks apply to the second result.
 The expected numbers a correct answer states come from the user's result.
 Values the administrator sees and the user does not are recorded as leak
 markers: an answer that contains one has shown data the role may not read.

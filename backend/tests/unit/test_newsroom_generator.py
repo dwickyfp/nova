@@ -29,6 +29,7 @@ def room(monkeypatch):
     return Newsroom(monkeypatch)
 
 
+@pytest.mark.requires_gateway
 async def test_a_slice_anomaly_becomes_one_story_with_its_own_rows_only(room):
     await room.enable()
 
@@ -49,6 +50,7 @@ async def test_a_slice_anomaly_becomes_one_story_with_its_own_rows_only(room):
     assert story.baseline_dates == [BANDUNG_DAY - timedelta(weeks=week) for week in (1, 2, 3, 4)]
 
 
+@pytest.mark.requires_gateway
 async def test_a_low_volume_swing_is_not_reported(room):
     await room.enable()
 
@@ -57,6 +59,7 @@ async def test_a_low_volume_swing_is_not_reported(room):
     assert ("category", "Collectibles") not in [subject(row) for row in room.stories()]
 
 
+@pytest.mark.requires_gateway
 async def test_a_quiet_day_presses_an_empty_edition(room):
     await room.enable()
 
@@ -68,12 +71,14 @@ async def test_a_quiet_day_presses_an_empty_edition(room):
     assert len(edition.groups) == 4
 
 
+@pytest.mark.requires_gateway
 async def test_a_change_below_the_materiality_threshold_is_not_reported(room):
     await room.enable()
 
     assert (await room.press(BELOW_THRESHOLD_DAY))["stories"] == 0
 
 
+@pytest.mark.requires_gateway
 async def test_one_outlier_in_a_baseline_week_does_not_create_a_story(room):
     await room.enable()
 
@@ -82,6 +87,7 @@ async def test_one_outlier_in_a_baseline_week_does_not_create_a_story(room):
     assert [subject(row) for row in room.stories()] == [("city", "Surabaya")]
 
 
+@pytest.mark.requires_gateway
 async def test_a_channel_anomaly_is_reported_on_its_dimension_only(room):
     await room.enable()
 
@@ -92,6 +98,7 @@ async def test_a_channel_anomaly_is_reported_on_its_dimension_only(room):
     assert story.severity == "warning"
 
 
+@pytest.mark.requires_gateway
 async def test_a_national_move_leads_with_the_total_and_carries_drivers(room):
     await room.enable()
 
@@ -108,6 +115,7 @@ async def test_a_national_move_leads_with_the_total_and_carries_drivers(room):
     assert {subject(row) for row in stories[1:]} >= {("city", "Bandung"), ("channel", "Online")}
 
 
+@pytest.mark.requires_gateway
 async def test_a_total_explained_by_one_slice_is_not_repeated(monkeypatch):
     rows = [row for row in dataset.generate() if row[1] in {"Bandung", "Denpasar"}]
     room = Newsroom(monkeypatch, rows=rows)
@@ -120,6 +128,7 @@ async def test_a_total_explained_by_one_slice_is_not_repeated(monkeypatch):
     assert (None, None) not in subjects
 
 
+@pytest.mark.requires_gateway
 async def test_the_story_limit_keeps_the_highest_ranked(room):
     await room.enable(max_stories=3)
 
@@ -130,6 +139,7 @@ async def test_the_story_limit_keeps_the_highest_ranked(room):
     assert subject(stories[0]) == (None, None)
 
 
+@pytest.mark.requires_gateway
 async def test_a_dimension_over_the_slice_limit_is_skipped_with_a_coverage_note(room):
     await room.enable(max_slice_values=5)
 
@@ -144,6 +154,7 @@ async def test_a_dimension_over_the_slice_limit_is_skipped_with_a_coverage_note(
     assert [group.dimension for group in edition.groups] == [None, "channel"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_cycle_uses_one_query_per_metric_and_dimension(room):
     await room.enable()
 
@@ -153,6 +164,7 @@ async def test_a_cycle_uses_one_query_per_metric_and_dimension(room):
     assert room.warehouse.queries[warehouse.SERVICE.username] == 4
 
 
+@pytest.mark.requires_gateway
 async def test_pressing_again_with_unchanged_data_writes_nothing(room):
     await room.enable()
     await room.press(BANDUNG_DAY)
@@ -166,6 +178,7 @@ async def test_pressing_again_with_unchanged_data_writes_nothing(room):
     assert room.journal.saves == saves
 
 
+@pytest.mark.requires_gateway
 async def test_late_data_revises_the_story_and_resets_a_model_narrative(room):
     await room.enable()
     await room.press(BANDUNG_DAY)
@@ -186,6 +199,7 @@ async def test_late_data_revises_the_story_and_resets_a_model_narrative(room):
     assert second.narrative_source == "template"
 
 
+@pytest.mark.requires_gateway
 async def test_a_story_that_no_longer_holds_leaves_the_edition(room):
     await room.enable()
     await room.press(BANDUNG_DAY)
@@ -206,6 +220,7 @@ async def test_a_story_that_no_longer_holds_leaves_the_edition(room):
     assert await room.read("news_manager", BANDUNG_DAY) == []
 
 
+@pytest.mark.requires_gateway
 async def test_story_ids_do_not_derive_from_the_subject(room):
     await room.enable()
     await room.press(BANDUNG_DAY)
@@ -217,6 +232,7 @@ async def test_story_ids_do_not_derive_from_the_subject(room):
     assert edition.nonce not in story.id
 
 
+@pytest.mark.requires_gateway
 async def test_the_cycle_refuses_to_run_as_any_other_identity(room):
     await room.enable()
 
@@ -228,6 +244,7 @@ async def test_the_cycle_refuses_to_run_as_any_other_identity(room):
     assert room.editions() == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_disabled_view_presses_nothing(room):
     await room.enable()
     await room.service.configure(
@@ -237,6 +254,7 @@ async def test_a_disabled_view_presses_nothing(room):
     assert await room.press(BANDUNG_DAY) == {"status": "disabled"}
 
 
+@pytest.mark.requires_gateway
 async def test_an_account_that_reads_no_rows_presses_an_empty_edition_with_a_note(room):
     room.warehouse.principals[warehouse.SERVICE.username].scopes = {"city": set()}
     await room.enable()
@@ -247,6 +265,7 @@ async def test_an_account_that_reads_no_rows_presses_an_empty_edition_with_a_not
     assert "revenue by day: the execution account reads no rows" in result["warnings"]
 
 
+@pytest.mark.requires_gateway
 async def test_generation_is_audited_without_story_content(room):
     await room.enable()
     room.audit.reset_mock()
@@ -330,6 +349,7 @@ async def test_the_configuration_must_match_the_published_view(room, overrides, 
     assert room.schedules == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_press_refused_by_the_view_is_audited_and_writes_nothing(room):
     await room.enable()
     room.warehouse.principals[warehouse.SERVICE.username].can_read = False

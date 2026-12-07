@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.common import roles
 from app.modules.access_control.security_context import SecurityContext
 
 from . import securables
@@ -23,9 +24,7 @@ REFRESH = "REFRESH"
 
 
 def is_security_admin(security: SecurityContext) -> bool:
-    from app.modules.access_control.service import AccessControlService
-
-    return security.active_role in AccessControlService.SECURITY_ADMIN_ROLES
+    return roles.is_security_admin(security.active_role)
 
 
 async def _owner_role(security: SecurityContext, catalog: str) -> str | None:
@@ -37,37 +36,22 @@ async def _owner_role(security: SecurityContext, catalog: str) -> str | None:
     return str(annotation.get("owner_name") or "") or None
 
 
-def refresh_granted(policies: list[dict[str, Any]], role: str, catalog: str) -> bool:
-    """An enabled allow rule on ``catalog`` itself (every schema) grants ``role`` refresh."""
-    from app.modules.explorer.catalog_insights import _matches, _values
+def refresh_granted(grants: list[dict[str, Any]], role: str, catalog: str) -> bool:
+    """A ``REFRESH`` grant on the LakeSpace database ``catalog`` itself."""
+    from app.modules.explorer.access import same_name
 
-    for policy in policies:
-        if not policy.get("isEnabled", True) or int(policy.get("policyType", 0)) != 0:
-            continue
-        resources = policy.get("resources") or {}
-        if "catalog" not in resources or set(resources) - {"catalog", "database", "table",
-                                                           "column"}:
-            continue
-        if resources["catalog"].get("isExcludes") or not _matches(
-            _values(resources, "catalog"), catalog
-        ):
-            continue
-        if any(value != "*" for key in ("database", "table", "column")
-               for value in _values(resources, key)):
-            continue
-        for item in policy.get("policyItems") or []:
-            if role.casefold() not in {str(name).casefold() for name in item.get("roles") or []}:
-                continue
-            if any(str(access.get("type", "")).upper() == REFRESH and access.get("isAllowed", True)
-                   for access in item.get("accesses") or []):
-                return True
-    return False
+    return any(
+        str(grant["PRIVILEGE_TYPE"]).upper() == REFRESH and grant["OBJECT_TYPE"] == "CATALOG"
+        and same_name(grant["OBJECT_CATALOG"], catalog) and same_name(grant["GRANTEE"], role)
+        for grant in grants
+    )
 
 
-async def _granted_refresh(role: str, catalog: str) -> bool:
+async def _granted_refresh(security: SecurityContext, catalog: str) -> bool:
     from app.modules.access_control.service import access_control_service
 
-    return refresh_granted(await access_control_service.list_managed_policies(), role, catalog)
+    grants = await access_control_service.visible_grants(security)
+    return refresh_granted(grants, security.active_role, catalog)
 
 
 async def may_refresh(security: SecurityContext, catalog: str | None) -> bool:
@@ -79,9 +63,9 @@ async def may_refresh(security: SecurityContext, catalog: str | None) -> bool:
         return False
     try:
         owner = await _owner_role(security, catalog)
-        if owner is not None and owner.casefold() == role.casefold():
+        if owner is not None and roles.is_role(owner, role):
             return True
-        return await _granted_refresh(role, catalog)
+        return await _granted_refresh(security, catalog)
     except Exception:  # noqa: BLE001 - an unreadable owner or rule refuses
         log.warning("Refresh permission for catalog %s could not be read", catalog, exc_info=True)
         return False

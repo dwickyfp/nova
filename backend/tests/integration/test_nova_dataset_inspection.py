@@ -22,7 +22,7 @@ from app.core.redis import session_store
 from app.core.security import create_access_token
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.viz import document_service, router
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine, LakeSpaceSession
@@ -38,7 +38,7 @@ class RecordingNovaEngine(LakeSpaceEngine):
     def __init__(self, location: str) -> None:
         self.opened: list[tuple[str, str, int]] = []
         super().__init__(
-            GatewayClient(location, timeout_seconds=10), KEY, system=starrocks.StarRocksEngine()
+            GatewayClient(location, timeout_seconds=10), KEY
         )
 
     def _open(self, identity: SecurityContext) -> LakeSpaceSession:

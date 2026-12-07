@@ -19,7 +19,7 @@ Reading a draft's data (``POST /agents/studio/dataviz/drafts/{ref}/query``):
    and its fingerprint must match the one recorded with the chart;
 5. the aggregate request is planned over that statement by the native dataset
    planner and executed through QueryService as the caller under the active
-   role, so Ranger row filters and column masks apply. Stored rows are never
+   role, so row access and masking policies apply. Stored rows are never
    returned.
 
 Every query writes one audit record, allowed or refused. Saving a draft to a

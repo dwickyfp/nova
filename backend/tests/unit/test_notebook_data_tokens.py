@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.core.redis import session_store
 from app.core.security import encrypt_password
 from app.modules.access_control import data_tokens
-from app.proxy.executor import ProxyQueryExecutor, _reads_only
+from app.proxy.executor import ProxyQueryExecutor
 from app.proxy.protocol import scramble_native_password
 from app.proxy.session import SessionState
 
@@ -122,39 +122,6 @@ def test_notebook_tokens_are_accepted_only_from_sandbox_networks(monkeypatch):
     assert "bi" not in data_tokens.PURPOSES
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT * FROM t",
-        "WITH x AS (SELECT 1) SELECT * FROM x",
-        "SHOW TABLES",
-        "SET autocommit=1",
-        "SET NAMES utf8mb4",
-        "SET @@session.time_zone = '+00:00'",
-        "SET character_set_results = NULL",
-    ],
-)
-def test_reads_and_connection_settings_count_as_reads(sql):
-    assert _reads_only(sql)
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "INSERT INTO t VALUES (1)",
-        "DELETE FROM t",
-        "DROP TABLE t",
-        "SET PASSWORD = 'x'",
-        "SET GLOBAL max_connections = 1",
-        "SET autocommit=1; DROP TABLE t",
-        "SELECT * FROM t INTO OUTFILE '/tmp/x'",
-        "GRANT SELECT ON t TO u",
-    ],
-)
-def test_writes_and_other_settings_are_writes(sql):
-    assert not _reads_only(sql)
-
-
 class _Service:
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -205,20 +172,6 @@ async def test_the_scanner_transaction_is_answered_and_each_statement_commits(en
         assert result.error is None
     assert service.calls == ["INSERT INTO sales.t VALUES (1)"]
     assert not executor._session.in_transaction
-
-
-async def test_a_write_through_an_external_catalog_points_to_write_back(engine):
-    service, audits = engine
-    executor = _notebook("pg_shop.")
-    refused = await executor.execute(
-        "INSERT INTO `public`.`orders` VALUES (1)", username="alice", connection=object()
-    )
-    assert refused.error_code == 1235 and "con.write" in (refused.error or "")
-    assert service.calls == [] and audits[0]["status"] == "DENIED"
-    read = await executor.execute(
-        "SELECT * FROM `public`.`orders`", username="alice", connection=object()
-    )
-    assert read.is_resultset and service.calls == ["SELECT * FROM `public`.`orders`"]
 
 
 async def test_other_clients_keep_engine_transactions(engine):

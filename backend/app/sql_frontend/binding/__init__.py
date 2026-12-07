@@ -1,1 +1,1 @@
-"""Metadata resolution requested explicitly by LakeSpace planners."""
+"""Column, table and type descriptions the engine returns."""

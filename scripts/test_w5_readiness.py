@@ -182,6 +182,20 @@ class EvidenceTest(unittest.TestCase):
         self.assertIn("the plan has no row for R5, R6, R7, R8, R9, R11, R14, R15, R16, R17, R18",
                       general)
 
+    def test_a_cancelled_row_does_not_block_and_needs_no_evidence(self):
+        plan = PLAN.replace(
+            "| R4 | Equivalence | Lane C | `policy-equivalence.json` | Generated corpora pass. "
+            "The production snapshot has not been run |",
+            "| R4 | Equivalence | Lane C | `gone/rehearsal.rs` | Cancelled (owner, 2026-12-07): "
+            "LakeSpace starts fresh. The production snapshot has not been run |")
+        rows, general = w5.readiness(make_repo(self.root, plan), run_compose=False)
+        row = by_id(rows)["R4"]
+        self.assertEqual((row.status, row.evidence_failures), (w5.CANCELLED, []))
+        self.assertIn("1 cancelled", w5.summary(rows, general))
+        text = w5.render_text(rows, general)
+        self.assertIn("CANCELLED", text)
+        self.assertNotIn("production snapshot", text)
+
     def test_a_named_test_file_ci_does_not_run_holds_the_row_open(self):
         plan = PLAN.replace("`test_drills.py`", "`test_orphan.py`")
         make_repo(self.root, plan, {"backend/tests/integration/test_orphan.py":
@@ -204,6 +218,13 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(w5.ci_runs("backend/tests/unit/test_x.py", repo, ci),
                          (False, "CI ignores it"))
         self.assertTrue(w5.ci_runs("backend/tests/unit/test_y.py", repo, ci)[0])
+
+    def test_a_file_ci_runs_as_a_module_is_run(self):
+        repo = w5.Repo(make_repo(self.root))
+        ci = CI + "      - run: uv run python -m tests.benchmark.engine.test_bench --out x\n"
+        self.assertEqual(w5.ci_runs("backend/tests/benchmark/engine/test_bench.py", repo, ci),
+                         (True, "run as a module in CI"))
+        self.assertFalse(w5.ci_runs("backend/tests/benchmark/engine/test_other.py", repo, ci)[0])
 
     def test_missing_files_functions_and_migrations_are_named(self):
         plan = PLAN.replace(
@@ -264,8 +285,10 @@ class RepositoryTest(unittest.TestCase):
         ids = {row.id for row in rows}
         self.assertTrue({f"R{n}" for n in range(1, 19)} <= ids, sorted(ids))
         self.assertFalse([p for p in general if "has no row" in p])
-        for base in ("R12", "R15", "R17"):
-            self.assertTrue(by_id(rows)[base].owner_inputs, base)
+        # Owner decision 2026-12-07: a fresh install generates the deployment
+        # inputs locally, so no row waits on owner inputs, and R15 is cancelled.
+        self.assertEqual([r.id for r in rows if r.owner_inputs], [])
+        self.assertEqual(by_id(rows)["R15"].status, w5.CANCELLED)
 
 
 if __name__ == "__main__":

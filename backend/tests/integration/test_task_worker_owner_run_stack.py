@@ -27,6 +27,7 @@ import pytest
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.common import audit
+from app.core import metadata_scope
 from app.modules.pipes import migration as m
 from app.modules.task_orchestration.credentials import CredentialUnavailable
 from app.modules.task_orchestration.execution import (
@@ -38,7 +39,7 @@ from app.modules.task_orchestration.script_task import run_sql_script
 from app.modules.users.lakespace_roles import LakeSpaceRoleAdmin, RoleAdminError
 from app.modules.users.lakespace_users import LakeSpaceUserAdmin
 from app.modules.users.schemas import RolePrivilegeChange, UserCreate
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -96,6 +97,8 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
 
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
     monkeypatch.setattr(lakespace_users, "metadata_db", lambda: web)
+    # Creating a user joins or opens a metadata transaction on the same store.
+    monkeypatch.setattr(metadata_scope, "metadata_db", lambda: web)
     gateway_audit = tmp_path / "audit.log"
     config = {
         "listen": "127.0.0.1:0",
@@ -119,8 +122,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
     await seed.on_database(store, database, "accountadmin", "USAGE", "CREATE SCHEMA")
     async with AsyncExitStack() as cleanup:
         address = cleanup.enter_context(running_gateway(config, tmp_path, gateway_audit))
-        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
-                            system=starrocks.StarRocksEngine())
+        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         run = m._gateway(m._actor(ADMIN.principal))
         await seed.own_schema(run, schema)

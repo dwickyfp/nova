@@ -16,9 +16,10 @@ from uuid import UUID, uuid5
 import asyncmy.errors
 from fastapi import HTTPException
 
+from app.common.sql_cpu import run_sql_cpu
 from app.core.database import configured_timezone
 from app.core.exceptions import LakeSpaceException, SessionExpiredError, StarRocksError
-from app.core.security import session_can_connect, session_password
+from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import SemanticModelIR
@@ -28,29 +29,15 @@ from app.modules.query.admission import QueryCapacityError, audit_refusal, query
 from app.modules.query.provenance import DatasetQuery, dataset_query
 from app.modules.query.service import query_service
 from app.observability.metrics import dataviz_read
-from app.sql_frontend.analysis.lineage import read_query_sources
 from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
-from app.sql_frontend.binding.starrocks import (
-    StarRocksCatalogProvider,
-    _identifier,
-    source_projection,
-)
 from app.sql_frontend.context import ExecutionContext
 from app.sql_frontend.engine import current_engine
-from app.sql_frontend.engine.lakespace import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused, LakeSpaceCatalogProvider
 from app.sql_frontend.engine.port import EngineSession
-from app.sql_frontend.engine.starrocks import StarRocksEngine
 from app.sql_frontend.errors import SemanticError, SQLFrontendError
-from app.sql_frontend.parameters import BoundParameters, ParameterSpec, parameter_slots
-from app.sql_frontend.parser import parse_statement_async, run_sql_cpu
-from app.sql_frontend.read_queries import (
-    parameter_schema_query,
-    preview_query,
-    schema_query,
-    validate_read_query,
-)
+from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
-from .aggregate import plan_aggregate
+from .aggregate import _identifier, plan_aggregate
 from .calc import CalcError
 from .calculated import Calculations, dataset_calculations
 from .canvas import upcast_dashboard
@@ -160,19 +147,12 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
         yield
         return
     engine = current_engine()
-    encrypted = user.get("encrypted_password")
     opened: AbstractAsyncContextManager[EngineSession]
-    if isinstance(engine, StarRocksEngine):
-        if not isinstance(encrypted, str) or not encrypted:
-            yield
-            return
-        opened = engine.connect_as_caller(username, session_password(encrypted))
-    else:
-        try:
-            identity = SecurityContext.from_session(dict(user))
-        except (SecurityContextError, TypeError, ValueError):
-            raise SessionExpiredError() from None
-        opened = engine.connect_as_caller(username, "", identity=identity)
+    try:
+        identity = SecurityContext.from_session(dict(user))
+    except (SecurityContextError, TypeError, ValueError):
+        raise SessionExpiredError() from None
+    opened = engine.connect_as_caller(username, "", identity=identity)
     try:
         connection = await opened.__aenter__()
     except EngineIdentityRefused:
@@ -226,17 +206,10 @@ async def _native_dataset(user: Mapping[str, Any], sql: str, database: str,
 async def _query_inner(user: Mapping[str, Any], execution: SqlInspect) -> str:
     sql = execution.source.sql
     specs = tuple(p.specification() for p in execution.parameters)
-    if current_engine().binds_dataset_queries is True:
-        return (await _native_dataset(user, sql, execution.source.database, specs)).inner
-    parsed = await parse_statement_async(sql)
-    validate_read_query(parsed)
-    if specs:
-        parameter_slots(parsed, specs)
-    relation = parsed.statement_context.queryRelation()
-    return parsed.normalized_sql[relation.start.start : relation.stop.stop + 1]
+    return (await _native_dataset(user, sql, execution.source.database, specs)).inner
 
 
-async def _source(provider: StarRocksCatalogProvider, name: TableName) -> BoundTable:
+async def _source(provider: LakeSpaceCatalogProvider, name: TableName) -> BoundTable:
     try:
         return await provider.get_source_schema(name)
     except SemanticError:
@@ -422,50 +395,21 @@ class NativeDatasetService:
             BoundColumn(f.source_column, f.physical_type, index, f.nullable)
             for index, f in enumerate(document.fields, 1)
         )
-        if current_engine().binds_dataset_queries is True:
-            if isinstance(execution, SqlInspect):
-                inner = await _query_inner(user, execution)
-            else:
-                source = execution.source
-                schema = "public" if source.schema_name in {None, "default"} else source.schema_name
-                parts = (source.database, schema, source.object_name)
-                name = ".".join(map(_native_identifier, parts))
-                inner = f"SELECT * FROM {name}"
-            names = [_native_identifier(c.name) for c in columns]
-            projections = [
-                f"SUBSTRING({n},1,4097) AS {n}" if c.sql_type.kind in {"CHAR", "VARCHAR"} else n
-                for n, c in zip(names, columns, strict=True)
-            ]
-            sql = (f"SELECT {','.join(projections)} FROM ({inner}\n) AS preview "
-                   f"ORDER BY {','.join(names)} LIMIT {request.limit + 1} OFFSET {request.offset}")
-        elif isinstance(execution, SqlInspect):
-            sql = execution.source.sql
-            parsed = await parse_statement_async(sql)
-            sql = await run_sql_cpu(
-                len(sql),
-                preview_query,
-                parsed,
-                columns,
-                limit=request.limit + 1,
-                offset=request.offset,
-                parameter_specs=parameters.specs if parameters is not None else (),
-            )
+        if isinstance(execution, SqlInspect):
+            inner = await _query_inner(user, execution)
         else:
-            assert isinstance(execution, ObjectInspect)
             source = execution.source
-            table = BoundTable(
-                TableName(source.object_name, source.database, source.schema_name, source.catalog),
-                "VIEW" if source.kind == "view" else "BASE TABLE",
-                columns=columns,
-            )
-            sql = source_projection(
-                table,
-                tuple(f.source_column for f in document.fields),
-                limit=request.limit + 1,
-                offset=request.offset,
-                text_limit=4097,
-                order_by=tuple(f.source_column for f in document.fields),
-            )
+            schema = "public" if source.schema_name in {None, "default"} else source.schema_name
+            parts = (source.database, schema, source.object_name)
+            name = ".".join(map(_native_identifier, parts))
+            inner = f"SELECT * FROM {name}"
+        names = [_native_identifier(c.name) for c in columns]
+        projections = [
+            f"SUBSTRING({n},1,4097) AS {n}" if c.sql_type.kind in {"CHAR", "VARCHAR"} else n
+            for n, c in zip(names, columns, strict=True)
+        ]
+        sql = (f"SELECT {','.join(projections)} FROM ({inner}\n) AS preview "
+               f"ORDER BY {','.join(names)} LIMIT {request.limit + 1} OFFSET {request.offset}")
         session = await current_session(user)
         sink = PreviewRows(document.fields, request.limit)
         result = await query_service.execute(
@@ -628,7 +572,7 @@ class NativeDatasetService:
             inner = await _query_inner(user, execution)
         else:
             source = execution.source
-            native = current_engine().binds_dataset_queries is True
+            native = True
             quote = _native_identifier if native else _identifier
             schema = "public" if source.schema_name in {"default", None} else source.schema_name
             parts = ((source.database, schema, source.object_name) if native
@@ -638,8 +582,7 @@ class NativeDatasetService:
             inner = f"SELECT {projection} FROM {qualified}"
         plan = await run_sql_cpu(
             len(inner), plan_aggregate, inner, fields, request,
-            quote=(_native_identifier if current_engine().binds_dataset_queries is True
-                   else _identifier),
+            quote=_native_identifier,
             dataset_id=str(identity),
             reserved_parameters={spec.name for spec in parameters.specs} if parameters else set(),
             calculations=calculations,
@@ -781,8 +724,7 @@ class NativeDatasetService:
         inner = await _query_inner(user, selection)
         plan = await run_sql_cpu(
             len(inner), plan_aggregate, inner, inspected.fields, request,
-            quote=(_native_identifier if current_engine().binds_dataset_queries is True
-                   else _identifier),
+            quote=_native_identifier,
             dataset_id=str(identity), reserved_parameters=set(),
         )
         if len(plan.specs) > 32:
@@ -847,7 +789,7 @@ class NativeDatasetService:
             return await self._inspect_semantic(user, request, saved=saved)
         session = await current_session(user)
         encrypted = user.get("encrypted_password")
-        if not isinstance(encrypted, str) or not session_can_connect(encrypted):
+        if not isinstance(encrypted, str):
             raise SessionExpiredError()
         # A scheduled run has no password: the task worker's engine session,
         # impersonating exactly this account with its role, answers catalog reads.
@@ -874,8 +816,10 @@ class NativeDatasetService:
         name = TableName(
             request.source.object_name,
             database=request.source.database,
-            schema=("public" if current_engine().binds_dataset_queries is True
-                    and request.source.schema_name == "default" else request.source.schema_name),
+            schema=(
+                "public" if request.source.schema_name == "default"
+                else request.source.schema_name
+            ),
             catalog=request.source.catalog,
         )
         table = await _source(provider, name)
@@ -934,58 +878,18 @@ class NativeDatasetService:
         self,
         user: Mapping[str, Any],
         request: SqlInspect,
-        provider: StarRocksCatalogProvider,
+        provider: LakeSpaceCatalogProvider,
         context: ExecutionContext,
         encrypted: str,
         *,
         saved: tuple[DatasetField, ...] | None = None,
     ) -> SqlInspection:
-        if current_engine().binds_dataset_queries is True:
-            prepared = await _native_dataset(user, request.source.sql, request.source.database,
-                                             tuple(p.specification() for p in request.parameters))
-            names = tuple(TableName(table, db, schema) for db, schema, table in prepared.relations)
-            tables = tuple([await _source(provider, name) for name in names])
-            columns = _as_saved(prepared.columns, saved)
-            digest = prepared.digest
-        else:
-            parsed = await parse_statement_async(request.source.sql)
-            if request.parameters:
-                sql = await run_sql_cpu(
-                    len(request.source.sql), parameter_schema_query, parsed,
-                    tuple(item.specification() for item in request.parameters),
-                )
-            else:
-                sql = await run_sql_cpu(len(request.source.sql), schema_query, parsed)
-            names = await run_sql_cpu(
-                len(request.source.sql), read_query_sources, parsed,
-                database=request.source.database
-            )
-            if not names:
-                raise SemanticError("A SQL dataset must reference a governed table or view")
-            tables = tuple([await _source(provider, name) for name in names])
-            result = await query_service.execute(
-                sql=sql,
-                username=context.username,
-                encrypted_password=encrypted,
-                database=context.database,
-                schema=context.schema,
-                role=context.role,
-                max_rows=512,
-                session_id=context.session_id,
-                security_context_version=context.security_context_version,
-            )
-            columns = _as_saved(current_engine().output_schema(result), saved)
-            query = parsed.statement_context.queryRelation()
-            digest = sha256(
-                json.dumps(
-                    [
-                        (token.type, token.text)
-                        for token in parsed.visible_tokens
-                        if query.start.start <= token.start <= query.stop.stop
-                    ],
-                    separators=(",", ":"),
-                ).encode()
-            ).hexdigest()
+        prepared = await _native_dataset(user, request.source.sql, request.source.database,
+                                         tuple(p.specification() for p in request.parameters))
+        names = tuple(TableName(table, db, schema) for db, schema, table in prepared.relations)
+        tables = tuple([await _source(provider, name) for name in names])
+        columns = _as_saved(prepared.columns, saved)
+        digest = prepared.digest
         for table in tables:
             observed = await _source(provider, table.name)
             if (observed.physical_id, observed.schema_version) != (

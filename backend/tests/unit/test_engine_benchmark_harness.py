@@ -11,7 +11,6 @@ import pytest
 
 from tests.benchmark.engine import report, run_baseline
 from tests.benchmark.engine.cases import CASES, Case
-from tests.benchmark.engine.corpus import WORKLOAD_CLASSES, classify, redact
 from tests.benchmark.engine.oracle import canonical, canonical_value, compare
 from tests.benchmark.engine.runner import (
     Execution,
@@ -57,19 +56,6 @@ def test_ordered_results_detect_order_schema_and_value_changes() -> None:
     changed = compare(reference, canonical(["a"], [[1], [3]], ordered=True))
     assert changed.missing_rows == 1 and changed.extra_rows == 1
     assert reference.sha256 != canonical(["a"], [[1], [2]], ordered=False).sha256
-
-
-# ---------------------------------------------------------------- cases
-
-
-def test_every_case_renders_each_variant_and_matches_its_class() -> None:
-    for case in CASES:
-        assert case.workload_class in WORKLOAD_CLASSES
-        for variant in range(len(case.variants)):
-            sql = case.sql(variant, "LAB")
-            assert "{" not in sql
-            assert classify(redact(sql)) == case.workload_class, case.case_id
-    assert len({case.case_id for case in CASES}) == len(CASES)
 
 
 def test_every_spec_bi_class_has_a_case() -> None:

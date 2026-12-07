@@ -17,7 +17,6 @@ from app.modules.streams.namespace import StreamName
 from app.modules.streams.schemas import StreamError, StreamMode
 from app.modules.streams.service import StreamCaller, StreamService
 from app.modules.streams.sources import READY, SourceRecord, SourceRegistry
-from app.sql_frontend.read_only import is_read_only_statement, statement_effects
 from tests.unit.stream_metadata_fakes import metadata_scope
 
 DENIED = (
@@ -248,17 +247,3 @@ async def test_replacing_own_stream_is_not_counted_twice(monkeypatch, service):
     with pytest.raises(RuntimeError, match="registered"):
         await service.create(StreamName("shop", "s"), StreamName("shop", "orders"),
                              StreamMode.STANDARD, _caller(OWNER), or_replace=True)
-
-
-# ── effects: CREATE STREAM is not a metadata-only statement ───────────────
-
-
-def test_create_stream_declares_schema_and_security_effects():
-    effects = statement_effects("CREATE STREAM s ON TABLE orders")
-    assert effects is not None
-    assert effects.changes_schema and effects.changes_security and effects.writes_metadata
-    assert not is_read_only_statement("CREATE STREAM s ON TABLE orders")
-    assert not is_read_only_statement("CREATE OR REPLACE STREAM s ON TABLE orders")
-    assert is_read_only_statement("SHOW STREAMS")
-    dropped = statement_effects("DROP STREAM s")
-    assert dropped is not None and dropped.drops_objects and not dropped.changes_security

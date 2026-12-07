@@ -10,7 +10,7 @@ import pytest
 import app.modules.intelligence.metadata_repository as metadata
 from app.core.metadata_actor import acting_as
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.agents.repository import AGENTS_DDL, agent_repository
+from app.modules.agents.repository import agent_repository
 
 
 @pytest.fixture(autouse=True)
@@ -21,9 +21,10 @@ def caller():
 
 
 def test_runtime_schema_contains_backward_compatible_agent_columns():
-    assert "discoverable_skills" in AGENTS_DDL
-    assert "compiled_instructions" in AGENTS_DDL
-    assert "harness_mode" in AGENTS_DDL
+    from tests.unit.test_agents_repository import _pg_columns
+
+    assert {"discoverable_skills", "compiled_instructions", "harness_mode"} <= _pg_columns(
+        "config_agents")
 
 
 def _store(monkeypatch, repo):

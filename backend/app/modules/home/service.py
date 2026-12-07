@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationError
 
+from app.common import roles
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.common.preference_store import read_value, write_values
 from app.core.exceptions import LakeSpaceException
@@ -41,7 +42,6 @@ LAYOUT_KEY = "home.layout"
 
 #: Audit event kinds the Activity card describes.
 ACTIVITY_EVENTS = ("security_admin", "ml", "task_graph_run")
-_ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin"})
 
 
 class HomePreferencesUnavailable(LakeSpaceException):
@@ -231,7 +231,7 @@ async def activity(user: dict, limit: int = 6) -> ActivityResponse:
                     )
     items.sort(key=lambda item: item.event_time, reverse=True)
     return ActivityResponse(
-        items=items[:limit], scope="all" if actor.active_role in _ADMIN_ROLES else "own"
+        items=items[:limit], scope="all" if roles.is_user_admin(actor.active_role) else "own"
     )
 
 

@@ -215,9 +215,9 @@ refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
 
 ## The first administrator
 
-An empty store has no administrator, and the user import must run as one.
-`backend/app/modules/auth/first_admin.py` creates the first (W5 step 4,
-decision T4):
+A fresh install's store has no administrator.
+`backend/app/modules/auth/first_admin.py` creates the first (decision T4)
+and gives it the starting grants:
 
 ```bash
 cd backend
@@ -234,8 +234,14 @@ python -m app.modules.auth.first_admin --user NAME --password-out FILE
   owner can read. Hand it over, then delete the file.
 - A rerun for the same user changes nothing and writes no file. It reports
   `present` and never resets the password.
-- The creation is audited like any user creation, with the new administrator
-  as the actor.
+- In the same transaction it grants `accountadmin` and the built-in
+  `ai_search` role `USAGE` and `CREATE SCHEMA` on the engine database
+  (`LAKESPACE_ENGINE_DATABASE`, `lake` by default) in the policy store. The
+  administrator can then create the first schemas, and AI Search can create
+  its projection schema. A grant already held is not changed, so a rerun adds
+  only what is missing; the report lists what it granted.
+- The creation and each grant are audited like any user or privilege
+  change, with the new administrator as the actor.
 
 `backend/tests/unit/test_first_admin.py` and
 `backend/tests/integration/test_metadata_first_admin.py` (PG17, CI's

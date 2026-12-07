@@ -91,7 +91,7 @@ class _SQL:
         self.statements: list[str] = []
 
     async def capabilities(self):
-        from app.sql_frontend.capabilities.starrocks import EngineCapabilities
+        from app.sql_frontend.engine.capabilities import EngineCapabilities
 
         # LakeSpace turns every optional StarRocks feature off.
         return EngineCapabilities()
@@ -107,9 +107,9 @@ class _SQL:
 @pytest.fixture
 def gateway(monkeypatch):
     engine = _Engine()
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: engine)
+    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: engine, raising=False)
     monkeypatch.setattr("app.modules.task_orchestration.execution.current_engine",
-                        lambda: engine)
+                        lambda: engine, raising=False)
     return engine
 
 
@@ -260,12 +260,6 @@ def test_recommendations_are_lakespace_statements(gateway):
 def test_starrocks_only_actions_are_refused_on_the_gateway(gateway, kind, statement):
     with pytest.raises(ValueError, match=statement):
         actions.action_sql(recommendation(kind))
-
-
-def test_optimize_is_not_written_for_starrocks(monkeypatch):
-    monkeypatch.setattr(actions, "native_structure", lambda: False)
-    with pytest.raises(ValueError, match="LakeSpace statement"):
-        actions.action_sql(recommendation(ActionKind.TABLE_OPTIMIZE))
 
 
 async def test_background_recommendation_is_analyzed_as_the_owner(gateway, monkeypatch):

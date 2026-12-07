@@ -17,6 +17,7 @@ from app.modules.functions import gateway, router
 from app.modules.functions.gateway import GatewayFunctionError
 from app.modules.functions.schemas import UDFCreate
 from app.modules.query.repository import QueryResult
+from tests.unit.single_engine import starrocks_path
 
 USER = {
     "username": "alice",
@@ -86,7 +87,7 @@ def engine(monkeypatch) -> Engine:
     from app.sql_frontend import engine as engine_package
 
     fake = Engine()
-    monkeypatch.setattr(engine_package, "current_engine", lambda: fake)
+    monkeypatch.setattr(engine_package, "current_engine", lambda: fake, raising=False)
     return fake
 
 
@@ -195,6 +196,7 @@ async def test_a_user_function_may_share_an_ai_functions_name(engine) -> None:
     assert engine.statements[-1][0] == 'DROP FUNCTION "sales"."public"."ai_complete"'
 
 
+@starrocks_path
 async def test_the_starrocks_session_is_not_opened_on_the_gateway(engine) -> None:
     sessions = [s async for s in router._starrocks_connection(USER)]
     assert sessions == [None]

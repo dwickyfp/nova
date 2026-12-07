@@ -11,6 +11,7 @@ from app.core.exceptions import SessionExpiredError, StarRocksError
 from app.core.security import encrypt_password
 from app.modules.query.service import delegated_connection, delegated_connection_for
 from app.modules.viz import dataset_service
+from tests.unit.single_engine import starrocks_path
 
 pytestmark = pytest.mark.engine_session
 
@@ -38,10 +39,11 @@ def opened(monkeypatch):
 
     from app.core.database import db
 
-    monkeypatch.setattr(db, "user_conn", user_conn)
+    monkeypatch.setattr(db, "user_conn", user_conn, raising=False)
     return calls, state
 
 
+@starrocks_path
 async def test_one_session_as_the_caller_serves_the_whole_request(opened):
     calls, state = opened
     async with dataset_service.held_engine_session(user()):
@@ -53,6 +55,7 @@ async def test_one_session_as_the_caller_serves_the_whole_request(opened):
     assert state["open"] == 0 and delegated_connection_for("alice") is None
 
 
+@starrocks_path
 async def test_the_session_closes_when_the_request_fails(opened):
     _, state = opened
     with pytest.raises(RuntimeError):
@@ -78,6 +81,7 @@ async def test_a_changed_password_ends_the_session(opened):
             pass
 
 
+@starrocks_path
 @pytest.mark.parametrize("failure", [
     asyncmy.errors.OperationalError(2003, "Can't connect"),
     asyncmy.errors.OperationalError(1203, "too many connections"),

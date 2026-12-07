@@ -15,6 +15,7 @@ import logging
 
 from pydantic import ValidationError
 
+from app.common import roles
 from app.common.preference_store import read_value, write_values
 from app.core.exceptions import LakeSpaceException
 from app.core.metadata_db import MetadataPermissionDenied
@@ -46,7 +47,7 @@ class SidebarPreferencesUnavailable(LakeSpaceException):
 
 
 def available(active_role: str | None) -> list[SectionId]:
-    administrator = active_role in ADMINISTRATION_ROLES
+    administrator = roles.is_any_role(active_role, ADMINISTRATION_ROLES)
     return [key for key in SECTIONS if administrator or key not in ADMINISTRATION_SECTIONS]
 
 

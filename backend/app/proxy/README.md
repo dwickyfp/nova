@@ -53,7 +53,7 @@ the backend — that is where it authenticates.
 | `SELECT * FROM @stage.file.csv` | Rewritten to `FILES()` with injected credentials, then executed |
 | `SELECT ...` / DDL / DML | Executed through `QueryService`, unmodified |
 | `UPDATE` / `DELETE` / `TRUNCATE` / `DROP` | Executed directly: a MySQL client has no confirmation exchange, so the statement it sends is the explicit request. The guard, engine authorization and audit still apply |
-| `SHOW DATABASES` | Executed, then the system database (`SYSTEM_DATABASE`), `information_schema`, `sys`, `_statistics_` are filtered out |
+| `SHOW DATABASES` | Executed, then the legacy system database, `information_schema`, `sys`, `_statistics_` are filtered out |
 | `USE <db>` / `USE <catalog>.<db>` / `COM_INIT_DB` | Validated by the engine, then tracked in the proxy's session and re-selected before each statement |
 | `USE 'catalog'` / `SET CATALOG <name>` | Executed; the previously selected database is no longer re-selected |
 | `SET [SESSION] TRANSACTION ...` | Forwarded; the engine accepts it as a no-op |

@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.core.metadata_migrations import migrate
 from app.modules.pipes import migration as m
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
@@ -151,8 +151,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             address = cleanup.enter_context(
                 running_gateway(config, tmp_path, tmp_path / "audit.log")
             )
-            engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
-                                system=starrocks.StarRocksEngine())
+            engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
             monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
             run = m._gateway(m._actor("cutover"))
 
@@ -259,7 +258,10 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 if result["state"] != "succeeded":
                     result["refusal"] = await _load_as_owner(stage, table)
                 assert (result["state"], result["owner"], result["role"]) == (
-                    "succeeded", "alice", "sales_etl"), result
+                    "succeeded", "alice", "sales_etl"), (
+                    f"run {result['state']} ({result.get('error_code')}) as "
+                    f"{result['owner']} under {result['role']}; the same load in alice's "
+                    f"session: {result.get('refusal')}")
                 count = await rows(f"SELECT count(*) AS n FROM {table}")
                 assert str(count[0]["n"]) == expected
             ids = await rows(f"SELECT id FROM {table} ORDER BY id")

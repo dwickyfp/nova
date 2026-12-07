@@ -377,6 +377,7 @@ async def test_recording_never_fails_the_news_cycle(monkeypatch, caplog):
     assert caplog.text.count("not recorded") == 2
 
 
+@pytest.mark.requires_gateway
 async def test_every_newsroom_cycle_records_the_whole_edition(monkeypatch):
     from tests.benchmark.news import dataset
     from tests.unit._newsroom import Newsroom

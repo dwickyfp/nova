@@ -31,6 +31,7 @@ def _fixture() -> tuple[dict, list[dict]]:
     return definition, queries
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_quality_lab_flags_a_metric_rule_change() -> None:
     definition, queries = _fixture()
@@ -43,6 +44,7 @@ async def test_quality_lab_flags_a_metric_rule_change() -> None:
     assert result["cases"][0]["status"] == "changed"
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_quality_lab_scopes_view_version_and_queries_to_owner(monkeypatch):
     definition, queries = _fixture()

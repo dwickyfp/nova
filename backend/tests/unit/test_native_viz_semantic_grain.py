@@ -102,6 +102,7 @@ def test_the_dataset_grain_is_exact_when_the_chart_groups_by_every_dimension():
         dimensions=(("region", None), ("sold_on", None)))) is None
 
 
+@pytest.mark.requires_gateway
 def test_a_coarser_chart_compiles_the_metric_at_its_own_grain():
     grain = plan_semantic_grain(model(), FIELDS, request(dimensions=(("region", None),)))
     assert grain is not None

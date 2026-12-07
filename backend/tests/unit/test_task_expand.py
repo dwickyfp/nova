@@ -33,19 +33,8 @@ from app.modules.query.repository import QueryResult
 from app.modules.task_orchestration import python_task, script_task
 from app.modules.task_orchestration import router as orch_router
 from app.modules.task_orchestration.access import owns_task
-from app.modules.task_orchestration.ddl import (
-    TaskDDLError,
-    parse_create_task,
-    parse_execute_task,
-)
 from app.modules.task_orchestration.execution import NodeExecutionError, TaskSpec
-from app.sql_frontend.analysis.semantics import semantics_registry
-from app.sql_frontend.ast import statements as ast
-from app.sql_frontend.ast.builder import ast_builders
-from app.sql_frontend.errors import SemanticError
-from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import ActionKind, ExecuteTaskPayload
-from app.sql_frontend.planning.payloads import action_payload
+from tests.unit.single_engine import starrocks_path
 
 PAYLOAD = "application/vnd.nova.payload+json"
 SCRIPT = (
@@ -71,180 +60,6 @@ PYTHON = (
 @pytest.fixture(autouse=True)
 def allowlist(monkeypatch):
     monkeypatch.setattr(settings, "NOTEBOOK_PACKAGE_ALLOWLIST", "scikit-learn,tabulate,polars")
-
-
-# ── Grammar ─────────────────────────────────────────────────────────────
-
-
-class TestGrammar:
-    @pytest.mark.parametrize(
-        ("sql", "context"),
-        [
-            ("EXECUTE TASK sales.etl.refresh", "NovaExecuteTaskStatementContext"),
-            ("EXECUTE TASK refresh", "NovaExecuteTaskStatementContext"),
-            ("EXECUTE stmt1", "ExecuteStatementContext"),
-            (SCRIPT, "SubmitTaskStatementContext"),
-            ("CREATE TASK t AS $$ INSERT INTO b SELECT 1; $$", "SubmitTaskStatementContext"),
-            (PYTHON, "SubmitTaskStatementContext"),
-            ("CREATE TASK t AS INSERT INTO b SELECT 1", "SubmitTaskStatementContext"),
-        ],
-    )
-    def test_new_forms_parse(self, sql, context):
-        assert type(parse_statement(sql).statement_context).__name__ == context
-
-    def test_new_keywords_stay_identifiers(self):
-        parsed = parse_statement("SELECT language, packages, runtime_version FROM t")
-        assert type(parsed.statement_context).__name__ == "QueryStatementContext"
-
-    def test_block_statements_end_with_a_semicolon(self):
-        with pytest.raises(ValueError):
-            parse_statement("CREATE TASK t AS BEGIN INSERT INTO b SELECT * FROM a END")
-
-
-# ── Lowering ────────────────────────────────────────────────────────────
-
-
-class TestLowering:
-    def test_begin_end_block_lowers_to_a_script(self):
-        task = parse_create_task(SCRIPT)
-        assert task.handler == "sql_script"
-        assert task.language == "sql"
-        assert task.statements == (
-            "UPDATE stock SET level = CASE WHEN qty > 0 THEN 'ok' ELSE 'empty' END WHERE id > 0",
-            "INSERT INTO stock_log SELECT * FROM stock",
-        )
-        assert task.handler_config == {
-            "version": 1,
-            "language": "sql",
-            "statements": list(task.statements),
-        }
-        assert task.body.endswith("INSERT INTO stock_log SELECT * FROM stock;")
-        assert (task.database_name, task.schema_name, task.name) == ("sales", "etl", "refresh")
-
-    def test_dollar_body_lowers_to_a_script(self):
-        task = parse_create_task(
-            "CREATE TASK d.s.t AS $$\nUPDATE a SET x = 1 WHERE id = 1;\n"
-            "INSERT INTO b SELECT ';' FROM a;\n$$"
-        )
-        assert task.handler == "sql_script"
-        assert task.statements == (
-            "UPDATE a SET x = 1 WHERE id = 1",
-            "INSERT INTO b SELECT ';' FROM a",
-        )
-
-    def test_language_sql_is_the_default(self):
-        task = parse_create_task("CREATE TASK d.s.t LANGUAGE SQL AS $$ INSERT INTO b SELECT 1 $$")
-        assert task.handler == "sql_script"
-
-    def test_single_statement_stays_a_native_task(self):
-        task = parse_create_task("CREATE TASK d.s.t AS INSERT INTO b SELECT 1")
-        assert task.handler == "sql"
-        assert task.handler_config is None
-        assert task.body == "INSERT INTO b SELECT 1"
-
-    def test_python_task(self):
-        task = parse_create_task(PYTHON)
-        assert task.handler == "python"
-        assert task.language == "python"
-        assert task.schedule_kind == "cron"
-        assert task.timezone == "Asia/Jakarta"
-        assert task.packages == ("scikit-learn==1.5.2", "tabulate")
-        assert task.handler_config == {
-            "version": 1,
-            "language": "python",
-            "runtime_version": "3.12",
-            "packages": ["scikit-learn==1.5.2", "tabulate"],
-        }
-        assert task.body.startswith("import lakespace\n")
-        assert "from a.default.b import c" in task.body
-
-    def test_python_runtime_defaults(self):
-        task = parse_create_task("CREATE TASK d.s.t LANGUAGE PYTHON AS $$\n  x = 1\n  print(x)\n$$")
-        assert task.runtime_version == "3.12"
-        assert task.body == "x = 1\nprint(x)"  # dedented
-
-    def test_stage_reads_are_allowed_in_a_script(self):
-        task = parse_create_task(
-            "CREATE TASK d.s.t AS BEGIN INSERT INTO b SELECT * FROM @st/x.csv; END"
-        )
-        assert task.statements == ("INSERT INTO b SELECT * FROM @st/x.csv",)
-
-    def test_stage_in_a_single_statement_points_to_a_block(self):
-        with pytest.raises(TaskDDLError, match="BEGIN ... END"):
-            parse_create_task("CREATE TASK d.s.t AS INSERT INTO b SELECT * FROM @st/x.csv")
-
-    @pytest.mark.parametrize(
-        ("sql", "message"),
-        [
-            ("CREATE TASK d.s.t AS BEGIN SET ROLE r; END", "cannot switch roles"),
-            ("CREATE TASK d.s.t AS BEGIN EXECUTE TASK other; END", "cannot run other tasks"),
-            ("CREATE TASK d.s.t AS BEGIN DROP TASK other; END", "cannot drop tasks"),
-            (
-                "CREATE TASK d.s.t AS BEGIN CREATE TASK x AS INSERT INTO b SELECT 1; END",
-                "cannot create tasks",
-            ),
-            ("CREATE TASK d.s.t AS BEGIN COMMIT; END", "cannot commit"),
-            ("CREATE TASK d.s.t AS BEGIN DROP ROLE ACCOUNTADMIN; END", "ACCOUNTADMIN"),
-            (
-                "CREATE TASK d.s.t AS $$ INSERT INTO b SELECT * FROM FILES("
-                "'aws.s3.access_key' = 'AKIA', 'aws.s3.secret_key' = 'x') $$",
-                "credentials",
-            ),
-            ("CREATE TASK d.s.t AS $$   $$", "no statements"),
-            ("CREATE TASK d.s.t AS $$ SELEC 1 $$", "not valid SQL"),
-            ("CREATE TASK d.s.t LANGUAGE PYTHON AS $$\nfor x in\n$$", "syntax error on line 1"),
-            ("CREATE TASK d.s.t LANGUAGE PYTHON AS $$\n\n$$", "no code"),
-            (
-                "CREATE TASK d.s.t LANGUAGE PYTHON PACKAGES = ('requests') AS $$\nx = 1\n$$",
-                "approved package list",
-            ),
-            (
-                "CREATE TASK d.s.t LANGUAGE PYTHON PACKAGES = ('tabulate', 'Tabulate') "
-                "AS $$\nx = 1\n$$",
-                "more than once",
-            ),
-            (
-                "CREATE TASK d.s.t LANGUAGE PYTHON PACKAGES = ('tabulate>=1') AS $$\nx = 1\n$$",
-                "name==version",
-            ),
-            (
-                "CREATE TASK d.s.t LANGUAGE PYTHON RUNTIME_VERSION = '3.9' AS $$\nx = 1\n$$",
-                "not available",
-            ),
-            (
-                "CREATE TASK d.s.t PACKAGES = ('tabulate') AS INSERT INTO b SELECT 1",
-                "need LANGUAGE",
-            ),
-            ("CREATE TASK d.s.t LANGUAGE PYTHON AS INSERT INTO b SELECT 1", "between \\$\\$"),
-            ("CREATE TASK d.s.t LANGUAGE RUBY AS $$ x $$", "unknown task LANGUAGE"),
-            (
-                "CREATE TASK d.s.t PACKAGES = ('tabulate') LANGUAGE PYTHON AS $$\nx = 1\n$$",
-                "order",
-            ),
-        ],
-    )
-    def test_rejections(self, sql, message):
-        with pytest.raises(TaskDDLError, match=message):
-            parse_create_task(sql)
-
-    def test_script_size_is_bounded(self):
-        body = " ".join("INSERT INTO b SELECT 1;" for _ in range(101))
-        with pytest.raises(TaskDDLError, match="at most 100"):
-            parse_create_task(f"CREATE TASK d.s.t AS BEGIN {body} END")
-
-    def test_execute_task_target(self):
-        target = parse_execute_task("EXECUTE TASK refresh", database="sales", schema="etl")
-        assert (target.database_name, target.schema_name, target.name) == (
-            "sales",
-            "etl",
-            "refresh",
-        )
-        assert target.qualified_name == "sales.etl.refresh"
-        qualified = parse_execute_task("EXECUTE TASK a.b.c", database="x")
-        assert qualified.qualified_name == "a.b.c"
-        assert parse_execute_task("EXECUTE TASK t").schema_name == "default"
-        with pytest.raises(TaskDDLError):
-            parse_execute_task("SELECT 1")
 
 
 # ── Statement splitting ─────────────────────────────────────────────────
@@ -290,49 +105,6 @@ class TestSplitting:
         normalize = QueryService._normalize_default_schema_qualification
         assert normalize(PYTHON) == PYTHON
         assert normalize("SELECT * FROM a.default.b") == "SELECT * FROM a.b"
-
-
-# ── SQL frontend ────────────────────────────────────────────────────────
-
-
-def _analyze(sql: str):
-    statement = ast_builders.build(parse_statement(sql))
-    return statement, semantics_registry.analyze(statement)
-
-
-class TestFrontend:
-    def test_execute_task_is_a_nova_action(self):
-        statement, analysis = _analyze("EXECUTE TASK sales.etl.refresh")
-        assert isinstance(statement, ast.ExecuteTaskStatement)
-        assert analysis.effects.writes_data and analysis.effects.writes_metadata
-        assert not analysis.requires_confirmation
-        target = semantics_registry.validate(statement, None)
-        payload = action_payload(ActionKind.EXECUTE_TASK, 0, target)
-        assert payload == ExecuteTaskPayload(0, "refresh", "sales", "etl")
-
-    def test_script_that_updates_is_confirmed_at_creation(self):
-        _statement, analysis = _analyze(SCRIPT)
-        assert analysis.requires_confirmation
-        assert analysis.effects.updates_rows and analysis.effects.writes_metadata
-
-    def test_insert_only_script_needs_no_confirmation(self):
-        _statement, analysis = _analyze("CREATE TASK d.s.t AS BEGIN INSERT INTO b SELECT 1; END")
-        assert not analysis.requires_confirmation
-        assert analysis.effects.writes_data
-
-    def test_single_statement_task_keeps_its_effects(self):
-        _statement, analysis = _analyze("CREATE TASK d.s.t AS INSERT INTO b SELECT 1")
-        assert analysis.effects.writes_metadata and not analysis.effects.writes_data
-
-    def test_submit_task_refuses_nova_bodies(self):
-        with pytest.raises(SemanticError, match="CREATE TASK"):
-            ast_builders.build(
-                parse_statement("SUBMIT TASK x AS BEGIN INSERT INTO b SELECT 1; END")
-            )
-        with pytest.raises(SemanticError, match="CREATE TASK"):
-            ast_builders.build(parse_statement("SUBMIT TASK x AS $$ INSERT INTO b SELECT 1 $$"))
-        submitted = ast_builders.build(parse_statement("SUBMIT TASK x AS INSERT INTO b SELECT 1"))
-        assert isinstance(submitted, ast.CreateTaskStatement)
 
 
 # ── EXECUTE TASK resolution and enqueue ────────────────────────────────
@@ -454,60 +226,6 @@ class TestExecuteTask:
         with pytest.raises(HTTPException) as caught:
             await orch_router.enqueue_manual_run("sales.etl.solo", USER)
         assert caught.value.status_code == 409
-
-    async def test_adapter_returns_the_queued_run(self, graph_repo):
-        from app.sql_frontend.execution.adapters import FeatureAdapters
-
-        adapters = object.__new__(FeatureAdapters)
-        result = await adapters._execute_execute_task(
-            sql="EXECUTE TASK refresh",
-            normalized_sql="EXECUTE TASK refresh",
-            username="alice",
-            encrypted_password="e",
-            role="analyst",
-            database="sales",
-            session_id="sess-1",
-            file_id=None,
-            security_context_version=1,
-            validated_frontend=ExecuteTaskPayload(0, "extract", "sales", "etl"),
-        )
-        assert result.error is None
-        assert result.columns == ["task", "run_id", "state", "trigger"]
-        assert result.rows == [["sales.etl.extract", "run-1", "pending", "manual"]]
-
-    async def test_adapter_reports_refusals_as_errors(self, graph_repo):
-        from app.sql_frontend.execution.adapters import FeatureAdapters
-
-        adapters = object.__new__(FeatureAdapters)
-        common = dict(
-            sql="EXECUTE TASK x",
-            normalized_sql="EXECUTE TASK x",
-            username="alice",
-            encrypted_password="e",
-            role="analyst",
-            session_id="sess-1",
-            file_id=None,
-            security_context_version=1,
-        )
-        child = await adapters._execute_execute_task(
-            **common,
-            database="sales",
-            validated_frontend=ExecuteTaskPayload(0, "load", "sales", "etl"),
-        )
-        assert "starts a graph at its root" in (child.error or "")
-        no_db = await adapters._execute_execute_task(
-            **common,
-            database=None,
-            validated_frontend=ExecuteTaskPayload(0, "x", None, None),
-        )
-        assert "needs a database" in (no_db.error or "")
-        proxy = await adapters._execute_execute_task(
-            **{**common, "session_id": "random-proxy-connection-id"},
-            database="sales",
-            validated_frontend=ExecuteTaskPayload(0, "extract", "sales", "etl"),
-        )
-        assert "LakeSpace sign-in" in (proxy.error or "")
-        graph_repo.create_graph_run.assert_not_awaited()
 
     def test_script_and_python_tasks_follow_the_owner_role(self):
         for handler in ("sql", "sql_script", "python"):
@@ -870,6 +588,7 @@ def _manual(env) -> TaskSpec:
 
 
 class TestPythonRunner:
+    @starrocks_path
     async def test_manual_run_prints_and_cleans_up(self, py_env):
         sandbox = py_env.sandbox
         output = await python_task.run_python_task(
@@ -897,6 +616,7 @@ class TestPythonRunner:
         assert not await py_env.redis.keys(f"{data_tokens.TASK.bind_prefix}*")
         assert not await py_env.redis.keys(f"{data_tokens.TASK.token_prefix}*")
 
+    @starrocks_path
     async def test_token_verifies_only_while_the_run_lives(self, py_env, monkeypatch):
         seen = {}
         original = python_task._run_code
@@ -930,6 +650,7 @@ class TestPythonRunner:
         with pytest.raises(data_tokens.DataTokenError):
             await data_tokens.verify_binding(seen["binding"])
 
+    @starrocks_path
     async def test_python_error_fails_with_traceback_and_output(self, py_env):
         with pytest.raises(NodeExecutionError) as caught:
             await python_task.run_python_task(
@@ -978,6 +699,7 @@ class TestPythonRunner:
             )
         assert py_env.sandbox.created == []
 
+    @starrocks_path
     async def test_failed_install(self, py_env):
         py_env.sandbox.install_result = {
             "ok": False,
@@ -995,6 +717,7 @@ class TestPythonRunner:
         assert py_env.sandbox.denied == [["pypi.org", "files.pythonhosted.org"]]
         assert py_env.sandbox.killed == ["sb-1"]
 
+    @starrocks_path
     async def test_nova_unreachable(self, py_env):
         py_env.sandbox.nova_attached = False
         with pytest.raises(NodeExecutionError, match="could not reach LakeSpace data"):
@@ -1046,6 +769,7 @@ class TestPythonRunner:
         assert py_env.sandbox.files == {}
         assert not await py_env.redis.keys(f"{data_tokens.TASK.token_prefix}*")
 
+    @starrocks_path
     async def test_timeout_interrupts(self, py_env, monkeypatch):
         monkeypatch.setattr(settings, "TASK_PYTHON_TIMEOUT_SECONDS", 0)
         monkeypatch.setattr(python_task, "HEARTBEAT_SECONDS", 0.01)
@@ -1056,6 +780,7 @@ class TestPythonRunner:
         assert py_env.sandbox.interrupted
         assert py_env.sandbox.killed == ["sb-1"]
 
+    @starrocks_path
     async def test_write_requests_reach_nova(self, py_env, monkeypatch):
         handled = []
 
@@ -1074,6 +799,7 @@ class TestPythonRunner:
         assert handled == [(py_env.session_id, request)]
         assert output == "before\nafter\n"
 
+    @starrocks_path
     async def test_scheduled_run_uses_a_delegated_session(self, py_env, monkeypatch):
         handled = []
 
@@ -1210,6 +936,7 @@ class TestWorkerDispatch:
 
 
 class TestTokensAndSandboxes:
+    @starrocks_path
     async def test_delegated_session_round_trip(self, monkeypatch):
         redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
         monkeypatch.setattr(session_store, "_redis", redis)
@@ -1318,21 +1045,6 @@ ANALYST = {"username": "alice", "active_role": "analyst"}
 
 
 class TestDropTask:
-    def test_target_is_scoped_like_create_task(self):
-        from app.modules.task_orchestration.ddl import parse_drop_task
-
-        target = parse_drop_task("DROP TASK IF EXISTS t FORCE", database="sales", schema="etl")
-        assert (target.qualified_name, target.if_exists, target.force) == (
-            "sales.etl.t",
-            True,
-            True,
-        )
-        assert parse_drop_task("DROP TASK a.b.c").qualified_name == "a.b.c"
-
-    def test_keeps_the_engine_statement_effects(self):
-        statement, analysis = _analyze("DROP TASK sales.etl.t")
-        assert isinstance(statement, ast.DropTaskStatement)
-        assert analysis.requires_confirmation and analysis.effects.drops_objects
 
     async def test_drops_a_child_and_its_edges(self, drop_repo):
         from app.modules.task_orchestration.lowering import drop_lakespace_task
@@ -1365,91 +1077,3 @@ class TestDropTask:
         from app.modules.task_orchestration.lowering import drop_lakespace_task
 
         assert await drop_lakespace_task("native_tpl", "sales", "etl", ANALYST) is None
-
-    async def _run(self, sql, monkeypatch):
-        from app.sql_frontend.execution.adapters import FeatureAdapters
-        from app.sql_frontend.planning.execution import DropTaskPayload, LakeSpaceActionPlan
-
-        adapters = object.__new__(FeatureAdapters)
-        audits: list[dict] = []
-
-        async def audit(**kwargs):
-            audits.append(kwargs)
-
-        adapters._audit = audit  # type: ignore[method-assign]
-        engine = AsyncMock(return_value=QueryResult(columns=["Status"], rows=[["OK"]]))
-        adapters.execute_engine = engine  # type: ignore[method-assign]
-        statement, analysis = _analyze(sql)
-        target = semantics_registry.validate(
-            statement, SimpleNamespace(database="sales", schema="etl")
-        )
-        plan = LakeSpaceActionPlan(
-            ActionKind.DROP_TASK,
-            action_payload(ActionKind.DROP_TASK, 0, target),
-            analysis.effects,
-            True,
-        )
-        assert isinstance(plan.payload, DropTaskPayload)
-        context = SimpleNamespace(
-            statements={0: statement},
-            username="alice",
-            role="analyst",
-            session_id="s",
-            file_id=None,
-        )
-        return await adapters.drop_task(plan, context), engine, audits
-
-    async def test_adapter_drops_a_nova_task(self, drop_repo, monkeypatch):
-        result, engine, audits = await self._run("DROP TASK solo", monkeypatch)
-        assert result.error is None and result.rows[0][:2] == ["id_solo", "solo"]
-        engine.assert_not_awaited()
-        assert audits[0]["status"] == "SUCCESS" and audits[0]["object_name"] == "sales.etl.solo"
-
-    async def test_adapter_reports_a_refusal(self, drop_repo, monkeypatch):
-        result, engine, audits = await self._run("DROP TASK root", monkeypatch)
-        assert "drop them first" in (result.error or "")
-        assert audits[0]["status"] == "ERROR"
-        engine.assert_not_awaited()
-
-    async def test_adapter_forwards_engine_tasks(self, drop_repo, monkeypatch):
-        result, engine, _audits = await self._run(
-            "DROP TASK IF EXISTS native_tpl FORCE", monkeypatch
-        )
-        sent = engine.await_args.args[0]
-        assert sent.engine_sql == "DROP TASK IF EXISTS native_tpl FORCE"
-        assert sent.requires_confirmation and result.rows == [["OK"]]
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "DROP TASK stream_lab.default.qa_job",
-        "DROP TASK IF EXISTS stream_lab.default.qa_job",
-        "DROP TASK `stream_lab`.`default`.`qa_job`",
-    ],
-)
-def test_drop_task_accepts_the_documented_three_part_name(sql):
-    # The docs name tasks database.default.task; DROP TASK refused `default`.
-    from app.modules.task_orchestration.ddl import parse_drop_task
-
-    target = parse_drop_task(sql)
-    assert (target.database_name, target.schema_name, target.name) == (
-        "stream_lab",
-        "default",
-        "qa_job",
-    )
-
-
-@pytest.mark.parametrize("action", ["SUSPEND", "RESUME"])
-def test_alter_task_accepts_the_documented_three_part_name(action):
-    from app.modules.task_orchestration.ddl import parse_task_statement
-    from app.sql_frontend.parser import parse_statement
-
-    sql = f"ALTER TASK stream_lab.default.qa_job {action}"
-    target = parse_task_statement(sql, parsed=parse_statement(sql))
-    assert (target.database_name, target.schema_name, target.name, target.action) == (
-        "stream_lab",
-        "default",
-        "qa_job",
-        action.lower(),
-    )

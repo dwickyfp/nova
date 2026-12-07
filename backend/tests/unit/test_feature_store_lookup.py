@@ -1,5 +1,4 @@
 """Feature lookup reads through the caller's governed query path."""
-
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -8,8 +7,10 @@ from app.core.database import db
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.feature_store import FeatureLookup, feature_store
 from app.modules.query.service import query_service
+from tests.unit.single_engine import starrocks_path
 
 
+@starrocks_path
 async def test_lookup_queries_the_source_as_the_caller(monkeypatch):
     async def group(_name, _user, _version=None):
         return ({"entity_id": "entity-1"}, {"version": 1}, [{"view_name": "orders", "version": 1}])

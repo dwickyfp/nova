@@ -1411,6 +1411,21 @@ fn parse_scope(p: &mut Parser) -> Result<Scope> {
 fn parse_show(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
     p.next_token();
     let tok = p.peek_token();
+    if eat_all(p, &["EFFECTIVE", "ACCESS"]) {
+        let at = p.peek_token();
+        if !eat_all(p, &["TO", "ROLE"]) {
+            return Err(syntax_at(&at, "SHOW EFFECTIVE ACCESS names a role")
+                .with_hint("write TO ROLE <role> ON TABLE <table>"));
+        }
+        let role = parse_ident(p)?;
+        let at = p.peek_token();
+        if !eat_all(p, &["ON", "TABLE"]) {
+            return Err(syntax_at(&at, "SHOW EFFECTIVE ACCESS names a table")
+                .with_hint("write ON TABLE <table>"));
+        }
+        let table = parse_object_name(p)?;
+        return Ok(Statement::ShowGrants(ShowGrants::Effective { role, table }));
+    }
     if eat(p, "GRANTS") {
         let at = p.peek_token();
         let g = if eat(p, "ON") {

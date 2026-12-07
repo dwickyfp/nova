@@ -1,14 +1,15 @@
 """The users router's role endpoints on the LakeSpace engine.
 
 On LakeSpace the role endpoints answer from the PG policy store
-(``lakespace_roles``) and never reach StarRocks or Ranger; privileges are
+(``lakespace_roles``) and never reach another authorization path; privileges are
 listed and changed through the caller's engine session (``SHOW GRANTS TO
-ROLE``, ``GRANT``, ``REVOKE``) in the Ranger request and response shapes; a
-refusal keeps its own status. On StarRocks nothing changes.
+ROLE``, ``GRANT``, ``REVOKE``) in the Access Control request and response
+shapes; a refusal keeps its own status.
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -31,9 +32,6 @@ ADMIN = {
 
 @pytest.fixture
 def lakespace(monkeypatch):
-    monkeypatch.setattr(
-        router, "current_engine", lambda: SimpleNamespace(signs_in_by_identity=True)
-    )
     admin = SimpleNamespace(
         list_roles=AsyncMock(return_value=[{"name": "accountadmin", "is_builtin": True,
                                             "is_protected": True, "is_mutable": False}]),
@@ -47,12 +45,9 @@ def lakespace(monkeypatch):
         change_privilege=AsyncMock(return_value="GRANT SELECT ON TABLE ..."),
     )
     monkeypatch.setattr(router, "lakespace_role_admin", admin)
-    never = AsyncMock(side_effect=AssertionError("StarRocks or Ranger was asked"))
-    for name in ("create_role", "drop_role", "assign_role", "revoke_role", "grant_role_to_role",
-                 "revoke_role_from_role", "role_privileges", "grant_access", "revoke_access"):
-        monkeypatch.setattr(router.access_control_service, name, never)
+    never = AsyncMock(side_effect=AssertionError("Another authorization path was asked"))
     for name in ("list_roles", "get_role_detail", "get_role_members"):
-        monkeypatch.setattr(router.user_service, name, never)
+        monkeypatch.setattr(router.user_service, name, never, raising=False)
     return admin
 
 
@@ -121,18 +116,6 @@ async def test_refusals_keep_their_status_on_lakespace(lakespace) -> None:
     assert refused.value.status_code == 400
 
 
-async def test_starrocks_keeps_its_own_path(monkeypatch) -> None:
-    monkeypatch.setattr(
-        router, "current_engine", lambda: SimpleNamespace(signs_in_by_identity=False)
-    )
-    listed = AsyncMock(return_value=[])
-    monkeypatch.setattr(router.user_service, "list_roles", listed)
-    monkeypatch.setattr(router.access_control_service, "list_roles", AsyncMock(return_value=[]))
-    monkeypatch.setattr(router, "lakespace_role_admin", SimpleNamespace())
-    assert await router.list_roles(user=ADMIN) == {"roles": [], "count": 0}
-    listed.assert_awaited_once()
-
-
 @pytest.fixture
 def lakespace_users(lakespace, monkeypatch):
     stored = {"username": "ana", "host": "%", "identity": "'ana'@'%'", "is_protected": False,
@@ -156,15 +139,26 @@ def lakespace_users(lakespace, monkeypatch):
         reset_password=AsyncMock(return_value="Generated12345"),
     )
     monkeypatch.setattr(router, "lakespace_user_admin", admin)
-    never = AsyncMock(side_effect=AssertionError("StarRocks was asked"))
+    never = AsyncMock(side_effect=AssertionError("Another user path was asked"))
     for name in ("list_users", "create_user", "update_user", "drop_user", "get_user_detail",
                  "get_user_grants", "get_user_properties", "get_user_authentication",
                  "get_user_default_roles", "reset_password", "set_default_roles"):
-        monkeypatch.setattr(router.user_service, name, never)
+        monkeypatch.setattr(router.user_service, name, never, raising=False)
     monkeypatch.setattr(router, "is_news_enabled", AsyncMock(return_value=False))
     # Directory names and audit history come from metadata, left out here.
     monkeypatch.setattr(router, "_directory_fields", AsyncMock())
     monkeypatch.setattr(router, "_audit_fields", AsyncMock())
+    admin.transactions = []
+
+    @asynccontextmanager
+    async def transaction(actor, read_only=False):
+        admin.transactions.append({"actor": actor, "open": True})
+        try:
+            yield SimpleNamespace(connection=object(), actor=actor)
+        finally:
+            admin.transactions[-1]["open"] = False
+
+    monkeypatch.setattr(router, "metadata_transaction", transaction)
     return admin
 
 
@@ -205,3 +199,76 @@ async def test_user_refusals_keep_their_status(lakespace_users) -> None:
     with pytest.raises(HTTPException) as missing:
         await router.get_user_detail("nobody", host="%", user=ADMIN)
     assert missing.value.status_code == 404
+
+
+async def test_a_new_user_keeps_their_display_name_password_change_and_news(
+    lakespace_users, monkeypatch,
+) -> None:
+    from app.modules.users.schemas import UserCreate
+
+    written: list[tuple] = []
+
+    async def write_values(actor, owner, values):
+        assert lakespace_users.transactions[-1]["open"], "settings commit with the account"
+        written.append(("preference", owner, values))
+
+    async def set_news_enabled(username, *, enabled, actor):
+        assert lakespace_users.transactions[-1]["open"], "News commits with the account"
+        written.append(("news", username, enabled, actor["username"]))
+
+    monkeypatch.setattr(router, "write_values", write_values)
+    monkeypatch.setattr(router, "set_news_enabled", set_news_enabled)
+    body = UserCreate(username="ana", password="correct horse battery", display_name=" Ana ",
+                      require_password_change=True, news_enabled=True,
+                      default_role_mode="explicit", default_roles=["reader"])
+    assert (await router.create_user(body, user=ADMIN)).username == "ana"
+    assert lakespace_users.create.await_args.args[1].require_password_change is True
+    assert written == [("preference", "ana", {"studio.preferred_name": "Ana"}),
+                       ("news", "ana", True, "nova_admin")]
+    assert len(lakespace_users.transactions) == 1
+
+    # Nothing to set: no settings are written.
+    written.clear()
+    plain = UserCreate(username="bo", password="correct horse battery",
+                       default_role_mode="explicit", default_roles=["reader"])
+    await router.create_user(plain, user=ADMIN)
+    assert written == []
+
+
+async def test_a_failed_setting_fails_the_whole_creation(lakespace_users, monkeypatch) -> None:
+    from app.modules.users.schemas import UserCreate
+
+    monkeypatch.setattr(router, "set_news_enabled",
+                        AsyncMock(side_effect=RuntimeError("store unavailable")))
+    body = UserCreate(username="ana", password="correct horse battery", news_enabled=True,
+                      default_role_mode="explicit", default_roles=["reader"])
+    with pytest.raises(HTTPException) as refused:
+        await router.create_user(body, user=ADMIN)
+    assert refused.value.status_code == 400
+    assert "correct horse" not in str(refused.value.detail)
+
+
+@pytest.mark.parametrize("required", [True, False])
+async def test_the_user_store_records_the_password_change_choice(monkeypatch, required) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.users import lakespace_users
+    from app.modules.users.schemas import UserCreate
+
+    repository = SimpleNamespace(create_user=AsyncMock(return_value={
+        "user_name": "ana", "roles": ["reader"], "default_role": "reader", "locked": False,
+        "has_password": True, "revision": 1, "must_change_password": required,
+    }))
+
+    @asynccontextmanager
+    async def transaction(actor, read_only=False):
+        yield SimpleNamespace(connection=object(), actor=actor)
+
+    monkeypatch.setattr(lakespace_users, "metadata_transaction", transaction)
+    monkeypatch.setattr(lakespace_users, "LakeSpaceUserRepository",
+                        lambda connection, actor: repository)
+    body = UserCreate(username="ana", password="correct horse battery",
+                      require_password_change=required,
+                      default_role_mode="explicit", default_roles=["reader"])
+    await lakespace_users.lakespace_user_admin.create(
+        SecurityContext(principal="nova_admin", active_role="accountadmin"), body)
+    assert repository.create_user.await_args.kwargs["must_change_password"] is required

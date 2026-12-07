@@ -18,7 +18,7 @@ def metadata_scope(repository=None):
     return scope, repository
 
 
-#: The access types of the StarRocks Ranger service definition (Ranger 2.8,
+#: The access types of the retired StarRocks policy service definition (version 2.8,
 #: as read from the governed stack on 2026-11-23).
 STARROCKS_ACCESS_TYPES = tuple(sorted((
     "grant", "node", "operate", "delete", "drop", "insert", "select", "alter", "export",

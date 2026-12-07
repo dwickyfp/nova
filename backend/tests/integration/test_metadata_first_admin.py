@@ -35,8 +35,20 @@ def transactions(fixture):
 
 async def test_the_first_admin_is_created_once_and_can_run_the_import(store, tmp_path):  # noqa: F811
     secret = tmp_path / "first-admin.secret"
-    row = await fa.create_first_admin("nova_admin", secret, transactions(store))
-    assert row["status"] == "created"
+    row = await fa.create_first_admin("nova_admin", secret, transactions(store),
+                                      database="lake")
+    assert row["status"] == "created" and len(row["granted"]) == 4
+    # The fresh-install grants on the engine database, in the policy store.
+    grants = await store.inspect(
+        "SELECT grantee_role, privilege FROM nova_meta.nova_scope_privileges "
+        "WHERE scope='database' AND database_name='lake' ORDER BY 1, 2"
+    )
+    assert grants == [
+        {"grantee_role": "accountadmin", "privilege": "CREATE SCHEMA"},
+        {"grantee_role": "accountadmin", "privilege": "USAGE"},
+        {"grantee_role": "ai_search", "privilege": "CREATE SCHEMA"},
+        {"grantee_role": "ai_search", "privilege": "USAGE"},
+    ]
     password = secret.read_text().strip()
     assert secret.stat().st_mode & 0o777 == 0o600
 
@@ -54,8 +66,9 @@ async def test_the_first_admin_is_created_once_and_can_run_the_import(store, tmp
         open_user_session(None, None, signed_in, signed_in.identity(session_id="s"))
 
     # A rerun changes nothing; a second first administrator is refused.
-    assert (await fa.create_first_admin("nova_admin", tmp_path / "again",
-                                        transactions(store)))["status"] == "present"
+    again = await fa.create_first_admin("nova_admin", tmp_path / "again",
+                                        transactions(store), database="lake")
+    assert again["status"] == "present" and again["granted"] == []
     assert not (tmp_path / "again").exists()
     with pytest.raises(fa.FirstAdminRefused, match="already held"):
         await fa.create_first_admin("other", tmp_path / "other", transactions(store))

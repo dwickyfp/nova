@@ -1,19 +1,12 @@
-import asyncio
 import logging
-from typing import Any
-
-import asyncmy.errors
 
 from app.common.identifiers import (
-    check_column_type,
-    check_identifier,
     check_property_key,
     check_property_value,
 )
 from app.modules.functions.schemas import (
     BuiltInFunction,
     FunctionCategory,
-    UDFCreate,
     UDFResponse,
 )
 
@@ -921,22 +914,6 @@ _UDF_SCAN_CONCURRENCY = 8
 #: The pinned engine reports a missing database as 5501 (verified 2026-11-12).
 _UNKNOWN_DATABASE = {1049, 5501}
 
-
-def _split_types(text: str) -> list[str]:
-    """Split ``INT,DECIMAL(10,2)`` at top-level commas only."""
-    parts: list[str] = []
-    depth, current = 0, ""
-    for char in text:
-        depth += char == "("
-        depth -= char == ")"
-        if char == "," and depth == 0:
-            parts.append(current)
-            current = ""
-        else:
-            current += char
-    parts.append(current)
-    return parts
-
 class FunctionService:
     """Service for built-in function reference and UDF management."""
 
@@ -948,13 +925,6 @@ class FunctionService:
         """List global and database UDFs, optionally narrowed to one database."""
         functions, _ = await self.list_udfs_with_databases(database=database)
         return functions
-
-    @staticmethod
-    async def _show(sql: str) -> tuple[list[tuple], list[str]]:
-        async with _admin().connection() as conn, conn.cursor() as cur:
-            await cur.execute(sql)
-            rows = await cur.fetchall()
-            return list(rows), [d[0] for d in cur.description or ()]
 
     async def list_udfs_with_databases(
         self, database: str | None = None, *, user: dict | None = None
@@ -975,38 +945,9 @@ class FunctionService:
         full set of choices, so the UI filter keeps every option. Global
         functions have no database and appear only in the unfiltered list.
         """
-        from app.sql_frontend.engine import current_engine
-
-        if current_engine().signs_in_by_identity:
-            if user is None:
-                raise PermissionError("Listing functions on LakeSpace needs the caller")
-            return await self._gateway_udfs(database, user)
-        global_rows, global_desc = await self._show("SHOW FULL GLOBAL FUNCTIONS")
-        names = [str(row[0]) for row in (await self._show("SHOW DATABASES"))[0]]
-        limit = asyncio.Semaphore(_UDF_SCAN_CONCURRENCY)
-
-        async def scan(name: str) -> tuple[str, list[tuple], list[str]]:
-            quoted = name.replace("`", "``")
-            async with limit:
-                try:
-                    rows, desc = await self._show(f"SHOW FULL FUNCTIONS FROM `{quoted}`")
-                except asyncmy.errors.Error as error:
-                    # A database dropped during the scan has no functions to list.
-                    if error.args and error.args[0] in _UNKNOWN_DATABASE:
-                        return name, [], []
-                    raise
-            return name, rows, desc
-
-        functions: list[UDFResponse] = []
-        if not database:
-            functions += self._project_udfs(global_rows, global_desc, "", "global")
-        databases: list[str] = []
-        for name, rows, desc in await asyncio.gather(*(scan(name) for name in names)):
-            if rows:
-                databases.append(name)
-            if not database or name == database:
-                functions += self._project_udfs(rows, desc, name, "database")
-        return functions, sorted(databases)
+        if user is None:
+            raise PermissionError("Listing functions on LakeSpace needs the caller")
+        return await self._gateway_udfs(database, user)
 
     @staticmethod
     async def _gateway_udfs(
@@ -1045,141 +986,11 @@ class FunctionService:
         return functions, sorted(databases)
 
     @staticmethod
-    def _project_udfs(
-        rows: list[tuple], desc: list[str], database: str, scope: str,
-    ) -> list[UDFResponse]:
-        """Project ``SHOW FULL ... FUNCTIONS`` rows (``Signature``, ``Return Type``,
-        ``Function Type``) into the API shape."""
-        functions: list[UDFResponse] = []
-        for row in rows:
-            record = dict(zip(desc, row, strict=False))
-            signature = str(record.get("Signature") or "")
-            name, _, rest = signature.partition("(")
-            functions.append(
-                UDFResponse(
-                    name=name.strip(),
-                    database=database,
-                    function_type=str(record.get("Function Type") or ""),
-                    scope=scope,
-                    args=rest[:-1] if rest.endswith(")") else rest,
-                    return_type=str(record.get("Return Type") or ""),
-                )
-            )
-        return functions
-
-    @staticmethod
-    def _qualified_udf_name(data: UDFCreate) -> str:
-        """Build a ``db.name`` / ``name`` reference from validated identifiers."""
-        name = check_identifier(data.name, field="function name")
-        if data.scope == "global" and data.function_type == "sql":
-            return name
-        database = data.database or ""
-        if database:
-            database = check_identifier(database, field="database")
-            return f"{database}.{name}"
-        return name
-
-    @staticmethod
-    def _build_args(args: list[dict]) -> str:
-        parts = []
-        for arg in args:
-            name = check_identifier(str(arg.get("name", "")), field="argument name")
-            arg_type = check_column_type(str(arg.get("type", "")))
-            parts.append(f"{name} {arg_type}")
-        return ", ".join(parts)
-
-    @staticmethod
     def _build_properties(properties: dict) -> str:
         return ", ".join(
             f'"{check_property_key(k)}"="{check_property_value(str(v))}"'
             for k, v in (properties or {}).items()
         )
-
-    async def create_udf(self, data: UDFCreate, conn: Any | None = None) -> str:
-        """Build and execute a CREATE FUNCTION statement. Returns the SQL.
-
-        Runs on the caller's connection when one is supplied (the router does),
-        so StarRocks RBAC decides who may register a function. Every identifier,
-        argument type and property is allow-listed before the statement is
-        assembled (NOVA-89).
-        """
-        args_sql = self._build_args(data.args)
-        qualified = self._qualified_udf_name(data)
-        return_type = check_column_type(data.return_type)
-
-        if data.function_type == "sql":
-            scope_prefix = "GLOBAL " if data.scope == "global" else ""
-            sql = (
-                f"CREATE {scope_prefix}FUNCTION {qualified}({args_sql}) "
-                f"RETURNS CAST(({data.body}) AS {return_type})"
-            )
-        elif data.function_type in ("java", "python"):
-            props_sql = self._build_properties(data.properties)
-            sql = (
-                f"CREATE FUNCTION {qualified}({args_sql}) "
-                f"RETURNS {return_type} PROPERTIES ({props_sql})"
-            )
-        else:
-            raise ValueError(f"Unsupported function_type: {data.function_type}")
-
-        if conn is None:
-            async with _admin().connection() as system_conn, system_conn.cursor() as cur:
-                await cur.execute(sql)
-        else:
-            async with conn.cursor() as cur:
-                await cur.execute(sql)
-
-        return sql
-
-    async def drop_udf(self, database: str, name: str, conn: Any | None = None) -> str:
-        """Drop a UDF. Returns the SQL executed.
-
-        Guards against dropping LakeSpace built-in UDFs (AI_COMPLETE, AI_SENTIMENT, etc).
-        Identifiers are allow-listed and the statement runs on the caller's
-        connection when one is supplied (NOVA-89).
-        """
-        # Guard: prevent dropping LakeSpace built-in UDFs
-        BUILTIN_UDFS = {
-            "AI_COMPLETE", "AI_SENTIMENT", "AI_CLASSIFY", "AI_SUMMARIZE",
-            "AI_EXTRACT", "AI_TRANSLATE", "AI_FILTER", "ML_PREDICT",
-        }
-        safe_name = check_identifier(name, field="function name")
-        if safe_name.upper() in BUILTIN_UDFS:
-            raise ValueError(
-                f"Cannot drop LakeSpace built-in function '{name}'. "
-                "These are managed by the system and auto-registered on startup."
-            )
-
-        if not database:
-            raise ValueError("Global functions are managed by LakeSpace and cannot be dropped here")
-        safe_database = check_identifier(database, field="database")
-
-        async def drop(cur: Any) -> str:
-            # The pinned engine drops one overload at a time, by its signature.
-            await cur.execute(f"SHOW FULL FUNCTIONS FROM `{safe_database}`")
-            signatures = [
-                str(row[0]) for row in await cur.fetchall()
-                if str(row[0]).partition("(")[0].strip().lower() == safe_name.lower()
-            ]
-            if not signatures:
-                raise LookupError(f"Function {safe_database}.{safe_name} does not exist")
-            statements = []
-            for signature in signatures:
-                types = signature.partition("(")[2]
-                types = types[:-1] if types.endswith(")") else types
-                checked = ", ".join(
-                    check_column_type(part.strip()) for part in _split_types(types) if part.strip()
-                )
-                statement = f"DROP FUNCTION {safe_database}.{safe_name}({checked})"
-                await cur.execute(statement)
-                statements.append(statement)
-            return "; ".join(statements)
-
-        if conn is None:
-            async with _admin().connection() as system_conn, system_conn.cursor() as cur:
-                return await drop(cur)
-        async with conn.cursor() as cur:
-            return await drop(cur)
 
     def list_built_in(
         self,

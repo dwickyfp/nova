@@ -217,16 +217,6 @@ def test_only_task_work_carries_the_trigger_check() -> None:
         ActingAs("alice", "analyst", "automation:9", stream_trigger_check=True)
 
 
-def test_starrocks_refuses_a_trigger_check_it_cannot_confine() -> None:
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
-
-    with pytest.raises(ServicePrincipalRefused, match="LakeSpace engine"):
-        StarRocksEngine().connect_as_service_principal(
-            "task_worker", "x", purpose="task_worker_impersonation", role="task_role",
-            acting_as=ActingAs("alice", "analyst", "task:t1", stream_trigger_check=True),
-        )
-
-
 async def test_lakespace_signs_the_trigger_check_into_act(monkeypatch) -> None:
     from app.sql_frontend.engine import lakespace as lakespace_module
 

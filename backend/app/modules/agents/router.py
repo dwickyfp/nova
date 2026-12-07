@@ -846,19 +846,13 @@ async def _single_read(sql: str, user: dict, database: str | None) -> bool:
     from app.sql_frontend.engine import current_engine
 
     engine = current_engine()
-    if engine.analyzes_statements:
-        analysis = await policy.analyze_as_caller(
-            sql, user=user, database=database, engine=engine
-        )
-        if analysis is None or analysis.error is not None or len(analysis.statements) != 1:
-            return False
-        classification, _ = policy.classify_analysis(sql, analysis)
-        return classification == "read_only"
-    from app.common.sql_guard import split_sql_statements
-
-    statements = split_sql_statements(sql)
-    classification, _ = policy.classify_statements(statements)
-    return len(statements) == 1 and classification == "read_only"
+    analysis = await policy.analyze_as_caller(
+        sql, user=user, database=database, engine=engine
+    )
+    if analysis is None or analysis.error is not None or len(analysis.statements) != 1:
+        return False
+    classification, _ = policy.classify_analysis(sql, analysis)
+    return classification == "read_only"
 
 
 @router.post(
@@ -1209,22 +1203,19 @@ async def delete_skill(skill_id: str, user: dict = Depends(get_current_user)):
 async def _accessible_agent_ids(agent_ids: list[str], user: dict) -> set[str]:
     """The agents whose conversations this caller may list, each checked live.
 
-    The checks are independent, so they run together, a few at a time, and
-    share one read of Ranger's policies. A missing or unverified agent hides
-    its threads; any other failure fails the list, as a sequential check would.
+    The checks are independent, so they run together, a few at a time. A
+    missing or unverified agent hides its threads; any other failure fails the
+    list, as a sequential check would.
     """
-    from app.integrations.ranger.client import read_snapshot
-
     limit = asyncio.Semaphore(3)
 
     async def check(agent_id: str) -> None:
         async with limit:
             await _require_agent(agent_id, user)
 
-    async with read_snapshot():
-        results = await asyncio.gather(
-            *(check(agent_id) for agent_id in agent_ids), return_exceptions=True
-        )
+    results = await asyncio.gather(
+        *(check(agent_id) for agent_id in agent_ids), return_exceptions=True
+    )
     accessible: set[str] = set()
     for agent_id, result in zip(agent_ids, results, strict=True):
         if isinstance(result, HTTPException) and result.status_code == 404:
@@ -2591,7 +2582,7 @@ async def send_agent_message(
         spend_limit=limits.spend_tokens,
         guards=GuardChain.from_policy(registry.harness_policy),
         # A Studio agent is autonomous: it never asks to run a tool. The role,
-        # Ranger, the effects classifier and the per-call audit still apply;
+        # The gateway, the effects classifier and the per-call audit still apply;
         # questions about intent still go to the person (``ask_human``).
         approval_gate=False,
     )

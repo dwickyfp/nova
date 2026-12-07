@@ -22,6 +22,7 @@ def by_view(paper):
     return {section["name"]: section["stories"] for section in paper["sections"]}
 
 
+@pytest.mark.requires_gateway
 async def test_one_edition_carries_every_desk_for_a_reader_of_everything(desks):
     paper = await desks.paper("news_manager", TODAY)
 
@@ -45,6 +46,7 @@ async def test_one_edition_carries_every_desk_for_a_reader_of_everything(desks):
     assert all(row["view_name"] for row in stories)
 
 
+@pytest.mark.requires_gateway
 async def test_the_incident_spike_leads_the_whole_edition(desks):
     paper = await desks.paper("news_manager", TODAY)
 
@@ -54,6 +56,7 @@ async def test_the_incident_spike_leads_the_whole_edition(desks):
     assert head["relative_change"] > 1.5
 
 
+@pytest.mark.requires_gateway
 async def test_a_rise_in_a_cost_reads_as_bad_and_a_fall_as_good(desks):
     await desks.press_all(TODAY - timedelta(days=1))
     today = by_view(await desks.paper("news_manager", TODAY))
@@ -70,6 +73,7 @@ async def test_a_rise_in_a_cost_reads_as_bad_and_a_fall_as_good(desks):
     assert overtime["unit"] == "hours"
 
 
+@pytest.mark.requires_gateway
 async def test_a_city_reader_gets_their_city_on_every_business_desk_and_no_engineering(desks):
     sections = by_view(await desks.paper("news_bandung", TODAY))
 
@@ -84,6 +88,7 @@ async def test_a_city_reader_gets_their_city_on_every_business_desk_and_no_engin
     assert "payments" not in str(sections)
 
 
+@pytest.mark.requires_gateway
 async def test_another_city_sees_none_of_bandung(desks):
     sections = by_view(await desks.paper("news_jakarta", TODAY))
 
@@ -93,6 +98,7 @@ async def test_another_city_sees_none_of_bandung(desks):
     assert "news_service_reliability" not in sections
 
 
+@pytest.mark.requires_gateway
 async def test_every_reader_matches_the_access_oracle_on_every_desk(desks):
     leaks = []
     for name, principal in desks.estate.principals.items():
@@ -116,6 +122,7 @@ async def test_every_reader_matches_the_access_oracle_on_every_desk(desks):
     assert leaks == []
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("domain", domains.DOMAINS, ids=lambda item: item.key)
 async def test_each_desk_reports_what_its_design_requires_and_nothing_else(monkeypatch, domain):
     room = Desks(monkeypatch)
@@ -137,6 +144,7 @@ async def test_each_desk_reports_what_its_design_requires_and_nothing_else(monke
         assert pressed <= set(expected), (domain.key, offset, pressed - set(expected))
 
 
+@pytest.mark.requires_gateway
 async def test_reading_side_by_side_costs_each_view_only_its_own_queries(desks):
     before = {
         key: house.queries["news_manager"] for key, house in desks.estate.houses.items()

@@ -23,10 +23,28 @@ from app.modules.query_autopilot.models import (
     digest,
 )
 from app.modules.query_autopilot.repository import TELEMETRY_ACTOR, acting
-from app.sql_frontend.fingerprint import QueryShape, fingerprint
 
 logger = logging.getLogger(__name__)
 PURPOSE: ContextVar[str] = ContextVar("autopilot_purpose", default="workload")
+
+
+@dataclass(frozen=True)
+class QueryShape:
+    """A credential-free workload shape; the gateway classifies a query."""
+
+    family_id: str
+    canonical: str | None
+    classified: bool
+    replay_eligible: bool
+    reason: str | None
+    tables: tuple[str, ...] = ()
+    settings_hash: str = ""
+    version: int = 2
+
+
+def unclassified(sql: str) -> QueryShape:
+    """A statement the gateway did not classify: no literals, identifiers or diagnostics."""
+    return QueryShape(hashlib.sha256(sql.encode()).hexdigest(), None, False, False, "unclassified")
 
 
 @dataclass
@@ -111,28 +129,6 @@ class Collector:
             # gateway proof leaves the execution ineligible for sample retention.
             identity.gateway_sample = None
 
-    def request_profile(self, identity: ExecutionIdentity, sql: str, arguments: dict) -> bool:
-        identity.policy_revision = self.policy_revision
-        if not self.enabled or PURPOSE.get() != "workload" or not self.enrollments:
-            return False
-        try:
-            if int(identity.id.replace("-", "")[:8], 16) / 0x100000000 >= self.profile_sample_rate:
-                return False
-            from app.modules.query_autopilot.payloads import eligible_sample
-
-            shape = fingerprint(sql)
-            scope = Scope(
-                principal=arguments["username"],
-                active_role=arguments.get("role") or None,
-                security_context_version=arguments.get("security_context_version", 1),
-                database=arguments.get("database") or "",
-                policy_revision=identity.policy_revision,
-                settings_hash=shape.settings_hash,
-            )
-            return any(eligible_sample(sql, scope, e) for e in self.enrollments)
-        except Exception:
-            return False
-
     def observes(self, sql: str) -> bool:
         """Whether ``observe`` would record this statement; counts an oversize drop."""
         if not self.enabled or PURPOSE.get() != "workload":
@@ -157,7 +153,7 @@ class Collector:
         if not self.observes(sql):
             return
         try:
-            shape = shape or fingerprint(sql)
+            shape = shape or unclassified(sql)
             scope = Scope(
                 principal=kwargs["username"],
                 active_role=kwargs.get("role") or None,
@@ -195,14 +191,10 @@ class Collector:
             self.accepted += 1
             if shape.replay_eligible and len(self.samples) < 32:
                 from app.core.security import encrypt_password
-                from app.modules.query_autopilot.payloads import eligible_sample
 
                 for enrollment in self.enrollments:
-                    if identity.workload_digest is None:
-                        eligible = eligible_sample(sql, scope, enrollment)
-                    else:
-                        eligible = (identity.gateway_sample == (enrollment.id, enrollment.version)
-                                    and enrollment.scope == scope)
+                    eligible = (identity.gateway_sample == (enrollment.id, enrollment.version)
+                                and enrollment.scope == scope)
                     if eligible:
                         try:
                             self.samples[item.id] = (

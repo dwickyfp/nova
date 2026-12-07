@@ -40,6 +40,7 @@ async def subjects(room, name, day):
     return [subject(story) for story in await room.read(name, day)]
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     ("reader", "sees"),
     [
@@ -56,6 +57,7 @@ async def test_the_bandung_story_follows_row_access(room, reader, sees):
     assert await subjects(room, reader, BANDUNG_DAY) == sees
 
 
+@pytest.mark.requires_gateway
 async def test_same_role_users_with_different_cities_see_different_stories(room):
     bandung, jakarta = room.user("news_bandung"), room.user("news_jakarta")
     assert bandung["active_role"] == jakarta["active_role"]
@@ -64,6 +66,7 @@ async def test_same_role_users_with_different_cities_see_different_stories(room)
     assert await subjects(room, "news_jakarta", NATIONAL_DAY) == [("city", "Jakarta")]
 
 
+@pytest.mark.requires_gateway
 async def test_an_aggregate_story_is_hidden_from_partial_access(room):
     manager = await subjects(room, "news_manager", NATIONAL_DAY)
     assert manager[0] == TOTAL
@@ -72,11 +75,13 @@ async def test_an_aggregate_story_is_hidden_from_partial_access(room):
         assert TOTAL not in await subjects(room, reader, NATIONAL_DAY)
 
 
+@pytest.mark.requires_gateway
 async def test_a_scope_on_another_dimension_hides_a_city_story(room):
     assert await subjects(room, "news_online", ONLINE_DAY) == [("channel", "Online")]
     assert BANDUNG not in await subjects(room, "news_online", NATIONAL_DAY)
 
 
+@pytest.mark.requires_gateway
 async def test_every_reader_matches_the_access_oracle_on_every_edition(room):
     leaks = []
     for day in (ONLINE_DAY, NATIONAL_DAY, BANDUNG_DAY):
@@ -90,6 +95,7 @@ async def test_every_reader_matches_the_access_oracle_on_every_edition(room):
     assert leaks == []
 
 
+@pytest.mark.requires_gateway
 async def test_drivers_of_other_cities_reach_only_readers_of_the_whole_view(room):
     stories = await room.read("news_manager", NATIONAL_DAY)
     [lead] = [story for story in stories if not story["slice"]]
@@ -100,6 +106,7 @@ async def test_drivers_of_other_cities_reach_only_readers_of_the_whole_view(room
         assert "Jakarta" not in str(story)
 
 
+@pytest.mark.requires_gateway
 async def test_a_reader_receives_no_proof_or_producer_identity(room):
     [story] = await room.read("news_bandung", BANDUNG_DAY)
 
@@ -109,6 +116,7 @@ async def test_a_reader_receives_no_proof_or_producer_identity(room):
     assert story["narrative"]["headline"] == "Revenue fell 34.6% in Bandung"
 
 
+@pytest.mark.requires_gateway
 async def test_a_hidden_story_leaves_no_trace_in_the_section(room):
     jakarta = await room.service.newspaper(room.user("news_jakarta"), day=BANDUNG_DAY)
     await room.press(dataset.LAST_DAY - timedelta(days=4))
@@ -127,12 +135,14 @@ async def test_a_hidden_story_leaves_no_trace_in_the_section(room):
     }
 
 
+@pytest.mark.requires_gateway
 async def test_a_caller_without_access_to_the_view_gets_no_section(room):
     paper = await room.service.newspaper(room.user("news_outsider"), day=BANDUNG_DAY)
 
     assert paper == EMPTY_PAPER
 
 
+@pytest.mark.requires_gateway
 async def test_the_reader_runs_the_same_queries_whatever_stories_exist(room):
     counts = {}
     for day in (BANDUNG_DAY, NATIONAL_DAY):
@@ -144,6 +154,7 @@ async def test_the_reader_runs_the_same_queries_whatever_stories_exist(room):
     assert set(counts.values()) == {4}
 
 
+@pytest.mark.requires_gateway
 async def test_the_latest_edition_is_read_when_no_date_is_given(room):
     paper = await room.service.newspaper(room.user("news_manager"))
 
@@ -151,6 +162,7 @@ async def test_the_latest_edition_is_read_when_no_date_is_given(room):
     assert [subject(story) for story in paper["sections"][0]["stories"]] == [BANDUNG]
 
 
+@pytest.mark.requires_gateway
 async def test_switching_the_view_off_removes_the_edition_at_once(room):
     await room.service.configure(
         warehouse.VIEW_ID, NewsSettings(enabled=False), room.user("news_manager")
@@ -159,6 +171,7 @@ async def test_switching_the_view_off_removes_the_edition_at_once(room):
     assert await room.service.newspaper(room.user("news_manager"), day=BANDUNG_DAY) == EMPTY_PAPER
 
 
+@pytest.mark.requires_gateway
 async def test_a_new_row_filter_hides_the_story_on_the_next_read(room):
     assert await subjects(room, "news_manager", BANDUNG_DAY) == [BANDUNG]
 
@@ -167,12 +180,14 @@ async def test_a_new_row_filter_hides_the_story_on_the_next_read(room):
     assert await subjects(room, "news_manager", BANDUNG_DAY) == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_new_mask_hides_the_story_on_the_next_read(room):
     room.warehouse.principals["news_bandung"].masked = True
 
     assert await subjects(room, "news_bandung", BANDUNG_DAY) == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_revoked_role_hides_the_whole_section(room):
     room.warehouse.principals["news_bandung"].can_read = False
 
@@ -181,6 +196,7 @@ async def test_a_revoked_role_hides_the_whole_section(room):
     assert paper["sections"] == []
 
 
+@pytest.mark.requires_gateway
 async def test_switching_to_a_role_without_access_hides_the_section(room):
     switched = room.user("news_bandung") | {
         "active_role": "finance",
@@ -192,6 +208,7 @@ async def test_switching_to_a_role_without_access_hides_the_section(room):
     assert (await room.service.newspaper(switched, day=BANDUNG_DAY))["sections"] == []
 
 
+@pytest.mark.requires_gateway
 async def test_data_that_changed_after_the_press_hides_the_story_until_repressed(room):
     room.warehouse.rows.append(
         (BANDUNG_DAY, "Bandung", "Store", "Grocery", Decimal(5_000_000), 40)
@@ -205,6 +222,7 @@ async def test_data_that_changed_after_the_press_hides_the_story_until_repressed
     assert await subjects(room, "news_bandung", BANDUNG_DAY) == [BANDUNG]
 
 
+@pytest.mark.requires_gateway
 async def test_an_edition_from_another_account_is_never_read(room):
     room.warehouse.view["news_config"]["execution_user"] = "nova_task_service_other"
 
@@ -213,6 +231,7 @@ async def test_an_edition_from_another_account_is_never_read(room):
     ] == []
 
 
+@pytest.mark.requires_gateway
 async def test_a_story_opens_for_a_reader_who_proves_it(room):
     [listed] = await room.read("news_bandung", BANDUNG_DAY)
 
@@ -223,6 +242,7 @@ async def test_a_story_opens_for_a_reader_who_proves_it(room):
     assert story["narrative"] == listed["narrative"]
 
 
+@pytest.mark.requires_gateway
 async def test_opening_a_story_runs_only_its_own_proof_query(room):
     [listed] = await room.read("news_bandung", BANDUNG_DAY)
     before = room.warehouse.queries["news_bandung"]
@@ -232,6 +252,7 @@ async def test_opening_a_story_runs_only_its_own_proof_query(room):
     assert room.warehouse.queries["news_bandung"] - before == 1
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "reader", ["news_jakarta", "news_online", "news_masked", "news_outsider"]
 )
@@ -247,6 +268,7 @@ async def test_a_known_id_reveals_nothing_to_a_reader_without_access(room, reade
     assert (missing.value.status_code, missing.value.detail) == (404, "Record unavailable")
 
 
+@pytest.mark.requires_gateway
 async def test_a_story_of_a_disabled_view_cannot_be_opened(room):
     [listed] = await room.read("news_manager", BANDUNG_DAY)
     await room.service.configure(
@@ -259,6 +281,7 @@ async def test_a_story_of_a_disabled_view_cannot_be_opened(room):
     assert refused.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 async def test_a_story_retired_from_its_edition_cannot_be_opened(room):
     [listed] = await room.read("news_manager", BANDUNG_DAY)
     [edition] = [row for row in room.editions() if row.edition_date == BANDUNG_DAY]
@@ -270,6 +293,7 @@ async def test_a_story_retired_from_its_edition_cannot_be_opened(room):
     assert refused.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 async def test_reading_the_newspaper_writes_one_audit_row_with_the_visible_count(room):
     room.audit.reset_mock()
 
@@ -284,6 +308,7 @@ async def test_reading_the_newspaper_writes_one_audit_row_with_the_visible_count
     assert call.kwargs["security_context_version"] == 1
 
 
+@pytest.mark.requires_gateway
 async def test_a_refused_story_is_audited_without_its_content(room):
     [listed] = await room.read("news_manager", BANDUNG_DAY)
     room.audit.reset_mock()

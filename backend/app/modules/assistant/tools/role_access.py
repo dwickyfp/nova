@@ -1,4 +1,4 @@
-"""Typed Ranger access tools for Astro, without an HTTP or API-route bridge."""
+"""Typed role access tools for Astro, without an HTTP or API-route bridge."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Any
 
 from app.common.audit import write_audit_log
 from app.common.identifiers import InvalidIdentifierError, check_identifier
+from app.common.roles import is_role
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.access_control.service import (
     AccessControlError,
@@ -105,7 +106,7 @@ def _parse_request(arguments: dict[str, Any]) -> tuple[str, list[RequestedAccess
             raise ValueError("Invalid resource name.") from exc
         access = access.upper()
         if access not in _ALLOWED_ACCESS:
-            raise ValueError("Unsupported Ranger access type.")
+            raise ValueError("Unsupported access type.")
         if table == "*" and access != "USAGE":
             raise ValueError("Database-wide entries must request USAGE.")
         if table != "*" and access == "USAGE":
@@ -125,15 +126,15 @@ def _security(context: Any) -> SecurityContext:
     return security
 
 
-async def _existing_role(role: str) -> bool:
-    roles = await access_control_service.list_roles()
-    return any(item.get("name") == role for item in roles if isinstance(item, dict))
+async def _existing_role(security: SecurityContext, role: str) -> bool:
+    roles = await access_control_service.list_roles(security)
+    return any(is_role(item.get("name"), role) for item in roles if isinstance(item, dict))
 
 
 async def _verify_access(
-    *, principal: str, role: str, grants: list[RequestedAccess]
+    *, security: SecurityContext, role: str, grants: list[RequestedAccess]
 ) -> list[dict[str, Any]] | None:
-    """Read Ranger policy state after a grant; never retry the write itself."""
+    """Read the role's access back after a grant; never retry the write itself."""
     latest: list[dict[str, Any]] | None = None
     for delay in _VERIFY_DELAYS_SECONDS:
         if delay:
@@ -142,13 +143,14 @@ async def _verify_access(
         try:
             for grant in grants:
                 effective = await access_control_service.effective_access(
-                    principal=principal,
+                    principal=security.principal,
                     active_role=role,
                     resource=grant.resource,
+                    actor=security,
                 )
                 available = effective.get("object_access")
                 if not isinstance(available, list):
-                    raise ValueError("Ranger returned no access list")
+                    raise ValueError("The engine returned no access list")
                 rights = {str(item).upper() for item in available}
                 checked.append(
                     {
@@ -194,7 +196,7 @@ def _preview(invocation: ToolInvocation, verb: str) -> str:
 class InspectRoleAccessTool:
     name = "inspect_role_access"
     description = (
-        "Check the exact existing role's effective Ranger access on up to 16 "
+        "Check the exact existing role's effective access on up to 16 "
         "database or table resources. Use before granting access."
     )
     parameters = _PARAMETERS
@@ -212,13 +214,14 @@ class InspectRoleAccessTool:
             return ToolOutcome(ok=False, summary="", error=str(exc))
         results = []
         try:
-            if not await _existing_role(role):
+            if not await _existing_role(security, role):
                 return ToolOutcome(ok=False, summary="", error=f"Role {role} does not exist.")
             for grant in grants:
                 effective = await access_control_service.effective_access(
                     principal=security.principal,
                     active_role=role,
                     resource=grant.resource,
+                    actor=security,
                 )
                 available = set(effective.get("object_access") or [])
                 results.append(
@@ -234,7 +237,7 @@ class InspectRoleAccessTool:
             return ToolOutcome(ok=False, summary="", error="Role access could not be inspected.")
         return ToolOutcome(
             ok=True,
-            summary=f"Inspected {len(results)} Ranger access entries for role {role}.",
+            summary=f"Inspected {len(results)} access entries for role {role}.",
             data={"role": role, "access": results},
             evidence={"audit_id": audit_id},
         )
@@ -243,10 +246,10 @@ class InspectRoleAccessTool:
 class GrantRoleAccessTool:
     name = "grant_role_access"
     description = (
-        "Grant missing Ranger database USAGE or table access to the exact existing "
+        "Grant missing schema USAGE or table access to the exact existing "
         "role through LakeSpace's access-control service. Never creates another role. "
         "Requires explicit approval; one approval covers only the previewed entries. "
-        "Reports success only after every requested policy is verified by readback."
+        "Reports success only after every requested grant is verified by readback."
     )
     parameters = _PARAMETERS
     classification: ToolClassification = "destructive"
@@ -262,7 +265,7 @@ class GrantRoleAccessTool:
         except (ValueError, SecurityContextError, AccessControlError) as exc:
             return ToolOutcome(ok=False, summary="", error=str(exc))
         try:
-            if not await _existing_role(role):
+            if not await _existing_role(security, role):
                 return ToolOutcome(ok=False, summary="", error=f"Role {role} does not exist.")
         except Exception:
             return ToolOutcome(ok=False, summary="", error="The role could not be checked.")
@@ -286,13 +289,11 @@ class GrantRoleAccessTool:
                 summary="",
                 error=(
                     f"Submitted {len(applied)} of {len(grants)} grants. "
-                    "Check current Ranger access before retrying."
+                    "Check the role's current access before retrying."
                 ),
                 data={"applied": applied, "status": "PARTIAL"},
             )
-        verified = await _verify_access(
-            principal=security.principal, role=role, grants=grants
-        )
+        verified = await _verify_access(security=security, role=role, grants=grants)
         if verified is None or not all(item["granted"] for item in verified):
             audit_id = await _audit(context, "GRANT", role, "UNVERIFIED")
             missing = (
@@ -305,7 +306,7 @@ class GrantRoleAccessTool:
                 else applied
             )
             detail = (
-                "The requested Ranger access was submitted but could not be "
+                "The requested access was submitted but could not be "
                 "verified. Inspect the role's access before attempting another change."
             )
             return ToolOutcome(
@@ -326,15 +327,14 @@ class GrantRoleAccessTool:
         return ToolOutcome(
             ok=True,
             summary=(
-                f"Verified {len(applied)} Ranger access grants for role {role}. "
-                "Enforcement may still be propagating."
+                f"Verified {len(applied)} access grants for role {role}."
             ),
             data={
                 "role": role,
                 "applied": applied,
                 "verified": verified,
                 "status": "VERIFIED",
-                "verification_source": "Ranger policy readback",
+                "verification_source": "LakeSpace effective access readback",
             },
             evidence={"audit_id": audit_id},
         )

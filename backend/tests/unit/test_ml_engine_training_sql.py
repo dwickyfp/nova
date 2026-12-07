@@ -20,6 +20,7 @@ from app.core.exceptions import ForbiddenSQLError
 from app.modules.ml_engine.artifacts.store import MemoryArtifactStore
 from app.modules.ml_engine.execution.job_runner import InlineJobRunner
 from app.modules.ml_engine.service import MLEngineService
+from tests.unit.single_engine import starrocks_path
 
 ACCESS_KEY = "AKIA_TRAINING_ACCESS"
 SECRET_KEY = "TRAINING_SECRET"
@@ -93,6 +94,7 @@ def service(monkeypatch):
             "aws.s3.access_key": ACCESS_KEY,
             "aws.s3.secret_key": SECRET_KEY,
         },
+    raising=False,
     )
 
     return MLEngineService()
@@ -140,16 +142,13 @@ class TestTrainingSqlIsGuarded:
 class TestTrainingSqlStageTranslation:
     """`@stage` in training SQL must be rewritten before the engine sees it."""
 
+    @starrocks_path
     async def test_stage_reference_is_rewritten_not_sent_raw(self, service, monkeypatch):
         async def stage_configs(parsed, **kwargs):
             return parsed, {
                 ref.start: _stage_configs()[ref.stage_name] for ref in parsed.stage_refs
             }
 
-        monkeypatch.setattr(
-            "app.sql_frontend.execution.stages.StageRuntime._resolve_stage_refs",
-            staticmethod(stage_configs),
-        )
 
         engine_sql = await service._prepare_user_sql(
             sql="SELECT * FROM @stage1.data.csv", database_name=None, what="training"
@@ -163,6 +162,7 @@ class TestTrainingSqlStageTranslation:
         assert f"'{STAGE_ACCESS_KEY}'" in engine_sql
         assert f"'{STAGE_SECRET_KEY}'" in engine_sql
 
+    @starrocks_path
     async def test_plain_select_passes_through_unchanged(self, service):
         engine_sql = await service._prepare_user_sql(
             sql="SELECT age, churned FROM customers", database_name=None, what="training"
@@ -178,16 +178,13 @@ class TestNoCredentialMaterialEscapes:
     than on the secret value, per STANDARD SS10 rule 4.
     """
 
+    @starrocks_path
     async def test_redacted_form_is_credential_free(self, service, monkeypatch):
         async def stage_configs(parsed, **kwargs):
             return parsed, {
                 ref.start: _stage_configs()[ref.stage_name] for ref in parsed.stage_refs
             }
 
-        monkeypatch.setattr(
-            "app.sql_frontend.execution.stages.StageRuntime._resolve_stage_refs",
-            staticmethod(stage_configs),
-        )
 
         engine_sql = await service._prepare_user_sql(
             sql="SELECT * FROM @stage1.data.csv", database_name=None, what="training"
@@ -202,6 +199,7 @@ class TestNoCredentialMaterialEscapes:
         assert STAGE_SECRET_KEY not in redacted
         assert _no_populated_credential(redacted)
 
+    @pytest.mark.requires_gateway
     async def test_persistence_stores_the_redacted_form(self, monkeypatch):
         """NOVA_SYSTEM.ML_MODELS.training_sql must hold no credential value.
 
@@ -246,6 +244,7 @@ class TestNoCredentialMaterialEscapes:
                 "aws.s3.access_key": ACCESS_KEY,
                 "aws.s3.secret_key": SECRET_KEY,
             },
+        raising=False,
         )
 
         async def stage_configs(parsed, **kwargs):
@@ -253,10 +252,6 @@ class TestNoCredentialMaterialEscapes:
                 ref.start: _stage_configs()[ref.stage_name] for ref in parsed.stage_refs
             }
 
-        monkeypatch.setattr(
-            "app.sql_frontend.execution.stages.StageRuntime._resolve_stage_refs",
-            staticmethod(stage_configs),
-        )
 
         await svc.train_model(
             model_name="m",

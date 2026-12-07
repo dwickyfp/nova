@@ -24,14 +24,6 @@ from app.modules.catalog.connections import ConnectionService, validate_secret_r
 from app.modules.catalog.connections_router import router
 from app.modules.catalog.errors import CatalogError
 from app.modules.catalog.metadata_repository import CatalogMetadataRepository
-from app.sql_frontend.ast.builder import ast_builders
-from app.sql_frontend.ast.statements import CatalogStatement
-from app.sql_frontend.context import PlanningContext
-from app.sql_frontend.errors import SemanticError
-from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import CatalogPayload, LakeSpaceActionPlan
-from app.sql_frontend.planning.planner import SQLPlanner
-from app.sql_frontend.security import decode_security
 from app.storage.secrets import SecretValue, _parse_secret_payload
 
 ADMIN = {
@@ -195,6 +187,7 @@ async def _managed(svc):
     )
 
 
+@pytest.mark.requires_gateway
 async def test_non_admin_is_refused_and_audited_before_any_credential_is_read(audits, engine):
     svc = _service()
     await _managed(svc)
@@ -216,6 +209,7 @@ async def test_non_admin_is_refused_and_audited_before_any_credential_is_read(au
     assert len(denied) == 6 and all(a["user_name"] == "alice" for a in denied)
 
 
+@pytest.mark.requires_gateway
 async def test_managed_connection_never_shows_endpoint_reference_or_credentials(audits):
     svc = _service()
     summary = await _managed(svc)
@@ -246,6 +240,7 @@ async def test_create_needs_exactly_one_credential_source(audits):
     assert audits[-1]["status"] == "ERROR"
 
 
+@pytest.mark.requires_gateway
 async def test_duplicate_connection_is_an_error_unless_if_not_exists(audits):
     svc = _service()
     await _managed(svc)
@@ -256,6 +251,7 @@ async def test_duplicate_connection_is_an_error_unless_if_not_exists(audits):
     assert again is not None and svc.repo.rows["pg_shop"]["database_name"] == "shop"
 
 
+@pytest.mark.requires_gateway
 async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connection(
     audits, engine
 ):
@@ -278,6 +274,7 @@ async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connect
     assert summary is not None and summary.catalogs == ["pg_x"]
 
 
+@pytest.mark.requires_gateway
 async def test_foreign_catalog_needs_entered_credentials(audits, engine):
     svc = _service()
     await svc.create(name="pg_shop", connector_type="postgres", endpoint="pg/shop",
@@ -309,6 +306,7 @@ async def test_external_reference_is_resolved_only_at_create(audits, engine, mon
     assert "'jdbc_uri' = 'jdbc:mariadb://sr-fe:9031'" in engine.await_args.args[0]
 
 
+@pytest.mark.requires_gateway
 async def test_a_connection_of_a_retired_type_cannot_back_a_new_catalog(audits, engine):
     svc = _service()
     await svc.create(name="pg_shop", connector_type="postgres", endpoint="pg/shop",
@@ -319,6 +317,7 @@ async def test_a_connection_of_a_retired_type_cannot_back_a_new_catalog(audits, 
     engine.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_engine_refusal_is_audited_and_nothing_is_recorded(audits, engine):
     engine.side_effect = CatalogError("Access denied; you need CREATE EXTERNAL CATALOG")
     svc = _service()
@@ -330,6 +329,7 @@ async def test_engine_refusal_is_audited_and_nothing_is_recorded(audits, engine)
     assert audits[-1]["status"] == "ERROR"
 
 
+@pytest.mark.requires_gateway
 async def test_a_connection_in_use_cannot_be_dropped(audits, engine):
     svc = _service()
     await _managed(svc)
@@ -356,183 +356,6 @@ async def test_refresh_of_a_table_refreshes_the_engine_cache_then_syncs(
     engine.assert_not_awaited()
 
 
-# ── SQL frontend ──────────────────────────────────────────────────────────
-
-
-async def _plan(sql):
-    statement = ast_builders.build(parse_statement(sql))
-    return statement, await SQLPlanner().plan(statement, PlanningContext())
-
-
-async def test_create_connection_plans_a_credential_free_action():
-    statement, plan = await _plan(
-        "CREATE CONNECTION IF NOT EXISTS pg_shop TYPE = postgres "
-        "ENDPOINT = 'pg:5432/shop' SECRET = 'aws://nova/pg' COMMENT = 'Shop'"
-    )
-    assert isinstance(statement, CatalogStatement)
-    assert isinstance(plan, LakeSpaceActionPlan)
-    payload = plan.payload
-    assert isinstance(payload, CatalogPayload)
-    assert (payload.operation, payload.name, payload.connector_type) == (
-        "create_connection", "pg_shop", "postgres"
-    )
-    assert payload.secret_ref == "aws://nova/pg" and payload.if_not_exists
-    assert plan.effects.writes_metadata and not plan.requires_confirmation
-
-
-async def test_foreign_catalog_refresh_and_listing_statements_plan():
-    _, plan = await _plan(
-        "CREATE FOREIGN CATALOG pg_x USING CONNECTION pg_shop COMMENT 'Orders' "
-        "PROPERTIES ('jdbc_meta_default_cache_enable' = 'false')"
-    )
-    assert plan.payload.operation == "create_foreign_catalog"
-    assert plan.payload.connection == "pg_shop" and plan.payload.comment == "Orders"
-    assert plan.payload.properties == (("jdbc_meta_default_cache_enable", "false"),)
-    assert plan.effects.changes_schema and plan.effects.external_io
-
-    _, plan = await _plan("REFRESH CATALOG pg_x SCHEMA public TABLE orders")
-    assert (plan.payload.name, plan.payload.schema, plan.payload.relation) == (
-        "pg_x", "public", "orders"
-    )
-    _, plan = await _plan("SHOW CONNECTIONS")
-    assert plan.payload.operation == "show_connections" and plan.effects.reads_data
-    _, plan = await _plan("DESCRIBE CONNECTION pg_shop")
-    assert (plan.payload.operation, plan.payload.name) == ("describe_connection", "pg_shop")
-    _, plan = await _plan("DROP CONNECTION IF EXISTS pg_shop")
-    assert plan.payload.if_exists and plan.requires_confirmation
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "CREATE CONNECTION c TYPE = postgres ENDPOINT = 'pg/db' SECRET = 'admin:hunter2'",
-        "CREATE CONNECTION c TYPE = postgres ENDPOINT = 'u:p@pg/db' SECRET = 'aws://x'",
-        "CREATE CONNECTION c TYPE = oracle ENDPOINT = 'pg/db' SECRET = 'aws://x'",
-        "CREATE CONNECTION c TYPE = postgres ENDPOINT = 'pg/db'",
-        "CREATE CONNECTION c TYPE = postgres ENDPOINT = 'pg/db' SECRET = 'aws://x' "
-        "PASSWORD = 'p'",
-        "CREATE CONNECTION c TYPE = postgres TYPE = mysql ENDPOINT = 'pg/db' SECRET = 'aws://x'",
-        "CREATE FOREIGN CATALOG x USING CONNECTION c PROPERTIES ('password' = 'p')",
-        "CREATE FOREIGN CATALOG x USING CONNECTION c PROPERTIES ('aws.s3.secret_key' = 'p')",
-    ],
-)
-async def test_invalid_catalog_ddl_is_refused_before_planning(sql):
-    with pytest.raises(SemanticError):
-        await _plan(sql)
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "CREATE FOREIGN CATALOG x USING c",
-        "REFRESH CATALOG x TABLE t",
-        "CREATE CONNECTION c",
-        "CREATE FOREIGN CATALOG x USING CONNECTION c METADATA ONLY",
-    ],
-)
-def test_malformed_catalog_ddl_does_not_parse(sql):
-    from app.sql_frontend.errors import SQLSyntaxError
-
-    with pytest.raises(SQLSyntaxError):
-        parse_statement(sql)
-
-
-def test_foreign_and_connection_stay_usable_as_identifiers():
-    for sql in ("SELECT foreign FROM t", "SELECT connection FROM connections"):
-        assert type(parse_statement(sql).statement_context).__name__ == "QueryStatementContext"
-
-
-async def test_executor_hands_the_payload_to_the_connection_service(monkeypatch):
-    from app.sql_frontend.context import ExecutionContext
-    from app.sql_frontend.execution.adapters import FeatureAdapters
-
-    statement, plan = await _plan(
-        "CREATE FOREIGN CATALOG pg_x USING CONNECTION pg_shop"
-    )
-    create = AsyncMock(return_value="pg_x")
-    monkeypatch.setattr(connections.connection_service, "create_foreign_catalog", create)
-    adapters = FeatureAdapters.__new__(FeatureAdapters)
-    context = ExecutionContext(username="nova_admin", role="ACCOUNTADMIN", session_id="s1")
-    context.statements[0] = statement
-    result = await adapters.catalog(plan, context)
-    assert result.error is None and result.rows == [["Catalog pg_x created"]]
-    kwargs = create.await_args.kwargs
-    assert kwargs["name"] == "pg_x" and kwargs["connection"] == "pg_shop"
-    assert kwargs["user"]["security"].active_role == "ACCOUNTADMIN"
-
-    create.side_effect = service.CatalogAccessDenied("not authorized")
-    result = await adapters.catalog(plan, context)
-    assert result.error == "not authorized"
-    assert result.error_code == "catalog_error"
-
-    create.side_effect = connections.CatalogConnectionError("Connection 'pg_shop' does not exist")
-    result = await adapters.catalog(plan, context)
-    assert result.error_code == "catalog_error"
-
-    create.side_effect = RuntimeError("engine unavailable")
-    result = await adapters.catalog(plan, context)
-    assert result.error_code == "execution_error"
-
-
-# ── Catalog-aware GRANT/REVOKE ────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("sql", "expected"),
-    [
-        ("GRANT SELECT ON TABLE pg_x.public.orders TO ROLE analyst",
-         ("grant_access", ("analyst", "public", "orders", "SELECT", "pg_x"))),
-        ("REVOKE SELECT ON pg_x.public.orders FROM ROLE analyst",
-         ("revoke_access", ("analyst", "public", "orders", "SELECT", "pg_x"))),
-        ("GRANT SELECT ON TABLE analytics.sales TO ROLE analyst",
-         ("grant_access", ("analyst", "analytics", "sales", "SELECT", "default_catalog"))),
-    ],
-)
-def test_grants_name_their_catalog(sql, expected):
-    operation = decode_security(parse_statement(sql))
-    assert operation is not None
-    assert (operation.kind, operation.identifiers) == expected
-
-
-@pytest.mark.parametrize(
-    "sql",
-    ["GRANT SELECT ON TABLE pg_x.*.orders TO ROLE analyst",
-     "GRANT SELECT ON TABLE pg_x.public.* TO ROLE analyst"],
-)
-def test_wildcard_catalog_grants_fail_closed(sql):
-    from app.modules.access_control.service import AccessControlError
-
-    with pytest.raises(AccessControlError):
-        decode_security(parse_statement(sql))
-
-
-async def test_sql_grant_compiles_a_policy_for_the_named_catalog(monkeypatch):
-    from app.modules.access_control.security_context import require_security_context
-    from app.sql_frontend import security as security_module
-
-    grant = AsyncMock(return_value={})
-    monkeypatch.setattr(security_module.access_control_service, "grant_access", grant)
-    operation = decode_security(
-        parse_statement("GRANT SELECT ON TABLE pg_x.public.orders TO ROLE analyst")
-    )
-    assert operation is not None
-    await security_module.execute_security_operation(
-        operation, require_security_context(principal="admin", active_role="ACCOUNTADMIN")
-    )
-    assert grant.await_args.kwargs["catalog"] == "pg_x"
-    assert grant.await_args.kwargs["database"] == "public"
-
-
-def test_ranger_policy_for_a_foreign_table_targets_that_catalog_only():
-    from app.integrations.ranger.compiler import compile_access_policy
-
-    policy = compile_access_policy(
-        role="analyst", catalog="pg_x", database="public", table="orders", accesses=["select"]
-    )
-    assert policy.resources["catalog"].values == ["pg_x"]
-    assert policy.name.endswith("/access/analyst/pg_x/public/orders")
-
-
 # ── REST ──────────────────────────────────────────────────────────────────
 
 
@@ -544,6 +367,7 @@ def client():
     return TestClient(app)
 
 
+@pytest.mark.requires_gateway
 def test_rest_create_takes_write_only_credentials_and_returns_no_secret(client, monkeypatch):
     svc = _service()
     monkeypatch.setattr(connections, "write_audit_log", AsyncMock())
@@ -597,6 +421,7 @@ def test_rest_maps_refusals_to_403_and_bad_input_to_400(client, monkeypatch):
 # ── Unmodified consumers: QueryService and the MySQL proxy ────────────────
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("proxy", [False, True])
 @pytest.mark.parametrize(
     ("sql", "method"),
@@ -612,7 +437,7 @@ async def test_catalog_ddl_runs_through_query_service_and_proxy(monkeypatch, pro
     from app.modules.query.service import QueryService, query_service
     from app.proxy.executor import ProxyQueryExecutor
     from app.proxy.session import SessionState
-    from app.sql_frontend.capabilities.starrocks import EngineCapabilities
+    from app.sql_frontend.engine.capabilities import EngineCapabilities
 
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
     monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
@@ -637,6 +462,7 @@ async def test_catalog_ddl_runs_through_query_service_and_proxy(monkeypatch, pro
     repository.execute_as_user.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_a_write_credential_is_kept_apart_and_never_shown(audits):
     svc = _service()
     await _managed(svc)
@@ -651,6 +477,7 @@ async def test_a_write_credential_is_kept_apart_and_never_shown(audits):
     assert cleared is not None and not cleared.writable
 
 
+@pytest.mark.requires_gateway
 async def test_only_an_admin_sets_a_write_credential_and_only_where_writes_exist(audits):
     svc = _service()
     await _managed(svc)

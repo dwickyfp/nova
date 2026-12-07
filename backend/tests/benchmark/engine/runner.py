@@ -2,7 +2,7 @@
 
 The runner is engine-agnostic: it drives an ``Executor`` and never opens an
 engine connection itself. The baseline uses ``HttpExecutor``, which goes
-through the normal product path (sign-in, LakeSpace SQL frontend, Ranger, audit) as
+through the normal product path (sign-in, LakeSpace SQL frontend, the gateway, audit) as
 the signed-in user.
 
 Phases, in order:

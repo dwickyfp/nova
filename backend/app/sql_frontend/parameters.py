@@ -9,9 +9,7 @@ from decimal import Decimal
 from typing import Literal, TypeAlias
 
 from app.core.timezones import resolve_timezone
-from app.sql_frontend.antlr_utils import walk_nodes
 from app.sql_frontend.errors import SemanticError
-from app.sql_frontend.parser import ParsedStatement, parse_statement
 
 ParameterType: TypeAlias = Literal["string", "boolean", "integer", "decimal", "date", "timestamp"]
 ScalarValue: TypeAlias = str | bool | int | Decimal | date | datetime | None
@@ -128,91 +126,8 @@ class BoundParameters:
                 raise SemanticError("Parameter payload exceeds the byte limit")
 
 
-@dataclass(frozen=True, slots=True)
-class ParameterSlot:
-    name: str
-    start: int
-    end: int
-
-
-def parameter_slots(
-    parsed: ParsedStatement, specs: tuple[ParameterSpec, ...]
-) -> tuple[ParameterSlot, ...]:
-    """Bind source spans, including sole IN-list operands, without examining values."""
-    if (len(specs) > 32 or any(type(spec) is not ParameterSpec for spec in specs)
-            or len({spec.name for spec in specs}) != len(specs)):
-        raise SemanticError("Parameter declarations must be unique and bounded")
-    declared = {spec.name: spec for spec in specs}
-    slots = []
-    for node in walk_nodes(parsed.statement_context):
-        if type(node).__name__ != "NamedParameterContext":
-            continue
-        text = parsed.normalized_sql[node.start.start : node.stop.stop + 1]
-        name = text[1:]
-        if not _NAME.fullmatch(name) or name not in declared:
-            raise SemanticError("Query contains an undeclared or invalid named parameter")
-        if declared[name].multiple:
-            parent = node.parentCtx
-            while parent is not None and type(parent).__name__ != "ExpressionListContext":
-                parent = parent.parentCtx
-            if (
-                parent is None
-                or type(parent.parentCtx).__name__ != "InListContext"
-                or parent.start.start != node.start.start
-                or parent.stop.stop != node.stop.stop
-            ):
-                raise SemanticError("List parameters must be the sole operand of IN or NOT IN")
-        parent = node.parentCtx
-        while parent is not None and type(parent).__name__ != "SelectSingleContext":
-            parent = parent.parentCtx
-        if parent is not None and parent.identifier() is None and parent.string() is None:
-            raise SemanticError("A parameterized projection requires an explicit column alias")
-        slots.append(ParameterSlot(name, node.start.start, node.stop.stop + 1))
-        if len(slots) > 256:
-            raise SemanticError("Query exceeds the parameter reference limit")
-    if {slot.name for slot in slots} != set(declared):
-        raise SemanticError("Declared parameters must match the query exactly")
-    return tuple(sorted(slots, key=lambda slot: slot.start))
-
-
 def _session_datetime(value: datetime, zone: str) -> datetime:
     try:
         return value.astimezone(resolve_timezone(zone)).replace(tzinfo=None)
     except (ValueError, OverflowError):
         raise SemanticError("Timestamp cannot be represented in the query timezone") from None
-
-
-def driver_parameters(
-    sql: str, bound: BoundParameters, zone: str
-) -> tuple[str, tuple[ScalarValue, ...]]:
-    """Lower after session-function rewrites; the driver alone quotes input values."""
-    parsed = parse_statement(sql)
-    from app.sql_frontend.read_queries import validate_read_query
-
-    validate_read_query(parsed)
-    slots = parameter_slots(parsed, bound.specs)
-    values = dict(bound.values)
-    specs = {spec.name: spec for spec in bound.specs}
-    parts: list[str] = []
-    arguments: list[ScalarValue] = []
-    size = 0
-    end = 0
-    for slot in slots:
-        parts.append(sql[end : slot.start].replace("%", "%%"))
-        value = values[slot.name]
-        items = value if isinstance(value, tuple) else (value,)
-        size += sum(len(str(item).encode("utf-8")) for item in items)
-        if len(arguments) + len(items) > 4096 or size > 1_048_576:
-            raise SemanticError("Expanded query parameters exceed the execution limit")
-        sql_type = parameter_sql_type(specs[slot.name])
-        parts.append(", ".join(f"CAST(%s AS {sql_type})" for _ in items))
-        arguments.extend(
-            _session_datetime(item, zone) if isinstance(item, datetime)
-            # Quote decimals as exact text before the declared DECIMAL cast;
-            # otherwise the FE can infer a floating-point numeric literal.
-            else format(item, f".{specs[slot.name].scale}f") if isinstance(item, Decimal)
-            else item for item in items
-        )
-        end = slot.end
-    parts.append(sql[end:].replace("%", "%%"))
-    return "".join(parts), tuple(arguments)

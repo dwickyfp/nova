@@ -85,11 +85,6 @@ def test_production_apply_is_refused_without_a_transparent_rewrite(gateway):  # 
     actions.require_native_apply(ActionKind.TABLE_OPTIMIZE)
 
 
-def test_starrocks_still_applies_a_materialized_view(monkeypatch):
-    monkeypatch.setattr(actions, "native_structure", lambda: False)
-    actions.require_native_apply(ActionKind.MATERIALIZED_VIEW)
-
-
 def _row(**update):
     row = dict(zip(DT_COLUMNS, ["nova_ap_x", "snapshot", "public", "active", False, "auto",
                                 "full", None, 4, 0, 0, "succeeded", None, "full"], strict=True))

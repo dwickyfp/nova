@@ -392,7 +392,7 @@ class AccessRule(BaseModel):
 
 
 class TableAccessResponse(BaseModel):
-    """Who can use a relation, from Data Access rules (Ranger).
+    """Who can use a relation, from Data Access rules (the policy store).
 
     ``scope`` is ``all`` for a security-administration role and ``own``
     otherwise: anyone else sees only what applies to their active role.

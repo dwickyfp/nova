@@ -55,7 +55,7 @@ async def create_alias(
     body: AliasCreate,
     user: dict = require_admin,
 ):
-    """Create a new LLM function alias and register the UDF."""
+    """Create a new LLM function alias."""
     if body.function_type not in VALID_FUNCTION_TYPES:
         raise HTTPException(
             status_code=400,

@@ -94,7 +94,7 @@ PROPERTIES('replication_num'='1');
 
 # StarRocks 4.1.4 (this L3 stack) has no ADD COLUMN IF NOT EXISTS.
 # New tables already contain these fields; tolerate duplicate-column errors when
-# upgrading a persisted local test volume created before the Ranger migration.
+# upgrading a persisted local test volume created before the earlier access-control migration.
 fe_sql -e "ALTER TABLE NOVA_SYSTEM.AUDIT_LOG ADD COLUMN active_role VARCHAR(128)" || true
 fe_sql -e "ALTER TABLE NOVA_SYSTEM.AUDIT_LOG ADD COLUMN security_context_version BIGINT" || true
 fe_sql -e "ALTER TABLE NOVA_SYSTEM.AUDIT_LOG ADD COLUMN decision VARCHAR(32)" || true

@@ -8,26 +8,13 @@ from typing import Any, Literal, Protocol
 from fastapi import HTTPException
 from pydantic import Field
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.core.metadata_db import MetadataConflict
 from app.core.metadata_runtime import metadata_db
 from app.modules.access_control.metadata_repository import AccessControlMetadataRepository
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.intelligence.contracts import Contract, PolicyResult, fingerprint
-
-#: Legacy StarRocks DDL. Runtime reads and writes PostgreSQL only; this text is
-#: kept solely because ``intelligence.engine_schema.ensure_engine_schema`` still
-#: imports it, and goes when that bootstrap drops the table.
-BUSINESS_POLICY_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_BUSINESS_POLICIES (
-    id VARCHAR(64) NOT NULL,
-    revision BIGINT NOT NULL,
-    definition JSON NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(id, revision)
-DISTRIBUTED BY HASH(id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 
 
 class BusinessPolicy(Contract):
@@ -67,7 +54,7 @@ async def read_business_policy(user: dict | SecurityContext) -> BusinessPolicy:
 
 
 async def save_business_policy(value: BusinessPolicy, user: dict) -> BusinessPolicy:
-    if user.get("active_role") != "ACCOUNTADMIN":
+    if not roles.is_account_admin(user.get("active_role")):
         raise HTTPException(status_code=403, detail="ACCOUNTADMIN is required to configure policy")
     if value.automatic_cost_limit > value.maximum_cost:
         raise HTTPException(status_code=422, detail="Automatic limit exceeds the maximum cost")

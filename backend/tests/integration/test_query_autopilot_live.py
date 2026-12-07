@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from contextlib import asynccontextmanager
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
@@ -17,9 +16,7 @@ from app.modules.query_autopilot.evidence import EvidenceCollector
 from app.modules.query_autopilot.models import Observation, Scope, utcnow
 from app.modules.query_autopilot.repository import acting, repository
 from app.modules.query_autopilot.runtime import AuthorizedSQL, current_policy_revision
-from app.modules.query_autopilot.telemetry import collector, purpose
 from app.sql_frontend.engine import current_engine
-from app.sql_frontend.session_functions import CORRELATION_SESSION, QueryCorrelationSession
 
 pytestmark = pytest.mark.engine
 
@@ -55,29 +52,6 @@ async def autopilot_engine(app):
         await db.execute_system(f"DROP ROLE IF EXISTS {role}")
 
 
-@asynccontextmanager
-async def claimed_operation(engine_workload, scope, identifier):
-    from app.modules.query_autopilot.jobs import leased
-    from app.modules.query_autopilot.repository import WORKER_ACTOR
-
-    job = {
-        "id": identifier,
-        "kind": "experiment",
-        "state": "QUEUED",
-        "version": 1,
-        "actor": scope.principal,
-        "actor_role": scope.active_role,
-        "request_hash": identifier,
-    }
-    assert await repository.put("jobs", identifier, job, insert_only=True)
-    async with engine_workload("automation"):
-        with acting(WORKER_ACTOR):
-            generation = await repository.claim_job(identifier, expected_version=1)
-        assert generation is not None
-        async with leased(repository, identifier, generation):
-            yield
-
-
 async def query(scope, statement, **kwargs):
     return await QueryService().execute(
         statement,
@@ -87,26 +61,6 @@ async def query(scope, statement, **kwargs):
         role=scope.active_role,
         **kwargs,
     )
-
-
-async def test_fingerprint_keeps_engine_resolved_predicate_columns_distinct(autopilot_engine):
-    from app.sql_frontend.fingerprint import fingerprint
-
-    scope = autopilot_engine
-    statements = (
-        "SELECT amount AS category FROM facts WHERE category=1",
-        "SELECT amount AS id FROM facts WHERE id=1",
-        "SELECT category.amount FROM facts category WHERE category=1",
-        "SELECT id.amount FROM facts id WHERE id=1",
-    )
-    with purpose("experiment"):
-        results = [await query(scope, sql) for sql in statements]
-    assert all(result.success and not result.truncated for result in results)
-    assert [result.row_count for result in results] == [2, 1, 2, 1]
-    for left, right in ((0, 1), (2, 3)):
-        a, b = (fingerprint(statements[index]) for index in (left, right))
-        assert a.classified and b.classified and a.version == b.version == 2
-        assert a.family_id != b.family_id
 
 
 async def test_disposable_resource_trial_preserves_enrolled_group(app):
@@ -196,206 +150,6 @@ async def test_disposable_resource_trial_preserves_enrolled_group(app):
             await execute(f"DROP RESOURCE GROUP `{source}`", confirm=True)
 
 
-async def test_refresh_policy_clones_owned_mv_and_requires_ranger_proof(
-    autopilot_engine, engine_workload
-):
-    from dataclasses import asdict
-    from datetime import timedelta
-
-    from app.modules.query_autopilot.engine_state import inspect_object, wait_ready
-    from app.modules.query_autopilot.models import (
-        ActionKind,
-        Availability,
-        Budget,
-        Candidate,
-        Enrollment,
-        Evidence,
-    )
-    from app.modules.query_autopilot.service import AutopilotService
-    from app.modules.task_orchestration.credentials import StaticCredentialProvider
-    from app.modules.task_orchestration.execution import DelegateExecutor
-    from app.sql_frontend.fingerprint import fingerprint
-
-    source = autopilot_engine.model_copy(update={"active_role": "ACCOUNTADMIN"})
-    prefix = "refresh-live-" + uuid4().hex[:16]
-    sandbox = source.database + "_snapshot"
-    replay_user = "autopilot_replay_" + uuid4().hex[:10]
-    replay_role = replay_user + "_role"
-    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
-    name = "nova_ap_" + uuid4().hex[:20]
-    statement = "SELECT category,SUM(amount) AS total FROM facts GROUP BY category"
-    control = "SELECT COUNT(*) FROM facts"
-    family = fingerprint(statement).family_id
-    runtime = AuthorizedSQL(
-        DelegateExecutor(
-            StaticCredentialProvider(
-                {
-                    source.principal: password,
-                    replay_user: password,
-                }
-            )
-        )
-    )
-    service = AutopilotService(sql=runtime)
-    policy = await service.policy()
-    enrollment = Enrollment(
-        id=prefix,
-        scope=source,
-        sandbox_database=sandbox,
-        table_mapping={"facts": sandbox + ".facts"},
-        snapshot_id=prefix,
-        snapshot_created_at=utcnow(),
-        snapshot_frozen=True,
-        execution_principal=replay_user,
-        execution_role=replay_role,
-        budget=Budget(resource_group="default_wg"),
-        replay_opt_in=True,
-        control_families=(fingerprint(control).family_id,),
-    )
-    candidate = Candidate(
-        id=prefix,
-        family_id=family,
-        scope=source,
-        kind="REFRESH_POLICY",
-        targets=("facts",),
-        evidence_ids=(prefix + "-sample-0",),
-        enrollment_id=prefix,
-        enrollment_version=1,
-        policy_version=policy.version,
-        parameters={"name": name, "interval_minutes": 10},
-    )
-    await db.execute_system(f"CREATE DATABASE {sandbox}")
-    await db.execute_system(f"CREATE TABLE {sandbox}.facts LIKE {source.database}.facts")
-    await db.execute_system(f"INSERT INTO {sandbox}.facts SELECT * FROM {source.database}.facts")
-    await db.execute_system(f"CREATE ROLE {replay_role}")
-    await db.execute_system(f"CREATE USER '{replay_user}' IDENTIFIED BY %s", (password,))
-    await db.execute_system(f"GRANT ALL ON {sandbox}.* TO ROLE {replay_role}")
-    await db.execute_system(f"GRANT ALL ON DATABASE {sandbox} TO ROLE {replay_role}")
-    await db.execute_system(
-        f"GRANT ALL ON ALL MATERIALIZED VIEWS IN DATABASE {sandbox} TO ROLE {replay_role}"
-    )
-    await db.execute_system(f"GRANT {replay_role} TO USER {replay_user}")
-    try:
-        assert await repository.get("enrollments", prefix) is None
-        await repository.put("enrollments", prefix, enrollment.model_dump(mode="json"))
-        for index, sql in enumerate((statement, control)):
-            identifier = prefix + f"-sample-{index}"
-            item = Evidence(
-                id=identifier,
-                family_id=fingerprint(sql).family_id,
-                cohort_id=source.cohort_id,
-                kind="replay_sample",
-                availability="unavailable",
-                source="isolated_fixture_opt_in",
-                expires_at=utcnow() + timedelta(hours=1),
-                payload_ref=service.payloads.reference(identifier),
-            )
-            await repository.put(
-                "evidence",
-                identifier,
-                item.model_dump(mode="json"),
-                family_id=item.family_id,
-                cohort_id=source.cohort_id,
-            )
-            await service.payloads.put(identifier, sql)
-            await repository.put(
-                "evidence",
-                identifier,
-                item.model_copy(
-                    update={
-                        "availability": Availability.AVAILABLE,
-                    }
-                ).model_dump(mode="json"),
-                family_id=item.family_id,
-                cohort_id=source.cohort_id,
-            )
-        async with (
-            claimed_operation(engine_workload, autopilot_engine, prefix),
-            runtime.connection(source) as connection,
-        ):
-            original = candidate.model_copy(
-                update={"kind": ActionKind.MATERIALIZED_VIEW, "parameters": {"name": name}}
-            )
-            action_id = prefix + "-original"
-            from app.modules.query_autopilot.models import digest
-
-            intent = {
-                "id": action_id,
-                "kind": "MATERIALIZED_VIEW",
-                "state": "APPLYING",
-                "candidate_id": prefix,
-                "binding": original.proposal_binding,
-                "statement_digests": [digest(statement)],
-                "actor": source.principal,
-                "actor_role": source.active_role,
-            }
-            await repository.put(
-                "actions",
-                action_id,
-                intent,
-                family_id=family,
-                cohort_id=source.cohort_id,
-                state="APPLYING",
-            )
-            await runtime.execute(
-                f"CREATE MATERIALIZED VIEW `{name}` DISTRIBUTED BY RANDOM "
-                f"REFRESH MANUAL AS {statement}",
-                source,
-                connection=connection,
-                category="experiment",
-            )
-            await runtime.execute(
-                f"REFRESH MATERIALIZED VIEW `{name}` WITH SYNC MODE",
-                source,
-                connection=connection,
-                category="experiment",
-            )
-            owned = await wait_ready(runtime, original, source, connection)
-            await repository.put(
-                "actions",
-                action_id,
-                {
-                    **intent,
-                    "state": "APPLIED",
-                    "owned_object_binding": owned.binding,
-                    "owned_object": asdict(owned),
-                },
-                family_id=family,
-                cohort_id=source.cohort_id,
-                state="APPLIED",
-            )
-            candidate = candidate.model_copy(
-                update={"evidence_digest": await service.evidence_digest(candidate)}
-            )
-            assert await repository.get("opportunities", candidate.id) is None
-            await service._candidate(candidate)
-            operation = await service.run_experiment(candidate, enrollment, policy, {"id": prefix})
-            assert operation["state"] == "COMPLETED", operation
-            trial = await repository.get("experiments", prefix)
-            assert trial["result"]["correctness"] == "EQUIVALENT"
-            assert trial["result"]["repetitions"] == 30
-            assert trial["state"] == "INCONCLUSIVE"
-            assert trial["result"]["reason"] == "ranger_filter_or_mask_acceptance_unproven"
-            assert trial["cleanup"] == "verified_object_removed"
-            assert trial["refresh_source"] == asdict(owned)
-            assert (
-                await inspect_object(runtime, original, source, connection)
-            ).binding == owned.binding
-            await runtime.execute(
-                f"DROP MATERIALIZED VIEW `{name}`",
-                source,
-                connection=connection,
-                category="experiment",
-                confirm=True,
-            )
-    finally:
-        for index in range(2):
-            await service.payloads.delete(service.payloads.reference(prefix + f"-sample-{index}"))
-        await db.execute_system(f"DROP DATABASE IF EXISTS {sandbox}")
-        await db.execute_system(f"DROP USER IF EXISTS {replay_user}")
-        await db.execute_system(f"DROP ROLE IF EXISTS {replay_role}")
-
-
 async def test_schema_fresh_upgrade_batch_and_compare_swap(autopilot_engine, engine_metadata):
     scope = autopilot_engine
     identifier = str(uuid4())
@@ -436,56 +190,6 @@ async def test_schema_fresh_upgrade_batch_and_compare_swap(autopilot_engine, eng
     assert (await cursor.fetchone())["retained"] is True
     with pytest.raises(ValueError, match="Only expired evidence"):
         await repository.delete("jobs", identifier)
-
-
-async def test_authenticated_id_stream_limit_audit_and_proxy_session(
-    autopilot_engine, monkeypatch, engine_metadata
-):
-    scope = autopilot_engine
-    observed_scopes = []
-    observe = collector.observe
-
-    def capture(**values):
-        identity = values["identity"]
-        observed_scopes.append((identity.scope_checked, identity.catalog, identity.database))
-        observe(**values)
-
-    monkeypatch.setattr(collector, "observe", capture)
-    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
-    original = collector.enabled
-    collector.enabled = True
-    token = CORRELATION_SESSION.set(QueryCorrelationSession())
-    try:
-        async with current_engine().connect_as_caller(scope.principal, password) as connection:
-            result = await query(
-                scope, "SELECT * FROM facts ORDER BY id", max_rows=1, connection=connection
-            )
-            assert result.success and result.truncated and result.row_count == 1
-            assert len(result.engine_query_ids) == 1
-            UUID(result.engine_query_ids[0])
-            assert observed_scopes[-1] == (True, "default_catalog", scope.database)
-            previous = await query(scope, "SELECT LAST_QUERY_ID() AS prior", connection=connection)
-            assert previous.rows == [[result.engine_query_ids[0]]]
-            cursor = await engine_metadata.admin.execute(
-                "SELECT query_id,nova_execution_id,engine_query_ids FROM "
-                "nova_meta.audit_log WHERE nova_execution_id=%s",
-                (result.nova_execution_id,),
-            )
-            audit = await cursor.fetchall()
-            assert audit
-            assert audit[0]["query_id"] != result.nova_execution_id
-            assert result.engine_query_ids[0] in audit[0]["engine_query_ids"]
-            with purpose("diagnostic"):
-                count = collector.accepted
-                assert (await query(scope, "SELECT 7", connection=connection)).success
-                assert collector.accepted == count
-                collector.enabled = False
-                diagnostic = await query(scope, "SELECT 8", connection=connection)
-                assert diagnostic.success and diagnostic.engine_query_ids
-                assert collector.accepted == count
-    finally:
-        collector.enabled = original
-        CORRELATION_SESSION.reset(token)
 
 
 async def test_profile_plan_and_statistics_use_authenticated_connection(autopilot_engine):

@@ -64,8 +64,7 @@ unprivileged user. Nothing is committed.
 Until the LakeSpace policy store serves roles and grants (ADR-003 D1, W3), the
 gateway reads users and roles from an operator policy file:
 `LAKESPACE_ENGINE_POLICY_FILE` names a JSON file with `users`, `roles` and an
-optional `governance` script (for example the
-[Ranger migration plan](../../docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md)).
+optional `governance` script.
 The default, [`policy.example.json`](policy.example.json), names no user, so
 the gateway refuses every identity assertion. With a policy file, the bootstrap adds the app's
 service principals the file does not name: the syntax analysis service

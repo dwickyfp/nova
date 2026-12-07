@@ -20,9 +20,10 @@ shows up as an unexplained version and the source becomes ``BLOCKED``: its
 Streams fail with an error instead of silently missing a change. A dropped or
 recreated table changes its table id and becomes ``SOURCE_INVALID``.
 
-v1 admits unpartitioned Primary Key tables with supported column types and no
-Ranger row-filter or masking policy. Anything else is refused with a typed
-error rather than captured partially.
+v1 admitted unpartitioned Primary Key tables with supported column types and
+no row filter or masking policy. Only StarRocks kept this journal; on the
+LakeSpace engine a stream's changes are its source table's own commits
+(``gateway.py``), so the journal's writer and its governance check refuse.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -95,17 +96,8 @@ REGISTERING, READY, BLOCKED, SOURCE_INVALID, DROPPED = (
 )
 _LOCK_PREFIX = "lakespace:stream:source-lock:"
 _LOCK_TTL_MS = 120_000
-#: Prefix of every journal and lineage table (see ``app.sql_frontend.internal_names``).
+#: Prefix of every journal and lineage table.
 JOURNAL_PREFIX = "__nova_stream_"
-_WRITER_POLICY_PREFIX = "nova-managed/stream-writer/"
-#: One Ranger policy denies every journal and lineage table to everyone but the
-#: writer role (and ACCOUNTADMIN, whose privileges LakeSpace never takes away).
-#: It denies every access type of the Ranger service definition: the FE lists
-#: a table in SHOW TABLES and information_schema when Ranger allows ``_any``
-#: access to it, and Ranger applies a deny to ``_any`` only when the deny
-#: covers every access type. Denying only data access would leave the names
-#: listed for anyone with a wildcard grant.
-JOURNAL_GUARD_POLICY = "nova-managed/stream-journals"
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,50 +173,15 @@ def writer_configured() -> bool:
     return bool(settings.STREAM_WRITER_USER and settings.STREAM_WRITER_PASSWORD)
 
 
-@asynccontextmanager
-async def writer_conn() -> AsyncIterator[Any]:
-    """An engine session as the stream writer account, with its role active.
+def writer_conn() -> AbstractAsyncContextManager[Any]:
+    """Refuse the stream writer session that kept the app journal.
 
-    The writer is the only account that commits captured writes; Ranger grants
-    it each registered source and its journal, nothing else. The engine
-    activates and confirms the role; on LakeSpace the service assertion names it,
-    and a writer without one is refused.
-
-    On LakeSpace a stream's changes are its source table's own commits, so the
-    app journal this writer keeps would commit apart from the data: refused.
+    A stream's changes are its source table's own commits, so an app journal
+    would commit apart from the data.
     """
     from app.modules.streams import gateway
 
-    if gateway.on_gateway():
-        raise StreamError("STREAM_NOT_SERVED", gateway.NO_APP_JOURNAL)
-    if not writer_configured():
-        raise StreamError(
-            "STREAM_CHANGE_TRACKING_UNAVAILABLE",
-            "Streams need the stream writer account (STREAM_WRITER_USER), which is not set "
-            "up on this deployment",
-        )
-    from app.common.identifiers import check_identifier
-    from app.sql_frontend.engine import current_engine
-
-    role = (
-        check_identifier(settings.STREAM_WRITER_ROLE, field="stream writer role")
-        if settings.STREAM_WRITER_ROLE
-        else None
-    )
-    try:
-        connection = current_engine().connect_as_service_principal(
-            settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD,
-            purpose="stream_writer", role=role,
-        )
-        conn = await connection.__aenter__()
-    except Exception:
-        raise StreamError(
-            "STREAM_CHANGE_TRACKING_UNAVAILABLE", "The stream writer account could not connect"
-        ) from None
-    try:
-        yield conn
-    finally:
-        await connection.__aexit__(None, None, None)
+    raise StreamError("STREAM_NOT_SERVED", gateway.NO_APP_JOURNAL)
 
 
 async def writer_query(conn: Any, sql: str, params: tuple | list | None = None) -> list[tuple]:
@@ -522,7 +479,7 @@ class SourceRegistry:
         """Admit a table as a stream source, or return its current registration.
 
         ``admit`` runs only when the table is not registered yet, before any
-        engine, Ranger or metadata change: it refuses callers who may not start
+        engine or metadata change: it refuses callers who may not start
         capturing the table.
         """
         identity = await self.engine_identity(database, table)
@@ -567,9 +524,6 @@ class SourceRegistry:
                 "that every write was captured",
             )
         await require_governance_supported(database, table)
-        # The journal holds every historical row image: Ranger must deny it to
-        # everyone but the writer before it exists.
-        await ensure_journal_guard()
         epoch = (current.epoch + 1) if current is not None else 1
         if current is not None:
             await self.set_status(current, SOURCE_INVALID, "The source table was recreated")
@@ -656,27 +610,14 @@ class SourceRegistry:
         await revoke_writer(record)
 
     async def maintain_guards(self, *, has_sources: bool) -> dict[str, int]:
-        """Backfill the journal guard and release sources dropped before it existed.
+        """Release sources dropped while their journal tables remain.
 
-        Run by stream maintenance. The guard is created for a deployment that
-        has journal tables; releasing is idempotent: a dropped source is
-        released while its journal tables or writer policy remain.
+        Run by stream maintenance; releasing is idempotent. ``has_sources`` is
+        kept for the maintenance caller and no longer changes anything.
         """
-        if not (settings.RANGER_PASSWORD and settings.STREAM_WRITER_ROLE):
-            return {"released": 0}
-        from app.integrations.ranger.client import ranger_client
-
-        policies = await ranger_client.list_policies()
-        if has_sources:
-            await ensure_journal_guard(policies)
         dropped = await self.sources((DROPPED,))
         if not dropped:
             return {"released": 0}
-        granted = {
-            str(policy.get("name", "")).removeprefix(_WRITER_POLICY_PREFIX)
-            for policy in policies
-            if str(policy.get("name", "")).startswith(_WRITER_POLICY_PREFIX)
-        }
         result = await self._execute(
             "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.tables "
             "WHERE TABLE_NAME LIKE %s",
@@ -688,68 +629,24 @@ class SourceRegistry:
             tables = {
                 (record.database, record.journal_table), (record.database, record.lineage_table)
             }
-            if record.source_id in granted or tables & present:
+            if tables & present:
                 await self.release(record)
                 released += 1
         return {"released": released}
 
 
 async def require_governance_supported(database: str, table: str) -> None:
-    """Refuse sources that a Ranger row filter or mask could cover.
+    """Refuse every source of the app-kept journal.
 
-    A stream returns historical before images (deleted and overwritten rows),
-    and its rows are read by the writer account, not the caller; a filter or
-    mask evaluated on current rows for the caller cannot be shown to govern
-    them. The check fails closed: without Ranger, when policies cannot be
-    read, and for any filter or mask whose resources could cover the source
-    (wildcards, exclusions, case differences, recursive or unknown resources,
-    see ``AccessControlService.resource_may_cover``) or that comes from a tag
-    service, whose tags LakeSpace cannot resolve to tables.
+    A stream returns historical before images read by the writer account, so
+    a row filter or mask evaluated for the caller cannot be shown to govern
+    them. Nothing can prove a StarRocks source had none, and
+    the LakeSpace engine keeps a stream's changes itself (``gateway.py``), so
+    this path fails closed.
     """
-    if not settings.RANGER_PASSWORD:
-        raise StreamError(
-            "STREAM_GOVERNANCE_UNSUPPORTED",
-            "Streams need Ranger to prove the source has no row filter or masking policy",
-        )
-    from app.integrations.ranger.client import ranger_client
-    from app.modules.access_control.service import AccessControlService
+    from app.modules.streams import gateway
 
-    try:
-        policies = await ranger_client.list_policies()
-        service = await ranger_client.get_service(settings.RANGER_SERVICE_NAME)
-        if not service:
-            raise LookupError("the Ranger service is missing")
-        tag_service = str(service.get("tagService") or "")
-        tag_policies = (
-            await ranger_client.list_policies(service_name=tag_service) if tag_service else []
-        )
-    except Exception as exc:  # noqa: BLE001 - unknown governance is not "none"
-        raise StreamError(
-            "STREAM_GOVERNANCE_UNSUPPORTED", "Data policies could not be read for the source"
-        ) from exc
-    for policy in policies:
-        if (
-            policy.get("service", settings.RANGER_SERVICE_NAME) == settings.RANGER_SERVICE_NAME
-            and policy.get("isEnabled", True)
-            and int(policy.get("policyType", 0)) in {1, 2}
-            and AccessControlService.resource_may_cover(
-                policy, "default_catalog", database, table
-            )
-        ):
-            raise StreamError(
-                "STREAM_GOVERNANCE_UNSUPPORTED",
-                "The source has a row filter or masking policy; a stream would expose "
-                "historical values those policies cannot govern",
-            )
-    if any(
-        policy.get("isEnabled", True) and int(policy.get("policyType", 0)) in {1, 2}
-        for policy in tag_policies
-    ):
-        raise StreamError(
-            "STREAM_GOVERNANCE_UNSUPPORTED",
-            "Tag-based masking policies may cover the source; streams cannot prove they "
-            "govern its historical values",
-        )
+    raise StreamError("STREAM_NOT_SERVED", gateway.NO_APP_JOURNAL)
 
 
 async def grant_writer(record: SourceRecord) -> None:
@@ -760,38 +657,6 @@ async def grant_writer(record: SourceRecord) -> None:
             "Streams need the stream writer account (STREAM_WRITER_USER), which is not set "
             "up on this deployment",
         )
-    if settings.RANGER_PASSWORD and settings.STREAM_WRITER_ROLE:
-        from app.integrations.ranger.client import ranger_client
-        from app.integrations.ranger.schemas import (
-            RangerPolicy,
-            RangerPolicyItem,
-            RangerPolicyItemAccess,
-            RangerPolicyResource,
-        )
-
-        policy = RangerPolicy(
-            service=settings.RANGER_SERVICE_NAME,
-            name=f"{_WRITER_POLICY_PREFIX}{record.source_id}",
-            description=f"Stream capture of {record.database}.{record.table}",
-            resources={
-                "catalog": RangerPolicyResource(values=["default_catalog"]),
-                "database": RangerPolicyResource(values=[record.database]),
-                "table": RangerPolicyResource(
-                    values=[record.table, record.journal_table, record.lineage_table]
-                ),
-                "column": RangerPolicyResource(values=["*"]),
-            },
-            policyItems=[
-                RangerPolicyItem(
-                    roles=[settings.STREAM_WRITER_ROLE],
-                    accesses=[
-                        RangerPolicyItemAccess(type=access)
-                        for access in ("select", "insert", "update", "delete")
-                    ],
-                )
-            ],
-        )
-        await ranger_client.put_policy(policy)
     deadline = time.monotonic() + settings.STREAM_WRITER_GRANT_WAIT_SECONDS
     last: Exception | None = None
     while time.monotonic() < deadline:
@@ -812,139 +677,8 @@ async def grant_writer(record: SourceRecord) -> None:
 
 
 async def revoke_writer(record: SourceRecord) -> None:
-    if not (settings.RANGER_PASSWORD and settings.STREAM_WRITER_ROLE):
-        return
-    from app.integrations.ranger.client import ranger_client
-
-    with contextlib.suppress(Exception):  # maintenance retries a policy left behind
-        policy = await ranger_client.get_policy(f"{_WRITER_POLICY_PREFIX}{record.source_id}")
-        if policy and policy.get("id") is not None:
-            await ranger_client.delete_policy(int(policy["id"]))
-
-
-async def journal_guard_accesses() -> tuple[str, ...]:
-    """Every access type of the StarRocks Ranger service definition, sorted.
-
-    Read from Ranger so that a type added by a Ranger or plugin upgrade is
-    denied too (the maintenance pass then repairs the guard).
-    """
-    from app.integrations.ranger.client import ranger_client
-
-    service = await ranger_client.get_service(settings.RANGER_SERVICE_NAME)
-    definition = (
-        await ranger_client.get_service_definition(str(service.get("type") or "starrocks"))
-        if service else None
-    )
-    accesses = sorted({
-        str(item["name"]) for item in (definition or {}).get("accessTypes") or []
-        if item.get("name")
-    })
-    if "select" not in accesses:
-        raise StreamError(
-            "STREAM_GOVERNANCE_UNSUPPORTED",
-            "The Ranger service definition could not be read: the stream journals could "
-            "not be protected",
-        )
-    return tuple(accesses)
-
-
-def journal_guard_policy(access_types: tuple[str, ...]) -> Any:
-    """The Ranger policy that keeps journal and lineage tables to the writer.
-
-    ``access_types`` is every access type of the service definition
-    (:func:`journal_guard_accesses`), so the journals are also left out of
-    SHOW TABLES and information_schema for everyone else.
-    """
-    from app.integrations.ranger.schemas import (
-        RangerPolicy,
-        RangerPolicyItem,
-        RangerPolicyItemAccess,
-        RangerPolicyResource,
-    )
-
-    accesses = [RangerPolicyItemAccess(type=access) for access in access_types]
-    return RangerPolicy(
-        service=settings.RANGER_SERVICE_NAME,
-        name=JOURNAL_GUARD_POLICY,
-        description="Managed by LakeSpace. Stream journals hold every historical row image of "
-        "their source; only the stream writer reads, writes or lists them.",
-        resources={
-            "catalog": RangerPolicyResource(values=["default_catalog"]),
-            "database": RangerPolicyResource(values=["*"]),
-            "table": RangerPolicyResource(values=[JOURNAL_PREFIX + "*"]),
-            "column": RangerPolicyResource(values=["*"]),
-        },
-        denyPolicyItems=[RangerPolicyItem(groups=["public"], accesses=accesses)],
-        denyExceptions=[
-            RangerPolicyItem(
-                roles=[settings.STREAM_WRITER_ROLE, "ACCOUNTADMIN"], accesses=accesses
-            )
-        ],
-    )
-
-
-def _guard_current(policy: dict[str, Any] | None, wanted: dict[str, Any]) -> bool:
-    if not policy or not policy.get("isEnabled", True):
-        return False
-    keys = ("resources", "denyPolicyItems", "denyExceptions", "policyItems", "allowExceptions")
-    return all(
-        json.dumps(_canonical(policy.get(key) or []), sort_keys=True)
-        == json.dumps(_canonical(wanted.get(key) or []), sort_keys=True)
-        for key in keys
-    )
-
-
-def _canonical(value: Any) -> Any:
-    """Compare Ranger JSON by what governs access, ignoring server-added defaults."""
-    if isinstance(value, dict):
-        return {
-            key: _canonical(item)
-            for key, item in value.items()
-            if key != "delegateAdmin" and item not in ([], {}, None, False)
-        }
-    if isinstance(value, list):
-        return sorted((_canonical(item) for item in value), key=lambda item: json.dumps(
-            item, sort_keys=True
-        ))
-    return value
-
-
-async def ensure_journal_guard(policies: list[dict[str, Any]] | None = None) -> None:
-    """Create or repair the journal guard; a source is not registered without it."""
-    if not settings.RANGER_PASSWORD:
-        raise StreamError(
-            "STREAM_GOVERNANCE_UNSUPPORTED",
-            "Streams need Ranger: the stream journals could not be protected",
-        )
-    if not settings.STREAM_WRITER_ROLE:
-        raise StreamError(
-            "STREAM_CHANGE_TRACKING_UNAVAILABLE",
-            "Streams need the stream writer role (STREAM_WRITER_ROLE), which is not set "
-            "up on this deployment",
-        )
-    from app.integrations.ranger.client import ranger_client
-
-    try:
-        wanted = journal_guard_policy(await journal_guard_accesses())
-    except StreamError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - an unprotected journal is not created
-        raise StreamError(
-            "STREAM_GOVERNANCE_UNSUPPORTED", "The stream journals could not be protected"
-        ) from exc
-    if policies is None:
-        current = await ranger_client.get_policy(JOURNAL_GUARD_POLICY)
-    else:
-        current = next((p for p in policies if p.get("name") == JOURNAL_GUARD_POLICY), None)
-    if _guard_current(current, wanted.to_api()):
-        return
-    try:
-        await ranger_client.put_policy(wanted)
-    except Exception as exc:  # noqa: BLE001 - an unprotected journal is not created
-        raise StreamError(
-            "STREAM_GOVERNANCE_UNSUPPORTED", "The stream journals could not be protected"
-        ) from exc
-    logger.warning("stream journal guard %s was created or repaired", JOURNAL_GUARD_POLICY)
+    """Nothing to revoke: the stream writer holds no grants on the LakeSpace engine."""
+    del record
 
 
 @asynccontextmanager

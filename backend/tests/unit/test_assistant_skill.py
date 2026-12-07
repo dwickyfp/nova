@@ -189,12 +189,12 @@ def test_accountadmin_grants_are_distinct_from_protected_operations():
     primer = default_skill.retrieve("refusal-rules")
     playbook = skill_library.load("accountadmin-guardrail")
     for text in (prompt, primer, playbook):
-        assert "Ranger access polic" in text
+        assert "policy store grant" in text
         assert "ACCOUNTADMIN" in text
-    assert "Adding a Ranger access policy to ACCOUNTADMIN" in playbook
+    assert "Adding a policy store grant to ACCOUNTADMIN" in playbook
     assert "allowed." in playbook
     assert "Do not create or suggest" in playbook
-    assert "Native StarRocks grants do not satisfy Ranger Verify Access gaps" in primer
+    assert "Native StarRocks grants do not satisfy Verify Access gaps" in primer
 
 
 def test_seed_prompt_bounds_the_assistant_to_nova_scope():

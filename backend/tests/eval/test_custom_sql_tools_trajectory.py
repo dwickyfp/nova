@@ -65,7 +65,6 @@ class GuardedQueryService:
             try:
                 guard_user_statement(
                     statement,
-                    confirm_destructive=kwargs["confirm_destructive"],
                     allow_stage_export=kwargs.get("allow_stage_export", False),
                 )
             except Exception as exc:
@@ -78,6 +77,7 @@ class GuardedQueryService:
         return results
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "statement",
     [
@@ -117,6 +117,7 @@ async def test_custom_sql_tool_dispatches_supported_sql_with_caller_context(
         }
 
 
+@pytest.mark.requires_gateway
 async def test_insert_then_select_tools_run_in_one_agent_turn(monkeypatch) -> None:
     import app.modules.agents.repository as agent_repository_module
     import app.modules.query.service as query_module
@@ -204,6 +205,7 @@ async def test_denied_write_never_reaches_query_service(monkeypatch) -> None:
     assert any('"finish_reason":"denied"' in frame.replace(" ", "") for frame in frames)
 
 
+@pytest.mark.requires_gateway
 async def test_stage_export_custom_tool_requires_consent_and_reaches_pipeline(monkeypatch) -> None:
     import app.modules.query.service as query_module
 
@@ -273,18 +275,7 @@ async def test_default_guard_and_query_tool_still_block_stage_exports(monkeypatc
         "INSERT INTO FILES('path'='x') SELECT * FROM t",
     ):
         with pytest.raises(ForbiddenSQLError):
-            guard_user_statement(sql, confirm_destructive=True)
-        if "INTO FILES" in sql:
-            # An export context leaves unload targets to the SQL frontend, which
-            # accepts only stage paths: a non-stage target never reaches a plan.
-            from app.sql_frontend.ast.builder import ast_builders
-            from app.sql_frontend.errors import SemanticError
-            from app.sql_frontend.parser import parse_statement
-
-            guard_user_statement(sql, confirm_destructive=True, allow_stage_export=True,
-                                 check_confirmation=False)
-            with pytest.raises(SemanticError, match="writes only to a stage"):
-                ast_builders.build(parse_statement(sql))
+            guard_user_statement(sql)
         tool = QueryExecuteTool()
 
         async def no_audit(**_kwargs):
@@ -296,6 +287,7 @@ async def test_default_guard_and_query_tool_still_block_stage_exports(monkeypatc
     assert query.calls == []
 
 
+@pytest.mark.requires_gateway
 async def test_identifier_parameter_cannot_downgrade_stage_export_consent(monkeypatch) -> None:
     import app.modules.query.service as query_module
 
@@ -357,7 +349,7 @@ async def test_stage_export_permission_does_not_bypass_accountadmin_guard(monkey
     monkeypatch.setattr(custom_tool_module, "write_audit_log", capture_audit)
     sql = "DROP ROLE ACCOUNTADMIN"
     with pytest.raises(ForbiddenSQLError):
-        guard_user_statement(sql, confirm_destructive=True, allow_stage_export=True)
+        guard_user_statement(sql, allow_stage_export=True)
     tool = CustomToolRunner(
         {
             "name": "forbidden",
@@ -506,6 +498,7 @@ def test_preview_hides_credential_shaped_arguments() -> None:
     assert "password" in preview
 
 
+@pytest.mark.requires_gateway
 async def test_result_mode_redacts_secret_columns_and_credential_values(monkeypatch) -> None:
     import app.modules.query.service as query_module
 

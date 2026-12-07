@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.common import roles
 from app.core.metadata_scope import metadata_transaction
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.monitoring import health_samples
@@ -48,12 +49,12 @@ class RuleChange(BaseModel):
 
 
 def authorize(actor: SecurityContext) -> None:
-    if actor.principal_type != "USER" or actor.active_role not in MANAGERS:
+    if actor.principal_type != "USER" or not roles.is_any_role(actor.active_role, MANAGERS):
         raise HTTPException(403, "Your active role cannot manage operational alert rules")
 
 
 async def list_rules(actor: SecurityContext, *, deleted: bool = False) -> list[dict]:
-    if deleted or actor.active_role not in {"user_admin", "security_admin"}:
+    if deleted or not roles.is_any_role(actor.active_role, ("user_admin", "security_admin")):
         authorize(actor)
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(

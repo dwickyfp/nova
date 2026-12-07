@@ -17,9 +17,9 @@ authorized identity and active role. Semantic Views define business meaning;
 they do not bypass database access checks. A tool approval is not a database grant.
 
 ACCOUNTADMIN is protected against dropping, altering, and revoking its
-privileges. Adding a Ranger access policy for ACCOUNTADMIN is allowed. Agent
-Verify Access reads Ranger-managed policies for the exact role and resource;
-native StarRocks `ALL ON *.*` is not a fallback in full Ranger mode. For a
+privileges. Adding a policy store grant for ACCOUNTADMIN is allowed. Agent
+Verify Access reads the policy store for the exact role and resource;
+native StarRocks `ALL ON *.*` is not a fallback on the LakeSpace engine. For a
 missing policy, keep the requested role. Use `inspect_role_access`, then
 `grant_role_access` after approval; Do not suggest creating a replacement role
 unless the user asks for one. Account creation should use the create-user

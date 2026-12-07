@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentials
 from app.core.exceptions import register_exception_handlers
+from tests.unit.single_engine import starrocks_path
 
 ACCESS_KEY = "AKIA_EXPLAIN_TESTVALUE_123"
 SECRET_KEY = "SECRET_EXPLAIN_TESTVALUE_456"
@@ -95,10 +96,10 @@ def explain_client(monkeypatch):
         return {}, None
 
     monkeypatch.setattr(query_service, "_repo", repo)
-    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_configs)
-    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params)
+    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_configs, raising=False)
+    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params, raising=False)
     # The service decrypts the session password before calling the engine.
-    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
 
     async def fake_current_user():
         return {
@@ -132,6 +133,7 @@ def explain_client(monkeypatch):
 class TestExplainResponseIsRedacted:
     """The reported finding: credentials in the body of ``/query/explain``."""
 
+    @starrocks_path
     def test_response_body_carries_no_credentials(self, explain_client):
         client, _repo = explain_client
         resp = client.post(EXPLAIN_ENDPOINT, json={"sql": STAGE_SQL})
@@ -141,6 +143,7 @@ class TestExplainResponseIsRedacted:
         assert ACCESS_KEY not in body, "storage access key leaked in the API response"
         assert SECRET_KEY not in body, "storage secret key leaked in the API response"
 
+    @starrocks_path
     def test_response_executed_sql_is_redacted(self, explain_client):
         client, _repo = explain_client
         payload = client.post(EXPLAIN_ENDPOINT, json={"sql": STAGE_SQL}).json()
@@ -149,6 +152,7 @@ class TestExplainResponseIsRedacted:
         assert "'aws.s3.access_key'='***'" in payload["executed_sql"]
         assert "'aws.s3.secret_key'='***'" in payload["executed_sql"]
 
+    @starrocks_path
     def test_response_still_documents_what_ran(self, explain_client):
         """The response names the logical stage; physical locations stay private."""
         client, _repo = explain_client
@@ -160,6 +164,7 @@ class TestExplainResponseIsRedacted:
         assert "minio:9000" not in payload["executed_sql"]
         assert "'format'='csv'" in payload["executed_sql"]
 
+    @starrocks_path
     def test_original_sql_is_the_user_stage_reference(self, explain_client):
         client, _repo = explain_client
         payload = client.post(EXPLAIN_ENDPOINT, json={"sql": STAGE_SQL}).json()
@@ -171,6 +176,7 @@ class TestExplainResponseIsRedacted:
 class TestEngineStillGetsRealCredentials:
     """Redaction happens on the way out — ``EXPLAIN`` must still be plannable."""
 
+    @starrocks_path
     def test_engine_receives_unredacted_credentials(self, explain_client):
         client, repo = explain_client
         client.post(EXPLAIN_ENDPOINT, json={"sql": STAGE_SQL})
@@ -209,6 +215,7 @@ class TestRedactionCannotBeForgotten:
         assert SECRET_KEY not in result.executed_sql
         assert "'aws.s3.access_key'='***'" in result.executed_sql
 
+    @starrocks_path
     def test_unknown_stage_error_path_is_redacted(self, explain_client, monkeypatch):
         """The ValueError branch returns the normalized SQL unwrapped."""
         client, _repo = explain_client
@@ -217,7 +224,7 @@ class TestRedactionCannotBeForgotten:
         async def no_stages(parsed, **kwargs):
             raise ValueError("Stage not found")
 
-        monkeypatch.setattr(query_service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(query_service, "_resolve_stage_refs", no_stages, raising=False)
         payload = client.post(EXPLAIN_ENDPOINT, json={"sql": STAGE_SQL}).json()
 
         assert payload["warnings"], "the failure must be reported to the caller"
@@ -367,6 +374,7 @@ class TestDoubleQuotedAssignmentIsRedacted:
             pytest.fail(f"failed closed on a value that is already redacted: {sql}")
         assert REDACTED in out or "path" in out
 
+    @starrocks_path
     def test_double_quoted_form_is_redacted_end_to_end(self, explain_client):
         """The reported shape, through the real response path."""
         client, repo = explain_client

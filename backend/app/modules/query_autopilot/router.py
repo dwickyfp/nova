@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.common import roles
 from app.core.deps import get_current_user
 from app.core.role_gates import require_active_role
 from app.modules.monitoring.router import READ_ROLES
@@ -17,7 +18,7 @@ Reader = Annotated[dict, Depends(require_active_role(*READ_ROLES))]
 
 
 async def account_admin(user: Annotated[dict, Depends(get_current_user)]) -> dict:
-    if user.get("active_role") != "ACCOUNTADMIN":
+    if not roles.is_account_admin(user.get("active_role")):
         await service.audit(
             user,
             "AUTHORIZE",

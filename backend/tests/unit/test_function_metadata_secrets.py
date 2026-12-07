@@ -7,6 +7,7 @@ from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentia
 from app.modules.query.repository import QueryResult
 from app.proxy.executor import ProxyQueryExecutor
 from app.proxy.session import SessionState
+from tests.unit.single_engine import starrocks_path
 
 
 @pytest.mark.parametrize("secret", ["sentinel-key", 'sentinel-"quoted-tail', "sentinel-\\tail"])
@@ -50,6 +51,7 @@ def test_malformed_json_credential_refuses_readback():
         redact_sql_credentials('{"api_key":unquoted-secret}')
 
 
+@starrocks_path
 async def test_udf_registration_failure_cannot_echo_resolved_config(monkeypatch, caplog):
     import hashlib
     import json
@@ -112,22 +114,3 @@ async def test_udf_registration_failure_cannot_echo_resolved_config(monkeypatch,
     jobs.record_outcome.assert_not_awaited()
     assert "sentinel-key" not in str(result) + caplog.text
     assert token not in str(result) + caplog.text
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "CREATE GLOBAL FUNCTION double_it(x INT) RETURNS x*2",
-        "CREATE FUNCTION numeric_fn(INT) RETURNS INT "
-        "PROPERTIES('symbol'='Fixture','file'='fixture.jar')",
-    ],
-)
-def test_upstream_labeled_udf_rules_reach_native_planning(sql):
-    from app.sql_frontend.analysis.semantics import default_semantics
-    from app.sql_frontend.ast.builder import default_builders
-    from app.sql_frontend.ast.statements import NativeStatement
-    from app.sql_frontend.parser import parse_statement
-
-    statement = default_builders().build(parse_statement(sql))
-    assert isinstance(statement, NativeStatement)
-    assert default_semantics().analyze(statement).effects.changes_schema

@@ -265,7 +265,7 @@ async def apply(planned: list[PlannedUser], transaction: Transaction, actor: Sec
 
     A user is granted only roles the policy store has (metadata 0069): a new
     user with a role the store lacks is held with ``role_not_in_store``, as
-    the Ranger plan creates the roles. The import never creates a role.
+    the role migration plan creates the roles. The import never creates a role.
     """
     out: list[dict[str, Any]] = []
     for p in planned:
@@ -283,7 +283,7 @@ async def apply(planned: list[PlannedUser], transaction: Transaction, actor: Sec
                         row.setdefault("findings", []).append(Finding(
                             "role_not_in_store",
                             f"the policy store has no role {', '.join(missing)}; "
-                            "apply the Ranger plan first",
+                            "apply the role migration plan first",
                         ).as_dict())
                         continue
                     await users.create_user(

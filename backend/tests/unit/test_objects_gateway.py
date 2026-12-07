@@ -63,10 +63,10 @@ def gateway(monkeypatch):
     def refuse(*_args, **_kwargs):  # pragma: no cover - must never be reached
         raise AssertionError("StarRocks metadata on LakeSpace")
 
-    monkeypatch.setattr(service_module, "on_gateway", lambda: True)
+    monkeypatch.setattr(service_module, "on_gateway", lambda: True, raising=False)
     monkeypatch.setattr(service_module, "caller_metadata", caller_metadata)
     monkeypatch.setattr(repository_module.ObjectRepository, "_execute_user", refuse)
-    monkeypatch.setattr(repository_module.ObjectRepository, "get_database", refuse)
+    monkeypatch.setattr(repository_module.ObjectRepository, "get_database", refuse, raising=False)
     state["opened"] = opened
     return state
 

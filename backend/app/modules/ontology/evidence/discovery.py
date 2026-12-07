@@ -241,18 +241,13 @@ async def _join_pairs(statements: list[tuple[str, str | None]]) -> list[list[Joi
     syntax analysis service: only syntax is read, nothing is bound. StarRocks
     keeps the app grammar until W5 step 11.
     """
-    from app.sql_frontend.engine import current_engine
 
     if not statements:
         return []
-    if current_engine().analyzes_statements:
-        from app.sql_frontend.engine import syntax
+    from app.sql_frontend.engine import syntax
 
-        answers = await syntax.analyze_joins(statements)
-        return [list(answers[item].pairs) for item in statements]
-    from app.sql_frontend.analysis.joins import join_pairs
-
-    return [join_pairs(sql, database=database) for sql, database in statements]
+    answers = await syntax.analyze_joins(statements)
+    return [list(answers[item].pairs) for item in statements]
 
 
 async def history_joins(

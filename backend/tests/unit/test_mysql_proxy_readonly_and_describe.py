@@ -18,7 +18,7 @@ import pytest
 
 from app.modules.query.repository import QueryResult
 from app.proxy import protocol as p
-from app.proxy.executor import PrepareRefused, ProxyQueryExecutor
+from app.proxy.executor import ProxyQueryExecutor
 from app.proxy.session import SessionState, is_read_only_transaction_start
 
 
@@ -60,19 +60,6 @@ def test_prepare_ok_without_columns_keeps_the_previous_shape():
     assert payloads == [payloads[0]] and struct.unpack("<H", payloads[0][5:7])[0] == 0
 
 
-async def test_a_prepared_query_is_described_with_limit_zero(service):
-    executor = ProxyQueryExecutor(SessionState(active_role="reader"))
-    columns = await executor.describe_columns(
-        "SELECT id, name FROM t WHERE id > NULL", username="alice", connection=object(),
-        session_id="s",
-    )
-    assert [c.name for c in columns] == ["id", "name"]
-    assert service.calls == [
-        "SELECT * FROM (SELECT id, name FROM t WHERE id > NULL)"
-        " AS lakespace_prepare_describe LIMIT 0"
-    ]
-
-
 @pytest.mark.parametrize(
     "sql",
     [
@@ -90,15 +77,6 @@ async def test_statements_that_are_not_plain_reads_describe_nothing(service, sql
     assert service.calls == []
 
 
-async def test_a_prepared_show_is_described_by_running_it(service):
-    executor = ProxyQueryExecutor(SessionState())
-    described = await executor.describe_columns(
-        "SHOW DATABASES", username="a", connection=object(), session_id=None
-    )
-    assert [c.name for c in described] == ["id", "name"]
-    assert service.calls == ["SHOW DATABASES"]
-
-
 async def test_a_failed_describe_falls_back_to_no_columns(monkeypatch):
     fake = RecordingQueryService(QueryResult(error="Syntax error"))
     monkeypatch.setattr("app.proxy.executor.query_service", fake)
@@ -106,20 +84,6 @@ async def test_a_failed_describe_falls_back_to_no_columns(monkeypatch):
     assert await executor.describe_columns(
         "SELECT a FROM t ORDER BY 1", username="a", connection=object(), session_id=None
     ) == []
-
-
-async def test_a_describe_the_caller_may_not_read_is_refused_at_prepare(monkeypatch):
-    fake = RecordingQueryService(
-        QueryResult(error="Access denied; you need the SELECT privilege", engine_error_code=5204)
-    )
-    monkeypatch.setattr("app.proxy.executor.query_service", fake)
-    executor = ProxyQueryExecutor(SessionState())
-    with pytest.raises(PrepareRefused) as refused:
-        await executor.describe_columns(
-            "SELECT secret FROM t", username="a", connection=object(), session_id=None
-        )
-    assert refused.value.part.error_code == 5204
-    assert "Access denied" in (refused.value.part.error or "")
 
 
 @pytest.mark.parametrize(
@@ -138,24 +102,6 @@ def test_read_only_transaction_starts_are_recognised(sql):
 @pytest.mark.parametrize("sql", ["START TRANSACTION", "BEGIN", "START TRANSACTION READ WRITE"])
 def test_other_transaction_starts_are_not_read_only(sql):
     assert not is_read_only_transaction_start(sql)
-
-
-async def test_read_only_transaction_is_answered_without_the_engine(service):
-    session = SessionState(active_role="reader")
-    executor = ProxyQueryExecutor(session)
-    started = await executor.execute(
-        "START TRANSACTION READ ONLY", username="alice", connection=object()
-    )
-    assert started.is_ok and session.read_only_transaction and not session.in_transaction
-    refused = await executor.execute(
-        "DELETE FROM t WHERE id = 1", username="alice", connection=object()
-    )
-    assert refused.error_code == 1792
-    read = await executor.execute("SELECT id, name FROM t", username="alice", connection=object())
-    assert read.is_resultset
-    ended = await executor.execute("COMMIT", username="alice", connection=object())
-    assert ended.is_ok and not session.read_only_transaction
-    assert service.calls == ["SELECT id, name FROM t"]
 
 
 async def test_read_only_transaction_cannot_open_inside_an_engine_transaction(service):

@@ -209,6 +209,7 @@ def by_rule(findings, rule: str) -> dict[str, list]:
     return found
 
 
+@pytest.mark.requires_gateway
 async def test_a_definition_that_names_net_revenue_over_sales_before_returns(lab):
     findings = await lint(ADMIN, lab.catalog, lab.repository)
     mismatch = by_rule(findings, "definition_formula")
@@ -220,6 +221,7 @@ async def test_a_definition_that_names_net_revenue_over_sales_before_returns(lab
     assert findings[0].severity == "error"
 
 
+@pytest.mark.requires_gateway
 async def test_a_sum_that_ignores_returns_another_metric_takes_out(lab):
     ignored = by_rule(await lint(ADMIN, lab.catalog, lab.repository), "adjustment_ignored")
     assert set(ignored) == {"Penjualan.GrossMargin", "Penjualan.UnitsSold"}
@@ -227,6 +229,7 @@ async def test_a_sum_that_ignores_returns_another_metric_takes_out(lab):
     # Sales before returns says so in its words; net revenue subtracts them.
 
 
+@pytest.mark.requires_gateway
 async def test_shared_names_and_unbound_metrics(lab):
     findings = await lint(ADMIN, lab.catalog, lab.repository)
     ambiguous = by_rule(findings, "ambiguous_name")
@@ -236,6 +239,7 @@ async def test_shared_names_and_unbound_metrics(lab):
     assert set(by_rule(findings, "unbound_metric")) == {"Penjualan.Churn"}
 
 
+@pytest.mark.requires_gateway
 async def test_findings_only_cover_what_the_caller_sees(lab):
     lab.catalog.hidden["retail_sales"] = {ANALYST["username"], OUTSIDER["username"]}
     findings = await lint(ANALYST, lab.catalog, lab.repository)
@@ -248,6 +252,7 @@ async def test_findings_only_cover_what_the_caller_sees(lab):
     assert report["counts"]["error"] == 0
 
 
+@pytest.mark.requires_gateway
 def test_aggregate_columns_are_grouped_per_aggregate():
     import json
 
@@ -262,6 +267,7 @@ def test_aggregate_columns_are_grouped_per_aggregate():
     assert aggregate_columns("not sql (", "sales_orders", model) == []
 
 
+@pytest.mark.requires_gateway
 async def test_release_preparation_carries_the_checks_as_warnings(lab):
     from app.modules.ontology.releases import ReleasePrepare
 
@@ -273,6 +279,7 @@ async def test_release_preparation_carries_the_checks_as_warnings(lab):
     )
 
 
+@pytest.mark.requires_gateway
 def test_lint_route(lab):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -298,6 +305,7 @@ def test_lint_route(lab):
     }
 
 
+@pytest.mark.requires_gateway
 async def test_the_corrected_margin_is_built_from_net_revenue(monkeypatch):
     lab = Lab(monkeypatch, gross_margin=None)  # the formula in the lab view today
     await lab.setup()

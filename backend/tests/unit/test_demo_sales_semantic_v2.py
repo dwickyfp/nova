@@ -67,6 +67,7 @@ def test_the_edit_is_idempotent_and_keeps_every_other_metric():
         k: v for k, v in V1.items() if k != "metrics"}
 
 
+@pytest.mark.requires_gateway
 def test_version_2_parses_and_compiles_overall_and_by_city():
     model = _model(edited(V1))
 

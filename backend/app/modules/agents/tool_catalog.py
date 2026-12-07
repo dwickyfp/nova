@@ -288,7 +288,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "inspect_role_access": (
-        "Check an existing role's effective Ranger access on named resources.",
+        "Check an existing role's effective policy store access on named resources.",
         {
             "type": "object",
             "properties": {
@@ -300,7 +300,7 @@ BUILTIN_TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "grant_role_access": (
-        "Grant approved Ranger access to the exact existing role.",
+        "Grant approved policy store access to the exact existing role.",
         {
             "type": "object",
             "properties": {

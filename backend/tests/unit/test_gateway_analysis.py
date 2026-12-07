@@ -11,8 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.sql_frontend.analysis.effects import PlanEffects
-from app.sql_frontend.analysis.semantics import confirmation_policy
+from app.sql_frontend.analysis.effects import PlanEffects, confirmation_policy
 from app.sql_frontend.engine.analysis import (
     FORMAT,
     REQUEST_FORMAT,
@@ -175,6 +174,36 @@ def test_the_request_names_its_format_and_bindings() -> None:
         "bind": True,
         "parameters": {"names": {"t": "s.t"}},
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("chosen", "selected"), [("default", None), (None, None),
+                                                  ("sales", "sales")])
+async def test_the_workspace_placeholder_schema_selects_no_schema(monkeypatch, chosen, selected):
+    """With no schema chosen the SQL Workspace sends "default"; the session
+    keeps the database's current schema instead of selecting one by that name."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+
+    session = AsyncMock()
+    _, payload = golden()
+    payload["statements"] = []
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+
+    @asynccontextmanager
+    async def connect(principal, password, *, database, identity):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    results = await worksheet.run_worksheet(
+        "SELECT 1", SecurityContext("alice", "analyst", session_id="one"),
+        database="lake", schema=chosen, max_rows=10, confirm=True, allow_stage_export=False,
+    )
+    session.prepare_worksheet.assert_awaited_once_with("SELECT 1", selected)
+    assert results[0].result.error == "Empty SQL"
 
 
 @pytest.mark.asyncio

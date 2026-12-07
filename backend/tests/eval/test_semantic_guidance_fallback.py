@@ -1,3 +1,5 @@
+import pytest
+
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantThread
 from app.modules.assistant.tools import ToolRegistry
@@ -5,6 +7,7 @@ from tests.benchmark.harness import ScriptedProvider, text_frame, tool_call_fram
 from tests.unit.test_semantic_guidance_fallback import QUESTION, USER, setup_tool
 
 
+@pytest.mark.requires_gateway
 async def test_natural_guidance_runs_through_consent_and_returns_grounded_result(monkeypatch):
     tool, planner, execute = setup_tool(monkeypatch)
     registry = ToolRegistry()

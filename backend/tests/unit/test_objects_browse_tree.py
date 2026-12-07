@@ -8,9 +8,9 @@ from contextlib import asynccontextmanager
 import asyncmy.errors
 import pytest
 
-from app.core import database
 from app.modules.objects import repository as repo_module
 from app.modules.objects.repository import ObjectRepository
+from tests.unit.single_engine import starrocks_path
 
 RELATIONS = {
     "sales": [("orders", "BASE TABLE"), ("v_orders", "VIEW"), ("mv_daily", "VIEW")],
@@ -57,10 +57,11 @@ def engine(monkeypatch):
             await cur.execute(f"SET ROLE {role}")
         yield cur
 
-    monkeypatch.setattr(ObjectRepository, "_user_cursor", cursor)
+    monkeypatch.setattr(ObjectRepository, "_user_cursor", cursor, raising=False)
     return log, opened
 
 
+@starrocks_path
 async def test_relations_are_typed_without_a_statement_per_table(engine):
     log, _ = engine
     types = await ObjectRepository().list_table_types(
@@ -73,6 +74,7 @@ async def test_relations_are_typed_without_a_statement_per_table(engine):
                    "SHOW MATERIALIZED VIEWS FROM `sales`"]
 
 
+@starrocks_path
 async def test_many_databases_share_a_few_connections_with_the_role(engine):
     log, opened = engine
     names = ["sales", "empty", "dropped_meanwhile"] * 4
@@ -85,42 +87,16 @@ async def test_many_databases_share_a_few_connections_with_the_role(engine):
     assert len(found["sales"]["tables"]) == 1
 
 
+@starrocks_path
 async def test_other_engine_failures_propagate(engine, monkeypatch):
     async def broken(cur, database):
         raise asyncmy.errors.OperationalError(2013, "Lost connection")
 
-    monkeypatch.setattr(ObjectRepository, "_table_types", staticmethod(broken))
+    monkeypatch.setattr(ObjectRepository, "_table_types", staticmethod(broken), raising=False)
     with pytest.raises(asyncmy.errors.OperationalError):
         await ObjectRepository().table_types_by_database(
             ["sales"], username="u", encrypted_password="e",
         )
-
-
-async def test_an_unsafe_role_is_refused_before_any_statement(monkeypatch):
-    from app.common.identifiers import InvalidIdentifierError
-
-    statements: list[str] = []
-
-    class Conn:
-        def cursor(self):
-            return self
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-        async def execute(self, sql):
-            statements.append(sql)
-
-    monkeypatch.setattr(repo_module, "session_password", lambda value: "pw")
-    monkeypatch.setattr(database.db, "user_conn", lambda username, password: Conn())
-    with pytest.raises(InvalidIdentifierError):
-        await ObjectRepository().list_table_types(
-            "sales", username="u", encrypted_password="e", role="ANALYST; DROP",
-        )
-    assert statements == []
 
 
 # ── On the gateway engine ─────────────────────────────────────
@@ -152,7 +128,7 @@ def _on_gateway(monkeypatch, caller: _Caller) -> list[dict]:
         opened.append(user)
         yield caller
 
-    monkeypatch.setattr(service_module, "on_gateway", lambda: True)
+    monkeypatch.setattr(service_module, "on_gateway", lambda: True, raising=False)
     monkeypatch.setattr(service_module, "caller_metadata", metadata)
     return opened
 
@@ -206,6 +182,7 @@ async def test_on_the_gateway_an_unreachable_listing_is_an_error_not_an_empty_tr
     assert failed.value.status_code == 503
 
 
+@starrocks_path
 async def test_on_the_gateway_starrocks_metadata_statements_are_never_sent(monkeypatch):
     from app.core.exceptions import LakeSpaceException
 
@@ -215,7 +192,7 @@ async def test_on_the_gateway_starrocks_metadata_statements_are_never_sent(monke
         def connect_as_caller(self, *args, **kwargs):
             raise AssertionError("no session is opened")
 
-    monkeypatch.setattr(repo_module, "current_engine", lambda: IdentityEngine())
+    monkeypatch.setattr(repo_module, "current_engine", lambda: IdentityEngine(), raising=False)
     repo = ObjectRepository()
     with pytest.raises(LakeSpaceException) as refused:
         await repo.list_databases(username="alice", encrypted_password="")

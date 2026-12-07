@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from app.modules.agents.semantic import expressions
 from app.modules.agents.semantic.expressions import (
     parse_expression,
     qualify_expression,
@@ -115,7 +114,6 @@ class _Engine:
 def engine(monkeypatch):
     held = _Engine()
     monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: held)
-    monkeypatch.setattr(expressions, "_parse_tree", _no_app_grammar)
     syntax.CACHE.clear()
     yield held
     syntax.CACHE.clear()

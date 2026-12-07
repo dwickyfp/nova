@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,7 +12,8 @@ import pytest
 from app.core.metadata_actor import acting_as
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.agents.rule_proposals import candidate_definition, rule_proposal_repository
+from app.modules.agents.rule_proposals import rule_proposal_repository
+from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.agents.semantic.ossie import parse_ossie
 from tests.integration.test_metadata_agents import agents, runtime_registry  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -24,9 +26,15 @@ async def test_rule_proposal_store_scopes_and_decision_race(runtime_registry):  
     definition = parse_ossie(
         Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
     ).as_dict()
-    _, previous, before_fp, after_fp, _, _ = candidate_definition(
-        definition, "total_revenue", "SUM(orders.total_amount) - 1",
-    )
+    # The store is under test; validating the candidate needs the gateway's
+    # expression analysis, which the PG17 job does not run.
+    previous = next(m["expression"] for m in definition["metrics"]
+                    if m["name"] == "total_revenue")
+    candidate = copy.deepcopy(definition)
+    next(m for m in candidate["metrics"] if m["name"] == "total_revenue")["expression"] = (
+        "SUM(orders.total_amount) - 1")
+    before_fp = SemanticModelIR.from_ossie(definition).fingerprint
+    after_fp = SemanticModelIR.from_ossie(candidate).fingerprint
     owner, role = "agent-owner", "ANALYST"
     actor = SecurityContext.from_session(session(owner, active=role))
     repo = rule_proposal_repository

@@ -28,7 +28,7 @@ from app.modules.catalog.postgres_binding import gateway_binding
 from app.modules.catalog.sources import parse_endpoint
 from app.modules.pipes.gateway import GatewayPipeError
 from app.modules.pipes.migration import _gateway
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
@@ -144,7 +144,7 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
         }
         address = cleanup.enter_context(running_gateway(config, tmp_path, tmp_path / "audit.log"))
         engine = LakeSpaceEngine(
-            GatewayClient("grpc://" + address), KEY, system=starrocks.StarRocksEngine()
+            GatewayClient("grpc://" + address), KEY
         )
         monkeypatch.setattr(selection, "_ENGINE", engine)
         await run(

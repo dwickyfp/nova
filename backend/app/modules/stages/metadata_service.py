@@ -14,6 +14,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.pq import TransactionStatus
 
+from app.common import roles
 from app.core.config import require_storage_connection
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
@@ -129,7 +130,7 @@ class StageMetadataService:
         values = StageCreate.model_validate(data.model_dump()).model_dump()
         async with self._scope(values, "delete"):
             prefix = values["base_prefix"]
-            if prefix and self.actor.active_role != "ACCOUNTADMIN":
+            if prefix and not roles.is_account_admin(self.actor.active_role):
                 raise StageAccessDenied("Custom stage folders require active ACCOUNTADMIN")
             if prefix:
                 prefix = StageService._safe_relative_path(prefix.strip("/"), field="base prefix")

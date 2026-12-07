@@ -22,6 +22,7 @@ import app.modules.explorer.usage as usage_module
 import app.modules.home.service as home
 from app.core.metadata_db import MetadataPermissionDenied
 from app.modules.home.schemas import HomeLayout, Pin, Pins
+from tests.unit.policy_store_grants import grant
 
 USER = {
     "username": "dwicky",
@@ -299,105 +300,73 @@ async def test_usage_of_a_relation_the_caller_cannot_list_is_not_read(monkeypatc
 
 # ── Explorer access ────────────────────────────────────────────────────
 
-POLICIES = [
-    {
-        "name": "nova-managed/orders_read",
-        "policyType": 0,
-        "isEnabled": True,
-        "createdBy": "jon",
-        "resources": {
-            "catalog": {"values": ["default_catalog"]},
-            "database": {"values": ["sales_db"]},
-            "table": {"values": ["orders"]},
-        },
-        "policyItems": [
-            {"roles": ["ANALYST"], "accesses": [{"type": "select", "isAllowed": True}]},
-            {"roles": ["SALES_ETL"], "accesses": [{"type": "select"}, {"type": "insert"}]},
-        ],
-    },
-    {
-        "name": "nova-managed/other",
-        "policyType": 0,
-        "isEnabled": True,
-        "resources": {
-            "catalog": {"values": ["default_catalog"]},
-            "database": {"values": ["sales_db"]},
-            "table": {"values": ["returns"]},
-        },
-        "policyItems": [{"roles": ["FINANCE"], "accesses": [{"type": "select"}]}],
-    },
-    {
-        "name": "nova-managed/orders_email_mask",
-        "policyType": 1,
-        "isEnabled": True,
-        "updateTime": 1764547200000,
-        "resources": {
-            "catalog": {"values": ["default_catalog"]},
-            "database": {"values": ["sales_db"]},
-            "table": {"values": ["orders"]},
-            "column": {"values": ["email"]},
-        },
-        "dataMaskPolicyItems": [
-            {"roles": ["ANALYST", "SALES_READ"], "dataMaskInfo": {"dataMaskType": "MASK"}},
-            {"roles": ["FINANCE_STEWARD"], "dataMaskInfo": {"dataMaskType": "MASK_NONE"}},
-        ],
-    },
-    {
-        "name": "nova-managed/orders_region_filter",
-        "policyType": 2,
-        "isEnabled": True,
-        "description": "Rows in each person's regions",
-        "resources": {
-            "catalog": {"values": ["default_catalog"]},
-            "database": {"values": ["sales_db"]},
-            "table": {"values": ["orders"]},
-        },
-        "rowFilterPolicyItems": [
-            {"roles": ["SALES_READ"], "rowFilterInfo": {"filterExpr": "region=1"}}
-        ],
-    },
+GRANTS = [
+    grant("SELECT", "TABLE", "default_catalog", "sales_db", "orders", grantee="analyst"),
+    grant("SELECT", "DATABASE", "default_catalog", "sales_db", grantee="sales_etl"),
+    grant("INSERT", "ALL TABLE", "default_catalog", "sales_db", grantee="sales_etl"),
+    grant("SELECT", "TABLE", "default_catalog", "sales_db", "returns", grantee="other"),
 ]
-ROLES = [
-    {"name": "ANALYST", "users": [{"name": "a"}, {"name": "b"}], "roles": [{"name": "FINANCE"}]},
-    {"name": "SALES_ETL", "users": [{"name": "s"}]},
+RULES = [
+    {"kind": "mask", "name": "orders_email_mask", "column": "email",
+     "roles": ["analyst", "sales_read"], "except_roles": ["finance_steward"]},
+    {"kind": "row_filter", "name": "eu_rows", "role": "sales_read", "column": "region_id",
+     "values": [1, 2]},
 ]
 
 
-def test_access_lists_grants_inheritance_masks_and_filters():
-    grants, rules = access_module.describe(POLICIES, ROLES, "default_catalog", "sales_db", "orders")
-    by_role = {grant.role: grant for grant in grants}
-    assert by_role["ANALYST"].privileges == ["SELECT"] and by_role["ANALYST"].members == 2
-    assert by_role["ANALYST"].how == "Direct grant" and by_role["ANALYST"].granted_by == "jon"
-    assert by_role["FINANCE"].how == "Via ANALYST"
-    assert by_role["SALES_ETL"].privileges == ["INSERT", "SELECT"]
-    mask = next(rule for rule in rules if rule.kind == "mask")
-    assert mask.name == "orders_email_mask" and mask.target == "email"
-    assert mask.roles == ["ANALYST", "SALES_READ"] and mask.except_roles == ["FINANCE_STEWARD"]
-    row_filter = next(rule for rule in rules if rule.kind == "row_filter")
-    assert row_filter.target == "Rows in each person's regions"
+def _admin_service(monkeypatch):
+    service = access_module.access_control_service
+    monkeypatch.setattr(service, "visible_grants", AsyncMock(return_value=GRANTS))
+    monkeypatch.setattr(service, "list_roles", AsyncMock(return_value=[
+        {"name": "analyst", "users": [{"name": "a"}, {"name": "b"}]},
+        {"name": "finance", "users": []}, {"name": "sales_etl", "users": [{"name": "s"}]}]))
+    monkeypatch.setattr(service, "role_inheritance", AsyncMock(return_value={
+        "analyst": (), "finance": ("analyst",), "sales_etl": ()}))
+    monkeypatch.setattr(service, "table_rules", AsyncMock(return_value=RULES))
+
+
+@pytest.mark.asyncio
+async def test_access_lists_grants_inheritance_masks_and_filters(monkeypatch):
+    _admin_service(monkeypatch)
+    every = await access_module.table_access(ADMIN, "default_catalog", "sales_db", "orders")
+    assert every.scope == "all"
+    by_role = {grant.role: grant for grant in every.grants}
+    assert set(by_role) == {"analyst", "finance", "sales_etl"}
+    assert by_role["analyst"].privileges == ["SELECT"] and by_role["analyst"].members == 2
+    assert by_role["analyst"].how == "Direct grant"
+    assert by_role["finance"].how == "Via analyst"
+    assert by_role["sales_etl"].privileges == ["INSERT", "SELECT"]
+    assert by_role["sales_etl"].how == "Database rule"
+    mask = next(rule for rule in every.rules if rule.kind == "mask")
+    assert (mask.name, mask.target) == ("orders_email_mask", "email")
+    assert mask.roles == ["analyst", "sales_read"] and mask.except_roles == ["finance_steward"]
+    row_filter = next(rule for rule in every.rules if rule.kind == "row_filter")
+    assert (row_filter.target, row_filter.roles) == ("region_id IN (1, 2)", ["sales_read"])
 
 
 @pytest.mark.asyncio
 async def test_non_admin_sees_only_what_applies_to_their_role(monkeypatch):
-    monkeypatch.setattr(
-        access_module.access_control_service,
-        "list_managed_policies",
-        AsyncMock(return_value=POLICIES),
-    )
-    monkeypatch.setattr(
-        access_module.access_control_service, "list_roles", AsyncMock(return_value=ROLES)
-    )
+    service = access_module.access_control_service
+    own_grants = [grant("SELECT", "TABLE", "default_catalog", "sales_db", "orders",
+                        grantee="analyst")]
+    monkeypatch.setattr(service, "visible_grants", AsyncMock(return_value=own_grants))
+    never = AsyncMock(side_effect=AssertionError("an administrator read was made"))
+    monkeypatch.setattr(service, "table_rules", never)
+    monkeypatch.setattr(service, "list_roles", never)
+
+    async def effective(*, principal, active_role, resource, actor=None):
+        masked = resource.endswith(".orders")
+        return {"row_restrictions": [],
+                "column_restrictions": {"email": "masked"} if masked else {}}
+
+    monkeypatch.setattr(service, "effective_access", effective)
     own = await access_module.table_access(USER, "default_catalog", "sales_db", "orders")
     assert own.scope == "own"
-    assert [grant.role for grant in own.grants] == ["ANALYST"]
-    assert [(rule.kind, rule.roles, rule.except_roles) for rule in own.rules] == [
-        ("mask", ["ANALYST"], [])
-    ]
-    every = await access_module.table_access(ADMIN, "default_catalog", "sales_db", "orders")
-    assert every.scope == "all" and len(every.grants) == 3 and len(every.rules) == 2
+    assert [grant.role for grant in own.grants] == ["analyst"]
+    assert [(rule.kind, rule.target, rule.roles) for rule in own.rules] == [
+        ("mask", "email", ["analyst"])]
     badges = await access_module.policy_badges(
-        USER, "default_catalog", "sales_db", ["orders", "returns"]
-    )
+        USER, "default_catalog", "sales_db", ["orders", "returns"])
     assert badges == {"orders": ["Masked"]}
 
 

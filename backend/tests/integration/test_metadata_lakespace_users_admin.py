@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core import metadata_scope
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users import lakespace_users
@@ -33,6 +34,8 @@ PASSWORD = "correct horse battery 7"
 async def admin(store, monkeypatch):  # noqa: F811
     web = await store.database("web")
     monkeypatch.setattr(lakespace_users, "metadata_db", lambda: web)
+    # Creating a user joins or opens a metadata transaction on the same store.
+    monkeypatch.setattr(metadata_scope, "metadata_db", lambda: web)
 
     async def no_logins(self):
         return {"ana": "2026-12-06 09:00:00+00:00"}

@@ -1,7 +1,7 @@
 """Signed grants that let one scheduled run act as its owner on the gateway engine.
 
 A scheduled run has no signed-in owner. On StarRocks the worker account
-impersonates the owner, which Ranger allows per owner
+impersonates the owner, which the gateway allows per owner
 (:mod:`app.modules.task_orchestration.delegation`). The gateway engine has no
 impersonation: the app asserts every session's identity. A run grant is what
 the app signs once per scheduled run, before the run's sandbox holds any data

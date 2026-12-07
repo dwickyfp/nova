@@ -87,17 +87,6 @@ number of reader/story pairs that disagree with the access oracle.
 
 ## Live run on the governed stack
 
-Start the governed stack with the API, scheduler and worker, and configure a
-default LLM under AI Providers if the stories should be model-written. From
-`backend/`:
-
-```sh
-uv run python scripts/seed_news_demo.py
-LAKESPACE_ADMIN_PASSWORD=... uv run python scripts/verify_news_demo.py
-```
-
-The seed generates user passwords into `/tmp/nova-news-demo.env` with mode
-`0600` (override with `NEWS_DEMO_CREDENTIAL_FILE`). Do not commit that file. The
-verification is not read-only: it creates the Semantic View, switches News on,
-and sets the per-user entitlement. It waits up to 20 minutes for the first
-scheduled edition.
+The seed and verification scripts for this demo wrote through StarRocks and
+Ranger. They were removed with Ranger in W5 and have no LakeSpace engine
+replacement yet, so this demo has no live run today.

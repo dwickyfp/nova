@@ -45,6 +45,8 @@ pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
 pub const GRANT_SCHEMA_VERSION: i64 = 78;
 /// Row access and masking policies and their attachments (0079).
 pub const DATA_POLICIES_SCHEMA_VERSION: i64 = 79;
+/// `replace_data_policy` (0120), for `CREATE OR REPLACE` of a stored policy.
+pub const REPLACE_DATA_POLICY_SCHEMA_VERSION: i64 = 120;
 
 /// The shared lock application transactions hold (`METADATA_DEPLOYMENT_LOCK`).
 const DEPLOYMENT_LOCK: i64 = 0x4E4F_5641_4D45_5441;
@@ -849,6 +851,11 @@ fn policy_refused(e: tokio_postgres::Error) -> LakeSpaceError {
         Some(c) if *c == SqlState::UNDEFINED_OBJECT => {
             LakeSpaceError::new(ErrorCode::ObjectNotFound, "the policy does not exist")
         }
+        Some(c) if *c == SqlState::INVALID_FUNCTION_DEFINITION => LakeSpaceError::new(
+            ErrorCode::DependentObjects,
+            "the replacement reads a different number of columns than a table binds",
+        )
+        .with_hint("detach the policy, replace it, then attach it with the new columns"),
         Some(c) if *c == SqlState::DEPENDENT_OBJECTS_STILL_EXIST => LakeSpaceError::new(
             ErrorCode::DependentObjects,
             "the policy is attached to a table; detach it first",
@@ -976,7 +983,7 @@ impl PgPrivileges {
 impl PgPrivileges {
     /// Records one change to a row access or masking policy, or to where
     /// one is attached, as `actor`, in one transaction. The store's
-    /// functions (0079) check who may (an administrator role), bump the
+    /// functions (0079, 0120) check who may (an administrator role), bump the
     /// store revision and audit the change. A missing policy on `IF EXISTS`
     /// and a policy that exists on `IF NOT EXISTS` change nothing.
     pub async fn change_policy(
@@ -992,8 +999,12 @@ impl PgPrivileges {
         };
         let change = change.clone();
         let kind = |masking: bool| if masking { "masking" } else { "row_access" };
+        let schema_version = match &change {
+            PolicyChange::Replace { .. } => REPLACE_DATA_POLICY_SCHEMA_VERSION,
+            _ => DATA_POLICIES_SCHEMA_VERSION,
+        };
         self.store
-            .acting(true, &acting, DATA_POLICIES_SCHEMA_VERSION, move |tx| {
+            .acting(true, &acting, schema_version, move |tx| {
                 Box::pin(async move {
                     let outcome: String = match &change {
                         PolicyChange::Create {
@@ -1010,6 +1021,27 @@ impl PgPrivileges {
                             .map_err(policy_refused)?
                             .try_get(0)
                             .map_err(|_| mismatch())?,
+                        PolicyChange::Replace {
+                            name,
+                            masking,
+                            definition,
+                            arity,
+                        } => {
+                            let arity = i32::try_from(*arity).map_err(|_| {
+                                LakeSpaceError::new(
+                                    ErrorCode::SyntaxError,
+                                    "the policy has too many parameters",
+                                )
+                            })?;
+                            tx.query_one(
+                                "SELECT nova_meta.replace_data_policy($1, $2, $3, $4)",
+                                &[name, &kind(*masking), definition, &arity],
+                            )
+                            .await
+                            .map_err(policy_refused)?
+                            .try_get(0)
+                            .map_err(|_| mismatch())?
+                        }
                         PolicyChange::Drop { name, masking, .. } => tx
                             .query_one(
                                 "SELECT nova_meta.drop_data_policy($1, $2)",

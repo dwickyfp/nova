@@ -9,8 +9,8 @@ from app.modules.query_autopilot.jobs import exclusive
 from app.modules.query_autopilot.models import Evidence, utcnow
 from app.modules.query_autopilot.profile import analyzed_profile_summary, profile_summary
 from app.modules.query_autopilot.statistics_evidence import statistics_summary
-from app.sql_frontend.autopilot import deterministic_order
 from tests.unit.query_autopilot.test_service import MemoryRepository
+from tests.unit.single_engine import starrocks_path
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "query_autopilot"
 
@@ -140,17 +140,6 @@ def test_statistics_missing_health_and_growth_are_distinct():
     }
 
 
-def test_order_proof_rejects_ambiguous_ties_without_guessing():
-    assert deterministic_order(
-        "SELECT id, value FROM t ORDER BY id", ["id", "value"], [[1, "a"], [2, "b"]]
-    )
-    assert not deterministic_order("SELECT id FROM t", ["id"], [[1]])
-    with pytest.raises(ValueError, match="ties"):
-        deterministic_order(
-            "SELECT id, value FROM t ORDER BY id", ["id", "value"], [[1, "a"], [1, "b"]]
-        )
-
-
 class Redis:
     def __init__(self):
         self.values = {}
@@ -258,6 +247,7 @@ def test_log_diagnosis_requires_exact_execution_error_not_temporal_proximity():
     assert neutral["facts"] == {}
 
 
+@starrocks_path
 async def test_local_log_adapter_binds_cohort_and_hides_configured_paths(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -372,8 +362,8 @@ AGGREGATE (plan_node_id=2):
 
 
 @pytest.mark.parametrize("reason,expected", [
-    ("ranger_policy_revision_changed", "ranger_policy_revision_changed"),
-    ("ranger_policy_revision_unavailable", "ranger_policy_revision_unavailable"),
+    ("policy_revision_changed", "policy_revision_changed"),
+    ("policy_revision_unavailable", "policy_revision_unavailable"),
     ("password=private", "authorization_unavailable"),
 ])
 async def test_worker_retains_closed_authorization_reason_without_secret_leak(reason, expected):

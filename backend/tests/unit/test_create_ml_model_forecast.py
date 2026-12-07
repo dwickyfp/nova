@@ -2,7 +2,6 @@
 
 import pandas as pd
 import pyarrow as pa
-import pytest
 
 from app.modules.ml_engine.engines.forecast import train_forecast
 from app.modules.ml_engine.spec import (
@@ -12,61 +11,6 @@ from app.modules.ml_engine.spec import (
     MLSecurityContext,
     MLTask,
 )
-from app.modules.query.dialect.ml_model import is_create_ml_model, parse_create_ml_model
-
-
-class TestForecastParses:
-    def test_forecast_contract_is_accepted(self):
-        statement = parse_create_ml_model(
-            """
-            CREATE ML_MODEL sales_forecast
-            TYPE = FORECAST
-            TARGET = 'sales_amount'
-            TIMESTAMP = `sale_date`
-            SERIES = store_id
-            HORIZON = 7
-            FREQUENCY = 'D'
-            MODE = BEST
-            AS SELECT sale_date, sales_amount, store_id FROM training_view
-            """
-        )
-
-        assert statement.model_name == "sales_forecast"
-        assert statement.model_type == "forecast"
-        assert statement.target_column == "sales_amount"
-        assert statement.timestamp_column == "sale_date"
-        assert statement.series_column == "store_id"
-        assert statement.horizon == 7
-        assert statement.frequency == "D"
-        assert statement.mode == "best"
-
-    @pytest.mark.parametrize("model_type", ["ANOMALY_DETECTION", "CLUSTERING"])
-    def test_unsupervised_types_do_not_require_target(self, model_type):
-        statement = parse_create_ml_model(
-            f"CREATE ML_MODEL m TYPE = {model_type} AS SELECT * FROM readings"
-        )
-        assert statement.target_column is None
-
-    def test_forecast_is_type_insensitive_and_still_detected(self):
-        sql = (
-            "create ml_model m type = forecast target = y timestamp = ts "
-            "horizon = 2 as select ts, y from t"
-        )
-        assert is_create_ml_model(sql)
-        assert parse_create_ml_model(sql).model_type == "forecast"
-
-    def test_undocumented_type_still_rejected(self):
-        with pytest.raises(ValueError, match="requires TYPE"):
-            parse_create_ml_model(
-                "CREATE ML_MODEL m TYPE = BANANA TARGET = y AS SELECT x, y FROM t"
-            )
-
-    def test_forecast_still_requires_target(self):
-        with pytest.raises(ValueError, match="requires TARGET"):
-            parse_create_ml_model(
-                "CREATE ML_MODEL m TYPE = FORECAST TIMESTAMP = ts HORIZON = 2 "
-                "AS SELECT ts, y FROM t"
-            )
 
 
 def test_forecast_uses_chronological_statsforecast_not_tabular_regression():
