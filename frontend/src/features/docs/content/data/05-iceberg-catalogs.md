@@ -108,6 +108,12 @@ Database Explorer does not show the database.
 
 ## Create databases and tables
 
+> **Note:** These examples are from the earlier engine. On the LakeSpace
+> engine, `CREATE DATABASE`, `STRING`, column `DEFAULT`, `PROPERTIES (...)`
+> and `SHOW CREATE TABLE` are refused, and partition transforms are written
+> in parentheses, such as `PARTITION BY (BUCKET(10, id), YEAR(dt))`. See
+> [Create schemas and tables](/docs/sql/databases-and-tables).
+
 ```sql
 CREATE DATABASE lake.sales;
 CREATE TABLE lake.sales.orders (

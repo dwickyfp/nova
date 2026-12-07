@@ -40,6 +40,11 @@ username, and password. Leave the database empty or set one you can read.
 
 ## Examples
 
+> **Note:** These examples are from the earlier engine. On the LakeSpace
+> engine, choose a schema with `USE SCHEMA <database>.<schema>`, and read
+> stage files as `@<stage>/<path> (FORMAT => (...))`; see
+> [Query files in a stage](/docs/sql/query-files-in-stages).
+
 These ran through the MySQL endpoint:
 
 ```sql

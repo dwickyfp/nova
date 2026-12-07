@@ -12,6 +12,11 @@ manages for you.
 
 ## Before you start
 
+> **Note:** The examples before
+> [On the LakeSpace engine](#on-the-lakespace-engine) are from the earlier
+> engine: `CREATE DATABASE` and a formula without `AS` are refused. Write
+> functions as that section shows.
+
 - Open the SQL worksheet: in the sidebar, choose **Workspaces**, then open or
   create a SQL file.
 - Your active role needs permission to create functions in the target database.

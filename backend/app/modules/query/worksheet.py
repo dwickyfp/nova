@@ -11,7 +11,7 @@ from app.modules.query.repository import QueryResult, _text_rows
 from app.modules.query.service import _observe_sql_execution
 from app.observability.metrics import SQL_SOURCE
 from app.sql_frontend.engine import current_engine
-from app.sql_frontend.engine.analysis import AnalyzedStatement
+from app.sql_frontend.engine.analysis import AnalysisError, AnalyzedStatement
 from app.sql_frontend.engine.port import EngineSession
 
 #: What the SQL Workspace sends, and ``list_schemas`` offers, when no schema
@@ -32,15 +32,42 @@ class WorksheetRoleChange:
     role: str
 
 
-def _refusal(message: str, code: str, statement: AnalyzedStatement | None = None) -> QueryResult:
+def _refusal(
+    message: str,
+    code: str,
+    statement: AnalyzedStatement | None = None,
+    engine_error: dict | None = None,
+) -> QueryResult:
     return QueryResult(
         error=message,
         error_code=code,
+        engine_error=engine_error,
         statement_kind=statement.kind if statement else None,
         effects=asdict(statement.effects) if statement else None,
         needs_confirmation=code == "confirmation_required",
         destructive=bool(statement and statement.worksheet and statement.worksheet.confirmation),
     )
+
+
+def engine_error_of(error: AnalysisError) -> dict:
+    """The engine's error as the worksheet shows it: its code, SQLSTATE,
+    message, hint and position. The engine never puts a literal or a secret
+    in its message, so it is shown as it is."""
+    return {
+        "code": error.code,
+        "sqlstate": error.sqlstate,
+        "message": error.message,
+        "hint": error.hint,
+        "line": error.line,
+        "column": error.column,
+    }
+
+
+def engine_sentence(message: str) -> str:
+    """The engine's own message, word for word: it starts with the name it is
+    about (``file_format is not a LakeSpace property``), so it is not
+    re-cased."""
+    return message.strip() or "The engine refused the statement."
 
 
 @_observe_sql_execution
@@ -78,18 +105,20 @@ async def run_worksheet(
         analysis = await session.prepare_worksheet(sql, None if schema == NO_SCHEMA else schema)
         database, schema = analysis.database, analysis.schema
 
-        def refused(message: str, code: str, stmt: AnalyzedStatement | None = None):
-            return [WorksheetResult(_refusal(message, code, stmt), database, schema)]
+        def refused(
+            message: str,
+            code: str,
+            stmt: AnalyzedStatement | None = None,
+            engine_error: dict | None = None,
+        ):
+            return [WorksheetResult(_refusal(message, code, stmt, engine_error), database, schema)]
 
         if analysis.error:
-            command = analysis.error.worksheet_command or "SQL statement"
             retired = retired_syntax(analysis.error)
-            if retired:
-                return refused(retired, analysis.error.code)
             return refused(
-                f"Worksheet refused {command} at line {analysis.error.line or 1}, "
-                f"column {analysis.error.column or 1}",
+                retired or engine_sentence(analysis.error.message),
                 analysis.error.code,
+                engine_error=engine_error_of(analysis.error),
             )
         if not analysis.statements:
             return refused("Empty SQL", "syntax_error")
@@ -106,7 +135,12 @@ async def run_worksheet(
             if guard.refusal:
                 return refused(f"Worksheet refused {guard.refusal}", "security_rejection", stmt)
             if stmt.error:
-                return refused(f"{stmt.kind.upper()}: {stmt.error.message}", stmt.error.code, stmt)
+                return refused(
+                    retired_syntax(stmt.error) or engine_sentence(stmt.error.message),
+                    stmt.error.code,
+                    stmt,
+                    engine_error_of(stmt.error),
+                )
             if stmt.carries_secret and not (stmt.target and stmt.target.kind == "connection"):
                 return refused(
                     f"{stmt.kind.upper()} requires its protected command interface",
@@ -166,7 +200,17 @@ async def run_worksheet(
                 finally:
                     SQL_SOURCE.reset(token)
             except Exception as error:
-                result = _refusal(str(error), getattr(error, "code", "execution_error"), stmt)
+                engine_error = getattr(error, "engine_error", None)
+                result = (
+                    _refusal(
+                        engine_sentence(engine_error["message"]),
+                        engine_error["code"],
+                        stmt,
+                        engine_error,
+                    )
+                    if engine_error
+                    else _refusal(str(error), getattr(error, "code", "execution_error"), stmt)
+                )
             # A binary cell, such as GET's file content, is shown as text:
             # UTF-8 when it is, else 0x hex.
             if result.rows:

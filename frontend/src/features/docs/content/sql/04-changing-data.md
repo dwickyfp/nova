@@ -1,6 +1,6 @@
 ---
 title: Add, change, and delete rows
-description: Use INSERT, UPDATE, DELETE, MERGE INTO, and TRUNCATE, and understand when LakeSpace asks you to confirm.
+description: Use INSERT, INSERT OVERWRITE, UPDATE, DELETE and MERGE INTO, group changes in a transaction, and understand when LakeSpace asks you to confirm.
 ---
 
 ## What it is
@@ -11,79 +11,67 @@ These statements change the data in a table:
 | --- | --- | --- |
 | `INSERT INTO ... VALUES` | Adds rows you type in. | No |
 | `INSERT INTO ... SELECT` | Adds rows from a query. | No |
-| `INSERT OVERWRITE ... SELECT` | Replaces all rows with the rows from a query. | No |
+| `INSERT OVERWRITE INTO ... SELECT` | Replaces all rows with the rows from a query. | Yes |
 | `UPDATE` | Changes existing rows. | Yes |
 | `DELETE` | Removes rows. | Yes |
-| `MERGE INTO` | Updates, inserts, or deletes rows by matching them to another table. | Yes |
-| `TRUNCATE TABLE` | Removes every row. | Yes |
-| `ALTER TABLE ... TRUNCATE PARTITION` | Removes every row in the named partitions. | Yes |
-| `ALTER TABLE ... REPLACE PARTITION` | Replaces partitions with temporary partitions. | Yes |
-| `ALTER TABLE ... SWAP WITH` | Exchanges the rows of two tables. | Yes |
+| `MERGE INTO` | Updates, inserts, or deletes rows by matching them to another table. | Yes, when it updates or deletes |
 
 "Asks to confirm" means the worksheet shows **Run destructive query?** and
 runs nothing until you click **Run query**. See
 [Use the SQL worksheet](/docs/sql/sql-workspace#confirm-statements-that-change-or-delete-data).
 
+Each statement saves all its rows at once, or none of them if it fails.
+
 ## Before you start
 
-- Your active role needs permission to change the table.
-- `UPDATE` and `MERGE INTO` need a **primary-key** table.
-  See [Create databases and tables](/docs/sql/databases-and-tables#choose-a-table-type).
+- Run the examples on [Create schemas and tables](/docs/sql/databases-and-tables)
+  first. They create `customers` and `orders` in `lake.sql_demo`.
+- Your active role needs `INSERT`, `UPDATE` or `DELETE` on the table, or its
+  ownership. `UPDATE`, `DELETE`, `MERGE` and `INSERT OVERWRITE` also need to
+  read the whole table: a role that reads it through a row filter or masked
+  columns is refused, so it never changes rows it cannot see.
 
 ## Insert rows
 
 ```sql
-INSERT INTO customers VALUES
-  (1, 'Ana', 'Jakarta', '2026-01-15'),
-  (2, 'Budi', 'Bandung', '2026-02-03'),
-  (3, 'Citra', 'Jakarta', '2026-03-20'),
-  (4, 'Dewi', 'Surabaya', '2026-04-11');
+USE SCHEMA lake.sql_demo;
+
+INSERT INTO customers VALUES (5, 'Eko', 'Medan', DATE '2026-04-20');
 ```
 
-Name the columns when you leave some out. Missing columns get their default
-value (here `status` becomes `'new'`):
+Name the columns when you leave some out. The missing columns are empty
+(`NULL`); a column declared `NOT NULL` must be given:
 
 ```sql
 INSERT INTO orders (order_id, customer_id, order_date, amount) VALUES
-  (101, 1, '2026-05-01', 120.00),
-  (102, 1, '2026-05-03', 80.50),
-  (103, 2, '2026-05-03', 42.00),
-  (104, 3, '2026-05-04', 310.25),
-  (105, 4, '2026-05-06', 15.00);
+  (106, 5, DATE '2026-05-07', 64.00);
 ```
 
-The result shows `Query completed. Affected rows: 5`.
-
-## Commit rows together in native Flight SQL
-
-On one Flight connection, use `BEGIN` before changing a single table with
-`INSERT`, `UPDATE`, `DELETE` and `MERGE INTO`. You can read your changes under your active
-role, and each later statement sees them. Other sessions
-see them after `COMMIT`. Use `ROLLBACK` to discard them. Closing the connection
-before committing also discards them. If another writer changes the table,
-retry the whole transaction after the serialization conflict. If the commit
-outcome is unknown, use `DESCRIBE QUERY` with the original commit query ID
-to verify the result before attempting another write.
-
-The native gateway accepts up to 16 MiB of staged rows per transaction.
-An insert can select from other tables. You can instead include one insert
-that selects directly from one stream in the same database. On commit, the
-cursor advances through the changes read by that insert, including changes
-excluded by a filter. Rollback leaves the cursor where it was. A transaction
-that reads a stream cannot also update, delete or merge rows. Use autocommit
-for overwrites.
+The result shows the number of rows inserted.
 
 ## Insert from a query
 
 ```sql
+CREATE TABLE orders_archive (
+  order_id BIGINT NOT NULL,
+  customer_id INT NOT NULL,
+  order_date DATE NOT NULL,
+  amount DECIMAL(10,2),
+  status VARCHAR(20)
+);
+
 INSERT INTO orders_archive
-SELECT * FROM orders WHERE order_date < '2026-05-04';
+SELECT * FROM orders WHERE order_date < DATE '2026-05-04';
 ```
 
-Replace everything in a table with a query's rows:
+`INSERT INTO ... BY NAME SELECT ...` matches the query's columns to the
+table's by name instead of by position.
+
+Replace everything in a table with a query's rows. Readers see the old rows
+or the new ones, never a mix:
 
 ```sql
-INSERT OVERWRITE orders_archive
+INSERT OVERWRITE INTO orders_archive
 SELECT * FROM orders WHERE order_id = 104;
 ```
 
@@ -96,26 +84,25 @@ To load rows from a file, see
 UPDATE orders SET status = 'shipped' WHERE order_id = 101;
 ```
 
-LakeSpace asks you to confirm, then reports `Affected rows: 1`.
+LakeSpace asks you to confirm, then reports the rows updated.
 
 > **Warning:** Always include a `WHERE` clause. Without one, every row in the
 > table changes.
 
-### Update and delete rows in native Flight SQL
+To use values from another table, name it with `FROM` and join it in the
+`WHERE` condition:
 
-On a native Flight connection, `UPDATE` and `DELETE` change one table at a
-time. To use values from other tables, name them with `UPDATE ... FROM` or
-`DELETE ... USING` and join them in the `WHERE` condition. An `UPDATE` fails
-when a row it changes matches more than one row of the other tables, because
-the new value would be ambiguous; a `DELETE` removes such a row once. Without
-`FROM` or `USING`, the condition and new values can use only the columns of
-the table, and subqueries are not available yet. Your active role must read the whole table, without a row
-filter or masked columns. A row whose condition is unknown (`NULL`) is not
-changed, and a statement that changes no rows reports `0`. If another writer
-changes the table first, run the statement again after the serialization
-conflict. Inside `BEGIN`, these statements also refuse functions that return
-a different value on each call, such as `RANDOM()`, and the whole transaction
-commits as one change.
+```sql
+UPDATE orders
+SET status = 'priority'
+FROM customers c
+WHERE c.customer_id = orders.customer_id AND c.city = 'Surabaya';
+```
+
+An `UPDATE` fails when a row it changes matches more than one row of the
+other table, because the new value would be ambiguous. Without `FROM`, the
+condition and the new values can use only the table's own columns;
+subqueries are not available yet.
 
 ## Delete rows
 
@@ -123,15 +110,9 @@ commits as one change.
 DELETE FROM orders WHERE order_id = 105;
 ```
 
-`DELETE` also works on duplicate-key tables. On those tables the worksheet
-may report `Affected rows: 0` even though the rows were removed; run a
-`SELECT COUNT(*)` to check.
-
-Remove every row but keep the table:
-
-```sql
-TRUNCATE TABLE orders_archive;
-```
+`DELETE ... USING other_table WHERE ...` deletes the rows that match another
+table. To remove every row and keep the table, write `DELETE FROM` without
+`WHERE`. `TRUNCATE TABLE` is not LakeSpace SQL.
 
 ## Merge changes from another table
 
@@ -148,16 +129,17 @@ Suppose `order_updates` holds changes to apply:
 
 ```sql
 CREATE TABLE order_updates (
-  order_id BIGINT NOT NULL, customer_id INT, order_date DATE,
-  amount DECIMAL(10, 2), status VARCHAR(20)
-)
-DUPLICATE KEY (order_id)
-DISTRIBUTED BY HASH (order_id);
+  order_id BIGINT NOT NULL,
+  customer_id INT,
+  order_date DATE,
+  amount DECIMAL(10,2),
+  status VARCHAR(20)
+);
 
 INSERT INTO order_updates VALUES
-  (102, 1, '2026-05-03', 85.00, 'shipped'),
-  (103, 2, '2026-05-03', 0, 'cancelled'),
-  (106, 2, '2026-05-07', 64.00, 'new');
+  (102, 1, DATE '2026-05-03', 85.00, 'shipped'),
+  (103, 2, DATE '2026-05-03', 0, 'cancelled'),
+  (107, 2, DATE '2026-05-08', 64.00, 'new');
 ```
 
 Update matching orders and add new ones:
@@ -176,13 +158,11 @@ WHEN NOT MATCHED THEN
 Then remove the cancelled ones, using a query as the source:
 
 ```sql
-MERGE INTO orders t
-USING (SELECT order_id FROM order_updates WHERE status = 'cancelled') s
+MERGE INTO orders AS t
+USING (SELECT order_id FROM order_updates WHERE status = 'cancelled') AS s
 ON t.order_id = s.order_id
 WHEN MATCHED THEN DELETE;
-```
 
-```sql
 SELECT * FROM orders ORDER BY order_id;
 ```
 
@@ -191,79 +171,55 @@ order_id  customer_id  order_date  amount  status
 101       1            2026-05-01  120.00  shipped
 102       1            2026-05-03  85.00   shipped
 104       3            2026-05-04  310.25  new
-106       2            2026-05-07  64.00   new
+106       5            2026-05-07  64.00   NULL
+107       2            2026-05-08  64.00   new
 ```
 
-### MERGE limits
+- An update value can be any expression over the target row and its source
+  row, such as `SET amount = t.amount + s.amount`. Every value reads the
+  target row as it was before the update.
+- Each target row may match at most one source row; otherwise the statement
+  fails and changes nothing. Remove duplicates from the source first.
 
-| Message | What to do |
-| --- | --- |
-| `MERGE needs a Primary Key table; DB.table is not one` | The target must be a primary-key table. |
-| `MERGE cannot combine WHEN MATCHED ... THEN DELETE with WHEN NOT MATCHED ... THEN INSERT` | Run the delete and the upsert as two `MERGE` statements, as shown above. |
-| `more than one source row matches the same key` | Each target row may match at most one source row. Remove duplicates from the source first. |
+## Group changes in a transaction
 
-### MERGE through native Flight SQL
+`BEGIN` starts a transaction: the changes after it are saved together at
+`COMMIT`, or not at all after `ROLLBACK`. Other sessions see them only after
+`COMMIT`. In the worksheet a transaction lives within one run, so put
+`BEGIN` and `COMMIT` in the same script:
 
-In a native Flight SQL session, match source and target columns by equality.
-Your active role needs unfiltered, unmasked access to the target and permission
-for every action in the statement. Your source rows and values follow the
-role's filters and masks. One matched update or delete can share a statement
-with one unmatched insert. Flight returns the total number of rows changed.
+```sql
+BEGIN;
+INSERT INTO orders_archive SELECT * FROM orders WHERE status = 'shipped';
+DELETE FROM orders_archive WHERE amount < 50;
+COMMIT;
+```
 
-An update value can be any expression over the matched target row and its
-source row, such as `SET qty = s.qty + 1`, `SET qty = t.qty + s.qty` or
-`SET name = UPPER(s.name)`. Every value reads the target row as it was before
-the update. `SET column = DEFAULT` sets a nullable column without a default to
-`NULL`. A value that does not fit its column fails the whole statement, and
-nothing is saved.
-
-The gateway needs query records to run a mutating MERGE. If another writer
-changes the target first, SQLSTATE `40001` means you can retry the statement
-against the new version. SQLSTATE `08007` means the commit outcome is uncertain.
-Keep the original query ID and use `DESCRIBE QUERY` with that ID after reconnecting.
-A `succeeded` record confirms the commit. If the record says `interrupted`,
-check the same ID again before submitting another MERGE. You can also use the
-original ID for time travel after reconnecting. Once LakeSpace verifies the commit,
-`AT` reads the source as the MERGE saw it or the target as the MERGE left it.
-`BEFORE` reads the preceding snapshot of the selected table.
-
-Inside `BEGIN`, a MERGE matches the rows your transaction sees, including rows
-it inserted, changed or deleted earlier. The source is read once when the MERGE
-runs, so a later change to the source does not change the result. The merged
-rows are saved with the rest of the transaction on `COMMIT`. Inside `BEGIN`,
-an update value cannot call a function whose result changes from call to call,
-such as `RANDOM()`.
+- A transaction changes one table. Changing a second table, or running
+  `CREATE`, `DROP`, `ALTER`, `GRANT` or `USE` inside it, is refused.
+- After a statement in a transaction fails, the transaction is rolled back
+  and nothing in it is saved.
+- A run that ends with an open transaction rolls it back, and the result says
+  so.
+- `START TRANSACTION` and `BEGIN TRANSACTION` are not LakeSpace SQL; write
+  `BEGIN`.
 
 ## Limits and errors
 
 | Message | What it means |
 | --- | --- |
-| `table customers does not support update` | `UPDATE` works only on primary-key tables. |
-| `Access denied ...` | Your active role may not change this table. |
-| `column m: a MAP has a duplicate key` | In a native Flight SQL session, a `MAP` value saved to a table cannot repeat a key. Rows copied from a table that holds such a value are refused, and nothing is saved. |
-| `column n: a value is out of range for SMALLINT` | In a native Flight SQL session, a `SMALLINT` column holds -32768 to 32767 and reads back as a 16-bit integer. The statement saves nothing. |
-| `column s: a value is longer than VARCHAR(3)` | In a native Flight SQL session, a `VARCHAR(n)` column holds at most `n` characters. The statement saves nothing. |
+| `TRUNCATE is not a LakeSpace statement` | Use `DELETE FROM <table>` or `INSERT OVERWRITE INTO`. |
+| `INSERT names its target with INTO` | Write `INSERT OVERWRITE INTO <table>`. |
+| `LAKESPACE_DML_NONDETERMINISTIC` | A row matched more than one source row in an `UPDATE ... FROM` or `MERGE`. Nothing was changed. |
+| `LAKESPACE_SERIALIZATION_CONFLICT` | Another writer changed the table first. Run the statement or transaction again. |
+| `LAKESPACE_CONSTRAINT_VIOLATION` | A `NOT NULL` column got no value. Nothing was saved. |
+| `LAKESPACE_VALUE_TOO_LONG` | A value is longer than its `VARCHAR(n)` column. Nothing was saved. |
+| `role ... does not hold UPDATE on table ...` | Your active role may not change this table. |
 
 - A script that contains a statement needing confirmation does not run at all
   until you confirm.
-- Statements are not wrapped in one transaction in the worksheet. If a script
-  stops halfway, the statements before the failure have already been applied.
-- Each statement commits when it runs, so the worksheet refuses `BEGIN`,
-  `START TRANSACTION`, `COMMIT`, and `ROLLBACK`, and nothing in the script runs:
-
-  ```text
-  Transactions are not available in the SQL worksheet: each statement commits when it runs, so ROLLBACK cannot undo it. Run BEGIN, COMMIT and ROLLBACK from a MySQL client.
-  ```
-
-  To group changes and undo them, use a
-  [MySQL client](/docs/sql/mysql-clients), where transactions work.
-- Session settings such as `SET query_timeout = 600`, `SET @name = ...`, and
-  `SET NAMES ...` are refused the same way, because the next statement would
-  not see them. Put the setting in the query instead:
-
-  ```sql
-  SELECT /*+ SET_VAR(query_timeout = 600) */ COUNT(*) FROM orders;
-  ```
-
-  `SET GLOBAL ...` is still allowed for administrators; it changes the value
-  for everyone.
+- Outside a transaction, each statement is saved when it runs. If a script
+  stops halfway, the statements before the failure have already been saved.
+- When LakeSpace cannot tell whether a change was saved, the error says the
+  outcome is unknown. Check the table, or run `DESCRIBE QUERY '<query ID>'`
+  with the query ID from the result, before you run the change again.

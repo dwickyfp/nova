@@ -100,34 +100,31 @@ Click a row to open the task.
    arrow to fold it away.
 5. Click a run to see each step: its name, state, attempt, start and finish
    times, and duration. It also shows who the run ran as (for example
-   `Executed as nova_admin · ACCOUNTADMIN`), the **Error** of a failed step, and
+   `Executed as admin · ACCOUNTADMIN`), the **Error** of a failed step, and
    the **Output** of a multi-statement or Python step.
 
 The **Tasks** list refreshes by itself while a run is pending or running.
 
 ## Manage tasks with SQL
 
-List the tasks in the current database, or in a named one:
+List the tasks in the selected schema, or in a named one:
 
 ```sql
 SHOW TASKS;
-SHOW TASKS IN DOCS_QA_TASK.default;
+SHOW TASKS IN SCHEMA lake.task_demo;
 ```
 
 Each row has the task's `name`, `database_name`, `schema_name`, `state`
-(`STARTED` or `SUSPENDED`), `schedule_kind`, `schedule`, `when`, `language`,
-`owner_role`, `last_run_state` and `created_at`.
+(`STARTED` or `SUSPENDED`), `schedule`, `condition`, `overlap`, `retries`,
+`timeout_seconds`, `owner_role`, `run_as_user`, `run_as_role`, `definition`,
+`comment`, `created_at`, `next_run_at`, `last_run_state`, `last_run_at`,
+`after` and `finalizer_of`.
 
-See everything about one task:
+See everything about one task, one property per row:
 
 ```sql
 DESCRIBE TASK log_orders;
 ```
-
-The result is a list of properties: state, schedule, time zone, condition,
-language, owner role, who created it and when, overlap policy, graph, last run,
-and the task's code (`definition`). For a stream-triggered task it also shows
-each stream's position, for example `offset 3, head 5 (has data)`.
 
 Run, start and stop:
 
@@ -137,67 +134,62 @@ ALTER TASK log_orders RESUME;
 ALTER TASK log_orders SUSPEND;
 ```
 
+List recent runs, newest first:
+
+```sql
+SHOW TASK RUNS LIKE 'log_orders' IN SCHEMA lake.task_demo LIMIT 10;
+```
+
+Each run has its `run_id`, `name`, `trigger` (`execute` for a manual run,
+`schedule`, `stream` or `graph`), `state`, `run_as_user`, `run_as_role`,
+`requested_by`, `scheduled_at`, `started_at`, `finished_at`, `attempt`,
+`failed_statement`, `error_code` and `reason`. The same rows are in
+`information_schema.task_runs`.
+
 Remove a task:
 
 ```sql
-DROP TASK log_orders;
 DROP TASK IF EXISTS log_orders;
 ```
 
-`DROP TASK` asks you to confirm. The task's run history is kept.
+`DROP TASK` asks you to confirm.
 
 ## Run states
 
 | State | Meaning |
 | --- | --- |
-| `pending` | The run is waiting to start, for example behind a running run with overlap policy `queue`. |
+| `pending` | The run is waiting to start, for example behind a running run with `OVERLAP = QUEUE`, or before a retry. |
 | `running` | The run is in progress. |
-| `success` | Every step succeeded or was skipped. |
-| `failed` | A step failed, or a step's outcome could not be confirmed (see below). Steps after it did not run. |
-
-A single step can also be `skipped`: its `WHEN` condition was false, or a step
-before it failed.
-
-An `abandoned` step means its outcome is unknown. This can happen when a worker
-stops reporting progress, a connection breaks during submission, or a native
-task's result cannot be confirmed before the observation deadline. LakeSpace never
-repeats an abandoned step. While the step could still be making changes, its run
-stays `running`: LakeSpace does not start the steps after it or its finalizer, and
-does not start an overlapping run.
-
-LakeSpace then settles the run by itself:
-
-- If LakeSpace can read the native task's result, the step takes that result
-  (`success` or `failed`) and the run continues as usual.
-- Otherwise, once the step can no longer be making changes, the run ends
-  `failed`. By default that is about 70 minutes after the step stopped
-  reporting for a Python task (its time limit plus 10 minutes), and about 4
-  hours for other tasks. The step stays `abandoned` with the message
-  `This step stopped reporting progress (...), so its outcome is unknown.`
-  Check whether its changes were applied before you run the task again.
+| `succeeded` | Every statement succeeded. |
+| `failed` | A statement failed. `failed_statement` says which one (counting from 0), and `error_code` gives its code. Statements after it did not run. |
+| `skipped` | The run did not start its work: its stream had no new changes, or a task before it in the graph failed. |
+| `timed_out` | The run took longer than the task's `TIMEOUT`. |
+| `interrupted` | LakeSpace stopped while the run was going. Its outcome is checked before anything else reads the stream it consumed; nothing is applied twice. |
 
 ## Failures and retries
 
-LakeSpace does **not** retry a failed run by itself. Read the error, fix the cause,
-and run the task again (or wait for its next scheduled start).
+A run that fails for a temporary reason before it wrote anything is tried
+again when the task has `RETRIES`; otherwise LakeSpace does **not** retry it.
+Read the error, fix the cause, and run the task again (or wait for its next
+scheduled start).
 
 Common errors:
 
 | Error | What to do |
 | --- | --- |
-| `Run has no execution identity; start a new manual run or configure the owner role's scheduled execution account` | A scheduled or stream-triggered run has no scheduling account for its owner role. Ask an administrator to set one up. Manual runs still work. |
-| `This task already has an active run` | The previous run has not finished and the overlap policy is `skip`. Wait for it, or use `OVERLAP_POLICY = queue`. |
-| `Statement 2 of 3 failed: ... (statement 1 ran and is kept)` | A statement in a multi-statement task failed. Earlier statements were not undone. |
-| `Task ... has a run in progress; drop it after the run ends` | `DROP TASK` waits for the current run to end. |
-| `Task ... has a run whose step outcome is not confirmed yet; LakeSpace ends that run by 2026-11-13 10:42 UTC. Drop the task after that` | A step of the current run is `abandoned` and could still be making changes. Run `DROP TASK` again after the time shown. |
-| `Tasks clean_a, clean_b, notify_done run after or finalize load_raw; drop them first` | Drop the tasks that depend on this one first. |
+| `EXECUTE TASK starts at the graph root` | Run the first task of the graph. |
+| `RESUME and SUSPEND apply to the graph root` | Resume or suspend the first task of the graph. |
+| `drop dependent tasks first` | Drop the tasks that run after this one first. |
+| `role ... does not hold OPERATE on task ...` | Your active role may not run, resume or suspend the task. Switch to its owner role, or ask its owner to grant `OPERATE`. |
+| `task ... does not exist` | Check the name, and that your active role can see the task. |
 
 ## Who can see and run a task
 
-The **Tasks** page, `SHOW TASKS` and `DESCRIBE TASK` show the tasks owned by
-your **active role**. To see, run, resume, suspend or drop a task owned by
-another of your roles, switch to that role first.
-
+The **Tasks** page, `SHOW TASKS` and `DESCRIBE TASK` show the tasks your
+**active role** may monitor or operate. A manual run runs as you, under your
+active role, and needs `OPERATE` on the task (its owner role has it). A
+scheduled or stream-triggered run runs as the user who created the task,
+under the task's owner role.
 
 ## Change the owner of a graph
 

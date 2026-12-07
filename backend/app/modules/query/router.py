@@ -232,6 +232,17 @@ class QueryStatistics(BaseModel):
     function_calls: dict[str, int] | None = None
 
 
+class EngineError(BaseModel):
+    """The LakeSpace engine's own error for a statement it refused or failed."""
+
+    code: str
+    sqlstate: str | None = None
+    message: str
+    hint: str | None = None
+    line: int | None = None
+    column: int | None = None
+
+
 class QueryResponse(BaseModel):
     success: bool
     columns: list[str] = []
@@ -246,6 +257,9 @@ class QueryResponse(BaseModel):
     needs_confirmation: bool = False
     error: str | None = None
     error_code: str | None = None
+    #: The engine's code, SQLSTATE, message, hint and position, when the
+    #: LakeSpace engine refused or failed the statement.
+    engine_error: EngineError | None = None
     statement_kind: str | None = None
     effects: dict[str, bool] | None = None
     execution_failure: dict | None = None
@@ -374,6 +388,11 @@ async def _statement_statistics(user: dict, results: list) -> dict[str, dict]:
     return await gateway.statement_statistics(actor, query_ids)
 
 
+def _engine_error_of(result: Any) -> EngineError | None:
+    error = getattr(result, "engine_error", None)
+    return EngineError(**error) if error else None
+
+
 def _statistics_of(result: Any, statistics: dict[str, dict]) -> QueryStatistics | None:
     record = statistics.get(result.engine_query_ids[-1]) if result.engine_query_ids else None
     return QueryStatistics(**record) if record else None
@@ -479,6 +498,7 @@ async def _execute_statements(req: QueryRequest, sql: str, user: dict, native: b
                 needs_confirmation=result.needs_confirmation,
                 error=result.error,
                 error_code=result.error_code,
+                engine_error=_engine_error_of(result),
                 statement_kind=result.statement_kind,
                 effects=result.effects,
                 execution_failure=result.execution_failure,
@@ -537,6 +557,8 @@ async def explain_query(
         executed_sql=result.executed_sql,
         warnings=result.warnings,
         error=result.error,
+        error_code=result.error_code,
+        engine_error=_engine_error_of(result),
     )
 
 

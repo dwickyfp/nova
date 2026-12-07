@@ -1,33 +1,37 @@
 ---
-title: Views and materialized views
-description: Save a query as a view, or store its results as a materialized view that refreshes on a schedule.
+title: Views and dynamic tables
+description: Save a query as a view, or keep its results stored and refreshed as a dynamic table.
 ---
 
 ## What it is
 
 - A **view** is a saved query with a name. It stores no data; each time you
   query the view, LakeSpace runs the saved query.
-- A **materialized view** stores the query's results like a table and
-  **refreshes** them, either on a schedule or when you ask. Queries against it
-  are fast because the work is already done.
+- A **dynamic table** stores a query's results like a table and **refreshes**
+  them, so they are never older than the lag you choose. Queries against it
+  are fast because the work is already done. It takes the place of a
+  materialized view.
 
 ## Before you start
 
-- Your active role needs permission to create views in the database and to
-  read the tables the view uses.
-- The examples use the `customers` and `orders` tables from
-  [Create databases and tables](/docs/sql/databases-and-tables).
+- Run the examples on [Create schemas and tables](/docs/sql/databases-and-tables)
+  and [Add, change, and delete rows](/docs/sql/changing-data) first. They
+  create `customers` and `orders` in `lake.sql_demo`.
+- Your active role needs `CREATE` on the schema for a view, `CREATE DYNAMIC
+  TABLE` for a dynamic table, and `SELECT` on the tables the query reads.
 
 ## Create and use a view
 
 ```sql
+USE SCHEMA lake.sql_demo;
+
 CREATE VIEW customer_spend AS
 SELECT c.customer_id, c.name, c.city, SUM(o.amount) AS total_spent
 FROM customers c
 JOIN orders o ON o.customer_id = c.customer_id
 GROUP BY c.customer_id, c.name, c.city;
 
-SELECT * FROM customer_spend ORDER BY total_spent DESC;
+SELECT * FROM customer_spend ORDER BY total_spent DESC, name;
 ```
 
 ```text
@@ -35,31 +39,48 @@ customer_id  name   city     total_spent
 3            Citra  Jakarta  310.25
 1            Ana    Jakarta  205.00
 2            Budi   Bandung  64.00
+5            Eko    Medan    64.00
 ```
+
+A view runs as the reader: whoever queries it needs `SELECT` on the view and
+on the tables it reads, and their row filters and masks apply. A view never
+shows more than the reader could read from the tables.
 
 ## Change or replace a view
 
+`CREATE OR REPLACE VIEW` changes the saved query. The view keeps its grants
+and the views that read it:
+
 ```sql
-ALTER VIEW customer_spend AS
+CREATE OR REPLACE VIEW customer_spend AS
 SELECT c.customer_id, c.name, SUM(o.amount) AS total_spent, COUNT(*) AS orders
 FROM customers c
 JOIN orders o ON o.customer_id = c.customer_id
 GROUP BY c.customer_id, c.name;
 
-CREATE OR REPLACE VIEW jakarta_customers AS
+CREATE VIEW jakarta_customers AS
 SELECT * FROM customers WHERE city = 'Jakarta';
-
-SHOW CREATE VIEW jakarta_customers;
 ```
 
-## Create a materialized view
-
-This one refreshes every hour:
+See your views and a view's columns:
 
 ```sql
-CREATE MATERIALIZED VIEW city_revenue_mv
-DISTRIBUTED BY HASH(city)
-REFRESH ASYNC EVERY (INTERVAL 1 HOUR)
+SHOW VIEWS IN SCHEMA lake.sql_demo;
+DESCRIBE VIEW jakarta_customers;
+```
+
+A view's column types are fixed when you create it. If a table it reads
+changes so that the view no longer returns those types, the view is marked
+invalid and reading it fails until you replace it.
+
+## Create a dynamic table
+
+A dynamic table needs a **target lag**: how old its rows may be. LakeSpace
+refreshes it on its own to stay within that lag:
+
+```sql
+CREATE DYNAMIC TABLE city_revenue
+  TARGET_LAG = 1 HOUR
 AS
 SELECT c.city, SUM(o.amount) AS revenue, COUNT(*) AS orders
 FROM orders o
@@ -67,90 +88,81 @@ JOIN customers c ON c.customer_id = o.customer_id
 GROUP BY c.city;
 ```
 
-Refresh it now and wait until it finishes, then read it:
+The first refresh starts when you create the table. Until it has finished,
+reading the table is refused; try again a moment later:
 
-```sql
-REFRESH MATERIALIZED VIEW city_revenue_mv WITH SYNC MODE;
-SELECT * FROM city_revenue_mv ORDER BY city;
+```sql waits
+SELECT * FROM city_revenue ORDER BY city;
 ```
 
 ```text
 city     revenue  orders
 Bandung  64.00    1
 Jakarta  515.25   3
+Medan    64.00    1
 ```
 
-A materialized view that refreshes only when you ask:
+A dynamic table is read-only: only its refreshes change it.
+
+## Refresh, pause and check a dynamic table
+
+Refresh it now, pause its refreshes, and start them again:
 
 ```sql
-CREATE MATERIALIZED VIEW orders_manual_mv
-REFRESH MANUAL
-AS SELECT order_date, SUM(amount) AS total FROM orders GROUP BY order_date;
-
-REFRESH MATERIALIZED VIEW orders_manual_mv;
+ALTER DYNAMIC TABLE city_revenue REFRESH;
+ALTER DYNAMIC TABLE city_revenue SUSPEND;
+ALTER DYNAMIC TABLE city_revenue RESUME;
 ```
 
-Without `WITH SYNC MODE`, `REFRESH` starts the refresh and returns at once.
-
-Change the schedule:
+A paused dynamic table keeps its last rows, and `REFRESH` still works.
 
 ```sql
-ALTER MATERIALIZED VIEW city_revenue_mv REFRESH ASYNC EVERY (INTERVAL 1 DAY);
+SHOW DYNAMIC TABLES IN SCHEMA lake.sql_demo;
+DESCRIBE DYNAMIC TABLE city_revenue;
 ```
 
-## Check materialized views
+`DESCRIBE DYNAMIC TABLE` shows the target lag, the refresh mode LakeSpace
+chose and used, and the state and time of the last refresh.
 
-```sql
-SHOW MATERIALIZED VIEWS WHERE NAME = 'city_revenue_mv';
-```
+- `REFRESH_MODE = AUTO` (the default) updates only the new rows when the
+  query allows it, for example a filter over one table, and otherwise runs
+  the whole query again. `FULL` always runs the whole query.
+  `INCREMENTAL` is refused when the query cannot be updated row by row.
+- `TARGET_LAG = DOWNSTREAM` refreshes only when a dynamic table that reads
+  this one needs it.
+- `INITIALIZE = ON_SCHEDULE` waits for the first scheduled refresh instead of
+  refreshing at once.
 
-The result includes `refresh_type`, `is_active`, `last_refresh_state`
-(for example `SUCCESS`), and any `last_refresh_error_message`.
+## Who may read a dynamic table
 
-You can see the same details without SQL: open
-[Database Explorer](/docs/data/database-explorer), expand the database, and
-click the view under **Views** or **Materialized Views**.
+Your active role needs `SELECT` on the dynamic table and, at the time you
+read it, access to every table its query reads, with the same row filters
+and masks that produced the stored rows. If a table's policy changes, reading
+can be refused until the next refresh. A refresh runs as the role that
+created the dynamic table.
 
-## Remove a view
+Time travel with `AT` or `BEFORE` is not available on a dynamic table.
+
+## Remove views and dynamic tables
 
 ```sql
 DROP VIEW jakarta_customers;
-DROP MATERIALIZED VIEW orders_manual_mv;
+DROP DYNAMIC TABLE city_revenue;
 ```
 
-Both ask you to confirm before they run.
+Both ask you to confirm before they run. A table that a view reads cannot be
+dropped until you drop the view, unless you add `CASCADE` to drop them
+together.
 
 ## Limits and errors
 
-- If your role may not read the view, the query fails with `Access denied`.
-- `SHOW FULL TABLES` lists materialized views with the type `VIEW`.
+| Message | What it means |
+| --- | --- |
+| `there is no materialized view` | Materialized views are not LakeSpace SQL. Create a dynamic table. |
+| `LAKESPACE_DEPENDENT_OBJECTS` | A view reads the table or view you are dropping or replacing. Drop or change the view first, or add `CASCADE`. |
+| `LAKESPACE_TYPE_MISMATCH` on a view | The view is invalid: a table it reads changed. Replace the view. |
 
-## Read a dynamic table in the native SQL gateway
-
-A dynamic table stores the result of a query. Its creator specifies a target
-lag. The gateway refreshes the result under the recorded execution role and
-publishes the new snapshot after the refresh succeeds. Readers can keep using
-the previous snapshot while a refresh runs.
-
-Your active role needs SELECT on the dynamic table and current read access to
-every table used by its query, including sources of other dynamic tables. The
-source filters and column masks must match the ones used to produce the stored
-rows. This applies to aggregates too. If a source policy changes, a read can
-be refused until a successful refresh produces a snapshot your role can read.
-The dynamic table's own filters and masks also apply.
-
-Use `DESCRIBE DYNAMIC TABLE` to see the chosen refresh mode, the last refresh
-state and the published snapshot. An operator can request a refresh with
-`ALTER DYNAMIC TABLE … REFRESH`. Suspending the schedule keeps the published
-snapshot available to authorized readers.
-
-Time travel with `AT` or `BEFORE`, including by query ID, returns
-`LAKESPACE_FEATURE_UNSUPPORTED` on dynamic tables. Read the current publication
-with a regular `SELECT`.
-
-For a projection or filter over a single source table, incremental refresh can
-process newly appended rows. The first refresh reads the full source. If an
-upstream delete or policy change requires the query to run again in full,
-`AUTO` permits that full refresh. With an explicit `INCREMENTAL` request,
-the refresh fails and the previous snapshot remains available to readers whose
-access still matches.
+- `ALTER VIEW ... AS` and `SHOW CREATE VIEW` are not LakeSpace SQL. Use
+  `CREATE OR REPLACE VIEW` and `DESCRIBE VIEW`.
+- A view or dynamic table cannot read a stage. Load the files into a table
+  first.

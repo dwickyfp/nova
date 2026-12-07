@@ -152,6 +152,12 @@ the groups sit side by side or are joined.
   column is shown as your role sees it. Stages and tasks are not listed under
   a schema there; run `SHOW STAGES` or `SHOW TASKS` instead.
 
+> **Note:** `USE <database>` and `DATABASE()` are not LakeSpace SQL. Run
+> `USE SCHEMA <database>.<schema>`, as in
+> [Create schemas and tables](/docs/sql/databases-and-tables#create-a-schema),
+> or name a table in full as `database.schema.table`. The example below is
+> from the earlier engine.
+
 ```sql
 USE DOCS_QA_SQL;
 SELECT DATABASE();
@@ -440,6 +446,11 @@ stream_lab_role  2
 
 ## Session settings and variables
 
+> **Note:** Session settings, user variables and `SET_VAR` hints are not
+> available on the LakeSpace engine: `SET` statements are refused. Put the
+> values in the query itself. The rest of this section describes the earlier
+> engine.
+
 A worksheet keeps a **session**, like a MySQL client connection does: session
 settings and user variables you set in a SQL file stay in effect for later runs
 of that same file, until you clear them, switch role, or sign out.
@@ -570,6 +581,11 @@ file keeps at most 64 settings and 64 variables.
 
 ## Use a transaction
 
+> **Note:** On the LakeSpace engine write `BEGIN`; `START TRANSACTION` is
+> refused. A transaction changes one table, and its statements see its
+> earlier changes. See
+> [Group changes in a transaction](/docs/sql/changing-data#group-changes-in-a-transaction).
+
 A transaction groups changes so that they are all kept or none are. In the
 worksheet, a transaction lives inside **one run**: start it with `BEGIN` (or
 `START TRANSACTION`) and end it with `COMMIT` or `ROLLBACK` in the same run.
@@ -614,6 +630,9 @@ COMMIT;
   and check the result after `COMMIT`.
 
 ## Show a result one record per block
+
+> **Note:** `now()` and `SHOW PROCESSLIST` are not LakeSpace SQL. Use
+> `CURRENT_TIMESTAMP` and `SHOW QUERIES`.
 
 End a statement with `\G` instead of `;` to see its result vertically, as the
 MySQL command line does: one block per row, with each column name beside its

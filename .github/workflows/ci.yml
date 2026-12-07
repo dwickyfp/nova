@@ -491,7 +491,7 @@ jobs:
         env:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
-        run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py tests/integration/test_nova_worksheet_stack.py tests/integration/test_nova_functions_stack.py tests/integration/test_nova_monitoring_stack.py tests/integration/test_intelligence_gateway_stack.py tests/integration/test_streams_gateway_stack.py tests/integration/test_stage_get_stack.py -m gateway -v -rs
+        run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py tests/integration/test_nova_worksheet_stack.py tests/integration/test_nova_functions_stack.py tests/integration/test_nova_monitoring_stack.py tests/integration/test_intelligence_gateway_stack.py tests/integration/test_streams_gateway_stack.py tests/integration/test_stage_get_stack.py tests/integration/test_docs_examples_stack.py -m gateway -v -rs
 
       - name: MySQL client disconnect rollback through Flight SQL
         working-directory: backend
