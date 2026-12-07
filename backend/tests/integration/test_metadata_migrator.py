@@ -58,8 +58,8 @@ async def migration_environment(tmp_path):
         pytest.skip("Dedicated PG17 TLS fixture requires LAKESPACE_TEST_METADATA_ADMIN_DSN")
     if os.environ.get("LAKESPACE_TEST_METADATA_DISPOSABLE") != "acknowledged":
         pytest.fail("PG migration fixture requires disposable database acknowledgement")
-    if conninfo_to_dict(dsn).get("dbname") != "nova_control":
-        pytest.fail("PG migration fixture must select nova_control")
+    if conninfo_to_dict(dsn).get("dbname") != "lakespace_control":
+        pytest.fail("PG migration fixture must select lakespace_control")
     marker = str(uuid4())
     app_role = "nova_fixture_" + uuid4().hex[:12]
     password = secrets.token_urlsafe(30)
@@ -92,14 +92,14 @@ async def migration_environment(tmp_path):
                 await provision_role_logging(admin, "nova_meta_migrator")
                 await provision_role_logging(admin, app_role)
                 await admin.execute(sql.SQL(
-                    "GRANT CONNECT ON DATABASE nova_control TO nova_meta_migrator, {}"
+                    "GRANT CONNECT ON DATABASE lakespace_control TO nova_meta_migrator, {}"
                 ).format(sql.Identifier(app_role)))
                 await admin.execute(sql.SQL("COMMENT ON ROLE nova_meta_owner IS {}").format(
                     sql.Literal(marker),
                 ))
                 await admin.execute(
                     "GRANT nova_meta_owner TO nova_meta_migrator WITH INHERIT FALSE, SET TRUE; "
-                    "GRANT CREATE ON DATABASE nova_control TO nova_meta_owner"
+                    "GRANT CREATE ON DATABASE lakespace_control TO nova_meta_owner"
                 )
                 await admin.execute(sql.SQL("GRANT nova_meta_app TO {}").format(
                     sql.Identifier(app_role),
@@ -130,11 +130,13 @@ async def migration_environment(tmp_path):
                 if schema:
                     assert schema["owned"], "Refusing cleanup of a foreign metadata schema"
                     await admin.execute("DROP SCHEMA nova_meta CASCADE")
-                await admin.execute("REVOKE CREATE ON DATABASE nova_control FROM nova_meta_owner")
+                await admin.execute(
+                    "REVOKE CREATE ON DATABASE lakespace_control FROM nova_meta_owner"
+                )
                 # ALTER DEFAULT PRIVILEGES persists outside a schema after its removal.
                 await admin.execute("DROP OWNED BY nova_meta_owner")
                 await admin.execute(sql.SQL(
-                    "REVOKE CONNECT ON DATABASE nova_control FROM nova_meta_migrator, {}"
+                    "REVOKE CONNECT ON DATABASE lakespace_control FROM nova_meta_migrator, {}"
                 ).format(sql.Identifier(app_role)))
                 for role in (app_role, *reversed(ALL_ROLES)):
                     await admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))

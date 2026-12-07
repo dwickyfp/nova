@@ -5,7 +5,7 @@ governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
 product path reads this store yet.
 
 ADR-003 D1.1 puts roles, the role hierarchy and object privileges in LakeSpace
-PostgreSQL (`nova_control.nova_meta`). Migration **0066** adds which role owns
+PostgreSQL (`lakespace_control.nova_meta`). Migration **0066** adds which role owns
 each engine object, migration **0068** adds the roles and the role
 hierarchy, and migration **0069** adds privileges: on one object keyed by the
 engine object ID as ownership is (decided 2026-12-05), and on the account, a
@@ -281,7 +281,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - **Object IDs, not names.** An object that takes a dropped object's name
   never inherits its owner. `UNDROP` and `RENAME` keep the owner.
 - **No shared transaction.** The object catalog is in the engine's own
-  database (`nova_engine`), and the policy store is in `nova_control`. They
+  database (`nova_engine`), and the policy store is in `lakespace_control`. They
   cannot share a PostgreSQL transaction.
   1. On `CREATE`, the engine first records the creating role as the
      catalog's `owner_role`. That record is the persisted intent.
@@ -499,7 +499,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 ## The engine's login (0080)
 
 The gateway reads and changes the store as `nova_meta_engine`, its own
-`nova_control` login, and no longer shares `nova_meta_maintenance` with the
+`lakespace_control` login, and no longer shares `nova_meta_maintenance` with the
 app's maintenance process.
 
 - **Provisioning.** `metadata_bootstrap.py` creates the login with the other

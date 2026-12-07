@@ -23,7 +23,7 @@
 #
 # Auth Model:
 #   Users, roles and grants are in the LakeSpace user and policy stores
-#   (PostgreSQL nova_control); the gateway governs every query from them.
+#   (PostgreSQL lakespace_control); the gateway governs every query from them.
 # ═══════════════════════════════════════════════════════════════════
 
 name: docker

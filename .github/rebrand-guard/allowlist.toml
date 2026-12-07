@@ -170,20 +170,10 @@ glob = "docs/architecture/native-engine/C1_EXIT_REPORT.md"
 reason = "The C1 exit report records the metric at the time of acceptance."
 removed_in = "never"
 
-[[paths]]
-glob = "backend/app/sql_dialect/**"
-reason = "The vendored StarRocks grammar and its generated parser, removed at W5 (R11)."
-removed_in = "W5"
-
-[[paths]]
-glob = "backend/app/sql_frontend/*/starrocks.py"
-reason = "StarRocks adapters the StarRocks removal deletes (Lane B); not renamed."
-removed_in = "W5"
-
 [[tokens]]
-pattern = '\bNova\w+Context\b|\bNOVA-(?:BEGIN|END)\b|"NovaSecurityShow"'
-reason = "Classes generated from the vendored StarRocks grammar and its drift markers; they go with the grammar at W5."
-removed_in = "W5"
+pattern = '`NOVA-BEGIN/END`'
+reason = "The gap analysis describes the removed StarRocks grammar and its drift markers as it was."
+removed_in = "never"
 
 [[tokens]]
 pattern = '\bnova\.(?:<database>|(?:notebook_examples|DOCS_QA_\w+)\b)'

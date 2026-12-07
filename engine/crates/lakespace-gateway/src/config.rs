@@ -104,6 +104,14 @@ pub struct PostgresReaderConfig {
     pub tenant: String,
     pub signing_key_id: String,
     pub signing_key: SecretSource,
+    /// The control-metadata database (`LAKESPACE_METADATA_DATABASE` in the
+    /// app); a connection to it is never vended.
+    #[serde(default = "default_metadata_database")]
+    pub metadata_database: String,
+}
+
+fn default_metadata_database() -> String {
+    "lakespace_control".into()
 }
 
 /// Where the AI functions are answered, and the limits of one statement

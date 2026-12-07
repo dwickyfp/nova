@@ -85,7 +85,7 @@ path and describe the request as complete.
 
 | State | Owner under the approved target |
 | --- | --- |
-| Durable LakeSpace control metadata | PostgreSQL 17, `nova_control.nova_meta` |
+| Durable LakeSpace control metadata | PostgreSQL 17, `lakespace_control.nova_meta` |
 | User authentication, roles, privileges and data policies | The PG user and policy stores in `nova_meta` |
 | Governed analytical data | The LakeSpace engine (Iceberg tables in the Polaris catalog) |
 | Stream changes | The source table's own commits on the gateway |

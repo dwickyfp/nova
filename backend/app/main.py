@@ -165,7 +165,7 @@ async def lifespan(app: FastAPI):
     role = settings.LAKESPACE_PROCESS_ROLE
     service = _service_label(role)
 
-    # Control metadata lives in nova_control. Admit this process only at the
+    # Control metadata lives in lakespace_control. Admit this process only at the
     # published schema and epoch, with its own workload login.
     metadata = await open_process_metadata(role)
     app.state.metadata = metadata

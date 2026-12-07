@@ -21,6 +21,7 @@ pub(crate) struct Broker {
     kid: String,
     tenant: String,
     source: VerifiedSettings,
+    metadata_database: String,
 }
 
 fn refused() -> LakeSpaceError {
@@ -48,9 +49,11 @@ impl Broker {
             || url.fragment().is_some()
             || settings.tenant.is_empty()
             || settings.signing_key_id.is_empty()
+            || settings.metadata_database.is_empty()
         {
             return Err(
-                "the PostgreSQL broker needs an HTTPS URL, tenant and signing key ID".into(),
+                "the PostgreSQL broker needs an HTTPS URL, tenant, signing key ID and metadata database"
+                    .into(),
             );
         }
         let roots = reqwest::Certificate::from_pem_bundle(
@@ -93,6 +96,7 @@ impl Broker {
             kid: settings.signing_key_id.clone(),
             tenant: settings.tenant.clone(),
             source,
+            metadata_database: settings.metadata_database.clone(),
         })
     }
 
@@ -118,7 +122,7 @@ impl Broker {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
             || database.is_empty()
-            || database.eq_ignore_ascii_case("nova_control")
+            || database.eq_ignore_ascii_case(&self.metadata_database)
             || !database
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'-' | b'.'))

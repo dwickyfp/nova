@@ -1,9 +1,10 @@
 import pytest
 
 from app.core.metadata_db import MetadataDatabase, MetadataPoolConfig, MetadataUnavailable
+from app.core.metadata_schema import metadata_database
 from app.modules.access_control.security_context import SecurityContext
 
-DSN = "host=localhost dbname=nova_control user=app password=canary sslmode=verify-full"
+DSN = "host=localhost dbname=lakespace_control user=app password=canary sslmode=verify-full"
 
 
 @pytest.mark.parametrize(
@@ -27,20 +28,40 @@ def test_pool_and_transaction_limits_cannot_be_disabled(change):
 @pytest.mark.parametrize(
     "dsn",
     [
-        "host=localhost dbname=nova_control sslmode=disable",
-        "host=localhost dbname=nova_control sslmode=require",
+        "host=localhost dbname=lakespace_control sslmode=disable",
+        "host=localhost dbname=lakespace_control sslmode=require",
         "host=localhost dbname=other_app sslmode=verify-full",
         "synthetic-invalid-canary",
-        "dbname=nova_control sslmode=verify-full",
-        "host=/tmp dbname=nova_control sslmode=verify-full",
-        "host=@local-socket dbname=nova_control sslmode=verify-full",
-        "host=localhost, dbname=nova_control sslmode=verify-full",
+        "dbname=lakespace_control sslmode=verify-full",
+        "host=/tmp dbname=lakespace_control sslmode=verify-full",
+        "host=@local-socket dbname=lakespace_control sslmode=verify-full",
+        "host=localhost, dbname=lakespace_control sslmode=verify-full",
     ],
 )
 def test_insecure_or_wrong_database_configuration_fails_without_secret_readback(dsn):
     with pytest.raises(ValueError) as caught:
         MetadataPoolConfig(dsn)
     assert dsn not in str(caught.value)
+
+
+def test_a_deployment_names_its_own_metadata_database(monkeypatch):
+    monkeypatch.setenv("LAKESPACE_METADATA_DATABASE", "acme_control")
+    assert metadata_database() == "acme_control"
+    MetadataPoolConfig(DSN.replace("lakespace_control", "acme_control"))
+    with pytest.raises(ValueError, match="must select the metadata database"):
+        MetadataPoolConfig(DSN)
+
+
+def test_the_metadata_database_defaults_to_lakespace_control(monkeypatch):
+    monkeypatch.delenv("LAKESPACE_METADATA_DATABASE", raising=False)
+    assert metadata_database() == "lakespace_control"
+
+
+@pytest.mark.parametrize("name", ["", "Control", "1control", "a-b", "a;b", "x" * 64])
+def test_an_invalid_metadata_database_name_is_refused(monkeypatch, name):
+    monkeypatch.setenv("LAKESPACE_METADATA_DATABASE", name)
+    with pytest.raises(ValueError, match="not a valid database name"):
+        metadata_database()
 
 
 def test_config_repr_does_not_include_connection_credentials():

@@ -112,7 +112,7 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
                 "environment": {
                     "POSTGRES_USER": "nova_fixture_owner",
                     "POSTGRES_PASSWORD": password,
-                    "POSTGRES_DB": "nova_control",
+                    "POSTGRES_DB": "lakespace_control",
                     "POSTGRES_INITDB_ARGS": "--data-checksums",
                 },
                 "ports": [f"127.0.0.1:{port}:5432"],
@@ -128,12 +128,12 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
                     "-c ssl_key_file=/run/nova-tls/key -c ssl_cert_file=/run/nova-tls/cert",
                 ],
                 "volumes": [
-                    "nova_control_pg:/var/lib/postgresql/data",
+                    "lakespace_control_pg:/var/lib/postgresql/data",
                     f"{directory}/server.key:/certs/server.key:ro",
                     f"{directory}/server.crt:/certs/server.crt:ro",
                 ],
                 "healthcheck": {
-                    "test": ["CMD-SHELL", "pg_isready -U nova_fixture_owner -d nova_control"],
+                    "test": ["CMD-SHELL", "pg_isready -U nova_fixture_owner -d lakespace_control"],
                     "interval": "2s",
                     "timeout": "3s",
                     "retries": 30,
@@ -141,12 +141,14 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
                 "logging": {"driver": "json-file", "options": {"max-size": "5m", "max-file": "2"}},
             },
         },
-        "volumes": {"nova_control_pg": {"name": "${COMPOSE_PROJECT_NAME}_nova_control_pg"}},
+        "volumes": {
+            "lakespace_control_pg": {"name": "${COMPOSE_PROJECT_NAME}_lakespace_control_pg"},
+        },
     }
     dsn = make_conninfo(
         host="localhost",
         port=str(port),
-        dbname="nova_control",
+        dbname="lakespace_control",
         user="nova_fixture_owner",
         password=password,
         sslmode="verify-full",

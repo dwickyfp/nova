@@ -132,7 +132,10 @@ impl Stack {
             self.engine_db(),
             POLARIS_DB.into(),
             "nova_engine".into(),
-            "nova_control".into(),
+            self.env
+                .get("LAKESPACE_METADATA_DATABASE")
+                .cloned()
+                .unwrap_or_else(|| "lakespace_control".into()),
             "postgres".into(),
             "template0".into(),
             "template1".into(),

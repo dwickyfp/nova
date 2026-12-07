@@ -46,7 +46,10 @@ class MetadataBootstrapSettings(BaseSettings):
 
 
 class MetadataRuntimeSettings(BaseSettings):
-    """Where application processes reach `nova_control` and which epoch they serve.
+    """Where application processes reach the metadata database and which epoch they serve.
+
+    The database is `lakespace_control` unless `LAKESPACE_METADATA_DATABASE` names
+    another (`app.core.metadata_schema.metadata_database`).
 
     Every process connects with its own workload login (`app.core.metadata_process`).
     Passwords come from exactly one of `LAKESPACE_METADATA_PASSWORDS` (a JSON object

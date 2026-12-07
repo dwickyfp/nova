@@ -308,12 +308,12 @@ SERVICE_UP = Gauge(
 )
 METADATA_READY = Gauge(
     "lakespace_metadata_ready",
-    "Whether this process can reach nova_control at its published schema and epoch.",
+    "Whether this process can reach lakespace_control at its published schema and epoch.",
     ("service",),
 )
 METADATA_WRITES_PAUSED = Gauge(
     "lakespace_metadata_writes_paused",
-    "Whether nova_control is frozen for maintenance, so metadata writes are refused.",
+    "Whether lakespace_control is frozen for maintenance, so metadata writes are refused.",
     ("service",),
 )
 SERVICE_HEARTBEAT = Gauge(

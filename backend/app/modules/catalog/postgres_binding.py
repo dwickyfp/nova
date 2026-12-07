@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.core.metadata_schema import metadata_database
 from app.modules.access_control.security_context import SecurityContext
 
 from .sources.base import Endpoint
@@ -27,7 +28,7 @@ class PostgresBinding:
     ) -> PostgresBinding:
         if (
             not endpoint.database
-            or endpoint.database.casefold() == "nova_control"
+            or endpoint.database.casefold() == metadata_database()
             or endpoint_revision < 1
             or not 1 <= endpoint.port <= 65535
         ):

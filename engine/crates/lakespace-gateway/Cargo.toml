@@ -45,7 +45,7 @@ tokio = { workspace = true, features = ["signal"] }
 tokio-stream = { workspace = true }
 # The engine object catalog (nova_engine.engine_objects).
 tokio-postgres = { workspace = true }
-# Verified TLS to the policy store (nova_control).
+# Verified TLS to the policy store (lakespace_control).
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 # TLS on the same rustls/aws-lc stack iceberg-rust already brings in.

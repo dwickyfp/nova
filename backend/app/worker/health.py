@@ -1,7 +1,7 @@
 """Container-local health of one worker role.
 
 Liveness (default): the role started and its heartbeat is fresh. ``--ready``
-also requires the role to reach ``nova_control`` at its published epoch.
+also requires the role to reach ``lakespace_control`` at its published epoch.
 """
 
 from __future__ import annotations
