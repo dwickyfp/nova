@@ -13,11 +13,13 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const createConnection = vi.fn()
 const createForeignCatalog = vi.fn()
+const createInternalCatalog = vi.fn()
 const setConnectionRoles = vi.fn()
 vi.mock('./api', async (original) => ({
   ...(await original<typeof import('./api')>()),
   createConnection: (...args: unknown[]) => createConnection(...args),
   createForeignCatalog: (...args: unknown[]) => createForeignCatalog(...args),
+  createInternalCatalog: (...args: unknown[]) => createInternalCatalog(...args),
   setConnectionRoles: (...args: unknown[]) => setConnectionRoles(...args),
 }))
 
@@ -37,6 +39,7 @@ const connection = (overrides: Partial<ConnectionSummary> = {}): ConnectionSumma
 beforeEach(() => {
   createConnection.mockReset()
   createForeignCatalog.mockReset()
+  createInternalCatalog.mockReset()
   setConnectionRoles.mockReset()
 })
 
@@ -177,30 +180,73 @@ describe('AddConnectionDialog', () => {
 })
 
 describe('AddCatalogDialog', () => {
-  it('registers a new connection, then the catalog over it', async () => {
-    createConnection.mockResolvedValue(connection({ name: 'shop_sr_conn', connector_type: 'starrocks' }))
-    createForeignCatalog.mockResolvedValue({ name: 'shop_sr' })
+  it('adds a LakeSpace (internal) catalog, the default, from a name alone', async () => {
+    createInternalCatalog.mockResolvedValue({ success: true })
     const onCreated = vi.fn()
     await render(
       <AddCatalogDialog open onOpenChange={() => {}} connections={[]} onCreated={onCreated} />
     )
-    await page.getByRole('radio', { name: 'StarRocks' }).click()
-    await page.getByLabelText('Catalog name').fill('shop_sr')
-    await page.getByLabelText('FE host').fill('sr-fe')
+    await expect.element(page.getByRole('radio', { name: 'LakeSpace (internal)' })).toBeChecked()
+    await expect.element(page.getByLabelText('Connection')).not.toBeInTheDocument()
+    await expect.element(page.getByLabelText('Host', { exact: true })).not.toBeInTheDocument()
+    await page.getByLabelText('Catalog name').fill('sales')
+    await page.getByRole('button', { name: 'Add catalog' }).click()
+
+    expect(createInternalCatalog).toHaveBeenCalledWith({ name: 'sales' })
+    expect(createConnection).not.toHaveBeenCalled()
+    expect(createForeignCatalog).not.toHaveBeenCalled()
+    expect(onCreated).toHaveBeenCalledWith('sales')
+  })
+
+  it('takes a lower-case name for an internal catalog', async () => {
+    await render(<AddCatalogDialog open onOpenChange={() => {}} connections={[]} />)
+    await page.getByLabelText('Catalog name').fill('Sales')
+    await expect
+      .element(page.getByText('Use lower-case letters, digits, and underscores', { exact: false }))
+      .toBeVisible()
+    await expect.element(page.getByRole('button', { name: 'Add catalog' })).toBeDisabled()
+  })
+
+  it('offers LakeSpace first, then StarRocks, PostgreSQL, Snowflake and Iceberg', async () => {
+    await render(<AddCatalogDialog open onOpenChange={() => {}} connections={[]} />)
+    const labels = (await page.getByRole('radio').all()).map((radio) =>
+      radio.element().getAttribute('id'),
+    )
+    expect(labels).toEqual([
+      'catalog-source-internal',
+      'catalog-source-starrocks',
+      'catalog-source-postgres',
+      'catalog-source-snowflake',
+      'catalog-source-iceberg',
+    ])
+  })
+
+  it('registers a new connection, then the catalog over it', async () => {
+    createConnection.mockResolvedValue(connection({ name: 'shop_pg_conn' }))
+    createForeignCatalog.mockResolvedValue({ name: 'shop_pg' })
+    const onCreated = vi.fn()
+    await render(
+      <AddCatalogDialog open onOpenChange={() => {}} connections={[]} onCreated={onCreated} />
+    )
+    await page.getByRole('radio', { name: 'PostgreSQL' }).click()
+    await page.getByLabelText('Catalog name').fill('shop_pg')
+    await page.getByLabelText('Host', { exact: true }).fill('pg-host')
+    await page.getByLabelText('Database', { exact: true }).fill('shop')
     await page.getByLabelText('Username', { exact: true }).fill('reader')
     await page.getByLabelText('Password', { exact: true }).fill('pw')
     await page.getByRole('button', { name: 'Add catalog' }).click()
 
     expect(createConnection).toHaveBeenCalledWith({
-      name: 'shop_sr_conn',
-      connector_type: 'starrocks',
-      endpoint: 'sr-fe',
+      name: 'shop_pg_conn',
+      connector_type: 'postgres',
+      endpoint: 'pg-host/shop',
       credentials: { username: 'reader', password: 'pw' },
     })
     expect(createForeignCatalog).toHaveBeenCalledWith({
-      name: 'shop_sr', connection: 'shop_sr_conn', comment: undefined,
+      name: 'shop_pg', connection: 'shop_pg_conn', comment: undefined,
     })
-    expect(onCreated).toHaveBeenCalledWith('shop_sr')
+    expect(createInternalCatalog).not.toHaveBeenCalled()
+    expect(onCreated).toHaveBeenCalledWith('shop_pg')
   })
 
   it('reuses an existing connection of the chosen type without new credentials', async () => {
@@ -231,6 +277,7 @@ describe('AddCatalogDialog', () => {
         initialConnection='missing'
       />
     )
+    await page.getByRole('radio', { name: 'PostgreSQL' }).click()
     // Falls back to a new connection: the address fields are shown.
     await expect.element(page.getByLabelText('Host', { exact: true })).toBeVisible()
     await expect.element(page.getByRole('button', { name: 'Add catalog' })).toBeDisabled()

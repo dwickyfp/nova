@@ -6,6 +6,8 @@ name is used.
 
 Endpoints:
   GET /catalogs                          → list catalogs with databases
+  POST /catalogs                         → create a LakeSpace (internal) catalog
+  POST /catalogs/{catalog}/databases     → create a database in a catalog
   GET /databases/{db}                    → all objects in a database
   GET /databases/{db}/tables/{table}     → table detail (columns)
   GET /databases/{db}/views/{view}       → view detail (columns, owner)
@@ -19,6 +21,7 @@ Endpoints:
 """
 
 import logging
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
@@ -27,8 +30,10 @@ from app.common.audit import write_audit_log
 from app.common.identifiers import InvalidIdentifierError, check_identifier
 from app.core.deps import get_current_user, get_user_connection
 from app.modules.access_control.service import AccessControlError
+from app.modules.catalog import visibility as catalog_visibility
 
 from .schemas import (
+    CreateCatalogRequest,
     CreateDatabaseRequest,
     DatabaseUsageResponse,
     FunctionInsightsResponse,
@@ -55,6 +60,76 @@ async def list_catalogs(
 ):
     """List the catalogs and databases the caller's active role can see."""
     return await explorer_service.get_catalogs(user)
+
+
+#: A name the engine gives its own catalog and lake folder as written.
+_CATALOG_NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
+_CATALOG_NAME_HINT = (
+    "Use lower-case letters, digits and underscores, starting with a letter "
+    "(at most 63 characters)."
+)
+
+#: What the engine says when the deployment has no internal catalog, and
+#: what the person creating one is told instead.
+_NO_INTERNAL_CATALOG = "no internal catalog configured"
+_NO_INTERNAL_CATALOG_DETAIL = (
+    "This deployment has no internal catalog set up, so LakeSpace (internal) "
+    "catalogs cannot be created. Ask an administrator to set it up."
+)
+
+
+@router.post("/catalogs", status_code=201)
+async def create_catalog(
+    body: CreateCatalogRequest,
+    user: CurrentUser,
+    conn: UserConnection,
+):
+    """Create a LakeSpace (internal) catalog on the caller's own session.
+
+    The catalog is a database of the engine (``CREATE DATABASE``) that the
+    deployment's own Iceberg catalog and lake storage serve: the request
+    carries a name only, and nothing about storage or credentials. The
+    engine decides who may (``CREATE DATABASE`` on the account) and grants
+    the creating role ``USAGE`` and ``CREATE SCHEMA`` on it.
+    """
+    name = body.name
+    if not _CATALOG_NAME.fullmatch(name):
+        raise HTTPException(status_code=400, detail=_CATALOG_NAME_HINT)
+    try:
+        async with conn.cursor() as cur:
+            await cur.execute(f"CREATE DATABASE {_quoted(name)}")
+    except Exception as exc:  # noqa: BLE001 - surfaced as a 400 with the engine message
+        await _audit_create_catalog(
+            user=user, name=name, status="ERROR", error_message=str(exc)
+        )
+        detail = (
+            _NO_INTERNAL_CATALOG_DETAIL if _NO_INTERNAL_CATALOG in str(exc) else str(exc)
+        )
+        raise HTTPException(status_code=400, detail=detail) from exc
+    await _audit_create_catalog(user=user, name=name, status="SUCCESS")
+    # Cached tree listings predate the catalog.
+    await catalog_visibility.bump()
+    return {"success": True, "name": name}
+
+
+async def _audit_create_catalog(
+    *, user: dict, name: str, status: str, error_message: str | None = None
+) -> None:
+    """Audit one create-catalog attempt. Best-effort: never fail the request."""
+    try:
+        await write_audit_log(
+            event_type="DDL",
+            user_name=user["username"],
+            action="CREATE",
+            object_type="CATALOG",
+            object_name=name,
+            status=status,
+            error_message=error_message,
+            database_name=name,
+            session_id=user.get("session_id"),
+        )
+    except Exception:  # noqa: BLE001 - audit is best-effort
+        log.exception("Could not write create-catalog audit entry")
 
 
 @router.post("/catalogs/{catalog}/databases")
@@ -98,6 +173,8 @@ async def create_database(
         catalog=catalog,
         status="SUCCESS",
     )
+    # Cached tree listings predate the database.
+    await catalog_visibility.bump()
     return {"success": True, "name": name}
 
 

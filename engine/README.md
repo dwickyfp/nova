@@ -177,6 +177,17 @@ in one JSON file, kept outside Git with the deployment's other files:
   `INSERT OVERWRITE` also needs `delete`. Everything else is
   refused (`LAKESPACE_PERMISSION_DENIED`) before the catalog is contacted. A
   database without `ddl_credential` takes no DDL.
+- `internal_catalog` lets `CREATE DATABASE d` make internal databases
+  ([DDL grammar §2](../docs/architecture/native-engine/grammar/ddl.md)):
+  `template` names a configured database whose catalog address, storage
+  settings and principals each new database uses; `management_uri` and
+  `admin_credential` (`id:secret` of a Polaris principal with
+  `service_admin`) make its Polaris catalog, `<catalog_prefix>d` (default
+  `lakespace_`), at `<lake_root>/d` with `storage_config` (without
+  `allowedLocations`); `catalog_roles` gives each principal role its catalog
+  role and privileges there. `lake_root` may not overlap a configured
+  database's. The databases are recorded in `nova_engine.internal_databases`
+  (migration `0037_internal_databases.sql`) and served by every gateway.
 - Native `MERGE INTO` supports equality keys joined by `AND`, one unconditional
   matched update or delete, and one unconditional unmatched insert. The caller
   needs unfiltered, unmasked read access to the target and the privilege for

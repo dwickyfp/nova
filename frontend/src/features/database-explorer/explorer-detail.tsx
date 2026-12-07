@@ -73,6 +73,8 @@ export function ExplorerDetail({
   dbCache,
   managedCatalogNames,
   onCreateCatalog,
+  onCreateDatabase,
+  databaseCatalogs,
   onDropCatalog,
   onRefreshMetadata,
   canRefreshMetadata = false,
@@ -99,6 +101,10 @@ export function ExplorerDetail({
   dbCache?: Map<string, DatabaseObjectsResponse>
   managedCatalogNames?: Set<string>
   onCreateCatalog?: () => void
+  /** Create a database in a LakeSpace (internal) catalog. */
+  onCreateDatabase?: (catalog: string) => void
+  /** The LakeSpace (internal) catalogs, which take Create database. */
+  databaseCatalogs?: Set<string>
   onDropCatalog?: (name: string) => void
   /** Present only for a security-admin role: re-sync one catalog's metadata. */
   onRefreshMetadata?: (name: string) => void
@@ -206,6 +212,11 @@ export function ExplorerDetail({
           onRefreshMetadata={onRefreshMetadata}
           canRefresh={canRefreshMetadata}
           onCreateCatalog={onCreateCatalog}
+          onCreateDatabase={
+            onCreateDatabase && databaseCatalogs?.has(catalogName)
+              ? () => onCreateDatabase(catalogName)
+              : undefined
+          }
           onDropCatalog={onDropCatalog}
           onOpenNode={onOpenNode}
           onQuery={onQuery}

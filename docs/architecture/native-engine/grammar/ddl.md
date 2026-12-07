@@ -85,10 +85,27 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   other schemas that read them, in one metadata commit. A schema's
   `RETENTION` is the default for its tables that set none. `SHOW SCHEMAS`
   reads the owner, comment and creation time of schemas LakeSpace made.
-- For locally provisioned catalogs, `CREATE DATABASE` and `DROP DATABASE` are
-  `LAKESPACE_FEATURE_UNSUPPORTED`. A database is a catalog the deployment
-  configures; creating one is control-plane provisioning, so NSQL-NAME-003
-  (a new database contains `public`) stays pending until that exists.
+- `CREATE DATABASE [IF NOT EXISTS] d` makes an internal database when the
+  gateway configures `internal_catalog`: a Polaris catalog of its own,
+  `<catalog_prefix>d` (default `lakespace_d`), allowed only the folder
+  `<lake_root>/d`, and served by the principals of the configured template
+  database. It needs `CREATE DATABASE` on the account; the creating role is
+  then granted `USAGE` and `CREATE SCHEMA` on it through the policy store
+  (a store that refuses leaves a notice; the database exists either way).
+  The name is lower case, `[a-z][a-z0-9_]{0,62}`. The row in
+  `nova_engine.internal_databases` (migration `0037_internal_databases.sql`)
+  holds the name, catalog and owner role, never an address or credential;
+  it is written `creating` before Polaris is touched and set `ready` once the
+  database is served, so a repeated create finishes an interrupted one. Every
+  gateway serves the `ready` rows at start and every 30 s after. A taken name
+  is `LAKESPACE_OBJECT_EXISTS` (a notice with `IF NOT EXISTS`). Without an
+  `internal_catalog` it is `LAKESPACE_FEATURE_UNSUPPORTED` with a message
+  that says so. `OR REPLACE` and properties are refused, and a new database
+  has no schema yet (NSQL-NAME-003, `public` in every new database, stays
+  pending). `DROP DATABASE` of a configured or internal database is
+  `LAKESPACE_FEATURE_UNSUPPORTED`; drop its schemas instead. `SHOW SCHEMAS`
+  lists a recorded schema to a role that owns it or holds `USAGE` on it,
+  even while it holds no table.
   `OR REPLACE`, `CLONE` and other properties on a schema are
   `LAKESPACE_FEATURE_UNSUPPORTED`.
 - Known limits: `UNDROP SCHEMA` is a follow-up. After `DROP SCHEMA ...
