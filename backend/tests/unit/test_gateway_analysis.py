@@ -240,6 +240,43 @@ async def test_native_worksheet_uses_only_the_callers_connection_catalog(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_a_binary_cell_reaches_the_worksheet_as_text(monkeypatch):
+    """``GET @stage/path`` answers with the file's bytes; the worksheet shows
+    them as the StarRocks path does: UTF-8 text, else ``0x`` hex, never raw
+    bytes in the JSON response."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+    from app.modules.query.repository import QueryResult
+
+    command = "GET @lake.public.landing/q4.csv"
+    _, payload = golden()
+    statement = payload["statements"][0]
+    statement["span"].update(start=0, end=len(command))
+    payload["statements"] = [statement]
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+    session.execute_worksheet.return_value = QueryResult(
+        columns=["path", "size", "content"],
+        rows=[["q4.csv", 8, b"id,name\n"], ["logo.png", 3, b"\x89PN"]],
+    )
+    monkeypatch.setattr(worksheet, "_execute", worksheet._execute.__wrapped__)
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    results = await worksheet.run_worksheet(
+        command, SecurityContext("alice", "analyst"), database="lake", schema=None,
+        max_rows=10, confirm=True, allow_stage_export=False,
+    )
+    assert results[0].result.rows == [["q4.csv", 8, "id,name\n"], ["logo.png", 3, "0x89504E"]]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "guard,confirm,code",
     [

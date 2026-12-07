@@ -72,6 +72,35 @@ List one folder (`FILES` is optional):
 LIST FILES @docs_qa_sql_files/incoming/;
 ```
 
+## Get one file
+
+On the LakeSpace engine, `GET` returns one file from a stage as one row: its
+`path` inside the stage, its `size` in bytes and its `content`.
+
+```sql
+GET @docs_qa_sql_files/new_orders.csv;
+```
+
+```text
+path            size  content
+new_orders.csv  131   order_id,customer_id,order_date,amount,status
+                      201,1,2026-06-01,55.00,new
+                      202,2,2026-06-02,18.75,new
+                      203,3,2026-06-02,99.90,shipped
+```
+
+A text file's content is shown as text. Any other file, such as a PDF or an
+image, is shown as hexadecimal starting with `0x`.
+
+- Your active role needs read access to the stage. A stage your role cannot
+  see is answered as if it did not exist.
+- The path names one file. A folder, a missing file, or a path with `.` or
+  `..` in it is refused.
+- A file larger than 2 MB is refused before it is read. Your administrator
+  can set a different limit.
+- To attach a stage file to a LakeStudio chat instead, use **Attach** >
+  **From a stage**. See [Attach files](/docs/studio/ask-questions#attach-files).
+
 ## Read a file
 
 ```sql
