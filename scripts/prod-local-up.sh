@@ -192,13 +192,17 @@ init_secrets() {
     '
 }
 
+schema_count() {  # the metadata migrations the loaded backend image carries
+  docker run --rm --network none --entrypoint python "lakespace-backend:$(state TAG)" -c \
+    'from app.core.metadata_schema import load_migrations; print(len(load_migrations()))'
+}
+
 render() {
   local tag schema cpus
   tag=$(state TAG)
   [[ -n $(state EPOCH) ]] || set_state EPOCH "$(uuidgen | tr 'A-Z' 'a-z')"
   [[ -n $(state DEPLOYMENT_ID) ]] || set_state DEPLOYMENT_ID "$(uuidgen | tr 'A-Z' 'a-z')"
-  schema=$(docker run --rm --network none --entrypoint python "lakespace-backend:$tag" -c \
-    'from app.core.metadata_schema import load_migrations; print(len(load_migrations()))')
+  schema=$(schema_count)
   cpus=$(docker info --format '{{.NCPU}}')
   # The host gateway as a container sees it: where sandboxes reach port 4406.
   gateway_ip=$(docker run --rm --network bridge --add-host h:host-gateway "$helper" \
@@ -217,6 +221,33 @@ render() {
 admin_sql() {
   compose exec -T lakespace-metadata-db sh -ec \
     'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U lakespace_control_admin -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tA "$@"' sh "$@"
+}
+
+migrate_schema() {
+  # The migrator applies new revisions to a published deployment only in
+  # maintenance (PG_MIGRATIONS.md). For an upgrade that brings revisions,
+  # writes close for the migration and reopen after it, on the same epoch.
+  # The migration is one transaction: on failure the schema is unchanged, so
+  # writes reopen before stopping. A fresh install (no state yet) and a
+  # deployment the owner left in maintenance are migrated as they are.
+  local state version maintenance published closed=false
+  state=$(admin_sql -F ' ' -c \
+    'SELECT schema_version, maintenance, metadata_epoch IS NOT NULL FROM nova_meta.deployment_state' \
+    2>/dev/null) || state=
+  read -r version maintenance published <<<"$state" || true
+  if [[ $published == t && $maintenance == f && $version -lt $(schema_count) ]]; then
+    say "metadata schema $version -> $(schema_count): writes close for the migration"
+    admin_sql -c 'UPDATE nova_meta.deployment_state SET maintenance = true' >/dev/null
+    closed=true
+  fi
+  if ! compose run --rm lakespace-metadata-migrate >/dev/null; then
+    $closed && admin_sql -c 'UPDATE nova_meta.deployment_state SET maintenance = false' >/dev/null
+    die "the metadata migration failed; the schema is unchanged"
+  fi
+  if $closed; then
+    admin_sql -c 'UPDATE nova_meta.deployment_state SET maintenance = false' >/dev/null
+    say "metadata schema at $(schema_count); writes open again"
+  fi
 }
 
 publish_epoch() {
@@ -381,7 +412,7 @@ up() {
   compose up lakespace-config --exit-code-from lakespace-config >/dev/null
   migrate_object_store
   compose up -d --wait lakespace-metadata-db
-  compose run --rm lakespace-metadata-migrate >/dev/null
+  migrate_schema
   publish_epoch
   compose up -d --wait --wait-timeout 900
   first_admin

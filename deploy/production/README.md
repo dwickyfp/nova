@@ -75,6 +75,21 @@ file:
 
 Its secrets already name that database, and nothing renames it.
 
+A release that brings new metadata revisions migrates only in maintenance
+([PG_MIGRATIONS.md](../../docs/architecture/production-refactor/PG_MIGRATIONS.md));
+on a published deployment the migrator otherwise refuses with
+`MetadataSchemaMismatch`. Close writes, migrate, and reopen them on the same
+epoch:
+
+```sh
+docker compose exec -T lakespace-metadata-db sh -c 'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql -U lakespace_control_admin -d "$POSTGRES_DB" -c "UPDATE nova_meta.deployment_state SET maintenance = true"'
+docker compose run --rm lakespace-metadata-migrate
+docker compose exec -T lakespace-metadata-db sh -c 'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql -U lakespace_control_admin -d "$POSTGRES_DB" -c "UPDATE nova_meta.deployment_state SET maintenance = false"'
+```
+
+The migration is one transaction: if it fails the schema is unchanged, and
+writes can reopen on the old release.
+
 Keep the original Compose project name. Each volume declares its physical name from
 that project name and its original suffix. Compare the resolved volume definitions
 of the deployed file and its replacement before switching. Existing engine certificates
@@ -278,6 +293,9 @@ What `up` does:
 - First start: the schema, the epoch (`initialize-epoch`, or a direct update
   on images that predate it), every service healthy, the first administrator
   `admin`, and the worker account `lakespace_worker` with its own role.
+- Upgrade: the same steps on the existing volumes. When the new images bring
+  metadata revisions, writes close for the migration and reopen after it on
+  the same epoch (reopened also when the migration fails).
 - `check`: every service healthy, the UI and the API answer through the
   edge, and a governed gateway session runs `SELECT 1`.
 
