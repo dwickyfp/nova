@@ -155,7 +155,8 @@ async def test_a_task_made_in_a_worksheet_is_listed_with_its_graph(graph) -> Non
     assert (summary.root_task, summary.node_count, summary.owner_role, summary.can_run) == (
         "nightly", 2, "builder", True
     )
-    assert (summary.schedule_kind, summary.lifecycle_state) == ("interval", "STARTED")
+    # A gateway task is created suspended.
+    assert (summary.schedule_kind, summary.lifecycle_state) == ("interval", "SUSPENDED")
     # The task after the root is a node of its graph, not a graph of its own.
     assert not any(g.graph_id == graph["child"] for g in listed.graphs)
 
@@ -191,18 +192,23 @@ async def test_run_now_runs_the_graph_on_the_gateway_and_lists_the_run(graph) ->
     assert (detail.run.graph_id, detail.run.state) == (graph["graph_id"], "success")
 
 
-async def test_suspend_resume_and_delete_go_through_the_gateway(graph) -> None:
+async def test_resume_suspend_and_delete_go_through_the_gateway(graph) -> None:
+    async def listed_state() -> str:
+        listed = await router.list_graphs(_builder())
+        return next(
+            g for g in listed.graphs if g.graph_id == graph["graph_id"]
+        ).lifecycle_state
+
+    resumed = await router.set_graph_lifecycle(
+        graph["graph_id"], schemas.LifecycleRequest(state="STARTED"), _builder()
+    )
+    assert resumed.lifecycle_state == "STARTED"
+    assert await listed_state() == "STARTED"
     suspended = await router.set_graph_lifecycle(
         graph["graph_id"], schemas.LifecycleRequest(state="SUSPENDED"), _builder()
     )
     assert suspended.lifecycle_state == "SUSPENDED"
-    listed = await router.list_graphs(_builder())
-    assert next(
-        g for g in listed.graphs if g.graph_id == graph["graph_id"]
-    ).lifecycle_state == "SUSPENDED"
-    await router.set_graph_lifecycle(
-        graph["graph_id"], schemas.LifecycleRequest(state="STARTED"), _builder()
-    )
+    assert await listed_state() == "SUSPENDED"
 
     dropped = await router.drop_graph(graph["graph_id"], _builder())
     assert dropped.dropped == ["publish", "nightly"]
