@@ -202,12 +202,13 @@ unchanged on a laptop, with every owner value generated locally. It is for
 trying the product through its UI, not a production deployment.
 
 ```sh
-scripts/prod-local-up.sh up       # first time, and after a new image run
+scripts/prod-local-up.sh up       # first time
+LAKESPACE_IMAGES_RUN=<run id> scripts/prod-local-up.sh upgrade   # new images, data kept
 scripts/prod-local-up.sh status
 scripts/prod-local-up.sh check
 scripts/prod-local-up.sh stop     # data stays in the volumes
 scripts/prod-local-up.sh start
-scripts/prod-local-up.sh destroy --yes   # removes the volumes too
+scripts/prod-local-up.sh destroy --yes   # deletes every volume and all data
 ```
 
 What `up` does:

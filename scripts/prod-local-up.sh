@@ -3,6 +3,8 @@
 # machine, with every value an owner would supply generated locally.
 #
 #   scripts/prod-local-up.sh up        init, load or build images, start, wait, check
+#   scripts/prod-local-up.sh upgrade   new images in place: keeps every volume and the
+#                                      admin password; migrates, reruns the bootstraps
 #   scripts/prod-local-up.sh status    the services and their health
 #   scripts/prod-local-up.sh check     the local full-stack check
 #   scripts/prod-local-up.sh stop      stop every container; data stays
@@ -272,7 +274,18 @@ check() {
     die "the API did not answer through the edge"
   # The gateway: a governed session as the worker account, over the
   # engine's TLS, with the app's identity assertion.
-  in_web python - "$worker" <<'PY' || die "the gateway session failed"
+  # The gateway reads new users from the policy store within seconds.
+  local try
+  for try in 1 2 3 4 5 6; do
+    gateway_session && break
+    (( try < 6 )) || die "the gateway session failed"
+    sleep 10
+  done
+  say "check passed: every service healthy, the UI, the API and a gateway session answer"
+}
+
+gateway_session() {
+  in_web python - "$worker" <<'PY' 2>/dev/null
 import sys
 from pathlib import Path
 from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
@@ -284,7 +297,6 @@ with client.open_session(sign_assertion(key, principal=worker, role=worker, secu
     rows = [row for batch in session.query("SELECT 1 AS ok").batches for row in batch.to_pylist()]
 assert rows == [{"ok": 1}], rows
 PY
-  say "check passed: every service healthy, the UI, the API and a gateway session answer"
 }
 
 # ── commands ──────────────────────────────────────────────────────────
@@ -308,8 +320,15 @@ up() {
   say "ready: https://$host:$https_port (trust $dir/local-ca/ca.crt; see deploy/production/README.md)"
 }
 
+upgrade() {
+  [[ -s $dir/admin-password && -s $dir/local.state ]] ||
+    die "no local deployment in $dir to upgrade; run up first"
+  up "$@"
+}
+
 case ${1:-} in
   up) shift; up "$@" ;;
+  upgrade) shift; upgrade "$@" ;;
   status) compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Status}}' ;;
   check) check ;;
   stop) compose stop ;;
