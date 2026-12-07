@@ -256,7 +256,7 @@ class QueryResponse(BaseModel):
     total_ms: float | None = None
     engine_ms: float | None = None
     #: Time from sending the statement to the last row, and the part of it
-    #: spent reading rows; the rest of ``total_ms`` is Nova's own work (parse,
+    #: spent reading rows; the rest of ``total_ms`` is LakeSpace's own work (parse,
     #: bind, policy and rewrite), reported as ``nova_ms``.
     engine_roundtrip_ms: float | None = None
     fetch_ms: float | None = None
@@ -271,7 +271,7 @@ class QueryResponse(BaseModel):
     vertical: bool = False
     #: The engine's record of the statement (``DESCRIBE QUERY``): rows scanned,
     #: bytes read, estimated rows, peak memory, pool, kind, state and times.
-    #: Only on the Nova engine, and None whenever the record cannot be read.
+    #: Only on the LakeSpace engine, and None whenever the record cannot be read.
     statistics: QueryStatistics | None = None
 
 
@@ -356,7 +356,7 @@ async def _switch_role(req: QueryRequest, user: dict, requested_role: str) -> li
 
 
 async def _statement_statistics(user: dict, results: list) -> dict[str, dict]:
-    """The engine records of the statements that ran, on the Nova engine only.
+    """The engine records of the statements that ran, on the LakeSpace engine only.
 
     Read after execution as the caller; never fails the request.
     """

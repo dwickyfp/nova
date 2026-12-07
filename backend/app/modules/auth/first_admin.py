@@ -58,6 +58,18 @@ def _write_secret(path: Path, password: str) -> None:
         out.write(password + "\n")
 
 
+def generate_password() -> str:
+    """A random first password the user store accepts.
+
+    ``token_urlsafe(24)`` is 32 characters; about one in 230 has no digit,
+    which the password rule refuses, so such a draw is drawn again.
+    """
+    while True:
+        password = secrets.token_urlsafe(24)
+        if any(character.isdigit() for character in password):
+            return password
+
+
 async def create_first_admin(
     name: str, password_out: Path, transaction: Transaction,
 ) -> dict[str, Any]:
@@ -80,7 +92,7 @@ async def create_first_admin(
             )
         if password_out.exists():
             raise FirstAdminRefused(f"{password_out} exists; name a new file")
-        password = secrets.token_urlsafe(24)
+        password = generate_password()
         await users.create_user(
             name, roles=[ROLE], default_role=ROLE, password=password,
             must_change_password=True,

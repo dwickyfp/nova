@@ -26,7 +26,7 @@ from .dataset_service import NativeDatasetService
 
 MAX_FIELDS = 200
 INSTRUCTIONS = (
-    "You write one calculated field in Nova's calculation language for a dashboard. "
+    "You write one calculated field in LakeSpace's calculation language for a dashboard. "
     "Reference fields in square brackets, exactly as named, for example [net_revenue]. "
     "Use only the listed fields and functions. Text literals use double quotes. "
     "Conditions use IF ... THEN ... ELSE ... END. Aggregate with SUM, AVG, COUNT, COUNTD, "
