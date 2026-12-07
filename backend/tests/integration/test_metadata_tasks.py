@@ -415,7 +415,6 @@ async def test_process_factory_reserves_due_tasks_under_its_live_pg_lease(tasks,
     from app.modules.query_autopilot import jobs as autopilot_jobs
     from app.modules.task_orchestration import stream_triggers
     from app.modules.task_orchestration.repository import task_orchestration_repository
-    from app.modules.task_orchestration.scheduler import SchedulerTick
     from app.modules.task_orchestration.service import build_scheduler_service
 
     await create_task(tasks, schedule_expr="EVERY(INTERVAL 1 SECOND)")
@@ -424,7 +423,6 @@ async def test_process_factory_reserves_due_tasks_under_its_live_pg_lease(tasks,
         task_orchestration_repository, "get_engine_timezone", AsyncMock(return_value="UTC"),
     )
     monkeypatch.setattr(stream_triggers, "plan_stream_triggers", AsyncMock(return_value=[]))
-    monkeypatch.setattr(SchedulerTick, "_maintain_streams", AsyncMock())
     monkeypatch.setattr(autopilot_jobs, "schedule_due_jobs", AsyncMock())
     transport = AsyncMock()
     database = MetadataDatabase(tasks.environment.role_config("nova_meta_scheduler"))

@@ -8,8 +8,7 @@ data it records: there is no separate journal to keep in step. A consuming
 ``INSERT`` moves the offset once its write is verified committed, through the
 gateway's claimed batches (``lakespace-gateway/src/consume.rs``).
 
-The app's own journal, capture and stream writer serve StarRocks only. On
-LakeSpace the Streams API reads ``SHOW STREAMS`` in the caller's own gateway
+The Streams API reads ``SHOW STREAMS`` in the caller's own gateway
 session, signed in by identity under the active role, so the gateway decides
 which streams the role may see. The gateway keeps no consumption history the
 app can read, so that route is refused rather than answered empty.
@@ -28,13 +27,11 @@ NO_CONSUMPTION_HISTORY = (
     "Consumption history is not available yet on LakeSpace. SHOW STREAMS shows each "
     "stream's offset and the commits waiting to be consumed"
 )
-#: The answer to the app's stream writer on LakeSpace.
-NO_APP_JOURNAL = (
-    "On LakeSpace a stream's changes are its source table's own commits; the app's "
-    "stream journal and writer serve StarRocks only"
+#: The answer to the change insights on LakeSpace.
+NO_CHANGE_INSIGHTS = (
+    "Change counts by kind are not available yet on LakeSpace. A stream's status shows "
+    "the source commits waiting to be consumed"
 )
-
-
 def _quote(part: str, field: str) -> str:
     return '"' + check_identifier(part, field=field).replace('"', '""') + '"'
 

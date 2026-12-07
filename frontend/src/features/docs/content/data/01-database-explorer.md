@@ -157,14 +157,11 @@ metrics, dimensions, tables, owner, version and popularity. The **Metrics**,
 **Dimensions** and **YAML** tabs show its definition. **Query** asks Astro what
 you can ask with it, and **Open in Semantic Views** opens it for editing.
 
-A **stream** opens on **Insights**: **Changes waiting** (rows inserted,
-updated and deleted since the last consume), **Consumed by** (the task that
-reads it, its runs today, the rows it applied today and its last run),
-**Changes per hour** over the last 24 hours and its **Bookmark** (offset,
-source version, when it goes stale if nobody reads it, and whether the source
-table has row filters or masks). **Read changes** opens a query on it; the
-**Changes waiting**, **Consumers** and **DDL** tabs show the waiting totals,
-every recent consume and its statement.
+A **stream** opens on **Insights**: its **Bookmark** (the offset, the source
+table's current version and how many writes to the source are waiting) and
+**Consumed by** (the task that reads it and its last run). Counts of waiting
+rows by kind, changes per hour and past consumes are not available yet.
+**Read changes** opens a query on it, and the **DDL** tab shows its statement.
 
 A **pipe** opens on **Insights** for the last 7 days: **Files** (loaded,
 waiting and failed, and files loaded per day), **Last error** with **Retry

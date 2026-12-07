@@ -242,17 +242,6 @@ async def test_lakespace_signs_the_trigger_check_into_act(monkeypatch) -> None:
 # ── the scheduler and the worker ────────────────────────────────────────
 
 
-@pytest.fixture
-def no_app_registry(monkeypatch):
-    from app.modules.streams.service import stream_service
-
-    async def refuse(*_args, **_kwargs):
-        raise AssertionError("the app's stream registry was read for a gateway stream")
-
-    for name in ("trigger_state", "has_data", "current", "authorize_read"):
-        monkeypatch.setattr(stream_service, name, refuse)
-
-
 async def _plan(task):
     from app.modules.task_orchestration.stream_triggers import plan_stream_triggers
 
@@ -261,7 +250,7 @@ async def _plan(task):
 
 
 async def test_the_scheduler_starts_a_run_when_the_gateway_stream_has_data(
-    monkeypatch, worker_account, no_app_registry,
+    monkeypatch, worker_account,
 ) -> None:
     session = _Session([_row()])
     engine = _engine(monkeypatch, session)
@@ -277,7 +266,7 @@ async def test_the_scheduler_starts_a_run_when_the_gateway_stream_has_data(
 
 
 async def test_the_scheduler_starts_nothing_without_data_or_when_it_cannot_check(
-    monkeypatch, worker_account, no_app_registry,
+    monkeypatch, worker_account,
 ) -> None:
     _engine(monkeypatch, _Session([_row(pending_commits=0)]))
     assert await _plan(_task()) == []
@@ -288,20 +277,20 @@ async def test_the_scheduler_starts_nothing_without_data_or_when_it_cannot_check
 
 
 async def test_the_worker_checks_the_condition_as_the_owner_before_a_run(
-    monkeypatch, worker_account, no_app_registry,
+    monkeypatch, worker_account,
 ) -> None:
     from app.modules.task_orchestration.worker import _stream_when_allows
 
     engine = _engine(monkeypatch, _Session([_row()]))
-    assert await _stream_when_allows(_task(), "alice")
+    assert await _stream_when_allows(_task())
     assert engine.service[0]["acting_as"] == ActingAs(
         "alice", "analyst", "task:t1", stream_trigger_check=True
     )
     _engine(monkeypatch, _Session([_row(pending_commits=0)]))
-    assert not await _stream_when_allows(_task(), "alice")
+    assert not await _stream_when_allows(_task())
     _engine(monkeypatch, _Session([_row(state="STALE")]))
     with pytest.raises(StreamError):
-        await _stream_when_allows(_task(), "alice")
+        await _stream_when_allows(_task())
 
 
 async def test_a_task_with_a_gateway_condition_and_no_sql_text_is_still_checked(
@@ -311,8 +300,8 @@ async def test_a_task_with_a_gateway_condition_and_no_sql_text_is_still_checked(
 
     checked: list[str] = []
 
-    async def allows(task, owner):
-        checked.append(owner)
+    async def allows(task):
+        checked.append(task["created_by"])
         return False
 
     finalized: list[str] = []
@@ -331,7 +320,7 @@ async def test_a_task_with_a_gateway_condition_and_no_sql_text_is_still_checked(
 
 
 async def test_create_task_binds_the_gateway_stream_as_the_creator(
-    monkeypatch, no_app_registry,
+    monkeypatch,
 ) -> None:
     from app.modules.task_orchestration.ddl import LoweredTask
     from app.modules.task_orchestration.gateway_ddl import _gateway_stream_binder

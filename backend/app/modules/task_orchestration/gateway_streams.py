@@ -37,6 +37,11 @@ from app.modules.streams.schemas import StreamError
 #: ``CREATE TASK`` rather than quoted, so the name the task stores is the
 #: name ``SHOW STREAMS`` lists.
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+#: A task whose ``WHEN`` is bound to something other than a gateway stream
+#: (one created against the retired StarRocks stream registry).
+NOT_A_LAKESPACE_STREAM = (
+    "the task's WHEN names a stream from before LakeSpace streams; create the task again"
+)
 #: The prefix of a gateway stream's bound identity in a task's ``WHEN``.
 IDENTITY_PREFIX = "lakespace:"
 

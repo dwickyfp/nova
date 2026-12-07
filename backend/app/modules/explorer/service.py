@@ -618,16 +618,14 @@ def _snapshot(row: tuple) -> TableSnapshot | None:
 
 
 async def _visible_streams(user: dict, database: str) -> list[dict]:
-    """Streams in ``database`` whose source the caller may read (the Streams rule)."""
+    """Streams in ``database`` the caller's role may see, from the gateway's
+    ``SHOW STREAMS`` in the caller's own session."""
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.streams import gateway as streams
     from app.modules.streams.schemas import StreamError
-    from app.modules.streams.service import stream_caller, stream_service
 
-    caller = stream_caller(
-        str(user.get("username") or ""), user.get("active_role"),
-        int(user.get("security_context_version") or 1),
-    )
     try:
-        rows = await stream_service.list_streams(database, caller)
+        rows = await streams.list_streams(database, SecurityContext.from_session(user))
     except StreamError:
         return []
     except Exception:  # noqa: BLE001 - the tree still lists every other kind
