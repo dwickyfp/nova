@@ -177,6 +177,33 @@ async def test_sign_in_uses_the_user_store_and_the_gateway(gateway, sessions, si
     assert sessions.stored_passwords == [""]  # the session holds no password (D3.3)
 
 
+async def test_an_administrator_session_carries_the_application_role_name(
+    gateway, sessions, signs_in
+) -> None:
+    """The store keeps ``accountadmin`` folded; the session names it
+    ``ACCOUNTADMIN`` so role gates and metadata grants match, and the gateway
+    still receives the folded name."""
+    state, _ = signs_in
+    state["outcome"] = StoredUser("ada", frozenset({"accountadmin", "public"}), "accountadmin",
+                                  False)
+    result = await AuthService().login("ada", PASSWORD)
+
+    assert result["roles"] == ["ACCOUNTADMIN", "public"]
+    assert result["active_role"] == result["default_role"] == "ACCOUNTADMIN"
+    assert sessions.created[0]["active_role"] == "ACCOUNTADMIN"
+    [probe] = gateway.opened
+    assert probe.active_role == "accountadmin"
+
+
+def test_only_built_in_roles_change_their_session_name() -> None:
+    from app.modules.auth.user_store import session_role
+
+    assert session_role("accountadmin") == "ACCOUNTADMIN"
+    assert session_role("securityadmin") == "SECURITYADMIN"
+    assert session_role("analyst") == "analyst"
+    assert session_role("security_admin") == "security_admin"
+
+
 async def test_a_refused_password_creates_no_session(gateway, sessions, signs_in) -> None:
     signs_in[0]["outcome"] = SignInRefused()
     with pytest.raises(InvalidCredentialsError) as refused:
