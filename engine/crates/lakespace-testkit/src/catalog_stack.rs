@@ -107,8 +107,8 @@ impl CatalogStack {
         serde_json::json!({
             "storageType": "S3",
             "endpoint": self.s3_endpoint(),
-            "endpointInternal": "http://minio:9000",
-            "stsEndpoint": "http://minio:9000",
+            "endpointInternal": "http://object-store:9000",
+            "stsEndpoint": "http://object-store:9000",
             "stsUnavailable": false,
             "pathStyleAccess": true,
             "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
@@ -117,7 +117,7 @@ impl CatalogStack {
         })
     }
 
-    /// The lake's S3 endpoint, which also answers STS (MinIO).
+    /// The lake's S3 endpoint, which also answers STS.
     pub fn s3_endpoint(&self) -> String {
         self.get("LAKESPACE_CATALOG_S3_ENDPOINT")
     }
