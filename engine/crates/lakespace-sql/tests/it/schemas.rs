@@ -344,31 +344,23 @@ impl InternalDatabases for Internal {
     }
 }
 
-/// Runs `sql` as `role` with internal databases; returns the result, the
-/// notice, the databases made and the session's databases afterwards.
-fn run_internal(
-    role: &str,
-    sql: &str,
-) -> (
+/// The result, the notice, the databases made (with their owner role) and
+/// the session's databases afterwards.
+type InternalRun = (
     Result<Vec<RecordBatch>>,
     Option<String>,
     Vec<(String, String)>,
     Vec<String>,
-) {
+);
+
+/// Runs `sql` as `role` with internal databases; returns the result, the
+/// notice, the databases made and the session's databases afterwards.
+fn run_internal(role: &str, sql: &str) -> InternalRun {
     run_with_internal(role, sql, &[])
 }
 
 /// As [`run_internal`], with the internal databases `served` made before.
-fn run_with_internal(
-    role: &str,
-    sql: &str,
-    served: &[&str],
-) -> (
-    Result<Vec<RecordBatch>>,
-    Option<String>,
-    Vec<(String, String)>,
-    Vec<String>,
-) {
+fn run_with_internal(role: &str, sql: &str, served: &[&str]) -> InternalRun {
     let (role, sql) = (role.to_owned(), sql.to_owned());
     let served: Vec<(String, String)> = served
         .iter()
