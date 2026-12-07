@@ -57,7 +57,6 @@ from app.modules.llm_functions.engine_api import router as llm_engine_router
 from app.modules.llm_functions.gateway import llm_gateway
 from app.modules.llm_functions.gateway import router as llm_gateway_router
 from app.modules.llm_functions.router import router as llm_fn_router
-from app.modules.migration.router import router as migration_router
 from app.modules.ml_engine.engine_api import router as ml_engine_api_router
 from app.modules.ml_engine.internal_router import router as ml_internal_router
 from app.modules.ml_engine.router import router as ml_router
@@ -404,7 +403,6 @@ def create_app() -> FastAPI:
         tags=["external-catalogs"],
     )
     # Phase 11 — Migration Connector: assess, dry-run, plan, and execute.
-    app.include_router(migration_router, prefix=f"{prefix}/migration", tags=["migration"])
 
     # Static files for Java UDFs
     udf_dir = os.path.join(os.path.dirname(__file__), "static", "udf")

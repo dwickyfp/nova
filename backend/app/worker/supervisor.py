@@ -10,7 +10,6 @@ import sys
 
 METRICS_SERVICES = {
     "task": "worker",
-    "ingestion": "ingestion-worker",
     "ml": "ml-worker",
     "notebook": "notebook-worker",
     "automation": "automation-worker",

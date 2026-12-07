@@ -332,22 +332,6 @@ services:
       retries: 3
       start_period: 60s
 
-  lakespace-ingestion-worker:
-    <<: *worker
-    command: ["python", "-m", "app.worker", "--role", "ingestion"]
-    environment:
-      <<: *app-environment
-      LAKESPACE_METADATA_PASSWORDS_FILE: /run/secrets/metadata_login_ingestion
-      LAKESPACE_SECRETS: *app-secrets
-      LAKESPACE_SECRET_FILES: metadata_login_ingestion
-    secrets: [metadata_login_ingestion, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
-    healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "ingestion", "--ready"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-
   lakespace-ml-worker:
     <<: *worker
     command: ["python", "-m", "app.worker", "--role", "ml"]
@@ -1033,7 +1017,6 @@ secrets:
   metadata_login_proxy: { file: ./secrets/metadata_login_proxy }
   metadata_login_scheduler: { file: ./secrets/metadata_login_scheduler }
   metadata_login_task: { file: ./secrets/metadata_login_task }
-  metadata_login_ingestion: { file: ./secrets/metadata_login_ingestion }
   metadata_login_ml: { file: ./secrets/metadata_login_ml }
   metadata_login_notebook: { file: ./secrets/metadata_login_notebook }
   metadata_login_automation: { file: ./secrets/metadata_login_automation }

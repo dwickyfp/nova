@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 from dataclasses import dataclass, field
@@ -35,7 +36,6 @@ from app.core.config import settings
 from app.core.metadata_db import MetadataConflict, MetadataOutcomeUnknown
 from app.core.security import decrypt_password, encrypt_password
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.migration.jobs import session_fingerprint
 from app.modules.ml_engine.execution import progress
 from app.modules.ml_engine.metadata_repository import MLMetadataRepository
 
@@ -66,6 +66,11 @@ REQUEST_FIELDS = (
     "frequency",
     "mode",
 )
+
+
+def session_fingerprint(session_id: str) -> str:
+    """A keyed hash of the session id: jobs bind to a session without storing it."""
+    return hmac.new(settings.SECRET_KEY.encode(), session_id.encode(), hashlib.sha256).hexdigest()
 
 
 class MLJobUnavailable(RuntimeError):

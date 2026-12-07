@@ -39,7 +39,7 @@ def test_only_delegating_roles_require_impersonation(role, monkeypatch):
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_PASSWORD", "")
     with pytest.raises(RuntimeError, match="credentials"):
         entry.validate_role(role)
-    for other in {"ml", "ingestion", "notebook", "autopilot"}:
+    for other in {"ml", "notebook", "autopilot"}:
         entry.validate_role(other)
 
 

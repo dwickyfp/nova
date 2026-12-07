@@ -25,8 +25,8 @@ gauges from another process cannot hide a stopped scheduler or worker.
 
 The existing `dev.sh` runs the API, scheduler and a launcher supervising seven
 workload processes on the host. The observability stack scrapes them via
-`host.docker.internal`: API 8000, scheduler 9101, task 9102, ingestion 9105,
-ML 9106, notebook 9107, automation 9108 and autopilot 9109, maintenance 9110. Docker Desktop or
+`host.docker.internal`: API 8000, scheduler 9101, task 9102, ML 9106,
+notebook 9107, automation 9108, autopilot 9109, maintenance 9110 and outbox 9111. Docker Desktop or
 OrbStack must make this hostname available inside containers.
 
 1. Set `GRAFANA_ADMIN_PASSWORD` to a unique value in `docker/.env`. Keep the

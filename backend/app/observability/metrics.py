@@ -326,7 +326,6 @@ _DEFAULT_PORTS = {
     "worker": 9102,
     "agent-worker": 9103,
     "proxy": 9104,
-    "ingestion-worker": 9105,
     "ml-worker": 9106,
     "notebook-worker": 9107,
     "automation-worker": 9108,

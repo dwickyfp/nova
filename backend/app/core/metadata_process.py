@@ -47,7 +47,6 @@ PROCESS_WORKLOADS: Mapping[str, str] = MappingProxyType({
     "proxy": "nova_meta_proxy",
     "scheduler": "nova_meta_scheduler",
     "task": "nova_meta_task",
-    "ingestion": "nova_meta_ingestion",
     "ml": "nova_meta_ml",
     "notebook": "nova_meta_notebook",
     "automation": "nova_meta_automation",

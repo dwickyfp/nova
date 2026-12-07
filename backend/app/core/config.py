@@ -234,23 +234,6 @@ class Settings(BaseSettings):
     #: FE-config surface is unavailable.
     WORKER_MAX_CONSECUTIVE_FAIL_COUNT: int = 10
 
-    # --- Migration connector (Phase 11) ---
-    # Path to the operator-provided ``starrocks-cluster-sync`` binary. LakeSpace
-    # never bundles or redistributes it (its license is undeclared), so the
-    # operator installs it and points this at the executable. Empty means "not
-    # configured"; the connector reports a typed, non-fatal error rather than
-    # guessing a location.
-    MIGRATION_CLUSTER_SYNC_BINARY: str = ""
-
-    # Whether the execute endpoint also requires the caller to pass the exact
-    # target database name as a second confirmation (guards a mis-typed run).
-    MIGRATION_EXECUTE_REQUIRE_CONFIRMATION: bool = True
-
-    # Whether execute runs the privilege/storage preflight first and refuses on a
-    # missing privilege. On by default: a migration that half-applies because the
-    # caller lacked CREATE TABLE is worse than a refusal with the missing grant.
-    MIGRATION_EXECUTE_PREFLIGHT: bool = True
-
     # --- Security ---
     # No default on purpose (NOVA-108): the environment must supply real keys,
     # and startup fails loudly if it does not. A shipped default would be a
