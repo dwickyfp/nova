@@ -21,10 +21,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.common.identifiers import InvalidIdentifierError
 from app.core.exceptions import StarRocksError
 from app.modules.access_control.role_activation import RoleActivationError, RoleAssignments
-from app.sql_frontend.engine import gateway, nova
+from app.sql_frontend.engine import gateway, lakespace
 from app.sql_frontend.engine.assertion import AssertionKey
 from app.sql_frontend.engine.gateway import GatewayClient
-from app.sql_frontend.engine.nova import NovaSession, open_nova_session
+from app.sql_frontend.engine.lakespace import LakeSpaceSession, open_lakespace_session
 from app.sql_frontend.engine.port import ActingAs, EngineSession, ServicePrincipalRefused
 from tests.unit.test_gateway_client import FakeGateway, _read_field, _unpack
 
@@ -142,8 +142,8 @@ def client(server):
 
 
 @pytest.fixture
-def session(server, client) -> NovaSession:
-    return NovaSession("alice", "ANALYST", client.open_session(server.accepted_assertion))
+def session(server, client) -> LakeSpaceSession:
+    return LakeSpaceSession("alice", "ANALYST", client.open_session(server.accepted_assertion))
 
 
 class Sink:
@@ -284,7 +284,7 @@ async def test_create_model_refuses_a_schema_that_is_not_a_name(server, session)
 
 def test_discard_closes_the_gateway_session_and_repr_hides_it(server, session) -> None:
     assert session.principal == "alice" and session.is_engine_session
-    assert repr(session) == "NovaSession(principal='alice', role='analyst')"
+    assert repr(session) == "LakeSpaceSession(principal='alice', role='analyst')"
     with session.wire_values(True) as applied:
         assert applied is False
     session.discard()
@@ -300,11 +300,11 @@ def _claims(jws: str) -> tuple[dict, dict]:
     return decode(header), decode(payload)
 
 
-async def test_open_nova_session_signs_one_identity_and_opens_its_session(
+async def test_open_lakespace_session_signs_one_identity_and_opens_its_session(
     server, client, monkeypatch
 ) -> None:
     signed: list[str] = []
-    real = nova.sign_assertion
+    real = lakespace.sign_assertion
 
     def sign(*args, **kwargs) -> str:
         assertion = real(*args, **kwargs)
@@ -312,9 +312,9 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
         server.accepted_assertion = assertion  # the stand-in accepts exactly this one
         return assertion
 
-    monkeypatch.setattr(nova, "sign_assertion", sign)
+    monkeypatch.setattr(lakespace, "sign_assertion", sign)
     key = AssertionKey("k1", Ed25519PrivateKey.generate())
-    opened = open_nova_session(
+    opened = open_lakespace_session(
         client,
         key,
         principal="alice",
@@ -352,21 +352,21 @@ async def test_open_nova_session_signs_one_identity_and_opens_its_session(
     ],
 )
 def test_statements_that_answer_with_rows(sql: str, rows: bool) -> None:
-    assert nova._returns_rows(sql) is rows
+    assert lakespace._returns_rows(sql) is rows
 
 
-def _as_port(session: NovaSession) -> EngineSession:
-    return session  # mypy checks NovaSession against the port's shape here
+def _as_port(session: LakeSpaceSession) -> EngineSession:
+    return session  # mypy checks LakeSpaceSession against the port's shape here
 
 
-def test_a_nova_session_is_an_engine_session(session) -> None:
+def test_a_lakespace_session_is_an_engine_session(session) -> None:
     assert _as_port(session).principal == "alice"
 
 
 # ── the engine ────────────────────────────────────────────────────────
 
 
-class StandInEngine(nova.NovaEngine):
+class StandInEngine(lakespace.LakeSpaceEngine):
     """The LakeSpace engine on the stand-in, which accepts one fixed assertion."""
 
     def __init__(self, server, client, system=None) -> None:
@@ -376,10 +376,10 @@ class StandInEngine(nova.NovaEngine):
         self.server = server
         self.identities: list = []
 
-    def _open(self, identity) -> NovaSession:
+    def _open(self, identity) -> LakeSpaceSession:
         self.identities.append(identity)
         gateway = self._client.open_session(self.server.accepted_assertion)
-        return NovaSession(identity.principal, identity.active_role, gateway)
+        return LakeSpaceSession(identity.principal, identity.active_role, gateway)
 
 
 def _actor(principal: str = "alice", **fields):
@@ -487,13 +487,13 @@ async def test_the_binder_refuses_a_gateway_kind_it_does_not_know(server, client
     from app.core.metadata_scope import acting_as
     from app.sql_frontend.binding.models import TableName
     from app.sql_frontend.context import ExecutionContext
-    from app.sql_frontend.engine import nova
+    from app.sql_frontend.engine import lakespace
     from app.sql_frontend.errors import BindingError
 
     engine = StandInEngine(server, client)
     catalog = engine.catalog(ExecutionContext(username="alice", database="sales"), lambda: "")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(nova, "_BOUND_KINDS", {"VIEW": "VIEW"})
+        patch.setattr(lakespace, "_BOUND_KINDS", {"VIEW": "VIEW"})
         async with acting_as(_actor()):
             with pytest.raises(BindingError, match="Unsupported object kind"):
                 await catalog.resolve_table(TableName("orders"))
@@ -525,7 +525,7 @@ async def test_capabilities_keep_every_optional_feature_off(server, client) -> N
      (pa.list_(pa.int64()), "list<item: int64>")],
 )
 def test_arrow_types_read_as_sql_types(arrow, sql) -> None:
-    assert nova._sql_type(arrow) == sql
+    assert lakespace._sql_type(arrow) == sql
 
 
 def test_the_binder_catalog_comes_from_the_current_engine(monkeypatch) -> None:
@@ -546,7 +546,7 @@ async def test_a_refused_assertion_reads_as_an_engine_refusal(server, client) ->
     from app.sql_frontend.engine.gateway import GatewaySignInRefused
 
     class Refused(StandInEngine):
-        def _open(self, identity) -> NovaSession:
+        def _open(self, identity) -> LakeSpaceSession:
             raise GatewaySignInRefused("The gateway refused the identity assertion")
 
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
@@ -564,7 +564,7 @@ class Signer:
         self.server = server
         self.signed: list[str] = []
         self.refuse = False
-        real = nova.sign_assertion
+        real = lakespace.sign_assertion
 
         def sign(*args, **kwargs) -> str:
             assertion = real(*args, **kwargs)
@@ -573,10 +573,10 @@ class Signer:
                 server.accepted_assertion = assertion
             return assertion
 
-        monkeypatch.setattr(nova, "sign_assertion", sign)
+        monkeypatch.setattr(lakespace, "sign_assertion", sign)
 
-    def open(self, client) -> NovaSession:
-        return open_nova_session(
+    def open(self, client) -> LakeSpaceSession:
+        return open_lakespace_session(
             client, AssertionKey("k1", Ed25519PrivateKey.generate()),
             principal="alice", role="ANALYST", security_context_version=7, session="sid-1",
         )
@@ -691,7 +691,7 @@ def test_a_gateway_failure_leaves_a_with_block_intact() -> None:
 )
 def test_an_outage_is_unavailable_and_a_refusal_is_not(failure, unavailable) -> None:
     # Callers answer 503 for an unavailable engine and 403 for a refusal.
-    assert nova._engine_error(failure).engine_unavailable is unavailable
+    assert lakespace._engine_error(failure).engine_unavailable is unavailable
 
 
 # ── service principals (W5 R7) ─────────────────────────────────────────
@@ -817,3 +817,22 @@ async def test_a_refused_service_assertion_reads_as_an_engine_refusal(
 def test_acting_as_names_an_owner_and_a_typed_work_reference(fields) -> None:
     with pytest.raises(ServicePrincipalRefused):
         ActingAs(**fields)
+
+
+def test_only_a_syntax_analysis_session_opens_without_the_time_zone(monkeypatch, client) -> None:
+    """The gateway answers a syntax analysis session nothing but analysis, so
+    it must not be sent ``ALTER SESSION SET TIMEZONE`` when it opens."""
+    from app.sql_frontend.engine.assertion import SYNTAX_ANALYSIS, TASK_WORKER_IMPERSONATION
+
+    opened: dict[str, str | None] = {}
+
+    def record(*_args, purpose, time_zone=None, **_kwargs):
+        opened[purpose] = time_zone
+        return object()
+
+    monkeypatch.setattr(lakespace, "open_lakespace_session", record)
+    monkeypatch.setattr("app.core.database.configured_timezone", lambda: "Asia/Jakarta")
+    engine = lakespace.LakeSpaceEngine(client, AssertionKey("k1", Ed25519PrivateKey.generate()))
+    for purpose in (SYNTAX_ANALYSIS, TASK_WORKER_IMPERSONATION):
+        engine._open_service("svc", "svc_role", purpose, None)
+    assert opened == {SYNTAX_ANALYSIS: None, TASK_WORKER_IMPERSONATION: "Asia/Jakarta"}

@@ -10,7 +10,7 @@ from app.proxy.session import SessionState
 from app.sql_frontend.ast.builder import ast_builders
 from app.sql_frontend.context import PlanningContext
 from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import EngineSqlPlan, NovaActionPlan, SecurityPayload
+from app.sql_frontend.planning.execution import EngineSqlPlan, LakeSpaceActionPlan, SecurityPayload
 from app.sql_frontend.planning.planner import SQLPlanner
 from tests.unit.single_engine import starrocks_path
 
@@ -113,7 +113,7 @@ async def test_planned_ml_prediction_reaches_inference_with_the_caller_context(m
 async def test_security_statements_are_always_typed_policy_actions(sql, operation):
     statement = ast_builders.build(parse_statement(sql))
     managed = await SQLPlanner().plan(statement, PlanningContext())
-    assert isinstance(managed, NovaActionPlan)
+    assert isinstance(managed, LakeSpaceActionPlan)
     assert isinstance(managed.payload, SecurityPayload)
     assert managed.payload.operation == operation
 

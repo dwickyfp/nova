@@ -62,3 +62,6 @@ yarn.lock
 # TLS material for the split gateway is deployment-local.
 docker/gateway/tls/*
 !docker/gateway/tls/.gitkeep
+
+# Coverage report written by the backend unit gate.
+backend/coverage.xml

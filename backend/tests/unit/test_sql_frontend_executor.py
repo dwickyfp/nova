@@ -14,7 +14,7 @@ from app.sql_frontend.planning.execution import (
     Atomicity,
     CompositePlan,
     EngineSqlPlan,
-    NovaActionPlan,
+    LakeSpaceActionPlan,
     SourcePayload,
 )
 
@@ -75,7 +75,9 @@ async def test_confirmation_is_enforced_before_any_composite_step():
 async def test_typed_action_dispatch_rejects_unknown_and_duplicate_handlers():
     handler = AsyncMock(return_value=QueryResult(rows=[["done"]]))
     executor = SQLExecutor(AsyncMock())
-    plan = NovaActionPlan(ActionKind.CREATE_TASK, SourcePayload(3), PlanEffects(writes_data=True))
+    plan = LakeSpaceActionPlan(
+        ActionKind.CREATE_TASK, SourcePayload(3), PlanEffects(writes_data=True)
+    )
     assert "encrypted_password" not in str(asdict(plan))
     with pytest.raises(SemanticError):
         await executor.execute(plan, ExecutionContext("alice"))

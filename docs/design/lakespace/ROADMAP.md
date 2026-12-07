@@ -127,7 +127,7 @@ owner; gate frontend dan backend hijau di CI; harness sudah dihapus.
 - [x] Perbaikan audit: slash menu 400, submenu akun, tab Capabilities, inset News
 - [x] Presisi 100% untuk sidebar, top bar thread, composer (Attach, agent, model, memori), @ mention, slash menu, transcript (kartu thinking, tool, dan approval), chip memori, kartu artifact, retry/stop, Capabilities, dan News: semua frame grup 14 dan 15 match, fixed, atau punya keputusan owner
 - [x] **From a stage** di Attach (F4, M3): hanya stage dan file yang bisa dibaca role aktif, dibaca sebagai pemanggil (`GET @stage/path` di LakeSpace, stage yang diizinkan Ranger di StarRocks), dengan batas tipe dan ukuran composer
-- [ ] Contoh SQL `GET @stage/path` di `/docs` dan gateway e2e untuk GET plus Attach: PR terpisah setelah GET sampai di `main` lewat #695
+- [x] Contoh SQL `GET @stage/path` di `/docs` (Query files in a stage, SQL reference) dan tes stack gateway untuk GET plus Attach (`test_stage_get_stack.py`, job Engine stack gates di CI); GET di worksheet menampilkan isi biner sebagai teks atau `0x` hex
 
 ### Artifacts dan My files (grup 16, 26 frame)
 

@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 WARMUP_BUDGET_SECONDS = 2.0
 
 #: Common statement shapes: worksheet reads, generated Dataviz/semantic SQL,
-#: metadata commands, DML and the Nova stage forms. Only parsed, never run.
+#: metadata commands, DML and the LakeSpace stage forms. Only parsed, never run.
 WARMUP_CORPUS: tuple[str, ...] = (
     "SELECT 1",
     "SELECT * FROM db.t WHERE id = 1 AND name LIKE 'a%' ORDER BY id LIMIT 100",

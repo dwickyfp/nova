@@ -1,6 +1,6 @@
 """Which engine this process runs governed SQL on (``current_engine()``).
 
-LakeSpace is the only engine: ``NovaEngine`` over the Rust gateway, which
+LakeSpace is the only engine: ``LakeSpaceEngine`` over the Rust gateway, which
 fails closed when its configuration is incomplete. The first call, which every process makes at
 startup, raises ``EngineConfigurationError`` for a missing gateway location,
 plain ``grpc://`` to a host that is not loopback or an unreadable CA file,
@@ -91,7 +91,7 @@ def build_engine(settings: Settings) -> Engine:
     refuse_renamed_settings(os.environ)
     from app.sql_frontend.engine.assertion import load_assertion_key
     from app.sql_frontend.engine.gateway import GatewayClient
-    from app.sql_frontend.engine.nova import NovaEngine
+    from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
     location = gateway_location(settings.LAKESPACE_GATEWAY_LOCATION)
     # Raises MissingSecretError, naming the setting, for a missing or bad key.
@@ -104,7 +104,7 @@ def build_engine(settings: Settings) -> Engine:
         tls_root_certs=_tls_root_certs(settings.LAKESPACE_GATEWAY_TLS_ROOT_CERTS),
         timeout_seconds=settings.LAKESPACE_GATEWAY_TIMEOUT_SECONDS,
     )
-    return NovaEngine(client, key)
+    return LakeSpaceEngine(client, key)
 
 
 def current_engine() -> Engine:

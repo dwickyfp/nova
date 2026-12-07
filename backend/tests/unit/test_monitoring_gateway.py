@@ -505,9 +505,9 @@ def test_a_refused_metrics_action_is_a_gateway_failure(server, monkeypatch) -> N
 
 
 def _serving(monkeypatch, engine: Engine, serving: bool) -> None:
-    from app.sql_frontend.engine import nova
+    from app.sql_frontend.engine import lakespace
 
-    class Gateway(Engine, nova.NovaEngine):  # type: ignore[misc]
+    class Gateway(Engine, lakespace.LakeSpaceEngine):  # type: ignore[misc]
         def __init__(self) -> None:  # the fake's state, not a gateway client
             Engine.__init__(self)
 
@@ -588,7 +588,7 @@ async def test_a_gateway_that_is_not_serving_fires_and_opens_no_session(
 @pytest.fixture
 def readiness(engine, monkeypatch):
     from app.modules.monitoring import repository as monitoring_repository
-    from app.sql_frontend.engine import nova as nova_module
+    from app.sql_frontend.engine import lakespace as lakespace_module
 
     async def starrocks(*_args, **_kwargs):  # pragma: no cover - must never be reached
         raise AssertionError("the StarRocks readiness audit on LakeSpace")
@@ -598,7 +598,7 @@ def readiness(engine, monkeypatch):
     async def serving():
         return state["serving"]
 
-    monkeypatch.setattr(nova_module, "NovaEngine", Engine)
+    monkeypatch.setattr(lakespace_module, "LakeSpaceEngine", Engine)
     monkeypatch.setattr(engine, "serving", serving, raising=False)
     monkeypatch.setattr(monitoring_repository.monitoring_repo, "collect_audit_input", starrocks)
     return state

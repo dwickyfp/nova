@@ -755,7 +755,7 @@ async def test_submit_task_saves_the_task_then_queues_one_run_as_the_caller(monk
     assert "DESCRIBE TASK db.default.t" in result.warnings[0]
 
 
-async def test_submit_task_without_a_nova_session_saves_nothing(monkeypatch):
+async def test_submit_task_without_a_lakespace_session_saves_nothing(monkeypatch):
     async def enqueue(graph_id, user):  # pragma: no cover - must not run
         raise AssertionError("no run without a session")
 
@@ -765,7 +765,7 @@ async def test_submit_task_without_a_nova_session_saves_nothing(monkeypatch):
         sql=sql, normalized_sql=sql, username="alice", role="analyst", database="db",
         session_id=None, file_id=None, schema=None, validated_frontend=_lower(sql),
     )
-    assert "Nova sign-in" in result.error  # rebrand-r3f: keep (R3a message)
+    assert "LakeSpace sign-in" in result.error
     assert not any(call.startswith("persist") for call in calls)
 
 

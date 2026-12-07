@@ -699,7 +699,7 @@ async def _gateway_table_detail(
     Its columns are the ones a ``SELECT *`` returns under the caller's role,
     masks included; nothing is read on a service connection.
     """
-    from app.sql_frontend.engine.nova import column_type
+    from app.sql_frontend.engine.lakespace import column_type
 
     async with caller_metadata(user) as caller:
         listed = await caller.table(catalog, database, table)

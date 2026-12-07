@@ -31,7 +31,7 @@ from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth.passwords import hash_password, verify_password
 from app.sql_frontend.engine.assertion import AssertionKey, fold_role
 from app.sql_frontend.engine.gateway import GatewayClient
-from app.sql_frontend.engine.nova import NovaSession, open_nova_session
+from app.sql_frontend.engine.lakespace import LakeSpaceSession, open_lakespace_session
 
 #: The SERVICE actor sign-in reads credentials as. Row security lets it call
 #: the two sign-in functions and nothing else.
@@ -97,13 +97,13 @@ class StoredUser:
 
 def open_user_session(
     client: GatewayClient, key: AssertionKey, user: StoredUser, identity: SecurityContext,
-) -> NovaSession:
+) -> LakeSpaceSession:
     """Open a signed-in user's gateway session by identity assertion (ADR-003 D3.4).
 
     Fails closed unless the identity is this user, its active role (folded)
     is one of their stored roles and they have no forced password change.
     The assertion is signed where every LakeSpace session's is,
-    ``open_nova_session``. Blocking (a Flight handshake); async callers use
+    ``open_lakespace_session``. Blocking (a Flight handshake); async callers use
     ``asyncio.to_thread``.
     """
     role = fold_role(identity.active_role)
@@ -115,7 +115,7 @@ def open_user_session(
         raise PasswordChangeRequired()
     if identity.session_id is None:
         raise ValueError("An identity assertion names the LakeSpace session")
-    return open_nova_session(
+    return open_lakespace_session(
         client,
         key,
         principal=user.name,

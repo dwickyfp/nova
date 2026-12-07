@@ -158,7 +158,7 @@ async def manifest(executor: Executor, *, database: str, active_role: str,
 
 
 async def _session(args: argparse.Namespace) -> tuple[Any, str]:
-    from tests.benchmark.nova_session import Principal, principal, sign_in
+    from tests.benchmark.lakespace_session import Principal, principal, sign_in
 
     user = os.environ.get("LAKESPACE_BENCH_USER")
     who = (Principal(user, os.environ["LAKESPACE_BENCH_PASSWORD"], args.role) if user

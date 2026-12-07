@@ -119,13 +119,13 @@ async def test_engine_background_jobs_become_nova_tasks(sql, run_once):
     """SUBMIT TASK never reaches the engine: it is a LakeSpace task of the caller's role."""
     from app.sql_frontend.ast.statements import CreateTaskStatement
     from app.sql_frontend.context import PlanningContext
-    from app.sql_frontend.planning.execution import NovaActionPlan
+    from app.sql_frontend.planning.execution import LakeSpaceActionPlan
     from app.sql_frontend.planning.planner import SQLPlanner
 
     statement = _statement(sql)
     assert isinstance(statement, CreateTaskStatement)
     plan = await SQLPlanner().plan(statement, PlanningContext(database="db"))
-    assert isinstance(plan, NovaActionPlan)
+    assert isinstance(plan, LakeSpaceActionPlan)
     assert plan.payload.definition.run_once is run_once
 
 

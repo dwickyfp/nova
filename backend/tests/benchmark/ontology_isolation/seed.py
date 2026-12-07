@@ -3,7 +3,7 @@
     UV_NO_SYNC=1 uv run python -m tests.benchmark.ontology_isolation.seed
 
 Through the production API as ``nova_admin`` (credentials read from
-``docker/.env`` by ``tests/benchmark/nova_session.py``, never printed), this
+``docker/.env`` by ``tests/benchmark/lakespace_session.py``, never printed), this
 publishes an HR Semantic View over ``NOVA_FK_SP_HR_1`` and creates one agent
 per business: Sales (retail_sales), HR (hr_people), Operasional
 (delivery_routes) and Persediaan (outlet_stock).
@@ -33,7 +33,7 @@ from typing import Any
 
 import httpx
 
-from tests.benchmark.nova_session import principal, sign_in
+from tests.benchmark.lakespace_session import principal, sign_in
 from tests.benchmark.retail_field.views import dataset, field, metric
 
 STATE = Path.home() / ".cache" / "nova-ontology-isolation" / "state.json"

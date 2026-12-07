@@ -39,7 +39,7 @@ from app.proxy.protocol import (
 )
 from app.proxy.server import MySQLProxyServer
 from app.proxy.session import SessionState
-from app.sql_frontend.engine.nova import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 
 PASSWORD = "correct horse battery staple"
 

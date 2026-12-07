@@ -35,7 +35,7 @@ from app.sql_frontend.binding.starrocks import (
 )
 from app.sql_frontend.context import ExecutionContext
 from app.sql_frontend.engine import current_engine
-from app.sql_frontend.engine.nova import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 from app.sql_frontend.engine.port import EngineSession
 from app.sql_frontend.errors import SemanticError, SQLFrontendError
 from app.sql_frontend.parameters import BoundParameters, ParameterSpec

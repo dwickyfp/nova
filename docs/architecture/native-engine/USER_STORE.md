@@ -92,7 +92,7 @@ ACCOUNTADMIN protections:
 `StoredUser.identity` opens the session identity with exactly one active role:
 the default role, or another assigned role the user asks for, folded. A role
 the user does not hold is refused. `open_user_session` opens the gateway
-session for that identity through `open_nova_session`, the one place that
+session for that identity through `open_lakespace_session`, the one place that
 signs identity assertions (see `IDENTITY_ASSERTION.md`). It refuses a
 different principal, a role outside the stored roles and a user who must
 change their password, before anything is signed.

@@ -1,4 +1,4 @@
-"""Routine Load statements: planned by Nova, run by the engine as the caller.
+"""Routine Load statements: planned by LakeSpace, run by the engine as the caller.
 
 ``CREATE``, ``ALTER``, ``PAUSE``, ``RESUME`` and ``STOP ROUTINE LOAD`` are
 decoded from the pinned grammar here, validated into a credential-free
@@ -6,9 +6,9 @@ decoded from the pinned grammar here, validated into a credential-free
 :mod:`app.modules.routine_load.service`. ``SHOW ROUTINE LOAD`` and ``SHOW
 ROUTINE LOAD TASK`` stay native: the engine lists the jobs the caller may see.
 
-``FROM KAFKA`` must name a Nova Kafka connection (``"kafka_connection"``).
+``FROM KAFKA`` must name a LakeSpace Kafka connection (``"kafka_connection"``).
 Broker lists and every security or credential property are refused, so a
-broker secret is never written in SQL text, history or audit; Nova adds them
+broker secret is never written in SQL text, history or audit; LakeSpace adds them
 from the connection at execution, after authorization.
 """
 
@@ -24,7 +24,7 @@ from app.sql_frontend.analysis.effects import PlanEffects
 from app.sql_frontend.ast.statements import Statement
 from app.sql_frontend.errors import CapabilityUnsupportedError, SemanticError
 from app.sql_frontend.parser import ParsedStatement
-from app.sql_frontend.planning.execution import ActionKind, NovaActionPlan, SourcePayload
+from app.sql_frontend.planning.execution import ActionKind, LakeSpaceActionPlan, SourcePayload
 
 _OPERATIONS = {
     "CreateRoutineLoadStatementContext": "create",
@@ -164,13 +164,15 @@ def validate_routine_load(statement: Statement, context: Any) -> RoutineLoadPayl
     if not database:
         raise SemanticError("Name the job's database: <database>.<job>, or select a database")
     if "." in database:
-        raise SemanticError("Routine loads write to Nova tables: name a database, not a catalog")
+        raise SemanticError(
+            "Routine loads write to LakeSpace tables: name a database, not a catalog"
+        )
     sql = statement.parsed.normalized_sql
     if statement.operation in {"pause", "resume", "stop"}:
         return RoutineLoadPayload(0, statement.operation, database, statement.name, sql=sql)
     if statement.source is not None and statement.source != "KAFKA":
         raise CapabilityUnsupportedError(
-            "Nova loads routine loads from Kafka connections only"
+            "LakeSpace loads routine loads from Kafka connections only"
         )
     keys = [key.lower() for key, _, _ in statement.source_properties]
     for key, value, _ in statement.source_properties:
@@ -199,7 +201,7 @@ def validate_routine_load(statement: Statement, context: Any) -> RoutineLoadPayl
         raise SemanticError("ON names a table in the job's database")
     if keys.count(CONNECTION_PROPERTY) != 1 or statement.source_span is None:
         raise SemanticError(
-            "FROM KAFKA names a Nova Kafka connection: "
+            "FROM KAFKA names a LakeSpace Kafka connection: "
             f"(\"{CONNECTION_PROPERTY}\" = \"<connection>\", \"kafka_topic\" = \"<topic>\", ...)"
         )
     values = {key.lower(): value for key, value, _ in statement.source_properties}
@@ -212,7 +214,7 @@ def validate_routine_load(statement: Statement, context: Any) -> RoutineLoadPayl
         connection = safe_name(values[CONNECTION_PROPERTY].strip())
     except Exception:  # noqa: BLE001 - shown as a statement error
         raise SemanticError(
-            "kafka_connection names a Nova connection: letters, digits and underscores"
+            "kafka_connection names a LakeSpace connection: letters, digits and underscores"
         ) from None
     data_format = {key.lower(): value for key, value in statement.job_properties}.get(
         "format", "csv"
@@ -237,11 +239,11 @@ def validate_routine_load(statement: Statement, context: Any) -> RoutineLoadPayl
 
 
 class RoutineLoadPlanner:
-    async def plan(self, logical, context) -> NovaActionPlan:
+    async def plan(self, logical, context) -> LakeSpaceActionPlan:
         payload = context.validated[logical.source_key]
         from dataclasses import replace
 
-        return NovaActionPlan(
+        return LakeSpaceActionPlan(
             ActionKind.ROUTINE_LOAD,
             replace(payload, source_key=logical.source_key),
             logical.analysis.effects,
@@ -249,7 +251,7 @@ class RoutineLoadPlanner:
         )
 
 
-async def execute_routine_load(plan: NovaActionPlan, context: Any):
+async def execute_routine_load(plan: LakeSpaceActionPlan, context: Any):
     """Run a routine-load statement through the routine-load service as the caller."""
     from app.core.exceptions import StarRocksError
     from app.core.security import session_password

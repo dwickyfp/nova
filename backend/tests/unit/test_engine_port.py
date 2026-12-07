@@ -52,11 +52,11 @@ def _patch_user_conn(monkeypatch, opened: list):
 
 def test_catalog_is_the_callers_catalog_provider() -> None:
     from app.sql_frontend.context import ExecutionContext
-    from app.sql_frontend.engine.nova import NovaCatalogProvider
+    from app.sql_frontend.engine.lakespace import LakeSpaceCatalogProvider
 
     context = ExecutionContext(username="analyst", role="analyst_role")
     provider = current_engine().catalog(context, lambda: "secret")
-    assert isinstance(provider, NovaCatalogProvider)
+    assert isinstance(provider, LakeSpaceCatalogProvider)
 
 
 def _calls_user_conn(source: str) -> list[int]:

@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.core.exceptions import StarRocksError
 from app.modules.ml_engine.service import MLEngineService
-from app.sql_frontend.engine.nova import ModelCreationRefused, NovaSession
+from app.sql_frontend.engine.lakespace import LakeSpaceSession, ModelCreationRefused
 from tests.unit.single_engine import starrocks_path
 
 REFUSAL = "SQL error: role analyst lacks CREATE MODEL (LAKESPACE_PERMISSION_DENIED, SQLSTATE 42501)"
@@ -26,7 +26,7 @@ class Stop(Exception):
     """Raised by the step after the check, so a test ends where training would begin."""
 
 
-class Session(NovaSession):
+class Session(LakeSpaceSession):
     def __init__(self, refusal: Exception | None) -> None:  # no gateway behind it
         self.asked: list[tuple[str | None, str | None]] = []
         self.refusal = refusal

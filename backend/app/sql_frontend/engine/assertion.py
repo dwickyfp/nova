@@ -1,15 +1,15 @@
-"""Identity assertions: how Nova opens a gateway session without a password.
+"""Identity assertions: how LakeSpace opens a gateway session without a password.
 
 The contract is docs/architecture/native-engine/IDENTITY_ASSERTION.md
 (ADR-003 D3.4). The app signs a short-lived compact JWS (Ed25519) that names
-one principal, its one active role, the Nova session's security context
-version and the session; the Nova gateway verifies it before it opens a
-session. The Nova implementation of the Engine Port, selected with
+one principal, its one active role, the LakeSpace session's security context
+version and the session; the LakeSpace gateway verifies it before it opens a
+session. The LakeSpace implementation of the Engine Port, selected with
 ``LAKESPACE_ENGINE=nova`` (``selection.py``), is the one caller that signs;
 StarRocks stays the default engine until the W5 cutover.
 
 An assertion never carries a password or any other credential, and the
-signing key never leaves Nova's app processes.
+signing key never leaves LakeSpace's app processes.
 """
 
 from __future__ import annotations
@@ -77,10 +77,10 @@ Kind = Literal["user", "service"]
 
 
 def fold_role(role: str) -> str:
-    """A role name as Nova stores it: lowercase (ADR-002 Q1).
+    """A role name as LakeSpace stores it: lowercase (ADR-002 Q1).
 
-    Nova folds unquoted names to lowercase and role names are never quoted,
-    so a Nova session asserts the folded name; the policy engine compares
+    LakeSpace folds unquoted names to lowercase and role names are never quoted,
+    so a LakeSpace session asserts the folded name; the policy engine compares
     names exactly.
     """
     return role.lower()

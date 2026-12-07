@@ -309,10 +309,10 @@ async def alert_metrics(actor: SecurityContext) -> AlertMetrics:
     """
     from app.modules.monitoring.alerts import AlertMetrics
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.engine.nova import NovaEngine
+    from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
     engine = current_engine()
-    serving = isinstance(engine, NovaEngine) and await engine.serving()
+    serving = isinstance(engine, LakeSpaceEngine) and await engine.serving()
     metrics = AlertMetrics(gateway_serving=serving, engine_reachable=serving)
     if not serving:
         return metrics
@@ -328,10 +328,10 @@ async def readiness_input(actor: SecurityContext) -> GatewayAuditInput:
     """What the readiness audit observes of the gateway, read as the caller."""
     from app.modules.monitoring.readiness import GatewayAuditInput
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.engine.nova import NovaEngine
+    from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
     engine = current_engine()
-    serving = isinstance(engine, NovaEngine) and await engine.serving()
+    serving = isinstance(engine, LakeSpaceEngine) and await engine.serving()
     if not serving:
         return GatewayAuditInput(serving=False)
     return GatewayAuditInput(serving=True, metrics_readable=bool(await metrics_summary(actor)))

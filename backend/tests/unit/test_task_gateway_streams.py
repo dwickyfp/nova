@@ -218,14 +218,14 @@ def test_only_task_work_carries_the_trigger_check() -> None:
 
 
 async def test_lakespace_signs_the_trigger_check_into_act(monkeypatch) -> None:
-    from app.sql_frontend.engine import nova as nova_module
+    from app.sql_frontend.engine import lakespace as lakespace_module
 
     signed: list[dict] = []
-    engine = nova_module.NovaEngine.__new__(nova_module.NovaEngine)
+    engine = lakespace_module.LakeSpaceEngine.__new__(lakespace_module.LakeSpaceEngine)
 
     def open_service(principal, role, purpose, act, security_context_version=1):
         signed.append(act)
-        raise nova_module.AssertionRefused("stop here")
+        raise lakespace_module.AssertionRefused("stop here")
 
     monkeypatch.setattr(engine, "_open_service", open_service, raising=False)
     with pytest.raises(ServicePrincipalRefused):

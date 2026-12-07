@@ -156,9 +156,12 @@ names = ['\bNova\b']
 
 [[phases]]
 id = "R3a"
-done = false
-scope = "SQL backend, proxy types, grammar rules, generated contexts and drift markers. Coordinate with Lane B."
-names = ['\b(?:Nova(?:Engine|Session|ActionPlan|Proxy)|NOVA-(?:BEGIN|END)|Nova\w+Context)\b']
+done = true
+scope = "The SQL frontend's own names (scripts/rebrand/r3a-sql-frontend.py): its engine client types and functions, the engine/nova.py module and the product word in its messages. The vendored StarRocks grammar, its generated Nova*Context classes and the NOVA-BEGIN/NOVA-END drift markers go with the grammar at W5; files the StarRocks and Ranger removal deletes are left to it."
+names = [
+  '\b(?:Nova(?:Engine|Session|ActionPlan|Proxy|Cursor|LifecycleAdmin|CatalogProvider)|NOVA-(?:BEGIN|END)|Nova\w+Context)\b',
+  'open_nova_session|drop_nova_task|\bsql_frontend[./]engine[./]nova\b',
+]
 
 [[phases]]
 id = "R3f"

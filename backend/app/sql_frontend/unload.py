@@ -1,7 +1,7 @@
 """Unload to a stage: ``INSERT INTO FILES``, ``SELECT ... INTO OUTFILE`` and ``EXPORT TABLE``.
 
 The engine forms write to a storage URL with credentials in the statement.
-In Nova the target is always a stage path written as a string, for example
+In LakeSpace the target is always a stage path written as a string, for example
 ``'@sales_exports/2026/'``, and the stage supplies the location and the
 credentials:
 

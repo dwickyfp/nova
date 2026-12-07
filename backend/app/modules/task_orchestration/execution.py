@@ -464,9 +464,9 @@ class DelegateExecutor:
             yield owner_session
 
     async def _prepare_task_session(self, cur: Any, spec: TaskSpec) -> None:
-        from app.sql_frontend.engine.nova import NovaCursor
+        from app.sql_frontend.engine.lakespace import LakeSpaceCursor
 
-        if isinstance(cur, NovaCursor):
+        if isinstance(cur, LakeSpaceCursor):
             await self._prepare_gateway_session(cur._session, spec)
             return
         # USE itself checks database privileges, which may exist only on the stored role.

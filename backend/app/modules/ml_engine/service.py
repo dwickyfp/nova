@@ -704,7 +704,7 @@ class MLEngineService:
         model privilege; there nothing is asked.
         """
         from app.sql_frontend.engine import current_engine
-        from app.sql_frontend.engine.nova import NovaSession
+        from app.sql_frontend.engine.lakespace import LakeSpaceSession
 
         engine = current_engine()
         if not username or not role:
@@ -714,7 +714,7 @@ class MLEngineService:
             security_context_version=security_context_version,
         )
         async with engine.connect_as_caller(username, "", identity=identity) as session:
-            if not isinstance(session, NovaSession):
+            if not isinstance(session, LakeSpaceSession):
                 raise ValueError("Training requires the caller's gateway session")
             await session.authorize_create_model(database, schema)
 

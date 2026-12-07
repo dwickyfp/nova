@@ -45,7 +45,7 @@ from app.modules.ml_engine.service import ml_engine_service
 from app.modules.ml_engine.spec import MLExecutionSpec, MLMode, MLSecurityContext, MLTask
 from app.modules.query.admission import Admitted
 from app.modules.query.sql_pipeline import redact_for_output
-from app.sql_frontend.engine.nova import ModelCreationRefused
+from app.sql_frontend.engine.lakespace import ModelCreationRefused
 
 router = APIRouter()
 

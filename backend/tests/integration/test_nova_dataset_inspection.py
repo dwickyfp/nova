@@ -25,14 +25,14 @@ from app.modules.viz import document_service, router
 from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
-from app.sql_frontend.engine.nova import NovaEngine, NovaSession
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine, LakeSpaceSession
 
 from .test_nova_gateway_e2e import KEY, _studio_user, running_gateway
 
 pytestmark = pytest.mark.gateway
 
 
-class RecordingNovaEngine(NovaEngine):
+class RecordingNovaEngine(LakeSpaceEngine):
     """The LakeSpace engine, recording each identity it signs an assertion for."""
 
     def __init__(self, location: str) -> None:
@@ -41,7 +41,7 @@ class RecordingNovaEngine(NovaEngine):
             GatewayClient(location, timeout_seconds=10), KEY
         )
 
-    def _open(self, identity: SecurityContext) -> NovaSession:
+    def _open(self, identity: SecurityContext) -> LakeSpaceSession:
         self.opened.append(
             (identity.principal, identity.active_role, identity.security_context_version)
         )

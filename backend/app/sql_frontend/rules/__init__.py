@@ -1,1 +1,1 @@
-"""Ordered Nova lowering rules."""
+"""Ordered LakeSpace lowering rules."""

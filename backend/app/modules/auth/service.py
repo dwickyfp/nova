@@ -53,7 +53,7 @@ from app.modules.auth.user_store import (
 )
 from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.assertion import fold_role
-from app.sql_frontend.engine.nova import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 
 
 def _admin(purpose: str = "access_administration"):

@@ -24,7 +24,7 @@ from app.modules.auth.exceptions import (
 from app.modules.auth.passwords import PasswordRefused
 from app.modules.auth.service import AuthService
 from app.modules.auth.user_store import SignInRefused, StoredUser
-from app.sql_frontend.engine.nova import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 
 PASSWORD = "correct horse battery"
 

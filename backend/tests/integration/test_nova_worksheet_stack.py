@@ -26,7 +26,7 @@ from app.modules.query.worksheet_session import (
 )
 from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
-from app.sql_frontend.engine.nova import NovaEngine
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
 from .test_nova_dataset_inspection import catalog_config
 from .test_nova_gateway_e2e import KEY, running_gateway
@@ -65,7 +65,7 @@ def lake(tmp_path, monkeypatch):
         ],
     }
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
-        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
+        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         try:
             yield schema, table

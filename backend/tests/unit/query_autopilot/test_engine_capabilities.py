@@ -5,10 +5,10 @@ optional features exist; the gateway-backed engine answers, with every optional
 feature off until LakeSpace serves it.
 """
 
-from app.sql_frontend.engine.nova import NovaEngine
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
 
 class Selected:
     """The engine ``current_engine()`` returns, answering as LakeSpace does."""
 
-    capabilities = NovaEngine.capabilities
+    capabilities = LakeSpaceEngine.capabilities
