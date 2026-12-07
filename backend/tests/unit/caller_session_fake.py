@@ -36,7 +36,7 @@ CALLER_ROLE = "unit_caller"
 def gateway_users() -> tuple[list[dict], list[dict]]:
     """The unit gateway's test user and role (no grants: it reads nothing)."""
     return (
-        [{"name": CALLER, "roles": [CALLER_ROLE], "default_role": CALLER_ROLE}],
+        [{"name": CALLER, "roles": [CALLER_ROLE]}],
         [{"name": CALLER_ROLE, "grants": []}],
     )
 
