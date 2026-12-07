@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+import re
+from datetime import datetime
+from typing import Any
 
-from app.core.metadata_scope import actor_for
 from app.modules.catalog import visibility
 from app.modules.catalog.repository import catalog_repo
 from app.modules.catalog.sources import describe_catalog_source
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.feature_store import feature_store
 from app.modules.intelligence.semantic_views import semantic_view_service
-from app.modules.stages.service import stage_service
-from app.modules.task_orchestration.schedule import ScheduleError, next_fire
 
 from .function_usage import function_language
-from .repository import INTERNAL_CATALOG, caller_metadata, explorer_repo
+from .repository import caller_metadata, schema_scope
 from .schemas import (
     CatalogInfo,
     CatalogsResponse,
@@ -30,13 +29,9 @@ from .schemas import (
     FunctionInsightsResponse,
     FunctionSummary,
     FunctionsUsageResponse,
-    MaterializedViewDetailResponse,
     MaterializedViewSummary,
-    PartitionInfo,
     PipeDetailResponse,
     PipeSummary,
-    RoutineLoadDetailResponse,
-    RoutineLoadSummary,
     SemanticViewSummary,
     StageSummary,
     StreamSummary,
@@ -54,33 +49,39 @@ from .schemas import (
 
 log = logging.getLogger(__name__)
 
-
-def _next_task_run(task: dict, now: datetime | None = None) -> datetime | None:
-    """The task's next scheduled fire, or None when suspended, manual or invalid."""
-    if (task.get("lifecycle_state") or "STARTED") != "STARTED":
-        return None
-    kind, expr = task.get("schedule_kind"), task.get("schedule_expr")
-    if not kind or not expr:
-        return None
-    try:
-        return next_fire(kind, expr, task.get("timezone") or "UTC", now or datetime.now(UTC))
-    except ScheduleError:
-        return None
+#: The table a pipe's ``COPY INTO`` loads.
+_COPY_TARGET = re.compile(r"^\s*COPY\s+INTO\s+((?:\"(?:[^\"]|\"\")*\"|[^\s(\"]+)+)", re.IGNORECASE)
 
 
-def _admin():
-    """Engine administration for this module (catalog_metadata)."""
-    from app.sql_frontend.engine import current_engine
+def _when(value: Any) -> datetime | None:
+    return value if isinstance(value, datetime) else None
 
-    return current_engine().admin("catalog_metadata")
+
+def _text(value: Any) -> str | None:
+    return None if value is None or value == "" else str(value)
+
+
+def _pipe_target(definition: Any) -> str | None:
+    """The table a pipe's ``COPY INTO`` loads, as written."""
+    match = _COPY_TARGET.match(str(definition or ""))
+    return match.group(1) if match else None
+
+
+def _function_language(row: dict[str, Any]) -> str:
+    """SQL, Python, Java or AI for a ``SHOW USER FUNCTIONS`` row."""
+    language = str(row.get("language") or "SQL").strip()
+    if language.upper() == "SQL":
+        return function_language(str(row.get("body") or ""))
+    return language.title()
 
 
 class ExplorerService:
-    """Orchestrate repository calls and build response models.
+    """Build the tree and its detail panes from the caller's gateway session.
 
-    Visibility comes from the caller's engine session (briefly cached per
-    security context); the LakeSpace Catalog store and the system pool only describe
-    objects that session listed.
+    Visibility and description come from the caller's own LakeSpace session
+    under their active role (briefly cached per security context). A source
+    catalog only provides data: its relations, described by the LakeSpace
+    Catalog store.
     """
 
     async def get_catalogs(self, user: dict) -> CatalogsResponse:
@@ -109,52 +110,69 @@ class ExplorerService:
             )
         return CatalogsResponse(catalogs=catalogs)
 
+    async def catalog_of(self, user: dict, catalog: str | None, database: str) -> str | None:
+        """The tree catalog of ``database``: ``catalog`` when given, else the one
+        visible catalog holding a database of that name, else ``None``."""
+        if catalog:
+            return catalog
+        holding = [
+            cat["name"]
+            for cat in await visibility.visible_catalogs(user, caller_metadata)
+            if database in cat["databases"]
+        ]
+        return holding[0] if len(holding) == 1 else None
+
     async def get_database_objects(
         self, database: str, catalog: str | None = None, *, user: dict
     ) -> DatabaseObjectsResponse | None:
         """Objects in one database, or ``None`` when the caller cannot see it."""
-        scoped_catalog = catalog or INTERNAL_CATALOG
-        internal = scoped_catalog == INTERNAL_CATALOG
-        if database not in await visibility.visible_databases(
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None or database not in await visibility.visible_databases(
             user, scoped_catalog, caller_metadata
         ):
             return None
         relations = await visibility.visible_relations(
             user, scoped_catalog, database, caller_metadata
         )
-        function_names: set[str] = set()
-        if internal:
-            async with caller_metadata(user) as caller:
-                function_names = await caller.function_names(database)
-        base_tables = {name for name, kind in relations.items() if kind == "BASE TABLE"}
-        views = {name for name, kind in relations.items() if kind == "VIEW"}
+        internal = await _is_internal(scoped_catalog)
+        base_tables = sorted(name for name, kind in relations.items() if kind == "BASE TABLE")
+        views = sorted(name for name, kind in relations.items() if kind == "VIEW")
 
+        tables_raw: list[dict] = []
+        views_raw: list[dict] = []
+        mvs_raw: list[dict] = []
+        funcs_raw: list[dict] = []
+        pipes_raw: list[dict] = []
+        stages_raw: list[dict] = []
+        tasks_raw: list[dict] = []
+        streams_raw: list[dict] = []
         if internal:
+            # Everything here is what the caller's own gateway session lists
+            # under their active role; a SHOW it refuses lists nothing.
+            scope = schema_scope(scoped_catalog, database)
+            async with caller_metadata(user) as caller:
+                tables_shown = await caller.described("TABLES", scoped_catalog, database)
+                views_shown = await caller.described("VIEWS", scoped_catalog, database)
+                funcs_raw = await caller.functions(scoped_catalog, database)
+                pipes_raw = await caller.show(f"SHOW PIPES {scope}")
+                stages_raw = await caller.show(f"SHOW STAGES {scope}")
+                tasks_raw = await caller.tasks(scoped_catalog, database)
             tables_raw = [
-                t for t in await explorer_repo.list_tables(database) if t["name"] in base_tables
+                {
+                    "name": name,
+                    "comment": _text(tables_shown.get(name, {}).get("comment")),
+                    "create_time": _when(tables_shown.get(name, {}).get("created_at")),
+                }
+                for name in base_tables
             ]
-            views_raw = [v for v in await explorer_repo.list_views(database) if v["name"] in views]
-            mvs_raw = [
-                m for m in await explorer_repo.list_materialized_views(database)
-                if m["name"] in views
+            views_raw = [
+                {"name": name, "definer": _text(views_shown.get(name, {}).get("owner_role"))}
+                for name in views
             ]
-            funcs_raw = [
-                f for f in await explorer_repo.list_functions(database)
-                if f["name"] in function_names
-            ]
-            pipes_raw = [
-                p for p in await explorer_repo.list_pipes(database, user=user)
-                if _relation_name(p.get("target_table")) in base_tables
-            ]
-            # Only stages in schemas the caller may read; the gateway decides each
-            # schema before its registrations' connection or prefix is read.
-            stages_raw = await stage_service.list_stages(actor_for(user), database=database)
-            tasks_raw = await explorer_repo.list_tasks(database)
             streams_raw = await _visible_streams(user, database)
-            routine_raw = await _visible_routine_loads(user, database, base_tables)
         else:
             # A source catalog only provides data: its relations, sorted into
-            # the kinds its source reported at the last sync.
+            # the kinds its source reported.
             described = await _stored_objects(scoped_catalog, database)
             by_kind: dict[str, list[dict]] = {"table": [], "view": [], "materialized_view": []}
             for name in sorted(relations):
@@ -168,23 +186,13 @@ class ExplorerService:
             tables_raw = by_kind["table"]
             views_raw = by_kind["view"]
             mvs_raw = by_kind["materialized_view"]
-            funcs_raw, pipes_raw, stages_raw, tasks_raw = [], [], [], []
-            streams_raw, routine_raw = [], []
-        entities, semantic_views, feature_views = [], [], []
+        entities: list[Any] = []
+        semantic_views: list[dict] = []
+        feature_views: list[dict] = []
         if internal:
-            entities = [
-                entity for entity in await entity_registry.list(user)
-                if entity.catalog == scoped_catalog and entity.database == database
-            ]
-            entity_ids = {entity.id for entity in entities}
-            semantic_views = [
-                view for view in await semantic_view_service.list(user)
-                if view["catalog_name"] == scoped_catalog and view["database_name"] == database
-            ]
-            feature_views = [
-                view for view in await feature_store.list_views(user)
-                if view["entity_id"] in entity_ids
-            ]
+            entities, semantic_views, feature_views = await _intelligence_objects(
+                user, scoped_catalog, database
+            )
 
         return DatabaseObjectsResponse(
             database=database,
@@ -192,7 +200,6 @@ class ExplorerService:
                 TableSummary(
                     name=t["name"],
                     comment=t.get("comment"),
-                    table_model=t.get("table_model"),
                     engine=t.get("engine"),
                     row_count=t.get("row_count"),
                     data_size=t.get("data_size"),
@@ -202,69 +209,51 @@ class ExplorerService:
                 for t in tables_raw
             ],
             views=[
-                ViewSummary(
-                    name=v["name"],
-                    definer=v.get("definer"),
-                    is_updatable=v.get("is_updatable"),
-                )
-                for v in views_raw
+                ViewSummary(name=v["name"], definer=v.get("definer")) for v in views_raw
             ],
-            materialized_views=[
-                MaterializedViewSummary(
-                    name=m["name"],
-                    refresh_type=m.get("refresh_type"),
-                    is_active=m.get("is_active"),
-                    last_refresh_state=m.get("last_refresh_state"),
-                    table_rows=m.get("table_rows"),
-                    query_rewrite_status=m.get("query_rewrite_status"),
-                )
-                for m in mvs_raw
-            ],
+            materialized_views=[MaterializedViewSummary(name=m["name"]) for m in mvs_raw],
             functions=[
                 FunctionSummary(
-                    name=f["name"],
-                    routine_type=f.get("routine_type"),
-                    definer=f.get("definer"),
-                    created=f.get("created"),
-                    signature=f.get("signature"),
-                    return_type=f.get("return_type"),
-                    language=function_language(f.get("properties")),
+                    name=str(f["name"]),
+                    routine_type="FUNCTION",
+                    definer=_text(f.get("owner_role")),
+                    created=_when(f.get("created_at")),
+                    signature=_text(f.get("arguments")),
+                    return_type=_text(f.get("return_type")),
+                    language=_function_language(f),
                 )
                 for f in funcs_raw
             ],
             pipes=[
                 PipeSummary(
-                    name=p["name"],
-                    state=p.get("state"),
-                    target_table=p.get("target_table"),
-                    load_status=p.get("load_status"),
-                    last_error=p.get("last_error"),
-                    created_time=p.get("created_time"),
+                    name=str(p["name"]),
+                    state=_text(p.get("state")),
+                    target_table=_pipe_target(p.get("definition")),
+                    load_status=_text(p.get("last_run_state")),
+                    created_time=_when(p.get("created_at")),
                 )
                 for p in pipes_raw
             ],
             stages=[
                 StageSummary(
-                    name=s["name"],
-                    storage_connection=s.get("storage_connection"),
-                    base_prefix=s.get("base_prefix"),
-                    created_at=s.get("created_at"),
+                    name=str(s["name"]),
+                    # Empty for a stage whose files LakeSpace keeps.
+                    storage_connection=_text(s.get("connection")),
+                    base_prefix=_text(s.get("path")),
+                    created_at=_when(s.get("created_at")),
                 )
                 for s in stages_raw
             ],
             tasks=[
                 TaskSummary(
-                    name=t["name"],
-                    schedule_kind=t.get("schedule_kind"),
-                    schedule_expr=t.get("schedule_expr"),
-                    timezone=t.get("timezone"),
-                    overlap_policy=t.get("overlap_policy"),
-                    next_run_at=_next_task_run(t),
+                    name=str(t["name"]),
+                    schedule_expr=_text(t.get("schedule")),
+                    overlap_policy=_text(t.get("overlap")),
+                    next_run_at=_when(t.get("next_run_at")),
                 )
                 for t in tasks_raw
             ],
             streams=[StreamSummary(**row) for row in streams_raw],
-            routine_loads=[RoutineLoadSummary(**row) for row in routine_raw],
             entities=[
                 EntitySummary(
                     id=entity.id, name=entity.name, schema_name=entity.schema_name,
@@ -294,7 +283,6 @@ class ExplorerService:
                 "stages": len(stages_raw),
                 "tasks": len(tasks_raw),
                 "streams": len(streams_raw),
-                "routine_loads": len(routine_raw),
                 "entities": len(entities),
                 "semantic_views": len(semantic_views),
                 "feature_views": len(feature_views),
@@ -302,161 +290,162 @@ class ExplorerService:
         )
 
     async def _visible_relations(
-        self, user: dict, database: str, catalog: str = INTERNAL_CATALOG
+        self, user: dict, database: str, catalog: str
     ) -> dict[str, str]:
         return await visibility.visible_relations(user, catalog, database, caller_metadata)
 
     async def get_table_detail(
         self, database: str, table: str, *, user: dict, catalog: str | None = None
     ) -> TableDetailResponse | None:
-        scoped_catalog = catalog or INTERNAL_CATALOG
-        relations = await self._visible_relations(user, database, scoped_catalog)
-        if scoped_catalog != INTERNAL_CATALOG:
-            # Any relation of a source catalog: its views and materialized
-            # views are described and previewed like its tables.
-            if table not in relations:
-                return None
-            return await _gateway_table_detail(user, scoped_catalog, database, table)
-        if relations.get(table) != "BASE TABLE":
+        """A table or view, as the caller's own listing describes it.
+
+        Any relation of a source catalog: its views and materialized views are
+        described and previewed like its tables.
+        """
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None:
             return None
-        raw = await explorer_repo.get_table_detail(database, table)
-        if not raw:
+        if table not in await self._visible_relations(user, database, scoped_catalog):
             return None
-        props_raw = raw.get("properties", {})
-        return TableDetailResponse(
-            name=raw["name"],
-            database=raw["database"],
-            columns=[
-                ColumnInfo(
-                    name=c["name"],
-                    ordinal_position=c["ordinal_position"],
-                    data_type=c["data_type"],
-                    column_type=c.get("column_type"),
-                    is_nullable=c.get("is_nullable"),
-                    column_key=c.get("column_key"),
-                    column_default=c.get("column_default"),
-                    extra=c.get("extra"),
-                    column_comment=c.get("column_comment"),
-                    numeric_precision=c.get("numeric_precision"),
-                    numeric_scale=c.get("numeric_scale"),
-                    character_maximum_length=c.get("character_maximum_length"),
-                )
-                for c in raw["columns"]
-            ],
-            properties=TableProperties(
-                table_model=props_raw.get("table_model"),
-                primary_key=props_raw.get("primary_key"),
-                partition_key=props_raw.get("partition_key"),
-                distribute_key=props_raw.get("distribute_key"),
-                distribute_type=props_raw.get("distribute_type"),
-                distribute_bucket=props_raw.get("distribute_bucket"),
-                sort_key=props_raw.get("sort_key"),
-                properties=props_raw.get("properties", {}),
-                create_ddl=raw.get("create_ddl"),
-            ),
-            partitions=[
-                PartitionInfo(
-                    name=p["name"],
-                    partition_id=p.get("partition_id"),
-                    partition_key=p.get("partition_key"),
-                    partition_value=p.get("partition_value"),
-                    row_count=p.get("row_count"),
-                    data_size=p.get("data_size"),
-                    storage_size=p.get("storage_size"),
-                    buckets=p.get("buckets"),
-                    replication_num=p.get("replication_num"),
-                    visible_version=p.get("visible_version"),
-                    data_version=p.get("data_version"),
-                )
-                for p in raw.get("partitions", [])
-            ],
-            row_count=raw.get("row_count"),
-            data_size=raw.get("data_size"),
-            update_time=raw.get("update_time"),
-        )
+        return await _gateway_table_detail(user, scoped_catalog, database, table)
 
     async def get_view_detail(
-        self, database: str, view: str, *, user: dict
+        self, database: str, view: str, *, user: dict, catalog: str | None = None
     ) -> ViewDetailResponse | None:
-        if (await self._visible_relations(user, database)).get(view) != "VIEW":
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None:
             return None
-        raw = await explorer_repo.get_view_detail(database, view)
-        if not raw:
+        if (await self._visible_relations(user, database, scoped_catalog)).get(view) != "VIEW":
             return None
-        return ViewDetailResponse(**raw)
+        detail = await _gateway_table_detail(user, scoped_catalog, database, view)
+        if detail is None:
+            return None
+        async with caller_metadata(user) as caller:
+            shown = (await caller.described("VIEWS", scoped_catalog, database)).get(view, {})
+        return ViewDetailResponse(
+            name=view,
+            database=database,
+            catalog=scoped_catalog,
+            columns=detail.columns,
+            comment=_text(shown.get("comment")),
+            created_at=_when(shown.get("created_at")),
+            definer=_text(shown.get("owner_role")),
+        )
 
-    async def get_mv_detail(
-        self, database: str, mv: str, *, user: dict
-    ) -> MaterializedViewDetailResponse | None:
-        if (await self._visible_relations(user, database)).get(mv) != "VIEW":
-            return None
-        raw = await explorer_repo.get_mv_detail(database, mv)
-        if not raw:
-            return None
-        return MaterializedViewDetailResponse(**raw)
+    async def _function_row(
+        self, user: dict, catalog: str, database: str, fn: str
+    ) -> tuple[dict[str, Any] | None, set[str]]:
+        """The function's ``SHOW USER FUNCTIONS`` row and every name listed beside it."""
+        async with caller_metadata(user) as caller:
+            rows = await caller.functions(catalog, database)
+        names = {str(row["name"]) for row in rows}
+        return next((row for row in rows if str(row["name"]) == fn), None), names
 
     async def get_function_detail(
-        self, database: str, fn: str, *, user: dict
+        self, database: str, fn: str, *, user: dict, catalog: str | None = None
     ) -> FunctionDetailResponse | None:
-        async with caller_metadata(user) as caller:
-            if fn not in await caller.function_names(database):
-                return None
-        raw = await explorer_repo.get_function_detail(database, fn)
-        if not raw:
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None:
             return None
-        return FunctionDetailResponse(**raw)
+        row, _ = await self._function_row(user, scoped_catalog, database, fn)
+        if row is None:
+            return None
+        return FunctionDetailResponse(
+            name=fn,
+            database=database,
+            signature=_text(row.get("arguments")),
+            return_type=_text(row.get("return_type")),
+            function_type=_function_language(row),
+            routine_type="FUNCTION",
+            definition=_text(row.get("body")),
+            definer=_text(row.get("owner_role")),
+            created=_when(row.get("created_at")),
+            comment=_text(row.get("comment")),
+        )
 
     async def function_insights(
-        self, database: str, fn: str, *, user: dict, days: int = 30
+        self, database: str, fn: str, *, user: dict, catalog: str | None = None, days: int = 30
     ) -> FunctionInsightsResponse | None:
         """Frame 04p insights for a function the caller's session lists."""
-        async with caller_metadata(user) as caller:
-            names = await caller.function_names(database)
-        if fn not in names:
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None:
+            return None
+        row, names = await self._function_row(user, scoped_catalog, database, fn)
+        if row is None:
             return None
         from .function_usage import function_insights
 
         return await function_insights(
-            user, database, fn, sorted(names - {fn}), days=days
+            user, scoped_catalog, database, fn, sorted(names - {fn}), days=days
         )
 
     async def functions_usage(
-        self, database: str, *, user: dict, days: int = 30
+        self, database: str, *, user: dict, catalog: str | None = None, days: int = 30
     ) -> FunctionsUsageResponse:
         """Frame 07: statements that called each function the caller's session lists."""
-        async with caller_metadata(user) as caller:
-            names = sorted(await caller.function_names(database))
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        names: list[str] = []
+        if scoped_catalog is not None:
+            async with caller_metadata(user) as caller:
+                names = sorted(await caller.function_names(scoped_catalog, database))
         from .function_usage import functions_usage
 
         return await functions_usage(user, database, names, days=days)
 
     async def function_access(
-        self, database: str, fn: str, *, user: dict
+        self, database: str, fn: str, *, user: dict, catalog: str | None = None
     ) -> TableAccessResponse | None:
         """Who may call a function the caller's session lists (Data Access rules)."""
-        async with caller_metadata(user) as caller:
-            if fn not in await caller.function_names(database):
-                return None
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None:
+            return None
+        row, _ = await self._function_row(user, scoped_catalog, database, fn)
+        if row is None:
+            return None
         from .function_usage import function_access
 
         return await function_access(user, database, fn)
 
     async def get_pipe_detail(
-        self, database: str, pipe: str, *, user: dict
+        self, database: str, pipe: str, *, user: dict, catalog: str | None = None
     ) -> PipeDetailResponse | None:
-        raw = await explorer_repo.get_pipe_detail(database, pipe, user=user)
-        if not raw:
+        """A pipe the caller's ``SHOW PIPES`` lists, with its definition."""
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None:
             return None
-        relations = await self._visible_relations(user, database)
-        if relations.get(_relation_name(raw.get("target_table"))) != "BASE TABLE":
+        async with caller_metadata(user) as caller:
+            rows = await caller.show(f"SHOW PIPES {schema_scope(scoped_catalog, database)}")
+        row = next((r for r in rows if str(r.get("name")) == pipe), None)
+        if row is None:
             return None
-        return PipeDetailResponse(**raw)
+        properties = {
+            key.upper(): str(row[key])
+            for key in ("owner_role", "run_as_role", "comment", "last_run_at", "next_run_at")
+            if row.get(key) is not None
+        }
+        return PipeDetailResponse(
+            name=pipe,
+            database=database,
+            state=_text(row.get("state")),
+            target_table=_pipe_target(row.get("definition")),
+            properties=properties,
+            load_status=_text(row.get("last_run_state")),
+            created_time=_when(row.get("created_at")),
+            create_ddl=_text(row.get("definition")),
+        )
 
     async def pipe_insights(
-        self, database: str, pipe: str, *, user: dict, days: int = 7, tz: str | None = None
+        self,
+        database: str,
+        pipe: str,
+        *,
+        user: dict,
+        catalog: str | None = None,
+        days: int = 7,
+        tz: str | None = None,
     ) -> dict | None:
         """Frame 04m insights for a pipe the caller's detail view shows."""
-        if await self.get_pipe_detail(database, pipe, user=user) is None:
+        if await self.get_pipe_detail(database, pipe, user=user, catalog=catalog) is None:
             return None
         from app.modules.pipes.insights import pipe_insights
 
@@ -466,13 +455,16 @@ class ExplorerService:
         self, user: dict, database: str, name: str, catalog: str | None = None
     ) -> bool:
         """Whether the caller's engine session lists this table or view."""
-        return name in await self._visible_relations(user, database, catalog or INTERNAL_CATALOG)
+        scoped = await self.catalog_of(user, catalog, database)
+        return scoped is not None and name in await self._visible_relations(
+            user, database, scoped
+        )
 
     async def table_usage(
         self, database: str, table: str, *, user: dict, catalog: str | None = None, days: int = 30
     ) -> TableUsageResponse | None:
-        scoped = catalog or INTERNAL_CATALOG
-        if not await self.relation_visible(user, database, table, scoped):
+        scoped = await self.catalog_of(user, catalog, database)
+        if scoped is None or not await self.relation_visible(user, database, table, scoped):
             return None
         from .usage import table_usage
 
@@ -481,8 +473,8 @@ class ExplorerService:
     async def table_access(
         self, database: str, table: str, *, user: dict, catalog: str | None = None
     ) -> TableAccessResponse | None:
-        scoped = catalog or INTERNAL_CATALOG
-        if not await self.relation_visible(user, database, table, scoped):
+        scoped = await self.catalog_of(user, catalog, database)
+        if scoped is None or not await self.relation_visible(user, database, table, scoped):
             return None
         from .access import table_access
 
@@ -491,8 +483,10 @@ class ExplorerService:
     async def database_usage(
         self, database: str, *, user: dict, catalog: str | None = None, days: int = 30
     ) -> DatabaseUsageResponse | None:
-        scoped = catalog or INTERNAL_CATALOG
-        if database not in await visibility.visible_databases(user, scoped, caller_metadata):
+        scoped = await self.catalog_of(user, catalog, database)
+        if scoped is None or database not in await visibility.visible_databases(
+            user, scoped, caller_metadata
+        ):
             return None
         relations = await self._visible_relations(user, database, scoped)
         tables = sorted(name for name, kind in relations.items() if kind == "BASE TABLE")
@@ -513,59 +507,13 @@ class ExplorerService:
         policies = await policy_badges(user, scoped, database, tables)
         return await database_usage(user, scoped, database, tables, days, owners, policies)
 
-    async def get_routine_load_detail(
-        self, database: str, name: str, *, user: dict
-    ) -> RoutineLoadDetailResponse | None:
-        """A LakeSpace routine load into a table the caller can list, with the engine's view."""
-        from app.modules.routine_load.repository import routine_load_transaction
-
-        async with routine_load_transaction(actor_for(user), read_only=True) as repo:
-            job = await repo.live_job(database, name) or await repo.latest_job(database, name)
-        if job is None:
-            return None
-        relations = await self._visible_relations(user, database)
-        if relations.get(job["table_name"]) != "BASE TABLE":
-            return None
-        engine = await explorer_repo.routine_load_status(database, name)
-        return RoutineLoadDetailResponse(
-            name=name,
-            database=database,
-            table_name=job["table_name"],
-            connection_name=job["connection_name"],
-            topic=job["topic"],
-            data_format=job["data_format"],
-            owner_role=job["owner_role"],
-            state=job["state"],
-            pause_reason=job.get("pause_reason"),
-            created_at=job.get("created_at"),
-            **engine,
-        )
-
-    async def routine_load_progress(
-        self, database: str, name: str, *, user: dict, tz: str | None = None
-    ) -> dict | None:
-        """Load progress into a routine load's table from the pipe ledger (frame 04n).
-
-        Same visibility as the detail: the caller's metadata transaction finds
-        the job and their engine session lists its table.
-        """
-        from app.modules.pipes.insights import table_load_progress
-        from app.modules.routine_load.repository import routine_load_transaction
-
-        async with routine_load_transaction(actor_for(user), read_only=True) as repo:
-            job = await repo.live_job(database, name) or await repo.latest_job(database, name)
-        if job is None:
-            return None
-        relations = await self._visible_relations(user, database)
-        if relations.get(job["table_name"]) != "BASE TABLE":
-            return None
-        return await table_load_progress(user, database, str(job["table_name"]), tz=tz)
-
     async def table_history(
         self, database: str, table: str, *, user: dict, catalog: str | None = None
     ) -> TableHistoryResponse | None:
         """The table's commits from its Iceberg snapshot log, read as the caller."""
-        scoped_catalog = catalog or INTERNAL_CATALOG
+        scoped_catalog = await self.catalog_of(user, catalog, database)
+        if scoped_catalog is None:
+            return None
         relations = await self._visible_relations(user, database, scoped_catalog)
         if table not in relations:
             return None
@@ -579,10 +527,51 @@ class ExplorerService:
 
     async def get_stage_id(self, database: str, stage_name: str, user: dict) -> str | None:
         """The id of the one stage with this name in ``database``, if exactly one."""
+        from app.core.metadata_scope import actor_for
         from app.modules.stages.service import discover_stages
 
         rows = await discover_stages(actor_for(user), database=database, name=stage_name)
         return str(rows[0]["id"]) if len(rows) == 1 else None
+
+
+async def _intelligence_objects(
+    user: dict, catalog: str, database: str
+) -> tuple[list[Any], list[dict], list[dict]]:
+    """Entities, Semantic Views and feature views of one schema the caller may see.
+
+    Each list is the owner's own, read as the caller; when the metadata store
+    cannot answer, the tree shows the schema's other objects without them.
+    """
+    try:
+        entities = [
+            entity for entity in await entity_registry.list(user)
+            if entity.catalog == catalog and entity.database == database
+        ]
+        entity_ids = {entity.id for entity in entities}
+        semantic_views = [
+            view for view in await semantic_view_service.list(user)
+            if view["catalog_name"] == catalog and view["database_name"] == database
+        ]
+        feature_views = [
+            view for view in await feature_store.list_views(user)
+            if view["entity_id"] in entity_ids
+        ]
+    except Exception:  # noqa: BLE001 - the tree still lists every other kind
+        log.warning("Explorer: intelligence objects unavailable for %s", database, exc_info=True)
+        return [], [], []
+    return entities, semantic_views, feature_views
+
+
+async def _is_internal(catalog: str) -> bool:
+    """Whether a tree catalog is a LakeSpace database rather than a source's.
+
+    A catalog the store records with a source type (PostgreSQL, Snowflake,
+    StarRocks, ...) only provides data; every other gateway database is
+    LakeSpace's own.
+    """
+    row = (await _stored_catalogs()).get(catalog) or {}
+    source = describe_catalog_source(row.get("catalog_type") or "internal")
+    return source.source_type == "internal"
 
 
 def _summary_count(summary: dict, key: str) -> int | None:
@@ -643,28 +632,6 @@ async def _visible_streams(user: dict, database: str) -> list[dict]:
     ]
 
 
-async def _visible_routine_loads(user: dict, database: str, tables: set[str]) -> list[dict]:
-    """Live LakeSpace routine loads into a table of ``database`` the caller can list."""
-    from app.modules.routine_load.repository import routine_load_transaction
-
-    try:
-        async with routine_load_transaction(actor_for(user), read_only=True) as repo:
-            jobs = await repo.live_jobs()
-    except Exception:  # noqa: BLE001
-        log.warning("Explorer: routine loads unavailable for %s", database, exc_info=True)
-        return []
-    return [
-        {
-            "name": job["job_name"], "table_name": job["table_name"],
-            "connection_name": job["connection_name"], "topic": job["topic"],
-            "data_format": job["data_format"], "owner_role": job["owner_role"],
-            "state": job["state"],
-        }
-        for job in jobs
-        if job["database_name"] == database and job["table_name"] in tables
-    ]
-
-
 def _connection_of(row: dict) -> str | None:
     """The connection a stored catalog was created from, if any."""
     from app.modules.catalog.connections import CONNECTION_PROPERTY
@@ -719,7 +686,6 @@ async def _gateway_table_detail(
             for index, field in enumerate(listed.columns, start=1)
         ],
         properties=TableProperties(),
-        partitions=[],
         object_type="view" if listed.table_type == "VIEW" else "table",
     )
 
@@ -728,11 +694,6 @@ def _source_kind(row: dict) -> str | None:
     """The source's own kind of a relation; the engine's generic ``JDBC`` is not one."""
     kind = row.get("engine")
     return None if not kind or str(kind).upper() == "JDBC" else str(kind)
-
-
-def _relation_name(value: object) -> str:
-    """Last part of a possibly qualified relation name (``db.table`` → ``table``)."""
-    return str(value or "").rsplit(".", 1)[-1].strip("`")
 
 
 explorer_service = ExplorerService()

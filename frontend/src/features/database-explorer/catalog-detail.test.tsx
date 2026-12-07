@@ -59,7 +59,7 @@ const catalogsData: CatalogsResponse = {
       databases: ['sales'],
       source: 'engine',
     },
-    { name: 'iceberg_managed', type: 'Iceberg', comment: null, databases: ['lake'] },
+    { name: 'iceberg_managed', type: 'Iceberg', comment: null, databases: ['lake'], source_type: 'iceberg' },
     {
       name: 'owned_by_analyst',
       type: 'Jdbc',

@@ -59,13 +59,13 @@ export function SemanticViewObject({ node }: { node: ExplorerNode }) {
   const { askAstro } = useAssistant()
   const epoch = useAuthStore((state) => state.securityEpoch)
   const viewId = semanticViewIdOf(node)
-  const catalog = node.catalog ?? 'default_catalog'
+  const catalog = node.catalog ?? ''
   const database = node.database ?? node.path[1] ?? ''
   const insights = useQuery<SemanticViewInsightsResponse>({
     queryKey: ['explorer', 'semantic-view', epoch, database, viewId],
     queryFn: () =>
       api.get<SemanticViewInsightsResponse>(
-        `/explorer/databases/${encodeURIComponent(database)}/semantic-views/${encodeURIComponent(viewId)}/insights?days=30`,
+        `/explorer/databases/${encodeURIComponent(database)}/semantic-views/${encodeURIComponent(viewId)}/insights?days=30${catalog ? `&catalog=${encodeURIComponent(catalog)}` : ''}`,
       ),
     staleTime: 60_000,
     retry: false,

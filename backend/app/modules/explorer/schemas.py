@@ -59,7 +59,6 @@ class TableSummary(BaseModel):
 
     name: str
     comment: str | None = None
-    table_model: str | None = None  # PRIMARY_KEYS, DUPLICATE_KEYS, etc.
     engine: str | None = None
     row_count: int | None = None
     data_size: int | None = None
@@ -75,12 +74,9 @@ class ViewSummary(BaseModel):
 
 
 class MaterializedViewSummary(BaseModel):
+    """A source catalog's materialized view, by the kind its source reports."""
+
     name: str
-    refresh_type: str | None = None
-    is_active: bool | None = None
-    last_refresh_state: str | None = None
-    table_rows: int | None = None
-    query_rewrite_status: str | None = None
 
 
 class FunctionSummary(BaseModel):
@@ -134,18 +130,6 @@ class StreamSummary(BaseModel):
     created_at: datetime | None = None
 
 
-class RoutineLoadSummary(BaseModel):
-    """A LakeSpace-managed routine load into a table of this database the caller can see."""
-
-    name: str
-    table_name: str
-    connection_name: str
-    topic: str
-    data_format: str
-    owner_role: str
-    state: str
-
-
 class EntitySummary(BaseModel):
     id: str
     name: str
@@ -181,7 +165,6 @@ class DatabaseObjectsResponse(BaseModel):
     stages: list[StageSummary]
     tasks: list[TaskSummary] = Field(default_factory=list)
     streams: list[StreamSummary] = Field(default_factory=list)
-    routine_loads: list[RoutineLoadSummary] = Field(default_factory=list)
     entities: list[EntitySummary] = Field(default_factory=list)
     semantic_views: list[SemanticViewSummary] = Field(default_factory=list)
     feature_views: list[FeatureViewSummary] = Field(default_factory=list)
@@ -207,28 +190,9 @@ class ColumnInfo(BaseModel):
     character_maximum_length: int | None = None
 
 
-class PartitionInfo(BaseModel):
-    name: str
-    partition_id: int | None = None
-    partition_key: str | None = None
-    partition_value: str | None = None
-    row_count: int | None = None
-    data_size: int | None = None
-    storage_size: int | None = None
-    buckets: int | None = None
-    replication_num: int | None = None
-    visible_version: int | None = None
-    data_version: int | None = None
-
-
 class TableProperties(BaseModel):
-    table_model: str | None = None
     primary_key: str | None = None
     partition_key: str | None = None
-    distribute_key: str | None = None
-    distribute_type: str | None = None
-    distribute_bucket: str | int | None = None
-    sort_key: str | None = None
     properties: dict[str, Any] = Field(default_factory=dict)
     create_ddl: str | None = None
 
@@ -236,10 +200,9 @@ class TableProperties(BaseModel):
 class TableDetailResponse(BaseModel):
     name: str
     database: str
-    catalog: str = "default_catalog"
+    catalog: str
     columns: list[ColumnInfo]
     properties: TableProperties
-    partitions: list[PartitionInfo]
     row_count: int | None = None
     data_size: int | None = None
     update_time: datetime | None = None
@@ -252,29 +215,15 @@ class TableDetailResponse(BaseModel):
 class ViewDetailResponse(BaseModel):
     name: str
     database: str
+    catalog: str | None = None
+    columns: list[ColumnInfo] = Field(default_factory=list)
+    comment: str | None = None
+    created_at: datetime | None = None
     definition: str | None = None
     definer: str | None = None
     security_type: str | None = None
     is_updatable: str | None = None
     create_ddl: str | None = None
-
-
-class MaterializedViewDetailResponse(BaseModel):
-    name: str
-    database: str
-    definition: str | None = None
-    refresh_type: str | None = None
-    is_active: bool | None = None
-    inactive_reason: str | None = None
-    task_name: str | None = None
-    last_refresh_state: str | None = None
-    last_refresh_error: str | None = None
-    last_refresh_start_time: datetime | None = None
-    last_refresh_finished_time: datetime | None = None
-    last_refresh_duration: float | None = None
-    table_rows: int | None = None
-    query_rewrite_status: str | None = None
-    creator: str | None = None
 
 
 class FunctionDetailResponse(BaseModel):
@@ -467,34 +416,6 @@ class SemanticViewInsightsResponse(BaseModel):
     popularity: int = 0
     #: Astro, agents, dashboards or SQL the caller's questions came through.
     asked_through: list[RankedItem]
-
-
-class PartitionLag(BaseModel):
-    partition: str
-    lag: int | None = None
-
-
-class RoutineLoadDetailResponse(BaseModel):
-    name: str
-    database: str
-    table_name: str
-    connection_name: str
-    topic: str
-    data_format: str
-    owner_role: str
-    state: str
-    engine_state: str | None = None
-    pause_reason: str | None = None
-    loaded_rows: int | None = None
-    error_rows: int | None = None
-    received_bytes: int | None = None
-    #: The engine's current load rate (``Statistic.loadRowsRate``), rows per second.
-    rows_per_second: int | None = None
-    partitions: list[PartitionLag] = Field(default_factory=list)
-    error_urls: list[str] = Field(default_factory=list)
-    reason_of_state_changed: str | None = None
-    create_ddl: str | None = None
-    created_at: datetime | None = None
 
 
 class TableSnapshot(BaseModel):

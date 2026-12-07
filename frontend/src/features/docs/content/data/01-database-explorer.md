@@ -7,17 +7,16 @@ description: Find catalogs, databases, tables, views, and stages, read their col
 
 **Database Explorer** shows everything your active role can see, as a tree:
 
-- a **catalog** is a top-level source of data. **default_catalog** (marked
-  **LakeSpace**) holds the tables stored in LakeSpace; other catalogs read from
-  connected databases such as PostgreSQL or Snowflake, and show their source
-  next to the name;
+- a **catalog** is a top-level source of data. A catalog marked **LakeSpace**
+  (for example `lake`) is a LakeSpace database and holds tables stored in
+  LakeSpace; other catalogs read from connected databases such as PostgreSQL
+  or Snowflake, and show their source next to the name;
 - each catalog holds **databases** (also called schemas);
-- each database holds **Tables**, **Views**, **Materialized views**,
-  **Streams**, **Pipes**, **Routine loads**, **Stages**, **Tasks**,
-  **Functions**, and LakeSpace objects such as
+- each LakeSpace database holds **Tables**, **Views**, **Streams**, **Pipes**,
+  **Stages**, **Tasks**, **Functions**, and LakeSpace objects such as
   **Semantic views**, **Entities** and **Feature views**, each with a count.
   Databases in other catalogs show only **Tables**, **Views**, and
-  **Materialized views**. A table shows its row count next to its name.
+  **Materialized views**.
 
 Nothing on this page changes your data, except creating a stage, adding a
 catalog, editing business metadata, and renaming, truncating or dropping a
@@ -46,7 +45,7 @@ refresh button loads the tree again. The line at the bottom of the tree says
 which role you are browsing as.
 
 Each object's **...** button, next to its name, has **Copy name** (for example
-`default_catalog.DOCS_QA_SQL.orders`).
+`lake.sales.orders`).
 
 Right-click a table, view or materialized view in the tree for a menu:
 
@@ -86,8 +85,8 @@ the list to go back to that level.
 
 ## Table details
 
-Click a table to see its model, row count, size, number of columns and when it
-was last written under its name. **Ask Astro** asks Astro what the table holds;
+Click a table to see its catalog, owner, number of columns and when it was
+created under its name. **Ask Astro** asks Astro what the table holds;
 **Query** opens `SELECT * ... LIMIT 100` for it in a SQL editor, and its **...**
 menu also has **Details and properties** and **Copy CREATE statement**. The
 table has these tabs:
@@ -102,8 +101,7 @@ table has these tabs:
   under **Top queries** opens **Query history** filtered to this table. Bars
   for service users, such as an ETL role, are teal; people are blue.
 - **Columns**: every column with its type, whether it may be empty, its
-  default, its description and its key (for example **Primary key** or
-  **Partition**). Type in **Search columns** to narrow the list.
+  default, its description and its key (for example **Primary key**). Type in **Search columns** to narrow the list.
 - **Data preview**: the first 10 rows. **Open in editor** opens the preview
   query in a SQL editor; **Refresh** loads the rows again.
 - **Lineage**: the objects this table was filled from and the objects filled
@@ -114,17 +112,14 @@ table has these tabs:
   filters). Security administrators see every role; other roles see what
   applies to their active role. **Open in Data Access** opens the rules.
 - **DDL**: the `CREATE TABLE` statement, with **Copy** and **Open in editor**.
-- **Load history** (LakeSpace tables): every write the table keeps in its
-  snapshot history, newest first, with the rows it added and removed and the
-  total after it. Tables that do not record snapshots show **No load
-  history**.
+- **Load history** (LakeSpace tables): shows **No load history** for now,
+  because LakeSpace does not yet show a table's write history here.
 - **Details** (from the **...** menu; a tab for tables in other sources):
-  **Business metadata** and the table's **Properties** (distribution,
-  buckets, sort key, partition key, storage properties).
+  **Business metadata** and the table's **Properties**.
 
 Click a group such as **Tables** or **Functions** to see its objects as a
 table you can search. **Tables** in a LakeSpace database adds each table's
-model, rows, size, queries and readers over 30 days, last write, owner and
+comment, queries and readers over 30 days, last write, owner and
 whether a mask or row filter applies. Filter it with **Owner** or **Has
 policy**, choose how many rows a page shows under **Rows per page**, and click
 **Create table** to open a `CREATE TABLE` statement to finish in a SQL editor.
@@ -174,16 +169,6 @@ files). A file that fails is skipped; the other files keep loading. **Pause**
 and **Resume** stop and restart it, **Show DDL** opens its statement, and the
 **Files** and **Errors** tabs list its files.
 
-A **routine load** shows **Throughput** (rows per second now, **Rows today**
-and error rows) and **Lag by partition**; a partition 1,000 or more messages
-behind is drawn in amber and the load is marked **Behind**. Routine loads are
-being replaced by pipes, so the line under **Throughput**, **Rows today** and
-the time in "behind since" come from the pipes that load the same table: rows
-per second over the last 24 hours, rows loaded since midnight, and since when
-files have been waiting. When no pipe you can see loads that table, the card
-says there is no load history yet. **Pause**, **Resume** and **Show DDL** are in
-the header.
-
 A **task** opens on **Insights** for the last 30 days: **Runs** (how many
 succeeded, the median time, the last run and one bar per run, red when it
 failed) and **Reads and writes** (the tables its steps read and write, and
@@ -201,18 +186,13 @@ what it is **Used by**, the **Top roles** that query it and its **Query time**
 **Access** are tabs; **Business metadata** is under **Details and properties**
 in the **...** menu.
 
-A **materialized view** opens on **Insights**: **Freshness** (base tables, last
-refresh and its duration, refresh state, query rewrite), **Who reads it**, and
-the **Last failure** when a refresh failed. **Refresh now** starts a refresh as
-your active role. **Definition**, **Lineage** and **Access** are tabs.
-
 Clicking a database opens its **Overview**: one card per object type with its
 count (click a card to open that group in the tree), then **Insights** over
-the last 30 days: **Largest tables**, **Most queried**, **Health** (refresh,
-pipe, load and stream states, problems first) and **Recent changes** (objects
+the last 30 days: **Largest tables**, **Most queried**, **Health** (pipe and
+stream states, problems first) and **Recent changes** (objects
 created, changed or dropped). The header shows the owner, the number of
-objects, total size and the last write; **Create** opens a `CREATE TABLE`,
-`CREATE VIEW` or `CREATE MATERIALIZED VIEW` statement in a SQL editor. The
+objects, total size and the last write; **Create** opens a `CREATE TABLE` or
+`CREATE VIEW` statement in a SQL editor. The
 **Objects** tab lists its tables and other objects. **Access** lists the
 roles that Data Access rules let use the database, with their privileges and
 whether the rule covers the whole catalog, the database or some of its tables;
@@ -245,7 +225,7 @@ when your active role can access both tables. For example, after
 INSERT INTO orders_archive SELECT * FROM orders WHERE order_date < '2026-05-04';
 ```
 
-the lineage of `orders_archive` shows `default_catalog.DOCS_QA_SQL.orders`
+the lineage of `orders_archive` shows `lake.sales.orders`
 upstream. **Used by** lists Semantic Views and Entities built on the table.
 
 Open **Lineage** on a table to see the relations that supplied its data and

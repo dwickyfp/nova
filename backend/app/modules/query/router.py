@@ -546,6 +546,7 @@ async def get_query_context(user: CurrentUser):
         username=user["username"],
         encrypted_password=user["encrypted_password"],
         active_role=_resolve_active_role(user),
+        roles=list(user.get("assigned_roles") or user.get("roles") or []),
         session_id=user.get("session_id"),
         security_context_version=int(user.get("security_context_version") or 1),
     )
@@ -571,6 +572,7 @@ async def get_query_completions(
         database=database,
         schema=schema,
         role=_resolve_active_role(user),
+        roles=list(user.get("assigned_roles") or user.get("roles") or []),
         table=table,
         stage=stage,
         folder=folder,

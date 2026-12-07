@@ -9,7 +9,6 @@ import {
   catalogSourceLabel,
   collectMatchingAncestorIds,
   compactCount,
-  formatModel,
 } from './helpers'
 import type { CatalogInfo, DatabaseObjectsResponse, ExplorerNode } from './types'
 
@@ -52,13 +51,6 @@ describe('tree labels', () => {
     expect(compactCount(6)).toBe('6')
   })
 
-  it('names a table model in sentence case', () => {
-    expect(formatModel('DUPLICATE_KEYS')).toBe('Duplicate key')
-    expect(formatModel('DUP_KEYS')).toBe('Duplicate key')
-    expect(formatModel('PRIMARY_KEYS')).toBe('Primary key')
-    expect(formatModel('SOME_OTHER_MODEL')).toBe('Some other model')
-    expect(formatModel(null)).toBe('Unknown')
-  })
 })
 
 describe('collectMatchingAncestorIds', () => {
@@ -162,7 +154,7 @@ describe('buildDatabaseChildren', () => {
       ...catalog('pg_shop', ['public']),
       object_groups: ['tables', 'views', 'materialized_views'],
     })
-    const children = buildDatabaseChildren(objects(), 'pg_shop', groups)
+    const children = buildDatabaseChildren(objects(), 'pg_shop', groups, false)
     expect(children.map((g) => g.label)).toEqual(['Tables', 'Views', 'Materialized views'])
     const leaves = children.flatMap((g) => g.children ?? [])
     expect(leaves.map((n) => [n.type, n.label, n.catalog])).toEqual([
@@ -175,19 +167,19 @@ describe('buildDatabaseChildren', () => {
   })
 
   it('keeps every LakeSpace group, in tree order, for the internal catalog', () => {
-    const children = buildDatabaseChildren(objects(), 'default_catalog', NATIVE_OBJECT_GROUPS)
+    const children = buildDatabaseChildren(objects(), 'lake', NATIVE_OBJECT_GROUPS)
     expect(children.map((g) => g.label)).toEqual([
-      'Tables', 'Views', 'Materialized views', 'Streams', 'Pipes', 'Routine loads', 'Stages', 'Tasks',
+      'Tables', 'Views', 'Streams', 'Pipes', 'Stages', 'Tasks',
       'Functions', 'Semantic views', 'Entities', 'Feature views',
     ])
-    // An older backend sends no streams or routine loads: the groups show empty.
+    // An older backend sends no streams: the group shows empty.
     expect(children.find((g) => g.label === 'Streams')?.children?.[0].label).toBe(EMPTY_LABEL)
     expect(children.find((g) => g.label === 'Pipes')?.children?.[0].label).toBe(EMPTY_LABEL)
   })
 
   it('falls back by catalog when the backend sends no groups', () => {
-    expect(catalogObjectGroups(catalog('default_catalog', []))).toEqual(NATIVE_OBJECT_GROUPS)
-    expect(catalogObjectGroups(catalog('legacy_lake', []))).toEqual([
+    expect(catalogObjectGroups(catalog('lake', []))).toEqual(NATIVE_OBJECT_GROUPS)
+    expect(catalogObjectGroups({ ...catalog('legacy_lake', []), source_type: 'iceberg' })).toEqual([
       'tables', 'views', 'materialized_views',
     ])
   })

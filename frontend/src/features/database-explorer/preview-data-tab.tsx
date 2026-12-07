@@ -51,7 +51,7 @@ function kindOf(type: string | undefined): Kind {
  * and row filters shape what the role sees.
  */
 export function PreviewDataTab({
-  catalog = 'default_catalog',
+  catalog = '',
   database,
   table,
   columns = [],

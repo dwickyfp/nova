@@ -280,7 +280,7 @@ export function StageFilesPanel({
           node={node}
           icon={HardDrive}
           tone='green'
-          parents={[node.catalog ?? 'default_catalog', database]}
+          parents={[node.catalog ?? '', database].filter(Boolean)}
           name={`@${stageName}`}
           facts={facts}
           menuItems={

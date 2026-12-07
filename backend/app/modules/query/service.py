@@ -945,6 +945,7 @@ class QueryService:
         encrypted_password: str,
         active_role: str | None = None,
         *,
+        roles: list[str] | None = None,
         session_id: str | None = None,
         security_context_version: int = 1,
     ) -> dict:
@@ -966,7 +967,9 @@ class QueryService:
             username,
             ["workspace.last_database", "workspace.last_schema", "workspace.last_role"],
         )
-        roles = await self._get_roles(username, password)
+        # The roles the user store assigned at sign-in, as the session holds
+        # them; the user store itself is read only by the web process.
+        roles = sorted(roles or [])
         default_db = pref_map.get("workspace.last_database") or (
             databases[0] if databases else None
         )
@@ -1001,14 +1004,14 @@ class QueryService:
         database: str | None = None,
         schema: str | None = None,
         role: str | None = None,
+        roles: list[str] | None = None,
         table: str | None = None,
         stage: str | None = None,
         folder: str | None = None,
     ) -> dict:
         password = session_password(encrypted_password)
         if kind == "role":
-            items = await self._get_roles(username, password)
-            return {"items": self._filter_strings(items, prefix, "role")}
+            return {"items": self._filter_strings(sorted(roles or []), prefix, "role")}
         if kind == "database":
             items = await self._list_user_databases(username, password, role)
             return {"items": self._filter_strings(items, prefix, "database")}
@@ -1052,29 +1055,24 @@ class QueryService:
         password: str,
         role: str | None = None,
     ) -> list[str]:
+        """The schemas of ``database`` the caller's role may use, from the
+        gateway's ``SHOW SCHEMAS`` in their own session."""
         if not database:
-            return ["default"]
-        stage_schemas = sorted(
-            {
-                row["schema_name"]
-                for row in await _stage_identities(database, username, role)
-                if row["schema_name"]
-            }
+            return []
+        quoted = '"' + database.replace('"', '""') + '"'
+        try:
+            result = await self._repo.execute_as_user(
+                sql=f"SHOW SCHEMAS IN DATABASE {quoted}",
+                username=username,
+                password=password,
+                role=role,
+            )
+        except Exception:  # noqa: BLE001 - a database the role cannot use lists nothing
+            logger.info("Schema listing refused for %s", database, exc_info=True)
+            return []
+        return sorted(
+            str(row[0]) for row in result.rows if row and row[0] and row[0] != "information_schema"
         )
-        schemas = []
-        for schema_name in stage_schemas:
-            try:
-                await check_stage_access(
-                    {"database_name": database, "schema_name": schema_name},
-                    action="read",
-                    username=username,
-                    password=password,
-                    active_role=role,
-                )
-            except ValueError:
-                continue
-            schemas.append(schema_name)
-        return schemas or ["default"]
 
     async def _list_user_databases(
         self,
@@ -1088,16 +1086,7 @@ class QueryService:
             password=password,
             role=role,
         )
-        return [
-            row[0]
-            for row in result.rows
-            if row and row[0] not in ("_statistics_", "information_schema", "sys")
-        ]
-
-    async def _get_roles(self, username: str, password: str) -> list[str]:
-        from app.modules.auth.service import auth_service
-
-        return await auth_service.get_user_roles(username, password)
+        return [row[0] for row in result.rows if row and row[0] != "information_schema"]
 
     async def _list_objects(
         self,

@@ -13,7 +13,7 @@ export function useHostedCatalogs(): ReadonlySet<string> {
     staleTime: 300_000,
     retry: false,
     queryFn: ({ signal }) =>
-      api.get<{ catalogs: Array<{ name: string; catalog_type: string }> }>("/catalogs", signal),
+      api.get<{ catalogs: Array<{ name: string; catalog_type: string }> }>("/catalog/catalogs", signal),
   });
   return useMemo(
     () =>

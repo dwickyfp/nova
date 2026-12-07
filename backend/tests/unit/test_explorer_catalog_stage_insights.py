@@ -344,6 +344,9 @@ async def test_schema_access_hides_a_schema_the_caller_does_not_list(monkeypatch
     from app.modules.explorer import router as explorer
 
     monkeypatch.setattr(visibility, "visible_databases", AsyncMock(return_value={"sales_db"}))
+    monkeypatch.setattr(
+        explorer.explorer_service, "catalog_of", AsyncMock(return_value="lake")
+    )
     policies = AsyncMock(return_value=GRANTS)
     monkeypatch.setattr(access_control_service, "visible_grants", policies)
     monkeypatch.setattr(access_control_service, "list_roles", AsyncMock(return_value=[]))

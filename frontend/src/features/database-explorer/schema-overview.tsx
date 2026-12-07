@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, Eye, Folder, HardDrive, Info, MessageSquare, Pencil, Plus, Radio, Shapes, Table, Table2, Trash2, UserCog, Waypoints, type LucideIcon } from 'lucide-react'
+import { ChevronRight, Eye, Folder, HardDrive, Info, MessageSquare, Pencil, Plus, Shapes, Table, Trash2, UserCog, Waypoints, type LucideIcon } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -70,18 +70,9 @@ export function schemaTotals(objects: DatabaseObjectsResponse, groups: string[],
 
 type HealthItem = { key: string; icon: LucideIcon; name: string; state: string; note: string }
 
-/** Objects that run on their own, worst first: refreshes, pipes, loads and streams. */
+/** Objects that run on their own, worst first: pipes and streams. */
 function healthItems(objects: DatabaseObjectsResponse): HealthItem[] {
   const items: HealthItem[] = [
-    ...objects.materialized_views
-      .filter((mv) => mv.last_refresh_state)
-      .map((mv) => ({
-        key: `mv:${mv.name}`,
-        icon: Table2,
-        name: mv.name,
-        state: mv.last_refresh_state as string,
-        note: `Last refresh ${(mv.last_refresh_state as string).toLowerCase()}`,
-      })),
     ...objects.pipes
       .filter((pipe) => pipe.state)
       .map((pipe) => ({
@@ -91,13 +82,6 @@ function healthItems(objects: DatabaseObjectsResponse): HealthItem[] {
         state: pipe.state as string,
         note: pipe.last_error ? 'Last load failed' : pipe.target_table ? `Into ${pipe.target_table}` : 'Pipe',
       })),
-    ...(objects.routine_loads ?? []).map((load) => ({
-      key: `load:${load.name}`,
-      icon: Radio,
-      name: load.name,
-      state: load.state,
-      note: `From ${load.topic}`,
-    })),
     ...(objects.streams ?? []).map((stream) => ({
       key: `stream:${stream.name}`,
       icon: getNodeIcon('stream'),
@@ -239,10 +223,9 @@ export function SchemaOverview({
 }
 
 /** The Create menu on a schema: each opens a CREATE statement to finish in an editor. */
-const CREATE_TEMPLATES: Array<[string, LucideIcon, (database: string) => string]> = [
-  ['Table', Table, (db) => `CREATE TABLE ${db}.new_table (\n  id BIGINT NOT NULL\n)\nDUPLICATE KEY(id);`],
-  ['View', Eye, (db) => `CREATE VIEW ${db}.new_view AS\nSELECT *\nFROM ${db}.;`],
-  ['Materialized view', Table2, (db) => `CREATE MATERIALIZED VIEW ${db}.new_mv\nREFRESH ASYNC EVERY (INTERVAL 1 HOUR) AS\nSELECT *\nFROM ${db}.;`],
+const CREATE_TEMPLATES: Array<[string, LucideIcon, (schema: string) => string]> = [
+  ['Table', Table, (schema) => `CREATE TABLE ${schema}.new_table (\n  id BIGINT NOT NULL\n);`],
+  ['View', Eye, (schema) => `CREATE VIEW ${schema}.new_view AS\nSELECT *\nFROM ${schema}.;`],
 ]
 
 /** Frame 04h header: the schema's facts, Ask Astro and Create. */
@@ -289,7 +272,7 @@ export function SchemaHeader({
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end' className='w-48'>
                 {CREATE_TEMPLATES.map(([label, Icon, sql]) => (
-                  <DropdownMenuItem key={label} onSelect={() => onQuery(sql(database))}>
+                  <DropdownMenuItem key={label} onSelect={() => onQuery(sql(`${catalog}.${database}`))}>
                     <Icon />
                     {label}
                   </DropdownMenuItem>

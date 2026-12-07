@@ -402,7 +402,6 @@ def create_app() -> FastAPI:
         prefix=f"{prefix}/external-catalogs",
         tags=["external-catalogs"],
     )
-    # Phase 11 — Migration Connector: assess, dry-run, plan, and execute.
 
     # Static files for Java UDFs
     udf_dir = os.path.join(os.path.dirname(__file__), "static", "udf")

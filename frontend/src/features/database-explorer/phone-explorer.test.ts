@@ -17,7 +17,6 @@ const data: DatabaseObjectsResponse = {
   functions: [],
   pipes: [{ name: 'orders_pipe', state: 'RUNNING', target_table: 'orders', load_status: null, last_error: null, created_time: null }],
   streams: [{ name: 'orders_changes', source: 'orders', mode: 'append_only', owner_role: 'X', status: 'READABLE', created_at: null }],
-  routine_loads: [],
   stages: [{ name: 'raw_stage', storage_connection: 'c', base_prefix: '', created_at: null }, { name: 'chat_uploads', storage_connection: 'c', base_prefix: '', created_at: null }],
   tasks: [{ id: 't', name: 'rollup', schedule_kind: 'cron', schedule_expr: '0 6 * * *', timezone: 'UTC', overlap_policy: null, next_run_at: null }],
   entities: [],
@@ -28,7 +27,7 @@ const data: DatabaseObjectsResponse = {
 
 function tree(): ExplorerNode[] {
   const catalog = buildCatalogTree({ name: 'default_catalog', type: 'Internal', comment: null, databases: ['sales_db'] })
-  catalog.children![0].children = buildDatabaseChildren(data)
+  catalog.children![0].children = buildDatabaseChildren(data, 'default_catalog')
   return [catalog]
 }
 const cache = new Map([['default_catalog/sales_db', data]])
@@ -53,7 +52,6 @@ describe('drillView', () => {
     expect(tables.rows.map((row) => row.sub)).toEqual(['1.2M rows · updated 1 h ago', '48.2M rows · updated 2 min ago'])
     expect(other.rows.map((row) => [row.title, row.sub])).toEqual([
       ['Views', '2 views'],
-      ['Materialized views', 'mv_weekly_revenue'],
       ['Streams and pipes', '1 stream · 1 pipe'],
       ['Tasks', '1 task'],
       ['Stages', '@raw_stage · @chat_uploads'],

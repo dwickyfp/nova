@@ -66,8 +66,6 @@ TRANSITIONAL = {
     "app/modules/auth/service.py": "C",
     "app/modules/catalog/service.py": "B",
     "app/modules/catalog/sync.py": "B",
-    "app/modules/explorer/repository.py": "B",
-    "app/modules/explorer/service.py": "B",
     "app/modules/functions/service.py": "A",
     "app/modules/monitoring/repository.py": "A",
     "app/modules/pipes/runner.py": "B",

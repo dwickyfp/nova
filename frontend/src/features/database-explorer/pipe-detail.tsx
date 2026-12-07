@@ -131,7 +131,7 @@ export function PipeDetail({ node, detail }: { node: ExplorerNode; detail: PipeD
         node={node}
         icon={Split}
         tone='green'
-        parents={[node.catalog ?? 'default_catalog', database]}
+        parents={[node.catalog ?? '', database].filter(Boolean)}
         name={detail.name}
         badge={detail.state ? <StatusBadge tone={stateTone(detail.state)}>{stateLabel(detail.state)}</StatusBadge> : null}
         facts={facts}

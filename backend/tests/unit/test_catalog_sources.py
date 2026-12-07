@@ -110,6 +110,8 @@ def test_source_catalogs_show_only_data_groups():
     assert OBJECT_GROUPS == ("tables", "views", "materialized_views")
     for core in ("stages", "pipes", "tasks", "functions", "entities"):
         assert core in NATIVE_GROUPS and core not in OBJECT_GROUPS
+    assert "materialized_views" not in NATIVE_GROUPS
+    assert "routine_loads" not in NATIVE_GROUPS
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────

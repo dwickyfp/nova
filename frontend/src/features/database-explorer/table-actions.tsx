@@ -37,12 +37,12 @@ function dependentIcon(kind: string): LucideIcon {
 function useDependents(target: TableActionTarget | null) {
   const epoch = useAuthStore((state) => state.securityEpoch)
   return useQuery({
-    queryKey: ['explorer', 'dependents', epoch, target?.database, target?.table],
+    queryKey: ['explorer', 'dependents', epoch, target?.catalog, target?.database, target?.table],
     enabled: target?.kind === 'drop' || target?.kind === 'rename',
     retry: false,
     queryFn: async (): Promise<Dependent[]> => {
       if (!target) return []
-      const securable = await resolveSecurable('default_catalog', target.database, target.table)
+      const securable = await resolveSecurable(target.catalog, target.database, target.table)
       const lineage = await getLineage(securable.id).catch(() => null)
       const used = securable.used_by.map((item) => ({
         key: `${item.owner_type}:${item.owner_id}`,
@@ -62,8 +62,8 @@ function useDependents(target: TableActionTarget | null) {
 
 /**
  * Frame 04g and its Truncate and Rename siblings. Each runs one statement as
- * the caller through the query service, so ACCOUNTADMIN guards, Ranger and the
- * SQL frontend refuse what the role may not do; the refusal is shown as is.
+ * the caller through the query service, so ACCOUNTADMIN guards and the engine's
+ * policy store refuse what the role may not do; the refusal is shown as is.
  */
 export function TableActionDialog({
   target,

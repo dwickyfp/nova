@@ -16,7 +16,6 @@ import pytest
 from pydantic import ValidationError
 
 import app.modules.explorer.access as access_module
-import app.modules.explorer.repository as repo_module
 import app.modules.explorer.service as explorer_module
 import app.modules.explorer.usage as usage_module
 import app.modules.home.service as home
@@ -290,10 +289,16 @@ async def test_usage_of_a_relation_the_caller_cannot_list_is_not_read(monkeypatc
     read = AsyncMock()
     monkeypatch.setattr(usage_module, "_events", read)
     assert (
-        await explorer_module.explorer_service.table_usage("sales_db", "orders", user=USER) is None
+        await explorer_module.explorer_service.table_usage(
+            "sales_db", "orders", user=USER, catalog="lake"
+        )
+        is None
     )
     assert (
-        await explorer_module.explorer_service.table_access("sales_db", "orders", user=USER) is None
+        await explorer_module.explorer_service.table_access(
+            "sales_db", "orders", user=USER, catalog="lake"
+        )
+        is None
     )
     read.assert_not_awaited()
 
@@ -368,101 +373,6 @@ async def test_non_admin_sees_only_what_applies_to_their_role(monkeypatch):
     badges = await access_module.policy_badges(
         USER, "default_catalog", "sales_db", ["orders", "returns"])
     assert badges == {"orders": ["Masked"]}
-
-
-# ── Routine load status from the engine ───────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_routine_load_status_reads_counters_and_partition_lag(monkeypatch):
-    class Admin:
-        async def execute(self, sql, params=None):
-            assert sql == "SHOW ALL ROUTINE LOAD FOR `sales_db`.`orders_from_kafka`"
-            return {
-                "columns": [
-                    "Id",
-                    "State",
-                    "Statistic",
-                    "Progress",
-                    "LatestSourcePosition",
-                    "ErrorLogUrls",
-                    "ReasonOfStateChanged",
-                ],
-                "rows": [
-                    [
-                        "7",
-                        "RUNNING",
-                        '{"loadedRows": 61200000, "errorRows": 14}',
-                        '{"0": "100", "1": "50"}',
-                        '{"0": "220", "1": "1290"}',
-                        "",
-                        "",
-                    ]
-                ],
-            }
-
-    monkeypatch.setattr(repo_module, "_admin", lambda: Admin())
-    status = await repo_module.explorer_repo.routine_load_status("sales_db", "orders_from_kafka")
-    assert status["engine_state"] == "RUNNING"
-    assert status["loaded_rows"] == 61_200_000 and status["error_rows"] == 14
-    assert status["partitions"] == [{"partition": "0", "lag": 120}, {"partition": "1", "lag": 1240}]
-    assert status["error_urls"] == []
-
-
-@pytest.mark.asyncio
-async def test_routine_load_into_a_hidden_table_is_not_shown(monkeypatch):
-    job = {
-        "job_name": "j",
-        "table_name": "secret",
-        "connection_name": "k",
-        "topic": "t",
-        "data_format": "json",
-        "owner_role": "DATA_ENG",
-        "state": "ACTIVE",
-    }
-
-    class Repo:
-        async def live_job(self, database, name):
-            return job
-
-        async def latest_job(self, database, name):
-            return job
-
-    @contextlib.asynccontextmanager
-    async def transaction(actor, read_only=False):
-        yield Repo()
-
-    import app.modules.routine_load.repository as rl_repo
-
-    monkeypatch.setattr(rl_repo, "routine_load_transaction", transaction)
-    monkeypatch.setattr(
-        explorer_module.explorer_service,
-        "_visible_relations",
-        AsyncMock(return_value={"orders": "BASE TABLE"}),
-    )
-    status = AsyncMock(return_value={})
-    monkeypatch.setattr(explorer_module.explorer_repo, "routine_load_status", status)
-    assert (
-        await explorer_module.explorer_service.get_routine_load_detail("sales_db", "j", user=USER)
-        is None
-    )
-    status.assert_not_awaited()
-    # The load progress of a hidden table is not read either (frame 04n).
-    import app.modules.pipes.insights as pipe_insights
-
-    progress = AsyncMock(return_value={})
-    monkeypatch.setattr(pipe_insights, "table_load_progress", progress)
-    assert (
-        await explorer_module.explorer_service.routine_load_progress("sales_db", "j", user=USER)
-        is None
-    )
-    progress.assert_not_awaited()
-    job["table_name"] = "orders"
-    assert (
-        await explorer_module.explorer_service.routine_load_progress("sales_db", "j", user=USER)
-        == {}
-    )
-    progress.assert_awaited_once_with(USER, "sales_db", "orders", tz=None)
 
 
 @pytest.mark.asyncio
@@ -591,7 +501,7 @@ async def test_history_of_a_relation_the_caller_cannot_list_is_not_read(monkeypa
                         AsyncMock(return_value={}))
     monkeypatch.setattr(explorer_module, "caller_metadata", None)
     assert await explorer_module.explorer_service.table_history(
-        "sales_db", "orders", user={"username": "dwicky"}) is None
+        "sales_db", "orders", user={"username": "dwicky"}, catalog="lake") is None
 
 
 @pytest.mark.parametrize("name, service", [

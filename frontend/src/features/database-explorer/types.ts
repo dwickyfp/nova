@@ -8,7 +8,6 @@ export type ExplorerNodeType =
   | 'function'
   | 'pipe'
   | 'stream'
-  | 'routine_load'
   | 'stage'
   | 'task'
   | 'entity'
@@ -26,6 +25,8 @@ export type ExplorerNode = {
   database?: string
   /** Catalog a database node belongs to; external databases need this to list tables */
   catalog?: string
+  /** In one of LakeSpace's own catalogs, not a source catalog that only provides data. */
+  native?: boolean
   /** For a group node: the kind of object it lists, which picks its icon. */
   kind?: ExplorerNodeType
 }
@@ -58,7 +59,7 @@ export type CatalogsResponse = {
 
 export type TableSummary = {
   name: string
-  table_model: string | null
+  comment?: string | null
   engine: string | null
   row_count: number | null
   data_size: number | null
@@ -75,11 +76,6 @@ export type ViewSummary = {
 
 export type MVSummary = {
   name: string
-  refresh_type: string | null
-  is_active: boolean | null
-  last_refresh_state: string | null
-  table_rows: number | null
-  query_rewrite_status: string | null
 }
 
 export type FunctionSummary = {
@@ -126,29 +122,16 @@ export type PipeDetailResponse = {
 export type ViewDetailResponse = {
   name: string
   database: string
+  catalog?: string | null
+  /** The columns a read of the view returns under the caller's role. */
+  columns?: ColumnInfo[]
+  comment?: string | null
+  created_at?: string | null
   definition: string | null
   definer: string | null
   security_type: string | null
   is_updatable: string | null
   create_ddl: string | null
-}
-
-export type MVDetailResponse = {
-  name: string
-  database: string
-  definition: string | null
-  refresh_type: string | null
-  is_active: string | null
-  inactive_reason: string | null
-  task_name: string | null
-  last_refresh_state: string | null
-  last_refresh_error_message: string | null
-  last_refresh_start_time: string | null
-  last_refresh_finished_time: string | null
-  last_refresh_duration: number | null
-  table_rows: number | null
-  query_rewrite_status: string | null
-  creator: string | null
 }
 
 export type FunctionDetailResponse = {
@@ -248,8 +231,6 @@ export type DatabaseObjectsResponse = {
   pipes: PipeSummary[]
   /** Change streams of LakeSpace's catalog the caller may read. */
   streams?: StreamSummary[]
-  /** Routine loads whose target table the caller can see. */
-  routine_loads?: RoutineLoadSummary[]
   stages: StageSummary[]
   tasks: TaskSummary[]
   entities: EntitySummary[]
@@ -274,29 +255,10 @@ export type ColumnInfo = {
 }
 
 export type TableProperties = {
-  table_model: string | null
   primary_key: string | null
   partition_key: string | null
-  distribute_key: string | null
-  distribute_type: string | null
-  distribute_bucket: string | number | null
-  sort_key: string | null
   properties: Record<string, string>
   create_ddl: string | null
-}
-
-export type PartitionInfo = {
-  name: string
-  partition_id: number | null
-  partition_key: string | null
-  partition_value: string | null
-  row_count: number | null
-  data_size: number | null
-  storage_size: number | null
-  buckets: number | null
-  replication_num: number | null
-  visible_version: number | null
-  data_version: number | null
 }
 
 export type TableDetailResponse = {
@@ -305,7 +267,6 @@ export type TableDetailResponse = {
   catalog?: string
   columns: ColumnInfo[]
   properties: TableProperties
-  partitions: PartitionInfo[]
   row_count: number | null
   data_size: number | null
   /** `table`, `view`, or `materialized_view`; a source catalog describes all three. */
@@ -371,46 +332,11 @@ export type StreamSummary = {
   created_at: string | null
 }
 
-export type RoutineLoadSummary = {
-  name: string
-  table_name: string
-  connection_name: string
-  topic: string
-  data_format: string
-  owner_role: string
-  state: string
-}
-
-export type RoutineLoadDetailResponse = RoutineLoadSummary & {
-  database: string
-  engine_state: string | null
-  pause_reason: string | null
-  loaded_rows: number | null
-  error_rows: number | null
-  received_bytes: number | null
-  /** The engine's current load rate, rows per second. */
-  rows_per_second?: number | null
-  partitions: { partition: string; lag: number | null }[]
-  error_urls: string[]
-  reason_of_state_changed: string | null
-  create_ddl: string | null
-  created_at: string | null
-}
-
-/** Load progress into a routine load's table, from the pipes that load it (frame 04n). */
-export type RoutineLoadProgress = {
+export type TableActionKind = 'drop' | 'truncate' | 'rename'
+export type TableActionTarget = {
+  kind: TableActionKind
+  catalog: string
   database: string
   table: string
-  pipes: string[]
-  hours: number
-  bucket_seconds: number
-  /** Oldest first; the last step ends now. Empty when no pipe loads the table. */
-  rows_per_second: number[]
-  rows_today: number | null
-  waiting_files: number
-  waiting_since: string | null
-  larger_than_usual: boolean
+  rowCount?: number | null
 }
-
-export type TableActionKind = 'drop' | 'truncate' | 'rename'
-export type TableActionTarget = { kind: TableActionKind; database: string; table: string; rowCount?: number | null }
