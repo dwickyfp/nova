@@ -13,7 +13,7 @@ document. LakeSpace keeps three things in it beyond plain Jupyter:
 * ``metadata.nova.revision``: a counter every saved edit increments. An edit
   names the revision it was made against and is refused when another edit got
   there first (lost-update protection);
-* ``metadata.nova.database``: the Nova database the notebook works in. SQL
+* ``metadata.nova.database``: the LakeSpace database the notebook works in. SQL
   cells and Python's ``db`` find a table name without a database there, after
   the runtime's own tables. Optional; absent means names are written in full.
 
@@ -52,7 +52,7 @@ MAX_DATABASE_LENGTH = 64
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: nbformat 4.5 cell id rule.
 _CELL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-#: A database in Nova's default catalog. Kept to a plain identifier so it is
+#: A database in LakeSpace's default catalog. Kept to a plain identifier so it is
 #: safe in the runtime's search path without quoting.
 _DATABASE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Names a cell may not take: the runtime's own globals and Python builtins.

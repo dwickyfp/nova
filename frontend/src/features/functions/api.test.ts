@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createUDF, deleteUDF, fetchBuiltinFunctions, fetchCreatableDatabases, fetchUDFs, parseUDFArgs } from './api'
+import { dropFunctionSql, fetchBuiltinFunctions, fetchCreatableDatabases, fetchUDFs } from './api'
 
 const fetchMock = vi.fn()
 
@@ -26,10 +26,6 @@ function requestedUrl(index = 0) {
   return fetchMock.mock.calls[index][0] as string
 }
 
-function requestedMethod(index = 0) {
-  return fetchMock.mock.calls[index][1]?.method ?? 'GET'
-}
-
 // The client owns the /api/v1 prefix. These assertions pin the URLs the
 // functions page actually sends, so a caller that repeats the prefix or keeps
 // the removed /functions/builtin path fails here instead of 404ing at runtime.
@@ -52,41 +48,12 @@ describe('functions API calls', () => {
     expect(requestedUrl()).toBe('/api/v1/functions/udf')
   })
 
-  it('creates a user-defined function', async () => {
-    await createUDF({
-      name: 'my_func',
-      database: 'db',
-      function_type: 'sql',
-      args: 'x INTEGER',
-      return_type: 'VARCHAR',
-      body: 'SELECT x',
-    })
+  it('sends no create or delete request: those run as SQL in a worksheet', async () => {
+    dropFunctionSql({ database: 'db', name: 'f', args: 'INT' })
 
-    expect(requestedUrl()).toBe('/api/v1/functions/udf')
-    expect(requestedMethod()).toBe('POST')
-    // The service takes named, typed arguments, not the dialog's text.
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string)
-    expect(body.args).toEqual([{ name: 'x', type: 'INTEGER' }])
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('deletes a user-defined function by database and name', async () => {
-    await deleteUDF({ database: 'my_db', name: 'my_func' })
-
-    expect(requestedUrl()).toBe('/api/v1/functions/udf/my_db/my_func')
-    expect(requestedMethod()).toBe('DELETE')
-  })
-
-  it('encodes path segments in the delete URL', async () => {
-    await deleteUDF({ database: 'db name', name: 'fn/x' })
-
-    expect(requestedUrl()).toBe('/api/v1/functions/udf/db%20name/fn%2Fx')
-  })
-
-  it('names the schema of a LakeSpace function it deletes', async () => {
-    await deleteUDF({ database: 'sales', name: 'net_price', schema_name: 'fiscal' })
-
-    expect(requestedUrl()).toBe('/api/v1/functions/udf/sales/net_price?schema=fiscal')
-  })
 })
 
 describe('functions response shapes', () => {
@@ -165,24 +132,32 @@ describe('databases for a new function', () => {
   })
 })
 
-describe('function arguments', () => {
-  it('keeps commas inside a type with the type', () => {
-    expect(parseUDFArgs('x INT, amount DECIMAL(10,2) , label VARCHAR')).toEqual([
-      { name: 'x', type: 'INT' },
-      { name: 'amount', type: 'DECIMAL(10,2)' },
-      { name: 'label', type: 'VARCHAR' },
-    ])
+describe('dropping a function', () => {
+  it('names the overload by its argument types', () => {
+    expect(dropFunctionSql({ database: 'sales', name: 'fiscal_week', args: 'DATE, VARCHAR(65533)' })).toBe(
+      'DROP FUNCTION sales.fiscal_week(DATE, VARCHAR(65533));'
+    )
   })
 
-  it('allows a function without arguments', () => {
-    expect(parseUDFArgs('  ')).toEqual([])
+  it('drops a function without arguments', () => {
+    expect(dropFunctionSql({ database: 'sales', name: 'now_utc', args: '' })).toBe('DROP FUNCTION sales.now_utc();')
   })
 
-  it('refuses an argument without a type before anything is sent', async () => {
-    expect(() => parseUDFArgs('x')).toThrow(/name and a type/)
-    await expect(createUDF({
-      name: 'f', database: 'db', function_type: 'sql', args: 'x', return_type: 'INT', body: 'x',
-    })).rejects.toThrow(/name and a type/)
-    expect(fetchMock).not.toHaveBeenCalled()
+  it('quotes names that are not plain identifiers', () => {
+    expect(dropFunctionSql({ database: 'my-db', name: 'odd`name', args: 'INT' })).toBe(
+      'DROP FUNCTION `my-db`.`odd``name`(INT);'
+    )
+  })
+
+  it('names a LakeSpace function by its schema, without argument types', () => {
+    expect(dropFunctionSql({ database: 'sales', schema_name: 'fiscal', name: 'net_price', args: 'p DECIMAL(10,2)' })).toBe(
+      'DROP FUNCTION sales.fiscal.net_price;'
+    )
+  })
+
+  it('double-quotes a LakeSpace name that is not lowercase', () => {
+    expect(dropFunctionSql({ database: 'Sales', schema_name: 'public', name: 'say "hi"', args: '' })).toBe(
+      'DROP FUNCTION "Sales".public."say ""hi""";'
+    )
   })
 })

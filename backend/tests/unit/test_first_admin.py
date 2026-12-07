@@ -108,3 +108,16 @@ def test_the_command_prints_no_password(tmp_path, monkeypatch, capsys):
     password = out.read_text().strip()
     assert password not in printed.out and password not in printed.err
     assert fa.main(["--user", "root", "--password-out", str(tmp_path / "x")]) == 1
+
+
+def test_a_generated_password_without_a_digit_is_drawn_again(monkeypatch):
+    from app.modules.auth import first_admin
+    from app.modules.auth.passwords import PasswordRefused, validate_new_password
+
+    draws = iter(["a" * 32, "b-c_" * 8, "abc1" * 8])
+    monkeypatch.setattr(first_admin.secrets, "token_urlsafe", lambda _n: next(draws))
+    password = first_admin.generate_password()
+    assert password == "abc1" * 8
+    validate_new_password(password)
+    with pytest.raises(PasswordRefused):
+        validate_new_password("a" * 32)

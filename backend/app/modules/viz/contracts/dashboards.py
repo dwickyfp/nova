@@ -677,7 +677,7 @@ MAX_PARAMETERS = 16
 
 
 class CalculatedField(Contract):
-    """A formula added to this dashboard, in Nova's calculation language (never SQL).
+    """A formula added to this dashboard, in LakeSpace's calculation language (never SQL).
 
     The server checks it with the calculation analyzer against the dataset's
     fields and lowers it into the governed query, so it runs as the reader's

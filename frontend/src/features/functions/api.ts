@@ -37,15 +37,6 @@ export interface UDFListResponse {
   count: number
 }
 
-export interface CreateUDFPayload {
-  name: string
-  database: string
-  function_type: string
-  args: string
-  return_type: string
-  body: string
-}
-
 // Paths are relative to the api-client base (/api/v1), which owns the prefix.
 // The router serves built-ins at the module root; there is no /functions/builtin.
 export const fetchBuiltinFunctions = async (): Promise<BuiltinFunctionsResponse> =>
@@ -62,46 +53,25 @@ export const fetchCreatableDatabases = async (): Promise<string[]> => {
   return res.databases ?? []
 }
 
-export interface UDFArgument {
-  name: string
-  type: string
-}
+/** LakeSpace's own AI and ML functions; the engine registers them and they stay. */
+export const BUILTIN_UDFS = new Set([
+  'AI_COMPLETE', 'AI_SENTIMENT', 'AI_CLASSIFY', 'AI_SUMMARIZE',
+  'AI_EXTRACT', 'AI_TRANSLATE', 'AI_FILTER', 'ML_PREDICT',
+])
+
+const PLAIN = /^[A-Za-z_][A-Za-z0-9_]*$/
+const ident = (name: string) => (PLAIN.test(name) ? name : `\`${name.replace(/`/g, '``')}\``)
+// LakeSpace folds an unquoted name to lowercase, so any other name is double-quoted.
+const LOWER = /^[a-z_][a-z0-9_]*$/
+const quoted = (name: string) => (LOWER.test(name) ? name : `"${name.replace(/"/g, '""')}"`)
 
 /**
- * Split the dialog's "x INTEGER, y DECIMAL(10,2)" text into named, typed
- * arguments. Commas inside a type's parentheses do not separate arguments.
+ * DROP FUNCTION for one listed function. It runs in a SQL file on the caller's
+ * session, like any other statement, so the engine's own authorization decides.
+ * A LakeSpace function (it has a schema) is named database.schema.name without
+ * its argument types; a StarRocks overload is named by its argument types.
  */
-export function parseUDFArgs(text: string): UDFArgument[] {
-  const parts: string[] = []
-  let depth = 0
-  let current = ''
-  for (const char of text) {
-    if (char === '(') depth += 1
-    if (char === ')') depth = Math.max(0, depth - 1)
-    if (char === ',' && depth === 0) {
-      parts.push(current)
-      current = ''
-    } else {
-      current += char
-    }
-  }
-  parts.push(current)
-  return parts
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => {
-      const match = /^(\S+)\s+(.+)$/.exec(part)
-      if (!match) throw new Error(`Give each argument a name and a type, like "x INTEGER" (got "${part}")`)
-      return { name: match[1], type: match[2].trim() }
-    })
-}
-
-export const createUDF = async (payload: CreateUDFPayload) =>
-  api.post('/functions/udf', { ...payload, args: parseUDFArgs(payload.args) })
-
-export const deleteUDF = async (
-  fn: Pick<UserDefinedFunction, 'database' | 'name' | 'schema_name'>
-) => {
-  const path = `/functions/udf/${encodeURIComponent(fn.database)}/${encodeURIComponent(fn.name)}`
-  return api.delete(fn.schema_name ? `${path}?schema=${encodeURIComponent(fn.schema_name)}` : path)
+export function dropFunctionSql(fn: Pick<UserDefinedFunction, 'database' | 'schema_name' | 'name' | 'args'>): string {
+  if (fn.schema_name) return `DROP FUNCTION ${quoted(fn.database)}.${quoted(fn.schema_name)}.${quoted(fn.name)};`
+  return `DROP FUNCTION ${ident(fn.database)}.${ident(fn.name)}(${(fn.args ?? '').trim()});`
 }
