@@ -27,6 +27,7 @@ import pytest
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.common import audit
+from app.core import metadata_scope
 from app.modules.pipes import migration as m
 from app.modules.task_orchestration.credentials import CredentialUnavailable
 from app.modules.task_orchestration.execution import (
@@ -96,6 +97,8 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
 
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
     monkeypatch.setattr(lakespace_users, "metadata_db", lambda: web)
+    # Creating a user joins or opens a metadata transaction on the same store.
+    monkeypatch.setattr(metadata_scope, "metadata_db", lambda: web)
     gateway_audit = tmp_path / "audit.log"
     config = {
         "listen": "127.0.0.1:0",
