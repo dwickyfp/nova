@@ -50,6 +50,7 @@ from app.modules.ai_ml.repository import AIRegistryRepository
 from app.modules.ai_ml.service import REGISTRY_READER
 from app.modules.llm_functions.gateway import (
     FORWARDED_PARAMETERS,
+    SQL_FUNCTIONS_REFUSAL,
     GatewayRefusal,
     Resolution,
     llm_gateway,
@@ -175,6 +176,7 @@ NOT_SET_UP = (404, "The AI function's provider has no endpoint or key")
 ALIAS_OFF = (403, "The AI function's model alias is turned off")
 MODEL_OFF = (403, "The AI function's model is turned off")
 PROVIDER_OFF = (403, "The AI function's provider is turned off")
+SQL_FUNCTIONS_OFF = (403, SQL_FUNCTIONS_REFUSAL)
 
 
 def _live(row: dict[str, Any] | None) -> bool | None:
@@ -190,7 +192,8 @@ async def selected_function_alias(
     """The function's selected alias, or why it cannot be answered.
 
     The alias, its model and its provider are read together, fresh for each
-    batch, so a provider an administrator turns off refuses the next batch.
+    batch, so a provider an administrator turns off, or keeps away from SQL AI
+    functions, refuses the next batch.
     """
     async with metadata_scope(REGISTRY_READER, read_only=True) as connection:
         alias = await ModelAliasRepository(connection).selected_alias(function_type)
@@ -199,7 +202,8 @@ async def selected_function_alias(
         if alias.get("is_active") is False:
             return None, ALIAS_OFF
         registry = AIRegistryRepository(connection)
-        provider = _live(await registry.provider(str(alias["provider_id"])))
+        provider_row = await registry.provider(str(alias["provider_id"]))
+        provider = _live(provider_row)
         model = (
             _live(await registry.model(str(alias["model_id"]))) if alias.get("model_id") else True
         )
@@ -209,6 +213,8 @@ async def selected_function_alias(
         return None, PROVIDER_OFF
     if not model:
         return None, MODEL_OFF
+    if provider_row is not None and provider_row.get("sql_functions_enabled") is False:
+        return None, SQL_FUNCTIONS_OFF
     return alias, None
 
 
