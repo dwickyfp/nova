@@ -69,7 +69,9 @@ role's type and member count under its name, and three tabs:
 
 In **Add privilege**, choose **Table**, **Database** or **Catalog** to grant access to one named object. **Stage** and **Semantic view** show why individual grants are unavailable. Only security administrators can grant privileges. The **Members can grant this to others** switch is disabled.
 
-`ACCOUNTADMIN` and built-in roles cannot be changed here.
+`ACCOUNTADMIN` and built-in roles cannot be changed here. The built-in roles
+`ai_search` and `syntax_analysis` belong to LakeSpace's own AI Search and SQL
+analysis services.
 
 **Ask Astro** opens the assistant to explain the role's access.
 

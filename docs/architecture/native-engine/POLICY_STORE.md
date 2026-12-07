@@ -548,9 +548,13 @@ privileges, users' roles and row access and masking policies:
 Waits for the cutover window (W5 step 6), because each needs the
 deployment's database names: `GRANT USAGE, CREATE SCHEMA ON DATABASE <engine
 database> TO ROLE ai_search`, and `accountadmin`'s `USAGE` and `CREATE
-SCHEMA` on each migrated database. The built-in roles `syntax_analysis` and
-`ai_search` come with a metadata migration numbered after the redesign
-branch (#618).
+SCHEMA` on each migrated database. The roles themselves exist before
+the window: metadata 0118 makes `syntax_analysis` and `ai_search` built-in
+roles, like `accountadmin`, so nobody drops or comments on them, and a role
+of either name an administrator made first keeps its grants
+(`test_metadata_policy_service_roles.py`). The seed writes no audit event,
+as 0068's `accountadmin` does not; its reversal leaves them as ordinary
+roles.
 
 ## Open until W5
 
