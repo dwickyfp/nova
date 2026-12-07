@@ -53,10 +53,10 @@ Only the web login (`nova_meta_web`) has grants. Forced row security and the
 | Administrator (active role `ACCOUNTADMIN`, `SECURITYADMIN`, `user_admin` or `security_admin`, compared folded) | Create and remove users, set passwords, lock and unlock, set the default role, grant and revoke roles, read every user's state |
 | The user themself | Read their own state and roles; replace their own password after confirming the current one, which ends a forced change |
 | Sign-in (SERVICE actor `nova-sign-in`) | Call `user_sign_in_credential` and `user_sign_in_recorded`; nothing else |
-| Any signed-in person (a USER actor on the web login) | Look up names through the 0125 directory functions: every user name, every role with how many people hold it directly, and one named person's roles |
+| Any signed-in person (a USER actor on the web login) | Look up names through the 0126 directory functions: every user name, every role with how many people hold it directly, and one named person's roles |
 
 The directory functions (`directory_users`, `directory_roles`,
-`directory_user_roles`, migration 0125) serve sharing a workspace or a
+`directory_user_roles`, migration 0126) serve sharing a workspace or a
 dashboard, the LakeStudio role picker and agent transfer
 (`backend/app/modules/users/directory.py`). They are SECURITY DEFINER
 functions that return names and counts only: no password material, lock
@@ -277,7 +277,7 @@ An `ALTER_USER` event lists which facts changed (`password`, `locked`,
 ## Reversal
 
 `backend/metadata_migrations/rollback/0065_nova_users.sql` drops everything
-0065 creates, and `rollback/0125_user_directory.sql` drops the directory
+0065 creates, and `rollback/0126_user_directory.sql` drops the directory
 functions. The migrator applies it with `--revert 65` in maintenance (see
 `docs/architecture/production-refactor/PG_MIGRATIONS.md`). The audit history
 stays.
@@ -294,7 +294,7 @@ stays.
   - audit with no hash in it;
   - other workloads refused;
   - revert and reapply;
-  - the 0125 directory: names for any signed-in person, nothing else
+  - the 0126 directory: names for any signed-in person, nothing else
     returned, other workloads and service actors refused, revert and reapply.
 - `backend/tests/integration/test_metadata_lakespace_users_admin.py` covers
   administration, including a password reset that ends the user's sessions.
