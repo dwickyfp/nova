@@ -1,369 +1,31 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { getInstanceByDom } from 'echarts/core'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cdp, page, userEvent } from 'vitest/browser'
-import { cleanup, render } from 'vitest-browser-react'
-import { TooltipProvider } from '@/components/ui/tooltip'
-import { useAuthStore } from '@/stores/auth-store'
-import type { ChartDefinition, DashboardDefinitionV2, DatasetField, Geometry } from '../contracts'
-import { initialState, toChart } from '../charts/builder-model'
-import { DashboardEditor } from './editor'
-import { NATIVE_DASHBOARD_ACTIVITY, NATIVE_DASHBOARD_CHANGED, NATIVE_DASHBOARD_OPEN, type LinkedSelection, type NativeDashboardActivity, type NativeDashboardOpen } from './events'
+import { cleanup } from 'vitest-browser-react'
+import type { DashboardDefinitionV2, Geometry } from '../contracts'
+import { NATIVE_DASHBOARD_ACTIVITY, NATIVE_DASHBOARD_OPEN, type NativeDashboardActivity, type NativeDashboardOpen } from './events'
 import { smartSnap } from './authoring'
 import { frameGrid, pageSize, SNAP_DISTANCE } from './frame'
-import { cellOf, upcastDashboard } from './layout'
+import { upcastDashboard } from './layout'
+import {
+  BAR_CHART, BAR_WIDGET, barChart, barColor, barOpacity, calls, canvasMode, chartWidget, clickBar, clone, DASHBOARD, DATASET,
+  defaultAnswer, echartsIn, events, exported, fetchMock, frame, geometry, installQaEditor, item, json, KPI_CHART, KPI_WIDGET,
+  kpiChart, kpiResult, measureOf, mount, operations, otherUserCommits, PAGE, type PageJson, pointerDrag, queries, refused,
+  REVENUE_CHART, REVENUE_WIDGET, server, setWidgets, snapshot, TEXT_WIDGET, textWidget, visibleResizeHandles, wait, type WidgetJson,
+} from './qa-editor-harness'
 import '@/styles/index.css'
 
 /*
- * Release-QA scenarios for the dashboard editor and viewer (QA_MATRIX.csv).
- * The server is a fetch fake that keeps one authoritative dashboard document,
- * applies committed operations with revision CAS and records every request.
+ * Release-QA scenarios for the dashboard editor and viewer (QA_MATRIX.csv),
+ * against the fake server in qa-editor-harness.tsx. The scenarios timed by the
+ * wall clock are in qa-editor.perf.test.tsx.
  */
 
-const DASHBOARD = 'dddddddd-0000-4000-8000-000000000001'
-const DATASET = 'aaaaaaaa-0000-4000-8000-000000000001'
-const KPI_CHART = 'cccccccc-0000-4000-8000-000000000001'
-const REVENUE_CHART = 'cccccccc-0000-4000-8000-000000000002'
-const BAR_CHART = 'cccccccc-0000-4000-8000-000000000003'
-const PAGE = 'eeeeeeee-0000-4000-8000-000000000001'
-const KPI_WIDGET = 'ffffffff-0000-4000-8000-000000000001'
-const TEXT_WIDGET = 'ffffffff-0000-4000-8000-000000000002'
-const BAR_WIDGET = 'ffffffff-0000-4000-8000-000000000003'
-const REVENUE_WIDGET = 'ffffffff-0000-4000-8000-000000000004'
-
-type Json = Record<string, unknown>
-type Layout = { x: number; y: number; w: number; h: number }
-type WidgetJson = Json & { widget_id: string; layout: Layout }
-type PageJson = { page_id: string; title: string; widgets: WidgetJson[] }
-type Call = { url: string; method: string; body: Json | null }
-
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
-
-const field = (field_id: string, logical_type: DatasetField['logical_type'], semantic_role: DatasetField['semantic_role'] = 'dimension'): DatasetField =>
-  ({ field_id, name: field_id, source_column: field_id, logical_type, physical_type: logical_type === 'decimal' ? 'DECIMAL(18,2)' : 'VARCHAR(32)', semantic_role, nullable: true })
-
-function kpiChart(chartId: string, title: string, measure: string): ChartDefinition {
-  return {
-    schema_version: 2, chart_id: chartId, title, dataset_id: DATASET, dataset_revision: 1, visual: 'kpi',
-    encoding: { kind: 'single_measure', measure: { field_id: measure, aggregation: 'sum', format: { kind: 'number', decimals: 0, locale: 'en-US' }, axis: 'left', series: 'bar' } },
-  } as ChartDefinition
-}
-
-function barChart(chartId: string, title: string, measure = 'revenue'): ChartDefinition {
-  const state = initialState({ chart_id: chartId, dataset_id: DATASET, dataset_revision: 1, fields: [field('region', 'string'), field(measure, 'decimal', 'measure')] })
-  return toChart({ ...state, title })
-}
-
-const chartWidget = (widget_id: string, chart_id: string, layout: Layout, title = ''): WidgetJson =>
-  ({ kind: 'chart', widget_id, title, locked: false, layout, chart_ref: { chart_id, revision: 1 } })
-const textWidget = (widget_id: string, text: string, layout: Layout): WidgetJson =>
-  ({ kind: 'text', widget_id, title: '', locked: false, layout, text, style: 'body' })
-
-// ---- the fake server ----------------------------------------------------------------
-
-const fetchMock = vi.fn()
-const calls: Call[] = []
-const operations: Json[] = []
-const refused: Json[] = []
-const events: { sequence: number; operation_id: string }[] = []
-const clients: QueryClient[] = []
-let permissionList: string[] = []
-let charts: Record<string, ChartDefinition> = {}
-let revision = 4
-let publicationId: string | null = null
-/** Fault for the next save: committed with the reply lost, or lost before it committed. */
-let replyLost: 'after-commit' | 'before-commit' | null = null
-/** Whether receipt lookups answer, as after the database is back. */
-let receiptsAvailable = true
-/** Change notifications unreachable, as when the polling channel drops. */
-let eventsDown = false
-/** One events page to return instead of the server's, e.g. a repeat or a late page. */
-let eventsOnce: Json | null = null
-/** One head read to answer with an older snapshot, as a lagging read would. */
-let staleHeadOnce: Json | null = null
-const receipts: Record<string, Json> = {}
-let definition: Json & { pages: PageJson[]; title: string }
-/** Answers a dataset query; the default derives the value from the request. */
-let answer: (body: Json) => Promise<Response> | Response
-const exported: Json[] = []
-
-const queries = () => calls.filter(call => call.url.endsWith(`/viz/datasets/${DATASET}/query`))
-const measureOf = (body: Json | null) => ((body?.measures as { field_id: string }[] | undefined) ?? [])[0]?.field_id
-
-function kpiResult(value: string, measure = 'units') {
-  return json({ dataset_id: DATASET, revision: 1, columns: [{ key: 'm0', name: measure, logical_type: 'decimal', role: 'measure', field_id: measure, aggregation: 'sum' }],
-    rows: [[{ type: 'decimal', value }]], truncated: false })
-}
-
-function barResult(measure = 'revenue') {
-  return json({ dataset_id: DATASET, revision: 1, columns: [
-    { key: 'd0', name: 'region', logical_type: 'string', role: 'dimension', field_id: 'region' },
-    { key: 'm0', name: measure, logical_type: 'decimal', role: 'measure', field_id: measure, aggregation: 'sum' },
-  ], rows: [[{ type: 'string', value: 'East' }, { type: 'decimal', value: '10' }], [{ type: 'string', value: 'West' }, { type: 'decimal', value: '20' }]], truncated: false })
-}
-
-function defaultAnswer(body: Json) {
-  const measure = measureOf(body)!
-  if ((body.dimensions as unknown[] | undefined)?.length) return barResult(measure)
-  const filters = JSON.stringify(body.filters ?? null)
-  if (measure === 'units') return kpiResult(filters.includes('East') ? '4000' : '15257')
-  if (measure === 'revenue') return kpiResult('999', 'revenue')
-  return kpiResult(measure.replace(/\D/g, '') || '1', measure)
-}
-
-function snapshot() {
-  return { resource_id: DASHBOARD, revision, metadata_revision: revision, grants_revision: 1, publication_id: publicationId, definition: upcastDashboard(definition as unknown as DashboardDefinitionV2) }
-}
-
-/** Server-side application of committed changes, so a reload returns what was saved. */
-function commit(changes: Json[]) {
-  for (const change of changes) {
-    const target = definition.pages.find(item => item.page_id === change.page_id)
-    if (change.op === 'layout.apply' && target) {
-      for (const placement of change.placements as { widget_id: string; layout: Layout }[]) {
-        const widget = target.widgets.find(item => item.widget_id === placement.widget_id)
-        if (widget) widget.layout = { ...placement.layout }
-      }
-    }
-    if (change.op === 'elements.arrange' && target) {
-      for (const placement of change.placements as { element_id: string; geometry: Geometry }[]) {
-        const widget = target.widgets.find(item => item.widget_id === placement.element_id)
-        if (widget) widget.layout = cellOf(placement.geometry)
-      }
-    }
-    if (change.op === 'widget.add' && target) target.widgets.push(clone(change.widget as WidgetJson))
-    if (change.op === 'widget.remove' && target) target.widgets = target.widgets.filter(item => item.widget_id !== change.widget_id)
-  }
-}
-
-/** Another person commits a change outside this browser. */
-function otherUserCommits(mutate: () => void) {
-  mutate()
-  revision += 1
-  events.push({ sequence: revision, operation_id: crypto.randomUUID() })
-}
-
-async function route(url: string, options: RequestInit = {}) {
-  const method = (options.method ?? 'GET').toUpperCase()
-  const body = options.body ? JSON.parse(String(options.body)) as Json : null
-  calls.push({ url, method, body })
-  if (url.endsWith(`/viz/dashboards/${DASHBOARD}/permissions`)) return json(permissionList)
-  if (url.includes(`/viz/dashboards/${DASHBOARD}/events`)) {
-    if (eventsDown) return json({ detail: 'Service unavailable' }, 503)
-    if (eventsOnce) { const page = eventsOnce; eventsOnce = null; return json(page) }
-    const after = Number(new URL(url, 'http://test').searchParams.get('after') ?? 0)
-    const last = events[events.length - 1]?.sequence ?? revision
-    return json({ events: events.filter(item => item.sequence > after).map(item => ({
-      event_id: crypto.randomUUID(), operation_id: item.operation_id, sequence: item.sequence, event_kind: 'edit', created_at: '2026-11-16T00:00:00Z',
-    })), through: last, next_sequence: last })
-  }
-  if (url.includes(`/viz/dashboards/${DASHBOARD}/datasets`)) return json({ dashboard_id: DASHBOARD, revision, datasets: [{ dataset_id: DATASET, revision: 1, title: 'Orders' }] })
-  if (url.endsWith(`/viz/dashboards/${DASHBOARD}/operations`)) {
-    const headers = options.headers as Record<string, string>
-    if (body!.expected_revision !== revision) {
-      refused.push(body!)
-      return json({ detail: 'The dashboard changed; reload it.' }, 409)
-    }
-    const fault = replyLost
-    replyLost = null
-    if (fault === 'before-commit') return json({ detail: 'Metadata outcome requires reconciliation before retry' }, 503)
-    operations.push(body!)
-    commit(body!.changes as Json[])
-    const base = revision
-    revision += 1
-    events.push({ sequence: revision, operation_id: headers['Idempotency-Key'] })
-    const receipt = { operation_id: headers['Idempotency-Key'], resource_id: DASHBOARD, base_revision: base, new_revision: revision, event_sequence: revision, committed_at: '2026-11-16T00:00:00Z' }
-    receipts[headers['Idempotency-Key']] = receipt
-    if (fault === 'after-commit') return json({ detail: 'Metadata outcome requires reconciliation before retry' }, 503)
-    return json(receipt)
-  }
-  const lookup = /\/viz\/operations\/([0-9a-f-]+)$/.exec(url)
-  if (lookup) {
-    if (!receiptsAvailable) return json({ detail: 'Metadata service is unavailable' }, 503)
-    return receipts[lookup[1]] ? json(receipts[lookup[1]]) : json({ detail: 'Not found' }, 404)
-  }
-  if (url.includes(`/viz/dashboards/${DASHBOARD}?`)) {
-    if (staleHeadOnce) { const head = staleHeadOnce; staleHeadOnce = null; return json(head) }
-    return json(snapshot())
-  }
-  const chart = /\/viz\/charts\/([0-9a-f-]+)\?/.exec(url)
-  if (chart && charts[chart[1]]) return json({ resource_id: chart[1], revision: 1, metadata_revision: 1, grants_revision: 1, publication_id: null, definition: charts[chart[1]] })
-  if (url.endsWith(`/viz/datasets/${DATASET}/query`)) return answer(body!)
-  if (url.endsWith(`/viz/dashboards/${DASHBOARD}/exports`)) {
-    exported.push(body!)
-    return permissionList.includes('export') ? json({ allowed: true }) : json({ detail: 'Not allowed' }, 403)
-  }
-  // Dataset definitions, presence and comments are not part of these scenarios.
-  return json({ detail: 'Not found' }, 404)
-}
-
-async function mount(width = 1200, height = 720, open: { dashboardId?: string; initialSelections?: LinkedSelection[] } = {}) {
-  const client = new QueryClient()
-  clients.push(client)
-  const screen = await render(<QueryClientProvider client={client}><TooltipProvider>
-    <div data-testid='frame' style={{ height, width, display: 'flex' }}>
-      <DashboardEditor dashboardId={open.dashboardId ?? DASHBOARD} workspaceId='personal' onBack={() => undefined}
-        initialSelections={open.initialSelections} />
-    </div>
-  </TooltipProvider></QueryClientProvider>)
-  return Object.assign(screen, { client })
-}
-
-function setWidgets(widgets: WidgetJson[]) {
-  definition.pages = [{ page_id: PAGE, title: 'Overview', widgets }]
-}
-
-const item = (id: string, root: ParentNode = document) => root.querySelector<HTMLElement>(`[data-element-id="${id}"]`)!
-/** The 12-column cell an item is drawn at, read back from its pixels on screen. */
-const geometry = (id: string, root: ParentNode = document) => {
-  const element = item(id, root)
-  const frameBox = element.closest('[data-canvas-frame]')!.getBoundingClientRect()
-  const box = element.getBoundingClientRect()
-  const scale = frameBox.width / 1200
-  return cellOf({ x: (box.left - frameBox.left) / scale, y: (box.top - frameBox.top) / scale, w: box.width / scale, h: box.height / scale, rotation: 0 })
-}
-const frame = (screen: Awaited<ReturnType<typeof mount>>) => screen.getByTestId('frame').element() as HTMLElement
-const canvasMode = (root: ParentNode = document) => root.querySelector<HTMLElement>('.nova-dataviz-canvas')?.dataset.mode
-
-/** Presses, moves and releases a pointer on an item, the way a person drags it. */
-async function pointerDrag(target: HTMLElement, dx: number, dy: number) {
-  const box = target.getBoundingClientRect()
-  const x = box.left + box.width / 2
-  const y = box.top + 12
-  const init = (cx: number, cy: number, buttons: number): PointerEventInit => ({ bubbles: true, cancelable: true, clientX: cx, clientY: cy,
-    button: 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window })
-  target.dispatchEvent(new PointerEvent('pointerdown', init(x, y, 1)))
-  for (let step = 1; step <= 12; step += 1) {
-    document.dispatchEvent(new PointerEvent('pointermove', init(x + dx * step / 12, y + dy * step / 12, 1)))
-    await wait(16)
-  }
-  document.dispatchEvent(new PointerEvent('pointerup', init(x + dx, y + dy, 0)))
-  await wait(300)
-}
-
-const visibleResizeHandles = (root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>('[data-handle]')]
-  .filter(handle => handle.getBoundingClientRect().width > 0 && getComputedStyle(handle).display !== 'none')
-
-type Instance = NonNullable<ReturnType<typeof getInstanceByDom>>
-async function echartsIn(widgetId: string): Promise<{ host: HTMLElement; chart: Instance }> {
-  return vi.waitFor(() => {
-    const host = item(widgetId).querySelector<HTMLElement>('[role="img"]')
-    const chart = host && getInstanceByDom(host)
-    const series = (chart?.getOption() as { series?: unknown[] } | undefined)?.series
-    if (!host || !chart || !series?.length) throw new Error('chart not drawn yet')
-    return { host, chart }
-  }, { timeout: 5000 })
-}
-
-/** A real pointer click in the middle of one bar of a vertical bar chart. */
-async function clickBar(widgetId: string, index: number, value: number) {
-  const { host, chart } = await echartsIn(widgetId)
-  await wait(700) // let the entry animation settle so the bar is where its value says
-  const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [index, value / 2]) as number[]
-  await userEvent.click(page.elementLocator(host), { position: { x, y } })
-}
-
-const barColor = (chart: Instance) =>
-  ((chart.getOption() as { series: { data: ({ itemStyle?: { color?: string } } | number)[] }[] }).series[0].data)
-    .map(datum => typeof datum === 'object' && datum ? datum.itemStyle?.color : undefined)
-const barOpacity = (chart: Instance) =>
-  ((chart.getOption() as { series: { data: ({ itemStyle?: { opacity?: number } } | number)[] }[] }).series[0].data)
-    .map(datum => typeof datum === 'object' && datum ? datum.itemStyle?.opacity ?? 1 : 1)
-
-beforeEach(() => {
-  permissionList = ['view', 'interact', 'comment', 'edit', 'publish', 'manage']
-  calls.length = 0
-  operations.length = 0
-  refused.length = 0
-  events.length = 0
-  revision = 4
-  publicationId = null
-  replyLost = null
-  receiptsAvailable = true
-  eventsDown = false
-  eventsOnce = null
-  staleHeadOnce = null
-  for (const key of Object.keys(receipts)) delete receipts[key]
-  answer = defaultAnswer
-  exported.length = 0
-  charts = {
-    [KPI_CHART]: kpiChart(KPI_CHART, 'Units sold', 'units'),
-    [REVENUE_CHART]: kpiChart(REVENUE_CHART, 'Revenue', 'revenue'),
-    [BAR_CHART]: barChart(BAR_CHART, 'Revenue by region'),
-  }
-  definition = {
-    schema_version: 2, dashboard_id: DASHBOARD, title: 'Sales overview', description: '', columns: 12,
-    datasets: [{ dataset_id: DATASET, revision: 1 }], filters: [], actions: [], pages: [],
-  }
-  setWidgets([
-    chartWidget(KPI_WIDGET, KPI_CHART, { x: 0, y: 0, w: 3, h: 2 }),
-    textWidget(TEXT_WIDGET, 'Plain notes', { x: 3, y: 0, w: 9, h: 2 }),
-  ])
-  useAuthStore.getState().auth.setAccessToken('qa-editor-token')
-  useAuthStore.getState().auth.setUser({ username: 'alice', roles: ['ANALYST'], activeRole: 'ANALYST' })
-  fetchMock.mockReset().mockImplementation(route)
-  vi.stubGlobal('fetch', fetchMock)
-})
-
-afterEach(async () => {
-  await cleanup()
-  for (const client of clients.splice(0)) client.clear()
-  useAuthStore.getState().auth.reset()
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
-  await page.viewport(1280, 720)
-})
+installQaEditor()
 
 // ---- grid ---------------------------------------------------------------------------
 
 describe('QA grid', { timeout: 30_000 }, () => {
-  it('NDV-CHART-015 / NDV-CACHE-012: resizing chart widgets redraws locally and never re-queries', async () => {
-    setWidgets([
-      chartWidget(KPI_WIDGET, KPI_CHART, { x: 0, y: 0, w: 3, h: 2 }),
-      chartWidget(BAR_WIDGET, BAR_CHART, { x: 3, y: 0, w: 6, h: 3 }),
-    ])
-    const screen = await mount()
-    await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
-    // Editing reads the draft, which is its own query; measure from there.
-    await screen.getByRole('button', { name: 'Edit' }).click()
-    await expect.poll(() => queries().filter(call => call.body?.draft === true).length).toBe(2)
-    await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
-    const { host, chart } = await echartsIn(BAR_WIDGET)
-    const before = queries().length
-    // Selecting the chart docks its Format pane, which rescales the page; measure once that settles.
-    await screen.getByRole('heading', { name: 'Revenue by region' }).click()
-    await expect.poll(() => Math.abs(chart.getWidth() - host.clientWidth)).toBeLessThanOrEqual(1)
-    await wait(200)
-    const width = chart.getWidth()
-    const height = chart.getHeight()
-
-    // A committed resize of the bar chart: one column wider, then one baseline row taller.
-    await userEvent.keyboard('{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}')
-    await userEvent.keyboard('{Alt>}{Shift>}{ArrowDown}{/Shift}{/Alt}')
-    await expect.poll(() => operations.length).toBe(2)
-    expect(operations[1]).toMatchObject({ changes: [{ op: 'elements.arrange', placements: [
-      { element_id: BAR_WIDGET, geometry: { x: 306, y: 6, w: 688, h: 212, rotation: 0 } },
-    ] }] })
-    // ECharts follows its container: the same drawing is resized in place.
-    await expect.poll(() => chart.getWidth()).toBeGreaterThan(width)
-    await expect.poll(() => chart.getHeight()).toBeGreaterThan(height)
-    expect(getInstanceByDom(host)).toBe(chart)
-    expect(queries()).toHaveLength(before)
-
-    // One hundred container resizes with unchanged data and filters.
-    for (let index = 0; index < 100; index += 1) {
-      frame(screen).style.width = `${index % 2 ? 1200 : 1000}px`
-      await new Promise(requestAnimationFrame)
-    }
-    frame(screen).style.width = '1100px'
-    await expect.poll(() => Math.abs(chart.getWidth() - host.clientWidth)).toBeLessThanOrEqual(1)
-    await wait(300)
-    expect(queries()).toHaveLength(before)
-    await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
-  })
-
   it('NDV-GRID-008: a phone-width view returns to the original desktop layout with no save', async () => {
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
@@ -398,7 +60,7 @@ describe('QA grid', { timeout: 30_000 }, () => {
     const saves = () => calls.filter(call => call.url.endsWith(`/viz/dashboards/${DASHBOARD}/operations`))
 
     it('keeps a change that was saved, found by its receipt, and never sends it twice', async () => {
-      replyLost = 'after-commit'
+      server.replyLost = 'after-commit'
       const screen = await mount()
       await addNote(screen, 'Saved before the reply was lost')
       await expect.element(screen.getByText('Saved before the reply was lost')).toBeVisible()
@@ -411,11 +73,11 @@ describe('QA grid', { timeout: 30_000 }, () => {
       await page.getByRole('button', { name: 'Add text' }).click()
       await expect.poll(() => operations.length).toBe(2)
       expect(refused).toHaveLength(0)
-      expect(definition.pages[0].widgets.filter(widget => widget.kind === 'text')).toHaveLength(3)
+      expect(server.definition.pages[0].widgets.filter(widget => widget.kind === 'text')).toHaveLength(3)
     })
 
     it('takes back a change that was not saved', async () => {
-      replyLost = 'before-commit'
+      server.replyLost = 'before-commit'
       const screen = await mount()
       await addNote(screen, 'Lost before it was saved')
       await expect.poll(() => calls.some(call => call.url.includes('/viz/operations/'))).toBe(true)
@@ -425,8 +87,8 @@ describe('QA grid', { timeout: 30_000 }, () => {
     })
 
     it('reloads what is saved when the result cannot be confirmed yet', async () => {
-      replyLost = 'after-commit'
-      receiptsAvailable = false
+      server.replyLost = 'after-commit'
+      server.receiptsAvailable = false
       const screen = await mount()
       const reads = () => calls.filter(call => call.url.includes(`/viz/dashboards/${DASHBOARD}?`)).length
       await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
@@ -509,7 +171,7 @@ describe('QA grid', { timeout: 30_000 }, () => {
     expect(change.widget.widget_id).not.toBe(KPI_WIDGET)
     await expect.poll(() => screen.container.querySelectorAll('[data-testid="kpi-value"]').length).toBe(2)
     // The original keeps its own ID and chart.
-    expect(definition.pages[0].widgets.find(widget => widget.widget_id === KPI_WIDGET)).toMatchObject({ chart_ref: { chart_id: KPI_CHART, revision: 1 } })
+    expect(server.definition.pages[0].widgets.find(widget => widget.widget_id === KPI_WIDGET)).toMatchObject({ chart_ref: { chart_id: KPI_CHART, revision: 1 } })
   })
 
   it('NDV-GRID-013: Undo after someone else changed the dashboard shows the conflict and overwrites nothing', async () => {
@@ -524,12 +186,12 @@ describe('QA grid', { timeout: 30_000 }, () => {
     // This editor has not heard of Bea's change yet. Holding the change feed back
     // keeps its poll (every 4 s) from loading her revision before Undo is pressed,
     // which on a slow run turned the refused undo into an accepted one.
-    eventsDown = true
+    server.eventsDown = true
     otherUserCommits(() => {
-      definition.title = 'Sales overview by Bea'
-      definition.pages[0].widgets[0].layout = { x: 0, y: 0, w: 4, h: 2 }
+      server.definition.title = 'Sales overview by Bea'
+      server.definition.pages[0].widgets[0].layout = { x: 0, y: 0, w: 4, h: 2 }
     })
-    const serverAfterBea = clone(definition)
+    const serverAfterBea = clone(server.definition)
     await screen.getByRole('button', { name: 'Undo' }).click()
     await expect.element(screen.getByText('Reloaded after someone else’s change')).toBeVisible()
     await expect.element(screen.getByRole('heading', { name: 'Sales overview by Bea' })).toBeVisible()
@@ -539,7 +201,7 @@ describe('QA grid', { timeout: 30_000 }, () => {
     await wait(1000)
     expect(operations).toHaveLength(1)
     expect(refused).toHaveLength(1)
-    expect(definition).toEqual(serverAfterBea)
+    expect(server.definition).toEqual(serverAfterBea)
     await expect.element(screen.getByText('Plain notes')).not.toBeInTheDocument()
     await expect.poll(() => geometry(KPI_WIDGET)).toEqual({ x: 0, y: 0, w: 4, h: 2 })
   })
@@ -549,7 +211,7 @@ describe('QA grid', { timeout: 30_000 }, () => {
       chartWidget(KPI_WIDGET, KPI_CHART, { x: 0, y: 0, w: 3, h: 2 }),
       textWidget(TEXT_WIDGET, 'Plain notes', { x: 6, y: 0, w: 6, h: 2 }),
     ])
-    publicationId = '99999999-0000-4000-8000-000000000001'
+    server.publicationId = '99999999-0000-4000-8000-000000000001'
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
     expect(canvasMode()).toBe('view')
@@ -572,7 +234,7 @@ describe('QA grid', { timeout: 30_000 }, () => {
     // Snapping kept the move on a snap line: a column edge, the other item's edges or centre, the page centre
     // or margins, else the 8-pixel baseline. A snapped box is a fixed point of the same snap, and keeps its size.
     const saved = (operations[0].changes as { placements: { geometry: Geometry }[] }[])[0].placements[0].geometry
-    const sheet = upcastDashboard(definition as unknown as DashboardDefinitionV2).pages[0]
+    const sheet = upcastDashboard(server.definition as unknown as DashboardDefinitionV2).pages[0]
     const { width, height } = pageSize(sheet)
     const others = (sheet.elements ?? []).filter(element => element.element_id !== KPI_WIDGET).map(element => element.geometry)
     const box = { x: saved.x, y: saved.y, w: saved.w, h: saved.h }
@@ -627,8 +289,8 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
   })
 
   it('NDV-INTER-011: the keyboard reaches a mark and Enter does what a click does', async () => {
-    permissionList = ['view', 'interact']
-    publicationId = '99999999-0000-4000-8000-000000000001'
+    server.permissionList = ['view', 'interact']
+    server.publicationId = '99999999-0000-4000-8000-000000000001'
     setWidgets([
       chartWidget(BAR_WIDGET, BAR_CHART, { x: 0, y: 0, w: 6, h: 4 }),
       chartWidget(KPI_WIDGET, KPI_CHART, { x: 6, y: 0, w: 3, h: 2 }),
@@ -658,13 +320,13 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
   })
 
   it('NDV-FILTER-021 / NDV-INTER-010: a cross-filter highlights its source without re-querying it, and reset clears only viewer state', async () => {
-    permissionList = ['view', 'interact']
-    publicationId = '99999999-0000-4000-8000-000000000001'
+    server.permissionList = ['view', 'interact']
+    server.publicationId = '99999999-0000-4000-8000-000000000001'
     setWidgets([
       chartWidget(BAR_WIDGET, BAR_CHART, { x: 0, y: 0, w: 6, h: 4 }),
       chartWidget(KPI_WIDGET, KPI_CHART, { x: 6, y: 0, w: 3, h: 2 }),
     ])
-    const published = clone(definition)
+    const published = clone(server.definition)
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
     // NDV-ACL-020: interact without edit offers no way into the draft.
@@ -700,14 +362,14 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     // Viewer state only: nothing was written to the published dashboard.
     expect(calls.filter(call => call.method !== 'GET' && !call.url.endsWith('/query') && !call.url.includes('/presence'))).toEqual([])
     expect(operations).toHaveLength(0)
-    expect(definition).toEqual(published)
+    expect(server.definition).toEqual(published)
   })
 
   it('NDV-CHART-020: a chart image is taken only once the filtered result has finished drawing', async () => {
-    permissionList = ['view', 'interact', 'export']
+    server.permissionList = ['view', 'interact', 'export']
     const UNITS_CHART = 'cccccccc-0000-4000-8000-000000000009'
     const UNITS_WIDGET = 'ffffffff-0000-4000-8000-000000000009'
-    charts[UNITS_CHART] = barChart(UNITS_CHART, 'Units by region', 'units')
+    server.charts[UNITS_CHART] = barChart(UNITS_CHART, 'Units by region', 'units')
     setWidgets([
       chartWidget(BAR_WIDGET, BAR_CHART, { x: 0, y: 0, w: 6, h: 4 }),
       chartWidget(UNITS_WIDGET, UNITS_CHART, { x: 6, y: 0, w: 6, h: 4 }),
@@ -715,7 +377,7 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     // The filtered units query is held until the test lets it answer.
     let release = () => undefined as void
     const held = new Promise<void>(resolve => { release = resolve })
-    answer = async body => {
+    server.answer = async body => {
       const filtered = JSON.stringify(body.filters ?? null).includes('East')
       if (measureOf(body) === 'units' && filtered) {
         await held
@@ -765,13 +427,13 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
   })
 
   it('NDV-INTER-013: one viewer\'s cross-filter stays theirs; another viewer of the same shared dashboard is unaffected', async () => {
-    permissionList = ['view', 'interact']
-    publicationId = '99999999-0000-4000-8000-000000000001'
+    server.permissionList = ['view', 'interact']
+    server.publicationId = '99999999-0000-4000-8000-000000000001'
     setWidgets([
       chartWidget(BAR_WIDGET, BAR_CHART, { x: 0, y: 0, w: 6, h: 4 }),
       chartWidget(KPI_WIDGET, KPI_CHART, { x: 6, y: 0, w: 3, h: 2 }),
     ])
-    const published = clone(definition)
+    const published = clone(server.definition)
     // Two people with the same dashboard open, each with their own session state.
     const viewerA = await mount(1200, 420)
     const viewerB = await mount(1200, 420)
@@ -794,19 +456,19 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     expect(sent.filter(call => call.method !== 'GET' && !call.url.endsWith('/query') && !call.url.includes('/presence'))).toEqual([])
     expect(sent.filter(call => call.url.includes('/presence')).every(call => !JSON.stringify(call.body).includes('East'))).toBe(true)
     expect(operations).toHaveLength(0)
-    expect(definition).toEqual(published)
+    expect(server.definition).toEqual(published)
   })
 
   it('NDV-INTER-008: a linked dashboard opens with the mapped value, under the viewer\'s own access', async () => {
-    permissionList = ['view', 'interact']
-    publicationId = '99999999-0000-4000-8000-000000000001'
+    server.permissionList = ['view', 'interact']
+    server.publicationId = '99999999-0000-4000-8000-000000000001'
     const OTHER = '99999999-0000-4000-8000-0000000000d1'
     const target = { dataset_id: DATASET, dataset_revision: 1, field_id: 'region' }
     setWidgets([
       chartWidget(BAR_WIDGET, BAR_CHART, { x: 0, y: 0, w: 6, h: 4 }),
       chartWidget(KPI_WIDGET, KPI_CHART, { x: 6, y: 0, w: 3, h: 2 }),
     ])
-    definition.actions = [{ action_id: '99999999-0000-4000-8000-0000000000d2', kind: 'navigate', source_widget_id: BAR_WIDGET,
+    server.definition.actions = [{ action_id: '99999999-0000-4000-8000-0000000000d2', kind: 'navigate', source_widget_id: BAR_WIDGET,
       target_widget_ids: [], target_dashboard_id: OTHER, target_workspace_id: 'personal', label: 'Open regional detail',
       mappings: [{ source: { dataset_id: DATASET, dataset_revision: 1, field_id: 'region' }, target }], run_on: 'menu' }]
     const opened: NativeDashboardOpen[] = []
@@ -825,7 +487,7 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
     await cleanup()
 
     // The target applies the carried value to its own charts, as a selection the viewer can clear.
-    definition.actions = []
+    server.definition.actions = []
     const target_view = await mount(1200, 720, { initialSelections: opened[0].selections })
     await expect.element(target_view.getByTestId('kpi-value')).toHaveTextContent('4,000')
     await expect.element(target_view.getByRole('button', { name: 'Clear selection East' })).toBeVisible()
@@ -840,11 +502,11 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
   })
 
   it('NDV-INTER-014: a selection on a field whose source changed shows the change, never other rows', async () => {
-    permissionList = ['view', 'interact']
-    publicationId = '99999999-0000-4000-8000-000000000001'
+    server.permissionList = ['view', 'interact']
+    server.publicationId = '99999999-0000-4000-8000-000000000001'
     // The region column changed under the saved dataset: the server refuses every query that uses it.
     let changed = false
-    answer = body => changed && JSON.stringify(body.filters ?? null).includes('region')
+    server.answer = body => changed && JSON.stringify(body.filters ?? null).includes('region')
       ? json({ detail: 'SCHEMA_STALE: inspect the source again' }, 409)
       : defaultAnswer(body)
     setWidgets([
@@ -866,14 +528,14 @@ describe('QA filters and interactions', { timeout: 30_000 }, () => {
   })
 
   it('NDV-FILTER-022: of two rapid filter values only the newest generation is rendered', async () => {
-    definition.filters = [{
+    server.definition.filters = [{
       filter_id: 'f0000000-0000-4000-8000-000000000001', title: 'Region', kind: 'text_entry',
       field: { dataset_id: DATASET, dataset_revision: 1, field_id: 'region' }, scope: { kind: 'global' },
       mappings: [], defaults: [], allow_all: true, include_null: false, searchable: true, depends_on: [],
     }]
     let releaseOlder: () => void = () => undefined
     let olderAnswered = false
-    answer = body => {
+    server.answer = body => {
       const filters = JSON.stringify(body.filters ?? null)
       if (filters.includes('Jakarta')) {
         return new Promise<Response>(resolve => { releaseOlder = () => { olderAnswered = true; resolve(kpiResult('111')) } })
@@ -921,7 +583,7 @@ describe('QA query cache', () => {
   })
 
   it('NDV-CACHE-006: one widget timing out shows its own message while the others render', async () => {
-    answer = body => measureOf(body) === 'revenue' && !(body.dimensions as unknown[] | undefined)?.length
+    server.answer = body => measureOf(body) === 'revenue' && !(body.dimensions as unknown[] | undefined)?.length
       ? json({ detail: 'The query exceeded its time limit.' }, 504)
       : defaultAnswer(body)
     setWidgets([
@@ -929,7 +591,7 @@ describe('QA query cache', () => {
       chartWidget(REVENUE_WIDGET, REVENUE_CHART, { x: 3, y: 0, w: 3, h: 2 }),
       chartWidget(BAR_WIDGET, BAR_CHART, { x: 6, y: 0, w: 6, h: 4 }),
     ])
-    charts[BAR_CHART] = barChart(BAR_CHART, 'Units by region', 'units')
+    server.charts[BAR_CHART] = barChart(BAR_CHART, 'Units by region', 'units')
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
     const timedOut = item(REVENUE_WIDGET)
@@ -946,13 +608,13 @@ describe('QA query cache', () => {
 
 describe('QA dependency failure', () => {
   it('NDV-OPS-010: a failed refresh shows an error, never the earlier rows as current', async () => {
-    definition.filters = [{
+    server.definition.filters = [{
       filter_id: 'f0000000-0000-4000-8000-000000000001', title: 'Region', kind: 'text_entry',
       field: { dataset_id: DATASET, dataset_revision: 1, field_id: 'region' }, scope: { kind: 'global' },
       mappings: [], defaults: [], allow_all: true, include_null: false, searchable: true, depends_on: [],
     }]
     let down = false
-    answer = body => down ? json({ detail: 'Analytical engine unavailable' }, 503) : defaultAnswer(body)
+    server.answer = body => down ? json({ detail: 'Analytical engine unavailable' }, 503) : defaultAnswer(body)
     const screen = await mount()
     await expect.element(screen.getByTestId('kpi-value')).toHaveTextContent('15,257')
 
@@ -988,19 +650,19 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
     await expect.poll(() => calls.filter(call => call.url.includes('/events')).length).toBeGreaterThanOrEqual(1)
     // The notification channel drops; two changes are saved elsewhere meanwhile.
-    eventsDown = true
-    otherUserCommits(() => { definition.title = 'Sales overview by Bea' })
-    otherUserCommits(() => { definition.pages[0].widgets[0].layout = { x: 0, y: 2, w: 3, h: 2 } })
+    server.eventsDown = true
+    otherUserCommits(() => { server.definition.title = 'Sales overview by Bea' })
+    otherUserCommits(() => { server.definition.pages[0].widgets[0].layout = { x: 0, y: 2, w: 3, h: 2 } })
     const missed = calls.filter(call => call.url.includes('/events')).length
     await expect.poll(() => calls.filter(call => call.url.includes('/events')).length, { timeout: 10_000 }).toBeGreaterThan(missed)
     await expect.element(screen.getByRole('heading', { name: 'Sales overview' })).toBeVisible()
     // Back online: the next poll reads from where it left off and lands on the latest revision with both changes.
-    eventsDown = false
+    server.eventsDown = false
     await expect.element(screen.getByRole('heading', { name: 'Sales overview by Bea' }), { timeout: 10_000 }).toBeVisible()
     await expect.poll(() => geometry(KPI_WIDGET)).toEqual({ x: 0, y: 2, w: 3, h: 2 })
     // Later polls ask from the newest change: nothing is fetched twice or skipped.
     const lastAfter = () => Number(new URL(calls.filter(call => call.url.includes('/events')).slice(-1)[0].url, 'http://test').searchParams.get('after'))
-    await expect.poll(lastAfter, { timeout: 10_000 }).toBe(revision)
+    await expect.poll(lastAfter, { timeout: 10_000 }).toBe(server.revision)
     expect(operations).toHaveLength(0)
   })
 
@@ -1009,9 +671,9 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     await expect.element(screen.getByTestId('kpi-value')).toBeVisible()
     await expect.poll(() => calls.filter(call => call.url.includes('/events')).length).toBeGreaterThanOrEqual(1)
     const before = snapshot()
-    otherUserCommits(() => { definition.title = 'Sales overview by Bea' })
+    otherUserCommits(() => { server.definition.title = 'Sales overview by Bea' })
     // The first head read after the event lags behind it.
-    staleHeadOnce = clone(before)
+    server.staleHeadOnce = clone(before)
     const reads = () => calls.filter(call => call.url.includes(`/viz/dashboards/${DASHBOARD}?`)).length
     const start = reads()
     await expect.poll(reads, { timeout: 10_000 }).toBeGreaterThan(start)
@@ -1019,19 +681,19 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     // The cursor stayed, so the next poll reads again and gets the real head.
     await expect.element(screen.getByRole('heading', { name: 'Sales overview by Bea' }), { timeout: 10_000 }).toBeVisible()
     // A repeated event and a late page with an older cursor change nothing.
-    eventsOnce = { events: [
-      { event_id: crypto.randomUUID(), operation_id: events[events.length - 1].operation_id, sequence: revision, event_kind: 'edit', created_at: '2026-11-16T00:00:00Z' },
-      { event_id: crypto.randomUUID(), operation_id: crypto.randomUUID(), sequence: revision - 2, event_kind: 'edit', created_at: '2026-11-16T00:00:00Z' },
-    ], through: revision - 2, next_sequence: revision - 2 }
-    staleHeadOnce = clone(before)
-    await expect.poll(() => eventsOnce, { timeout: 10_000 }).toBeNull()
+    server.eventsOnce = { events: [
+      { event_id: crypto.randomUUID(), operation_id: events[events.length - 1].operation_id, sequence: server.revision, event_kind: 'edit', created_at: '2026-11-16T00:00:00Z' },
+      { event_id: crypto.randomUUID(), operation_id: crypto.randomUUID(), sequence: server.revision - 2, event_kind: 'edit', created_at: '2026-11-16T00:00:00Z' },
+    ], through: server.revision - 2, next_sequence: server.revision - 2 }
+    server.staleHeadOnce = clone(before)
+    await expect.poll(() => server.eventsOnce, { timeout: 10_000 }).toBeNull()
     await wait(600)
     await expect.element(screen.getByRole('heading', { name: 'Sales overview by Bea' })).toBeVisible()
     // Later polls ask from the newest sequence, never the late page's.
     const startCalls = calls.length
     await expect.poll(() => calls.slice(startCalls).some(call => call.url.includes('/events')), { timeout: 10_000 }).toBe(true)
     const next = calls.slice(startCalls).find(call => call.url.includes('/events'))!
-    expect(Number(new URL(next.url, 'http://test').searchParams.get('after'))).toBe(revision)
+    expect(Number(new URL(next.url, 'http://test').searchParams.get('after'))).toBe(server.revision)
     expect(operations).toHaveLength(0)
   })
 
@@ -1053,7 +715,7 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     await page.getByRole('menuitem', { name: 'Remove' }).click()
     await expect.poll(() => operations.length).toBe(1)
     await A.getByRole('button', { name: 'Done' }).click()
-    expect(revision).toBe(5)
+    expect(server.revision).toBe(5)
 
     // B picks up A's committed change from the event stream.
     await expect.poll(() => b.textContent?.includes('Plain notes'), { timeout: 10_000 }).toBe(false)
@@ -1068,7 +730,7 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     expect(operations[1]).toMatchObject({ expected_revision: 5 })
     const placements = (operations[1].changes as { placements: { element_id: string }[] }[])[0].placements
     expect(placements.map(placement => placement.element_id)).toEqual([KPI_WIDGET])
-    expect(definition.pages[0].widgets.map(widget => widget.widget_id)).toEqual([KPI_WIDGET])
+    expect(server.definition.pages[0].widgets.map(widget => widget.widget_id)).toEqual([KPI_WIDGET])
     await B.getByRole('button', { name: 'Done' }).click()
 
     // A then converges on B's revision too.
@@ -1086,7 +748,7 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     await B.getByRole('button', { name: 'Edit' }).click()
     // Hold event delivery at the revision B loaded while A commits.
     // A slow click must not turn this case into the convergence scenario above.
-    const staleEvents = { events: [], through: revision, next_sequence: revision }
+    const staleEvents = { events: [], through: server.revision, next_sequence: server.revision }
     const requests = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((url: string, options?: RequestInit) =>
       url.includes('/events') ? Promise.resolve(json(staleEvents)) : requests(url, options))
@@ -1105,7 +767,7 @@ describe('QA multiple tabs', { timeout: 40_000 }, () => {
     await wait(1000)
     expect(operations).toHaveLength(1)
     expect(refused).toHaveLength(1)
-    expect(definition.pages[0].widgets.map(widget => widget.widget_id)).toEqual([KPI_WIDGET])
+    expect(server.definition.pages[0].widgets.map(widget => widget.widget_id)).toEqual([KPI_WIDGET])
   })
 })
 
@@ -1116,7 +778,7 @@ describe('QA scale', { timeout: 90_000 }, () => {
     const widgets: WidgetJson[] = []
     for (let index = 1; index <= 150; index += 1) {
       const id = `cccccccc-0000-4000-8000-${String(index).padStart(12, '0')}`
-      charts[id] = kpiChart(id, `Chart ${index}`, `units_${index}`)
+      server.charts[id] = kpiChart(id, `Chart ${index}`, `units_${index}`)
       widgets.push(chartWidget(`ffffffff-0000-4000-8000-${String(index).padStart(12, '0')}`, id,
         { x: ((index - 1) % 4) * 3, y: Math.floor((index - 1) / 4) * 2, w: 3, h: 2 }))
     }
@@ -1124,7 +786,7 @@ describe('QA scale', { timeout: 90_000 }, () => {
     // Each answer takes a moment, so overlapping queries would show.
     let open = 0
     let most = 0
-    answer = async body => {
+    server.answer = async body => {
       open += 1
       most = Math.max(most, open)
       await wait(40)
@@ -1179,13 +841,13 @@ describe('QA scale', { timeout: 90_000 }, () => {
         index += 1
         const id = `cccccccc-0000-4000-8000-${String(index).padStart(12, '0')}`
         const measure = `units_${index}`
-        charts[id] = index % 5 === 0 ? barChart(id, `Chart ${index}`, measure) : kpiChart(id, `Chart ${index}`, measure)
+        server.charts[id] = index % 5 === 0 ? barChart(id, `Chart ${index}`, measure) : kpiChart(id, `Chart ${index}`, measure)
         widgets.push(chartWidget(`ffffffff-0000-4000-8000-${String(index).padStart(12, '0')}`, id,
           { x: (slot % 4) * 3, y: Math.floor(slot / 4) * 3, w: 3, h: 3 }))
       }
       pages.push({ page_id: `eeeeeeee-0000-4000-8000-00000000000${p + 1}`, title: `Page ${p + 1}`, widgets })
     }
-    definition.pages = pages
+    server.definition.pages = pages
     const measuresOf = (sheet: PageJson) => sheet.widgets.map(widget => `units_${Number(widget.widget_id.slice(-12))}`)
     const sentMeasures = () => queries().map(call => measureOf(call.body))
     // The whole 2,400px page is on screen, so every widget of the page draws.
@@ -1365,45 +1027,5 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     expect(getComputedStyle(pointer()!).pointerEvents).toBe('none')
     // The widgets under it stay selectable with a click.
     await userEvent.keyboard('{Escape}')
-  })
-})
-
-
-describe('QA Neva layout plan', { timeout: 40_000 }, () => {
-  it('NDV-PERF-008: a twenty-step layout revision from Neva lands in place without a frame stall', async () => {
-    const ids = Array.from({ length: 20 }, (_, index) => `ffffffff-0000-4000-8000-1000000000${String(index).padStart(2, '0')}`)
-    // Four charts among sixteen notes, stacked one per row.
-    setWidgets(ids.map((id, index) => index % 5 === 0
-      ? chartWidget(id, index === 0 ? KPI_CHART : index === 5 ? REVENUE_CHART : BAR_CHART, { x: 0, y: index * 3, w: 6, h: 3 })
-      : textWidget(id, `Note ${index}`, { x: 0, y: index * 3, w: 6, h: 3 })))
-    await page.viewport(1280, 1400)
-    const screen = await mount(1200, 1300)
-    await expect.element(screen.getByText('Note 19')).toBeInTheDocument()
-    await wait(500)
-    const target = ids.map((id, index) => ({ id, layout: { x: (index % 2) * 6, y: Math.floor(index / 2) * 3, w: 6, h: 3 } }))
-    // Neva's one batch: every widget moves in a single committed revision.
-    otherUserCommits(() => commit([{ op: 'layout.apply', page_id: PAGE, placements: target.map(item => ({ widget_id: item.id, layout: item.layout })) }]))
-    const long: number[] = []
-    const observer = new PerformanceObserver(list => { for (const entry of list.getEntries()) long.push(entry.duration) })
-    observer.observe({ type: 'longtask', buffered: false })
-    const started = performance.now()
-    window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_CHANGED, { detail: { dashboard_id: DASHBOARD, revision } }))
-    await expect.poll(() => target.every(({ id, layout }) => {
-      const cell = geometry(id)
-      return cell.x === layout.x && cell.y === layout.y && cell.w === layout.w && cell.h === layout.h
-    }), { timeout: 10_000 }).toBe(true)
-    const applied = performance.now() - started
-    await wait(600)
-    observer.disconnect()
-    // Every widget is where the plan put it, drawn in place, after one reload.
-    for (const { id, layout } of target) {
-      expect(geometry(id)).toEqual(layout)
-    }
-    const reads = calls.filter(call => call.method === 'GET' && call.url.includes(`/viz/dashboards/${DASHBOARD}`) && !call.url.includes('/events'))
-    expect(reads.length).toBeGreaterThan(0)
-    // No main-thread task long enough to freeze the page (a stall is ~200 ms or more).
-    console.info(`PERF-008 apply ${Math.round(applied)} ms, long tasks ${JSON.stringify(long.map(Math.round))}`)
-    expect(Math.max(0, ...long)).toBeLessThan(200)
-    expect(applied).toBeLessThan(3000)
   })
 })

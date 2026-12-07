@@ -1,6 +1,6 @@
 import { page, userEvent } from "vitest/browser";
 import { StrictMode, useEffect, useState } from "react";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -514,6 +514,11 @@ it("explains that Studio needs an agent when the user has none", async () => {
 });
 
 it("welcomes by first name, notes a role switch and mixes artifacts into Continue (L1)", async () => {
+  // "edited 1 h ago" is today's label only after 01:00, so the clock reads midday;
+  // timers stay real for the matchers' polling.
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(2026, 11, 7, 12, 0));
+  onTestFinished(() => { vi.useRealTimers(); });
   window.localStorage.setItem("lakespace.studio.last-role", "PUBLIC");
   const fetch = mockFetch();
   const fallback = fetch.getMockImplementation()!;
