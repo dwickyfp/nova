@@ -279,7 +279,7 @@ export function MonitoringQueryCost({ embedded = false }: { embedded?: boolean }
 
   useEffect(() => {
     if (metricsQuery.error) {
-      toast.error('Failed to load FE metrics', {
+      toast.error('Failed to load gateway metrics', {
         description: metricsQuery.error.message,
       })
     }

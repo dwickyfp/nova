@@ -39,8 +39,11 @@ SYNTAX_ANALYSIS = "syntax_analysis"
 #: The purpose of the AI Search service (W5 R1), which exists on the gateway
 #: only: it builds and reads the search projections the app owns.
 AI_SEARCH = "ai_search"
+#: The purpose of the monitoring service, which exists on the gateway only:
+#: its sessions may read the gateway's metrics and nothing else.
+MONITORING = "monitoring"
 #: The purposes a service assertion may name.
-GATEWAY_SERVICE_PURPOSES = SERVICE_PURPOSES | {SYNTAX_ANALYSIS, AI_SEARCH}
+GATEWAY_SERVICE_PURPOSES = SERVICE_PURPOSES | {SYNTAX_ANALYSIS, AI_SEARCH, MONITORING}
 #: The purpose under which a service acts as a task's owner.
 TASK_WORKER_IMPERSONATION = "task_worker_impersonation"
 #: The only service principal the gateway lets act as a task's owner.

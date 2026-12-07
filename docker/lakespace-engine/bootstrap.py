@@ -336,6 +336,11 @@ def assertion_keys() -> dict[str, str]:
 #: and no data. The app's settings name the same principal and role.
 SYNTAX_PRINCIPAL = "svc_syntax"
 SYNTAX_ROLE = "syntax_analysis"
+#: The monitoring service and its role, which holds no privilege: the gateway
+#: lets it read its metrics and nothing else. The app's settings name the same
+#: principal and role.
+MONITORING_PRINCIPAL = "svc_monitoring"
+MONITORING_ROLE = "monitoring"
 #: The AI Search service (W5 R1) and its role, which may create schemas in the
 #: engine database: it owns the AI Search projection schema and its tables.
 #: Reading an index's source needs a SELECT grant on that source, which an
@@ -349,6 +354,8 @@ def services(database: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     return [
         ({"name": SYNTAX_PRINCIPAL, "kind": "service", "purposes": ["syntax_analysis"]},
          {"name": SYNTAX_ROLE, "grants": []}),
+        ({"name": MONITORING_PRINCIPAL, "kind": "service", "purposes": ["monitoring"]},
+         {"name": MONITORING_ROLE, "grants": []}),
         ({"name": AI_SEARCH_PRINCIPAL, "kind": "service", "purposes": ["ai_search"]},
          {"name": AI_SEARCH_ROLE, "grants": [],
           "privileges": [{"privilege": "create", "on": database}]}),
@@ -359,7 +366,7 @@ def policy() -> dict[str, Any]:
     """Users and roles from the operator's policy file; none without one.
 
     With a policy file, each of the app's service principals (the syntax
-    analysis and AI Search services) is added when the file does not name
+    analysis, monitoring and AI Search services) is added when the file does not name
     it, with its role. A governance script holds roles itself and must create
     and grant those roles.
 
