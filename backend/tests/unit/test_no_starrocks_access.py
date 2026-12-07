@@ -96,7 +96,6 @@ TRANSITIONAL = {
     "scripts/probe_system_pool_cancellation.py": "B",
     "scripts/profile_metadata_constraints.py": "B",
     "scripts/seed_task_demo.py": "B",
-    "scripts/starrocks_compat/probe.py": "B",
     "tests/benchmark/fk_schemas/load.py": "B",
     "tests/benchmark/ontology_isolation/ask.py": "B",
     "tests/benchmark/query_autopilot/protocol.py": "B",
