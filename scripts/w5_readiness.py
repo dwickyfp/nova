@@ -279,8 +279,6 @@ def ci_runs(path: str, repo: Repo, ci: str) -> tuple[bool, str]:
         return ("cargo test --workspace" in ci, "cargo test --workspace")
     if path.startswith(("backend/tests/unit/", "backend/tests/eval/")):
         return True, "the unit suite"
-    if path.startswith("backend/tests/policy_equivalence/"):
-        return ("tests/policy_equivalence" in ci, "the policy equivalence job")
     if name in ci:
         return True, "named in CI"
     markers = set(re.findall(r"pytest\.mark\.(\w+)", repo.read(path)))

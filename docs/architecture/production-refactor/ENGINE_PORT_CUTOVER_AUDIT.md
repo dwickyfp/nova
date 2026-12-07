@@ -12,9 +12,8 @@ Sources: `backend/app/sql_frontend/engine/` (the port, `StarRocksEngine`,
 `NovaEngine`, the gateway client), [ADR-001](../native-engine/ADR-001-engine-strategy.md)
 S4, [ADR-003](../native-engine/ADR-003-access-protocol-platform.md) D1–D3 and its
 proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
-[USER_STORE.md](../native-engine/USER_STORE.md),
-[POLICY_STORE.md](../native-engine/POLICY_STORE.md) and
-[RANGER_POLICY_MIGRATION.md](../native-engine/RANGER_POLICY_MIGRATION.md).
+[USER_STORE.md](../native-engine/USER_STORE.md) and
+[POLICY_STORE.md](../native-engine/POLICY_STORE.md).
 
 ## How the app picks an engine today
 

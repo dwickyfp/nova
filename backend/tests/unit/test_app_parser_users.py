@@ -29,8 +29,6 @@ _HELPERS = "imports run_sql_cpu or parsing_scope only; parses nothing"
 
 #: Module -> what keeps its parse off LakeSpace, or why it stays to step 11.
 RECORDED: dict[str, str] = {
-    "integrations/ranger/migration.py":
-        "reads StarRocks Ranger policies for the migration; deleted with them at step 11",
     "main.py": "warm_parser runs only on StarRocks",
     "proxy/__main__.py": "warm_parser runs only on StarRocks",
     "modules/agents/resources.py":

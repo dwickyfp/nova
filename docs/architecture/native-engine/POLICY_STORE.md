@@ -103,10 +103,6 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   (`lakespace-policy` on the `nova_meta_engine` login) and administrators call
   `policy_store_privileges()`. The ownership actor (`nova-object-ownership`)
   calls `retire_object_privileges`.
-- **Resolving the Ranger plan.** The plan names objects. At apply time each
-  object grant is resolved to the live object's ID in the object catalog;
-  the [D1.7 gate](RANGER_POLICY_MIGRATION.md#apply-and-verify-committed-grants) reads
-  committed grants after apply and compares offline decisions to the Ranger snapshot.
 - **User role grants.** `nova_user_roles.role_name` references `nova_roles`,
   so a user is granted only a role the store has. The migration creates no
   role: once the epoch is published the migrator cannot write the audit log.
@@ -440,8 +436,8 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   After a change the gateway reads the store again. With each read the
   gateway compiles the stored policies against each table's live schema, as
   it compiles the governance script's: a query reads the branches of the
-  active role and every role it inherits, and the most restrictive wins
-  (RANGER_POLICY_MIGRATION.md). A table whose policy does not compile, or
+  active role and every role it inherits, and the most restrictive wins.
+  A table whose policy does not compile, or
   whose schema cannot be read, is refused to every role
   (`LAKESPACE_PERMISSION_DENIED`) until it does; other tables are not
   affected. A table with a row access policy or a mask on the same column in

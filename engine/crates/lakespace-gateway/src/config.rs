@@ -50,8 +50,7 @@ pub struct GatewayConfig {
     #[serde(default)]
     pub roles: Vec<RoleConfig>,
     /// A LakeSpace governance script: roles, role and privilege grants, row
-    /// access and masking policies, such as the Ranger migration plan
-    /// (RANGER_POLICY_MIGRATION.md). With it, the LakeSpace policy engine answers
+    /// access and masking policies. With it, the LakeSpace policy engine answers
     /// every read, role activation and DDL check, and `roles` and each
     /// user's `roles` stay empty: the grants are in the script.
     #[serde(default)]
