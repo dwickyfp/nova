@@ -108,19 +108,34 @@ async def test_show_and_get_tables_list_a_table_created_through_sql(
             return {f'{r["catalog_name"]}.{r["db_schema_name"]}'
                     for r in flight_rows(principal, role, command)}
 
+        seen: dict[str, Any] = {}
+
         async def lists(run: Any, principal: str, role: str) -> bool:
             schemas = _names(await run(f"SHOW SCHEMAS IN DATABASE {database}"))
             tables = _names(await run(f"SHOW TABLES IN SCHEMA {database}.{space}"))
-            return (space in schemas and orders in tables
-                    and table in listed_by_flight(principal, role))
+            flight_tables = listed_by_flight(principal, role)
+            seen.update(role=role, schemas=schemas, tables=tables, flight=flight_tables)
+            return space in schemas and orders in tables and table in flight_tables
+
+        async def until_listed(run: Any, principal: str, role: str, what: str) -> None:
+            """Wait for every listing to show the table; on a timeout, say what
+            the listings last showed and what the gateway logged about them."""
+            try:
+                await _until(lambda: lists(run, principal, role), what)
+            except AssertionError as timeout:
+                audit = (tmp_path / "audit.log").read_text(errors="replace").splitlines()
+                logged = [line for line in audit if "lakespace-gateway:" in line]
+                raise AssertionError(
+                    f"{timeout}; last listed {seen!r}; gateway stderr {logged[-10:]!r}"
+                ) from None
 
         # The administrator and a role granted SELECT see the table in every
         # listing once the grants reach the gateway's snapshot of the store.
-        await _until(lambda: lists(admin, ADMIN.principal, "accountadmin"),
-                     "the administrator's listings show the table")
+        await until_listed(admin, ADMIN.principal, "accountadmin",
+                           "the administrator's listings show the table")
         as_reader = m._gateway(SecurityContext(reader, reader_role, session_id="login-" + reader))
-        await _until(lambda: lists(as_reader, reader, reader_role),
-                     "the reader's listings show the table")
+        await until_listed(as_reader, reader, reader_role,
+                           "the reader's listings show the table")
         assert await as_reader(f"SELECT COUNT(*) AS n FROM {table}") == [{"n": 1}]
 
         # A role with no grant on the table lists nothing of it.
