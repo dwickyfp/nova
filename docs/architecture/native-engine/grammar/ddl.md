@@ -366,6 +366,9 @@ cancel_stmt   ::= CANCEL QUERY string_literal            -- by query ID
   `SELECT` on `information_schema`.
 - Without `IN`, `SHOW DATABASES` lists the account, `SHOW SCHEMAS` the
   current database and every other kind the current schema.
+- `SHOW DATABASES` lists each database the role reads a table in, and each
+  database it holds `USAGE` on (granted, inherited or through ownership),
+  so a new, empty database shows once the role may use it.
 - `LIKE` is case-insensitive. There is no `STARTS WITH`, `TERSE` or `FROM`.
 - Without `LIMIT`, the server limit applies. A truncated result carries a
   warning in the result metadata; it is never cut silently.
