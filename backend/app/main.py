@@ -6,14 +6,12 @@ LakeSpace Enterprise Intelligence OS backend with domain-driven modular architec
 import asyncio
 import contextlib
 import logging
-import os
 import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from app.common.secret_keys import require_configured_secrets
 from app.common.setup_state import probe_control_metadata
@@ -402,11 +400,6 @@ def create_app() -> FastAPI:
         prefix=f"{prefix}/external-catalogs",
         tags=["external-catalogs"],
     )
-
-    # Static files for Java UDFs
-    udf_dir = os.path.join(os.path.dirname(__file__), "static", "udf")
-    os.makedirs(udf_dir, exist_ok=True)
-    app.mount("/static/udf", StaticFiles(directory=udf_dir), name="udf_static")
 
     # Future modules:
     # app.include_router(query_router, prefix=f"{prefix}/query", tags=["query"])
