@@ -8,7 +8,9 @@ names, and prints every prerequisite as one of:
 - ``done``: the row records no remaining step and its evidence holds;
 - ``open``: engineering work remains, with the exact step;
 - ``owner``: only the owner's input, decision or an approved window remains,
-  with the owner inputs the plan lists for the row.
+  with the owner inputs the plan lists for the row;
+- ``cancelled``: the owner cancelled the prerequisite (the State cell starts
+  with "Cancelled"); it no longer blocks the window.
 
 The plan's State column is prose, so each sentence is classified by fixed
 rules (``REMAINING``, ``OWNER_GATED``, ``IGNORED``). The report never infers
@@ -57,7 +59,9 @@ CI = ".github/workflows/ci.yml"
 MIGRATIONS = "backend/metadata_migrations"
 COMPOSE_DIR = "deploy/production"
 
-DONE, OPEN, OWNER = "done", "open", "owner"
+DONE, OPEN, OWNER, CANCELLED = "done", "open", "owner", "cancelled"
+#: A State cell that records the owner's cancellation of the prerequisite.
+CANCELLED_STATE = re.compile(r"^\**Cancelled\b", re.IGNORECASE)
 
 #: A sentence that records work still to do.
 REMAINING = re.compile(
@@ -107,7 +111,13 @@ class Prerequisite:
     evidence_notes: list[str] = field(default_factory=list)
 
     @property
+    def cancelled(self) -> bool:
+        return bool(CANCELLED_STATE.match(self.state_text))
+
+    @property
     def status(self) -> str:
+        if self.cancelled:
+            return CANCELLED
         if self.remaining or self.evidence_failures:
             return OPEN
         if self.owner_steps or self.owner_inputs:
@@ -419,6 +429,9 @@ def readiness(root: Path = ROOT, run_compose: bool = True) -> tuple[list[Prerequ
              if (cells := [c.strip() for c in line.strip().strip("|").split(" | ")])}
     rows = prerequisites(plan)
     for row in rows:
+        if row.cancelled:
+            # A cancelled row names files that may be gone; nothing to prove.
+            continue
         row_evidence(row, lines.get(row.id, ""), repo, ci, set(numbers))
         base = row.id.split()[0]
         if row.id == base:
@@ -438,13 +451,15 @@ def readiness(root: Path = ROOT, run_compose: bool = True) -> tuple[list[Prerequ
 
 # ── output ───────────────────────────────────────────────────────────────
 
-LABEL = {DONE: "DONE", OPEN: "OPEN", OWNER: "WAITING ON OWNER"}
+LABEL = {DONE: "DONE", OPEN: "OPEN", OWNER: "WAITING ON OWNER", CANCELLED: "CANCELLED"}
 
 
 def render_text(rows: list[Prerequisite], general: list[str]) -> str:
     out = []
     for row in rows:
         out.append(f"{row.id:<28} {LABEL[row.status]:<17} {row.title}")
+        if row.cancelled:
+            continue
         for step in row.remaining:
             out.append(f"    remaining: {step}")
         for failure in row.evidence_failures:
@@ -468,6 +483,9 @@ def render_markdown(rows: list[Prerequisite], general: list[str]) -> str:
     out = ["# W5 readiness", "", summary(rows, general), "",
            "| Prerequisite | State | Remaining |", "|---|---|---|"]
     for row in rows:
+        if row.cancelled:
+            out.append(f"| {row.id}: {row.title.replace('|', '/')} | {LABEL[CANCELLED]} | None |")
+            continue
         steps = ([f"Remaining: {s}" for s in row.remaining]
                  + [f"Evidence: {s}" for s in row.evidence_failures]
                  + [f"Owner: {s}" for s in row.owner_steps]
@@ -476,7 +494,7 @@ def render_markdown(rows: list[Prerequisite], general: list[str]) -> str:
         cell = "<br>".join(s.replace("|", "\\|") for s in steps) or "None"
         out.append(f"| {row.id}: {row.title.replace('|', '/')} | {LABEL[row.status]} | {cell} |")
     for row in rows:
-        if row.owner_inputs and row.status != DONE:
+        if row.owner_inputs and row.status not in (DONE, CANCELLED):
             out += ["", f"## {row.id} owner inputs", ""]
             out += [f"{n}. {item}" for n, item in enumerate(row.owner_inputs, 1)]
     if general:
@@ -485,10 +503,12 @@ def render_markdown(rows: list[Prerequisite], general: list[str]) -> str:
 
 
 def summary(rows: list[Prerequisite], general: list[str]) -> str:
-    counts = {state: sum(r.status == state for r in rows) for state in (DONE, OPEN, OWNER)}
+    counts = {state: sum(r.status == state for r in rows)
+              for state in (DONE, OPEN, OWNER, CANCELLED)}
     verdict = "GO" if counts[OPEN] == counts[OWNER] == 0 and not general else "NO-GO"
+    cancelled = f", {counts[CANCELLED]} cancelled" if counts[CANCELLED] else ""
     return (f"{verdict}: {counts[DONE]} done, {counts[OPEN]} open, "
-            f"{counts[OWNER]} waiting on the owner, of {len(rows)} prerequisites")
+            f"{counts[OWNER]} waiting on the owner{cancelled}, of {len(rows)} prerequisites")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -507,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
         print(render_markdown(rows, general), end="")
     else:
         print(render_text(rows, general))
-    ready = all(r.status == DONE for r in rows) and not general
+    ready = all(r.status in (DONE, CANCELLED) for r in rows) and not general
     return 1 if args.strict and not ready else 0
 
 
