@@ -971,10 +971,74 @@ def _sql_statements(task: dict[str, Any]) -> list[str]:
     return [str(body)] if body else []
 
 
-def _table_uses(
+async def _table_uses(
+    tasks: list[dict[str, Any]], user: dict[str, Any],
+) -> tuple[list[schemas.TableUse], list[schemas.TableUse]]:
+    """Tables the graph's SQL reads and writes.
+
+    Where the engine analyses statements, the gateway reads them on the
+    caller's own session under the active role, one session per task
+    database, and nothing is parsed in the app (W5 R11). A statement it cannot
+    analyse adds nothing. Elsewhere the app's grammar reads the lineage.
+    """
+    from app.sql_frontend.engine import current_engine
+
+    engine = current_engine()
+    if engine.analyzes_statements:
+        return await _gateway_table_uses(tasks, user, engine)
+    return _grammar_table_uses(tasks)
+
+
+#: The written object kinds a graph's "Writes" shows.
+_WRITTEN = frozenset({"write", "create"})
+
+
+async def _gateway_table_uses(
+    tasks: list[dict[str, Any]], user: dict[str, Any], engine: Any,
+) -> tuple[list[schemas.TableUse], list[schemas.TableUse]]:
+    from app.modules.access_control.security_context import SecurityContext
+
+    by_database: dict[str | None, list[str]] = {}
+    for task in tasks:
+        by_database.setdefault(task.get("database_name") or None, []).extend(
+            _sql_statements(task)
+        )
+    reads: dict[str, schemas.TableUse] = {}
+    writes: dict[str, schemas.TableUse] = {}
+    try:
+        identity = SecurityContext.from_session(user)
+    except Exception:  # noqa: BLE001 - a session without one valid role reads nothing
+        return [], []
+    for database, statements in by_database.items():
+        if not statements:
+            continue
+        try:
+            async with engine.connect_as_caller(
+                identity.principal, "", identity=identity, database=database
+            ) as session:
+                for sql in statements:
+                    analysis = await session.analyze(sql)
+                    for statement in analysis.statements:
+                        if statement.error is not None:
+                            continue
+                        for read in statement.objects_with("read"):
+                            if len(read.name) == 3:
+                                name = ".".join(read.name)
+                                reads.setdefault(name, schemas.TableUse(name=name))
+                        target = statement.target
+                        if target is not None and target.access in _WRITTEN \
+                                and len(target.name) == 3:
+                            name = ".".join(target.name)
+                            writes.setdefault(name, schemas.TableUse(name=name))
+        except Exception:  # noqa: BLE001 - names only; an unanswered database adds none
+            logger.warning("A task graph's table uses could not be analysed", exc_info=False)
+    return list(reads.values()), list(writes.values())
+
+
+def _grammar_table_uses(
     tasks: list[dict[str, Any]],
 ) -> tuple[list[schemas.TableUse], list[schemas.TableUse]]:
-    """Tables the graph's SQL reads and writes, from the statements' own lineage."""
+    """The StarRocks path: the statements' own lineage from the app's grammar."""
     from app.sql_frontend.analysis.lineage import statement_lineage
 
     reads: dict[tuple[str, str], schemas.TableUse] = {}
@@ -1014,7 +1078,7 @@ async def graph_insights(graph_id: str, user: dict = current_user) -> schemas.Gr
             )
         except (ScheduleError, ValueError):
             next_run_at = None
-    reads, writes = _table_uses(tasks)
+    reads, writes = await _table_uses(tasks, user)
     notifications, failures = await _notifications(graph_id)
     return schemas.GraphInsightsResponse(
         graph_id=graph_id, next_run_at=next_run_at, reads=reads, writes=writes,

@@ -717,21 +717,15 @@ async def send_message(
     ) -> asyncio.Future[Decision]:
         # Registration precedes publication so an immediate decision can resolve.
         approval_user = dict(context.user or user)
-        from app.modules.assistant.chat_grants import call_scopes
 
         future = consent_broker.open(
             invocation.tool_call_id,
             thread_id=thread_id,
             user=approval_user,
             classification=classification,
+            # The loop read this call's scopes before asking (chat_grants).
             chat_scopes=(
-                call_scopes(
-                    invocation.tool_name, invocation.arguments,
-                    database=str(
-                        invocation.arguments.get("database") or context.database or ""
-                    ) or None,
-                    role=str(context.role or ""),
-                )
+                context.chat_scopes.get(invocation.tool_call_id, frozenset())
                 if classification == "read_only" else frozenset()
             ),
             secure_fields=(
