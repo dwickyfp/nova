@@ -18,7 +18,7 @@ Wave G gaps:
   and decrypted only for engine use; no method returns or audits them.
 
 Engine observations (what the engine lists for a caller, SHOW CREATE, source
-reads) stay with their engine adapters; this repository holds Nova rows only.
+reads) stay with their engine adapters; this repository holds LakeSpace rows only.
 """
 
 from __future__ import annotations

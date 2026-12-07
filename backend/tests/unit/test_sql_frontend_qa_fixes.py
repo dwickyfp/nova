@@ -199,7 +199,7 @@ async def test_valid_columns_and_an_unreadable_query_still_train(monkeypatch):
 )
 @pytest.mark.asyncio
 async def test_engine_background_jobs_become_nova_tasks(sql, run_once):
-    """SUBMIT TASK never reaches the engine: it is a Nova task of the caller's role."""
+    """SUBMIT TASK never reaches the engine: it is a LakeSpace task of the caller's role."""
     from app.sql_frontend.ast.statements import CreateTaskStatement
     from app.sql_frontend.context import PlanningContext
     from app.sql_frontend.planning.execution import NovaActionPlan

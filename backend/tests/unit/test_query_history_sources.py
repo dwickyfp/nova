@@ -1,7 +1,7 @@
 """Worksheet history lists what was run from Workspace files.
 
 A notebook runtime's DuckDB connection asks LakeSpace for catalogs and column shapes
-(SHOW CATALOGS, ... AS nova_prepare_describe LIMIT 0); those rows stay in the
+(SHOW CATALOGS, ... AS lakespace_prepare_describe LIMIT 0); those rows stay in the
 audit log but are not the person's worksheet history.
 """
 

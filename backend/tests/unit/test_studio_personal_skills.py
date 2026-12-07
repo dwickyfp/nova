@@ -263,7 +263,7 @@ async def test_skill_author_is_embedded_without_creating_or_selecting_user_agent
     agent = {
         "agent_id": "a1",
         "owner_name": "alice",
-        "name": "Nova Studio",
+        "name": "LakeStudio",
         "created_at": datetime(2026, 9, 23),
         "updated_at": datetime(2026, 9, 23),
     }

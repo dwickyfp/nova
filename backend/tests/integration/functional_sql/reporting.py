@@ -102,10 +102,10 @@ def write_reports(
         for item in outcomes
     )
     (directory / "report.html").write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Nova SQL results</title>'
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>LakeSpace SQL results</title>'
         "<style>body{font:16px system-ui;margin:2rem}td{padding:.5rem;border-bottom:1px solid #ccc}"
         "pre{white-space:pre-wrap}table{border-collapse:collapse;width:100%}</style>"
-        f"<h1>Nova SQL: {summary['status']}</h1>"
+        f"<h1>LakeSpace SQL: {summary['status']}</h1>"
         f"<pre>{html.escape(json.dumps(summary, indent=2))}</pre>"
         f"<table><tr><th>Case</th><th>Result</th><th>Evidence</th></tr>{rows}</table></html>"
     )

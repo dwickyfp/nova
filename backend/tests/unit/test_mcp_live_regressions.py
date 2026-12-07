@@ -20,7 +20,7 @@ from app.modules.assistant.tools import ToolInvocation
 
 NOW = datetime.now(UTC)
 SERVER = {
-    "server_id": "server-1", "name": "Nova test tools", "transport": "http",
+    "server_id": "server-1", "name": "LakeSpace test tools", "transport": "http",
     "endpoint": "https://fixture.example/mcp", "is_active": True,
 }
 TOOL = {
@@ -45,7 +45,7 @@ async def test_tool_reported_error_reaches_the_model_as_bounded_text(monkeypatch
     runner = McpToolRunner(SERVER, TOOL)
     outcome = await runner.run(ToolInvocation("c1", runner.name, {"amount": 1}), CONTEXT)
     assert not outcome.ok
-    assert "Nova test tools: fx convert reported an error" in outcome.error
+    assert "LakeSpace test tools: fx convert reported an error" in outcome.error
     assert "Target service is unavailable" in outcome.error
     # Live 2026-11-24: a non-recoverable failure ended the turn and showed this
     # model-facing text as the answer. The model reads it and explains instead.
@@ -84,12 +84,13 @@ async def test_slow_server_reports_a_plain_timeout(monkeypatch):
 
 def test_runner_has_plain_label_and_preview_shows_arguments():
     runner = McpToolRunner(SERVER, TOOL)
-    assert runner.display_name == "Nova test tools: fx convert"
+    assert runner.display_name == "LakeSpace test tools: fx convert"
     preview = runner.preview(
         ToolInvocation("c1", runner.name, {"amount": 250, "to_currency": "IDR"})
     )
     assert preview == (
-        'External tool fx_convert on Nova test tools with {"amount": 250, "to_currency": "IDR"}'
+        'External tool fx_convert on LakeSpace test tools with '
+        '{"amount": 250, "to_currency": "IDR"}'
     )
     hidden = runner.preview(ToolInvocation("c2", runner.name, {"api_key": "x"}))
     assert hidden.endswith("arguments that contain sensitive data") and '"x"' not in hidden
@@ -98,7 +99,7 @@ def test_runner_has_plain_label_and_preview_shows_arguments():
 def test_v2_tool_part_carries_the_display_name():
     encoder = StudioStreamEncoder("run-1")
     frame = events.tool_call(ToolCallView(
-        tool_call_id="c1", tool_name="mcp_tool1", display_name="Nova test tools: fx convert",
+        tool_call_id="c1", tool_name="mcp_tool1", display_name="LakeSpace test tools: fx convert",
         classification="destructive", status="running",
     ))
     starts = [
@@ -106,7 +107,7 @@ def test_v2_tool_part_carries_the_display_name():
         for item in encoder.translate(frame)
         if item.startswith("event: part.start")
     ]
-    assert starts and starts[0]["display_name"] == "Nova test tools: fx convert"
+    assert starts and starts[0]["display_name"] == "LakeSpace test tools: fx convert"
 
 
 async def test_rediscovery_keeps_disabled_switch_and_disables_removed_tools(monkeypatch):
@@ -161,7 +162,7 @@ async def test_successful_call_cites_the_tool_by_its_plain_name(monkeypatch):
     runner = McpToolRunner(SERVER, TOOL)
     outcome = await runner.run(ToolInvocation("c1", runner.name, {"amount": 250}), CONTEXT)
     assert outcome.ok
-    assert outcome.citations and outcome.citations[0]["title"] == "Nova test tools: fx convert"
+    assert outcome.citations and outcome.citations[0]["title"] == "LakeSpace test tools: fx convert"
 
 
 def test_public_steps_name_tools_by_their_label():
@@ -169,7 +170,7 @@ def test_public_steps_name_tools_by_their_label():
     from app.modules.assistant.service import _tool_label
 
     runner = McpToolRunner(SERVER, TOOL)
-    assert _tool_label(runner, runner.name) == "Nova test tools: fx convert"
+    assert _tool_label(runner, runner.name) == "LakeSpace test tools: fx convert"
     assert _tool_label(None, "query_execute") == "query_execute"
     assert _tool_label(SimpleNamespace(display_name="  "), "load_skill") == "load_skill"
 
@@ -181,5 +182,5 @@ def test_chosen_tools_step_names_an_external_tool_by_its_label():
     runner = McpToolRunner(SERVER, TOOL)
     tools = {runner.name: runner}
     phrase = _chosen_tools_phrase(tools.get, [runner.name, "load_skill"])
-    assert "Nova test tools: fx convert" in phrase
+    assert "LakeSpace test tools: fx convert" in phrase
     assert "mcp" not in phrase.lower().replace("nova test tools", "")

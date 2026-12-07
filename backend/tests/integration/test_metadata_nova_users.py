@@ -1,4 +1,4 @@
-"""Nova's user store on PG17 (0065): administrators manage users and folded
+"""LakeSpace's user store on PG17 (0065): administrators manage users and folded
 roles, a hash is write-only, sign-in returns the stored roles and opens one
 active role for the identity assertion, ten failures lock a user, ACCOUNTADMIN
 protections hold under concurrency, every change is audited without a hash,

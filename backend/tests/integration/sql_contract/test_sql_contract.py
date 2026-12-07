@@ -2,7 +2,7 @@
 
 Every statement runs through ``QueryService.execute_statements`` as the seeded
 non-root ``testanalyst`` with its single role ``test_analyst``, the same
-pipeline the worksheet, the MySQL proxy, Studio and Dataviz use (guard, Nova
+pipeline the worksheet, the MySQL proxy, Studio and Dataviz use (guard, LakeSpace
 parser, Ranger, audit). One test per area collects every deviation, so a
 failing run lists all of them with value and type.
 """
@@ -90,7 +90,7 @@ async def test_error_contract(app, analyst_token) -> None:
 
 
 async def test_session_time_zone_is_novas_pinned_zone(app, analyst_token) -> None:
-    """Every caller session runs in the zone Nova pins, not the engine default.
+    """Every caller session runs in the zone LakeSpace pins, not the engine default.
 
     The temporal contracts above read naive DATETIME values in that zone.
     """

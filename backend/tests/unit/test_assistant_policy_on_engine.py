@@ -241,8 +241,10 @@ def test_the_model_is_told_the_sql_of_the_engine_it_runs_on(monkeypatch, tool):
     assert "SHOW VIEWS IN SCHEMA" in on_lakespace and "DESCRIBE VIEW" in on_lakespace
     # The StarRocks spellings fail on the gateway: uppercase information_schema
     # columns, SHOW CREATE VIEW, and "SHOW VIEWS is unsupported".
-    for starrocks_only in ("TABLE_NAME", "TABLE_SCHEMA", "SHOW CREATE", "unsupported", "Nova"):
-        assert starrocks_only not in on_lakespace
+    starrocks_only = ("TABLE_NAME", "TABLE_SCHEMA", "SHOW CREATE", "unsupported")
+    old_product = "Nova"  # rebrand-r3f: keep (checks the old name is gone)
+    for spelling in (*starrocks_only, old_product):
+        assert spelling not in on_lakespace
 
     monkeypatch.setattr(module, "current_engine", lambda: StarRocksEngine())
     assert "information_schema.views" in tool.description

@@ -1,7 +1,7 @@
-"""W2 exit: the first SELECT from Studio and Dataviz runs end to end on Nova.
+"""W2 exit: the first SELECT from Studio and Dataviz runs end to end on LakeSpace.
 
 Starts the ``lakespace-gateway`` binary (engine/crates/lakespace-gateway) on loopback
-with one Parquet table under a static policy, selects the Nova engine the
+with one Parquet table under a static policy, selects the LakeSpace engine the
 way a deployment does (``LAKESPACE_ENGINE=nova`` with the gateway location and the
 assertion key, read by ``current_engine()``), and drives:
 
@@ -255,7 +255,7 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
 
 @pytest.fixture
 def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
-    """The engine ``current_engine()`` builds from Nova settings, recording
+    """The engine ``current_engine()`` builds from LakeSpace settings, recording
     each identity it signs an assertion for in ``opened``."""
     from app.core.config import settings
 
@@ -545,7 +545,7 @@ async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
     nova, audited, monkeypatch
 ) -> None:
     """Redis sessions outlive a restart that switches the engine. A worksheet
-    that remembers StarRocks settings runs on Nova: the held session keeps
+    that remembers StarRocks settings runs on LakeSpace: the held session keeps
     its fixed role (no ``SET ROLE``), and the remembered settings and
     variables, which a LakeSpace script never applies, are cleared with a
     notice instead of failing the run."""
@@ -581,7 +581,7 @@ async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
     assert results[0].rows == [["ana"], ["bo"]]
     notices = " ".join(results[0].warnings)
     assert "query_timeout" in notices and "@v1" in notices
-    assert store.states == {}  # nothing Nova refused is kept for the next run
+    assert store.states == {}  # nothing LakeSpace refused is kept for the next run
 
 
 async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) -> None:

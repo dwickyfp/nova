@@ -1,4 +1,4 @@
-"""Nova scheduler tick — decide which graphs are due and reserve them durably.
+"""LakeSpace scheduler tick — decide which graphs are due and reserve them durably.
 
 The scheduler **never executes SQL** against data. It computes time and creates
 graph runs; the worker executes. That separation is what lets the scheduler be a
@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 SCHEDULED_KINDS = frozenset({"cron", "interval"})
 
-#: The Nova overlap policies, enforced at graph-run enqueue. ``skip`` is the
+#: The LakeSpace overlap policies, enforced at graph-run enqueue. ``skip`` is the
 #: default so an unset or unknown value never starts an overlapping run.
 OVERLAP_POLICIES = frozenset({"skip", "queue", "allow"})
 

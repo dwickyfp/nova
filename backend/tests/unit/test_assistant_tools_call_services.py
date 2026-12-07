@@ -1,8 +1,8 @@
-"""Assistant and agent tools call Nova's services, never Nova's own HTTP routes.
+"""Assistant and agent tools call LakeSpace's services, never LakeSpace's own HTTP routes.
 
-Tools run in-process as the caller. Going through Nova's HTTP surface would
+Tools run in-process as the caller. Going through LakeSpace's HTTP surface would
 put route names in tool code, prompts and answers, and would act outside the
-caller's governed session. Only modules that talk to services outside Nova
+caller's governed session. Only modules that talk to services outside LakeSpace
 (the AI provider, MCP servers, web search, public routes and images) may hold an HTTP client.
 """
 
@@ -12,7 +12,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[2] / "app" / "modules"
 SCANNED = [APP / "assistant", APP / "agents"]
 
-#: Modules allowed an HTTP client, each for a service outside Nova.
+#: Modules allowed an HTTP client, each for a service outside LakeSpace.
 EXTERNAL_HTTP = {
     "assistant/provider.py",  # the configured AI provider
     "assistant/measurements.py",  # counts provider dispatches
@@ -21,7 +21,7 @@ EXTERNAL_HTTP = {
     "assistant/ui_public.py",  # public road routes and Wikimedia images on pages
 }
 
-#: Files that name another service's routes (never Nova's), never shown to a model.
+#: Files that name another service's routes (never LakeSpace's), never shown to a model.
 OTHER_SERVICE_ROUTES: set[str] = set()
 
 HTTP_CLIENT = re.compile(r"^\s*(?:import httpx|from httpx|import requests|import aiohttp)", re.M)

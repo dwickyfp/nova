@@ -1,4 +1,4 @@
-"""ADR-003 D1.7: the Nova policy engine decides as Ranger does.
+"""ADR-003 D1.7: the LakeSpace policy engine decides as Ranger does.
 
 Both engines answer the same questions on the same governance, without
 StarRocks and without a Ranger server:
@@ -7,7 +7,7 @@ StarRocks and without a Ranger server:
   pinned StarRocks FE bundles) in a JVM, loaded with the corpus snapshot and
   the pinned StarRocks service definition, asked as the patched FE asks in
   ``active_role`` mode (``engine/fixtures/ranger-oracle.sh``).
-* Nova: the migration tool plans the snapshot into a governance script, and
+* LakeSpace: the migration tool plans the snapshot into a governance script, and
   ``nova-policy`` decides under it (the ``policy_decisions`` example).
 
 Corpora: one written by hand and ``LAKESPACE_POLICY_EQUIVALENCE_SEEDS`` (default

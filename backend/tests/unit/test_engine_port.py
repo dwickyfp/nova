@@ -172,7 +172,7 @@ def _calls_user_conn(source: str) -> list[int]:
 
 #: Modules whose caller sessions go through the port but which still open a
 #: driver connection for another purpose: sign-in verifies credentials and reads
-#: grants with its own short timeout, before any Nova session exists.
+#: grants with its own short timeout, before any LakeSpace session exists.
 CALLER_SESSIONS_ONLY = ("modules/auth/service.py",)
 
 

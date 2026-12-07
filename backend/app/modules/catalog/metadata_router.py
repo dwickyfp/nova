@@ -1,4 +1,4 @@
-"""Nova Catalog business metadata, search, and lineage (``/api/v1/catalog``).
+"""LakeSpace Catalog business metadata, search, and lineage (``/api/v1/catalog``).
 
   GET    /search?q=&tag=&type=&include_dropped=&limit=  → securables the caller can see
   GET    /objects/resolve?catalog=&database=&object=&column= → a name's securable

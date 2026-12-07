@@ -365,7 +365,7 @@ def to_ipynb(document: NotebookDocument) -> str:
         "kernelspec",
         {
             "name": "nova-python",
-            "display_name": "Python (Nova)",  # rebrand-r3f: keep (the image kernel, R5e)
+            "display_name": "Python (LakeSpace)",
             "language": "python",
         },
     )

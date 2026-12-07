@@ -1,4 +1,4 @@
-"""A provider's reused wire ID cannot identify a later Nova approval."""
+"""A provider's reused wire ID cannot identify a later LakeSpace approval."""
 
 import asyncio
 import json

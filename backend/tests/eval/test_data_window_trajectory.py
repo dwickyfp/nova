@@ -71,7 +71,7 @@ async def test_a_past_period_outside_the_data_names_the_covered_range(monkeypatc
     monkeypatch.setattr(query_service, "execute_statements", execute)
     registry = ToolRegistry()
     registry.register(tool)
-    # The model writes nothing: Nova's own answer names the range that exists.
+    # The model writes nothing: LakeSpace's own answer names the range that exists.
     provider = ScriptedProvider(script=[
         tool_call_frame("w2", name="semantic_query", arguments={"question": "omzet Januari"}),
         text_frame(""),

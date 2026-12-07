@@ -41,7 +41,7 @@ def _issue_server_certificate(directory: Path) -> None:
             "-days",
             "7",
             "-subj",
-            "/CN=Nova metadata fixture CA",
+            "/CN=LakeSpace metadata fixture CA",
             "-addext",
             "basicConstraints=critical,CA:TRUE",
             "-addext",

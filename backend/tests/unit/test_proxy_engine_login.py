@@ -218,11 +218,18 @@ class Raw:
 _CLIENT_FLAGS = CLIENT_PROTOCOL_41 | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH
 
 
-def _response(user: str, auth: bytes, plugin: bytes, *, flags: int = _CLIENT_FLAGS) -> bytes:
+def _response(
+    user: str,
+    auth: bytes,
+    plugin: bytes,
+    *,
+    flags: int = _CLIENT_FLAGS,
+    role_attribute: bytes = b"lakespace_role",
+) -> bytes:
     body = struct.pack("<IIB", flags, 1 << 24, 45) + b"\x00" * 23
     body += user.encode() + b"\x00" + bytes([len(auth)]) + auth + plugin + b"\x00"
     if flags & CLIENT_CONNECT_ATTRS:
-        attrs = encode_length_encoded_str(b"nova_role") + encode_length_encoded_str(b"reader")
+        attrs = encode_length_encoded_str(role_attribute) + encode_length_encoded_str(b"reader")
         body += encode_length_encoded_str(attrs)
     return body
 
@@ -385,7 +392,24 @@ async def test_a_client_on_another_plugin_is_switched_then_asked_for_its_passwor
     sequence, verdict = await raw.read()
     raw.writer.close()
     assert sequence == 7 and verdict[0] == 0x00
-    assert engine.opened[0][:2] == ("alice", "reader")  # the nova_role attribute
+    assert engine.opened[0][:2] == ("alice", "reader")  # the lakespace_role attribute
+
+
+async def test_the_old_role_attribute_is_refused_before_a_password_is_asked(
+    proxy, certificate, store, engine
+):
+    raw, _ = await _raw(proxy, certificate)
+    flags = _CLIENT_FLAGS | CLIENT_SSL | CLIENT_CONNECT_ATTRS
+    old = b"nova_role"  # rebrand-r1a: keep
+    response = _response(
+        "alice", b"\x02" * 32, b"caching_sha2_password", flags=flags, role_attribute=old
+    )
+    await raw.write(response, 2)
+    _, verdict = await raw.read()
+    raw.writer.close()
+    code, message = _error(verdict)
+    assert code == 1045 and "lakespace_role" in message
+    assert engine.opened == [] and store.attempts == []
 
 
 async def test_a_request_for_the_rsa_public_key_is_refused(proxy, certificate, store):

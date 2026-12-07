@@ -5,7 +5,7 @@ so a refactor cannot quietly weaken it:
 
 * a clean vendored file passes,
 * an unmarked edit outside a NOVA block fails (this is the `--fuzz=0`
-  guarantee: there is no fuzzy application step, so anything Nova changes must
+  guarantee: there is no fuzzy application step, so anything LakeSpace changes must
   sit inside a marker),
 * an edit **inside** a NOVA block passes -- markers shield legitimate changes,
 * a marker that is opened and not closed is a hard error, not a silent skip.
@@ -52,7 +52,7 @@ def _vendored(body: list[str]) -> list[str]:
     return [
         UPSTREAM[0],
         _FENCE,
-        "// Nova vendored copy -- DO NOT EDIT.",
+        "// LakeSpace vendored copy -- DO NOT EDIT.",
         _FENCE,
         *body,
     ]
@@ -112,7 +112,7 @@ def test_marker_detection_ignores_prose_that_names_the_markers() -> None:
     # The provenance header says "NOVA-BEGIN/NOVA-END" in prose; that must not be
     # read as a marker, or the header would be swallowed as a block.
     lines = [
-        "// Nova edits are wrapped in `NOVA-BEGIN`/`NOVA-END` markers.",
+        "// LakeSpace edits are wrapped in `NOVA-BEGIN`/`NOVA-END` markers.",
         "grammar StarRocks;",
     ]
     assert drift.marked_regions(lines) == []
