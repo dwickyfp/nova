@@ -1,5 +1,5 @@
 import logging
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -16,20 +16,10 @@ from app.modules.functions.service import function_service
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-#: ``Annotated`` dependency aliases (the convention used across the tree); a
-#: ``Depends()`` in an argument default trips ruff B008. UDF DDL runs on the
-#: caller's own connection so StarRocks RBAC is the decision point (NOVA-89).
+#: ``Annotated`` dependency alias (the convention used across the tree); a
+#: ``Depends()`` in an argument default trips ruff B008. UDF statements run in
+#: the caller's own gateway session, so the caller's role decides (NOVA-89).
 CurrentUser = Annotated[dict, Depends(get_current_user)]
-
-
-async def _starrocks_connection(user: CurrentUser):
-    """The caller's StarRocks session; none on LakeSpace, where the gateway
-    module opens the caller's gateway session itself."""
-    yield None
-    return
-
-
-UserConnection = Annotated[Any, Depends(_starrocks_connection)]
 
 
 @router.get("", response_model=BuiltInFunctionListResponse)
@@ -52,8 +42,7 @@ async def list_udfs(
     user: CurrentUser,
     database: str | None = None,
 ):
-    """List user-defined functions: the caller's on LakeSpace, via SHOW FULL
-    FUNCTIONS on StarRocks."""
+    """List the user-defined functions the caller's role may use."""
     try:
         functions, databases = await gateway.list_functions(actor_for(user), database)
     except gateway.GatewayFunctionError:
@@ -72,7 +61,6 @@ async def list_udfs(
 async def create_udf(
     data: UDFCreate,
     user: CurrentUser,
-    conn: UserConnection,
 ):
     """Create a new user-defined function as the caller."""
     sql = await gateway.create_function(data, actor_for(user))
@@ -84,7 +72,6 @@ async def drop_udf(
     database: str,
     name: str,
     user: CurrentUser,
-    conn: UserConnection,
     schema: str | None = Query(None),
 ):
     """Drop a user-defined function as the caller."""

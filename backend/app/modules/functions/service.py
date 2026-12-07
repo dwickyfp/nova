@@ -1,13 +1,8 @@
 import logging
 
-from app.common.identifiers import (
-    check_property_key,
-    check_property_value,
-)
 from app.modules.functions.schemas import (
     BuiltInFunction,
     FunctionCategory,
-    UDFResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -15,13 +10,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Built-in functions reference – organised by category
 # ---------------------------------------------------------------------------
-
-
-def _admin():
-    """Engine administration for this module (object_lifecycle)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin("object_lifecycle")
 
 
 BUILTIN_FUNCTIONS: dict[str, list[dict]] = {
@@ -748,7 +736,7 @@ BUILTIN_FUNCTIONS: dict[str, list[dict]] = {
             "name": "VERSION",
             "signature": "VERSION()",
             "return_type": "VARCHAR",
-            "description": "Returns the StarRocks server version string.",
+            "description": "Returns the engine version string.",
         },
         {
             "name": "USER",
@@ -909,88 +897,9 @@ BUILTIN_FUNCTIONS: dict[str, list[dict]] = {
 }
 
 
-#: Parallel per-database listings; 220 databases take well under a second.
-_UDF_SCAN_CONCURRENCY = 8
-#: The pinned engine reports a missing database as 5501 (verified 2026-11-12).
-_UNKNOWN_DATABASE = {1049, 5501}
-
 class FunctionService:
-    """Service for built-in function reference and UDF management."""
-
-    # ------------------------------------------------------------------
-    # User-Defined Functions
-    # ------------------------------------------------------------------
-
-    async def list_udfs(self, database: str | None = None) -> list[UDFResponse]:
-        """List global and database UDFs, optionally narrowed to one database."""
-        functions, _ = await self.list_udfs_with_databases(database=database)
-        return functions
-
-    async def list_udfs_with_databases(
-        self, database: str | None = None, *, user: dict | None = None
-    ) -> tuple[list[UDFResponse], list[str]]:
-        """List UDFs, plus every database holding one.
-
-        On LakeSpace the caller's own gateway session lists the SQL functions
-        its active role may use (``SHOW USER FUNCTIONS IN ACCOUNT``); a function
-        lives in a schema, so its ``database`` is ``database.schema``. Nothing
-        is read as an administrator there.
-
-        The pinned StarRocks lists functions one database at a time
-        (``SHOW FULL FUNCTIONS FROM db``) and global functions separately
-        (``SHOW FULL GLOBAL FUNCTIONS``); an unqualified ``SHOW FULL
-        FUNCTIONS`` needs a current database and fails without one.
-
-        ``database`` narrows the functions, but ``databases`` is always the
-        full set of choices, so the UI filter keeps every option. Global
-        functions have no database and appear only in the unfiltered list.
-        """
-        if user is None:
-            raise PermissionError("Listing functions on LakeSpace needs the caller")
-        return await self._gateway_udfs(database, user)
-
-    @staticmethod
-    async def _gateway_udfs(
-        database: str | None, user: dict
-    ) -> tuple[list[UDFResponse], list[str]]:
-        from app.modules.access_control.security_context import SecurityContext
-        from app.sql_frontend.engine import current_engine
-
-        identity = SecurityContext.from_session(user)
-        async with current_engine().connect_as_caller(
-            identity.principal, "", identity=identity
-        ) as session:
-            result = await session.execute(
-                "SHOW USER FUNCTIONS IN ACCOUNT", role=identity.active_role
-            )
-        functions: list[UDFResponse] = []
-        databases: set[str] = set()
-        for row in result.rows:
-            record = dict(zip(result.columns, row, strict=False))
-            where = f"{record['database_name']}.{record['schema_name']}"
-            databases.add(where)
-            if database and where != database:
-                continue
-            arguments = str(record.get("arguments") or "")
-            if arguments.startswith("(") and arguments.endswith(")"):
-                arguments = arguments[1:-1]
-            functions.append(UDFResponse(
-                name=str(record["name"]),
-                database=where,
-                function_type=str(record.get("language") or "SQL"),
-                scope="database",
-                args=arguments,
-                return_type=str(record.get("return_type") or ""),
-                body=record.get("body"),
-            ))
-        return functions, sorted(databases)
-
-    @staticmethod
-    def _build_properties(properties: dict) -> str:
-        return ", ".join(
-            f'"{check_property_key(k)}"="{check_property_value(str(v))}"'
-            for k, v in (properties or {}).items()
-        )
+    """The built-in function reference. User-defined functions are listed,
+    created and dropped in the caller's gateway session (``gateway.py``)."""
 
     def list_built_in(
         self,

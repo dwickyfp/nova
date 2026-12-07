@@ -124,7 +124,7 @@ async def test_listing_reads_the_callers_functions_from_the_gateway(engine) -> N
 
 
 async def test_create_runs_create_function_in_the_callers_session(engine) -> None:
-    answer = await router.create_udf(create_body(body="price * (1 + tax) -- it's net"), USER, None)
+    answer = await router.create_udf(create_body(body="price * (1 + tax) -- it's net"), USER)
     expected = (
         'CREATE FUNCTION "sales"."public"."net_price"("price" DECIMAL(12,2), "tax" DECIMAL(4,2)) '
         "RETURNS DECIMAL(12,2) AS 'price * (1 + tax) -- it''s net'"
@@ -135,7 +135,7 @@ async def test_create_runs_create_function_in_the_callers_session(engine) -> Non
 
 
 async def test_create_in_a_named_schema(engine) -> None:
-    await router.create_udf(create_body(schema_name="fiscal", args=[]), USER, None)
+    await router.create_udf(create_body(schema_name="fiscal", args=[]), USER)
     assert engine.statements[0][0].startswith('CREATE FUNCTION "sales"."fiscal"."net_price"() ')
 
 
@@ -151,28 +151,28 @@ async def test_create_in_a_named_schema(engine) -> None:
 )
 async def test_create_refuses_what_has_no_lakespace_form(engine, extra, message) -> None:
     with pytest.raises(GatewayFunctionError, match=message) as raised:
-        await router.create_udf(create_body(**extra), USER, None)
+        await router.create_udf(create_body(**extra), USER)
     assert raised.value.status_code == 400
     assert engine.statements == []
 
 
 async def test_create_refuses_an_unlisted_type_or_name_before_any_session(engine) -> None:
     with pytest.raises(InvalidIdentifierError):
-        await router.create_udf(create_body(return_type="INT); DROP TABLE t; --"), USER, None)
+        await router.create_udf(create_body(return_type="INT); DROP TABLE t; --"), USER)
     with pytest.raises(InvalidIdentifierError):
-        await router.create_udf(create_body(args=[{"name": 'x"y', "type": "INT"}]), USER, None)
+        await router.create_udf(create_body(args=[{"name": 'x"y', "type": "INT"}]), USER)
     assert engine.opened == []
 
 
 async def test_a_gateway_refusal_is_reported(engine) -> None:
     engine.refuse = True
     with pytest.raises(GatewayFunctionError, match="LAKESPACE_PERMISSION_DENIED"):
-        await router.create_udf(create_body(), USER, None)
+        await router.create_udf(create_body(), USER)
 
 
 async def test_drop_checks_the_function_then_drops_it_by_name(engine) -> None:
     engine.functions = [show_row("net_price")]
-    answer = await router.drop_udf("sales", "net_price", USER, None, schema=None)
+    answer = await router.drop_udf("sales", "net_price", USER, schema=None)
     assert engine.statements == [
         ("""SHOW USER FUNCTIONS LIKE 'net_price' IN SCHEMA "sales"."public\"""", "ANALYST"),
         ('DROP FUNCTION "sales"."public"."net_price"', "ANALYST"),
@@ -184,7 +184,7 @@ async def test_drop_of_a_function_the_role_cannot_see_is_not_found(engine) -> No
     # LIKE matches `_` as any character: a near name is not the function.
     engine.functions = [show_row("netXprice")]
     with pytest.raises(Exception) as raised:
-        await router.drop_udf("sales", "net_price", USER, None, schema="public")
+        await router.drop_udf("sales", "net_price", USER, schema="public")
     assert getattr(raised.value, "status_code", None) == 404
     assert [sql for sql, _ in engine.statements if sql.startswith("DROP")] == []
 
@@ -192,7 +192,7 @@ async def test_drop_of_a_function_the_role_cannot_see_is_not_found(engine) -> No
 async def test_a_user_function_may_share_an_ai_functions_name(engine) -> None:
     # AI functions are the gateway's own (lakespace.ai_*), not schema functions.
     engine.functions = [show_row("ai_complete")]
-    await router.drop_udf("sales", "ai_complete", USER, None, schema=None)
+    await router.drop_udf("sales", "ai_complete", USER, schema=None)
     assert engine.statements[-1][0] == 'DROP FUNCTION "sales"."public"."ai_complete"'
 
 

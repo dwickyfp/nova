@@ -20,7 +20,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.core import security
 from app.core.config import settings
-from app.modules.functions.service import FunctionService
+from app.core.metadata_scope import actor_for
+from app.modules.functions import gateway as functions
 from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
@@ -90,16 +91,16 @@ def function(tmp_path, monkeypatch):
 
 async def test_a_role_with_usage_lists_the_function_and_one_without_does_not(function) -> None:
     where = f"lake.{function}"
-    functions, databases = await FunctionService().list_udfs_with_databases(
-        user=_studio_user("alice", "analyst")
+    listed_functions, databases = await functions.list_functions(
+        actor_for(_studio_user("alice", "analyst")), None
     )
     listed = [(f.name, f.database, f.args, f.return_type, f.function_type, f.body)
-              for f in functions if f.database == where]
+              for f in listed_functions if f.database == where]
     assert listed == [("add_one", where, "x BIGINT", "BIGINT", "SQL", "x + 1")]
     assert where in databases
 
-    hidden, hidden_databases = await FunctionService().list_udfs_with_databases(
-        user=_studio_user("bob", "reader")
+    hidden, hidden_databases = await functions.list_functions(
+        actor_for(_studio_user("bob", "reader")), None
     )
     assert [f for f in hidden if f.database == where] == []
     assert where not in hidden_databases
