@@ -1,6 +1,6 @@
 """List the published Semantic Views the caller's active role can open.
 
-Neva answers "which views do we have" from this, never from memory. The list
+Astro answers "which views do we have" from this, never from memory. The list
 comes from the same check the governed metric tool uses (the Semantic View
 service, as the caller), so a view the role cannot open is never named.
 """

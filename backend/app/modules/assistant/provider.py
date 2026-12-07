@@ -188,7 +188,7 @@ def _plain_status(status: int) -> str:
     """What a failed AI service call means for the person waiting on it."""
     if status in (401, 403):
         return (
-            "The AI service did not accept Nova's access key. "
+            "The AI service did not accept LakeSpace's access key. "
             "An administrator can update it in AI Providers."
         )
     if status == 429:
@@ -204,7 +204,7 @@ def _plain_status(status: int) -> str:
 class AssistantProviderClient:
     """Calls an OpenAI-compatible ``/chat/completions`` endpoint.
 
-    Nova's AI SQL functions already assume this shape (see
+    LakeSpace's AI SQL functions already assume this shape (see
     ``llm_functions.service`` endpoint composition), so the assistant follows
     the same convention rather than inventing a provider abstraction.
     """
@@ -322,7 +322,7 @@ class AssistantProviderClient:
                 "Pick another model or provider in the assistant panel."
             )
         raise AssistantProviderError(
-            "Nova has no AI service set up yet. "
+            "LakeSpace has no AI service set up yet. "
             "An administrator can add one in AI Providers."
         )
 
@@ -397,7 +397,7 @@ class AssistantProviderClient:
     def _endpoint_error(exc: BlockedEndpointError) -> AssistantProviderError:
         if exc.retryable:
             return AssistantProviderError(
-                "Nova could not reach the AI service: its address could not be resolved. "
+                "LakeSpace could not reach the AI service: its address could not be resolved. "
                 "Try again in a moment."
             )
         return AssistantProviderError(

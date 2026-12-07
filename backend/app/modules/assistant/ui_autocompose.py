@@ -1,4 +1,4 @@
-"""Deterministic Nova UI for verified results that no other visual shows.
+"""Deterministic LakeSpace UI for verified results that no other visual shows.
 
 When the model composes no view, a data answer still gets one. Each verified
 result is classified by the shape of its columns, without another provider

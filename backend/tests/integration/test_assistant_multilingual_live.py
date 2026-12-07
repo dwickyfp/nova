@@ -1,4 +1,4 @@
-"""Opt-in live model check for Neva's multilingual tool planning."""
+"""Opt-in live model check for Astro's multilingual tool planning."""
 
 from __future__ import annotations
 

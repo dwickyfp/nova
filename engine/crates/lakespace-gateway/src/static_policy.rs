@@ -646,6 +646,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         )),
         None => None,
     };
+    let stage_get_max_bytes = config.stage_get_max_bytes;
     // Stage files are served with credentials issued per authorized stage.
     let stage_storage: Option<Arc<dyn lakespace_sql::plan::stages::StageStorage>> =
         crate::stage_vending::StageVendor::open(config)?
@@ -730,6 +731,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         if let Some(storage) = &stage_storage {
             session.set_stage_storage(storage.clone());
         }
+        session.set_stage_get_max_bytes(stage_get_max_bytes);
         session
     });
 

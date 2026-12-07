@@ -1,4 +1,4 @@
-"""Studio keeps working when the model planner fails; Neva still stops."""
+"""Studio keeps working when the model planner fails; Astro still stops."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ async def test_a_studio_agent_without_a_view_falls_back_to_clarification():
 
 
 async def test_astro_falls_back_to_a_read_only_plan_when_planning_fails():
-    # Neva does not stop with nothing: a safe plan of read-only lookups, with
+    # Astro does not stop with nothing: a safe plan of read-only lookups, with
     # nothing required, replaces the plan the model could not shape.
     joined, _tool, context = await run("Berapa penjualan bulan ini?", studio=False)
     assert "planning_failed" not in joined

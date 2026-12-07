@@ -1,11 +1,11 @@
 """Interactive answer blocks as the caller may see them, for any thread.
 
-Studio agents and Neva render the same page blocks. A stored block is shown
+Studio agents and Astro render the same page blocks. A stored block is shown
 only in the security context it was made in; a block from a retired catalog is
 replayed read-only through the layout renderer (:mod:`ui_legacy`). Page
 controls are local to the browser, so nothing here writes state or accepts
 actions. Each router first proves the caller owns the thread (an agent thread
-or a Neva thread) and then calls this.
+or a Astro thread) and then calls this.
 """
 
 from __future__ import annotations

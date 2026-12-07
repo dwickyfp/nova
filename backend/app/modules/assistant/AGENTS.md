@@ -8,7 +8,7 @@ Paths below are repository-relative; commands run from `backend/`.
 
 ## Shared engine
 
-- `AssistantLoop` owns provider/tool iteration. Neva and Studio agents compose
+- `AssistantLoop` owns provider/tool iteration. Astro and Studio agents compose
   this engine with their own context and registries.
   Studio orchestration belongs in the sibling agents module; do not fork a loop
   for a new mode, tool, or domain.
@@ -28,7 +28,7 @@ Paths below are repository-relative; commands run from `backend/`.
 - New tools use the shared registry, established effect/read-only classification,
   and fail-closed consent rules. Studio's interactive loop runs without the
   approval gate (`approval_gate=False`) and audits every call as the caller;
-  Neva and unattended runs keep the gate. Classification still decides what an
+  Astro and unattended runs keep the gate. Classification still decides what an
   unattended run may call. Make agent-selectable tools available through
   `backend/app/modules/agents/tool_catalog.py` as appropriate. Unknown effects
   or missing consent are not implicit permission.

@@ -1,4 +1,4 @@
-"""Typed Ranger access tools for Neva, without an HTTP or API-route bridge."""
+"""Typed Ranger access tools for Astro, without an HTTP or API-route bridge."""
 
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ def _parse_request(arguments: dict[str, Any]) -> tuple[str, list[RequestedAccess
 def _security(context: Any) -> SecurityContext:
     user = getattr(context, "user", None)
     if not isinstance(user, dict):
-        raise SecurityContextError("No authenticated Nova session is available.")
+        raise SecurityContextError("No authenticated LakeSpace session is available.")
     security = SecurityContext.from_session(user)
     AccessControlService.require_security_admin(security)
     return security
@@ -244,7 +244,7 @@ class GrantRoleAccessTool:
     name = "grant_role_access"
     description = (
         "Grant missing Ranger database USAGE or table access to the exact existing "
-        "role through Nova's access-control service. Never creates another role. "
+        "role through LakeSpace's access-control service. Never creates another role. "
         "Requires explicit approval; one approval covers only the previewed entries. "
         "Reports success only after every requested policy is verified by readback."
     )

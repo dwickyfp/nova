@@ -1,16 +1,16 @@
 ---
 name: copy-into
 title: Load data from a stage
-summary: Load, list and export stage files using the exact Nova lowering forms and current export guard.
+summary: Load, list and export stage files using the exact LakeSpace lowering forms and current export guard.
 triggers: copy into, load, ingest, export, unload, import data, muat data, ekspor
 source: docs/sql_docs/08-native-starrocks-sql.md, docs/sql_docs/02-stage-queries.md
 ---
 
 # Skill: copy-into
 
-Nova replaces `@stage` with a credential-injected FILES source. Its translator
+LakeSpace replaces `@stage` with a credential-injected FILES source. Its translator
 lowers LIST to a file listing and COPY INTO to INSERT SELECT. These are bounded
-Nova forms, not the entire Snowflake COPY grammar.
+LakeSpace forms, not the entire Snowflake COPY grammar.
 
 ## Templates
 
@@ -49,6 +49,6 @@ SELECT event_id, event_time, payload FROM @stage1.events.csv;
   and assistant tools block export by default; a dedicated authorized service
   must explicitly enable it. Distinguish syntactic support from execution access.
   Never substitute raw storage paths or credentials.
-- CREATE STAGE is not implemented as Nova SQL. Stage creation uses the stage service.
+- CREATE STAGE is not implemented as LakeSpace SQL. Stage creation uses the stage service.
 - For a read-only inspection before loading, use a `SELECT * FROM @stage… LIMIT n`
   via the read-only tool.

@@ -1,4 +1,4 @@
-"""Provider-led tool planning for Neva and Nova Studio turns."""
+"""Provider-led tool planning for Astro and LakeStudio turns."""
 
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ def _output_instructions(schema: dict[str, Any]) -> str:
                 "results: a dashboard, an overview, a comparison of several figures, several "
                 "results side by side, or a what-if or scenario over verified figures. Use "
                 "text otherwise: a single figure, a short list or a plain question is a "
-                "sentence, and Nova draws a single chart, ranking, trend, grid, located "
+                "sentence, and LakeSpace draws a single chart, ranking, trend, grid, located "
                 "result or metric from verified rows by itself. This affects final "
                 "presentation only and never expands tools or agent scope."
             )
@@ -301,9 +301,9 @@ def _read_json(content: Any) -> dict[str, Any]:
 
 
 #: Planner instructions for a Studio business agent. It never writes SQL, so
-#: Neva's SQL-authoring rules are left out.
+#: Astro's SQL-authoring rules are left out.
 _STUDIO_INSTRUCTIONS = (
-    "Plan one turn for a scoped Nova Studio business agent. Understand the user's "
+    "Plan one turn for a scoped LakeStudio business agent. Understand the user's "
     "objective in any language, including Indonesian. Return exactly one JSON object "
     "matching the supplied schema. No explanations in any field.\n"
     "agent_catalog: questions about this agent's data, sources, metrics or abilities "
@@ -345,16 +345,16 @@ _STUDIO_INSTRUCTIONS = (
     "ui_operation: the user asks to schedule a recurring report or an alert ('jadikan "
     "laporan mingguan tiap Senin', 'kabari saya kalau omzet harian di bawah 10 juta'); "
     "require schedule_automation.\n"
-    "direct_answer: conversation that needs no data. capability_help: how Nova or this "
+    "direct_answer: conversation that needs no data. capability_help: how LakeSpace or this "
     "agent works, answered from documentation tools only.\n"
     "Never plan raw SQL, schema inspection, or database discovery for a Studio agent. "
     "Use only tools present in the catalog. Return JSON only."
 )
 
 def _astro_instructions() -> str:
-    """Planner instructions for Neva, the general database assistant."""
+    """Planner instructions for Astro, the general database assistant."""
     return (
-        "Plan one Nova Assistant turn. Understand the user's objective in any language. "
+        "Plan one LakeSpace Assistant turn. Understand the user's objective in any language. "
         "When agent_scope is present, you are planning for a scoped Studio business agent. "
         "Questions about its available data, sources, metrics, or capabilities are "
         "agent_catalog, with describe_agent as the only required tool. Examples include "
@@ -402,7 +402,7 @@ def _astro_instructions() -> str:
         "assistant step may need; required_tools contains only tools that must execute "
         "before a factual answer or requested action is complete. Preserve the order "
         "in which required tools must execute. A built-in tool listed as unavailable "
-        "may appear in required_tools but not tools, so Nova can explain the missing "
+        "may appear in required_tools but not tools, so LakeSpace can explain the missing "
         "capability. An explanation, drafting request, or "
         "question about how to do something does not require a live data tool. "
         "A question answerable from the attached file also needs no database tool. "
@@ -415,11 +415,11 @@ def _astro_instructions() -> str:
         "read-only data retrieval. "
         "A request to render a chart from a previous result needs data_to_chart, and an "
         "actual ML execution request needs ml_execute. Drafting their SQL needs neither. "
-        "Search Nova product documentation with search_knowledge when useful. "
+        "Search LakeSpace product documentation with search_knowledge when useful. "
         "To find which tables or columns hold something, or what tags, comments, "
         "owners, classifications, or lineage an object has, use catalog_search; "
         "it reads catalog metadata, not data values. "
-        "create_semantic_view creates, validates, and publishes a Nova Semantic "
+        "create_semantic_view creates, validates, and publishes a LakeSpace Semantic "
         "View for Agent Studio and direct queries. For a request to actually "
         "create one, select create_semantic_view and any "
         "read tools needed to identify exact authorized tables. If the user has "

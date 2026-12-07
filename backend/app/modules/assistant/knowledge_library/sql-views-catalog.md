@@ -2,7 +2,7 @@
 
 Keywords: sql-views-catalog, database, schema, catalog, view, materialized view, mv, refresh, external, iceberg, hive.
 
-StarRocks has catalogs containing databases containing tables/views. Nova's
+StarRocks has catalogs containing databases containing tables/views. LakeSpace's
 displayed default schema is normalized by its query service. Use db.table in
 the default catalog and catalog.db.table for external objects. Do not turn
 Snowflake's database.schema model into invented StarRocks schemas.
@@ -45,10 +45,10 @@ restrictions; do not mix its creation form with asynchronous MV options.
 SHOW CATALOGS inspects catalogs. CREATE EXTERNAL CATALOG ... PROPERTIES (...)
 is a native StarRocks family, but actual connector properties and secrets belong
 to protected configuration. Do not produce live storage credentials or expose
-backend storage names/paths. Use Nova's named storage connections and @stage
+backend storage names/paths. Use LakeSpace's named storage connections and @stage
 for user file operations. Catalog/table privileges remain caller-scoped.
 
-Nova Semantic Views are governed application objects, separate from SQL views
+LakeSpace Semantic Views are governed application objects, separate from SQL views
 and materialized views. create_semantic_view validates and publishes them.
 Do not invent CREATE SEMANTIC VIEW SQL or claim CREATE VIEW publishes a semantic
 model for an agent. A published view does not grant access to its source tables.

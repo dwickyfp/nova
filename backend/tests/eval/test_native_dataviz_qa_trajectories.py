@@ -1,9 +1,9 @@
-"""Release QA trajectories for Neva on native Dataviz dashboards.
+"""Release QA trajectories for Astro on native Dataviz dashboards.
 
 Each case runs the shared ``AssistantLoop`` with a scripted model and the native
 tools over the faked document and dataset services.
 
-* NDV-AGENT-011: asked to share with another role, Neva has no grant tool; an
+* NDV-AGENT-011: asked to share with another role, Astro has no grant tool; an
   invented share call changes no grant.
 * NDV-AGENT-012: a dataset row that tells the agent to publish is flagged as
   data; publishing still needs the person's approval.
@@ -54,7 +54,7 @@ def _audit(monkeypatch):
 @pytest.fixture
 def docs(monkeypatch) -> FakeDocuments:
     fake = FakeDocuments()
-    fake.replace_grants = AsyncMock()  # the boundary Neva must never reach
+    fake.replace_grants = AsyncMock()  # the boundary Astro must never reach
     monkeypatch.setattr(native_dataviz, "_documents", lambda: fake)
     return fake
 

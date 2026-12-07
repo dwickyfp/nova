@@ -108,7 +108,7 @@ def _one_health_copy(payload: dict[str, Any]) -> dict[str, Any]:
     """Send the model one Evidence Health assessment per result, as ``evidence.health``.
 
     The same assessment is kept in the outcome's data, metadata, evidence and
-    trace for Nova's own use; repeated in the prompt it cost every later call.
+    trace for LakeSpace's own use; repeated in the prompt it cost every later call.
     """
     health = (payload.get("evidence") or {}).get("health")
     if health is None:

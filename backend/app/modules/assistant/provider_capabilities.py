@@ -1,4 +1,4 @@
-"""Provider transport capabilities, separate from Nova business logic."""
+"""Provider transport capabilities, separate from LakeSpace business logic."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ CONSERVATIVE_OPENAI_COMPATIBLE = ProviderCapabilities()
 
 @dataclass(frozen=True)
 class AssistantDecision:
-    """Provider-neutral response consumed by Nova business logic."""
+    """Provider-neutral response consumed by LakeSpace business logic."""
 
     content: str = ""
     tool_calls: tuple[dict[str, Any], ...] = ()

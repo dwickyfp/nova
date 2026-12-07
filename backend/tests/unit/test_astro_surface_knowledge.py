@@ -33,7 +33,7 @@ def _app(surface: str, entity_type: str | None = None, *, failed_sql: bool = Fal
     ("surface", "entity", "failed_sql", "expected"),
     [
         ("role.detail", "role", False, "security-governance"),
-        ("studio.agent", "studio_agent", False, "neva-workflows"),
+        ("studio.agent", "studio_agent", False, "astro-workflows"),
         ("workspace.sql", "workspace_file", True, "query-troubleshooting"),
         ("monitoring.query-history", "query", False, "operations-monitoring"),
         ("intelligence.semantic-view", "semantic_view", False, "intelligence-semantic-features"),

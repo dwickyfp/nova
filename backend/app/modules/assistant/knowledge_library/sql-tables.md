@@ -26,7 +26,7 @@ UPDATE affects matching existing rows in Primary Key tables; it does not insert
 a missing row. DELETE also supports other key models with model-specific
 predicate restrictions. Inspect SHOW CREATE TABLE before choosing mutation
 semantics. Use explicit INSERT target columns and align SELECT expressions.
-Avoid MySQL ON DUPLICATE KEY UPDATE. Nova SQL has MERGE INTO for a Primary
+Avoid MySQL ON DUPLICATE KEY UPDATE. LakeSpace SQL has MERGE INTO for a Primary
 Key target: ON must equate every target key column with a source value joined
 by AND, other filters go in WHEN ... AND, the first matching clause applies, and
 WHEN MATCHED ... DELETE cannot be combined with WHEN NOT MATCHED ... INSERT:
@@ -46,7 +46,7 @@ SHOW ALTER TABLE COLUMN FROM analytics;
 Schema changes may be asynchronous; submitted is not completed.
 
 DROP TABLE IF EXISTS analytics.accounts; TRUNCATE TABLE analytics.accounts;
-Both remove data and require explicit confirmation in Nova. DELETE without a
+Both remove data and require explicit confirmation in LakeSpace. DELETE without a
 WHERE also needs confirmation. Never use a destructive workaround for a syntax
 error. A multi-statement batch is not a transaction and stops at its first error.
 
@@ -58,7 +58,7 @@ replace an expression-partition request with arbitrary date boundaries.
 Partitioning, hash/random distribution, sort keys, bloom filters, bitmap/inverted
 indexes and replication are engine-specific choices. Ask for the access pattern
 and inspect cluster topology before selecting values. replication_num=1 is a
-single-node development choice, not a production default. Nova manages its own
+single-node development choice, not a production default. LakeSpace manages its own
 control metadata through product services. Never write internal metadata tables
 through user SQL.
 

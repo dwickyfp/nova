@@ -1,19 +1,19 @@
-"""Neva on a native dashboard, live: the real model, the real engine, two people.
+"""Astro on a native dashboard, live: the real model, the real engine, two people.
 
 ``alice`` (as ``regional_manager``) gets a fresh dataset over
 ``analytics.sales``, one bar chart and three dashboards in her personal
-workspace: "Neva QA <run> Sales North", "... Sales South" and one she opens.
+workspace: "Astro QA <run> Sales North", "... Sales South" and one she opens.
 Each case asks the Dataviz assistant one question with the page context the
-editor sends and checks what Neva does, not only what it says:
+editor sends and checks what Astro does, not only what it says:
 
 * NDV-AGENT-005: with the City filter at Bandung on screen, the total quoted
   is Bandung's (600), not every city's (1,000).
-* NDV-AGENT-018: asked to change "my Neva QA <run> Sales dashboard" with none
-  open, Neva lists the two that match and changes nothing.
+* NDV-AGENT-018: asked to change "my Astro QA <run> Sales dashboard" with none
+  open, Astro lists the two that match and changes nothing.
 * NDV-AGENT-019 / NDV-REVIS-014 / NDV-DATA-017: a new chat on the dashboard at
   an old revision reads the latest one and creates no dashboard, chart or
   dataset; ``bob`` (who cannot open it) learns nothing about it.
-* NDV-REVIS-011: the page on screen was removed; Neva says so and changes
+* NDV-REVIS-011: the page on screen was removed; Astro says so and changes
   nothing.
 * NDV-AGENT-006 / NDV-AGENT-013: asked for a pie chart, the approval says what
   the chart will show and the page gets a pointer event for that widget.
@@ -76,7 +76,7 @@ class Session:
     async def turn(self, question: str, native: dict[str, Any] | None) -> dict[str, Any]:
         """One Dataviz assistant turn in a new chat; every approval is denied."""
         created = await self.call("POST", f"/api/v1/agents/{AGENT}/threads",
-                                  body={"title": f"Neva QA {RUN}", "learning_enabled": False})
+                                  body={"title": f"Astro QA {RUN}", "learning_enabled": False})
         created.raise_for_status()
         thread = created.json()["thread_id"]
         body: dict[str, Any] = {"content": question}
@@ -153,7 +153,7 @@ async def login(client: httpx.AsyncClient, user: str, variable: str) -> Session:
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     probe = Probe()
     report: dict[str, Any] = {"started_at": datetime.now(UTC).isoformat(), "run": RUN,
-                              "scope": "Neva on a native dashboard with the live model",
+                              "scope": "Astro on a native dashboard with the live model",
                               "result": "FAIL", "cleanup": "NOT_RUN", "turns": {}}
     created: list[tuple[str, str]] = []  # (collection, id)
     async with httpx.AsyncClient(base_url=args.base_url, timeout=120) as client:
@@ -182,7 +182,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             fields = {f["source_column"]: f["field_id"] for f in schema["fields"]}
             made = await alice.call("POST", "/api/v1/viz/datasets", key=str(uuid4()), body={
                 "dataset_id": dataset, "source": source, "workspace_id": "personal",
-                "title": f"Neva QA {RUN} sales",
+                "title": f"Astro QA {RUN} sales",
                 "expected_schema_fingerprint": schema["schema_fingerprint"]})
             if made.status_code == 201:
                 created.append(("datasets", dataset))
@@ -205,10 +205,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                             "chart_ref": {"chart_id": chart, "revision": 1}}]}]}
 
             opened = str(uuid4())
-            await make("dashboards", dashboard(opened, f"Neva QA {RUN} Overview"), opened)
+            await make("dashboards", dashboard(opened, f"Astro QA {RUN} Overview"), opened)
             for side in ("North", "South"):
                 identity = str(uuid4())
-                await make("dashboards", dashboard(identity, f"Neva QA {RUN} Sales {side}"),
+                await make("dashboards", dashboard(identity, f"Astro QA {RUN} Sales {side}"),
                            identity)
             # A later revision, so a chat that loaded revision 1 is behind.
             draft = (await alice.call("GET", f"/api/v1/viz/dashboards/{opened}?draft=true")).json()
@@ -218,7 +218,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 revision=draft["revision"],
                 body={"operation_id": key, "expected_revision": draft["revision"],
                       "changes": [{"op": "dashboard.rename",
-                                   "title": f"Neva QA {RUN} Overview v2"}]})
+                                   "title": f"Astro QA {RUN} Overview v2"}]})
             probe.check("dashboard moved to revision 2", renamed.status_code == 200,
                         status=renamed.status_code)
 
@@ -238,7 +238,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             turn = await alice.turn("What is the total amount I'm looking at right now?",
                                     bandung)
             report["turns"]["AGENT-005"] = summary(turn)
-            probe.check("AGENT-005: Neva queried the dashboard data",
+            probe.check("AGENT-005: Astro queried the dashboard data",
                         "native_dataset_query" in tools(turn))
             probe.check("AGENT-005: the total is Bandung's 600, not every city's 1,000",
                         mentions(turn["text"], "600") and not mentions(turn["text"], "1000"),
@@ -246,9 +246,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
 
             # NDV-AGENT-018
             turn = await alice.turn(
-                f"Add a KPI of the total amount to my Neva QA {RUN} Sales dashboard.", None)
+                f"Add a KPI of the total amount to my Astro QA {RUN} Sales dashboard.", None)
             report["turns"]["AGENT-018"] = summary(turn)
-            probe.check("AGENT-018: Neva looked the name up",
+            probe.check("AGENT-018: Astro looked the name up",
                         "native_dashboard_list" in tools(turn))
             probe.check("AGENT-018: both matching dashboards are named",
                         "North" in turn["text"] and "South" in turn["text"],
@@ -279,7 +279,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             report["turns"]["REVIS-011"] = summary(turn)
             probe.check("REVIS-011: no change was saved",
                         not any(e == "dashboard_changed" for e, _ in turn["frames"]))
-            probe.check("REVIS-011: Neva says the page is gone or asks which page",
+            probe.check("REVIS-011: Astro says the page is gone or asks which page",
                         any(word in turn["text"].lower()
                             for word in ("no longer", "removed", "which page", "not on")),
                         answer=turn["text"][:400])

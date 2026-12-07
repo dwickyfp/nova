@@ -263,6 +263,10 @@ pub trait StageStorage: Send + Sync {
     }
 }
 
+/// The default largest file `GET @stage/path` returns: 2 MiB, the app's
+/// attachment limit.
+pub const STAGE_GET_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
 /// What a statement may do with a stage's files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageAccess {
@@ -988,6 +992,98 @@ impl LakeSpaceSession {
             like(&mut listed, pattern, |f| f.path.clone())?;
         }
         files_batch(&listed)
+    }
+
+    /// `GET @s/path`: one file's bytes, with `READ` on the stage, as one
+    /// row of `path` (below the stage), `size` and `content`. A role without
+    /// `READ` is told the stage does not exist, as for `LIST`. The path is a
+    /// file below the stage (`.`, `..` and empty parts are refused), never a
+    /// folder or a prefix of another file's name. A file larger than the
+    /// session's limit is refused before it is read.
+    pub(crate) async fn get_stage_file(&self, stage: &StageRef) -> Result<RecordBatch> {
+        let resolved = self.resolve_stage(stage, StageAccess::Read).await?;
+        let Some(path) = resolved.path.clone().filter(|_| stage.path.is_some()) else {
+            return Err(LakeSpaceError::new(
+                ErrorCode::InvalidProperty,
+                "GET reads one file of a stage: write GET @stage/path/to/file",
+            ));
+        };
+        let storage = self
+            .stage_storage
+            .clone()
+            .ok_or_else(|| unsupported("reading the files of a stage"))?;
+        // A store lists what is below a folder, so the file is found in its
+        // own folder, and read with credentials for that folder.
+        let folder = ResolvedStage {
+            path: path.rsplit_once('/').map(|(dir, _)| dir.to_owned()),
+            ..resolved.clone()
+        };
+        let file = storage
+            .list(&folder)
+            .await?
+            .into_iter()
+            .find(|f| f.path == path)
+            .ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::ObjectNotFound,
+                    format!("file {path} does not exist in stage {}", resolved.name),
+                )
+            })?;
+        if file.size > self.stage_get_max_bytes {
+            return Err(LakeSpaceError::new(
+                ErrorCode::InvalidProperty,
+                format!(
+                    "file {path} is {} bytes; GET returns files of at most {} bytes",
+                    file.size, self.stage_get_max_bytes
+                ),
+            ));
+        }
+        let content = if file.size == 0 {
+            Vec::new()
+        } else {
+            let store = storage.store(&folder).await?;
+            let location =
+                datafusion::object_store::path::Path::from(format!("{}/{}", store.root, file.path));
+            let options = datafusion::object_store::GetOptions {
+                range: Some((0..file.size).into()),
+                ..Default::default()
+            };
+            let read = async {
+                store
+                    .store
+                    .get_opts(&location, options)
+                    .await?
+                    .bytes()
+                    .await
+            };
+            let bytes = read.await.map_err(|e| {
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    format!("file {path} of stage {} cannot be read: {e}", resolved.name),
+                )
+            })?;
+            if bytes.len() as u64 != file.size {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::CatalogConflict,
+                    format!("file {path} changed while it was read"),
+                )
+                .with_hint("run the statement again"));
+            }
+            bytes.to_vec()
+        };
+        RecordBatch::try_new(
+            Arc::new(Schema::new(vec![
+                Field::new("path", DataType::Utf8, false),
+                Field::new("size", DataType::Int64, false),
+                Field::new("content", DataType::Binary, false),
+            ])),
+            vec![
+                Arc::new(StringArray::from(vec![file.path.clone()])),
+                Arc::new(Int64Array::from(vec![file.size as i64])),
+                Arc::new(arrow::array::BinaryArray::from(vec![content.as_slice()])),
+            ],
+        )
+        .map_err(|e| engine_error(e.into()))
     }
 
     /// `REMOVE @s[/path] [LIKE '...']`: removes the files, with `WRITE`.

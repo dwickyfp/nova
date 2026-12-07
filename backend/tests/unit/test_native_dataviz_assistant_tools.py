@@ -447,7 +447,7 @@ async def test_a_concurrent_edit_of_the_same_widget_is_reported_not_overwritten(
 
 @pytest.mark.asyncio
 async def test_a_person_editing_another_widget_and_astro_moving_one_both_survive(docs):
-    """NDV-AGENT-003: the person moves widget A while Neva moves widget B."""
+    """NDV-AGENT-003: the person moves widget A while Astro moves widget B."""
     from app.modules.viz.contracts.commands import LayoutChange, Operation
     from app.modules.viz.operations import apply_operation
 
@@ -908,7 +908,7 @@ def test_the_change_event_carries_only_the_dashboard_and_revision():
                        "revision": 5, "published": True}
 
 
-# ── NDV-AGENT-001: Neva saves what the chart builder saves ───────────
+# ── NDV-AGENT-001: Astro saves what the chart builder saves ───────────
 
 PARITY = json.loads((Path(__file__).parents[3] / "frontend/src/features/native-dataviz/charts"
                      / "__fixtures__/astro-parity.json").read_text())
@@ -918,10 +918,10 @@ PARITY = json.loads((Path(__file__).parents[3] / "frontend/src/features/native-d
 def test_astro_builds_the_chart_the_chart_builder_saves(name):
     # The frontend test pins PARITY["manual"] to builder-model.toChart.
     manual = ChartDefinition.model_validate(PARITY["manual"][name])
-    neva = native.build_chart(native.ChartSpec.model_validate(PARITY["astro_specs"][name]),
+    astro = native.build_chart(native.ChartSpec.model_validate(PARITY["astro_specs"][name]),
                               chart_id=manual.chart_id, dataset_id=DATASET, revision=1,
                               dataset=DATASET_DEF)
-    assert neva.model_dump(mode="json") == manual.model_dump(mode="json")
+    assert astro.model_dump(mode="json") == manual.model_dump(mode="json")
 
 
 @pytest.mark.asyncio
@@ -1080,10 +1080,10 @@ async def test_a_look_only_change_says_the_numbers_stay_and_a_new_sum_is_shown(d
     assert not docs.applied
 
 
-# ── NDV-AGENT-008: Neva cannot change a formula ──────────────────────
+# ── NDV-AGENT-008: Astro cannot change a formula ──────────────────────
 # Decision (2026-11-17): calculations and saved metrics are written by people in
 # the editor, where the expression is checked and previewed against the data.
-# Neva only chooses fields and the six plain aggregations, so there is no
+# Astro only chooses fields and the six plain aggregations, so there is no
 # formula it could change without that review.
 
 
@@ -1258,6 +1258,6 @@ async def test_an_invalid_change_reads_plainly_on_the_approval_card(docs):
     approval = await _chart_approval({"widget_id": "not-a-widget", "visual": "pie"})
     assert approval.endswith("Some details of this change are missing, so it cannot be saved yet.")
     assert "widget_id" not in approval and "UUID" not in approval
-    # Neva still gets which argument failed, to correct the call.
+    # Astro still gets which argument failed, to correct the call.
     outcome = await _run("native_chart_update", {"widget_id": "not-a-widget", "visual": "pie"})
     assert not outcome.ok and outcome.recoverable and "widget_id" in outcome.error

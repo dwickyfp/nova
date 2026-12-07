@@ -53,7 +53,7 @@ _PLAIN = {
 }
 
 
-#: What Neva learns once the action is sent (it is not done yet).
+#: What Astro learns once the action is sent (it is not done yet).
 _SENT = {
     "editor.propose_sql": (
         "The page shows the SQL in the person's editor as a suggested change "
@@ -71,7 +71,7 @@ _SENT = {
         "do not repeat the whole code."
     ),
 }
-#: The words a person reads when Neva acts on the page without the model.
+#: The words a person reads when Astro acts on the page without the model.
 SENT_PLAINLY = "I asked this page to do that; it confirms when done."
 
 
@@ -92,7 +92,7 @@ def _valid_arguments(capability: str, args: Any) -> bool:
 def _cell_problem(args: Any) -> str | None:
     """Why a proposed notebook cell cannot go to the page, or ``None``.
 
-    Python must parse; SQL (DuckDB, over the notebook's attached Nova catalogs)
+    Python must parse; SQL (DuckDB, over the notebook's attached LakeSpace catalogs)
     and Markdown are the person's to review before anything runs.
     """
     if not isinstance(args, dict):
@@ -137,7 +137,7 @@ def _shape(capability: str) -> str:
 class InvokeClientCapabilityTool:
     name = "invoke_client_capability"
     description = (
-        "Request a safe capability registered by the current Nova application "
+        "Request a safe capability registered by the current LakeSpace application "
         "surface, such as changing a filter, opening a tab, refreshing, or "
         "focusing the editor. On the SQL Workspace, editor.propose_sql puts SQL "
         "the person asked you to write, change or speed up into their editor as a "

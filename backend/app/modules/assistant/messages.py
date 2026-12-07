@@ -1,8 +1,8 @@
-"""Nova's own sentences, in the user's language.
+"""LakeSpace's own sentences, in the user's language.
 
-When Nova writes text itself (a rendering from result cells, a note about a
+When LakeSpace writes text itself (a rendering from result cells, a note about a
 removed number, a follow-up suggestion), it uses these messages. English is the
-source. Indonesian ships with Nova; any other language is translated by the
+source. Indonesian ships with LakeSpace; any other language is translated by the
 model once, checked, and cached in ``NOVA_SYSTEM``. A translation that drops or
 adds a placeholder, or adds a digit, is rejected and English is used: numbers
 are only ever filled in by code.
@@ -64,8 +64,8 @@ MESSAGES: dict[str, str] = {
         "period you mean."
     ),
     "loop.capability_missing": (
-        "I can't do this part from Neva yet, so I won't guess. I can explain where "
-        "to find it in Nova, or help with a related question."
+        "I can't do this part from Astro yet, so I won't guess. I can explain where "
+        "to find it in LakeSpace, or help with a related question."
     ),
     "loop.change_unconfirmed": (
         "No change was saved to the dashboard in this reply, so I won't say it changed. "
@@ -80,7 +80,7 @@ MESSAGES: dict[str, str] = {
         "The step this request needs did not complete, so it was not done. {reason}"
     ),
     "loop.lookup_failed": (
-        "I couldn't look this up in Nova just now, so I won't guess. Try again, or "
+        "I couldn't look this up in LakeSpace just now, so I won't guess. Try again, or "
         "tell me a little more, such as the name of the table, person or role."
     ),
     "loop.no_data_window": (
@@ -113,7 +113,7 @@ MESSAGES: dict[str, str] = {
     "period.last_30_days": "in the last 30 days",
 }
 
-#: Translations that ship with Nova.
+#: Translations that ship with LakeSpace.
 BUILTIN: dict[str, dict[str, str]] = {
     "id": {
         "render.lead": "Berikut yang ditunjukkan hasilnya.",
@@ -154,8 +154,8 @@ BUILTIN: dict[str, dict[str, str]] = {
             "detail, misalnya tabel, laporan, atau periode yang dimaksud."
         ),
         "loop.capability_missing": (
-            "Bagian ini belum bisa saya kerjakan dari Neva, jadi saya tidak akan menebak. "
-            "Saya bisa jelaskan tempatnya di Nova, atau bantu pertanyaan terkait."
+            "Bagian ini belum bisa saya kerjakan dari Astro, jadi saya tidak akan menebak. "
+            "Saya bisa jelaskan tempatnya di LakeSpace, atau bantu pertanyaan terkait."
         ),
         "loop.change_unconfirmed": (
             "Belum ada perubahan yang disimpan ke dasbor dalam balasan ini, jadi saya tidak "
@@ -173,7 +173,7 @@ BUILTIN: dict[str, dict[str, str]] = {
             "{reason}"
         ),
         "loop.lookup_failed": (
-            "Saya belum bisa mencarinya di Nova saat ini, jadi saya tidak akan menebak. "
+            "Saya belum bisa mencarinya di LakeSpace saat ini, jadi saya tidak akan menebak. "
             "Coba lagi, atau beri sedikit detail, misalnya nama tabel, orang, atau role."
         ),
         "loop.no_data_window": (
