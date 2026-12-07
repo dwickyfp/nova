@@ -6,7 +6,7 @@ indexed here, in the transaction that saves it, from the metric names its text
 gives a semantic view. The count for a metric covers everyone and carries no
 name; the list names only the places the caller can open.
 
-Nova's SQL grammar does not run ``SEMANTIC_VIEW(...)`` yet (the engine reports
+LakeSpace's SQL grammar does not run ``SEMANTIC_VIEW(...)`` yet (the engine reports
 it as unsupported), so a file is read for references, never executed: comments
 and string literals are dropped, then two forms are read:
 

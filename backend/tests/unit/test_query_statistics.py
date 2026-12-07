@@ -1,6 +1,6 @@
 """The engine's record of a worksheet statement on ``POST /query/execute`` (#503).
 
-On the Nova engine the router reads ``DESCRIBE QUERY '<id>'`` after the
+On the LakeSpace engine the router reads ``DESCRIBE QUERY '<id>'`` after the
 statements ran, in the caller's own gateway session under the active role, and
 returns it as ``statistics``. On StarRocks, or whenever the record cannot be
 read, ``statistics`` is None and the statement's own result is unchanged.

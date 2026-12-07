@@ -215,3 +215,8 @@ removed_in = "R4"
 glob = "backend/scripts/*_nove_sql.py"
 reason = "Assistant SQL audit scripts; renamed and reformatted with R4 part 2."
 removed_in = "R4"
+
+[[paths]]
+glob = "backend/app/modules/task_orchestration/router.py"
+reason = "feat/w5-engine-all changes this file; its product word is renamed with R3f's script once that branch merges (#685)."
+removed_in = "R8"
