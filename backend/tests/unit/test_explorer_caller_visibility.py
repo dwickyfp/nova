@@ -183,7 +183,33 @@ async def test_hidden_database_returns_nothing_and_runs_no_show(monkeypatch):
     )
 
     assert result is None
-    assert session.executed == []
+    # Only the catalog's database listing is asked, as the caller's role; no
+    # SHOW describes a database the role cannot list.
+    assert session.executed == ['SHOW SCHEMAS IN DATABASE "lake"']
+
+
+@pytest.mark.asyncio
+async def test_a_new_empty_database_opens_with_no_objects(monkeypatch):
+    session = FakeSession(
+        SALES, {'SHOW SCHEMAS IN DATABASE "lake"': [{"name": "analytics"}, {"name": "q1"}]}
+    )
+    install_session(monkeypatch, session)
+    install_store(monkeypatch)
+
+    result = await module.ExplorerService().get_database_objects(
+        "q1", catalog="lake", user=USER
+    )
+
+    assert result is not None
+    assert (result.tables, result.views, result.functions, result.tasks) == ([], [], [], [])
+    # The listing names no relation in it, so the catalog's database listing
+    # admits it; every description is scoped to it.
+    assert session.executed[0] == 'SHOW SCHEMAS IN DATABASE "lake"'
+    assert all(
+        sql == 'SHOW SCHEMAS IN DATABASE "lake"' or sql.endswith('IN SCHEMA "lake"."q1"')
+        for sql in session.executed
+    )
+    assert any(sql.endswith('IN SCHEMA "lake"."q1"') for sql in session.executed)
 
 
 @pytest.mark.asyncio

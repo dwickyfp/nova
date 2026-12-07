@@ -127,8 +127,8 @@ class ExplorerService:
     ) -> DatabaseObjectsResponse | None:
         """Objects in one database, or ``None`` when the caller cannot see it."""
         scoped_catalog = await self.catalog_of(user, catalog, database)
-        if scoped_catalog is None or database not in await visibility.visible_databases(
-            user, scoped_catalog, caller_metadata
+        if scoped_catalog is None or not await visibility.has_database(
+            user, scoped_catalog, database, caller_metadata
         ):
             return None
         relations = await visibility.visible_relations(
@@ -484,8 +484,8 @@ class ExplorerService:
         self, database: str, *, user: dict, catalog: str | None = None, days: int = 30
     ) -> DatabaseUsageResponse | None:
         scoped = await self.catalog_of(user, catalog, database)
-        if scoped is None or database not in await visibility.visible_databases(
-            user, scoped, caller_metadata
+        if scoped is None or not await visibility.has_database(
+            user, scoped, database, caller_metadata
         ):
             return None
         relations = await self._visible_relations(user, database, scoped)

@@ -154,6 +154,26 @@ async def visible_databases(
     return await _cached(user, f"databases:{catalog}", load, fresh=fresh)
 
 
+async def has_database(
+    user: dict, catalog: str, database: str, opener: Opener | None = None
+) -> bool:
+    """Whether the caller can list ``database`` in ``catalog``.
+
+    A database holding a relation the caller can read is answered by the
+    listing alone; only one it does not name (a new, empty one, or one the
+    role cannot see) is asked of the catalog's database listing.
+    """
+    open_caller = _opener(opener)
+
+    async def load() -> bool:
+        async with open_caller(user) as caller:
+            if await caller.relations(catalog, database):
+                return bool(_answer(caller, True))
+            return bool(_answer(caller, database in await caller.databases(catalog)))
+
+    return bool(await _cached(user, f"database:{catalog}\x1f{database}", load))
+
+
 async def visible_relations(
     user: dict, catalog: str, database: str, opener: Opener | None = None
 ) -> dict[str, str]:
@@ -162,8 +182,9 @@ async def visible_relations(
 
     async def load() -> dict[str, str]:
         async with open_caller(user) as caller:
-            if database not in await caller.databases(catalog):
+            relations = await caller.relations(catalog, database)
+            if not relations and database not in await caller.databases(catalog):
                 return _answer(caller, {})
-            return _answer(caller, await caller.relations(catalog, database))
+            return _answer(caller, relations)
 
     return await _cached(user, f"relations:{catalog}\x1f{database}", load)
