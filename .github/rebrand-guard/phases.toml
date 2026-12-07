@@ -75,7 +75,7 @@ names = [
 
 [[phases]]
 id = "R3e"
-done = false
+done = true
 scope = "Remove the one-release novaduck shim (docker/notebook-runtime/compat/novaduck.py) and the lines marked rebrand-r3c: keep that serve it."
 names = [
   '(?<![A-Za-z0-9])novaduck(?![A-Za-z0-9])',

@@ -424,7 +424,6 @@ def bootstrap(config_json: str) -> Payload:
     # first cell that shows a table or a chart does not pay for it.
     import lakespace as public_lakespace
     import matplotlib  # noqa: F401
-    import novaduck  # rebrand-r3c: keep (the one-release shim; it warns on first use)
     import numpy  # noqa: F401
     import pandas  # noqa: F401
     import pyarrow  # noqa: F401
@@ -435,7 +434,6 @@ def bootstrap(config_json: str) -> Payload:
     shell.user_ns["db"] = lakespace.connect()
     # `con = lakespace.connect()` works in the first cell without an import.
     shell.user_ns["lakespace"] = public_lakespace
-    shell.user_ns["novaduck"] = novaduck  # rebrand-r3c: keep (saved notebooks)
     shell.user_ns["duckdb"] = duckdb
     _install_display_hooks()
     _install_render_hook()
