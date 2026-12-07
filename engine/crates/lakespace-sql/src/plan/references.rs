@@ -14,14 +14,27 @@
 //! objects the view reads; so is a query over a stage. A table read where
 //! the planner could not narrow the columns (a scan the projection pass did
 //! not reach) is reported with every column, never fewer than it uses.
+//!
+//! [`LakeSpaceSession::query_uses`] also reports the functions the query
+//! calls: every scalar, aggregate and window function in the plan, in any
+//! clause or subquery, by its canonical name (an alias names the function it
+//! stands for), and `unnest`. Like the columns they come from the plan before
+//! policies apply, so a mask's own functions are never reported; unlike the
+//! columns they are read before narrowing, so a call whose result is unused
+//! still counts. They fail closed on their own: a table function in `FROM`,
+//! or a plan node the engine adds (such as an `ASOF JOIN`'s), whose calls
+//! the walk cannot be sure to see, gives an error instead of a list.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use datafusion::common::tree_node::TreeNodeRecursion;
-use datafusion::logical_expr::LogicalPlan;
+use std::ops::ControlFlow;
+
+use datafusion::common::tree_node::{TreeNode, TreeNodeRecursion};
+use datafusion::logical_expr::{Expr, LogicalPlan, WindowFunctionDefinition};
 use datafusion::optimizer::optimize_projections::OptimizeProjections;
 use datafusion::optimizer::{Optimizer, OptimizerContext, OptimizerRule};
+use sqlparser::ast::{TableFactor, Visit, Visitor};
 
 use super::LakeSpaceSession;
 use super::Parameters;
@@ -36,6 +49,15 @@ pub struct TableColumns {
     pub table: String,
     /// Its columns the query uses, sorted.
     pub columns: Vec<String>,
+}
+
+/// What a query uses: the columns of each table it reads, and the functions
+/// it calls, or why they cannot be told.
+#[derive(Debug)]
+pub struct QueryUses {
+    pub tables: Vec<TableColumns>,
+    /// Canonical names, sorted and once each.
+    pub functions: Result<Vec<String>>,
 }
 
 fn unsupported(what: &str) -> LakeSpaceError {
@@ -53,6 +75,16 @@ impl LakeSpaceSession {
         stmt: &ParsedStatement,
         params: &Parameters,
     ) -> Result<Vec<TableColumns>> {
+        Ok(self.query_uses(stmt, params).await?.tables)
+    }
+
+    /// The columns of each table `stmt` uses and the functions it calls, as
+    /// the active role; see the module documentation.
+    pub async fn query_uses(
+        &self,
+        stmt: &ParsedStatement,
+        params: &Parameters,
+    ) -> Result<QueryUses> {
         let Statement::Query(query) = &stmt.statement else {
             return Err(unsupported("anything but one query"));
         };
@@ -75,6 +107,11 @@ impl LakeSpaceSession {
         let plan = self.plan_ungoverned(stmt, params).await?;
         // Authorized as a run: a refusal reads the same.
         self.guard_materialized_plan(plan.clone()).await?;
+        let functions = if reads_table_function(query) {
+            Err(unsupported_functions("a table function").at(stmt.position))
+        } else {
+            functions_called(&plan).map_err(|e| e.at(stmt.position))
+        };
         let narrowed = narrow(plan);
         // Full names, in the session's current database and schema as the
         // planner resolved them.
@@ -103,13 +140,84 @@ impl LakeSpaceSession {
             .map_err(|e| {
                 LakeSpaceError::new(ErrorCode::Internal, format!("cannot read the plan: {e}"))
             })?;
-        Ok(tables
-            .into_iter()
-            .map(|(table, columns)| TableColumns {
-                table,
-                columns: columns.into_iter().collect(),
+        Ok(QueryUses {
+            tables: tables
+                .into_iter()
+                .map(|(table, columns)| TableColumns {
+                    table,
+                    columns: columns.into_iter().collect(),
+                })
+                .collect(),
+            functions,
+        })
+    }
+}
+
+fn unsupported_functions(what: &str) -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::FeatureUnsupported,
+        format!("the functions are not reported for a query with {what}"),
+    )
+}
+
+/// Whether `query` reads anything in `FROM` but a named table without
+/// arguments, a subquery or a nested join.
+fn reads_table_function(query: &sqlparser::ast::Query) -> bool {
+    struct Factors;
+    impl Visitor for Factors {
+        type Break = ();
+        fn pre_visit_table_factor(&mut self, t: &TableFactor) -> ControlFlow<()> {
+            match t {
+                TableFactor::Table { args: None, .. }
+                | TableFactor::Derived { .. }
+                | TableFactor::NestedJoin { .. } => ControlFlow::Continue(()),
+                _ => ControlFlow::Break(()),
+            }
+        }
+    }
+    query.visit(&mut Factors).is_break()
+}
+
+/// Every function `plan` calls, in any node or subquery.
+fn functions_called(plan: &LogicalPlan) -> Result<Vec<String>> {
+    let mut names = BTreeSet::new();
+    let mut added = None;
+    plan.apply_with_subqueries(|node| {
+        match node {
+            LogicalPlan::Extension(e) => {
+                added = Some(e.node.name().to_owned());
+                return Ok(TreeNodeRecursion::Stop);
+            }
+            LogicalPlan::Unnest(_) => {
+                names.insert("unnest".to_owned());
+            }
+            _ => {}
+        }
+        node.apply_expressions(|expr| {
+            expr.apply(|e| {
+                match e {
+                    Expr::ScalarFunction(f) => {
+                        names.insert(f.func.name().to_owned());
+                    }
+                    Expr::AggregateFunction(f) => {
+                        names.insert(f.func.name().to_owned());
+                    }
+                    Expr::WindowFunction(w) => {
+                        names.insert(match &w.fun {
+                            WindowFunctionDefinition::AggregateUDF(f) => f.name().to_owned(),
+                            WindowFunctionDefinition::WindowUDF(f) => f.name().to_owned(),
+                        });
+                    }
+                    _ => {}
+                }
+                Ok(TreeNodeRecursion::Continue)
             })
-            .collect())
+        })
+    })
+    .map_err(|e| LakeSpaceError::new(ErrorCode::Internal, format!("cannot read the plan: {e}")))?;
+    match added {
+        Some(node) => Err(unsupported_functions(&format!("the engine's {node} step"))),
+        None => Ok(names.into_iter().collect()),
     }
 }
 

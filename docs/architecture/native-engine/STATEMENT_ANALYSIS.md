@@ -253,6 +253,20 @@ over a view (whose expansion would name what the view reads) or a stage
 carries `references_error` instead of a partial list. A scan the projection
 pass does not narrow is reported with every column of its table. The agent's
 `table_query` check compares these lists with its bound tables and columns.
+
+The same query carries `functions`: every function the plan calls (scalar,
+aggregate and window, and `unnest`) in any clause or subquery, sorted, by its
+canonical name, so an alias such as `length` reports the function it stands
+for. They are read from the authorized plan before row access and masking
+policies apply, so a policy's functions are never reported, and before the
+projection pass, so a call whose result is unused still counts. When the
+functions cannot all be told, the query carries `functions_error` instead: a
+table function in `FROM` (`FLATTEN`, `TABLE(...)` and the like), or a step
+the engine adds to the plan, such as an `ASOF JOIN`'s. `table_query` keeps
+its approved-function list on LakeSpace (decided by the coordinator, 7
+December 2026): role authorization alone would allow AI or external-effect
+functions. It checks `functions` against that list and refuses a query with
+`functions_error`.
 Tests: the gateway's `analyze.rs` `reference_tests`.
 
 ## Literal-free audit text

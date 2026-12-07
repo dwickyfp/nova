@@ -14,7 +14,11 @@
 //! uses in any clause, resolved by the planner as the active role
 //! ([`LakeSpaceSession::column_references`]). When they cannot be reported
 //! (a view, a stage, or a refusal) the statement carries `references_error`
-//! instead, and never a partial list.
+//! instead, and never a partial list. The same query then carries
+//! `functions`, every function the plan calls in any clause or subquery by
+//! its canonical name, or `functions_error` when they cannot all be told (a
+//! table function in `FROM`, or a step the engine adds, such as an `ASOF
+//! JOIN`'s).
 //!
 //! One result holds the analysis (JSON, `lakespace-analysis/1`): per
 //! statement its byte span in `sql`, kind, effects (the backend's
@@ -607,9 +611,18 @@ async fn statement_json(
                             .collect();
                         o.insert("columns".into(), Value::Array(columns));
                         if bind == Bind::References {
-                            match nova.column_references(stmt, params).await {
-                                Ok(tables) => {
-                                    o.insert("references".into(), references_json(&tables));
+                            match nova.query_uses(stmt, params).await {
+                                Ok(uses) => {
+                                    o.insert("references".into(), references_json(&uses.tables));
+                                    match uses.functions {
+                                        Ok(names) => {
+                                            o.insert("functions".into(), json!(names));
+                                        }
+                                        Err(e) => {
+                                            let e = e.with_statement_index(stmt.index);
+                                            o.insert("functions_error".into(), error_json(&e));
+                                        }
+                                    }
                                 }
                                 Err(e) => {
                                     let e = bind_error(e, stmt.position)
@@ -1132,6 +1145,52 @@ mod reference_tests {
         assert!(
             used.contains(&"name".into()) && used.contains(&"dept".into()),
             "{used:?}"
+        );
+    }
+
+    fn functions(statement: &Value) -> Vec<String> {
+        serde_json::from_value(statement["functions"].clone())
+            .unwrap_or_else(|_| panic!("no functions: {statement}"))
+    }
+
+    #[test]
+    fn every_function_the_plan_calls_is_reported_by_its_canonical_name() {
+        let s = analysed(
+            Some("analyst"),
+            "select upper(name), count(*), row_number() over (order by name) from emp \
+             where length(dept) > 1 and salary > (select max(salary) from emp where abs(salary) > 0) \
+             group by name",
+            true,
+        )
+        .unwrap();
+        let called = functions(&s);
+        for name in ["upper", "count", "row_number", "max", "abs"] {
+            assert!(
+                called.contains(&name.to_owned()),
+                "{name} not in {called:?}"
+            );
+        }
+        // length is an alias: the canonical name is reported.
+        assert!(called.iter().any(|f| f.contains("length")), "{called:?}");
+        // The row filter and the mask are the policy's, never the query's.
+        let s = analysed(Some("analyst"), "select name from emp", true).unwrap();
+        assert_eq!(functions(&s), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_table_function_reports_no_functions() {
+        let s = analysed(
+            Some("analyst"),
+            "select value from emp, lateral flatten(input => parse_json('[1]'))",
+            true,
+        )
+        .unwrap();
+        assert!(s.get("functions").is_none(), "{s}");
+        assert!(
+            s.get("functions_error").is_some()
+                || s.get("references_error").is_some()
+                || s.get("error").is_some(),
+            "{s}"
         );
     }
 
