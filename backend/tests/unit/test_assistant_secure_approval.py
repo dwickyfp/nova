@@ -74,7 +74,7 @@ async def test_user_creation_failure_never_returns_password(monkeypatch) -> None
     previous = dict(_app.dependency_overrides)
     _app.dependency_overrides[get_current_user] = lambda: user
     monkeypatch.setattr(
-        "app.modules.users.router.user_service.create_user",
+        "app.modules.users.router.lakespace_user_admin.create",
         AsyncMock(side_effect=RuntimeError("CREATE USER maya IDENTIFIED BY 'private-marker'")),
     )
     try:

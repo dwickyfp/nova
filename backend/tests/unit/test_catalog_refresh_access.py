@@ -10,42 +10,27 @@ from app.modules.access_control.security_context import SecurityContext
 from app.modules.catalog import refresh_access
 from app.modules.catalog.refresh_access import may_refresh, refresh_granted
 from app.modules.catalog.sources import describe_catalog_source
+from tests.unit.policy_store_grants import grant
 
 ANALYST = SecurityContext("alice", "ANALYST")
 ADMIN = SecurityContext("sara", "SECURITYADMIN")
 
 
-def rule(resources, roles, accesses, *, enabled=True, policy_type=0):
-    return {
-        "isEnabled": enabled,
-        "policyType": policy_type,
-        "resources": {key: {"values": values} for key, values in resources.items()},
-        "policyItems": [{"roles": roles, "accesses": [{"type": a, "isAllowed": True}
-                                                      for a in accesses]}],
-    }
-
-
-CATALOG_RULE = rule({"catalog": ["snowflake_prod"], "database": ["*"]}, ["ANALYST"],
-                    ["refresh", "select"])
-
-
 @pytest.mark.parametrize(
-    ("policies", "granted"),
+    ("grants", "granted"),
     [
-        ([CATALOG_RULE], True),
-        ([rule({"catalog": ["snowflake_*"]}, ["analyst"], ["REFRESH"])], True),
-        # A schema or table rule does not reach the catalog itself.
-        ([rule({"catalog": ["snowflake_prod"], "database": ["ANALYTICS"]}, ["ANALYST"],
-               ["refresh"])], False),
-        ([rule({"catalog": ["snowflake_prod"]}, ["ANALYST"], ["select"])], False),
-        ([rule({"catalog": ["snowflake_prod"]}, ["DATA_ENG"], ["refresh"])], False),
-        ([rule({"catalog": ["other"]}, ["ANALYST"], ["refresh"])], False),
-        ([{**CATALOG_RULE, "isEnabled": False}], False),
-        ([{**CATALOG_RULE, "policyType": 1}], False),
+        ([grant("REFRESH", "CATALOG", "snowflake_prod")], True),
+        ([grant("refresh", "CATALOG", "SNOWFLAKE_PROD", grantee="ANALYST")], True),
+        # A schema or table grant does not reach the catalog itself.
+        ([grant("REFRESH", "DATABASE", "snowflake_prod", "analytics")], False),
+        ([grant("REFRESH", "TABLE", "snowflake_prod", "analytics", "orders")], False),
+        ([grant("SELECT", "CATALOG", "snowflake_prod")], False),
+        ([grant("REFRESH", "CATALOG", "snowflake_prod", grantee="data_eng")], False),
+        ([grant("REFRESH", "CATALOG", "other")], False),
     ],
 )
-def test_refresh_is_granted_only_by_an_enabled_catalog_rule(policies, granted):
-    assert refresh_granted(policies, "ANALYST", "snowflake_prod") is granted
+def test_refresh_is_granted_only_on_the_catalog_itself(grants, granted):
+    assert refresh_granted(grants, "ANALYST", "snowflake_prod") is granted
 
 
 async def test_a_security_admin_may_refresh_without_reading_owner_or_rules(monkeypatch):

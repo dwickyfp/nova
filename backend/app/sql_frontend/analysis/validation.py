@@ -309,16 +309,16 @@ def _security_context(statement: ast.Statement, context: Any) -> Any:
 
         roles = root.roleList() if hasattr(root, "roleList") else None
         if kind == "CreateUserStatementContext" and roles is not None:
-            raise AccessControlError("Assign roles through Ranger after creating the account")
+            raise AccessControlError("Assign roles in Access Control after creating the account")
         if kind == "SetDefaultRoleStatementContext" or (
             kind == "AlterUserStatementContext" and root.DEFAULT() is not None
         ):
-            from app.modules.users.schemas import validate_ranger_default
+            from app.modules.users.schemas import validate_explicit_default
 
             names = [] if roles is None else [
                 node.getText().strip("`'\"") for node in roles.identifierOrString()
             ]
-            validate_ranger_default("explicit", names)
+            validate_explicit_default("explicit", names)
         return None
     return _security(statement)
 

@@ -24,6 +24,8 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.common import roles
+
 from .schemas import (
     AccessGrant,
     DailyValue,
@@ -290,59 +292,37 @@ async def _tasks(user: dict, database: str, name: str) -> list[UsedInItem]:
     ]
 
 
-def _matches(values: list[str], expected: str) -> bool:
-    import fnmatch
+def function_grants(grants: list[dict[str, Any]], database: str, name: str) -> list[AccessGrant]:
+    """Roles granted privileges on the function ``database.name`` (the schema
+    and the function), directly or on all functions in the schema."""
+    from .access import merge_grants, same_name
 
-    return any(fnmatch.fnmatchcase(expected.casefold(), value.casefold()) for value in values)
-
-
-def function_grants(policies: list[dict[str, Any]], database: str, name: str) -> list[AccessGrant]:
-    """Roles granted privileges on ``database.name`` by enabled access policies.
-
-    Ranger's function resources are ``database`` + ``function`` (or
-    ``global_function``); a policy for other resources does not cover it.
-    """
-    grants: dict[str, AccessGrant] = {}
-    for policy in policies:
-        if not policy.get("isEnabled", True) or int(policy.get("policyType", 0)) != 0:
+    covering = []
+    for grant in grants:
+        kind = str(grant["OBJECT_TYPE"])
+        if not same_name(grant["OBJECT_DATABASE"], database):
             continue
-        resources = policy.get("resources") or {}
-        if set(resources) != {"database", "function"}:
-            continue
-        databases = [str(v) for v in resources["database"].get("values") or []]
-        functions = [str(v) for v in resources["function"].get("values") or []]
-        if not _matches(databases, database) or not _matches(functions, name):
-            continue
-        direct = name.casefold() in {value.casefold() for value in functions}
-        for item in policy.get("policyItems") or []:
-            privileges = [
-                str(access.get("type", "")).upper()
-                for access in item.get("accesses") or []
-                if access.get("isAllowed", True)
-            ]
-            for role in item.get("roles") or []:
-                current = grants.get(role)
-                grants[role] = AccessGrant(
-                    role=role,
-                    privileges=sorted(set(privileges) | set(current.privileges if current else [])),
-                    how=current.how if current else ("Direct grant" if direct else "Database rule"),
-                    granted_by=(current.granted_by if current else None)
-                    or policy.get("updatedBy")
-                    or policy.get("createdBy"),
-                )
-    return sorted(grants.values(), key=lambda grant: grant.role)
+        if kind == "FUNCTION" and same_name(grant["OBJECT_NAME"], name):
+            covering.append((grant, "Direct grant"))
+        elif kind.endswith(" FUNCTION") and not grant["OBJECT_NAME"]:
+            covering.append((grant, "Database rule"))
+    return merge_grants(covering, {})
 
 
 async def function_access(user: dict, database: str, name: str) -> TableAccessResponse:
     """Who may call the function; anyone but a security admin sees their own role only."""
+    from app.modules.access_control.security_context import SecurityContext
     from app.modules.access_control.service import access_control_service
 
     from .access import _is_security_admin
 
-    grants = function_grants(await access_control_service.list_managed_policies(), database, name)
+    grants = function_grants(
+        await access_control_service.visible_grants(SecurityContext.from_session(user)),
+        database, name)
     if _is_security_admin(user):
         return TableAccessResponse(scope="all", grants=grants, rules=[])
     role = str(user.get("active_role") or "")
     return TableAccessResponse(
-        scope="own", grants=[grant for grant in grants if grant.role == role], rules=[]
+        scope="own", grants=[grant for grant in grants if roles.is_role(grant.role, role)],
+        rules=[],
     )

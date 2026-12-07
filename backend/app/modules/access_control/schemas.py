@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, model_validator
 
-from app.integrations.ranger.schemas import MaskType
+#: How a named mask shows a column's values (governance.md section 4).
+MaskType = Literal["MASK", "MASK_HASH", "MASK_NULL", "MASK_DATE_SHOW_YEAR"]
 
 
 class RoleCreateRequest(BaseModel):
@@ -40,22 +43,6 @@ class DataScopeRequest(BaseModel):
     bindings: list[ScopeBindingInput] = Field(min_length=1)
 
 
-class MaskPolicyRequest(BaseModel):
-    role: str
-    catalog: str = "default_catalog"
-    database: str
-    table: str
-    column: str
-    mask_type: MaskType
-    value_expression: str | None = None
-
-    @model_validator(mode="after")
-    def _value_expression_matches_type(self) -> MaskPolicyRequest:
-        has_expression = bool(self.value_expression and self.value_expression.strip())
-        if (self.mask_type == "CUSTOM") != has_expression:
-            raise ValueError("value_expression is required for CUSTOM masks and only for them")
-        return self
-
 
 class EffectiveAccessRequest(BaseModel):
     principal: str
@@ -83,6 +70,8 @@ class NamedRowConditionRequest(BaseModel):
 
 class NamedMaskRequest(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+    #: The LakeSpace database; ``default_catalog`` is the session's own.
+    catalog: str = Field(default="default_catalog", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
     database: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
     table: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
     column: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -98,6 +87,4 @@ class NamedMaskRequest(BaseModel):
         for role in [*self.roles, *self.except_roles]:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", role):
                 raise ValueError("Invalid role name")
-        if self.mask_type not in {"MASK", "MASK_HASH", "MASK_NULL", "MASK_DATE_SHOW_YEAR"}:
-            raise ValueError("Choose a masking transformation")
         return self

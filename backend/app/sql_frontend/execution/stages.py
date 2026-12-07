@@ -57,12 +57,12 @@ class StageRuntime:
         """Bind each reference to one authorized metadata row before resolving secrets.
 
         Discovery returns only identities. Every selected scope is authorized
-        by Ranger, and its registration's connection and prefix read under
+        by the caller's grants, and its registration's connection and prefix read under
         that scope, before any storage credential is resolved.
         """
         from app.modules.stages.service import caller_actor, stage_metadata
 
-        del connection  # Ranger decides; no engine connection is consulted.
+        del connection  # The policy store decides; this connection is not consulted.
         actor = caller_actor(username, role)
         payloads: list[dict[str, Any]] = []
         async with stage_metadata(actor, access_check=self._authorize(password)) as registrations:
@@ -133,7 +133,7 @@ class StageRuntime:
         return replace(parsed, stage_refs=refs), configs
 
     def _authorize(self, password: str) -> Callable[..., Awaitable[Any]]:
-        """The injected Ranger check, carrying the caller's password through."""
+        """The injected stage access check, carrying the caller's password through."""
 
         async def check(stage: dict, **kwargs: Any) -> Any:
             return await self._check_stage_access(stage, password=password, **kwargs)

@@ -23,6 +23,7 @@ from app.modules.explorer.stage_insights import (
     stage_paths,
     summarize,
 )
+from tests.unit.policy_store_grants import grant
 
 
 def _row(sql, status="SUCCESS", role="ANALYST"):
@@ -70,64 +71,51 @@ async def test_catalog_insights_reads_the_callers_audit(monkeypatch):
 # ── 04i: access ───────────────────────────────────────────────────────────
 
 
-def _policy(resources, roles, accesses, *, enabled=True, kind=0, by="sara"):
-    return {"isEnabled": enabled, "policyType": kind, "updatedBy": by,
-            "resources": {key: {"values": values} for key, values in resources.items()},
-            "policyItems": [{"roles": roles, "accesses": [{"type": a} for a in accesses]}]}
-
-
-POLICIES = [
-    _policy({"catalog": ["snowflake_prod"], "database": ["*"], "table": ["*"]},
-            ["DATA_ENG"], ["select", "insert"]),
-    _policy({"catalog": ["snowflake_*"], "database": ["ANALYTICS"], "table": ["*"]},
-            ["ANALYST"], ["select"]),
-    _policy({"catalog": ["snowflake_prod"], "database": ["FINANCE"], "table": ["GL_ENTRIES"]},
-            ["FINANCE"], ["select"]),
-    _policy({"catalog": ["postgres_crm"], "database": ["*"]}, ["CRM"], ["select"]),
-    _policy({"catalog": ["snowflake_prod"]}, ["OFF"], ["select"], enabled=False),
-    _policy({"catalog": ["snowflake_prod"]}, ["MASKED"], ["select"], kind=1),
+GRANTS = [
+    grant("SELECT", "CATALOG", "snowflake_prod", grantee="data_eng"),
+    grant("INSERT", "ALL TABLE", "snowflake_prod", grantee="data_eng"),
+    grant("SELECT", "ALL TABLE", "snowflake_prod", "ANALYTICS", grantee="analyst"),
+    grant("SELECT", "TABLE", "snowflake_prod", "FINANCE", "GL_ENTRIES", grantee="finance"),
+    grant("SELECT", "CATALOG", "postgres_crm", grantee="crm"),
 ]
 
 
 def test_catalog_grants_name_the_widest_level():
-    grants = catalog_grants(POLICIES, [{"name": "ANALYST", "users": ["a", "b"]}],
-                            "snowflake_prod")
+    grants = catalog_grants(GRANTS, {"analyst": 2}, "snowflake_prod")
     assert [(g.role, g.privileges, g.how) for g in grants] == [
-        ("ANALYST", ["SELECT"], "Schema rule · ANALYTICS"),
-        ("DATA_ENG", ["INSERT", "SELECT"], "Catalog rule"),
-        ("FINANCE", ["SELECT"], "Table rule · FINANCE"),
+        ("analyst", ["SELECT"], "Schema rule · ANALYTICS"),
+        ("data_eng", ["INSERT", "SELECT"], "Catalog rule"),
+        ("finance", ["SELECT"], "Table rule · FINANCE"),
     ]
-    assert grants[0].members == 2 and grants[0].granted_by == "sara"
+    assert grants[0].members == 2
 
 
-def test_schema_grants_keep_rules_reaching_that_schema():
-    grants = catalog_grants(POLICIES, [], "snowflake_prod", "FINANCE")
+def test_schema_grants_keep_grants_reaching_that_schema():
+    grants = catalog_grants(GRANTS, {}, "snowflake_prod", "FINANCE")
     assert [(g.role, g.how) for g in grants] == [
-        ("DATA_ENG", "Catalog rule"),
-        ("FINANCE", "Table rule · GL_ENTRIES"),
+        ("data_eng", "Catalog rule"),
+        ("finance", "Table rule · GL_ENTRIES"),
     ]
-    excluded = _policy({"catalog": ["default_catalog"], "database": ["sales_db"]},
-                       ["OTHER"], ["select"])
-    excluded["resources"]["database"]["isExcludes"] = True
-    schema_rule = [_policy({"catalog": ["default_catalog"], "database": ["sales_*"],
-                            "table": ["*"]}, ["ANALYST"], ["select"]), excluded]
-    assert [(g.role, g.how) for g in catalog_grants(schema_rule, [], "default_catalog",
-                                                    "sales_db")] == [("ANALYST", "Schema rule")]
+    inherited = [grant("SELECT", "DATABASE", "default_catalog", "sales_db", grantee="analyst",
+                       via="reader")]
+    assert [(g.role, g.how) for g in catalog_grants(inherited, {}, "default_catalog",
+                                                    "sales_db")] == [("analyst", "Via reader")]
 
 
-@pytest.mark.parametrize("admin, roles", [(True, ["ANALYST", "DATA_ENG", "FINANCE"]),
-                                          (False, ["ANALYST"])])
+@pytest.mark.parametrize("admin, roles", [(True, ["analyst", "data_eng", "finance"]),
+                                          (False, ["analyst"])])
 async def test_catalog_access_shows_others_roles_only_to_a_security_admin(
     monkeypatch, admin, roles
 ):
     from app.modules.access_control.service import access_control_service
     from app.modules.explorer import access
 
-    monkeypatch.setattr(access_control_service, "list_managed_policies",
-                        AsyncMock(return_value=POLICIES))
+    monkeypatch.setattr(access_control_service, "visible_grants", AsyncMock(return_value=GRANTS))
     monkeypatch.setattr(access_control_service, "list_roles", AsyncMock(return_value=[]))
     monkeypatch.setattr(access, "_is_security_admin", lambda user: admin)
-    result = await catalog_insights.catalog_access({"active_role": "ANALYST"}, "snowflake_prod")
+    user = {"username": "ana", "active_role": "ANALYST", "assigned_roles": ["ANALYST"],
+            "session_id": "s1", "security_context_version": 1}
+    result = await catalog_insights.catalog_access(user, "snowflake_prod")
     assert result.scope == ("all" if admin else "own")
     assert [g.role for g in result.grants] == roles
 
@@ -183,33 +171,31 @@ def test_summarize_counts_formats_paths_and_roles():
 
 def test_stage_grants_follow_the_stage_gate():
     stage = {"database_name": "sales_db", "schema_name": "crm"}
-    policies = [
-        _policy({"catalog": ["default_catalog"], "database": ["sales_db"], "table": ["*"]},
-                ["DATA_ENG"], ["insert"]),
-        _policy({"catalog": ["default_catalog"], "database": ["sales_db"], "table": ["crm"]},
-                ["ANALYST"], ["select"]),
-        _policy({"catalog": ["default_catalog"], "database": ["sales_db"], "table": ["orders"]},
-                ["SALES"], ["select"]),
-        _policy({"catalog": ["default_catalog"], "database": ["sales_db"], "table": ["*"]},
-                ["AUDIT"], ["drop"]),
+    grants = [
+        grant("INSERT", "ALL TABLE", "sales_db", "crm", grantee="data_eng"),
+        grant("SELECT", "DATABASE", "sales_db", "crm", grantee="analyst"),
+        grant("SELECT", "TABLE", "sales_db", "crm", "orders", grantee="sales"),
+        grant("SELECT", "DATABASE", "sales_db", "other", grantee="other"),
+        grant("DROP", "DATABASE", "sales_db", "crm", grantee="audit"),
     ]
-    grants = stage_grants(policies, [], stage)
-    assert [(g.role, g.read, g.write) for g in grants] == [
-        ("ANALYST", True, False), ("DATA_ENG", True, True)]
+    assert [(g.role, g.read, g.write) for g in stage_grants(grants, {}, stage)] == [
+        ("analyst", True, False), ("data_eng", True, True)]
 
 
 async def test_stage_access_is_own_role_for_anyone_else(monkeypatch):
     from app.modules.access_control.service import access_control_service
     from app.modules.explorer import access
 
-    monkeypatch.setattr(access_control_service, "list_managed_policies", AsyncMock(
-        return_value=[_policy({"catalog": ["default_catalog"], "database": ["*"]},
-                              ["ANALYST", "DATA_ENG"], ["select"])]))
+    monkeypatch.setattr(access_control_service, "visible_grants", AsyncMock(return_value=[
+        grant("SELECT", "DATABASE", "sales_db", "s", grantee=role)
+        for role in ("analyst", "data_eng")]))
     monkeypatch.setattr(access_control_service, "list_roles", AsyncMock(return_value=[]))
     monkeypatch.setattr(access, "_is_security_admin", lambda user: False)
+    user = {"username": "ana", "active_role": "ANALYST", "assigned_roles": ["ANALYST"],
+            "session_id": "s1", "security_context_version": 1}
     result = await stage_insights.stage_access(
-        {"active_role": "ANALYST"}, {"database_name": "sales_db", "schema_name": "s"})
-    assert result.scope == "own" and [g.role for g in result.grants] == ["ANALYST"]
+        user, {"database_name": "sales_db", "schema_name": "s"})
+    assert result.scope == "own" and [g.role for g in result.grants] == ["analyst"]
 
 
 # ── 06: inspection ────────────────────────────────────────────────────────
@@ -345,6 +331,10 @@ async def test_catalog_routes_hide_a_catalog_the_caller_does_not_list(monkeypatc
     statements.assert_not_awaited()
 
 
+USER = {"username": "ana", "active_role": "ANALYST", "assigned_roles": ["ANALYST"],
+        "session_id": "s1", "security_context_version": 1}
+
+
 async def test_schema_access_hides_a_schema_the_caller_does_not_list(monkeypatch):
     from fastapi import HTTPException
 
@@ -354,15 +344,15 @@ async def test_schema_access_hides_a_schema_the_caller_does_not_list(monkeypatch
     from app.modules.explorer import router as explorer
 
     monkeypatch.setattr(visibility, "visible_databases", AsyncMock(return_value={"sales_db"}))
-    policies = AsyncMock(return_value=POLICIES)
-    monkeypatch.setattr(access_control_service, "list_managed_policies", policies)
+    policies = AsyncMock(return_value=GRANTS)
+    monkeypatch.setattr(access_control_service, "visible_grants", policies)
     monkeypatch.setattr(access_control_service, "list_roles", AsyncMock(return_value=[]))
     monkeypatch.setattr(access, "_is_security_admin", lambda user: False)
     with pytest.raises(HTTPException) as missing:
-        await explorer.get_database_access("finance_db", {"active_role": "ANALYST"})
+        await explorer.get_database_access("finance_db", USER)
     assert missing.value.status_code == 404
     policies.assert_not_awaited()
-    result = await explorer.get_database_access("sales_db", {"active_role": "ANALYST"})
+    result = await explorer.get_database_access("sales_db", USER)
     assert result.scope == "own"
 
 

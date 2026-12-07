@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.metadata_actors import metadata_scope
 from app.core.metadata_db import MetadataConflict
@@ -61,7 +62,7 @@ class PipeCaller:
 
     @property
     def is_admin(self) -> bool:
-        return self.role in ADMIN_ROLES
+        return roles.is_any_role(self.role, ADMIN_ROLES)
 
 
 #: Runs one SQL text on the engine as the caller; returns an error message or ``None``.

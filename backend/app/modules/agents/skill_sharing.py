@@ -16,12 +16,10 @@ from collections.abc import Iterable
 from fastapi import HTTPException
 
 from app.common.audit import write_audit_log
+from app.common.roles import is_security_admin
 from app.core.metadata_db import MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 
-#: The active roles the 0090 policies accept as a security admin
-#: (nova_meta.apb_security_admin, 0024).
-SECURITY_ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "security_admin"})
 _ROLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 MAX_ROLES = 32
 
@@ -51,7 +49,7 @@ async def share_skill(
 
     security = SecurityContext.from_session(user)
     owner = (owner_name or security.principal).strip()
-    admin = security.active_role in SECURITY_ADMIN_ROLES
+    admin = is_security_admin(security.active_role)
     if owner != security.principal and not admin:
         raise HTTPException(404, "Skill not found")
     wanted = clean_roles(roles)

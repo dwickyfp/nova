@@ -81,7 +81,7 @@ def fold_role(role: str) -> str:
 
     Nova folds unquoted names to lowercase and role names are never quoted,
     so a Nova session asserts the folded name; the policy engine compares
-    names exactly. The Ranger migration folds role names the same way.
+    names exactly.
     """
     return role.lower()
 

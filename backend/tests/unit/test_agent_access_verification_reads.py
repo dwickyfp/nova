@@ -1,74 +1,14 @@
-"""Access verification reads Ranger once per check and runs independent checks together."""
+"""Access verification runs independent checks together."""
 
 from __future__ import annotations
 
 import asyncio
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 from fastapi import HTTPException
 
-from app.integrations.ranger.client import RangerClient, RangerError, read_snapshot
 from app.modules.agents import access, router
-
-
-def _ranger(calls: list[str], *, fail_first: bool = False) -> RangerClient:
-    state = {"failed": False}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(f"{request.method} {request.url.path}")
-        if fail_first and not state["failed"]:
-            state["failed"] = True
-            return httpx.Response(400)
-        if request.url.path.endswith("/policy"):
-            return httpx.Response(200, json=[{"name": "p", "policyItems": [{"roles": ["r"]}]}])
-        if request.url.path.endswith("/xusers/users/"):
-            return httpx.Response(
-                200, json={"vXUsers": [{"name": "ana", "otherAttrsMap": {"region": "west"}}]}
-            )
-        return httpx.Response(200, json={})
-
-    http = httpx.AsyncClient(
-        base_url="http://ranger.invalid", transport=httpx.MockTransport(handler)
-    )
-    return RangerClient(http)
-
-
-@pytest.mark.asyncio
-async def test_reads_are_shared_inside_one_scope_only() -> None:
-    calls: list[str] = []
-    client = _ranger(calls)
-
-    async with read_snapshot():
-        first, second = await asyncio.gather(client.list_policies(), client.list_policies())
-        attributes = await client.get_user_attributes("ana")
-        assert await client.get_user_attributes("ana") == attributes == {"region": "west"}
-    assert first == second
-    assert calls.count("GET /service/public/v2/api/policy") == 1
-    assert calls.count("GET /service/xusers/users/") == 1
-
-    # Outside a scope every read goes to Ranger, so no state outlives a check.
-    await client.list_policies()
-    async with read_snapshot():
-        await client.list_policies()
-    assert calls.count("GET /service/public/v2/api/policy") == 3
-
-
-@pytest.mark.asyncio
-async def test_shared_reads_are_copies_and_writes_or_failures_are_not_remembered() -> None:
-    calls: list[str] = []
-    client = _ranger(calls, fail_first=True)
-
-    async with read_snapshot():
-        with pytest.raises(RangerError):
-            await client.list_policies()
-        policies = await client.list_policies()
-        policies[0]["policyItems"][0]["roles"].append("intruder")
-        assert (await client.list_policies())[0]["policyItems"][0]["roles"] == ["r"]
-        await client.delete_policy(7)
-        await client.list_policies()
-    assert calls.count("GET /service/public/v2/api/policy") == 3
 
 
 @pytest.mark.asyncio

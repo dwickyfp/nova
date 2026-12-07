@@ -6,6 +6,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.common import roles
 from app.core.console_query_session import console_identity
 from app.core.exceptions import InsufficientRoleError, LakeSpaceException, SessionExpiredError
 from app.core.metadata_actor import bind_request_actor
@@ -85,7 +86,7 @@ def require_role(*allowed_roles: str):
     """
 
     async def _check(user: Annotated[dict, Depends(get_current_user)]) -> dict:
-        if not any(r in user["roles"] for r in allowed_roles):
+        if not any(roles.is_any_role(r, allowed_roles) for r in user["roles"]):
             raise InsufficientRoleError(f"Requires one of: {', '.join(allowed_roles)}")
         return user
 

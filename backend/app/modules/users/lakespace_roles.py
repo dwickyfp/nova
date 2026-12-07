@@ -176,10 +176,13 @@ class LakeSpaceRoleAdmin:
         return [{"name": role.name, **_flags(role.name, role.built_in)}
                 for role in snapshot.roles]
 
-    async def create_role(self, actor: SecurityContext, role: str) -> str:
+    async def create_role(
+        self, actor: SecurityContext, role: str, *, comment: str | None = None
+    ) -> str:
         name = _name(role)
         async with metadata_db().transaction(actor) as connection:
-            created = await LakeSpacePolicyRepository(connection, actor).create_role(name)
+            created = await LakeSpacePolicyRepository(connection, actor).create_role(
+                name, comment)
         if not created:
             raise RoleAdminError(f"Role '{name}' already exists")
         return name

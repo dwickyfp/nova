@@ -20,7 +20,9 @@ def test_governance_and_admin_are_offered_only_to_administration_roles():
     for role in ("ACCOUNTADMIN", "SECURITYADMIN", "OPS_ADMIN", "user_admin", "security_admin"):
         assert service.available(role) == [
             "develop", "ai", "semantics", "ml", "governance", "monitor", "admin"]
-    assert "admin" not in service.available("accountadmin")
+    # A session folds its role to lower case; the role is the same one.
+    assert "admin" in service.available("accountadmin")
+    assert "admin" not in service.available("analyst")
     assert "governance" not in service.available(None)
 
 

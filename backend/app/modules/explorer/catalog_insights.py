@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -20,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.common import roles
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_scope import actor_for, metadata_transaction
 
@@ -117,73 +117,46 @@ async def catalog_insights(
                                    most_queried=rank(rows, catalog, visible))
 
 
-def _matches(values: list[str], expected: str) -> bool:
-    return any(fnmatch.fnmatchcase(expected.casefold(), value.casefold()) for value in values)
-
-
-def _values(resources: dict, key: str) -> list[str]:
-    return [str(value) for value in (resources.get(key) or {}).get("values") or []]
-
-
 def catalog_grants(
-    policies: list[dict[str, Any]],
-    roles: list[dict[str, Any]],
+    grants: list[dict[str, Any]],
+    members: dict[str, int],
     catalog: str,
     database: str | None = None,
 ) -> list[AccessGrant]:
-    """Roles enabled access rules grant privileges on ``catalog`` or anything in it.
+    """Roles granted privileges on ``catalog`` or anything in it.
 
     ``how`` names the widest level that grants the role something: ``Catalog
-    rule`` (every schema), ``Schema rule · A, B`` or ``Table rule · A``. With
-    ``database`` only rules reaching that schema count, and a table rule names
-    its tables (frame 04h, Access).
+    rule`` (the database, or all objects in it), ``Schema rule · A, B`` or
+    ``Table rule · A``. With ``database`` only grants reaching that schema
+    count, and a table grant names its tables (frame 04h, Access).
     """
-    members = {str(role.get("name")): len(role.get("users") or []) for role in roles}
+    from .access import in_catalog, same_name
+
     found: dict[str, dict[str, Any]] = {}
-    for policy in policies:
-        if not policy.get("isEnabled", True) or int(policy.get("policyType", 0)) != 0:
+    for grant in grants:
+        if not in_catalog(grant, catalog):
             continue
-        resources = policy.get("resources") or {}
-        if "catalog" not in resources or set(resources) - {"catalog", "database", "table",
-                                                           "column"}:
+        schema, name = grant["OBJECT_DATABASE"], grant["OBJECT_NAME"]
+        if database is not None and schema and not same_name(schema, database):
             continue
-        if resources["catalog"].get("isExcludes") or not _matches(
-            _values(resources, "catalog"), catalog
-        ):
-            continue
-        schemas = [value for value in _values(resources, "database") if value != "*"]
-        tables = [value for value in _values(resources, "table") if value != "*"]
-        if database is not None and schemas and (
-            (resources.get("database") or {}).get("isExcludes")
-            or not _matches(schemas, database)
-        ):
-            continue
-        level = 0 if not schemas else (1 if not tables else 2)
-        if database is not None:
-            schemas = tables
-        for item in policy.get("policyItems") or []:
-            privileges = {
-                str(access.get("type", "")).upper()
-                for access in item.get("accesses") or []
-                if access.get("isAllowed", True)
-            }
-            for role in item.get("roles") or []:
-                entry = found.setdefault(str(role), {"privileges": set(), "level": 3,
-                                                     "schemas": set(), "by": None})
-                entry["privileges"] |= privileges
-                if level < entry["level"]:
-                    entry["level"] = level
-                entry["schemas"].update(schemas)
-                entry["by"] = entry["by"] or policy.get("updatedBy") or policy.get("createdBy")
-    grants = []
+        level = 0 if not schema else (1 if not name else 2)
+        names = [name] if database is not None and name else [schema] if schema else []
+        role = str(grant["GRANTEE"])
+        entry = found.setdefault(role, {"privileges": set(), "level": 3, "schemas": set(),
+                                        "via": grant.get("VIA")})
+        entry["privileges"].add(str(grant["PRIVILEGE_TYPE"]).upper())
+        entry["level"] = min(entry["level"], level)
+        entry["schemas"].update(n for n in names if n)
+    result = []
     for role, entry in found.items():
-        names = ", ".join(sorted(entry["schemas"], key=str.casefold))
+        listed = ", ".join(sorted(entry["schemas"], key=str.casefold))
         kind = ("Catalog rule" if entry["level"] == 0
                 else "Schema rule" if entry["level"] == 1 else "Table rule")
-        how = f"{kind} · {names}" if names and entry["level"] else kind
-        grants.append(AccessGrant(role=role, privileges=sorted(entry["privileges"]), how=how,
-                                  members=members.get(role), granted_by=entry["by"]))
-    return sorted(grants, key=lambda grant: grant.role)
+        how = f"Via {entry['via']}" if entry["via"] else (
+            f"{kind} · {listed}" if listed and entry["level"] else kind)
+        result.append(AccessGrant(role=role, privileges=sorted(entry["privileges"]), how=how,
+                                  members=members.get(role)))
+    return sorted(result, key=lambda grant: grant.role)
 
 
 async def catalog_access(
@@ -193,19 +166,20 @@ async def catalog_access(
 
     Anyone but a security admin sees their own role only.
     """
+    from app.modules.access_control.security_context import SecurityContext
     from app.modules.access_control.service import access_control_service
 
     from .access import _is_security_admin
 
+    security = SecurityContext.from_session(user)
+    members = {str(role["name"]): len(role.get("users") or [])
+               for role in await access_control_service.list_roles(security)}
     grants = catalog_grants(
-        await access_control_service.list_managed_policies(),
-        await access_control_service.list_roles(),
-        catalog,
-        database,
-    )
+        await access_control_service.visible_grants(security), members, catalog, database)
     if _is_security_admin(user):
         return TableAccessResponse(scope="all", grants=grants, rules=[])
     role = str(user.get("active_role") or "")
     return TableAccessResponse(
-        scope="own", grants=[grant for grant in grants if grant.role == role], rules=[]
+        scope="own", grants=[grant for grant in grants if roles.is_role(grant.role, role)],
+        rules=[],
     )

@@ -58,7 +58,7 @@ class UserCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_default_roles(self) -> "UserCreate":
-        validate_ranger_default(self.default_role_mode, self.default_roles)
+        validate_explicit_default(self.default_role_mode, self.default_roles)
         if self.default_role_mode == "explicit" and not self.default_roles:
             raise ValueError("default_roles is required when default_role_mode is explicit")
         if self.default_role_mode != "explicit" and self.default_roles:
@@ -87,7 +87,7 @@ class UserUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_payload(self) -> "UserUpdate":
         if self.default_role_mode is not None or self.default_roles:
-            validate_ranger_default(self.default_role_mode, self.default_roles)
+            validate_explicit_default(self.default_role_mode, self.default_roles)
         if self.default_role_mode == "explicit" and not self.default_roles:
             raise ValueError("default_roles is required when default_role_mode is explicit")
         if self.default_role_mode not in (None, "explicit") and self.default_roles:
@@ -97,7 +97,7 @@ class UserUpdate(BaseModel):
         return self
 
 
-def validate_ranger_default(mode: str | None, roles: list[str]) -> None:
+def validate_explicit_default(mode: str | None, roles: list[str]) -> None:
     if (
         mode != "explicit" or len(roles) != 1
         or any(not role.strip() or role.upper() in {"ALL", "NONE", "DEFAULT"} for role in roles)

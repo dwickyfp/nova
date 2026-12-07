@@ -318,22 +318,6 @@ class Settings(BaseSettings):
     LAKESPACE_GATEWAY_TLS_ROOT_CERTS: str = ""
     LAKESPACE_GATEWAY_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=600)
 
-    # --- Centralized authorization (Apache Ranger) ---
-    # Ranger is always on: every session activates exactly one named role and
-    # user data access is governed by Ranger policies through the patched FE.
-    RANGER_ADMIN_URL: str = "http://localhost:6080"
-    RANGER_SERVICE_NAME: str = "nova_starrocks"
-    RANGER_USERNAME: str = "admin"
-    RANGER_PASSWORD: str = ""
-    RANGER_TLS_VERIFY: bool = True
-    RANGER_CONNECT_TIMEOUT_SECONDS: float = 3.0
-    RANGER_READ_TIMEOUT_SECONDS: float = 10.0
-    RANGER_MAX_RETRIES: int = 2
-    RANGER_RETRY_BACKOFF_SECONDS: float = 0.25
-    RANGER_RETRY_MAX_BACKOFF_SECONDS: float = 2.0
-    RANGER_MANAGED_POLICY_PREFIX: str = "nova-managed"
-    RANGER_POLICY_PROPAGATION_SECONDS: float = 30.0
-
     # --- Internal machine-to-machine channel (/api/v1/internal/*) ---
     # Pre-shared secret for callers with no LakeSpace session (e.g. the Java UDF
     # bridge). No default on purpose: unset means the internal endpoints fail
@@ -412,7 +396,7 @@ class Settings(BaseSettings):
     NOTEBOOK_PACKAGE_INDEX_HOSTS: str = "pypi.org,files.pythonhosted.org"
     # ── LakeSpace Streams (docs/sql_docs/13-nova-streams.md) ────────────────────
     #: The dedicated account that commits captured writes to stream sources
-    #: together with their change journal (scripts/provision_stream_writer.py).
+    #: together with their change journal on StarRocks.
     #: Unset means Streams cannot be created (fail closed).
     STREAM_WRITER_USER: str = ""
     STREAM_WRITER_PASSWORD: str = ""
@@ -420,7 +404,7 @@ class Settings(BaseSettings):
     #: How long a process trusts its list of stream sources and stream names.
     #: Registration waits this long before taking a source's baseline.
     STREAM_REGISTRY_CACHE_SECONDS: float = Field(default=3.0, ge=0.5, le=60)
-    #: How long registration waits for Ranger to grant the writer a new source.
+    #: How long registration waits until the writer can read a new source.
     STREAM_WRITER_GRANT_WAIT_SECONDS: float = Field(default=120.0, ge=5, le=900)
     #: How long a write waits for another captured write to the same source.
     STREAM_WRITE_LOCK_WAIT_SECONDS: float = Field(default=30.0, ge=1, le=600)

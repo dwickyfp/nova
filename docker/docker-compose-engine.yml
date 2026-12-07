@@ -324,8 +324,7 @@ services:
       - lakespace
 
   # ── LakeSpace Catalog acceptance source (profile `catalog-test`) ──────
-  # A disposable PostgreSQL for the phase 2 governed acceptance
-  # (backend/scripts/verify_catalog_jdbc_e2e.py). Started only with
+  # A disposable PostgreSQL source for catalog acceptance. Started only with
   # `--profile catalog-test`; no published port and no volume, so it is
   # reachable only from the engine network and reseeds on every recreate.
   # The passwords are local test fixtures; override them in docker/.env.

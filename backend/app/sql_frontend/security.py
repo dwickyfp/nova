@@ -108,7 +108,7 @@ def decode_security(parsed: ParsedStatement) -> SecurityOperation | None:
                 and "GLOBAL" not in words
                 and "OPTION" not in words
             ):
-                # USAGE on one function: Ranger's database + function resource.
+                # USAGE on one function: its schema and name.
                 database, function = (token.text.strip("`'\"") for token in name_tokens[0::2])
                 return SecurityOperation(
                     "grant_function" if words[0] == "GRANT" else "revoke_function",
@@ -125,7 +125,7 @@ def decode_security(parsed: ParsedStatement) -> SecurityOperation | None:
             return SecurityOperation("role_grants", identifiers)
         return None
     raise AccessControlError(
-        "Security statement is unsupported in strict Ranger mode; no native grant was sent"
+        "This security statement is not supported; nothing was granted"
     )
 
 
@@ -180,9 +180,9 @@ async def execute_security_operation(
     elif operation.kind in {"list_roles", "available_roles"}:
         if operation.kind == "available_roles":
             names = await service.available_roles(security, connection=connection)
-            rows: list[list[Any]] = [[name, "Ranger"] for name in names]
+            rows: list[list[Any]] = [[name, "LakeSpace"] for name in names]
         else:
-            rows = [[item.get("name"), "Ranger"] for item in await service.list_roles()]
+            rows = [[item.get("name"), "LakeSpace"] for item in await service.list_roles(security)]
         return QueryResult(
             columns=["Role", "Authorization"],
             rows=rows,
@@ -192,17 +192,17 @@ async def execute_security_operation(
     elif operation.kind == "current_access":
         return QueryResult(
             columns=["Principal", "Active Role", "Authorization", "Policy Health"],
-            rows=[[security.principal, security.active_role, "Ranger", "Active"]],
+            rows=[[security.principal, security.active_role, "LakeSpace", "Active"]],
             row_count=1,
             original_sql=original_sql,
         )
     elif operation.kind == "role_grants":
-        policies = await service.list_managed_policies()
         role = identifiers[0]
         rows = [
-            [role, policy.get("name"), "Ranger", "ACTIVE"]
-            for policy in policies
-            if any(role in item.get("roles", []) for item in policy.get("policyItems", []))
+            [role, f"{p['PRIVILEGE_TYPE']} ON {p['OBJECT_TYPE']} "
+             + ".".join(x for x in (p["OBJECT_CATALOG"], p["OBJECT_DATABASE"], p["OBJECT_NAME"])
+                        if x), "LakeSpace", "ACTIVE"]
+            for p in await service.role_privileges(security, role)
         ]
         return QueryResult(
             columns=["Role", "Policy", "Authorization", "PolicyHealth"],
@@ -228,7 +228,7 @@ async def execute_security_operation(
     )
     return QueryResult(
         columns=["Action", "Role", "Authorization"],
-        rows=[[labels.get(operation.kind, action), role, "Ranger"]],
+        rows=[[labels.get(operation.kind, action), role, "LakeSpace"]],
         row_count=1,
         original_sql=original_sql,
     )

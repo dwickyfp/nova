@@ -910,93 +910,125 @@ async def test_user_inventory_reads_last_login_from_pg(meta, monkeypatch):
     assert not any("AUDIT_LOG" in sql for sql in engine.statements)
 
 
-async def test_scope_and_named_row_rule_share_one_fenced_projection(meta, monkeypatch):
+def _access_service(meta, monkeypatch, *, refuse=None):
+    """The Access Control service on the PG17 access workload, with its
+    engine session faked: statements are recorded, and ``refuse`` (a
+    substring) makes the engine refuse a statement."""
+    from contextlib import asynccontextmanager as context
     from unittest.mock import AsyncMock
 
-    from app.integrations.ranger.compiler import compile_row_filter_policy
+    from app.core.exceptions import LakeSpaceException
     from app.modules.access_control import service
-    from app.modules.access_control.service import AccessControlError, AccessControlService
-
-    actor = SecurityContext.from_session(session("sara", active="SECURITYADMIN"))
-    bindings = [("region", "region_id", ["3", "4"])]
-    target = dict(role="SALES", catalog="default_catalog", database="sales_db", table="orders")
-    original = compile_row_filter_policy(**target, bindings=bindings)
-    stored = {**original.to_api(), "id": 9}
-    ranger = AsyncMock()
-    ranger.get_policy.side_effect = lambda name: stored.copy()
-    ranger.list_policies.side_effect = lambda: [stored.copy()]
-
-    class Metadata:
-        @asynccontextmanager
-        async def transaction(self, security):
-            async with meta.transaction(
-                "access", name=security.principal, role=security.active_role
-            ) as (_, conn):
-                yield conn
-
-    monkeypatch.setattr(service, "metadata_db", Metadata)
-    access = AccessControlService(ranger)
-    named = compile_row_filter_policy(**target, bindings=[])
-    await access._prepare_row_filter(
-        actor, named, named=("orders_region_apac", "`region_id` IN (3)")
-    )
-    with pytest.raises(AccessControlError, match="verification"):
-        await access._prepare_row_filter(actor, original, assignment=("sara", "SALES", bindings))
-    stored.update(named.to_api())
-    await access._record_policy_state(actor, named, stored, ProjectionState.PROPAGATING)
-    listed = await access.list_rule_definitions(actor)
-    assert {rule["name"] for rule in listed} == {original.name, "orders_region_apac"}
-
-    await access._prepare_row_filter(actor, original, assignment=("sara", "SALES", bindings))
-    assert original.row_filter_policy_items[0].row_filter_info.filter_expr == (
-        named.row_filter_policy_items[0].row_filter_info.filter_expr
-    )
-
-
-async def test_named_mask_preserves_exceptions_and_refuses_stale_edits(meta, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    from app.modules.access_control import service
-    from app.modules.access_control.schemas import NamedMaskRequest
-
-    security = SecurityContext.from_session(session("sara", active="SECURITYADMIN"))
-    ranger = AsyncMock()
-    published = {}
-    ranger.list_roles.return_value = [{"name": name} for name in ("ANALYST", "SALES_READ")]
-    ranger.get_policy.side_effect = published.get
-    ranger.list_policies.side_effect = lambda: list(published.values())
-
-    async def publish(policy):
-        published[policy.name] = {**policy.to_api(), "id": 7}
-        return published[policy.name]
 
     class Database:
-        @asynccontextmanager
-        async def transaction(self, actor):
+        @context
+        async def transaction(self, actor, read_only=False):
             async with meta.transaction(
                 "access", name=actor.principal, role=actor.active_role,
             ) as pair:
                 yield pair[1]
 
-    ranger.put_policy.side_effect = publish
+    sent: list[str] = []
+
+    @context
+    async def session(actor):
+        yield object()
+
+    async def execute(_session, statement):
+        if refuse and refuse in statement:
+            raise LakeSpaceException("LAKESPACE_PERMISSION_DENIED: refused")
+        sent.append(statement)
+
     monkeypatch.setattr(service, "metadata_db", Database)
-    rules = service.AccessControlService(ranger)
+    monkeypatch.setattr(service, "_session", session)
+    monkeypatch.setattr(service, "_execute", execute)
+    monkeypatch.setattr(service, "_rows", AsyncMock(return_value=[]))
+    rules = service.AccessControlService()
     monkeypatch.setattr(rules, "_audit_admin", AsyncMock())
+    monkeypatch.setattr(rules, "role_inheritance", AsyncMock(return_value={
+        "analyst": (), "sales": (), "sales_read": ()}))
+    monkeypatch.setattr(rules, "role_privileges", AsyncMock(return_value=[]))
+    monkeypatch.setattr(rules, "_columns", AsyncMock(return_value={
+        "id": "BIGINT", "region_id": "BIGINT", "email": "VARCHAR"}))
+    return rules, sent
+
+
+async def test_row_conditions_share_one_recorded_policy_per_table(meta, monkeypatch):
+    from app.modules.access_control.service import AccessControlError
+
+    actor = SecurityContext.from_session(session("sara", active="SECURITYADMIN"))
+    rules, sent = _access_service(meta, monkeypatch)
+    target = dict(role="SALES", database="sales_db", table="orders")
+    first = await rules.add_row_condition(actor, name="apac", condition="region_id IN (3)",
+                                          **target)
+    assert first["status"] == "ACTIVE"
+    assert sent == [
+        'CREATE OR REPLACE ROW ACCESS POLICY "sales_db"."lakespace_rows_orders" ON '
+        '("id" BIGINT, "region_id" BIGINT) AS CASE WHEN CURRENT_ROLE() = "sales" THEN '
+        '("region_id" IN (3)) ELSE TRUE END',
+        'ALTER TABLE "sales_db"."orders" ADD ROW ACCESS POLICY '
+        '"sales_db"."lakespace_rows_orders" ON ("id", "region_id")',
+    ]
+    sent.clear()
+    await rules.add_row_condition(actor, name="small", condition="id IN (1, 2)", **target)
+    # Attached once: the second condition only replaces the policy body.
+    assert len(sent) == 1 and sent[0].startswith("CREATE OR REPLACE ROW ACCESS POLICY")
+    assert '("region_id" IN (3)) AND ("id" IN (1, 2))' in sent[0]
+    with pytest.raises(AccessControlError, match="already exists"):
+        await rules.add_row_condition(actor, name="small", condition="id IN (5)", **target)
+    with pytest.raises(AccessControlError, match="whole-number"):
+        await rules.add_row_condition(actor, name="mail", condition="email IN (1)", **target)
+
+    listed = await rules.list_rule_definitions(actor)
+    assert sorted(rule["name"] for rule in listed if rule["policyType"] == 2) == [
+        "apac", "small"]
+    assert {rule["metadata_revision"] for rule in listed} == {first["metadata_revision"] + 2}
+
+
+async def test_a_refused_condition_is_recorded_and_can_be_retried(meta, monkeypatch):
+    actor = SecurityContext.from_session(session("sara", active="SECURITYADMIN"))
+    rules, sent = _access_service(meta, monkeypatch, refuse="ADD ROW ACCESS POLICY")
+    from app.modules.access_control.service import AccessControlError
+
+    with pytest.raises(AccessControlError, match="cannot make"):
+        await rules.add_row_condition(actor, name="apac", role="sales", database="sales_db",
+                                      table="orders", condition="region_id IN (3)")
+    rows = await meta.admin(
+        "SELECT state FROM nova_meta.config_security_policies "
+        "WHERE policy_name='lakespace/rows/default_catalog.sales_db.orders'")
+    assert [row["state"] for row in rows] == ["ERROR"]
+    rules, sent = _access_service(meta, monkeypatch)
+    retried = await rules.add_row_condition(
+        actor, name="apac", role="sales", database="sales_db", table="orders",
+        condition="region_id IN (3)")
+    assert retried["status"] == "ACTIVE" and len(sent) == 2
+
+
+async def test_named_mask_preserves_exceptions_and_refuses_stale_edits(meta, monkeypatch):
+    from app.modules.access_control import service
+    from app.modules.access_control.schemas import NamedMaskRequest
+
+    security = SecurityContext.from_session(session("sara", active="SECURITYADMIN"))
+    rules, sent = _access_service(meta, monkeypatch)
     body = NamedMaskRequest(name="orders_email", database="sales_db", table="orders",
                             column="email", roles=["ANALYST", "SALES_READ"],
                             except_roles=["SALES_READ"], mask_type="MASK")
     await rules.save_named_mask(security, body)
-    row, = await rules.list_rule_definitions(security)
-    assert row["mask_definition"]["roles"] == ["ANALYST", "SALES_READ"]
-    assert row["mask_definition"]["except_roles"] == ["SALES_READ"]
-    assert row["dataMaskPolicyItems"][0]["roles"] == ["ANALYST"]
+    row, = [rule for rule in await rules.list_rule_definitions(security)
+            if rule["policyType"] == 1]
+    assert row["mask_definition"]["roles"] == ["analyst", "sales_read"]
+    assert row["mask_definition"]["except_roles"] == ["sales_read"]
+    assert row["dataMaskPolicyItems"][0]["roles"] == ["analyst"]
+    assert sent[-1] == ('ALTER TABLE "sales_db"."orders" ALTER COLUMN "email" SET MASKING '
+                        'POLICY "sales_db"."lakespace_mask_orders_email"')
     edit = body.model_copy(
         update={"except_roles": [], "expected_revision": row["metadata_revision"]},
     )
     await rules.save_named_mask(security, edit)
+    assert 'IN ("analyst", "sales_read") THEN MASK_SHAPE("val")' in sent[-1]
     with pytest.raises(service.AccessControlError, match="changed"):
         await rules.save_named_mask(security, edit)
-    assert ranger.put_policy.await_count == 2
+    assert len(sent) == 3
 
 
 async def test_migration_cancel_is_role_scoped_audited_and_fences_next_database(meta):

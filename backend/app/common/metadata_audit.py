@@ -323,8 +323,9 @@ class AuditFilter:
             params.append(self.result)
         if self.rule_changes_only:
             conditions.append("event_type='security_admin' AND status='SUCCESS' AND "
-                              "object_type IN ('RANGER_POLICY','RANGER_ROW_FILTER',"
-                              "'RANGER_MASK_POLICY')")
+                              "object_type IN ('PRIVILEGE','ROW_ACCESS_POLICY',"
+                              "'MASKING_POLICY','RANGER_POLICY','RANGER_ROW_FILTER',"
+                              "'RANGER_MASK_POLICY')")  # earlier events keep their type
         if self.change_kind:
             conditions.append("CASE WHEN split_part(upper(action),'_',1)='CREATE' THEN 'Created' "
                               "WHEN split_part(upper(action),'_',1) IN ('DELETE','DROP','REVOKE') "

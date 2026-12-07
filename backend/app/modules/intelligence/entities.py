@@ -13,12 +13,12 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataConflict
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
-from app.modules.agents.skill_sharing import SECURITY_ADMIN_ROLES
 from app.modules.assistant.skills import contains_credential_shape
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.metadata_repository import intelligence_metadata, user_actor
@@ -173,7 +173,7 @@ class EntityRegistry:
             return await self._authorized(
                 user, entity.relation, entity.key_columns, entity.database
             )
-        if str(user.get("active_role") or "") in SECURITY_ADMIN_ROLES:
+        if roles.is_security_admin(user.get("active_role")):
             return True
         if entity.owner_role and await self._in_role(user, entity.owner_role):
             return True
@@ -229,7 +229,7 @@ class EntityRegistry:
         if body.relation is not None:
             if not await self._authorized(user, body.relation, body.key_columns, body.database):
                 raise HTTPException(status_code=403, detail="Source relation is unavailable")
-        elif str(user.get("active_role") or "") not in SECURITY_ADMIN_ROLES and not (
+        elif not roles.is_security_admin(user.get("active_role")) and not (
             body.owner_role and await self._in_role(user, body.owner_role)
         ):
             # The owner role must be one the creator holds.

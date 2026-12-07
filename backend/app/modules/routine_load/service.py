@@ -29,12 +29,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.sql_guard import redact_sql_credentials
 from app.core.exceptions import StarRocksError
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.access_control.service import AccessControlService
 
 from .repository import routine_load_transaction
 
@@ -102,7 +102,7 @@ def engine_literal(value: str) -> str:
 
 
 def is_admin(role: str | None) -> bool:
-    return role in AccessControlService.SECURITY_ADMIN_ROLES
+    return roles.is_security_admin(role)
 
 
 def _redact(text: str, *secrets: str) -> str:

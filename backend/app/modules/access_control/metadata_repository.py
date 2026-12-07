@@ -24,6 +24,7 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 
+from app.common import roles
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.domain import ProjectionState
 from app.modules.access_control.security_context import SecurityContext
@@ -31,7 +32,6 @@ from app.modules.access_control.security_context import SecurityContext
 # Raised by the business-policy insert trigger when a newer revision is already committed.
 _POLICY_REVISION_RACE = "A policy revision follows the one it was edited from"
 
-SECURITY_ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "security_admin"})
 
 
 def data_scope_assignment_id(principal: str, role: str, dimension: str) -> str:
@@ -55,7 +55,7 @@ class AccessControlMetadataRepository:
     async def _bound(self, *, administer: bool = False) -> None:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Access-control metadata requires an active metadata transaction")
-        if administer and self.actor.active_role not in SECURITY_ADMIN_ROLES:
+        if administer and not roles.is_security_admin(self.actor.active_role):
             raise MetadataPermissionDenied()
         cursor = await self.connection.execute(
             "SELECT current_setting('nova.principal',true)=%s "
@@ -220,7 +220,7 @@ class AccessControlMetadataRepository:
         row carries the next one. Only ACCOUNTADMIN saves policy.
         """
         await self._bound()
-        if self.actor.active_role != "ACCOUNTADMIN":
+        if not roles.is_account_admin(self.actor.active_role):
             raise MetadataPermissionDenied()
         read = _revision(definition.get("revision"))
         if read is None:
