@@ -987,16 +987,84 @@ impl IcebergTable {
     }
 }
 
+/// The served Iceberg databases: those configured, and the internal
+/// databases made while the process runs ([`crate::internal_databases`]).
+/// A database stays served until the process ends, so a lookup hands out a
+/// reference that outlives the lock.
+#[derive(Clone, Default)]
+pub struct Sources(Arc<std::sync::RwLock<BTreeMap<String, &'static Arc<IcebergSource>>>>);
+
+impl fmt::Debug for Sources {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
+
+impl Sources {
+    pub fn new(sources: BTreeMap<String, Arc<IcebergSource>>) -> Self {
+        let served = Self::default();
+        for (name, source) in sources {
+            served.insert(name, source);
+        }
+        served
+    }
+
+    /// Serves `source` as `name` from now on. `false`, and nothing changes,
+    /// when a database of that name is served already.
+    pub fn insert(&self, name: String, source: Arc<IcebergSource>) -> bool {
+        let mut served = self.0.write().unwrap_or_else(|e| e.into_inner());
+        if served.contains_key(&name) {
+            return false;
+        }
+        served.insert(name, Box::leak(Box::new(source)));
+        true
+    }
+
+    pub fn get(&self, name: &str) -> Option<&'static Arc<IcebergSource>> {
+        self.0
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .copied()
+    }
+
+    /// The databases served now, in name order.
+    pub fn iter(&self) -> std::vec::IntoIter<(String, &'static Arc<IcebergSource>)> {
+        self.0
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(name, source)| (name.clone(), *source))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &'static Arc<IcebergSource>> {
+        self.iter().map(|(_, source)| source)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+}
+
 /// Table DDL on catalog databases, as each database's writer principal.
 /// LakeSpace has authorized the statement; the writer principal bounds what
 /// the gateway can touch in the catalog.
 #[derive(Debug)]
 pub struct IcebergDdl {
-    sources: BTreeMap<String, Arc<IcebergSource>>,
+    sources: Sources,
 }
 
 impl IcebergDdl {
     pub fn new(sources: BTreeMap<String, Arc<IcebergSource>>) -> Self {
+        Self::serving(Sources::new(sources))
+    }
+
+    /// DDL on the databases `sources` serves, now and as it grows.
+    pub fn serving(sources: Sources) -> Self {
         IcebergDdl { sources }
     }
 
@@ -1184,18 +1252,19 @@ async fn maintenance_service(
 /// runs them in this process.
 #[derive(Debug)]
 pub struct IcebergMaintenance {
-    sources: BTreeMap<String, Arc<IcebergSource>>,
+    sources: Sources,
 }
 
 impl IcebergMaintenance {
-    /// `None` when no database has a maintenance principal.
-    pub fn new(sources: &BTreeMap<String, Arc<IcebergSource>>) -> Option<Self> {
-        let sources: BTreeMap<_, _> = sources
-            .iter()
-            .filter(|(_, s)| s.maintenance.is_some())
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        (!sources.is_empty()).then_some(IcebergMaintenance { sources })
+    /// `None` when no served database has a maintenance principal. A
+    /// database `sources` serves later takes maintenance when it has one.
+    pub fn new(sources: &Sources) -> Option<Self> {
+        sources
+            .values()
+            .any(|s| s.maintenance.is_some())
+            .then(|| IcebergMaintenance {
+                sources: sources.clone(),
+            })
     }
 
     /// The service of the table's database, the table's engine name
@@ -1203,7 +1272,7 @@ impl IcebergMaintenance {
     fn service(
         &self,
         table: &TableReference,
-    ) -> LakeSpaceResult<(&Maintenance, String, TableIdent)> {
+    ) -> LakeSpaceResult<(&'static Maintenance, String, TableIdent)> {
         let (Some(database), Some(schema)) = (table.catalog(), table.schema()) else {
             return Err(LakeSpaceError::new(
                 ErrorCode::SyntaxError,
@@ -1234,11 +1303,11 @@ impl IcebergMaintenance {
     /// ends. A worker leases ready jobs one at a time and waits a moment
     /// when there are none.
     pub fn run_workers(&self, per_database: impl Fn(&str) -> u32) {
-        for (database, source) in &self.sources {
+        for (database, source) in self.sources.iter() {
             let Some(m) = &source.maintenance else {
                 continue;
             };
-            for i in 0..per_database(database) {
+            for i in 0..per_database(&database) {
                 let (m, owner) = (
                     m.clone(),
                     format!(

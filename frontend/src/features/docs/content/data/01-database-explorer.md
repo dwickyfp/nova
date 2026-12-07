@@ -289,8 +289,14 @@ anyone else sees only their own.
 Queries on the catalog run as your active role; **Query** opens one in a SQL
 editor.
 
-- **Add catalog** (top of the page, or in a catalog's **...** menu) connects a new source.
+- **Add catalog** (top of the page, or in a catalog's **...** menu) adds a
+  LakeSpace (internal) catalog by name or connects a new source.
   See [Connections and external catalogs](/docs/data/connections-and-catalogs).
+- **Create database** (a LakeSpace (internal) catalog's button, its **...**
+  menu, or **Create database...** when you right-click it in the tree) adds a
+  database to the catalog. A LakeSpace (internal) catalog lists **Databases**
+  where another source's catalog lists **Schemas**; a new, empty database is
+  listed to the role that created it.
 - **Refresh metadata** re-reads the list of databases, tables, and columns
   from the source. It is shown to security administrators, to the role that
   owns the catalog, and to a role that a Data Access rule on the whole catalog

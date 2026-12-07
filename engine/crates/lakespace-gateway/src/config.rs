@@ -46,6 +46,10 @@ pub struct GatewayConfig {
     /// catalog, by `database.namespace.table`.
     #[serde(default)]
     pub databases: Vec<DatabaseConfig>,
+    /// Lets `CREATE DATABASE` make databases in the deployment's own
+    /// Iceberg catalog. Without it, `CREATE DATABASE` is refused.
+    #[serde(default)]
+    pub internal_catalog: Option<InternalCatalogConfig>,
     pub users: Vec<UserConfig>,
     #[serde(default)]
     pub roles: Vec<RoleConfig>,
@@ -361,6 +365,56 @@ pub struct DatabaseConfig {
     pub iceberg: IcebergConfig,
 }
 
+/// How `CREATE DATABASE` makes an internal database: a Polaris catalog of
+/// its own, `<catalog_prefix><database>`, at `<lake_root>/<database>`, read
+/// and written by the same principals as the `template` database, which
+/// gain the `catalog_roles` on it. Nothing per database is configured or
+/// stored besides its name, catalog and owner role
+/// (`nova_engine.internal_databases`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InternalCatalogConfig {
+    /// The configured database whose catalog address, principals, storage
+    /// settings and engine database each internal database uses. It must
+    /// take DDL.
+    pub template: String,
+    /// Polaris's management API, like
+    /// `http://lakespace-polaris:8181/api/management/v1`.
+    pub management_uri: String,
+    /// `client_id:client_secret` of the principal that creates catalogs
+    /// and grants catalog roles. Never printed.
+    pub admin_credential: String,
+    /// The `Polaris-Realm` header, when the server has realms.
+    #[serde(default)]
+    pub realm: Option<String>,
+    /// The folder every internal database's tables live under, like
+    /// `s3://lake/databases`; outside every configured database's lake root.
+    pub lake_root: String,
+    /// Prefix of each internal database's Polaris catalog name.
+    #[serde(default = "default_catalog_prefix")]
+    pub catalog_prefix: String,
+    /// The Polaris `storageConfigInfo` of each new catalog, without
+    /// `allowedLocations` (each catalog is allowed its own folder only).
+    pub storage_config: serde_json::Map<String, serde_json::Value>,
+    /// The catalog roles the gateway's principals hold on each new catalog.
+    pub catalog_roles: Vec<CatalogRoleConfig>,
+}
+
+/// One catalog role made on each internal database's catalog and given to
+/// a principal role.
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogRoleConfig {
+    pub catalog_role: String,
+    pub principal_role: String,
+    /// Polaris catalog privileges, like `TABLE_READ_DATA`.
+    pub privileges: Vec<String>,
+}
+
+fn default_catalog_prefix() -> String {
+    "lakespace_".into()
+}
+
 /// The Iceberg REST catalog (Polaris) a database is read through, as one
 /// read-only principal with vended, table-scoped storage credentials. The
 /// gateway holds no storage key for tables. With `ddl_credential` and
@@ -617,6 +671,62 @@ impl GatewayConfig {
         Ok(config)
     }
 
+    /// The internal catalog names a database that takes DDL, a plain
+    /// management address, a credential pair, an S3 folder of its own and
+    /// catalog roles; its storage settings leave the locations to it.
+    fn check_internal_catalog(&self, internal: &InternalCatalogConfig) -> Result<(), String> {
+        let refused = |why: &str| Err(format!("internal_catalog: {why}"));
+        let Some(template) = self.databases.iter().find(|d| d.name == internal.template) else {
+            return refused("template names no configured database");
+        };
+        if template.iceberg.ddl_credential.is_none() {
+            return refused("the template database does not take DDL");
+        }
+        let url = &internal.management_uri;
+        if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains('@') {
+            return refused("management_uri is not a plain http(s) address");
+        }
+        if !internal
+            .admin_credential
+            .split_once(':')
+            .is_some_and(|(id, secret)| !id.is_empty() && !secret.is_empty())
+        {
+            return refused("admin_credential must be client_id:client_secret");
+        }
+        let root = internal.lake_root.trim_end_matches('/');
+        if !root.starts_with("s3://") || root.len() <= "s3://".len() {
+            return refused("lake_root must be an s3:// folder");
+        }
+        let inside = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/"));
+        if self.databases.iter().any(|d| {
+            let other = d.iceberg.lake_root.trim_end_matches('/');
+            inside(root, other) || inside(other, root)
+        }) {
+            return refused("lake_root overlaps the lake root of a configured database");
+        }
+        let plain = |p: &str| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        };
+        if !plain(&internal.catalog_prefix) {
+            return refused("catalog_prefix uses lower-case letters, digits and underscores");
+        }
+        if internal.storage_config.contains_key("allowedLocations") {
+            return refused(
+                "storage_config sets allowedLocations; each catalog gets its own folder",
+            );
+        }
+        if internal.catalog_roles.is_empty()
+            || internal.catalog_roles.iter().any(|r| {
+                r.catalog_role.is_empty() || r.principal_role.is_empty() || r.privileges.is_empty()
+            })
+        {
+            return refused("catalog_roles must name each role and its privileges");
+        }
+        Ok(())
+    }
+
     fn check(&self) -> Result<(), String> {
         if self.tls.is_none() && !self.listen.ip().is_loopback() {
             return Err(format!(
@@ -680,6 +790,9 @@ impl GatewayConfig {
                     d.name
                 ));
             }
+        }
+        if let Some(internal) = &self.internal_catalog {
+            self.check_internal_catalog(internal)?;
         }
         for d in &self.databases {
             let i = &d.iceberg;
@@ -888,14 +1001,15 @@ impl GatewayConfig {
                 return Err(format!("table {} is listed twice", t.name));
             }
         }
+        // With an internal catalog, a database `CREATE DATABASE` makes
+        // later is granted by name in advance like a configured one.
+        let served = |d: &str| databases.contains(d) || self.internal_catalog.is_some();
         // A grant names a configured table, or any table of a catalog
         // database: tables created later are granted by name in advance.
         let known_table = |name: &str| {
             let parts: Vec<&str> = name.split('.').collect();
             tables.contains(name)
-                || (parts.len() == 3
-                    && parts.iter().all(|p| !p.is_empty())
-                    && databases.contains(parts[0]))
+                || (parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) && served(parts[0]))
         };
         if self.governance.is_some() {
             if !self.roles.is_empty() {
@@ -928,10 +1042,7 @@ impl GatewayConfig {
             }
             for p in &r.privileges {
                 let parts = p.on.split('.').count();
-                let in_database =
-                    p.on.split('.')
-                        .next()
-                        .is_some_and(|d| databases.contains(d));
+                let in_database = p.on.split('.').next().is_some_and(served);
                 let fits = if p.kind == Some(PrivilegeKind::Connection) {
                     matches!(p.privilege.as_str(), "usage" | "ownership") && parts == 1
                 } else if p.kind == Some(PrivilegeKind::Function) {
@@ -966,7 +1077,10 @@ impl GatewayConfig {
                                     }))
                         }
                         "create database" | "create connection" => p.on == "account",
-                        "usage" => self.postgres_reader.is_some() && parts == 1,
+                        "usage" => {
+                            (self.postgres_reader.is_some() || self.internal_catalog.is_some())
+                                && parts == 1
+                        }
                         "create" => (parts == 1 || parts == 2) && in_database,
                         "drop" | "ownership" => {
                             (parts == 2 && in_database) || (parts == 3 && known_table(&p.on))
@@ -1376,6 +1490,96 @@ mod tests {
         ] {
             assert!(GatewayConfig::parse(&file(&one, &bad)).is_err(), "{bad}");
         }
+    }
+
+    /// The internal catalog reuses a configured database that takes DDL and
+    /// keeps its tables in a folder no configured database uses.
+    #[test]
+    fn the_internal_catalog_is_checked_against_its_template() {
+        let lake = r#"{"name": "lake", "iceberg": {
+                        "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                        "credential": "id:secret", "lake_root": "s3://b/warehouse",
+                        "ddl_credential": "wid:wsecret", "engine_db": "host=db"}}"#;
+        let file = |internal: &str| {
+            format!(
+                r#"{{"listen": "127.0.0.1:0", "users": [], "databases": [{lake}],
+                     "internal_catalog": {internal}}}"#
+            )
+        };
+        let internal = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::json!({
+                "template": "lake",
+                "management_uri": "http://polaris:8181/api/management/v1",
+                "admin_credential": "aid:asecret",
+                "lake_root": "s3://b/databases",
+                "storage_config": {"storageType": "S3", "region": "us-east-1"},
+                "catalog_roles": [{"catalog_role": "reader", "principal_role": "planner",
+                                   "privileges": ["TABLE_READ_DATA"]}]
+            });
+            change(&mut v);
+            file(&v.to_string())
+        };
+        let c = GatewayConfig::parse(&internal(&|_| {})).unwrap();
+        let i = c.internal_catalog.unwrap();
+        assert_eq!(i.catalog_prefix, "lakespace_");
+        assert_eq!(i.realm, None);
+        for (change, why) in [
+            (
+                Box::new(|v: &mut serde_json::Value| v["template"] = "sales".into())
+                    as Box<dyn Fn(&mut serde_json::Value)>,
+                "template names no configured database",
+            ),
+            (
+                Box::new(|v: &mut serde_json::Value| {
+                    v["management_uri"] = "http://u:p@polaris/api".into()
+                }),
+                "management_uri",
+            ),
+            (
+                Box::new(|v: &mut serde_json::Value| v["admin_credential"] = "aid".into()),
+                "admin_credential",
+            ),
+            (
+                Box::new(|v: &mut serde_json::Value| v["lake_root"] = "s3://b/warehouse/db".into()),
+                "overlaps",
+            ),
+            (
+                Box::new(|v: &mut serde_json::Value| v["lake_root"] = "/tmp/db".into()),
+                "s3:// folder",
+            ),
+            (
+                Box::new(|v: &mut serde_json::Value| v["catalog_prefix"] = "Lake-".into()),
+                "catalog_prefix",
+            ),
+            (
+                Box::new(|v: &mut serde_json::Value| {
+                    v["storage_config"]["allowedLocations"] = serde_json::json!(["s3://b"])
+                }),
+                "allowedLocations",
+            ),
+            (
+                Box::new(|v: &mut serde_json::Value| v["catalog_roles"] = serde_json::json!([])),
+                "catalog_roles",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&internal(&*change)).err().unwrap();
+            assert!(e.contains(why), "{why}: {e}");
+        }
+        let read_only = file(
+            &serde_json::json!({
+                "template": "lake", "management_uri": "http://polaris/api/management/v1",
+                "admin_credential": "aid:asecret", "lake_root": "s3://b/databases",
+                "storage_config": {}, "catalog_roles": [{"catalog_role": "r",
+                "principal_role": "p", "privileges": ["CATALOG_MANAGE_CONTENT"]}]
+            })
+            .to_string(),
+        )
+        .replace(
+            r#""ddl_credential": "wid:wsecret", "engine_db": "host=db""#,
+            r#""scope": "PRINCIPAL_ROLE:ALL""#,
+        );
+        let e = GatewayConfig::parse(&read_only).err().unwrap();
+        assert!(e.contains("does not take DDL"), "{e}");
     }
 
     /// With the policy store, the store alone grants: a governance script,

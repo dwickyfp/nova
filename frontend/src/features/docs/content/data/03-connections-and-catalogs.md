@@ -1,6 +1,6 @@
 ---
 title: Connections and external catalogs
-description: Connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data; connect Kafka for continuous loads.
+description: Add a LakeSpace (internal) catalog by name, or connect a PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data; connect Kafka for continuous loads.
 ---
 
 ## What it is
@@ -12,7 +12,10 @@ description: Connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, 
   appear in [Database Explorer](/docs/data/database-explorer) and can be
   queried as `catalog.schema.table`.
 
-LakeSpace can build catalogs from **StarRocks**, **PostgreSQL**, **Snowflake** and
+A **LakeSpace (internal)** catalog needs no connection: LakeSpace stores its
+data itself. See [Add a LakeSpace (internal) catalog](#add-a-lakespace-internal-catalog).
+
+LakeSpace can build external catalogs from **PostgreSQL**, **Snowflake** and
 **Iceberg** (REST catalog) connections. A **Kafka** connection backs no
 catalog: [routine loads](/docs/sql/routine-load-from-kafka) read topics from it
 into LakeSpace tables. Iceberg has its own page:
@@ -61,17 +64,43 @@ credentials. Its buttons are **Enter credentials** and **Create catalog** (for
 Kafka, **Roles that can load**); its **...** menu has **Notebook writes** and
 **Remove connection...**.
 
+## Add a LakeSpace (internal) catalog
+
+A LakeSpace (internal) catalog keeps its tables in LakeSpace's own storage.
+You give it a name and nothing else: no address, connection or password.
+
+1. In **Database Explorer**, click **+** above the tree, then **Add catalog**.
+2. Keep **LakeSpace (internal)**, the first choice.
+3. Type a **Catalog name**, for example `sales`. Use lower-case letters, digits
+   and underscores, starting with a letter.
+4. Click **Add catalog**.
+
+The catalog appears in the tree. To add a database to it, right-click the
+catalog and choose **Create database...**, or open it and click **Create
+database**. Type a **Database name**, such as `analytics`, and click
+**Create database**. Tables in it are queried as `catalog.database.table`,
+for example `sales.analytics.orders`.
+
+Adding a catalog needs a role that holds `CREATE DATABASE` on the account;
+ask an administrator to grant it. The role that adds the catalog can then
+create databases in it. Creating a database needs `CREATE SCHEMA` on the
+catalog.
+
+In SQL, the same catalog is `CREATE DATABASE sales`, and a database in it
+is `CREATE SCHEMA sales.analytics`.
+
+If your deployment has no internal catalog set up, **Add catalog** says so and
+creates nothing. Ask an administrator to set it up.
+
 ## Add a source and its catalog in one step
 
 1. In **Database Explorer**, click **Add catalog**.
-2. Choose the source type: **StarRocks**, **PostgreSQL**, **Snowflake**, or
-   **Iceberg**.
+2. Choose the source type: **PostgreSQL**, **Snowflake**, or **Iceberg**.
 3. Type a **Catalog name**, for example `sales_pg`.
 4. Under **Connection**, pick an existing connection, or choose
    **New PostgreSQL connection** (or the type you picked) and fill in:
    - **Connection name**;
-   - the address: for StarRocks, **FE host** and **Query port**; for
-     PostgreSQL, **Host**, **Port**, and **Database**; for Snowflake,
+   - the address: for PostgreSQL, **Host**, **Port**, and **Database**; for Snowflake,
      **Account**, **Database**, **Warehouse**, and optionally **Role**; for
      Iceberg, **Catalog URI** and optionally **Warehouse**, **Storage
      endpoint** and **Storage region**;

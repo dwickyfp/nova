@@ -101,3 +101,8 @@ export function deleteConnection(name: string) {
 export function createForeignCatalog(input: CreateForeignCatalogInput) {
   return api.post<CatalogDetail>('/catalog/foreign-catalogs', input)
 }
+
+/** A LakeSpace (internal) catalog: a name only; the server holds the storage. */
+export function createInternalCatalog(input: { name: string }) {
+  return api.post<unknown>('/explorer/catalogs', input)
+}

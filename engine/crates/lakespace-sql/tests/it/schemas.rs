@@ -1,7 +1,8 @@
 //! Schemas in the session (grammar/ddl.md §2): `CREATE SCHEMA` needs
 //! `CREATE` on its database, `DROP SCHEMA` needs `DROP` or `OWNERSHIP` on
 //! the schema, both reach the hook in their checked form, `public` is
-//! dropped only with its database, and `CREATE DATABASE` is refused. The
+//! dropped only with its database, and `CREATE DATABASE` makes an internal
+//! database only where the deployment serves them. The
 //! catalog half is in the gateway's catalog-stack test. `SHOW SCHEMAS`
 //! reads the owner, creation time and comment the hook records.
 
@@ -11,7 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use arrow::array::{Array, ArrayRef, Int32Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use async_trait::async_trait;
-use datafusion::catalog::MemoryCatalogProvider;
+use datafusion::catalog::{CatalogProvider, MemoryCatalogProvider};
 use datafusion::common::TableReference;
 use datafusion::datasource::MemTable;
 use lakespace_sql::ErrorCode;
@@ -20,10 +21,12 @@ use lakespace_sql::plan::LakeSpaceSession;
 use lakespace_sql::plan::ddl::{
     Created, NewSchema, NewTable, ObjectInfo, RecordKind, TableChange, TableDdl,
 };
+use lakespace_sql::plan::internal::InternalDatabases;
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
-/// `builder` may create schemas in `nova`, drop `nova.staging` and use the
-/// empty database `lake`; `reader` holds no DDL privilege. Every role reads
+/// `builder` may create databases and schemas in `nova`, drop
+/// `nova.staging` and use the empty database `lake`; `reader` holds no DDL
+/// privilege. Every role reads
 /// every table.
 #[derive(Debug)]
 struct Grants;
@@ -54,6 +57,7 @@ impl PolicyProvider for Grants {
             ("builder", Privilege::Create) => object == &Securable::Database("nova".into()),
             ("builder", Privilege::Drop) => object == &staging || object == &public,
             ("builder", Privilege::Usage) => object == &Securable::Database("lake".into()),
+            ("builder", Privilege::CreateDatabase) => object == &Securable::Account,
             _ => false,
         })
     }
@@ -115,14 +119,24 @@ impl TableDdl for Recorder {
         if database != "nova" {
             return Ok(vec![]); // `lake` is empty
         }
-        Ok(vec![ObjectInfo {
-            schema: "public".into(),
-            name: "public".into(),
-            owner_role: Some("builder".into()),
-            created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
-            comment: Some("the default".into()),
-            kind: RecordKind::Schema,
-        }])
+        Ok(vec![
+            ObjectInfo {
+                schema: "public".into(),
+                name: "public".into(),
+                owner_role: Some("builder".into()),
+                created_at: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+                comment: Some("the default".into()),
+                kind: RecordKind::Schema,
+            },
+            ObjectInfo {
+                schema: "empty".into(),
+                name: "empty".into(),
+                owner_role: Some("builder".into()),
+                created_at: None,
+                comment: None,
+                kind: RecordKind::Schema,
+            },
+        ])
     }
 }
 
@@ -287,14 +301,159 @@ fn what_a_schema_cannot_do_yet_is_refused() {
         assert_eq!(code(&out), Some(expected), "{sql}: {out:?}");
         assert!(calls.is_empty(), "{sql}");
     }
-    // A database is a catalog the deployment configures.
+    // Without an internal catalog, a database is one the deployment configures.
     for sql in ["create database lake2", "drop database lake2"] {
         let (out, _, calls) = run("builder", sql);
         let e = out.unwrap_err();
         assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{sql}");
-        assert!(e.message.contains("configures"), "{e}");
+        assert!(e.message.contains("configure"), "{e}");
         assert!(calls.is_empty());
     }
+}
+
+/// Makes internal databases as an empty memory catalog each; `taken`
+/// exists in the store but not yet in this process.
+#[derive(Default)]
+struct Internal {
+    made: Mutex<Vec<(String, String)>>,
+}
+
+#[async_trait]
+impl InternalDatabases for Internal {
+    async fn create(&self, database: &str, owner_role: &str) -> Result<()> {
+        if database == "taken" {
+            return Err(LakeSpaceError::new(ErrorCode::ObjectExists, "exists"));
+        }
+        self.made
+            .lock()
+            .unwrap()
+            .push((database.to_owned(), owner_role.to_owned()));
+        Ok(())
+    }
+
+    fn served(&self) -> Vec<(String, Arc<dyn CatalogProvider>)> {
+        self.made
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, _)| {
+                let catalog: Arc<dyn CatalogProvider> = Arc::new(MemoryCatalogProvider::new());
+                (name.clone(), catalog)
+            })
+            .collect()
+    }
+}
+
+/// Runs `sql` as `role` with internal databases; returns the result, the
+/// notice, the databases made and the session's databases afterwards.
+fn run_internal(
+    role: &str,
+    sql: &str,
+) -> (
+    Result<Vec<RecordBatch>>,
+    Option<String>,
+    Vec<(String, String)>,
+    Vec<String>,
+) {
+    run_with_internal(role, sql, &[])
+}
+
+/// As [`run_internal`], with the internal databases `served` made before.
+fn run_with_internal(
+    role: &str,
+    sql: &str,
+    served: &[&str],
+) -> (
+    Result<Vec<RecordBatch>>,
+    Option<String>,
+    Vec<(String, String)>,
+    Vec<String>,
+) {
+    let (role, sql) = (role.to_owned(), sql.to_owned());
+    let served: Vec<(String, String)> = served
+        .iter()
+        .map(|d| ((*d).to_owned(), "builder".to_owned()))
+        .collect();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let internal = Arc::new(Internal {
+                made: Mutex::new(served.clone()),
+            });
+            let mut s = session(&role, Arc::new(Recorder::default()));
+            s.set_internal_databases(internal.clone());
+            let out = rt.block_on(s.execute(&sql));
+            let made = internal.made.lock().unwrap()[served.len()..].to_vec();
+            let mut names = s.context().catalog_names();
+            names.sort();
+            (out, s.notice(), made, names)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// `CREATE DATABASE` needs `CREATE DATABASE` on the account, makes the
+/// database owned by the active role and attaches it to the session.
+#[test]
+fn create_database_makes_an_internal_database_for_the_active_role() {
+    let (out, notice, made, names) = run_internal("builder", "create database sales");
+    out.unwrap();
+    assert_eq!(notice, None);
+    assert_eq!(made, [("sales".to_owned(), "builder".to_owned())]);
+    assert!(names.contains(&"sales".to_owned()), "{names:?}");
+
+    let (out, _, made, _) = run_internal("reader", "create database sales");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(made.is_empty());
+}
+
+/// A served or stored name is `LAKESPACE_OBJECT_EXISTS`, or a notice with
+/// `IF NOT EXISTS`; names, `OR REPLACE` and properties are checked first.
+#[test]
+fn create_database_refuses_taken_names_and_unserved_forms() {
+    for (sql, expected) in [
+        ("create database nova", ErrorCode::ObjectExists),
+        ("create database lake", ErrorCode::ObjectExists),
+        ("create database taken", ErrorCode::ObjectExists),
+        ("create database a.b", ErrorCode::SyntaxError),
+        ("create database \"Sales\"", ErrorCode::SyntaxError),
+        (
+            "create or replace database sales",
+            ErrorCode::FeatureUnsupported,
+        ),
+    ] {
+        let (out, _, made, _) = run_internal("builder", sql);
+        assert_eq!(code(&out), Some(expected), "{sql}: {out:?}");
+        assert!(made.is_empty(), "{sql}");
+    }
+    for sql in [
+        "create database if not exists nova",
+        "create database if not exists taken",
+    ] {
+        let (out, notice, made, _) = run_internal("builder", sql);
+        out.unwrap();
+        assert!(notice.unwrap().contains("already exists"), "{sql}");
+        assert!(made.is_empty(), "{sql}");
+    }
+}
+
+/// A database made since the session opened is attached on the next
+/// statement, and an internal database is not dropped yet.
+#[test]
+fn internal_databases_attach_to_open_sessions_and_stay() {
+    let (out, _, _, names) = run_with_internal("builder", "select 1", &["sales"]);
+    out.unwrap();
+    assert!(names.contains(&"sales".to_owned()), "{names:?}");
+
+    let (out, _, _, _) = run_with_internal("builder", "drop database sales", &["sales"]);
+    let e = out.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+    assert!(e.message.contains("not served yet"), "{e}");
 }
 
 #[test]
@@ -350,4 +509,19 @@ fn show_databases_lists_the_empty_databases_a_role_may_use() {
     };
     assert_eq!(names("builder"), ["lake", "nova"]);
     assert_eq!(names("reader"), ["nova"]);
+}
+
+/// `SHOW SCHEMAS` lists a recorded schema without tables (a new one) to the
+/// role that owns it, and not to a role that may not use it.
+#[test]
+fn show_schemas_lists_an_empty_schema_to_its_owner() {
+    let names = |role: &str| -> Vec<String> {
+        let (out, _, _) = run(role, "show schemas");
+        let batch = out.unwrap().remove(0);
+        let c = batch.column_by_name("name").unwrap();
+        let c = c.as_any().downcast_ref::<StringArray>().unwrap();
+        (0..c.len()).map(|i| c.value(i).to_owned()).collect()
+    };
+    assert_eq!(names("builder"), ["empty", "public"]);
+    assert_eq!(names("reader"), ["public"]);
 }

@@ -555,12 +555,15 @@ pub(crate) fn clear(ctx: &datafusion::prelude::SessionContext) {
 /// The rows of `SHOW`, and whether the server limit cut them. `current` is
 /// the current database and schema; `tables` the role's readable tables;
 /// `usable` the databases the role holds `USAGE` on, which `SHOW DATABASES`
-/// lists even when the role reads no table in them (a new, empty database).
+/// lists even when the role reads no table in them (a new, empty database);
+/// `schemas` the recorded schemas, by database, the role uses or owns, which
+/// `SHOW SCHEMAS` lists even when they hold no table the role reads.
 pub(crate) fn show(
     show: &Show,
     current: (&str, &str),
     tables: &[ListedTable],
     usable: &[String],
+    schemas: &[(String, super::ddl::ObjectInfo)],
     server_limit: usize,
 ) -> Result<RecordBatch> {
     let kind = show.kind.join(" ");
@@ -591,6 +594,28 @@ pub(crate) fn show(
             }
         }
         rows.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    if view == View::Schemata {
+        for (database, schema) in schemas {
+            let row = Row {
+                database: database.clone(),
+                schema: None,
+                table: None,
+                name: schema.name.clone(),
+                column: None,
+                owner_role: schema.owner_role.clone(),
+                created_at: schema.created_at.and_then(micros),
+                comment: schema.comment.clone(),
+            };
+            if within.holds(&row)
+                && !rows
+                    .iter()
+                    .any(|r| r.database == row.database && r.name == row.name)
+            {
+                rows.push(row);
+            }
+        }
+        rows.sort_by(|a, b| (&a.database, &a.name).cmp(&(&b.database, &b.name)));
     }
     if let Some(pattern) = &show.like {
         let names = StringArray::from(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
