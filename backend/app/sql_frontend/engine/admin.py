@@ -2,7 +2,7 @@
 
 Administration is separate from caller and service-principal sessions and is
 explicitly privileged: it runs as the engine's administrative account, for
-engine administration and Nova system metadata, never for a caller's data
+engine administration and LakeSpace system metadata, never for a caller's data
 access. Every use names a purpose from ``ADMIN_PURPOSES``; an unknown purpose
 is refused before any connection is opened. Every use is counted per purpose
 and operation (``lakespace_engine_admin_uses_total``) and logged at debug level
@@ -10,7 +10,7 @@ without SQL text, which can carry credentials. State-changing access
 administration and migration-target statements also write a persistent
 ``audit_log`` row through ``change``; reads do not.
 
-StarRocks is the only implementation: the Nova engine delegates
+StarRocks is the only implementation: the LakeSpace engine delegates
 administration to it while ``NOVA_SYSTEM`` stays on StarRocks. Each method
 delegates to the code that already owned the behavior, so routing a caller
 through this interface changes no SQL, pool, connection option or error.
@@ -28,11 +28,11 @@ from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 
 logger = logging.getLogger(__name__)
 
-#: Why Nova administers the engine. A new purpose is a reviewed change here.
+#: Why LakeSpace administers the engine. A new purpose is a reviewed change here.
 ADMIN_PURPOSES = frozenset({
     "engine_lifecycle",        # system pool start and stop, readiness, global time zone
     "capability_detection",    # engine version and run mode
-    "system_metadata",         # Nova system metadata kept in the engine (NOVA_SYSTEM)
+    "system_metadata",         # LakeSpace system metadata kept in the engine (NOVA_SYSTEM)
     "catalog_metadata",        # descriptive catalog metadata, filtered for the caller elsewhere
     "engine_monitoring",       # cluster, query and load monitoring
     "access_administration",   # users, roles, grants and privileges

@@ -1,1 +1,1 @@
-"""Typed Nova statements and opaque native SQL fragments."""
+"""Typed LakeSpace statements and opaque native SQL fragments."""

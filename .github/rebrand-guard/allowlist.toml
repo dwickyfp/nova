@@ -202,9 +202,14 @@ reason = "The vendored StarRocks grammar and its generated parser, removed at W5
 removed_in = "W5"
 
 [[paths]]
-glob = "backend/app/sql_frontend/**"
-reason = "SQL frontend messages and engine client; renamed under R3a after Lane A's R11 parser PRs merge."
-removed_in = "R3a"
+glob = "backend/app/sql_frontend/*/starrocks.py"
+reason = "StarRocks adapters the StarRocks removal deletes (Lane B); not renamed."
+removed_in = "W5"
+
+[[tokens]]
+pattern = '\bNova\w+Context\b|\bNOVA-(?:BEGIN|END)\b|"NovaSecurityShow"'
+reason = "Classes generated from the vendored StarRocks grammar and its drift markers; they go with the grammar at W5."
+removed_in = "W5"
 
 [[paths]]
 glob = "backend/app/modules/assistant/**"

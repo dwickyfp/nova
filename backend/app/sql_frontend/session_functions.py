@@ -1,4 +1,4 @@
-"""Preserve proxy LAST_QUERY_ID across Nova's internal correlation statement."""
+"""Preserve proxy LAST_QUERY_ID across LakeSpace's internal correlation statement."""
 
 from __future__ import annotations
 

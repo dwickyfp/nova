@@ -230,7 +230,7 @@ class NeedsEventLoop(Exception):
 def run_without_awaiting(make_coroutine: Callable[[], Any]) -> Any:
     """Run a coroutine that is expected to finish without suspending.
 
-    Planning is declared ``async`` but does no I/O for the statements Nova plans
+    Planning is declared ``async`` but does no I/O for the statements LakeSpace plans
     today, so it can run on a worker thread like any other CPU work. If a
     planner does suspend, the caller gets ``NeedsEventLoop`` and plans on the
     event loop instead.

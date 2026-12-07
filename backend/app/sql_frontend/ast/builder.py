@@ -106,7 +106,7 @@ def _native_or_stage(parsed: ParsedStatement) -> Statement:
     return NativeStatement(parsed)
 
 
-#: Task clauses and bodies only Nova runs; the engine's SUBMIT TASK has none.
+#: Task clauses and bodies only LakeSpace runs; the engine's SUBMIT TASK has none.
 _NOVA_TASK_PARTS = frozenset(
     {
         "NovaTaskScriptBlockContext",
@@ -127,7 +127,7 @@ def _task(parsed: ParsedStatement) -> Statement:
         raise SemanticError(
             "SUBMIT TASK takes one engine statement; use CREATE TASK for a script or Python task"
         )
-    # SUBMIT TASK becomes a Nova task owned by the caller's active role: run
+    # SUBMIT TASK becomes a LakeSpace task owned by the caller's active role: run
     # once now when it has no schedule, like CREATE TASK + EXECUTE TASK. The
     # engine never stores it, so it never runs without the caller's role.
     return CreateTaskStatement(parsed)
@@ -180,7 +180,7 @@ def default_builders() -> AstBuilderRegistry:
         "NovaCreateForeignCatalogContext": build_catalog_statement,
         "NovaRefreshCatalogContext": build_catalog_statement,
         "NovaMergeStatementContext": build_merge_statement,
-        # Engine pipe grammar, run as Nova pipes (never forwarded to the engine).
+        # Engine pipe grammar, run as LakeSpace pipes (never forwarded to the engine).
         "CreatePipeStatementContext": build_pipe_statement,
         "DropPipeStatementContext": build_pipe_statement,
         "AlterPipeStatementContext": build_pipe_statement,
@@ -216,7 +216,7 @@ def default_builders() -> AstBuilderRegistry:
         "RevokeOnFuncContext": SecurityStatement,
         "RevokeOnPrimaryObjContext": SecurityStatement,
         "RevokeOnAllContext": SecurityStatement,
-        # Routine loads run through Nova's Kafka connections and owner checks.
+        # Routine loads run through LakeSpace's Kafka connections and owner checks.
         **dict.fromkeys(ROUTINE_LOAD_CONTEXTS, build_routine_load_statement),
     }.items():
         registry.register(name, builder)

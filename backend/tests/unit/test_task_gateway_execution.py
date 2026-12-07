@@ -23,11 +23,11 @@ from app.modules.task_orchestration.execution import (
     NodeExecutionError,
     TaskSpec,
 )
-from app.sql_frontend.engine.nova import NovaCursor
+from app.sql_frontend.engine.lakespace import LakeSpaceCursor
 
 
 class GatewaySession:
-    """The parts of a ``NovaSession`` a task node uses; its role is fixed."""
+    """The parts of a ``LakeSpaceSession`` a task node uses; its role is fixed."""
 
     is_engine_session = True
 
@@ -47,8 +47,8 @@ class GatewaySession:
     async def select_schema(self, name: str) -> None:
         self.calls.append(("schema", name))
 
-    def cursor(self, *, streaming: bool = False, dicts: bool = False) -> NovaCursor:
-        return NovaCursor(self, dicts=dicts)  # type: ignore[arg-type]
+    def cursor(self, *, streaming: bool = False, dicts: bool = False) -> LakeSpaceCursor:
+        return LakeSpaceCursor(self, dicts=dicts)  # type: ignore[arg-type]
 
 
 def _spec(**changes) -> TaskSpec:

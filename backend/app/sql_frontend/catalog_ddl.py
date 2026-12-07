@@ -1,6 +1,6 @@
-"""Nova Catalog DDL: connections, foreign catalogs, and catalog refresh.
+"""LakeSpace Catalog DDL: connections, foreign catalogs, and catalog refresh.
 
-The statements are Nova grammar (``novaCatalogStatement``); the engine never
+The statements are LakeSpace grammar (``novaCatalogStatement``); the engine never
 sees them. The builder decodes the grammar context, the validator checks the
 values and returns a typed, credential-free :class:`CatalogPayload`, and the
 executor hands that payload to the catalog service. A ``SECRET`` clause names a

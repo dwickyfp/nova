@@ -1,1 +1,1 @@
-"""Execution of credential-free Nova plans."""
+"""Execution of credential-free LakeSpace plans."""

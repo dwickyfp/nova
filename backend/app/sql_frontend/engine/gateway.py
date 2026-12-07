@@ -1,6 +1,6 @@
-"""Flight SQL client for the Nova gateway (ADR-003 D2.2 and its addendum).
+"""Flight SQL client for the LakeSpace gateway (ADR-003 D2.2 and its addendum).
 
-The Nova implementation of the Engine Port and the MySQL proxy reach the Rust
+The LakeSpace implementation of the Engine Port and the MySQL proxy reach the Rust
 gateway (``engine/crates/lakespace-gateway``) through this client. It opens one
 gateway session per identity with a signed identity assertion
 (docs/architecture/native-engine/IDENTITY_ASSERTION.md) and runs statements
@@ -22,7 +22,7 @@ expired session raises ``GatewaySessionExpired``: the caller signs a fresh
 assertion and opens a new session, and never replays a statement whose
 outcome is unknown.
 
-The Nova engine uses it when ``LAKESPACE_ENGINE=nova``; StarRocks stays the default
+The LakeSpace engine uses it when ``LAKESPACE_ENGINE=nova``; StarRocks stays the default
 until the W5 cutover. The Flight SQL messages are a handful of short protobuf
 messages, encoded here by hand so no protobuf runtime is needed.
 """
@@ -199,7 +199,7 @@ def _update_count(data: bytes) -> int:
 class GatewayFailure(Exception):
     """A statement or sign-in the gateway refused or failed.
 
-    ``message`` is the Nova message; ``fields`` holds the ``lakespace-*`` metadata
+    ``message`` is the LakeSpace message; ``fields`` holds the ``lakespace-*`` metadata
     by name without the prefix (``code``, ``sqlstate``, ``query-id``, …).
     A plain exception with read-only properties: Python sets
     ``__traceback__`` and ``__context__`` as an exception propagates, which a

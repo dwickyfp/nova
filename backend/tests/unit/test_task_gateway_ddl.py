@@ -242,7 +242,7 @@ async def test_drop_and_execute_use_the_resolved_target(monkeypatch, repository)
         async def get(self, session_id):
             return {"username": "alice"} if session_id == "s1" else None
 
-    monkeypatch.setattr("app.modules.task_orchestration.lowering.drop_nova_task", drop)
+    monkeypatch.setattr("app.modules.task_orchestration.lowering.drop_lakespace_task", drop)
     monkeypatch.setattr(
         "app.modules.task_orchestration.router.resolve_execute_target", resolve,
     )

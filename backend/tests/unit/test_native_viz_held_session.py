@@ -145,7 +145,7 @@ async def test_the_gateway_engine_holds_one_session_by_identity(identity_engine)
 
 
 async def test_an_identity_the_gateway_refuses_ends_the_session(identity_engine):
-    from app.sql_frontend.engine.nova import EngineIdentityRefused
+    from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 
     identity_engine.fail = EngineIdentityRefused()
     with pytest.raises(SessionExpiredError):
@@ -164,7 +164,7 @@ async def test_a_session_without_one_active_role_opens_nothing(identity_engine):
 
 async def test_an_unavailable_gateway_is_not_a_refusal(identity_engine):
     from app.sql_frontend.engine.gateway import GatewayFailure
-    from app.sql_frontend.engine.nova import _engine_error
+    from app.sql_frontend.engine.lakespace import _engine_error
 
     identity_engine.fail = _engine_error(GatewayFailure("failed to connect", unreachable=True))
     with pytest.raises(StarRocksError) as raised:

@@ -1,1 +1,1 @@
-"""Central engine profiles consumed by Nova planners."""
+"""Central engine profiles consumed by LakeSpace planners."""

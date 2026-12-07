@@ -6,9 +6,9 @@ whatever location its properties name: a storage URL, an ``hdfs://`` host, an
 credentials. A statement
 that names one makes the engine connect there on the caller's behalf, outside
 stage governance, so a user could reach internal hosts (SSRF) or move data to
-storage Nova does not know.
+storage LakeSpace does not know.
 
-Nova reads files through a stage instead: ``SELECT ... FROM @stage/path``,
+LakeSpace reads files through a stage instead: ``SELECT ... FROM @stage/path``,
 ``COPY INTO``, Broker Load or a pipe. The stage supplies the location and the
 credentials, and the stage runtime authorizes the active role before any
 secret is resolved. Writing ``FILES()`` in SQL is therefore refused at AST
@@ -19,7 +19,7 @@ validator accepts only a stage path there and the pipes service renders the
 physical call. ``INSERT INTO FILES(...)`` is an unload and is validated by
 :mod:`app.sql_frontend.unload`, which also allows only a stage path.
 
-One Nova-generated statement still reads ``FILES()``: a database migration
+One LakeSpace-generated statement still reads ``FILES()``: a database migration
 imports the rows it exported to its own transfer folder. The migration service
 wraps that import in :func:`internal_file_read`, naming the configured
 transfer location, the exact folder it built for the run and the properties it
@@ -55,7 +55,7 @@ class _FileReadGrant:
     properties: tuple[tuple[str, str], ...]
 
 
-#: The one folder, and the exact properties, Nova-generated SQL may read with
+#: The one folder, and the exact properties, LakeSpace-generated SQL may read with
 #: ``FILES()`` in this context. Only server code sets it, through
 #: :func:`internal_file_read`; nothing in a request, SQL text, session
 #: variable or proxy connection reaches it.
@@ -81,14 +81,14 @@ def _folder(text: str) -> str:
 def internal_file_read(
     folder: str, *, root: str, properties: Mapping[str, str]
 ) -> Iterator[None]:
-    """Accept one Nova-generated ``FILES()`` read in this context.
+    """Accept one LakeSpace-generated ``FILES()`` read in this context.
 
     ``root`` is the configured transfer location (scheme and bucket included)
-    and ``folder`` the per-run folder under it that Nova built, both from
+    and ``folder`` the per-run folder under it that LakeSpace built, both from
     server configuration, never from user input. Inside the context a
     ``FILES()`` relation is accepted only when its ``path`` is a file name or
     one ``*`` pattern directly inside ``folder`` and its other properties are
-    exactly ``properties`` (the format and the storage settings Nova
+    exactly ``properties`` (the format and the storage settings LakeSpace
     injected). The grant is removed when the context exits, and as a context
     variable it never reaches another request.
     """

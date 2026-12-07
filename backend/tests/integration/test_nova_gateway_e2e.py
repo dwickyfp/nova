@@ -50,7 +50,7 @@ from app.core.security import encrypt_password
 from app.modules.access_control.security_context import SecurityContext
 from app.sql_frontend.engine import current_engine, selection
 from app.sql_frontend.engine.assertion import AssertionKey, authorization_header, sign_assertion
-from app.sql_frontend.engine.nova import NovaEngine, NovaSession
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine, LakeSpaceSession
 
 pytestmark = pytest.mark.gateway
 
@@ -277,7 +277,7 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
 
 
 @pytest.fixture
-def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
+def nova(gateway: str, monkeypatch) -> Iterator[LakeSpaceEngine]:
     """The engine ``current_engine()`` builds from LakeSpace settings, recording
     each identity it signs an assertion for in ``opened``."""
     from app.core.config import settings
@@ -292,11 +292,11 @@ def nova(gateway: str, monkeypatch) -> Iterator[NovaEngine]:
     )
     monkeypatch.setattr(selection, "_ENGINE", None)  # built from the settings above
     engine = current_engine()
-    assert isinstance(engine, NovaEngine)
+    assert isinstance(engine, LakeSpaceEngine)
     opened: list[tuple[str, str, int]] = []
     open_identity = engine._open
 
-    def recording(identity: SecurityContext) -> NovaSession:
+    def recording(identity: SecurityContext) -> LakeSpaceSession:
         opened.append(
             (identity.principal, identity.active_role, identity.security_context_version)
         )
@@ -471,13 +471,13 @@ async def test_an_expired_gateway_session_is_renewed_by_a_new_assertion(
     from app.modules.viz.dataset_service import held_engine_session
 
     renewed: list[str] = []
-    renew = NovaSession._renew
+    renew = LakeSpaceSession._renew
 
-    def recording(self: NovaSession) -> None:
+    def recording(self: LakeSpaceSession) -> None:
         renewed.append(self.principal)
         renew(self)
 
-    monkeypatch.setattr(NovaSession, "_renew", recording)
+    monkeypatch.setattr(LakeSpaceSession, "_renew", recording)
     user = _studio_user()
     async with acting_as(SecurityContext.from_session(user)), held_engine_session(user):
         first = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
@@ -736,7 +736,7 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     nova, gateway_audit
 ) -> None:
     from app.modules.ml_engine.service import ml_engine_service
-    from app.sql_frontend.engine.nova import ModelCreationRefused
+    from app.sql_frontend.engine.lakespace import ModelCreationRefused
 
     async def authorize(user: dict, schema: str | None) -> None:
         await ml_engine_service._authorize_create_model(
@@ -771,7 +771,7 @@ async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
     from unittest.mock import AsyncMock
 
     from app.modules.ml_engine.service import ml_engine_service
-    from app.sql_frontend.engine.nova import ModelCreationRefused
+    from app.sql_frontend.engine.lakespace import ModelCreationRefused
 
     columns = AsyncMock()
     local = AsyncMock()

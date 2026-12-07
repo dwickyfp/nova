@@ -7,20 +7,20 @@ from `backend/` unless marked otherwise.
 
 ## Extension path
 
-Nova owns syntax, meaning, policy, and routing; StarRocks owns physical query
+LakeSpace owns syntax, meaning, policy, and routing; StarRocks owns physical query
 planning and distributed execution. Preserve this direction:
 
 ```text
 grammar -> central parser -> typed AST -> semantic analysis/binding
         -> registered planner -> ordered lowering rules -> execution plan
-        -> executor -> StarRocks or existing Nova service
+        -> executor -> StarRocks or existing LakeSpace service
 ```
 
 - `backend/app/sql_frontend/` is the production extension point.
   `QueryService` owns request lifecycle, sequencing, history, metrics, and
   responses; new statement detection does not belong in service branches.
 - Grammar and generated Python live in `backend/app/sql_dialect/grammar/`.
-  Add syntax in marked Nova regions, register typed AST builders and exact-type
+  Add syntax in marked LakeSpace regions, register typed AST builders and exact-type
   planners, and use the current effect/capability interfaces. Reject duplicate
   registrations and unsupported managed statements rather than forwarding them.
 - Slice executable SQL from source spans. Do not rebuild it with parser
@@ -56,7 +56,7 @@ adapters; do not replace them with another storage or secret system.
 opens sessions with the caller's own login and exposes execution, catalog
 metadata, output schemas, capabilities and the transaction runner.
 `current_engine()` (`selection.py`) returns the engine `LAKESPACE_ENGINE` names:
-StarRocks by default, or Nova over the Rust gateway, which fails closed on an
+StarRocks by default, or LakeSpace over the Rust gateway, which fails closed on an
 incomplete gateway configuration. The port holds no parser, binder or planner logic;
 it receives SQL the frontend has already validated and authorized. New user-data
 engine access goes through `current_engine()`, not `db.user_conn` or a driver

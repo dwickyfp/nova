@@ -100,14 +100,14 @@ _forecast_context = _with_context(_forecast)
 _password_context = _with_context(_password)
 
 
-#: ``sql_dialect`` values the central parser can classify. Nova parses with the
+#: ``sql_dialect`` values the central parser can classify. LakeSpace parses with the
 #: pinned StarRocks grammar only; a session switched to another dialect would
-#: make the engine read statements Nova classified under different syntax.
+#: make the engine read statements LakeSpace classified under different syntax.
 _SUPPORTED_SQL_DIALECTS = frozenset({"starrocks"})
 
 
 def _native_statement_checks(statement: ast.Statement, context: Any = None) -> None:
-    """Refuse native statements Nova would misread or that would mislead the engine."""
+    """Refuse native statements LakeSpace would misread or that would mislead the engine."""
     _stage_paths_end_cleanly(statement)
     _copy_names_a_stage(statement)
     _native_session_settings(statement)
@@ -138,7 +138,7 @@ def _copy_names_a_stage(statement: ast.Statement) -> None:
     )
 
 
-#: Pipe statements Nova runs itself (``app/sql_frontend/pipes.py``).
+#: Pipe statements LakeSpace runs itself (``app/sql_frontend/pipes.py``).
 _PIPE_STATEMENTS = frozenset({
     "CreatePipeStatementContext", "AlterPipeStatementContext", "DropPipeStatementContext",
     "ShowPipeStatementContext", "DescPipeStatementContext",
@@ -148,17 +148,17 @@ _PIPE_STATEMENTS = frozenset({
 def _native_pipe_execution(statement: ast.Statement) -> None:
     """Never forward a pipe statement: the engine must not create or run a pipe.
 
-    Nova runs pipes as their owner role and supplies stage credentials per
+    LakeSpace runs pipes as their owner role and supplies stage credentials per
     run; an engine pipe would run without that role and keep credentials. Pipe
-    statements build a Nova ``PipeStatement``, so one reaching the native path
+    statements build a LakeSpace ``PipeStatement``, so one reaching the native path
     means that registration is missing, and it is refused rather than sent on.
     """
     if type(statement.parsed.statement_context).__name__ in _PIPE_STATEMENTS:
         from app.sql_frontend.errors import CapabilityUnsupportedError
 
         raise CapabilityUnsupportedError(
-            "Pipes are Nova pipes and are not created in the engine. "
-            "Run CREATE PIPE ... AS INSERT INTO <table> SELECT ... FROM @stage/... in Nova."
+            "Pipes are LakeSpace pipes and are not created in the engine. "
+            "Run CREATE PIPE ... AS INSERT INTO <table> SELECT ... FROM @stage/... in LakeSpace."
         )
 
 
@@ -167,11 +167,11 @@ def _native_pipe_execution(statement: ast.Statement) -> None:
 #: does not carry the caller's sign-in and active role, so access policies are
 #: not applied to it as they are to the caller.
 _BACKGROUND_JOB_REFUSALS: dict[str, str] = {
-    # SUBMIT TASK is not refused here: the AST builder makes it a Nova task
+    # SUBMIT TASK is not refused here: the AST builder makes it a LakeSpace task
     # owned by the caller's active role (app.modules.task_orchestration.ddl).
     # CREATE and RESUME ROUTINE LOAD are not refused here: they are planned by
-    # app.sql_frontend.routine_load, which names a Nova Kafka connection, records
-    # the owner role and lets Nova pause the job when that role loses access.
+    # app.sql_frontend.routine_load, which names a LakeSpace Kafka connection, records
+    # the owner role and lets LakeSpace pause the job when that role loses access.
 }
 
 
@@ -179,7 +179,7 @@ def _native_background_jobs(statement: ast.Statement) -> None:
     """Refuse engine background jobs that would not run as the caller.
 
     Stopping, pausing, showing and dropping existing jobs stays available.
-    Nova's ``CREATE TASK`` shares the grammar rule of ``SUBMIT TASK`` and is
+    LakeSpace's ``CREATE TASK`` shares the grammar rule of ``SUBMIT TASK`` and is
     told apart by its first keyword, as the AST builder does.
     """
     parsed = statement.parsed
@@ -242,7 +242,7 @@ def _native_session_settings(statement: ast.Statement, context: Any = None) -> N
             from app.sql_frontend.errors import CapabilityUnsupportedError
 
             raise CapabilityUnsupportedError(
-                "Nova parses StarRocks SQL only; sql_dialect must remain StarRocks"
+                "LakeSpace parses StarRocks SQL only; sql_dialect must remain StarRocks"
             )
     return None
 

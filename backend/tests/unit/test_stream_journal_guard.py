@@ -65,7 +65,7 @@ SOURCE = SourceRecord(
 async def test_sql_naming_a_journal_is_refused_before_the_engine(sql):
     parsed = parse_statement(sql)
     assert names_internal_relation(parsed)
-    refusal = "managed by Nova Streams"  # rebrand-r3f: keep (R3a message)
+    refusal = "managed by LakeSpace Streams"
     with pytest.raises(SemanticError, match=refusal):
         await SQLPlanner().plan(ast_builders.build(parsed), PlanningContext(database="shop"))
 

@@ -9,7 +9,7 @@ and role and would keep storage credentials. Users and the user page:
 
 | Entrypoint | Path |
 | --- | --- |
-| SQL (Workspace, MySQL proxy, task scripts, HTTP `POST /query/execute`) | Pinned grammar rules `createPipeStatement`, `alterPipeStatement`, `dropPipeStatement`, `showPipeStatement`, `descPipeStatement` → `sql_frontend/pipes.py` (`PipeStatement`, `validate_pipe`, `PipePlanner`) → `NovaActionPlan("pipe", PipePayload)` → `FeatureAdapters.pipe_statement` → `modules/pipes/sql.py` → `modules/pipes/control.py` |
+| SQL (Workspace, MySQL proxy, task scripts, HTTP `POST /query/execute`) | Pinned grammar rules `createPipeStatement`, `alterPipeStatement`, `dropPipeStatement`, `showPipeStatement`, `descPipeStatement` → `sql_frontend/pipes.py` (`PipeStatement`, `validate_pipe`, `PipePlanner`) → `LakeSpaceActionPlan("pipe", PipePayload)` → `FeatureAdapters.pipe_statement` → `modules/pipes/sql.py` → `modules/pipes/control.py` |
 | `information_schema.pipes` / `pipe_files` in a query | `FeatureAdapters.execute_engine` → `modules/pipes/sql.py:intercept` renders the caller's visible rows as a typed derived table and runs the caller's SQL over it on the engine |
 | HTTP Pipe API (`/api/v1/pipes`, pre-existing) | Unchanged; it issues the same SQL through `query_service`, so it now drives LakeSpace pipes |
 | Database Explorer (`/explorer/databases/{db}`, pipe detail) | `explorer/repository.py:list_pipes/get_pipe_detail` → `modules/pipes/views.py:explorer_pipes` (caller's role) |
@@ -82,7 +82,7 @@ Inventory: `PG_STORAGE_OWNERSHIP.csv`. These are new PG-native tables with no
    for the next run (no replay without a lookup).
 
 Credentials exist only in run memory and in the SQL sent to the engine. Plans,
-payloads (checked by `NovaActionPlan`), ledger rows, errors, audit and logs
+payloads (checked by `LakeSpaceActionPlan`), ledger rows, errors, audit and logs
 never contain them.
 
 ## Failure and recovery

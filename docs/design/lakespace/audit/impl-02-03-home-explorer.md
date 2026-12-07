@@ -108,7 +108,7 @@ coordinator. The web process then exited during startup:
 
 ```
 app/main.py:184 _serve → current_engine().admin("engine_lifecycle").start()
-app/sql_frontend/engine/nova.py:680 start → self._system.start()
+app/sql_frontend/engine/lakespace.py:680 start → self._system.start()
 app/sql_frontend/engine/admin.py:179 start → db.init_system_pool()
 app/core/database.py:79 init_system_pool → asyncmy.create_pool(...)
 asyncmy OperationalError 2003: Can't connect to MySQL server on 'localhost' (connection refused)

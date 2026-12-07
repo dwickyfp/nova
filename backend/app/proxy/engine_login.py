@@ -33,7 +33,7 @@ from app.modules.access_control.security_context import SecurityContext, Securit
 from app.modules.auth.user_store import LakeSpaceSignIn, RoleNotAssigned, SignInRefused, StoredUser
 from app.proxy.protocol import CLIENT_SSL, SERVER_CAPABILITIES
 from app.sql_frontend.engine import current_engine
-from app.sql_frontend.engine.nova import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 
 if TYPE_CHECKING:
     from app.modules.access_control.data_tokens import TokenBinding

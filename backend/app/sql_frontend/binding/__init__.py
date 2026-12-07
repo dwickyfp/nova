@@ -1,1 +1,1 @@
-"""Metadata resolution requested explicitly by Nova planners."""
+"""Metadata resolution requested explicitly by LakeSpace planners."""

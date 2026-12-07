@@ -506,7 +506,7 @@ class TestExecuteTask:
             database="sales",
             validated_frontend=ExecuteTaskPayload(0, "extract", "sales", "etl"),
         )
-        assert "Nova sign-in" in (proxy.error or "")  # rebrand-r3f: keep (R3a message)
+        assert "LakeSpace sign-in" in (proxy.error or "")
         graph_repo.create_graph_run.assert_not_awaited()
 
     def test_script_and_python_tasks_follow_the_owner_role(self):
@@ -1335,40 +1335,40 @@ class TestDropTask:
         assert analysis.requires_confirmation and analysis.effects.drops_objects
 
     async def test_drops_a_child_and_its_edges(self, drop_repo):
-        from app.modules.task_orchestration.lowering import drop_nova_task
+        from app.modules.task_orchestration.lowering import drop_lakespace_task
 
-        dropped = await drop_nova_task("child", "sales", "etl", ANALYST)
+        dropped = await drop_lakespace_task("child", "sales", "etl", ANALYST)
         assert dropped["id"] == "id_child"
         assert drop_repo.deleted_edges == ["e1"] and drop_repo.deleted_tasks == ["id_child"]
 
     async def test_refuses_a_task_others_depend_on(self, drop_repo):
-        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_nova_task
+        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_lakespace_task
 
         with pytest.raises(TaskLoweringError, match="child run after or finalize root"):
-            await drop_nova_task("root", "sales", "etl", ANALYST)
+            await drop_lakespace_task("root", "sales", "etl", ANALYST)
         assert drop_repo.deleted_tasks == []
 
     async def test_refuses_another_roles_task(self, drop_repo):
-        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_nova_task
+        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_lakespace_task
 
         with pytest.raises(TaskLoweringError, match="activate that role"):
-            await drop_nova_task("theirs", "sales", "etl", ANALYST)
+            await drop_lakespace_task("theirs", "sales", "etl", ANALYST)
 
     async def test_refuses_while_a_run_is_active(self, drop_repo):
-        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_nova_task
+        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_lakespace_task
 
         drop_repo.active["sales.etl.solo"] = [{"id": "r1"}]
         with pytest.raises(TaskLoweringError, match="run in progress"):
-            await drop_nova_task("solo", "sales", "etl", ANALYST)
+            await drop_lakespace_task("solo", "sales", "etl", ANALYST)
 
     async def test_unknown_name_is_not_a_nova_task(self, drop_repo):
-        from app.modules.task_orchestration.lowering import drop_nova_task
+        from app.modules.task_orchestration.lowering import drop_lakespace_task
 
-        assert await drop_nova_task("native_tpl", "sales", "etl", ANALYST) is None
+        assert await drop_lakespace_task("native_tpl", "sales", "etl", ANALYST) is None
 
     async def _run(self, sql, monkeypatch):
         from app.sql_frontend.execution.adapters import FeatureAdapters
-        from app.sql_frontend.planning.execution import DropTaskPayload, NovaActionPlan
+        from app.sql_frontend.planning.execution import DropTaskPayload, LakeSpaceActionPlan
 
         adapters = object.__new__(FeatureAdapters)
         audits: list[dict] = []
@@ -1383,7 +1383,7 @@ class TestDropTask:
         target = semantics_registry.validate(
             statement, SimpleNamespace(database="sales", schema="etl")
         )
-        plan = NovaActionPlan(
+        plan = LakeSpaceActionPlan(
             ActionKind.DROP_TASK,
             action_payload(ActionKind.DROP_TASK, 0, target),
             analysis.effects,

@@ -29,7 +29,7 @@ from app.sql_frontend.ast.statements import CatalogStatement
 from app.sql_frontend.context import PlanningContext
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import CatalogPayload, NovaActionPlan
+from app.sql_frontend.planning.execution import CatalogPayload, LakeSpaceActionPlan
 from app.sql_frontend.planning.planner import SQLPlanner
 from app.sql_frontend.security import decode_security
 from app.storage.secrets import SecretValue, _parse_secret_payload
@@ -370,7 +370,7 @@ async def test_create_connection_plans_a_credential_free_action():
         "ENDPOINT = 'pg:5432/shop' SECRET = 'aws://nova/pg' COMMENT = 'Shop'"
     )
     assert isinstance(statement, CatalogStatement)
-    assert isinstance(plan, NovaActionPlan)
+    assert isinstance(plan, LakeSpaceActionPlan)
     payload = plan.payload
     assert isinstance(payload, CatalogPayload)
     assert (payload.operation, payload.name, payload.connector_type) == (
