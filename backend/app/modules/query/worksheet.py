@@ -14,6 +14,11 @@ from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.analysis import AnalyzedStatement
 from app.sql_frontend.engine.port import EngineSession
 
+#: What the SQL Workspace sends, and ``list_schemas`` offers, when no schema
+#: is chosen. It is not a schema name: the session keeps the database's
+#: current schema.
+NO_SCHEMA = "default"
+
 
 @dataclass
 class WorksheetResult:
@@ -70,7 +75,7 @@ async def run_worksheet(
     async with engine.connect_as_caller(
         identity.principal, "", database=database, identity=identity
     ) as session:
-        analysis = await session.prepare_worksheet(sql, schema)
+        analysis = await session.prepare_worksheet(sql, None if schema == NO_SCHEMA else schema)
         database, schema = analysis.database, analysis.schema
 
         def refused(message: str, code: str, stmt: AnalyzedStatement | None = None):

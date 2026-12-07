@@ -1601,9 +1601,20 @@ impl LakeSpaceSession {
             }
             Statement::Show(show) => {
                 let tables = self.readable_tables().await?;
+                let usable = if show.kind == ["DATABASES"] {
+                    self.usable_databases().await?
+                } else {
+                    vec![]
+                };
                 let (database, schema) = self.current();
-                let batch = discovery::show(show, (&database, &schema), &tables, self.show_limit)
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                let batch = discovery::show(
+                    show,
+                    (&database, &schema),
+                    &tables,
+                    &usable,
+                    self.show_limit,
+                )
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
             Statement::Describe(Describe::Object(kind, name)) => {
@@ -2128,6 +2139,27 @@ impl LakeSpaceSession {
             ),
         )
         .with_hint("use a role that is granted the privilege"))
+    }
+
+    /// The served databases the active role holds `USAGE` on, granted or
+    /// through ownership, in name order. A session without a policy
+    /// provider lists none here: `SHOW DATABASES` then shows the databases
+    /// of the tables it reads.
+    async fn usable_databases(&self) -> Result<Vec<String>> {
+        let (Some(provider), Some(role)) = (&self.policy, self.role.as_deref()) else {
+            return Ok(vec![]);
+        };
+        let mut names = self.ctx.catalog_names();
+        names.retain(|d| !d.starts_with("lakespace$"));
+        names.sort();
+        let mut usable = vec![];
+        for name in names {
+            let database = policy::Securable::Database(name.clone());
+            if policy::holds(provider.as_ref(), role, policy::Privilege::Usage, &database).await? {
+                usable.push(name);
+            }
+        }
+        Ok(usable)
     }
 
     /// Whether the active role may create an ML model in the current schema:

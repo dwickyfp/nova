@@ -185,7 +185,6 @@ that section is updated when the redesign branch is rebased.
   with the same script. Contracts that are not live yet (engine error codes,
   Flight metadata, engine env) change without aliases. Runtime env vars use a
   hard cut that refuses to start on old `NOVA_*` names, with no fallback.
-  The only alias is a one-release `novaduck` shim for saved notebooks. <!-- rebrand-r3c: keep -->
 - History is not rewritten: applied migrations, reports, ticket IDs
   (`NOVA-<n>`), protocol document IDs (`NOVA-TXN-002`) and `NSQL-*` registry
   IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) and the

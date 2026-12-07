@@ -16,7 +16,6 @@ from uuid import uuid4
 import redis.asyncio as aioredis
 
 from app.common.audit import write_audit_log
-from app.core import legacy_redis_keys
 from app.core.config import settings
 from app.core.metadata_runtime import metadata_db
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
@@ -317,11 +316,8 @@ def _date(value: Any) -> datetime | None:
 async def job_session_id(client: aioredis.Redis, job_id: str) -> str | None:
     key = f"{_SESSION_KEY_PREFIX}{job_id}"
     value = await client.get(key)
-    if value is None:
-        await legacy_redis_keys.adopt(client, key)
-        value = await client.get(key)
     return value.decode() if isinstance(value, bytes) else value
 
 
 async def clear_job_session(client: aioredis.Redis, job_id: str) -> None:
-    await client.delete(*legacy_redis_keys.with_legacy(f"{_SESSION_KEY_PREFIX}{job_id}"))
+    await client.delete(f"{_SESSION_KEY_PREFIX}{job_id}")

@@ -141,6 +141,9 @@ gateway on the disposable catalog stack (`engine/catalog-stack`, Polaris and
 MinIO) and loads the tables into Iceberg with `CREATE TABLE ... AS SELECT`
 from the generated Parquet. It then runs the 22 TPC-H queries through Flight
 SQL, one session and one statement at a time: one cold pass, then warm passes.
+The engine runs dbgen's query text with two spellings in LakeSpace's own form
+(`DATE_PART(year, t)` for `EXTRACT(YEAR FROM t)`, `SUBSTRING(s, a, n)` for
+`SUBSTRING(s FROM a FOR n)`), as TPC-H allows for minor syntax variants.
 The same queries also run over the Parquet files as the gateway's static
 tables. DuckDB answers every query over the same files, and each result is
 recorded as a match, a match with rows tied on the sort keys in another order,

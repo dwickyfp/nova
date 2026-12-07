@@ -11,6 +11,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use arrow::array::{Array, ArrayRef, Int32Array, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use async_trait::async_trait;
+use datafusion::catalog::MemoryCatalogProvider;
 use datafusion::common::TableReference;
 use datafusion::datasource::MemTable;
 use lakespace_sql::ErrorCode;
@@ -21,8 +22,9 @@ use lakespace_sql::plan::ddl::{
 };
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
-/// `builder` may create schemas in `nova` and drop `nova.staging`;
-/// `reader` holds no DDL privilege. Every role reads every table.
+/// `builder` may create schemas in `nova`, drop `nova.staging` and use the
+/// empty database `lake`; `reader` holds no DDL privilege. Every role reads
+/// every table.
 #[derive(Debug)]
 struct Grants;
 
@@ -51,6 +53,7 @@ impl PolicyProvider for Grants {
         Ok(match (role, privilege) {
             ("builder", Privilege::Create) => object == &Securable::Database("nova".into()),
             ("builder", Privilege::Drop) => object == &staging || object == &public,
+            ("builder", Privilege::Usage) => object == &Securable::Database("lake".into()),
             _ => false,
         })
     }
@@ -132,6 +135,9 @@ fn session(role: &str, hook: Arc<Recorder>) -> LakeSpaceSession {
             Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
         )
         .unwrap();
+    // A served database without tables, as `lake` is on a fresh install.
+    s.context()
+        .register_catalog("lake", Arc::new(MemoryCatalogProvider::new()));
     s.set_policy_provider(Arc::new(Grants));
     s.set_role(role);
     s.set_table_ddl(hook);
@@ -321,4 +327,25 @@ fn create_schema_leaves_the_warning_its_hook_returns() {
     let (out, notice, _) = run("builder", "create schema early");
     out.unwrap();
     assert_eq!(notice, None);
+}
+
+/// `SHOW DATABASES` lists a database the role holds `USAGE` on even when it
+/// reads no table there (a new, empty database), and not one it cannot use.
+#[test]
+fn show_databases_lists_the_empty_databases_a_role_may_use() {
+    let names = |role: &str| -> Vec<String> {
+        let (out, _, _) = run(role, "show databases");
+        let batches = out.unwrap();
+        batches
+            .iter()
+            .flat_map(|b| {
+                let names = b.column(0).as_any().downcast_ref::<StringArray>().unwrap();
+                (0..names.len())
+                    .map(|i| names.value(i).to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    assert_eq!(names("builder"), ["lake", "nova"]);
+    assert_eq!(names("reader"), ["nova"]);
 }

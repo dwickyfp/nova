@@ -75,7 +75,7 @@ names = [
 
 [[phases]]
 id = "R3e"
-done = false
+done = true
 scope = "Remove the one-release novaduck shim (docker/notebook-runtime/compat/novaduck.py) and the lines marked rebrand-r3c: keep that serve it."
 names = [
   '(?<![A-Za-z0-9])novaduck(?![A-Za-z0-9])',
@@ -103,7 +103,7 @@ names = [
 
 [[phases]]
 id = "R5d"
-done = false
+done = true
 scope = "Remove the one-release read of Redis keys written under nova: (backend/app/core/legacy_redis_keys.py and its callers) and the notebook key sweep (backend/app/modules/notebooks/runtime/key_sweep.py)."
 names = [
   '\blegacy_redis_keys\b',
@@ -149,8 +149,8 @@ names = [
 
 [[phases]]
 id = "R2a"
-done = false
-scope = "Remaining engine source, fixtures and test vocabulary outside the physical W5 identifiers."
+done = true
+scope = "Remaining engine code names outside the physical W5 identifiers (scripts/rebrand/r2a-engine-identifiers.py): the session field, error adapters and session variables named nova become lakespace, and the Flight metadata keys nova.warning and nova.rows_affected become lakespace.*. The physical catalog nova, Polaris names, nova.changes, and the keys nova.table_uuid and nova.schema_id (read by the backend gateway client, renamed with it) wait for W5."
 paths = ["engine/**"]
 names = ['\bNova\b']
 
