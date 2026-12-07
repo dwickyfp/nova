@@ -346,6 +346,7 @@ async def test_open_lakespace_session_signs_one_identity_and_opens_its_session(
         ("(SELECT 1)", True),
         ("DESC t", True),
         ("LIST @sales.public.landing/orders", True),
+        ("GET @sales.public.landing/orders/q4.csv", True),
         ("INSERT INTO t VALUES (1)", False),
         ("USE sales", False),
         ("", False),
