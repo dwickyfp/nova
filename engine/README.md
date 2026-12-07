@@ -117,8 +117,10 @@ in one JSON file, kept outside Git with the deployment's other files:
   `reason`, `kid` and `jti` of a
   refused assertion, and for Spark Connect `protocol` (`spark_connect`),
   `operation_id` (the client's operation ID) and `plan_digest` (SHA-256 of
-  the plan as sent). A record never holds a password, a token, an
-  assertion, a statement's text or a value it reads.
+  the plan as sent), and `statement_text`, a statement's literal-free text
+  (every value `?`; absent when the audit does not show the statement). A
+  record never holds a password, a token, an assertion, a statement's text as
+  written or a value it reads or writes.
 - `metrics_listen` serves Prometheus metrics at `GET /metrics` (text format
   0.0.4): `lakespace_gateway_statements_total{role,outcome}`,
   `lakespace_gateway_statement_errors_total{role,code}`, the latency histogram

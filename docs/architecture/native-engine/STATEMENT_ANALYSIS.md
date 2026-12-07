@@ -234,6 +234,49 @@ is checked by the gateway's unit tests and read by the Python client's
 `analyze_expressions_reads_semantic_expressions_for_a_session` covers a signed-in
 session, a malformed request and an unauthenticated one.
 
+## Column references
+
+`AnalyzeStatements` with `"bind": true` and `"references": true` adds
+`references` to each query that binds: one entry per table it reads, with the
+table's full name and `columns`, the columns of it the query uses in the
+select list, a filter, a join, a grouping, an ordering or a subquery, with
+`*` expanded. They come from the plan, not from names: the gateway plans the
+query as the session's active role, authorizes it as a run would, narrows each
+scan to the columns used above it (DataFusion's projection pass) and reads the
+scans, before row access and masking policies apply, so a policy's own
+columns are never reported (`LakeSpaceSession::column_references`). An output
+alias is not a column: `SELECT salary AS name` uses `salary`.
+
+It fails closed. `references` without `bind` is `INVALID_ARGUMENT`. A query
+the role may not run carries its binding `error` and no `references`. A query
+over a view (whose expansion would name what the view reads) or a stage
+carries `references_error` instead of a partial list. A scan the projection
+pass does not narrow is reported with every column of its table. The agent's
+`table_query` check compares these lists with its bound tables and columns.
+Tests: the gateway's `analyze.rs` `reference_tests`.
+
+## Literal-free audit text
+
+`lakespace_sql::audit_text::literal_free` gives one statement's text with
+every value written `?`: numbers, strings of any quoting, `TRUE`, `FALSE`,
+`NULL` and parameters. Comments and whitespace become one space each; a
+`GRANT` or `REVOKE` keeps its text up to `TO` or `FROM` and hides the
+grantee. These are the rules of the app's display
+(`monitoring/audit_projection.py`). It answers nothing ("Statement hidden")
+for text over 8,192 bytes, text that is not exactly one statement, a statement
+other than a query, `INSERT`, `UPDATE`, `DELETE`, `GRANT`, `REVOKE` or
+`EXPLAIN`, one that carries a credential or names a stage, and any token it
+does not know whose text holds a quote or a digit.
+
+The `AnalyzeAuditText` Flight action applies it to stored text:
+`lakespace-audit-text-request/1` with `statements` (at most 512) answers
+`lakespace-audit-text/1` with one text or `null` per statement, in order.
+It is syntax only, so the syntax analysis service may ask it, and the audit
+records the body's SHA-256 and the number of statements. The gateway's
+`statement` audit record also carries `statement_text`, the literal-free text
+of the statement it ran, when there is one. Tests: `audit_text.rs` and the
+gateway's `reference_tests`.
+
 ## Join discovery
 
 The `AnalyzeJoins` Flight action reads the column equalities between named
@@ -279,7 +322,7 @@ It signs in with a `service` assertion with the purpose `syntax_analysis` and
 the role `syntax_analysis` (`LAKESPACE_SYNTAX_ANALYSIS_ROLE`), which holds no
 privilege. The gateway needs one named active role on every session; this one
 grants nothing. On a session of that purpose, the gateway answers only
-`AnalyzeExpressions`, `AnalyzeJoins` and `CloseSession`. It refuses every other Flight and
+`AnalyzeExpressions`, `AnalyzeJoins`, `AnalyzeAuditText` and `CloseSession`. It refuses every other Flight and
 Spark Connect request with `PERMISSION_DENIED` and an audit record with the
 reason `syntax_analysis_only`. The engine bootstrap adds the service to the
 operator policy file when the file does not name it. A governance script holds
@@ -328,7 +371,7 @@ gateway path with the app grammar disabled.
 ## Local parse paths kept until step 11
 
 Checked against the source on 7 December 2026, after the LakeSpace redesign
-branch (#618): apart from the two paths in the "Needs a gateway answer" row
+branch (#618): apart from the two paths in the "The gateway answers" row
 below, every consumer that runs on the LakeSpace engine asks `analyze`,
 `AnalyzeExpressions`, `AnalyzeAutopilotQuery` or `VerifySemanticQuery`. "Allow
 for this chat" scopes (`assistant/chat_grants.scopes_as_caller`) and a task
@@ -343,7 +386,7 @@ grammar is deleted at W5 step 11 for one of these reasons.
 | Only on the app's own StarRocks executor or planner | `streams/sql.py`, `task_orchestration/lowering.py`, `task_orchestration/ddl.py` and `stream_when.compile_when` (LakeSpace task DDL comes from the `task` and `task_alter` details), `query/dialect/`, the destructive-confirmation parse in `sql_pipeline.py` (LakeSpace callers turn the check off or confirm), held worksheet runs and remembered settings (`worksheet_session.py`; a LakeSpace script discards remembered state) |
 | StarRocks data or tools that retire with StarRocks | Ranger policy migration tokenizer, AI function UDF comparison (R9), the legacy catalog lineage harvester and drain (sealed before the switch), the Migration Connector's `FILES()` allowance, Autopilot patched-FE acceptance, the `ai_usage.py` lexer (LakeSpace counts `AI_FUNCTION` audit events) |
 | R8 | `pipes/definition.py`, `sql.py`, `storage.py`, `views.py`: pipes run on the gateway through `pipes/gateway.py` |
-| Needs a gateway answer before step 11 (Lane A); parses on both engines and fails closed | The bound-column check of an agent's `table_query` (`agents/tools/table_query.py`): it needs every column reference, in any clause, resolved to its table, and `analyze` reports relations and output columns only. A statement the grammar cannot read is refused, and the query itself runs in the caller's gateway session, which authorizes it. The literal-free audit statement display (`monitoring/audit_projection.py`): it masks stored audit text when an administrator reads it, with no session of the statement's author, and the gateway records no literal-free text. Text the lexer cannot read shows **Statement hidden** |
+| The gateway answers; the app still parses on both engines until it switches (Lane B), and fails closed | The bound-column check of an agent's `table_query` (`agents/tools/table_query.py`): `AnalyzeStatements` with `bind` and `references` reports, per table a query reads, the columns of it the query uses in any clause, resolved by the planner as the active role after the query is authorized, before row access and masking policies apply (`LakeSpaceSession::column_references`). A query over a view or a stage, or one the role may not run, carries `references_error` instead; a scan the planner cannot narrow reports every column. The literal-free audit statement display (`monitoring/audit_projection.py`): `AnalyzeAuditText` returns each stored statement's literal-free text, or `null` for **Statement hidden**, by the display's rules (`lakespace_sql::audit_text`), syntax only, with no session of the statement's author; the gateway's `statement` audit record carries the same `statement_text` |
 | Only on engines that do not analyse statements | `assistant/chat_grants.call_scopes` (LakeSpace: `scopes_as_caller`), `task_orchestration/router._grammar_table_uses` (LakeSpace: `_gateway_table_uses`) |
 | Imports a name model or helper only; parses nothing | `agents/resources.py` (the `TableName` model and system schema names; columns come from the engine's catalog provider), `viz/calculated.py` (the backtick quoting helper) |
 | Load, not call | The API and the MySQL proxy import the grammar at start through the StarRocks engine adapter and `sql_frontend/parameters.py`; `warm_parser` runs only on StarRocks |
