@@ -258,7 +258,10 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 if result["state"] != "succeeded":
                     result["refusal"] = await _load_as_owner(stage, table)
                 assert (result["state"], result["owner"], result["role"]) == (
-                    "succeeded", "alice", "sales_etl"), result
+                    "succeeded", "alice", "sales_etl"), (
+                    f"run {result['state']} ({result.get('error_code')}) as "
+                    f"{result['owner']} under {result['role']}; the same load in alice's "
+                    f"session: {result.get('refusal')}")
                 count = await rows(f"SELECT count(*) AS n FROM {table}")
                 assert str(count[0]["n"]) == expected
             ids = await rows(f"SELECT id FROM {table} ORDER BY id")
