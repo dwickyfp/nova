@@ -18,7 +18,7 @@
 #
 # Images come from a run of the Release images workflow (.github/workflows/
 # images.yml) for this machine's architecture: LAKESPACE_IMAGES_RUN=<run id>,
-# or the newest successful run on the current branch. --build builds them
+# or the newest successful run on main (LAKESPACE_IMAGES_BRANCH). --build builds them
 # locally with BuildKit instead (the gateway is a release Rust build: slow,
 # and its build cache needs several GiB; it is pruned after each build).
 #
@@ -68,9 +68,9 @@ load_images() {
   local run=${LAKESPACE_IMAGES_RUN:-} sha tag image tmp
   if [[ -z $run ]]; then
     run=$(gh run list -R "$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
-      --workflow images.yml --branch "$(git -C "$repo" branch --show-current)" \
+      --workflow images.yml --branch "${LAKESPACE_IMAGES_BRANCH:-main}" \
       --status success --limit 1 --json databaseId -q '.[0].databaseId')
-    [[ -n $run ]] || die "no successful Release images run on this branch; set LAKESPACE_IMAGES_RUN or use --build"
+    [[ -n $run ]] || die "no successful Release images run on ${LAKESPACE_IMAGES_BRANCH:-main}; set LAKESPACE_IMAGES_RUN or use --build"
   fi
   sha=$(gh run view "$run" --json headSha -q .headSha)
   tag=${sha:0:12}
