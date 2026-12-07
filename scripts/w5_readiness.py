@@ -281,6 +281,9 @@ def ci_runs(path: str, repo: Repo, ci: str) -> tuple[bool, str]:
         return True, "the unit suite"
     if name in ci:
         return True, "named in CI"
+    module = path.removeprefix("backend/").removesuffix(".py").replace("/", ".")
+    if re.search(rf"-m {re.escape(module)}\b", ci):
+        return True, "run as a module in CI"
     markers = set(re.findall(r"pytest\.mark\.(\w+)", repo.read(path)))
     if "engine" in markers and "tests/integration -m engine" in ci:
         return True, "the engine integration job"
