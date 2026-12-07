@@ -1,6 +1,6 @@
 ---
 title: Connections and external catalogs
-description: Add a LakeSpace (internal) catalog by name, or connect a PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data; connect Kafka for continuous loads.
+description: Add a LakeSpace (internal) catalog by name, or connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data; connect Kafka for continuous loads.
 ---
 
 ## What it is
@@ -15,7 +15,7 @@ description: Add a LakeSpace (internal) catalog by name, or connect a PostgreSQL
 A **LakeSpace (internal)** catalog needs no connection: LakeSpace stores its
 data itself. See [Add a LakeSpace (internal) catalog](#add-a-lakespace-internal-catalog).
 
-LakeSpace can build external catalogs from **PostgreSQL**, **Snowflake** and
+LakeSpace can build external catalogs from **StarRocks**, **PostgreSQL**, **Snowflake** and
 **Iceberg** (REST catalog) connections. A **Kafka** connection backs no
 catalog: [routine loads](/docs/sql/routine-load-from-kafka) read topics from it
 into LakeSpace tables. Iceberg has its own page:
@@ -95,12 +95,14 @@ creates nothing. Ask an administrator to set it up.
 ## Add a source and its catalog in one step
 
 1. In **Database Explorer**, click **Add catalog**.
-2. Choose the source type: **PostgreSQL**, **Snowflake**, or **Iceberg**.
+2. Choose the source type: **StarRocks**, **PostgreSQL**, **Snowflake**, or
+   **Iceberg**.
 3. Type a **Catalog name**, for example `sales_pg`.
 4. Under **Connection**, pick an existing connection, or choose
    **New PostgreSQL connection** (or the type you picked) and fill in:
    - **Connection name**;
-   - the address: for PostgreSQL, **Host**, **Port**, and **Database**; for Snowflake,
+   - the address: for StarRocks, **FE host** and **Query port**; for
+     PostgreSQL, **Host**, **Port**, and **Database**; for Snowflake,
      **Account**, **Database**, **Warehouse**, and optionally **Role**; for
      Iceberg, **Catalog URI** and optionally **Warehouse**, **Storage
      endpoint** and **Storage region**;

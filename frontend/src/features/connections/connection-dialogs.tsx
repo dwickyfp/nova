@@ -584,8 +584,8 @@ type CatalogChoice = SourceType | typeof INTERNAL_CATALOG.type
 
 /**
  * Add a catalog. LakeSpace (internal), the default, takes a name only: the
- * platform's own catalog and storage hold its data. A PostgreSQL, Snowflake,
- * or Iceberg catalog reads another system: reuse a connection of that type,
+ * platform's own catalog and storage hold its data. A StarRocks, PostgreSQL,
+ * Snowflake, or Iceberg catalog reads another system: reuse a connection of that type,
  * or register one in the same step.
  */
 export function AddCatalogDialog({
@@ -758,7 +758,7 @@ export function AddCatalogDialog({
               id='catalog-name'
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={internal ? 'sales' : `sales_${{ postgres: 'pg', snowflake: 'sf', iceberg: 'ice' }[type as string] ?? 'ext'}`}
+              placeholder={internal ? 'sales' : `sales_${{ postgres: 'pg', snowflake: 'sf', iceberg: 'ice' }[type as string] ?? 'sr'}`}
               aria-invalid={name !== '' && !nameValid}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && internal) void handleCreate()

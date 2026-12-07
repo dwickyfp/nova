@@ -207,18 +207,18 @@ describe('AddCatalogDialog', () => {
     await expect.element(page.getByRole('button', { name: 'Add catalog' })).toBeDisabled()
   })
 
-  it('offers LakeSpace first, then PostgreSQL, Snowflake and Iceberg, and no StarRocks', async () => {
+  it('offers LakeSpace first, then StarRocks, PostgreSQL, Snowflake and Iceberg', async () => {
     await render(<AddCatalogDialog open onOpenChange={() => {}} connections={[]} />)
     const labels = (await page.getByRole('radio').all()).map((radio) =>
       radio.element().getAttribute('id'),
     )
     expect(labels).toEqual([
       'catalog-source-internal',
+      'catalog-source-starrocks',
       'catalog-source-postgres',
       'catalog-source-snowflake',
       'catalog-source-iceberg',
     ])
-    await expect.element(page.getByRole('radio', { name: 'StarRocks' })).not.toBeInTheDocument()
   })
 
   it('registers a new connection, then the catalog over it', async () => {
