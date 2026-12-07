@@ -802,7 +802,7 @@ describe('QA scale', { timeout: 90_000 }, () => {
     // condition instead of a fixed time keeps the test about the behaviour, not the machine's speed.
     await expect.poll(() => open === 0 && drawn() + waiting() === 150, { timeout: 15_000 }).toBe(true)
     // Every widget is laid out; only the rows near the screen draw and query.
-    expect(screen.container.querySelectorAll('.nova-dataviz-canvas > [data-element-id]')).toHaveLength(150)
+    expect(screen.container.querySelectorAll('.lakespace-dataviz-canvas > [data-element-id]')).toHaveLength(150)
     const first = drawn()
     expect(first).toBeLessThan(60)
     expect(drawn() + waiting()).toBe(150)
@@ -859,7 +859,7 @@ describe('QA scale', { timeout: 90_000 }, () => {
       await expect.poll(() => screen.container.querySelectorAll('[data-testid="kpi-value"]').length, { timeout: 15_000 }).toBe(kpis)
       await expect.poll(() => [...screen.container.querySelectorAll<HTMLElement>('[role="img"]')]
         .filter(node => getInstanceByDom(node)).length, { timeout: 15_000 }).toBe(bars)
-      const items = [...screen.container.querySelectorAll<HTMLElement>('.nova-dataviz-canvas > [data-element-id]')]
+      const items = [...screen.container.querySelectorAll<HTMLElement>('.lakespace-dataviz-canvas > [data-element-id]')]
       expect(items).toHaveLength(sheet.widgets.length)
       // Every chart on screen belongs to this page; no other page's chart is drawn.
       const ids = new Set(sheet.widgets.map(widget => widget.widget_id))
@@ -901,11 +901,11 @@ describe('QA scale', { timeout: 90_000 }, () => {
 
 // ---- The assistant's pointer --------------------------------------------------------------------
 
-const neva = (detail: NativeDashboardActivity) => window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_ACTIVITY, { detail }))
+const astro = (detail: NativeDashboardActivity) => window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_ACTIVITY, { detail }))
 const propose = (widget_ids: string[], extra: Partial<NativeDashboardActivity> = {}) =>
-  neva({ kind: 'proposed', tool_call_id: 'call-1', dashboard_id: DASHBOARD, action: 'change', widget_ids, page_id: PAGE, state: 'saving', ...extra } as NativeDashboardActivity)
-const pointer = () => document.querySelector<HTMLElement>('[data-neva-pointer]')
-const nevaStatus = (screen: Awaited<ReturnType<typeof mount>>) => screen.getByTestId('neva-status').element().textContent
+  astro({ kind: 'proposed', tool_call_id: 'call-1', dashboard_id: DASHBOARD, action: 'change', widget_ids, page_id: PAGE, state: 'saving', ...extra } as NativeDashboardActivity)
+const pointer = () => document.querySelector<HTMLElement>('[data-astro-pointer]')
+const astroStatus = (screen: Awaited<ReturnType<typeof mount>>) => screen.getByTestId('astro-status').element().textContent
 const motion = (value: '' | 'reduce') => (cdp() as unknown as { send(method: string, params?: object): Promise<unknown> })
   .send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
 
@@ -934,24 +934,24 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     expect(tip.right).toBeLessThanOrEqual(target.right)
     expect(tip.top + tip.height / 2).toBeGreaterThanOrEqual(target.top)
     expect(tip.top + tip.height / 2).toBeLessThan(target.top + 24)
-    expect(item(BAR_WIDGET).dataset.nevaTarget).toBe('saving')
-    expect(item(KPI_WIDGET).dataset.nevaTarget).toBeUndefined()
+    expect(item(BAR_WIDGET).dataset.astroTarget).toBe('saving')
+    expect(item(KPI_WIDGET).dataset.astroTarget).toBeUndefined()
     // The assistant acts without asking: no approval wait, it is saving at once.
     expect(pointer()!.textContent).toBe('Astro · Saving…')
     expect(pointer()!.getAttribute('aria-hidden')).toBe('true')
-    expect(nevaStatus(screen)).toBe('Astro is saving: change “Revenue by region”.')
+    expect(astroStatus(screen)).toBe('Astro is saving: change “Revenue by region”.')
     expect(screen.container.textContent).not.toContain('approval')
     // Saved: the label follows, and the pointer leaves after the save.
-    neva({ kind: 'status', tool_call_id: 'call-1', state: 'saved' })
+    astro({ kind: 'status', tool_call_id: 'call-1', state: 'saved' })
     await expect.poll(() => pointer()?.textContent).toBe('Astro · Saved')
-    expect(nevaStatus(screen)).toBe('Astro saved its change: change “Revenue by region”.')
+    expect(astroStatus(screen)).toBe('Astro saved its change: change “Revenue by region”.')
     await expect.poll(() => pointer(), { timeout: 4000 }).toBeNull()
     // A new chart has no widget yet: the pointer goes below what is there.
     propose([], { tool_call_id: 'call-2', action: 'add' } as Partial<NativeDashboardActivity>)
     await expect.poll(() => pointer()?.dataset.arrived).toBe('true')
     await wait(800)
     expect(pointer()!.getBoundingClientRect().top).toBeGreaterThan(item(BAR_WIDGET).getBoundingClientRect().bottom - 16)
-    expect(nevaStatus(screen)).toBe('Astro is saving: add a chart.')
+    expect(astroStatus(screen)).toBe('Astro is saving: add a chart.')
   })
 
   it('NDV-AGENT-014: a save that fails shows Not saved, never Saved, and changes nothing', async () => {
@@ -960,13 +960,13 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     const before = calls.length
     propose([KPI_WIDGET])
     await expect.poll(() => pointer()?.textContent).toBe('Astro · Saving…')
-    neva({ kind: 'status', tool_call_id: 'call-1', state: 'failed' })
-    await expect.poll(() => pointer()?.dataset.nevaPointer).toBe('failed')
+    astro({ kind: 'status', tool_call_id: 'call-1', state: 'failed' })
+    await expect.poll(() => pointer()?.dataset.astroPointer).toBe('failed')
     expect(pointer()!.textContent).toBe('Astro · Not saved')
-    expect(item(KPI_WIDGET).dataset.nevaTarget).toBe('failed')
-    expect(nevaStatus(screen)).toBe('Astro could not save its change (change “Units sold”). Nothing was changed.')
+    expect(item(KPI_WIDGET).dataset.astroTarget).toBe('failed')
+    expect(astroStatus(screen)).toBe('Astro could not save its change (change “Units sold”). Nothing was changed.')
     // A late "saved" for the same call cannot turn a failure into a success.
-    neva({ kind: 'status', tool_call_id: 'call-1', state: 'saved' })
+    astro({ kind: 'status', tool_call_id: 'call-1', state: 'saved' })
     await wait(200)
     expect(pointer()!.textContent).toBe('Astro · Not saved')
     expect(screen.container.textContent).not.toContain('Astro · Saved')
@@ -974,9 +974,9 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     expect(calls.slice(before).filter(call => call.method !== 'GET' && !call.url.endsWith('/query'))).toEqual([])
     // A stopped change says so too.
     propose([KPI_WIDGET], { tool_call_id: 'call-2' })
-    neva({ kind: 'status', tool_call_id: 'call-2', state: 'stopped' })
+    astro({ kind: 'status', tool_call_id: 'call-2', state: 'stopped' })
     await expect.poll(() => pointer()?.textContent).toBe('Astro · Stopped')
-    expect(nevaStatus(screen)).toBe("Astro's change was not made (change “Units sold”). Nothing was changed.")
+    expect(astroStatus(screen)).toBe("Astro's change was not made (change “Units sold”). Nothing was changed.")
   })
 
   it('NDV-AGENT-016 / NDV-A11Y-003: with reduced motion the pointer appears in place and its state is still announced', async () => {
@@ -992,8 +992,8 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     expect(pointer()!.style.opacity).toBe('')
     const target = item(KPI_WIDGET).getBoundingClientRect()
     expect(pointer()!.getBoundingClientRect().right).toBeLessThanOrEqual(target.right)
-    expect(nevaStatus(screen)).toContain('Astro is saving: change “Units sold”')
-    expect(screen.getByTestId('neva-status').element().getAttribute('role')).toBe('status')
+    expect(astroStatus(screen)).toContain('Astro is saving: change “Units sold”')
+    expect(screen.getByTestId('astro-status').element().getAttribute('role')).toBe('status')
     // Without the preference the same pointer glides in from the side.
     await motion('')
     propose([KPI_WIDGET], { tool_call_id: 'call-2' })
@@ -1015,7 +1015,7 @@ describe('QA assistant pointer', { timeout: 30_000 }, () => {
     field.select()
     await userEvent.keyboard('Quarterly')
     propose([BAR_WIDGET])
-    neva({ kind: 'status', tool_call_id: 'call-1', state: 'saving' })
+    astro({ kind: 'status', tool_call_id: 'call-1', state: 'saving' })
     await userEvent.keyboard(' sales')
     await expect.poll(() => pointer()?.textContent).toBe('Astro · Saving…')
     propose([KPI_WIDGET], { tool_call_id: 'call-2' })

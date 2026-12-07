@@ -22,7 +22,7 @@ const result: DatasetQueryResult = {
 }
 
 describe('NDV-STORE-007 offline report', () => {
-  it('holds static values and inline images only, with no Nova endpoint, script or token', async () => {
+  it('holds static values and inline images only, with no LakeSpace endpoint, script or token', async () => {
     const image = await printImage(chart, result, 480, 280)
     expect(image).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
     const html = reportHtml({

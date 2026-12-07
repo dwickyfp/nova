@@ -4,7 +4,7 @@
 import { Linter } from 'eslint'
 import type { Linter as LinterTypes } from 'eslint'
 import { describe, expect, it } from 'vitest'
-import { novaPlugin } from '../../eslint.design-system.js'
+import { lakespacePlugin } from '../../eslint.design-system.js'
 
 /**
  * The predicate test beside this one covers A2's exemption shape. This one
@@ -24,8 +24,8 @@ const linter = new Linter()
 const config: LinterTypes.Config[] = [
   {
     files: ['**/*.ts'],
-    plugins: { nova: novaPlugin },
-    rules: { 'nova/semantic-tokens-features': 'error' },
+    plugins: { lakespace: lakespacePlugin },
+    rules: { 'lakespace/semantic-tokens-features': 'error' },
   },
 ]
 
@@ -34,7 +34,7 @@ const lint = (code: string) =>
 
 const errors = (code: string) =>
   lint(code).filter(
-    (message) => message.ruleId === 'nova/semantic-tokens-features'
+    (message) => message.ruleId === 'lakespace/semantic-tokens-features'
   )
 
 describe('design-system gate: literal controls still fail', () => {
@@ -162,14 +162,14 @@ describe('design-system gate: A4 LakeSpace type scale', () => {
   const typeConfig: LinterTypes.Config[] = [
     {
       files: ['**/*.{ts,tsx}'],
-      plugins: { nova: novaPlugin },
-      rules: { 'nova/type-scale': 'error' },
+      plugins: { lakespace: lakespacePlugin },
+      rules: { 'lakespace/type-scale': 'error' },
     },
   ]
   const typeErrors = (code: string) =>
     linter
       .verify(code, typeConfig, 'src/components/probe.ts')
-      .filter((message) => message.ruleId === 'nova/type-scale')
+      .filter((message) => message.ruleId === 'lakespace/type-scale')
 
   it.each([
     'font-semibold',
@@ -209,7 +209,7 @@ describe('design-system gate: A4 LakeSpace type scale', () => {
         typeConfig,
         'src/components/theme-switch.tsx'
       )
-      .filter((message) => message.ruleId === 'nova/type-scale')
+      .filter((message) => message.ruleId === 'lakespace/type-scale')
     expect(messages).toHaveLength(1)
   })
 })

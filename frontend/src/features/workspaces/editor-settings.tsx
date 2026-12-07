@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 /** How the SQL editor looks for this person, kept in this browser. */
 export type EditorSettings = { fontSize: number; wordWrap: boolean; lineNumbers: boolean };
 
-const KEY = "nova.workspaces.editor-settings";
+const KEY = "lakespace.workspaces.editor-settings";
 const DEFAULTS: EditorSettings = { fontSize: 11, wordWrap: true, lineNumbers: true };
 const SIZES = [11, 12, 13, 14, 16];
 const listeners = new Set<() => void>();

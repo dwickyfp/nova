@@ -31,7 +31,7 @@ import { useDatavizCapability } from "./use-dataviz-capability";
 import { artifactsApi, type DraftPublication } from "../runtime/artifacts/api";
 
 /**
- * **Add to Dataviz** for one result. Rendered only when Nova's server resolver
+ * **Add to Dataviz** for one result. Rendered only when LakeSpace's server resolver
  * says the result is supported and the active role may author; otherwise it
  * renders nothing, so unsupported views keep their plain card.
  */
@@ -42,7 +42,7 @@ export function AddToDatavizButton({
   locator: DatavizLocator | null;
   className?: string;
 }) {
-  // A result Nova has not stored yet (still streaming, read-only views) has
+  // A result LakeSpace has not stored yet (still streaming, read-only views) has
   // nothing to verify, so it asks nothing and shows nothing.
   return locator ? <AddToDatavizAction locator={locator} className={className} /> : null;
 }
@@ -169,7 +169,7 @@ export function AddToDatavizDialog({
       const destination = { dashboardId: result.dashboard_id, workspaceId: result.workspace_id };
       window.dispatchEvent(new CustomEvent(NATIVE_DASHBOARD_OPEN, { detail: destination }));
       try {
-        localStorage.setItem("nova.dataviz.native.open", JSON.stringify(destination));
+        localStorage.setItem("lakespace.dataviz.native.open", JSON.stringify(destination));
       } catch {
         // The open Dataviz tab already switched; a reload starts on the list.
       }

@@ -1,6 +1,6 @@
 /**
  * Saves the chart on screen as a PNG: the chart's SVG drawn on a canvas at
- * twice its size over the surface colour, so it reads the same outside Nova.
+ * twice its size over the surface colour, so it reads the same outside LakeSpace.
  */
 import { readToken } from "@/lib/read-token";
 

@@ -12,9 +12,9 @@ import {
   SearchX,
 } from 'lucide-react'
 import { api } from '@/lib/api-client'
-import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
-import { choiceOf, defineNevaCapability } from '@/features/assistant/surface-registry'
-import { safeNevaSql } from '@/features/workspaces/neva-feedback'
+import { useAstroSurface } from '@/features/assistant/astro-surface-hook'
+import { choiceOf, defineAstroCapability } from '@/features/assistant/surface-registry'
+import { safeAstroSql } from '@/features/workspaces/astro-feedback'
 import { formatDateTime, formatNumber, truncate } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -114,7 +114,7 @@ function downloadCsv(name: string, text: string) {
   link.click()
   URL.revokeObjectURL(url)
 }
-/** Status values Neva may set; FAILED is shown as the page's ERROR status. */
+/** Status values Astro may set; FAILED is shown as the page's ERROR status. */
 const QUERY_STATUS_FILTERS = ['', 'SUCCESS', 'ERROR', 'FAILED'] as const
 
 /**
@@ -185,7 +185,7 @@ export function MonitoringQueryHistory({
   const items = historyQuery.data?.items ?? []
   const total = historyQuery.data?.total ?? 0
   const selectedQuery = items.find((item) => item.log_id === expandedRow)
-  const { askNeva } = useNevaSurface({
+  const { askAstro } = useAstroSurface({
     id: 'monitoring.query_history', route: '/monitoring/queries', title: 'Query history',
     context: () => ({
       entity: selectedQuery ? {
@@ -193,13 +193,13 @@ export function MonitoringQueryHistory({
         metadata: { status: selectedQuery.status, durationMs: selectedQuery.duration_ms },
       } : undefined,
       selection: selectedQuery ? {
-        type: 'query', ids: [selectedQuery.log_id], text: safeNevaSql(selectedQuery.sql_text),
+        type: 'query', ids: [selectedQuery.log_id], text: safeAstroSql(selectedQuery.sql_text),
       } : undefined,
       execution: selectedQuery ? {
         type: 'query', executionId: selectedQuery.query_id || selectedQuery.log_id,
         status: selectedQuery.status === 'ERROR' ? 'error' : 'success',
         errorMessage: selectedQuery.error_message
-          ? safeNevaSql(selectedQuery.error_message) ?? 'Error details omitted.'
+          ? safeAstroSql(selectedQuery.error_message) ?? 'Error details omitted.'
           : null,
         elapsedMs: selectedQuery.duration_ms,
         rowCount: selectedQuery.rows_affected,
@@ -211,11 +211,11 @@ export function MonitoringQueryHistory({
       },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.refresh', risk: 'safe', argsSchema: z.object({}),
         execute: () => historyQuery.refetch({ throwOnError: true }),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.set_filter', risk: 'safe',
         argsSchema: z.object({ filter: z.enum(['status', 'user', 'database', 'search']), value: z.string().max(160) }),
         execute: ({ filter, value }) => {
@@ -229,7 +229,7 @@ export function MonitoringQueryHistory({
           setExpandedRow(null)
         },
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.select', risk: 'safe', argsSchema: z.object({ id: z.string().min(1).max(160) }),
         execute: ({ id }) => {
           if (!items.some((item) => item.log_id === id)) throw new Error('Query is not in the current list')
@@ -382,7 +382,7 @@ export function MonitoringQueryHistory({
             variant='outline'
             size='sm'
             onClick={() =>
-              void askNeva(
+              void askAstro(
                 selectedQuery
                   ? 'Explain why this query failed or took so long.'
                   : 'Show only failed queries here.'

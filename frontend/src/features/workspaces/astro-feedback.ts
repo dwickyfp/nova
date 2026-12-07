@@ -1,4 +1,4 @@
-import { MAX_NEVA_SQL_CHARS as MAX_SQL_CHARS } from "@/features/assistant/app-context";
+import { MAX_ASTRO_SQL_CHARS as MAX_SQL_CHARS } from "@/features/assistant/app-context";
 import type { QueryResponse } from "./types";
 
 const MAX_ERROR_CHARS = 1_000;
@@ -20,7 +20,7 @@ export type WorkspaceExecutionFeedback = {
   eventPayload: Record<string, string | number | boolean>;
 };
 
-export function safeNevaSql(sql: string): string | undefined {
+export function safeAstroSql(sql: string): string | undefined {
   const trimmed = sql.trim();
   if (
     !trimmed ||
@@ -32,9 +32,9 @@ export function safeNevaSql(sql: string): string | undefined {
   return trimmed;
 }
 
-/** The open file as written for Neva, or nothing when it is too long or secret. */
-export function editorTextForNeva(sql: string): string | undefined {
-  return safeNevaSql(sql) === undefined ? undefined : sql;
+/** The open file as written for Astro, or nothing when it is too long or secret. */
+export function editorTextForAstro(sql: string): string | undefined {
+  return safeAstroSql(sql) === undefined ? undefined : sql;
 }
 
 /** Replace only the statement still occupying the attachment's recorded lines. */
@@ -82,8 +82,8 @@ function safeErrorMessage(message: string): string {
     : trimmed.slice(0, MAX_ERROR_CHARS);
 }
 
-/** Return only the execution evidence Neva needs; result rows stay in the workspace. */
-export function summarizeQueryForNeva(
+/** Return only the execution evidence Astro needs; result rows stay in the workspace. */
+export function summarizeQueryForAstro(
   executionId: string,
   sql: string,
   results: QueryResponse[],
@@ -115,7 +115,7 @@ export function summarizeQueryForNeva(
       .slice(0, MAX_RESULT_COLUMNS)
       .map((name) => ({ name: name.slice(0, 128) })),
   };
-  const safeSql = failed || noResult ? safeNevaSql(sql) : undefined;
+  const safeSql = failed || noResult ? safeAstroSql(sql) : undefined;
   return {
     execution,
     eventType: failed || noResult ? "query_failed" : "query_completed",

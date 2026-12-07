@@ -134,7 +134,7 @@ describe("AssistantComposer", () => {
     expect(upload.calls[1].options.signal?.aborted).toBe(true);
   });
 
-  it("refuses a file type Neva cannot read and says why", async () => {
+  it("refuses a file type Astro cannot read and says why", async () => {
     const onSendMessage = vi.fn();
     const { getByLabelText, getByRole } = await render(
       <AssistantComposer onSendMessage={onSendMessage} />,

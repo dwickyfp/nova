@@ -276,7 +276,7 @@ async def test_skill_author_is_embedded_without_creating_or_selecting_user_agent
     first = await studio_router.ensure_skill_author({"username": "alice"})
     second = await studio_router.ensure_skill_author({"username": "alice"})
     assert first.agent_id == second.agent_id
-    assert first.agent_id == "nova-skill-author"
+    assert first.agent_id == "lakespace-skill-author"
     assert first.default_tools == []
     assert first.owner_name == "alice"
     create.assert_not_awaited()

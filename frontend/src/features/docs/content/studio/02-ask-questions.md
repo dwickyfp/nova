@@ -251,7 +251,7 @@ At the top of an open chat:
   for example "the last 7 days up to today".
 - **Comparing periods**: name both periods, such as "June 2025 and July 2025",
   "this week against last week", or ask for "the trend by month". When the
-  agent cannot read a comparison, it says "Nova could not compare those
+  agent cannot read a comparison, it says "LakeSpace could not compare those
   periods as asked" and asks you to name both periods. A comparison with no
   period at all ("week over week" on its own) gets "A comparison needs a
   period to compare". After a query that cannot run as planned, the agent

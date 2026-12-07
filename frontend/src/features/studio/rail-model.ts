@@ -47,4 +47,4 @@ export function reasoningPreview(body: string, live: boolean): string {
 }
 
 /** Window event that opens the rail holding a step and brings the step into view. */
-export const REVEAL_STEP_EVENT = "nova:reveal-step";
+export const REVEAL_STEP_EVENT = "lakespace:reveal-step";

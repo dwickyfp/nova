@@ -74,7 +74,7 @@ const fileState: Record<string, string> = { FINISHED: 'Loaded', LOADING: 'Loadin
 export function PipeDetail({ node, detail }: { node: ExplorerNode; detail: PipeDetailResponse }) {
   const [tab, setTab] = useState<PipeTab>('insights')
   const [busy, setBusy] = useState(false)
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   const queryClient = useQueryClient()
   const epoch = useAuthStore((state) => state.securityEpoch)
   const zone = browserZone()
@@ -206,7 +206,7 @@ export function PipeDetail({ node, detail }: { node: ExplorerNode; detail: PipeD
                       <Button
                         variant='ghost'
                         size='sm'
-                        onClick={() => void askNeva(`The pipe ${qualified} could not load ${error.file_name}: ${error.message ?? ''} How do I fix it?`)}
+                        onClick={() => void askAstro(`The pipe ${qualified} could not load ${error.file_name}: ${error.message ?? ''} How do I fix it?`)}
                       >
                         <MessageSquare />
                         Ask Astro

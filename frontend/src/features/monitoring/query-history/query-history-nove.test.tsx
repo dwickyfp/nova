@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AssistantProvider } from '@/features/assistant'
 import { MonitoringQueryHistory } from './index'
 
-describe('Query History Neva action', () => {
+describe('Query History Astro action', () => {
   afterEach(() => vi.restoreAllMocks())
 
   it('maps the copilot failed status action to the history API ERROR filter', async () => {

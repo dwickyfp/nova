@@ -27,7 +27,7 @@ export function StudioArtifacts({
           dashboardId={open.dashboardId}
           workspaceId={open.workspaceId}
           onBack={() => setOpen(null)}
-          onAskNeva={onAsk}
+          onAskAstro={onAsk}
           onCrumbsChange={onCrumbsChange}
         />
       </div>

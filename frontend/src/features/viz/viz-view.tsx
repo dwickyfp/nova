@@ -27,7 +27,7 @@ import type { PresModel } from "./types";
 
 /**
  * VizView draws a presentation model the viz core computed: marks
- * (bar, line, area, circle, pie, text) with their encodings, on Nova tokens.
+ * (bar, line, area, circle, pie, text) with their encodings, on LakeSpace tokens.
  * It never fetches and never parses SQL; it renders what the core decided.
  *
  * Data draws in the neutral --viz-mark/--viz-line; only the mark the view's

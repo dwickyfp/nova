@@ -24,15 +24,15 @@ export {
   useAssistantPanelProps,
   type SelectedModel,
 } from "./assistant-provider";
-export { useNevaSurface } from "./neva-surface-hook";
-export { defineNevaCapability } from "./surface-registry";
+export { useAstroSurface } from "./astro-surface-hook";
+export { defineAstroCapability } from "./surface-registry";
 export type {
-  NevaClientCapability,
-  NevaSurfaceDefinition,
-  NevaSuggestedAction,
-  NevaCapabilityRisk,
+  AstroClientCapability,
+  AstroSurfaceDefinition,
+  AstroSuggestedAction,
+  AstroCapabilityRisk,
 } from "./surface-registry";
-export type { NevaAppContext, NevaSurfaceContext, NevaApplicationEvent, NevaEventInput } from "./app-context";
+export type { AstroAppContext, AstroSurfaceContext, AstroApplicationEvent, AstroEventInput } from "./app-context";
 export {
   assistantCollapsedToPersist,
   clampAssistantWidth,

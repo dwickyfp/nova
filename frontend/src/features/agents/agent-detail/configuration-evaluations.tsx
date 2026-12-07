@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
+import { useAstroSurface } from '@/features/assistant/astro-surface-hook'
 import { SectionHeading } from '@/features/intelligence/lake-kit'
 import {
   LakeEmpty,
@@ -132,7 +132,7 @@ export function AgentEvaluations({ agentId }: { agentId: string }) {
     onError: (error: Error) => toast.error(error.message),
   })
 
-  const { askNeva } = useNevaSurface({
+  const { askAstro } = useAstroSurface({
     id: 'agents.evaluations',
     route: `/agents/${agentId}`,
     title: 'Agent evaluations',
@@ -287,7 +287,7 @@ export function AgentEvaluations({ agentId }: { agentId: string }) {
             <Button
               variant='ghost'
               size='sm'
-              onClick={() => void askNeva(`Why did the test question "${focus.prompt}" not pass for this agent, and what should change in its instructions?`)}
+              onClick={() => void askAstro(`Why did the test question "${focus.prompt}" not pass for this agent, and what should change in its instructions?`)}
             >
               <MessageSquare />
               Ask Astro why

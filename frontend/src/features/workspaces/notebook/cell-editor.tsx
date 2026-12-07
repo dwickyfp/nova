@@ -5,7 +5,7 @@ import sql from "highlight.js/lib/languages/sql";
 import python from "highlight.js/lib/languages/python";
 import { useTheme } from "@/context/theme-provider";
 import { cn } from "@/lib/utils";
-import { applyNovaCellTheme } from "../monaco-theme";
+import { applyLakeSpaceCellTheme } from "../monaco-theme";
 import type { CellKind } from "./types";
 
 type MonacoEditor = Parameters<OnMount>[0];
@@ -83,7 +83,7 @@ export function CellEditor({
     const pageDark = document.documentElement.classList.contains("dark");
     if (appliedDark.current === pageDark) return;
     appliedDark.current = pageDark;
-    setThemeName(applyNovaCellTheme(monaco, pageDark));
+    setThemeName(applyLakeSpaceCellTheme(monaco, pageDark));
   }, []);
 
   useEffect(() => {

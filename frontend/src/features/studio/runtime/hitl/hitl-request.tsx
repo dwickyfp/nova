@@ -93,7 +93,7 @@ export function HitlRequest({
         aria-labelledby={titleId}
         data-testid="hitl-request"
         data-kind={part.kind}
-        className="nova-chat-item flex flex-col gap-3"
+        className="lakespace-chat-item flex flex-col gap-3"
       >
         <p id={titleId} className="type-body-prose text-foreground break-words">
           {request.title}
@@ -127,7 +127,7 @@ export function HitlRequest({
     // Waiting for the request itself (it follows its part on the stream), or a
     // replayed request whose run is gone: nothing can be answered here.
     return answerable ? (
-      <p className="nova-chat-item inline-flex items-center gap-1.5 type-body text-muted-foreground" role="status">
+      <p className="lakespace-chat-item inline-flex items-center gap-1.5 type-body text-muted-foreground" role="status">
         <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
         Preparing a question for you…
       </p>
@@ -138,7 +138,7 @@ export function HitlRequest({
   const negative = part.status === "denied" || part.status === "refused";
   const summary = part.summary || DEFAULT_SUMMARY[part.status];
   return (
-    <div className="nova-chat-item" data-testid="hitl-summary" data-status={part.status}>
+    <div className="lakespace-chat-item" data-testid="hitl-summary" data-status={part.status}>
       <button
         type="button"
         className="inline-flex max-w-full items-start gap-1.5 rounded-md py-0.5 text-start type-body text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:hover:text-muted-foreground"

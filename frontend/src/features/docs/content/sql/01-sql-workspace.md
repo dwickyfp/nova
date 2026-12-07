@@ -467,12 +467,12 @@ Expressions are allowed, and several settings can go in one run:
 ```sql
 SET query_mem_limit = 10 * 1024 * 1024 * 1024;
 SET sql_mode = 'PIPES_AS_CONCAT';
-SELECT @@query_mem_limit, 'Nova' || ' SQL' AS joined;
+SELECT @@query_mem_limit, 'LakeSpace' || ' SQL' AS joined;
 ```
 
 ```text
 @@query_mem_limit  joined
-10737418240        Nova SQL
+10737418240        LakeSpace SQL
 ```
 
 Other settings from the StarRocks documentation work the same way, for example
@@ -592,12 +592,12 @@ COMMIT;
 ```
 
 - If a run ends with the transaction still open, LakeSpace rolls it back and the
-  last result says `The run ended with a transaction still open, so Nova rolled
+  last result says `The run ended with a transaction still open, so LakeSpace rolled
   it back and kept none of its changes. End the transaction with COMMIT in the
   same run to keep them.`
 - If a statement inside the transaction fails, the run stops there and LakeSpace
   rolls the transaction back. The failed result adds `A statement failed inside
-  a transaction, so Nova rolled the transaction back and kept none of its
+  a transaction, so LakeSpace rolled the transaction back and kept none of its
   changes.`
 - Inside one transaction, each table can be written by one statement only, and
   a `SELECT` cannot read a table changed earlier in the same transaction. The
@@ -669,7 +669,7 @@ whoever runs it.
 | `Unknown table 'DB.name'` | The table does not exist in the selected database, or the name is misspelled. |
 | `an object the statement names does not exist or the active role may not use it` | On the LakeSpace engine: a table or other object in the statement is missing, misspelled, or your active role may not use it. LakeSpace gives the same message for each, so it never reveals an object your role cannot see. Nothing ran. Check the name, or switch role or ask for access. |
 | `Invalid SQL: 1:13 Unexpected or missing SQL token ...` | A syntax error. The numbers are the line and column. In a script, nothing runs until every statement is valid. |
-| `The run ended with a transaction still open, so Nova rolled it back ...` | Add `COMMIT` (or `ROLLBACK`) at the end of the same run. |
+| `The run ended with a transaction still open, so LakeSpace rolled it back ...` | Add `COMMIT` (or `ROLLBACK`) at the end of the same run. |
 | `The remembered setting <name> could not be applied again and was cleared.` | A setting kept from an earlier run is no longer accepted by the engine. Set it again if you still need it. |
 | `This file's stored contents do not match what was saved, so it was not opened. ...` | LakeSpace checks every file and saved version against what was saved. The stored copy was changed or damaged outside LakeSpace, so it is not shown. Ask an administrator to restore it. Other versions of the file may still open. |
 

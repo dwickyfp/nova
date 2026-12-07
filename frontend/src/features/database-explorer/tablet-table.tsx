@@ -190,7 +190,7 @@ export function TabletTablePage({
   /** The desktop panel for a tab other than Insights. */
   children: React.ReactNode
 }) {
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   const facts = [
     kind,
     ...(owner ? [`Owner ${owner}`] : []),
@@ -218,7 +218,7 @@ export function TabletTablePage({
         <button
           type='button'
           className={cn(tapButton, 'border border-input bg-surface text-foreground hover:bg-subtle')}
-          onClick={() => void askNeva(`Explain what ${qualified} holds and how to query it.`)}
+          onClick={() => void askAstro(`Explain what ${qualified} holds and how to query it.`)}
         >
           <Sparkles aria-hidden='true' />
           Ask Astro

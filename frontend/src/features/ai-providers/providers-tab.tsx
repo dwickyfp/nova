@@ -1358,7 +1358,7 @@ export function ProvidersTab({
                   <Label htmlFor='model-alias'>Logical alias</Label>
                   <Input
                     id='model-alias'
-                    placeholder='nova.embedding.default'
+                    placeholder='lakespace.embedding.default'
                     value={modelForm.logical_alias}
                     onChange={(e) =>
                       setModelForm((f) => ({

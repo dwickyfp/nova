@@ -10,14 +10,14 @@ import bash from "highlight.js/lib/languages/bash";
 import { cn } from "@/lib/utils";
 import { CodeCard } from "./code-card";
 import type { TurnContext } from "./stream-client";
-import type { NevaEventInput } from "./app-context";
+import type { AstroEventInput } from "./app-context";
 import type { TableBlock } from "./types";
 import { matchesResultTable } from "./matching-result-table";
 
 /**
  * Markdown renderer for assistant answers. GFM is enabled so the tables and
  * task lists the model can emit render; a strict component map keeps every
- * element on Nova's semantic tokens instead of a global `prose` stylesheet,
+ * element on LakeSpace's semantic tokens instead of a global `prose` stylesheet,
  * which the design-system gate does not allow to carry raw palette classes.
  *
  * Only the languages the assistant actually produces are registered, so the
@@ -37,8 +37,8 @@ const RUNNABLE_LANGUAGES = new Set(["sql", "mysql"]);
 type MarkdownContextValue = {
   offline?: boolean;
   runContext?: TurnContext;
-  onExecutionEvent?: (event: NevaEventInput) => void;
-  onFixWithNeva?: (prompt: string) => void;
+  onExecutionEvent?: (event: AstroEventInput) => void;
+  onFixWithAstro?: (prompt: string) => void;
   representedTables?: TableBlock[];
 };
 const MarkdownContext = createContext<MarkdownContextValue>({});
@@ -48,13 +48,13 @@ function CodeBlock({
   language,
   runContext,
   onExecutionEvent,
-  onFixWithNeva,
+  onFixWithAstro,
 }: {
   code: string;
   language: string;
   runContext?: TurnContext;
-  onExecutionEvent?: (event: NevaEventInput) => void;
-  onFixWithNeva?: (prompt: string) => void;
+  onExecutionEvent?: (event: AstroEventInput) => void;
+  onFixWithAstro?: (prompt: string) => void;
 }) {
   const normalized = language.toLowerCase();
   const html = useMemo(() => {
@@ -76,7 +76,7 @@ function CodeBlock({
       runContext={runContext}
       runnable={RUNNABLE_LANGUAGES.has(normalized)}
       onExecutionEvent={onExecutionEvent}
-      onFixWithNeva={onFixWithNeva}
+      onFixWithAstro={onFixWithAstro}
     />
   );
 }
@@ -176,7 +176,7 @@ export const Markdown = memo(function Markdown({
   className,
   runContext,
   onExecutionEvent,
-  onFixWithNeva,
+  onFixWithAstro,
   representedTables,
   offline,
 }: {
@@ -184,8 +184,8 @@ export const Markdown = memo(function Markdown({
   className?: string;
   /** Context a SQL code card's Run button executes against. */
   runContext?: TurnContext;
-  onExecutionEvent?: (event: NevaEventInput) => void;
-  onFixWithNeva?: (prompt: string) => void;
+  onExecutionEvent?: (event: AstroEventInput) => void;
+  onFixWithAstro?: (prompt: string) => void;
   representedTables?: TableBlock[];
   offline?: boolean;
 }) {
@@ -193,11 +193,11 @@ export const Markdown = memo(function Markdown({
     () => ({
       runContext,
       onExecutionEvent,
-      onFixWithNeva,
+      onFixWithAstro,
       representedTables,
       offline,
     }),
-    [runContext, onExecutionEvent, onFixWithNeva, representedTables, offline],
+    [runContext, onExecutionEvent, onFixWithAstro, representedTables, offline],
   );
 
   return (

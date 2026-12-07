@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 describe("useAssistantTurn", () => {
-  it("parses only Neva UI action previews", () => {
+  it("parses only Astro UI action previews", () => {
     expect(
       uiActionFromPreview(
         "call_ui_operation",

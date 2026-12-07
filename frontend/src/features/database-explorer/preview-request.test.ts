@@ -9,7 +9,7 @@ describe('previewRequest', () => {
     })
   })
 
-  it('keeps Nova tables in their database context', () => {
+  it('keeps LakeSpace tables in their database context', () => {
     expect(previewRequest('default_catalog', 'analytics', 'orders')).toEqual({
       sql: 'SELECT * FROM `analytics`.`orders` LIMIT 10',
       database: 'analytics',

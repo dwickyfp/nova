@@ -78,7 +78,7 @@ function load(
 }
 
 /**
- * Whether Nova's server resolver allows adding this result to Dataviz.
+ * Whether LakeSpace's server resolver allows adding this result to Dataviz.
  *
  * Only the server decides; the card shows **Add to Dataviz** when ``can_add``
  * is true and nothing at all otherwise (no badge, no disabled button).

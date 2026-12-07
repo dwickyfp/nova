@@ -3,7 +3,7 @@ import Editor, { type Monaco } from '@monaco-editor/react'
 import { Button } from '@/components/ui/button'
 import { SearchableSelect } from '@/components/ui/searchable-select'
 import { useTheme } from '@/context/theme-provider'
-import { applyNovaSqlTheme } from '@/features/workspaces/monaco-theme'
+import { applyLakeSpaceSqlTheme } from '@/features/workspaces/monaco-theme'
 import { useAuthStore } from '@/stores/auth-store'
 import type { SqlSelection } from './contracts'
 import { useDatasetDatabases } from './dataset-source-queries'
@@ -18,7 +18,7 @@ export function DatasetSqlEditor({ source, disabled, onChange }: {
   const { resolvedTheme } = useTheme()
   const monaco = useRef<Monaco | null>(null)
   useEffect(() => {
-    if (monaco.current) applyNovaSqlTheme(monaco.current, resolvedTheme === 'dark')
+    if (monaco.current) applyLakeSpaceSqlTheme(monaco.current, resolvedTheme === 'dark')
   }, [resolvedTheme])
 
   return <div className='min-w-0 space-y-3'>
@@ -34,8 +34,8 @@ export function DatasetSqlEditor({ source, disabled, onChange }: {
         </div>
         : !databases.data?.length ? <p role='status' className='type-body text-muted-foreground'>No databases are available with your current role.</p> : null}
     <div className='h-64 min-w-0 overflow-hidden rounded-md border'>
-      <Editor language='sql' defaultValue={source.sql} height='100%' theme={resolvedTheme === 'dark' ? 'nova-dark' : 'nova-light'}
-        beforeMount={instance => { monaco.current = instance; applyNovaSqlTheme(instance, resolvedTheme === 'dark') }}
+      <Editor language='sql' defaultValue={source.sql} height='100%' theme={resolvedTheme === 'dark' ? 'lakespace-dark' : 'lakespace-light'}
+        beforeMount={instance => { monaco.current = instance; applyLakeSpaceSqlTheme(instance, resolvedTheme === 'dark') }}
         onChange={sql => onChange({ ...source, sql: sql ?? '' })}
         options={{ ariaLabel: 'Dataset SQL', automaticLayout: true, readOnly: disabled,
           minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false,

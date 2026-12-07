@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef } from "react";
 import { z } from "zod";
-import { defineNevaCapability, useNevaSurface } from "@/features/assistant";
+import { defineAstroCapability, useAstroSurface } from "@/features/assistant";
 import { buildRewriteHunks, type ProposedRewrite } from "@/features/assistant/query-attach";
 import type { CellKind, NotebookCell } from "./types";
 import type { NotebookModel } from "./use-notebook";
 
-/** A cell Neva proposed, waiting for the person to accept or dismiss it. */
+/** A cell Astro proposed, waiting for the person to accept or dismiss it. */
 export type CellProposal = {
   id: string;
   /** The cell to replace, or the one to insert below. */
@@ -40,7 +40,7 @@ function proposalFor(
   if (args.mode === "replace" && before === args.source && target?.kind === args.kind) {
     throw new Error("The cell already has this code.");
   }
-  const id = `neva-cell-${crypto.randomUUID()}`;
+  const id = `astro-cell-${crypto.randomUUID()}`;
   return {
     id,
     targetCellId: target?.id ?? "",
@@ -60,13 +60,13 @@ function proposalFor(
 }
 
 /**
- * Registers the open notebook with Neva: what it holds, which cell is
- * selected, the runtime and the last result, plus the two page actions Neva
+ * Registers the open notebook with Astro: what it holds, which cell is
+ * selected, the runtime and the last result, plus the two page actions Astro
  * may take — propose a cell (the person reviews it) and move to a cell.
  * Rendered only once the notebook loaded, so it is the newest surface and
  * takes over from the Workspace's SQL surface while the notebook is open.
  */
-export function NotebookNevaSurface({
+export function NotebookAstroSurface({
   notebookId,
   title,
   model,
@@ -87,7 +87,7 @@ export function NotebookNevaSurface({
   modelRef.current = model;
   const capabilities = useMemo(
     () => [
-      defineNevaCapability({
+      defineAstroCapability({
         name: "notebook.propose_cell",
         risk: "draft",
         argsSchema: z
@@ -101,7 +101,7 @@ export function NotebookNevaSurface({
           .strict(),
         execute: (args) => onPropose(proposalFor(modelRef.current.cells, args)),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "notebook.focus_cell",
         risk: "safe",
         argsSchema: z.object({ cell_id: z.string().min(1).max(64) }).strict(),
@@ -120,7 +120,7 @@ export function NotebookNevaSurface({
   const activeRun = active ? model.runs[active.id] : undefined;
   const failedCells = model.cells.filter((cell) => model.runs[cell.id]?.status === "failed");
 
-  const { publishEvent, askNeva } = useNevaSurface({
+  const { publishEvent, askAstro } = useAstroSurface({
     id: "workspace.notebook",
     route: "/workspaces",
     title,
@@ -159,7 +159,7 @@ export function NotebookNevaSurface({
       view: {
         summary: {
           runtime: model.runtime.status,
-          novaDataRole: model.runtime.active_role ?? null,
+          lakespaceDataRole: model.runtime.active_role ?? null,
           cellKind: active?.kind ?? null,
           cellTitle: active?.title ?? null,
           resultName: active?.name ?? null,
@@ -180,7 +180,7 @@ export function NotebookNevaSurface({
     ],
   });
 
-  // Each finished cell becomes an event Neva can refer to ("the last error").
+  // Each finished cell becomes an event Astro can refer to ("the last error").
   const published = useRef<Record<string, string>>({});
   useEffect(() => {
     for (const [cellId, run] of Object.entries(model.runs)) {
@@ -199,8 +199,8 @@ export function NotebookNevaSurface({
   }, [model.runs, publishEvent]);
 
   useEffect(() => {
-    registerAsk((prompt) => void askNeva(prompt));
-  }, [askNeva, registerAsk]);
+    registerAsk((prompt) => void askAstro(prompt));
+  }, [askAstro, registerAsk]);
 
   return null;
 }

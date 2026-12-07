@@ -46,8 +46,8 @@ import {
   toneFor,
 } from '@/features/monitoring/components/lake-kit'
 import { api } from '@/lib/api-client'
-import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
-import { choiceOf, defineNevaCapability } from '@/features/assistant/surface-registry'
+import { useAstroSurface } from '@/features/assistant/astro-surface-hook'
+import { choiceOf, defineAstroCapability } from '@/features/assistant/surface-registry'
 import { CreateRoleDialog } from './role-dialogs'
 
 // ---------------------------------------------------------------------------
@@ -95,7 +95,7 @@ const ROLE_TYPE_FILTERS = ['', 'Built-in', 'Custom'] as const
 
 function roleDescription(role: RoleSummary, detail?: RoleDetail) {
   if (role.is_protected) return 'Full control. Cannot be changed or dropped.'
-  if (role.description && role.description !== 'Managed by Nova') return role.description
+  if (role.description && role.description !== 'Managed by LakeSpace') return role.description
   const parents = detail?.members.parent_roles ?? []
   if (parents.length) return `Granted to ${parents.join(', ')}`
   return role.is_builtin ? 'Built-in role' : 'Custom role'
@@ -134,17 +134,17 @@ export function RolesPage() {
   })
 
   const roles = rolesData ?? []
-  const { askNeva } = useNevaSurface({
+  const { askAstro } = useAstroSurface({
     id: 'roles.list', route: '/roles', title: 'Roles',
     context: () => ({
       view: { filters: { type: typeFilter }, filterOptions: { type: ROLE_TYPE_FILTERS }, search },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.refresh', risk: 'safe', argsSchema: z.object({}),
         execute: () => refetch({ throwOnError: true }),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.set_filter', risk: 'safe',
         argsSchema: z.object({ filter: z.enum(['type', 'search']), value: z.string().max(120) }),
         execute: ({ filter, value }) => {
@@ -152,7 +152,7 @@ export function RolesPage() {
           else setSearch(value)
         },
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.select', risk: 'safe', mayChangeSurface: true,
         argsSchema: z.object({ id: z.string().min(1).max(160) }),
         execute: ({ id }) => {
@@ -247,7 +247,7 @@ export function RolesPage() {
               <Button
                 variant='outline'
                 onClick={() =>
-                  void askNeva('Help me find the right role for a user.')
+                  void askAstro('Help me find the right role for a user.')
                 }
               >
                 <MessageSquare />

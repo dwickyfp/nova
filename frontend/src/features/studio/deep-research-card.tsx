@@ -45,7 +45,7 @@ export function DeepResearchCard({
     <section
       aria-label="Deep research"
       aria-live="polite"
-      className="nova-chat-item mb-3 rounded-xl border bg-card px-4 py-3"
+      className="lakespace-chat-item mb-3 rounded-xl border bg-card px-4 py-3"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">

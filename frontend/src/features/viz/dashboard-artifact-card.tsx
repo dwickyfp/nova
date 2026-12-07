@@ -10,7 +10,7 @@ import type { DashboardArtifactBlock } from "./types";
 export function DashboardArtifactCard({ block }: { block: DashboardArtifactBlock }) {
   const navigate = useNavigate();
   return (
-    <div className="nova-chat-item min-w-0">
+    <div className="lakespace-chat-item min-w-0">
       <div className="min-w-0 rounded-xl border bg-card p-4">
         <div className="flex items-start gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">

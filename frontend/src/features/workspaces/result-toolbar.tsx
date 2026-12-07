@@ -50,7 +50,7 @@ export function applyView(result: QueryResponse | null, view: ResultView): Query
 }
 
 /**
- * Compile and execute (RULES 10): a 44×4 bar after the time. Compile is Nova's
+ * Compile and execute (RULES 10): a 44×4 bar after the time. Compile is LakeSpace's
  * own work (parse, bind, policy); execute is the engine round trip; the rest of
  * the track is reading rows. Absent when the run did not report the split.
  */

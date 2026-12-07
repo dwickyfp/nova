@@ -78,7 +78,7 @@ import { NotebookCellView, type CellCommand } from "./cell";
 import type { CellKeyAction } from "./cell-editor";
 import { RuntimeControl } from "./runtime-control";
 import { memoryLabel, useRuntimeMetrics } from "./runtime-metrics";
-import { NotebookNevaSurface, type CellProposal } from "./neva";
+import { NotebookAstroSurface, type CellProposal } from "./astro";
 import { NotebookSidePanel, type SidePanelTab } from "./side-panel";
 import type { CellKind, CellOutput, NotebookCell, RunMode, RuntimeLimits, SqlEngine } from "./types";
 import { insertPoint } from "./insert-point";
@@ -149,9 +149,9 @@ export function NotebookEditor({
   const [shareOpen, setShareOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const lastKey = useRef<{ key: string; at: number } | null>(null);
-  const askNeva = useRef<((prompt: string) => void) | null>(null);
+  const askAstro = useRef<((prompt: string) => void) | null>(null);
   const registerAsk = useCallback((ask: (prompt: string) => void) => {
-    askNeva.current = ask;
+    askAstro.current = ask;
   }, []);
 
   useEffect(() => {
@@ -253,8 +253,8 @@ export function NotebookEditor({
             return next;
           });
           break;
-        case "ask-neva":
-          askNeva.current?.(
+        case "ask-astro":
+          askAstro.current?.(
             runs[cellId]?.status === "failed"
               ? `Explain why cell ${index + 1} failed and propose a fix for it.`
               : `Help me with cell ${index + 1}: explain what it does and suggest an improvement.`,
@@ -626,8 +626,8 @@ export function NotebookEditor({
     [addCell, cells, model, proposal, runCells],
   );
 
-  // A table whose query reads only Nova catalogs can become a Dataviz chart:
-  // the worker checked that Nova runs it (``nova_sql``), and Dataviz confirms
+  // A table whose query reads only LakeSpace catalogs can become a Dataviz chart:
+  // the worker checked that LakeSpace runs it (``nova_sql``), and Dataviz confirms
   // again before showing the button.
   const tableActions = useCallback(
     (cell: NotebookCell, output: Extract<CellOutput, { type: "table" }>) => {
@@ -967,7 +967,7 @@ export function NotebookEditor({
                         chartSource={chartSourceBefore(cells, runs, index + 1)}
                         onInsert={(kind, source) => addCell(kind, index + 1, source)}
                         onAskAstro={() =>
-                          askNeva.current?.(
+                          askAstro.current?.(
                             `Write a new cell to add after cell ${index + 1} of this notebook. Ask me what it should do if that is not clear.`,
                           )
                         }
@@ -1080,7 +1080,7 @@ export function NotebookEditor({
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
-      <NotebookNevaSurface
+      <NotebookAstroSurface
         notebookId={notebookId}
         title={model.title}
         model={model}

@@ -167,7 +167,7 @@ describe("AnswerFooter", () => {
     await render(
       <AnswerFooter
         answer="Answer"
-        model="nova-model"
+        model="lakespace-model"
         tokens={1200}
         inputTokens={1200}
         outputTokens={0}
