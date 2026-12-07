@@ -34,7 +34,7 @@ from app.core.metadata_process import (
 )
 from app.core.redis import session_store
 from app.modules.task_orchestration.process_health import WorkerProcessHeartbeat
-from app.observability.metrics import SERVICE_UP, start_metrics_server
+from app.observability.metrics import set_service_up, start_metrics_server
 from app.worker.supervisor import METRICS_SERVICES, PARENT_PID_ENV, ROLES, supervise_processes
 
 if TYPE_CHECKING:
@@ -322,7 +322,7 @@ async def _run(role: str = "task") -> None:
                 ),
             ))
         finally:
-            SERVICE_UP.labels(service=service).set(0)
+            set_service_up(service, False)
 
 
 async def _run_all() -> None:

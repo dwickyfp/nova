@@ -279,11 +279,14 @@ Role `task` dan `automation` membutuhkan akun impersonasi khusus. Maintenance
 menangani build Search, refresh katalog/News dan pembersihan artifact ML; proses
 HTTP hanya menyimpan permintaan build Search untuk diambil poller.
 
-Profile `app` pada Compose engine menjalankan delapan container worker dengan batas
+Profile `app` pada Compose engine menjalankan tujuh container worker dengan batas
 CPU, memori, PID, dan waktu shutdown masing-masing. Ini masih konfigurasi development,
-bukan Compose produksi satu file yang ditargetkan refactor. `python -m
-app.worker.health ROLE` memeriksa proses lokal dan freshness heartbeat Redis;
-health ini belum membuktikan recovery job atau readiness semua dependency domain.
+bukan Compose produksi satu file yang ditargetkan refactor. Healthcheck container
+`app/worker/health.sh ROLE [--ready]` hanya membaca file health yang ditulis proses
+worker di `/tmp/lakespace-health` (status up, readiness metadata, heartbeat), tanpa
+menjalankan Python; `python -m app.worker.health ROLE` memeriksa hal yang sama lewat
+endpoint metrics. Health ini belum membuktikan recovery job atau readiness semua
+dependency domain.
 Port metrics: task 9102, ML 9106, notebook 9107, automation 9108,
 autopilot 9109, maintenance 9110, outbox 9111. Override port memakai `LAKESPACE_METRICS_<SERVICE>_PORT`, misalnya
 `LAKESPACE_METRICS_ML_WORKER_PORT`. Jangan menjalankan supervisor lokal bersamaan

@@ -330,7 +330,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_task
     secrets: [metadata_login_task, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "task", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "task", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -346,7 +346,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_ml
     secrets: [metadata_login_ml, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "ml", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "ml", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -366,7 +366,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_notebook
     secrets: [metadata_login_notebook, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "notebook", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "notebook", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -385,7 +385,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_automation
     secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "automation", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "automation", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -402,7 +402,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_automation
     secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "autopilot", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "autopilot", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -420,7 +420,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_maintenance
     secrets: [metadata_login_maintenance, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "maintenance", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "maintenance", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -451,7 +451,7 @@ services:
       lakespace-metadata-migrate: { condition: service_completed_successfully }
       lakespace-redis: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "outbox", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "outbox", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3

@@ -87,7 +87,7 @@ from app.modules.viz.studio_publish_router import router as dataviz_router
 from app.modules.workspaces.router import router as workspaces_router
 from app.modules.workspaces.studio_files_router import router as studio_files_router
 from app.observability.http import HTTPMetricsMiddleware, metrics_response
-from app.observability.metrics import PROXY_EXPECTED, SERVICE_UP
+from app.observability.metrics import PROXY_EXPECTED, set_service_up
 from app.sql_frontend.engine import current_engine
 
 logger = logging.getLogger(__name__)
@@ -219,13 +219,13 @@ async def _serve(app: FastAPI, role: str, service: str):
     # The same holds for AI function usage: whichever process the engine calls
     # records what it forwarded.
     llm_usage_flush = asyncio.create_task(llm_gateway.meter.run(autopilot_stop))
-    SERVICE_UP.labels(service=service).set(1)
+    set_service_up(service, True)
     app.state.started = True
     try:
         yield
     finally:
         app.state.started = False
-        SERVICE_UP.labels(service=service).set(0)
+        set_service_up(service, False)
     # Shutdown
     if proxy_server is not None:
         try:

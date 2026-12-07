@@ -47,7 +47,9 @@ internet. PostgreSQL, Redis, Polaris and the object store publish no port.
 
 Every service has a memory and CPU limit, a process limit, rotated logs and
 `no-new-privileges`. Long-running services have a health check and
-`restart: unless-stopped`. Services run as an unprivileged user on a
+`restart: unless-stopped`. No health check imports the application: a worker's
+check only reads the small status file the worker keeps in its `/tmp`, so
+checks cost almost no CPU or memory on any machine. Services run as an unprivileged user on a
 read-only root file system, except these:
 
 - The two PostgreSQL services and Redis start as root and switch to their
@@ -326,6 +328,7 @@ The `Production Compose` job runs on every change under `deploy/`:
   - The state services sit on internal networks only.
   - Every service has limits, rotated logs and `no-new-privileges`. Each
     long-running service has a health check and a restart policy.
+  - No health check imports the application.
   - Services run as non-root on a read-only file system, apart from the
     exceptions listed above.
   - Third-party images are pinned by digest. This repository's images carry
