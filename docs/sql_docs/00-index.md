@@ -30,13 +30,11 @@ No example contains a real storage or user credential. Placeholders (`'K'`, `'S'
 | 05 | `05-ai-functions.md` | `AI_COMPLETE` / `AI_SENTIMENT` / `AI_CLASSIFY` / `AI_SUMMARIZE` / `AI_EXTRACT` / `AI_TRANSLATE` / `AI_FILTER`, their UDF bodies, and the `ai_query()` backing. |
 | 06 | `06-nova-system-tables.md` | `NOVA_SYSTEM` catalog: every table, its key model, and which are queryable from a worksheet. |
 | 07 | `07-query-execution-api.md` | `POST /api/v1/query/execute`, `/explain`, `/history`, the request/response contract, and the multi-statement path. |
-| 08 | `08-native-starrocks-sql.md` | Plain StarRocks SQL that travels through the pipeline untouched. Parts that depend on upstream semantics are marked unverified pending the research comparison. |
 | 09 | `09-guardrails-invariants.md` | The guard patterns, destructive confirmation, credential redaction, and the invariants every document must respect. |
-| 10 | `10-starrocks-reference-comparison.md` | *Owned by the research workstream* — maps each LakeSpace query to its official StarRocks 4.1.4 equivalent. |
 | 11 | `11-query-catalog.md` | *Owned by the research workstream* — the full catalog of queries with sources and confidence. |
 | 12 | [12-functional-test-matrix.md](12-functional-test-matrix.md) | Python/MySQL functional matrix, inventories, strict results, fixtures, live prerequisites, and completion gates. |
 
-Documents `10` and `11` are produced by the StarRocks research workstream and referenced here rather than duplicated. Where a claim in `08` depends on them and they are not yet present, the claim is explicitly marked **unverified**.
+Document `11` is produced by the research workstream and referenced here rather than duplicated. Documents `08` (plain StarRocks SQL) and `10` (StarRocks reference comparison) were removed with the StarRocks engine.
 
 ---
 
@@ -149,8 +147,6 @@ uv run pytest tests/unit/test_sql_guard.py tests/unit/test_sql_guard_bypass.py \
 ```
 
 Set A ⊎ Set B = 8 files, 331 tests. `09-guardrails-invariants.md` also reports "192 passed", but over **a different set** (it adds `test_audit_credential_redaction.py` and `test_defense_in_depth_hardening.py` while dropping some of Set B's files) — that is the other 192 and should not be added to these. Each document states the files it ran.
-
-`08-native-starrocks-sql.md` describes StarRocks-native behaviour that LakeSpace does not re-implement; upstream questions are now cross-referenced to `10-starrocks-reference-comparison.md`, and anything still unanswered is marked `[BELUM TERVERIFIKASI]` there.
 
 ## LakeSpace Streams
 

@@ -48,7 +48,7 @@ Parameter yang mungkin disuntik (`translator.build_files_function`, `sql_pipelin
 - Translator juga dapat menambah `aws.s3.region`, `aws.s3.enable_ssl`, `aws.s3.enable_path_style_access`, `aws.s3.use_aws_sdk_default_behavior`, `aws.s3.use_instance_profile` bila `config.access_key` terisi (`translator.py:70-82`).
 - CSV (auto-detect boto3, `service.py:1209-1217`): `csv.column_separator`, `csv.trim_space`, `csv.skip_header`, `csv.enclose`, `csv.escape`.
 
-**Semantik StarRocks resmi.** `FILES()` adalah table function dengan signature ke-7 argumen (lihat `10-starrocks-reference-comparison.md`). Kolom CSV dapat dirujuk `$1, $2, …` atau `*`. LakeSpace mengganti nama kolom `$1..$n` dengan header CSV yang terdeteksi lewat `result.columns[i] = col_name` (`service.py:358-362`).
+**Semantik StarRocks resmi.** `FILES()` adalah table function dengan signature ke-7 argumen. Kolom CSV dapat dirujuk `$1, $2, …` atau `*`. LakeSpace mengganti nama kolom `$1..$n` dengan header CSV yang terdeteksi lewat `result.columns[i] = col_name` (`service.py:358-362`).
 
 **Batasan/error path:**
 - Stage tidak dikenal → `ValueError("Stage '<name>' not found")` (`translator.py:115`); dicatat sebagai audit ERROR, dan `QueryResult.error` diisi (`service.py:287-313`).
@@ -120,8 +120,6 @@ Daftar: `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRAC
 **Error path bila belum dikonfigurasi.** UDF placeholder mengembalikan `ERROR: <fn> not configured. Set up an alias in AI Providers > Functions tab. Input was: ...` (baris 546-586) sehingga `SELECT` tidak gagal "function not found".
 
 **Keamanan:** `api_key` disimpan terenkripsi (`common/crypto.encrypt`, `ai_ml/service.py:148`) dan **tidak pernah** dikembalikan plaintext ke API (`_mask_api_key`, `list_providers`). UDF yang diregistrasi memuat api_key di dalam body SQL-nya — ini ada di dalam engine, bukan di response LakeSpace.
-
-**Catatan sinkronisasi:** contoh `workspace/ai_functions_samples.sql` masih menyebut `endpoint_url`; kode dan engine memakai `endpoint`. Gunakan `endpoint`.
 
 **Bukti uji:** `test_functions_udf_databases.py`; guard `test_sql_guard.py` (tidak bisa DROP UDF builtin).
 
