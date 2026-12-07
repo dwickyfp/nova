@@ -2,7 +2,7 @@
 
 Which catalogs, databases, and relations a user sees is decided by the engine
 on the caller's own connection under their active role (:class:`CallerMetadata`),
-so the gateway filters the tree. The system pool (:class:`ExplorerRepository`) only
+so row accesss the tree. The system pool (:class:`ExplorerRepository`) only
 adds descriptive detail — table model, partitions, refresh state — and the
 service calls it only for objects the caller's session already listed.
 
@@ -22,7 +22,6 @@ from typing import Any
 
 from app.common.identifiers import check_identifier
 from app.core.exceptions import InsufficientRoleError, StarRocksError
-from app.core.security import session_password
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.sql_frontend.engine import current_engine
 
@@ -42,96 +41,6 @@ INTERNAL_CATALOG = "default_catalog"
 
 #: Engine messages that mean "not for you": an empty answer is the answer.
 _REFUSAL_MARKERS = ("access denied", "privilege", "permission", "not authorized")
-
-
-class CallerMetadata:
-    """Engine metadata as one caller sees it under their active role.
-
-    Every statement runs on the caller's connection, so the gateway decides what
-    is listed. A statement the engine refuses, or a catalog it cannot reach,
-    yields an empty answer: nothing is shown that the caller could not list.
-    A refusal is a real answer; an unreachable source is not, so
-    :attr:`unreachable` tells the visibility cache not to keep it.
-    """
-
-    def __init__(self, cursor: Any) -> None:
-        self._cursor = cursor
-        #: A listing failed for a reason other than a refusal (a source that
-        #: timed out or is down): its empty answer must not be cached.
-        self.unreachable = False
-
-    async def _rows(self, sql: str) -> list[tuple]:
-        try:
-            await self._cursor.execute(sql)
-            return list(await self._cursor.fetchall())
-        except Exception as exc:  # noqa: BLE001 - a refusal hides the object
-            if any(marker in str(exc).lower() for marker in _REFUSAL_MARKERS):
-                log.debug("Caller metadata statement refused: %s", exc)
-            else:
-                self.unreachable = True
-                log.info("Caller metadata statement failed: %s", exc)
-            return []
-
-    async def catalogs(self) -> list[dict]:
-        return [
-            {
-                "name": row[0],
-                "type": row[1] if len(row) > 1 else "Internal",
-                "comment": row[2] if len(row) > 2 else None,
-            }
-            for row in await self._rows("SHOW CATALOGS")
-        ]
-
-    async def databases(self, catalog: str) -> list[str]:
-        catalog = check_identifier(catalog, field="catalog")
-        return [
-            row[0]
-            for row in await self._rows(f"SHOW DATABASES FROM `{catalog}`")
-            if row[0] not in SYSTEM_DBS
-        ]
-
-    async def relations(self, catalog: str, database: str) -> dict[str, str]:
-        """Map each visible relation to its type: ``BASE TABLE`` or ``VIEW``.
-
-        StarRocks reports materialized views as ``VIEW`` here.
-        """
-        catalog = check_identifier(catalog, field="catalog")
-        database = check_identifier(database, field="database")
-        rows = await self._rows(f"SHOW FULL TABLES FROM `{catalog}`.`{database}`")
-        # LakeSpace Streams' change journals are LakeSpace-managed, not user objects.
-        return {
-            row[0]: (row[1] if len(row) > 1 else "BASE TABLE")
-            for row in rows
-            if not str(row[0]).startswith("__nova_stream_")
-        }
-
-    async def snapshots(
-        self, catalog: str, database: str, table: str, limit: int = 200
-    ) -> list[tuple] | None:
-        """The table's Iceberg snapshot log, newest first, as the caller reads it.
-
-        ``None`` when the engine has no snapshot table for this relation (a
-        native table, or an engine without Iceberg metadata tables) or refuses
-        it; the caller then sees "no load history" rather than an error.
-        """
-        catalog = check_identifier(catalog, field="catalog")
-        database = check_identifier(database, field="database")
-        table = check_identifier(table, field="table")
-        try:
-            await self._cursor.execute(
-                f"SELECT committed_at, operation, summary FROM "
-                f"`{catalog}`.`{database}`.`{table}$snapshots` "
-                f"ORDER BY committed_at DESC LIMIT {int(limit)}"
-            )
-            return list(await self._cursor.fetchall())
-        except Exception as exc:  # noqa: BLE001 - no snapshot table: no history
-            log.info("Caller snapshot log unavailable: %s", exc)
-            return None
-
-    async def function_names(self, database: str) -> set[str]:
-        database = check_identifier(database, field="database")
-        rows = await self._rows(f"SHOW FULL FUNCTIONS FROM `{database}`")
-        return {row[0].split("(")[0] for row in rows if row and row[0]}
 
 
 class GatewayCallerMetadata:
@@ -186,36 +95,23 @@ class GatewayCallerMetadata:
         return None
 
 
-def on_gateway() -> bool:
-    """Whether catalog metadata comes from the caller's gateway session."""
-    return current_engine().name == "nova"
-
-
 @contextlib.asynccontextmanager
 async def caller_metadata(user: dict) -> AsyncIterator[Any]:
     """Open the caller's engine session under their active role."""
     active_role = user.get("active_role")
     if not active_role:
         raise InsufficientRoleError("An active role is required")
-    if on_gateway():
-        # The gateway signs the caller in by identity: principal, active role,
-        # security context version and session. Nothing falls back.
-        try:
-            identity = SecurityContext.from_session(user)
-        except SecurityContextError:
-            raise InsufficientRoleError("An active role is required") from None
-        async with current_engine().connect_as_caller(
-            user["username"], "", identity=identity
-        ) as session:
-            yield GatewayCallerMetadata(session)
-        return
-    password = session_password(user["encrypted_password"])
-    async with (
-        current_engine().connect_as_caller(user["username"], password) as session,
-        session.cursor() as cur,
-    ):
-        await cur.execute(f"SET ROLE {check_identifier(active_role, field='role')}")
-        yield CallerMetadata(cur)
+    # The gateway signs the caller in by identity: principal, active role,
+    # security context version and session. Nothing falls back.
+    try:
+        identity = SecurityContext.from_session(user)
+    except SecurityContextError:
+        raise InsufficientRoleError("An active role is required") from None
+    async with current_engine().connect_as_caller(
+        user["username"], "", identity=identity
+    ) as session:
+        yield GatewayCallerMetadata(session)
+    return
 
 
 class ExplorerRepository:

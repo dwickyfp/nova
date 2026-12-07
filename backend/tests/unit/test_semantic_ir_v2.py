@@ -28,11 +28,13 @@ def compile_plan(**fields) -> str:
     return SemanticCompiler().compile(MODEL, SemanticPlan(**fields)).sql
 
 
+@pytest.mark.requires_gateway
 def test_plain_plan_sql_is_unchanged_by_the_wrapper():
     sql = compile_plan(metrics=("total_revenue",), dimensions=("city",))
     assert "FROM (" not in sql and "OVER (" not in sql
 
 
+@pytest.mark.requires_gateway
 def test_share_of_total_is_a_window_over_all_rows():
     sql = compile_plan(
         metrics=("total_revenue",), dimensions=("city",),
@@ -42,6 +44,7 @@ def test_share_of_total_is_a_window_over_all_rows():
     assert "AS `total_revenue_share_pct`" in sql
 
 
+@pytest.mark.requires_gateway
 def test_having_filters_after_windows():
     sql = compile_plan(
         metrics=("total_revenue",), dimensions=("city",),
@@ -52,6 +55,7 @@ def test_having_filters_after_windows():
     assert sql.index("OVER ()") < sql.index("WHERE w.`total_revenue` > 1000000000")
 
 
+@pytest.mark.requires_gateway
 def test_top_n_per_group_uses_row_number_partitioned_by_the_group():
     sql = compile_plan(
         metrics=("product_revenue",), dimensions=("city", "category"),
@@ -62,6 +66,7 @@ def test_top_n_per_group_uses_row_number_partitioned_by_the_group():
     assert "`_lakespace_row`" not in sql.split("FROM (", 1)[0]
 
 
+@pytest.mark.requires_gateway
 def test_rank_and_running_total():
     sql = compile_plan(
         metrics=("total_revenue",), dimensions=("city",),
@@ -76,6 +81,7 @@ def test_rank_and_running_total():
             "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)") in sql
 
 
+@pytest.mark.requires_gateway
 def test_share_within_each_compared_period():
     sql = compile_plan(
         metrics=("total_revenue",), dimensions=("city",),
@@ -85,6 +91,7 @@ def test_share_within_each_compared_period():
     assert "OVER (PARTITION BY q.`comparison_period`)" in sql
 
 
+@pytest.mark.requires_gateway
 def test_drill_across_joins_conformed_channel():
     sql = compile_plan(
         metrics=("total_revenue", "marketing_spend_total"), dimensions=("sales_channel",),
@@ -97,6 +104,7 @@ def test_drill_across_joins_conformed_channel():
     assert "`marketing_spend`.`spend_date` >= DATE_TRUNC('month', CURRENT_DATE())" in sql
 
 
+@pytest.mark.requires_gateway
 def test_drill_across_by_time_grain_joins_on_period():
     sql = compile_plan(
         metrics=("total_revenue", "marketing_spend_total"),
@@ -105,6 +113,7 @@ def test_drill_across_by_time_grain_joins_on_period():
     assert "f0.`period` <=> f1.`period`" in sql
 
 
+@pytest.mark.requires_gateway
 def test_drill_across_refuses_an_unshared_dimension_and_comparisons():
     with pytest.raises(MultiFactCompilationError, match="conformed_dimensions"):
         compile_plan(metrics=("total_revenue", "marketing_spend_total"), dimensions=("city",))

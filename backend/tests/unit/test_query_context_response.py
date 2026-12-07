@@ -8,6 +8,7 @@ instead of failing with "No database selected".
 
 import pytest
 
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_query_active_role import EXECUTE_ENDPOINT, _client
 
 
@@ -17,6 +18,7 @@ def client(monkeypatch):
     return test_client
 
 
+@starrocks_path
 def test_a_use_alone_reports_the_database_it_selected(client):
     response = client.post(EXECUTE_ENDPOINT, json={"sql": "USE pg_shop.public"})
 
@@ -27,6 +29,7 @@ def test_a_use_alone_reports_the_database_it_selected(client):
     assert result["context_schema"] is None
 
 
+@starrocks_path
 def test_the_context_follows_the_script_statement_by_statement(client):
     response = client.post(
         EXECUTE_ENDPOINT,
@@ -38,6 +41,7 @@ def test_the_context_follows_the_script_statement_by_statement(client):
     assert [r["context_schema"] for r in results] == ["default", None, None]
 
 
+@starrocks_path
 def test_without_a_use_the_requested_context_is_echoed(client):
     response = client.post(
         EXECUTE_ENDPOINT, json={"sql": "SELECT 1", "database": "hr", "schema": "default"}

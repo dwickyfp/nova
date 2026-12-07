@@ -42,6 +42,7 @@ def _fixture():
     return definition, query
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_semantic_regression_compares_results_without_persisting_values():
     baseline, query = _fixture()
@@ -58,6 +59,7 @@ async def test_semantic_regression_compares_results_without_persisting_values():
     assert "101" not in str(report)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_semantic_regression_ignores_row_order_when_results_match():
     baseline, query = _fixture()
@@ -70,6 +72,7 @@ async def test_semantic_regression_ignores_row_order_when_results_match():
     assert report["matched"] == 1
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_semantic_regression_marks_capped_result_inconclusive():
     baseline, query = _fixture()

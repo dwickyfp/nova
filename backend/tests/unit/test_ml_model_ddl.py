@@ -10,6 +10,7 @@ from app.modules.query.dialect.ml_model import (
 from app.modules.query.repository import QueryResult
 from app.modules.query.service import QueryService
 from app.sql_frontend.errors import CapabilityUnsupportedError
+from tests.unit.single_engine import starrocks_path
 
 
 class TestCreateMLModelParser:
@@ -108,13 +109,14 @@ class TestCreateMLModelParser:
             )
 
 
+@starrocks_path
 async def test_relayed_ml_training_refuses_before_decryption_or_training_and_is_audited(
     monkeypatch,
 ):
     decrypt = AsyncMock(side_effect=AssertionError("relay has no reusable password"))
     train = AsyncMock()
     audit = AsyncMock()
-    monkeypatch.setattr("app.modules.query.service.session_password", decrypt)
+    monkeypatch.setattr("app.modules.query.service.session_password", decrypt, raising=False)
     monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
     monkeypatch.setattr("app.modules.ml_engine.service.ml_engine_service.train_model", train)
     with pytest.raises(CapabilityUnsupportedError, match="requires an API session"):
@@ -135,6 +137,7 @@ async def test_relayed_ml_training_refuses_before_decryption_or_training_and_is_
 
 
 
+@starrocks_path
 @pytest.mark.asyncio
 async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
     service = QueryService()
@@ -174,7 +177,9 @@ async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
     async def fail_execute_as_user(*args, **kwargs):
         raise AssertionError("regular StarRocks execution should not be used")
 
-    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "secret")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "secret",
+        raising=False,
+    )
     monkeypatch.setattr("app.modules.query.service.write_audit_log", fake_audit_log)
     monkeypatch.setattr(
         "app.modules.ml_engine.service.ml_engine_service",
@@ -215,6 +220,7 @@ async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
     assert json.loads(result.rows[0][8]) == {"accuracy": 0.9}
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_query_service_records_password_change_requirement(monkeypatch):
     """The statement is LakeSpace metadata: flagged and never sent to the engine."""
@@ -261,6 +267,7 @@ async def test_query_service_records_password_change_requirement(monkeypatch):
     ]
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_query_service_regular_sql_still_uses_repository(monkeypatch):
     service = QueryService()
@@ -272,7 +279,9 @@ async def test_query_service_regular_sql_still_uses_repository(monkeypatch):
     async def fake_audit_log(**kwargs):
         assert kwargs["status"] == "SUCCESS"
 
-    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "secret")
+    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "secret",
+        raising=False,
+    )
     monkeypatch.setattr(service._repo, "execute_as_user", fake_execute_as_user)
     monkeypatch.setattr("app.modules.query.service.write_audit_log", fake_audit_log)
 
@@ -285,6 +294,7 @@ async def test_query_service_regular_sql_still_uses_repository(monkeypatch):
     assert result.rows == [[1]]
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_query_service_execute_statements_continues_until_error(monkeypatch):
     service = QueryService()

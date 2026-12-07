@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from app.core import security
 from app.core.config import settings
 from app.modules.functions.service import FunctionService
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
@@ -67,8 +67,7 @@ def function(tmp_path, monkeypatch):
     }
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
         client = GatewayClient("grpc://" + address)
-        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
-                            system=starrocks.StarRocksEngine())
+        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         try:
             assertion = sign_assertion(KEY, principal="owner", role="maker",

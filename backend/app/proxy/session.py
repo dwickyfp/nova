@@ -488,10 +488,6 @@ async def gateway_stage_names(
     analyze = getattr(connection, "analyze", None)
     if analyze is None:
         return None
-    from app.sql_frontend.engine import current_engine
-
-    if not current_engine().analyzes_statements:
-        return None
     if not any(
         m.group("name").lower() in session.user_variables
         for m in _USER_VARIABLE_REFERENCE.finditer(statement)

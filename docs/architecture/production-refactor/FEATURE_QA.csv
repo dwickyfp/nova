@@ -46,7 +46,7 @@ sql/04-changing-data.md,"Add, change, and delete rows",frontend/src/features/doc
 sql/05-views-and-materialized-views.md,Views and materialized views,frontend/src/features/docs/content/sql/05-views-and-materialized-views.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 sql/06-query-files-in-stages.md,Query files in a stage,frontend/src/features/docs/content/sql/06-query-files-in-stages.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 sql/07-load-data-from-files.md,Load data from files,frontend/src/features/docs/content/sql/07-load-data-from-files.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
-sql/08-nova-sql-reference.md,Nova SQL reference,frontend/src/features/docs/content/sql/08-nova-sql-reference.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
+sql/08-lakespace-sql-reference.md,LakeSpace SQL reference,frontend/src/features/docs/content/sql/08-lakespace-sql-reference.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 sql/09-mysql-clients.md,Connect with a MySQL client,frontend/src/features/docs/content/sql/09-mysql-clients.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 studio/01-what-is-studio.md,What is Nova Studio?,frontend/src/features/docs/content/studio/01-what-is-studio.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 studio/02-ask-questions.md,Ask a question,frontend/src/features/docs/content/studio/02-ask-questions.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,"Pre-cutover replay-only checks: agent-replay/live-api.json (21 assertions), focused-final.xml (97 cases), docs browser suite (15 cases), rendered /docs/studio/ask-questions. Full page/live-AI/post-cutover acceptance remains NOT_RUN."

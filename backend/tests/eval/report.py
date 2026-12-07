@@ -19,6 +19,7 @@ import sys
 
 from tests.eval.harness import evaluate, run_scenario
 from tests.eval.scenarios import all_scenarios
+from tests.unit.gateway_syntax import use_loopback_defaults
 
 
 async def _run() -> list[dict]:
@@ -47,6 +48,7 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="emit a JSON report")
     args = parser.parse_args()
 
+    use_loopback_defaults()
     report = asyncio.run(_run())
 
     if args.json:

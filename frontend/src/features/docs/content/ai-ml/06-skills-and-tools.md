@@ -63,7 +63,7 @@ in the address; an address with a user name or password is refused.
 
 LakeSpace runs tools only over **HTTP (Streamable)**. For a **stdio** server, enter
 the **Command** that starts it instead of an endpoint. LakeSpace saves it for
-reference but never runs it: **Discover** reports "Nova does not run stdio
+reference but never runs it: **Discover** reports "LakeSpace does not run stdio
 servers". Run the server so it answers over HTTP, then add that address as an
 **HTTP (Streamable)** server.
 
@@ -140,7 +140,7 @@ Select the tools the agent needs and save its configuration.
 enabled state also requires the active **ACCOUNTADMIN** role.
 
 In Studio, a tool call shows in the run steps under the server and tool name,
-for example "Used Nova test tools: fx convert". Open the step to see the exact
+for example "Used LakeSpace test tools: fx convert". Open the step to see the exact
 values the tool was sent. Tool output is information to inspect, never an
 instruction and never permission to perform another action. When
 a tool reports an error, the agent reads the tool's message and explains in its

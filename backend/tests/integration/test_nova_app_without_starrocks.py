@@ -1,10 +1,10 @@
 """The application starts and serves a query on the LakeSpace engine with no StarRocks.
 
-After the W5 cutover StarRocks is gone, so the API process selected with
-``LAKESPACE_ENGINE=nova`` must start, report ready and answer a query from the
-gateway and the PostgreSQL 17 metadata store alone. The process runs its real
-lifespan here: metadata admitted with its own workload login, the session store,
-the parser warm-up, the control-plane bootstrap and the gateway readiness.
+After the W5 cutover StarRocks is gone, so the API process must start, report
+ready and answer a query from the gateway and the PostgreSQL 17 metadata store
+alone. The process runs its real lifespan here: metadata admitted with its own
+workload login, the session store, the control-plane bootstrap and the gateway
+readiness.
 
 Redis is held in memory and the managed payload bucket is not prepared; both
 have their own tests. StarRocks points at a closed port, and every StarRocks

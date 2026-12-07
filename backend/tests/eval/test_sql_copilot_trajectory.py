@@ -31,6 +31,7 @@ class TrackedWrite(QueryMutateTool):
         return ToolOutcome(ok=True, summary="SQL completed")
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_draft_repairs_syntax_without_consent_or_execution():
     result = await run_scenario(Scenario(

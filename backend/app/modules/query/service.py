@@ -26,7 +26,7 @@ from app.common.user_flags import set_must_change_password
 from app.core.config import require_storage_connection
 from app.core.exceptions import ForbiddenSQLError
 from app.core.metadata_scope import scoped_transaction
-from app.core.security import session_can_connect, session_password
+from app.core.security import session_password
 from app.modules.access_control.security_context import (
     SecurityContextError,
     require_security_context,
@@ -43,17 +43,11 @@ from app.modules.stages.access import check_stage_access
 from app.modules.task_orchestration.repository import task_orchestration_repository
 from app.observability.metrics import SQL_QUERIES, SQL_QUERY_DURATION, SQL_SOURCE
 from app.sql_frontend.analysis.analyzer import Analysis
-from app.sql_frontend.analysis.validation import (
-    SESSION_SETTINGS_UNAVAILABLE,
-    TRANSACTIONS_UNAVAILABLE,
-)
 from app.sql_frontend.ast.builder import AstBuilderRegistry, ast_builders
 from app.sql_frontend.binding.catalog import Binder, CatalogProvider
-from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
-from app.sql_frontend.capabilities.starrocks import EngineCapabilities
 from app.sql_frontend.context import ExecutionContext, PlanningContext
+from app.sql_frontend.engine.capabilities import EngineCapabilities
 from app.sql_frontend.errors import (
-    CapabilityUnsupportedError,
     ConfirmationRequiredError,
     SemanticError,
 )
@@ -68,9 +62,7 @@ from app.sql_frontend.parser import (
 )
 from app.sql_frontend.planning.planner import SQLPlanner
 from app.sql_frontend.session import (
-    SessionStatement,
     redact_user_variable_text,
-    session_statement,
 )
 from app.sql_frontend.vertical import split_vertical_script
 from app.storage.secrets import (
@@ -106,22 +98,15 @@ def _observe_sql_execution(
         result = None
         try:
             with parsing_scope():
-                from app.sql_frontend.engine import current_engine
-
-                gateway_shape = current_engine().analyzes_autopilot
                 if parent is None:
                     identity.policy_revision = collector.policy_revision
-                    if (gateway_shape and provenance is None and not has_parameters
+                    if (provenance is None and not has_parameters
                             and collector.observes(str(bound.get("sql", "")))):
                         from hashlib import sha256
 
                         identity.workload_digest = sha256(
                             str(bound.get("sql", "")).encode()
                         ).hexdigest()
-                    identity.capture_profile = (
-                        not gateway_shape and provenance is None and not has_parameters
-                        and collector.request_profile(identity, str(bound.get("sql", "")), bound)
-                    )
                 try:
                     result = await execute(*args, **kwargs)
                     if provenance is not None:
@@ -149,13 +134,9 @@ def _observe_sql_execution(
                                 result.fetch_ms = identity.fetch_ms
                             result.nova_ms = max(0, elapsed - (result.engine_roundtrip_ms or 0))
                         observed_sql = str(bound.get("sql", ""))
+                        shape = identity.gateway_shape
                         if (provenance is None and collector.observes(observed_sql)
-                                and (not gateway_shape or identity.gateway_shape is not None)):
-                            from app.sql_frontend.fingerprint import fingerprint
-
-                            shape = identity.gateway_shape if gateway_shape else await run_sql_cpu(
-                                len(observed_sql), fingerprint, observed_sql
-                            )
+                                and shape is not None):
                             collector.observe(
                                 identity=identity,
                                 sql=observed_sql,
@@ -402,12 +383,8 @@ def _refusal_status(exc: BaseException) -> str:
 def _engine_catalog(repo: QueryRepository, context: ExecutionContext, password) -> CatalogProvider:
     """The binder's catalog from the engine this process runs governed SQL on."""
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
 
     engine = current_engine()
-    if isinstance(engine, StarRocksEngine):
-        # Reads through this service's repository, as before the port existed.
-        return StarRocksCatalogProvider(repo, context, password)
     return engine.catalog(context, password)
 
 
@@ -486,10 +463,9 @@ class QueryService:
             if delegated is not None:
                 connection, encrypted_password = delegated, ""
                 worker_session = True
-        from app.sql_frontend.engine import current_engine
 
         provenance = current_dataset_query()
-        native_dataset = provenance is not None and current_engine().binds_dataset_queries is True
+        native_dataset = provenance is not None
         # Normalize LakeSpace's editor-friendly db.default.table notation to the
         # StarRocks-compatible db.table form before validation/execution.
         normalized_sql = sql if native_dataset else await run_sql_cpu(
@@ -566,7 +542,6 @@ class QueryService:
                         database_name=database, schema_name=schema, sql_text=provenance.label,
                     )
             from app.modules.query import native
-            from app.sql_frontend.engine import current_engine as _engine
 
             async def app_pipeline() -> QueryResult:
                 return await self._execute_planned(
@@ -580,24 +555,23 @@ class QueryService:
                     worker_session=worker_session,
                 )
 
-            if _engine().analyzes_statements and native.is_ml_statement(normalized_sql):
+            if native.is_ml_statement(normalized_sql):
                 return await native.refuse_ml_syntax(
                     sql, username=username, role=role, database=database,
                     session_id=session_id, file_id=file_id,
                 )
-            if _engine().analyzes_statements:
-                # W5 R11: the gateway parses; the app runs only what it owns.
-                async with native.caller_session(
-                    username, security, database, connection,
-                ) as session:
-                    return await native.run_statement(
-                        normalized_sql, session=session, security=security,
-                        database=database, schema=schema, role=role, max_rows=max_rows,
-                        session_id=session_id, file_id=file_id,
-                        confirm_destructive=confirm_destructive,
-                        allow_stage_export=allow_stage_export, row_sink=row_sink,
-                        parameters=parameters, transaction_active=client_transaction, tenant=tenant,
-                    )
+            # W5 R11: the gateway parses; the app runs only what it owns.
+            async with native.caller_session(
+                username, security, database, connection,
+            ) as session:
+                return await native.run_statement(
+                    normalized_sql, session=session, security=security,
+                    database=database, schema=schema, role=role, max_rows=max_rows,
+                    session_id=session_id, file_id=file_id,
+                    confirm_destructive=confirm_destructive,
+                    allow_stage_export=allow_stage_export, row_sink=row_sink,
+                    parameters=parameters, transaction_active=client_transaction, tenant=tenant,
+                )
             return await app_pipeline()
 
 
@@ -1020,151 +994,15 @@ class QueryService:
                 )
             ]
 
-        from app.sql_frontend.engine import current_engine
-
-        if current_engine().analyzes_statements:
-            return _mark_vertical(await self._execute_script_natively(
-                statements, username=username, encrypted_password=encrypted_password,
-                database=database, schema=schema, role=role, max_rows=max_rows,
-                session_id=session_id, confirm_destructive=confirm_destructive,
-                file_id=file_id, connection=connection, tenant=tenant,
-                security_context_version=security_context_version,
-                allow_stage_export=allow_stage_export, source=source, row_sink=row_sink,
-                client_transaction=client_transaction,
-            ), vertical)
-        # Without a held connection each statement gets its own connection, so a
-        # transaction or session setting would not reach the statements after it.
-        # A worksheet script that needs one holds a connection for the whole run.
-        per_statement_session = connection is None and delegated_connection_for(username) is None
-        with parsing_scope():
-            analyses: list[Analysis] = []
-            sessions: list[SessionStatement] = []
-            analysis = None
-            try:
-                from app.sql_frontend.analysis.effects import PlanEffects
-
-                script_effects = PlanEffects()
-                confirmation_statement = None
-                # A USE earlier in the script is the context of the statements
-                # after it, exactly as it will be when they run.
-                context_database, context_schema = database, schema
-                for stmt_sql in statements:
-                    analysis = None
-                    normalized = await run_sql_cpu(
-                        len(stmt_sql),
-                        self._guarded,
-                        stmt_sql,
-                        self._normalize_default_schema_qualification,
-                        allow_stage_export,
-                    )
-                    parsed = await self._frontend(normalized, original_sql=stmt_sql)
-                    # Recorded before validation, so a statement refused by it
-                    # still reports its own kind and effects.
-                    statement, analysis = await run_sql_cpu(
-                        len(stmt_sql), self._preflight_parsed, parsed
-                    )
-                    analyses.append(analysis)
-                    await run_sql_cpu(
-                        len(stmt_sql),
-                        self._planner.semantics.validate_preflight,
-                        statement,
-                        PlanningContext(database=context_database, schema=context_schema),
-                    )
-                    context_database, context_schema = _context_after(
-                        stmt_sql, context_database, context_schema
-                    )
-                    if per_statement_session:
-                        sessions.append(session_statement(statement))
-                    script_effects |= analysis.effects
-                    if analysis.requires_confirmation and confirmation_statement is None:
-                        confirmation_statement = (stmt_sql, analysis.statement_kind)
-                if confirmation_statement and not confirm_destructive:
-                    stmt_sql, kind = confirmation_statement
-                    raise ConfirmationRequiredError(
-                        script_effects, "script" if len(statements) > 1 else kind
-                    )
-            except (ValueError, AccessControlError, ForbiddenSQLError) as exc:
-                await self._audit_engine_result(
-                    status=_refusal_status(exc),
-                    sql=stmt_sql,
-                    username=username,
-                    role=role,
-                    database=database,
-                    schema=schema,
-                    session_id=session_id,
-                    file_id=file_id,
-                    error_message=_redact_error_message(str(exc)),
-                )
-                return [self._error_result(stmt_sql, exc, analysis)]
-
-            metric_source = source if source in {"web", "mysql_proxy", "internal"} else "internal"
-            notices: list[str] = []
-            if per_statement_session:
-                held, notices = await self._held_run(
-                    statements,
-                    sessions,
-                    username=username,
-                    encrypted_password=encrypted_password,
-                    database=database,
-                    schema=schema,
-                    role=role,
-                    max_rows=max_rows,
-                    session_id=session_id,
-                    confirm_destructive=confirm_destructive,
-                    file_id=file_id,
-                    tenant=tenant,
-                    security_context_version=security_context_version,
-                    allow_stage_export=allow_stage_export,
-                    metric_source=metric_source,
-                )
-                if held is not None:
-                    return _mark_vertical(held, vertical)
-            results: list[QueryResult] = []
-            for stmt_sql, analysis in zip(statements, analyses, strict=True):
-                metric_token = SQL_SOURCE.set(metric_source)
-                try:
-                    result = await self.execute(
-                        tenant=tenant,
-                        security_context_version=security_context_version,
-                        sql=stmt_sql,
-                        username=username,
-                        encrypted_password=encrypted_password,
-                        database=database,
-                        schema=schema,
-                        role=role,
-                        max_rows=max_rows,
-                        session_id=session_id,
-                        confirm_destructive=confirm_destructive,
-                        allow_stage_export=allow_stage_export,
-                        file_id=file_id,
-                        connection=connection,
-                        **({"row_sink": row_sink} if row_sink is not None else {}),
-                        client_transaction=client_transaction,
-                    )
-                    results.append(result)
-                    if result.error:
-                        break
-                    if connection is None:
-                        # Each statement here gets its own pooled connection, so
-                        # a script's USE / SET CATALOG is carried forward as the
-                        # context of the statements after it, as the proxy does
-                        # on its session.
-                        database, schema = _context_after(stmt_sql, database, schema)
-                except Exception as exc:
-                    # Return error result for this statement and stop.
-                    #
-                    # ``error`` is the explicit failure marker the router reads;
-                    # ``warnings`` keeps carrying the message for the operator.
-                    # Setting only ``warnings`` is what made this path depend on a
-                    # shape-based guess downstream.
-                    error_result = self._error_result(stmt_sql, exc, analysis)
-                    results.append(error_result)
-                    break
-                finally:
-                    SQL_SOURCE.reset(metric_token)
-            if results and notices:
-                results[0].warnings[:0] = notices
-            return _mark_vertical(results, vertical)
+        return _mark_vertical(await self._execute_script_natively(
+            statements, username=username, encrypted_password=encrypted_password,
+            database=database, schema=schema, role=role, max_rows=max_rows,
+            session_id=session_id, confirm_destructive=confirm_destructive,
+            file_id=file_id, connection=connection, tenant=tenant,
+            security_context_version=security_context_version,
+            allow_stage_export=allow_stage_export, source=source, row_sink=row_sink,
+            client_transaction=client_transaction,
+        ), vertical)
 
     async def _execute_script_natively(
         self,
@@ -1254,73 +1092,6 @@ class QueryService:
                 notices = await discard_state(session_id=session_id, file_id=file_id)
                 results[0].warnings[:0] = notices
             return results
-
-    async def _held_run(
-        self,
-        statements: list[str],
-        sessions: list[SessionStatement],
-        *,
-        username: str,
-        encrypted_password: str,
-        session_id: str | None,
-        file_id: str | None,
-        role: str | None,
-        security_context_version: int,
-        **request: Any,
-    ) -> tuple[list[QueryResult] | None, list[str]]:
-        """Run a worksheet script on one held connection when it needs a session.
-
-        Returns ``None`` results when the script runs statement by statement as
-        before: it has no session statement and the worksheet remembers no
-        settings. The notices are for the first result of that run.
-        """
-        from app.modules.query.worksheet_session import HeldRun, load_state
-
-        state, notices = await load_state(
-            session_id=session_id,
-            file_id=file_id,
-            principal=username,
-            role=role,
-            security_context_version=security_context_version,
-        )
-        if state is None and not any(session.needs_session for session in sessions):
-            return None, notices
-        if not session_can_connect(encrypted_password):
-            # No credentials to open a connection as the caller: refuse rather
-            # than report a setting or transaction that would not hold.
-            for stmt_sql, session in zip(statements, sessions, strict=True):
-                if session.needs_session:
-                    message = (
-                        SESSION_SETTINGS_UNAVAILABLE
-                        if session.kind == "set"
-                        else TRANSACTIONS_UNAVAILABLE
-                    )
-                    error = CapabilityUnsupportedError(message)
-                    await self._audit_engine_result(
-                        status="ERROR", sql=stmt_sql, username=username, role=role,
-                        database=request.get("database"), schema=request.get("schema"),
-                        session_id=session_id, file_id=file_id, error_message=message,
-                    )
-                    return [self._error_result(stmt_sql, error)], []
-            return None, notices
-        results = await HeldRun(
-            service=self,
-            statements=statements,
-            sessions=sessions,
-            username=username,
-            encrypted_password=encrypted_password,
-            session_id=session_id,
-            file_id=file_id,
-            role=role,
-            security_context_version=security_context_version,
-            context_after=_context_after,
-            error_result=self._error_result,
-            audit=write_audit_log,
-            state=state,
-            notices=notices,
-            **request,
-        ).run()
-        return results, []
 
     @staticmethod
     def _error_result(sql: str, exc: Exception, analysis: Analysis | None = None) -> QueryResult:
@@ -1438,13 +1209,12 @@ class QueryService:
         with ``***`` before the result — the only object the router serialises
         into the HTTP body — can leave this method.
         """
-        from app.sql_frontend.engine import current_engine
 
         # On the LakeSpace engine the gateway's analysis of the EXPLAIN decides
         # (W5 R11); only StarRocks preflights the statement with the app grammar.
         guard_user_statement(
             self._normalize_default_schema_qualification(sql),
-            check_confirmation=not current_engine().analyzes_statements,
+            check_confirmation=False,
         )
         result = await self.execute(
             sql=sql if re.match(r"^\s*EXPLAIN\b", sql, re.IGNORECASE) else "EXPLAIN " + sql,

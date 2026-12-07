@@ -62,6 +62,7 @@ async def _execute(svc, sql, confirm_destructive=False):
 class TestMultiStatementDestructiveIsBlocked:
     """The guard must see every statement, not just the first."""
 
+    @pytest.mark.requires_gateway
     async def test_second_statement_drop_requires_confirmation(self, patched):
         make, created = patched
         svc = make()
@@ -69,6 +70,7 @@ class TestMultiStatementDestructiveIsBlocked:
             await _execute(svc, "SELECT 1; DROP TABLE t")
         assert created["repo"].calls == [], "destructive SQL reached the engine"
 
+    @pytest.mark.requires_gateway
     async def test_second_statement_drop_not_executed_without_confirmation(self, patched):
         make, created = patched
         svc = make()
@@ -76,6 +78,7 @@ class TestMultiStatementDestructiveIsBlocked:
             await _execute(svc, "SELECT 1; DROP TABLE t", confirm_destructive=False)
         assert created["repo"].calls == []
 
+    @pytest.mark.requires_gateway
     async def test_truncate_in_second_statement_requires_confirmation(self, patched):
         make, created = patched
         svc = make()
@@ -83,6 +86,7 @@ class TestMultiStatementDestructiveIsBlocked:
             await _execute(svc, "SELECT 1; TRUNCATE TABLE t")
         assert created["repo"].calls == []
 
+    @pytest.mark.requires_gateway
     async def test_delete_in_second_statement_requires_confirmation(self, patched):
         make, created = patched
         svc = make()
@@ -130,12 +134,14 @@ class TestMultiStatementDestructiveIsBlocked:
 
 
 class TestSingleStatementBehaviourUnchanged:
+    @pytest.mark.requires_gateway
     async def test_plain_select_executes(self, patched):
         make, created = patched
         svc = make()
         await _execute(svc, "SELECT 1")
         assert created["repo"].calls == ["SELECT 1"]
 
+    @pytest.mark.requires_gateway
     async def test_leading_drop_still_requires_confirmation(self, patched):
         make, created = patched
         svc = make()
@@ -143,12 +149,14 @@ class TestSingleStatementBehaviourUnchanged:
             await _execute(svc, "DROP TABLE t")
         assert created["repo"].calls == []
 
+    @pytest.mark.requires_gateway
     async def test_confirmed_single_drop_executes(self, patched):
         make, created = patched
         svc = make()
         await _execute(svc, "DROP TABLE t", confirm_destructive=True)
         assert created["repo"].calls == ["DROP TABLE t"]
 
+    @pytest.mark.requires_gateway
     async def test_semicolon_inside_literal_is_one_statement(self, patched):
         make, created = patched
         svc = make()
@@ -159,6 +167,7 @@ class TestSingleStatementBehaviourUnchanged:
 class TestExecuteStatementsPath:
     """execute_statements must apply the same per-statement guard."""
 
+    @pytest.mark.requires_gateway
     async def test_destructive_statement_in_script_requires_confirmation(self, patched):
         make, created = patched
         svc = make()
@@ -172,6 +181,7 @@ class TestExecuteStatementsPath:
         assert results[-1].warnings, "the refused statement must be reported"
         assert "confirmation" in results[-1].warnings[0].lower()
 
+    @pytest.mark.requires_gateway
     async def test_clean_script_executes_every_statement(self, patched):
         make, created = patched
         svc = make()

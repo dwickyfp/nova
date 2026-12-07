@@ -778,17 +778,6 @@ class StreamService:
             "rows_applied_today": rows_applied,
         }
 
-    @_as_caller
-    async def consumptions(
-        self, name: StreamName, caller: StreamCaller, limit: int = 50
-    ) -> list[dict[str, Any]]:
-        """Recent consumptions of a stream: offsets, target, state. No SQL or rows."""
-        record = await self.repository.current(name)
-        if record is None or record.status not in {READY, STALE}:
-            raise StreamError("STREAM_NOT_FOUND", "Stream does not exist or is not accessible")
-        await self.authorize_read(caller, record.source.database, record.source.name)
-        return await self.journal.recent(record.stream_id, max(1, min(limit, 200)))
-
     # ── consumption ─────────────────────────────────────────────────────
 
     @_as_caller

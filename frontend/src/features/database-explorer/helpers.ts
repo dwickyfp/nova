@@ -341,7 +341,7 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
       ],
     })),
   },
-  // Nova CREATE TASK definitions scoped to this database.schema.
+  // LakeSpace CREATE TASK definitions scoped to this database.schema.
   tasks: {
     idSuffix: 'tasks', itemIdPart: 'task', label: 'Tasks', type: 'task',
     items: (data) => (data.tasks ?? []).map((t) => ({

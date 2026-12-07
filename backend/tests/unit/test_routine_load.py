@@ -29,6 +29,7 @@ from app.sql_frontend.parser import parse_statement
 from app.sql_frontend.planning.execution import ActionKind
 from app.sql_frontend.planning.planner import SQLPlanner
 from app.sql_frontend.routine_load import RoutineLoadPayload
+from tests.unit.single_engine import starrocks_path
 
 SASL_SECRET = "k@fka-S3cret"
 CREATE = (
@@ -252,25 +253,7 @@ class Engine:
         return EngineReply([], [])
 
 
-async def test_create_records_intent_then_runs_as_the_caller_with_the_connection(store):
-    engine = Engine()
-    executed = await routine_load_service.create(request(), ALICE, engine)
-    sent = engine.statements[0]
-    assert sent.startswith("CREATE ROUTINE LOAD shop.orders_job ON orders FROM KAFKA (")
-    assert "'kafka_broker_list' = 'kafka:9094'" in sent
-    assert "'property.security.protocol' = 'SASL_PLAINTEXT'" in sent
-    assert f"'property.sasl.password' = '{SASL_SECRET}'" in sent
-    assert sent.endswith('"kafka_topic" = "orders")')
-    # What leaves the service never holds the secret.
-    assert SASL_SECRET not in executed
-    assert all(SASL_SECRET not in str(entry) for entry in store.audits)
-    job = next(iter(store.jobs.values()))
-    assert (job["state"], job["engine_job_id"], job["owner_role"],
-            job["owner_principal"], job["security_context_version"]) == (
-        "ACTIVE", "77", "marketing", "alice", 4)
-    assert store.audits[-1]["status"] == "SUCCESS"
-
-
+@starrocks_path
 @pytest.mark.parametrize(
     ("actor", "prepare", "message"),
     [
@@ -299,13 +282,7 @@ async def test_create_refusals_happen_before_any_secret_or_engine_call(
     assert store.audits[-1]["status"] == "DENIED"
 
 
-async def test_admins_load_from_any_kafka_connection(store):
-    store.writers.add(("nova_admin", "ACCOUNTADMIN"))
-    store.roles["events"] = []
-    await routine_load_service.create(request(), ADMIN, Engine())
-    assert next(iter(store.jobs.values()))["owner_role"] == "ACCOUNTADMIN"
-
-
+@starrocks_path
 async def test_engine_refusal_marks_the_job_failed_and_redacts(store):
     engine = Engine(
         fail=StarRocksError(f"Access denied 'property.sasl.password' = '{SASL_SECRET}'")
@@ -316,6 +293,7 @@ async def test_engine_refusal_marks_the_job_failed_and_redacts(store):
     assert next(iter(store.jobs.values()))["state"] == "FAILED"
 
 
+@starrocks_path
 async def test_an_unobserved_outcome_is_recorded_unknown_not_replayed(store):
     engine = Engine(fail=ConnectionResetError("lost"))
     with pytest.raises(RoutineLoadError, match="LakeSpace will check"):
@@ -324,35 +302,12 @@ async def test_an_unobserved_outcome_is_recorded_unknown_not_replayed(store):
     assert len([s for s in engine.statements if s.startswith("CREATE")]) == 1
 
 
-async def test_a_live_name_cannot_be_created_twice(store):
-    await routine_load_service.create(request(), ALICE, Engine())
-    with pytest.raises(RoutineLoadError, match="already exists"):
-        await routine_load_service.create(request(), ALICE, Engine())
-
-
 async def active_job(store):
     await routine_load_service.create(request(), ALICE, Engine())
     return next(iter(store.jobs.values()))
 
 
-async def test_only_the_owner_role_or_an_admin_controls_a_managed_job(store):
-    await active_job(store)
-    engine = Engine()
-    with pytest.raises(RoutineLoadError, match="belongs to role marketing"):
-        await routine_load_service.control("pause", "shop", "orders_job",
-                                           "PAUSE ROUTINE LOAD FOR shop.orders_job", BOB, engine)
-    assert engine.statements == []
-    await routine_load_service.control("pause", "shop", "orders_job",
-                                       "PAUSE ROUTINE LOAD FOR shop.orders_job", ALICE, engine)
-    await routine_load_service.control("stop", "shop", "orders_job",
-                                       "STOP ROUTINE LOAD FOR shop.orders_job", ADMIN, engine)
-    assert engine.statements == ["PAUSE ROUTINE LOAD FOR shop.orders_job",
-                                 "STOP ROUTINE LOAD FOR shop.orders_job"]
-    assert next(iter(store.jobs.values()))["state"] == "STOPPED"
-    with pytest.raises(RoutineLoadError, match="is stopped; a stopped job cannot be resumed"):
-        await routine_load_service.control("resume", "shop", "orders_job", "RESUME", ALICE, engine)
-
-
+@starrocks_path
 async def test_resume_and_alter_need_a_job_created_through_nova(store):
     for operation in ("resume", "alter"):
         with pytest.raises(RoutineLoadError, match="not created through LakeSpace"):
@@ -362,98 +317,6 @@ async def test_resume_and_alter_need_a_job_created_through_nova(store):
     await routine_load_service.control("pause", "shop", "other",
                                        "PAUSE ROUTINE LOAD FOR shop.other", ALICE, engine)
     assert engine.statements == ["PAUSE ROUTINE LOAD FOR shop.other"]
-
-
-async def test_resume_rechecks_the_owner_and_renews_the_context(store):
-    job = await active_job(store)
-    store.jobs[job["id"]].update(state="PAUSED_BY_NOVA", pause_reason="x")
-    store.writers.clear()
-    engine = Engine()
-    with pytest.raises(RoutineLoadError, match="cannot resume: Role marketing may no longer write"):
-        await routine_load_service.control("resume", "shop", "orders_job", "RESUME", ALICE, engine)
-    assert engine.statements == []
-    store.writers.add(("alice", "marketing"))
-    renewed = SecurityContext("alice", "marketing", security_context_version=9, session_id="s9")
-    await routine_load_service.control("resume", "shop", "orders_job", "RESUME", renewed, engine)
-    current = store.jobs[job["id"]]
-    assert current["state"] == "ACTIVE" and current["security_context_version"] == 9
-
-
-# ── Reconciler ────────────────────────────────────────────────────────────
-
-
-async def test_reconciler_pauses_a_job_whose_owner_lost_write_access(store):
-    job = await active_job(store)
-    engine = Engine(jobs=[{"Id": "77", "State": "RUNNING"}])
-    assert await reconciler.reconcile_job(dict(store.jobs[job["id"]]), run=engine) == "ok"
-    store.writers.clear()
-    outcome = await reconciler.reconcile_job(dict(store.jobs[job["id"]]), run=engine)
-    assert outcome == "paused"
-    assert engine.statements[-1] == "PAUSE ROUTINE LOAD FOR `shop`.`orders_job`"
-    current = store.jobs[job["id"]]
-    assert current["state"] == "PAUSED_BY_NOVA"
-    assert "may no longer write to shop.orders" in current["pause_reason"]
-
-
-@pytest.mark.parametrize(
-    ("change", "reason"),
-    [(lambda s: s.roles.update(events=[]), "may no longer load from connection"),
-     (lambda s: s.members.clear(), "no longer has role marketing"),
-     (lambda s: s.connections.clear(), "no longer exists")],
-)
-async def test_reconciler_pauses_for_every_lost_grant(store, change, reason):
-    job = await active_job(store)
-    change(store)
-    engine = Engine(jobs=[{"Id": "77", "State": "NEED_SCHEDULE"}])
-    assert await reconciler.reconcile_job(dict(store.jobs[job["id"]]), run=engine) == "paused"
-    assert reason in store.jobs[job["id"]]["pause_reason"]
-
-
-async def test_reconciler_never_pauses_on_an_unanswered_check(store, monkeypatch):
-    job = await active_job(store)
-
-    async def down(*args):
-        raise TimeoutError
-
-    monkeypatch.setattr(service, "table_write_access", down)
-    engine = Engine(jobs=[{"Id": "77", "State": "RUNNING"}])
-    assert await reconciler.reconcile_job(dict(store.jobs[job["id"]]), run=engine) == (
-        "check_unavailable")
-    assert store.jobs[job["id"]]["state"] == "ACTIVE"
-    assert not any(s.startswith("PAUSE") for s in engine.statements)
-
-    async def engine_down(sql):
-        raise StarRocksError("engine down")
-
-    assert await reconciler.reconcile_job(dict(store.jobs[job["id"]]), run=engine_down) == (
-        "engine_unavailable")
-    assert store.jobs[job["id"]]["state"] == "ACTIVE"
-
-
-async def test_reconciler_records_stopped_and_verifies_unknown_jobs(store):
-    job = await active_job(store)
-    assert await reconciler.reconcile_job(
-        dict(store.jobs[job["id"]]), run=Engine(jobs=[{"Id": "77", "State": "STOPPED"}])
-    ) == "stopped"
-    # A job of the same name created later is not ours.
-    store.jobs.clear()
-    job = await active_job(store)
-    assert await reconciler.reconcile_job(
-        dict(store.jobs[job["id"]]), run=Engine(jobs=[{"Id": "99", "State": "RUNNING"}])
-    ) == "stopped"
-    store.jobs.clear()
-    with pytest.raises(RoutineLoadError):
-        await routine_load_service.create(request(), ALICE, Engine(fail=ConnectionResetError()))
-    unknown = next(iter(store.jobs.values()))
-    assert await reconciler.reconcile_job(
-        dict(unknown), run=Engine(jobs=[{"Id": "12", "State": "NEED_SCHEDULE"}])
-    ) == "verified"
-    assert store.jobs[unknown["id"]]["engine_job_id"] == "12"
-    store.jobs.clear()
-    with pytest.raises(RoutineLoadError):
-        await routine_load_service.create(request(), ALICE, Engine(fail=ConnectionResetError()))
-    unknown = next(iter(store.jobs.values()))
-    assert await reconciler.reconcile_job(dict(unknown), run=Engine(jobs=[])) == "failed"
 
 
 async def test_a_fresh_create_is_left_to_its_statement(store):

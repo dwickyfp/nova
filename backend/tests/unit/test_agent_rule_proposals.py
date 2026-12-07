@@ -19,6 +19,7 @@ def sales_definition() -> dict:
     return parse_ossie(source).as_dict()
 
 
+@pytest.mark.requires_gateway
 def test_rule_candidate_compiles_both_versions(sales_definition: dict) -> None:
     candidate, old_expression, old_fp, new_fp, old_sql, new_sql = candidate_definition(
         sales_definition, "total_revenue", "SUM(orders.total_amount) - 1"
@@ -30,6 +31,7 @@ def test_rule_candidate_compiles_both_versions(sales_definition: dict) -> None:
     assert "- 1" in new_sql
 
 
+@pytest.mark.requires_gateway
 def test_rule_candidate_rejects_unknown_and_unsafe_expression(sales_definition: dict) -> None:
     with pytest.raises(ValueError, match="does not exist"):
         candidate_definition(sales_definition, "missing", "SUM(orders.total_amount)")
@@ -70,6 +72,7 @@ async def test_rule_proposal_requires_memory_in_active_role(
     assert memory_get.await_args.kwargs["role_name"] == "sales"
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_rule_preview_executes_both_versions_under_active_role(
     monkeypatch: pytest.MonkeyPatch, sales_definition: dict
@@ -117,6 +120,7 @@ async def test_rule_preview_executes_both_versions_under_active_role(
     mark.assert_awaited_once()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_rule_approval_requires_preview_and_rejects_stale_model(
     monkeypatch: pytest.MonkeyPatch, sales_definition: dict
@@ -154,6 +158,7 @@ async def test_rule_approval_requires_preview_and_rejects_stale_model(
     publish.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changed", [0, 1])
 async def test_rule_approval_publishes_only_without_regression_acknowledgement(
@@ -299,6 +304,7 @@ async def _preview_on_engine(monkeypatch, sales_definition, engine):
     return execute, agent_router.preview_rule_proposal("model-1", "proposal-1", user)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_rule_preview_is_checked_by_the_engine_as_the_caller(
     monkeypatch: pytest.MonkeyPatch, sales_definition: dict
@@ -315,6 +321,7 @@ async def test_rule_preview_is_checked_by_the_engine_as_the_caller(
     assert execute.await_count == 2
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answer", ["write", "unanswered"])
 async def test_rule_preview_runs_nothing_the_engine_does_not_confirm_as_a_read(

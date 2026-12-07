@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import threading
 
 import pytest
@@ -72,12 +71,3 @@ def test_warmup_measurement_is_logged(monkeypatch, caplog):
         report = warmup.warm_parser()
     assert report.elapsed_ms >= 0
     assert any("SQL parser warmed" in record.getMessage() for record in caplog.records)
-
-
-def test_api_and_proxy_startup_warm_the_parser_only_without_statement_analysis():
-    from app import main
-    from app.proxy import __main__ as proxy_main
-
-    for source in (inspect.getsource(main._serve), inspect.getsource(proxy_main._run_admitted)):
-        gate = source.index("if not current_engine().analyzes_statements:")
-        assert gate < source.index("warm_parser()")

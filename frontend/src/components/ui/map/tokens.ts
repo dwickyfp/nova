@@ -1,4 +1,4 @@
-/** Convert Nova CSS colors (including oklch) to a MapLibre-compatible color. */
+/** Convert LakeSpace CSS colors (including oklch) to a MapLibre-compatible color. */
 export function mapColor(name: string): string {
   const value = getComputedStyle(document.documentElement)
     .getPropertyValue(name)

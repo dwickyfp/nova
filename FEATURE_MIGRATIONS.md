@@ -465,28 +465,11 @@ These were probed on a live engine and drive the verdict rules:
 # Unit (no engine)
 cd backend && uv run pytest tests/unit/test_migration_connector.py \
     tests/unit/test_migration_retarget.py -q
-
-# L3 against a real engine on port 29030
-cd backend && LAKESPACE_ORCH_SR_PORT=29030 uv run pytest tests/integration/test_migration_l3.py -q
-
-# Opt-in: source cluster 29030, separate target test stack on 39030
-cd backend && LAKESPACE_MIGRATION_SOURCE_PORT=29030 \
-  LAKESPACE_TEST_FE_MYSQL_PORT=39030 LAKESPACE_TEST_FE_HTTP_PORT=38030 \
-  LAKESPACE_TEST_FE_ARROW_PORT=39408 LAKESPACE_TEST_MINIO_PORT=39000 \
-  LAKESPACE_TEST_REDIS_PORT=36379 \
-  uv run pytest tests/integration/test_migration_worker_cross_cluster.py -q
 ```
 
-The L3 schema round-trip tests are the acceptance gate for 11-B: a `migratable`
-verdict that cannot be replayed to a target is a false positive in the report.
-The existing `test_migration_l3.py` registers the test engine as both source
-and target. `test_migration_worker_cross_cluster.py` starts a separate
-`app.worker` process, submits one two-database batch, and verifies schema and
-copied rows on a distinct target cluster. It skips unless
-`LAKESPACE_MIGRATION_SOURCE_PORT` is set, so a skipped run is not evidence of a
-working cross-cluster transfer.
-Report skipped tests explicitly, especially the data-copy case that skips when
-the test object store cannot be reached.
+The StarRocks L3 suites (`test_migration_l3.py` and
+`test_migration_worker_cross_cluster.py`) were removed with StarRocks in W5
+(2026-12-07); LakeSpace is the only engine.
 The data-fidelity tests are the acceptance gate for 11-C.
 
 > **Test-stack note:** if the shared stack's BE is not running

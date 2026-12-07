@@ -82,7 +82,7 @@ describe("starter template worksheets", () => {
     expect(mocks.post).toHaveBeenLastCalledWith("/workspaces/files", expect.objectContaining({ name: "Untitled.sql" }));
   });
 
-  it("uses the bundled Nova examples instead of generic table placeholders", () => {
+  it("uses the bundled LakeSpace examples instead of generic table placeholders", () => {
     for (const template of starterTemplates.filter(
       (item) => item.id !== "query-stage",
     )) {
@@ -93,7 +93,7 @@ describe("starter template worksheets", () => {
     }
   });
 
-  it("keeps Nova DDL at the start of each statement", () => {
+  it("keeps LakeSpace DDL at the start of each statement", () => {
     expect(
       starterTemplates.find((item) => item.id === "demo-order-anomalies")?.sql,
     ).toMatch(/^CREATE ML_MODEL\b/);

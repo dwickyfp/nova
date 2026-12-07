@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.core.exceptions import register_exception_handlers
 from app.modules.access_control.role_activation import RoleActivationError, RoleAssignments
+from tests.unit.single_engine import starrocks_path
 
 EXECUTE_ENDPOINT = "/api/v1/query/execute"
 SESSION_ID = "sess-group-role"
@@ -118,7 +119,7 @@ def setup(monkeypatch):
         monkeypatch.setattr(auth_module, "decrypt_password", lambda value: "pw")
         monkeypatch.setattr(query_service, "_repo", repo)
         _spy_versions(monkeypatch, query_service, repo)
-        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
         monkeypatch.setattr(service_module, "write_audit_log", audit)
         monkeypatch.setattr(router_module, "write_audit_log", audit)
 
@@ -135,6 +136,7 @@ def setup(monkeypatch):
     return _setup
 
 
+@starrocks_path
 def test_a_group_runs_as_its_own_role_and_the_session_role_comes_back(setup):
     client, sessions, repo, audits = setup(roles=["ANALYST", "FINANCE"], active_role="ANALYST")
 
@@ -152,6 +154,7 @@ def test_a_group_runs_as_its_own_role_and_the_session_role_comes_back(setup):
     assert sessions.session["active_role"] == "ANALYST"
 
 
+@starrocks_path
 def test_the_session_role_as_group_role_switches_nothing(setup):
     client, sessions, repo, _audits = setup(roles=["ANALYST", "FINANCE"], active_role="ANALYST")
 
@@ -193,6 +196,7 @@ def test_a_role_revoked_in_the_engine_fails_closed(setup):
     assert audits[-1]["decision"] == "deny"
 
 
+@starrocks_path
 def test_a_group_role_cannot_ride_with_use_role(setup):
     client, sessions, repo, _audits = setup(roles=["ANALYST", "FINANCE"], active_role="ANALYST")
 
@@ -214,6 +218,7 @@ def test_an_empty_group_role_is_invalid(setup):
     assert repo.roles == []
 
 
+@starrocks_path
 def test_the_session_role_comes_back_when_the_run_fails(setup):
     client, sessions, repo, _audits = setup(
         roles=["ANALYST", "FINANCE"], active_role="ANALYST", fail=True
@@ -226,6 +231,7 @@ def test_the_session_role_comes_back_when_the_run_fails(setup):
     assert sessions.session["active_role"] == "ANALYST"
 
 
+@starrocks_path
 def test_temporary_password_check_uses_the_group_role(setup):
     """A security-admin group may create the account; an analyst group may not."""
     client, _sessions, repo, _audits = setup(roles=["ANALYST", "FINANCE"], active_role="ANALYST")

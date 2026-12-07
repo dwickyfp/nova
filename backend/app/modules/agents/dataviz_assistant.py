@@ -29,7 +29,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-DATAVIZ_ASSISTANT_ID = "nova-dataviz-assistant"
+DATAVIZ_ASSISTANT_ID = "lakespace-dataviz-assistant"
 MAX_VIEWS = 16
 TOOLS = (
     "semantic_query",

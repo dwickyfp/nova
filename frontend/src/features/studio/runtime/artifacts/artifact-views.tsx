@@ -95,7 +95,7 @@ export function SaveSuggestion({ part, scope }: { part: SaveSuggestionPart; scop
   const [saving, setSaving] = useState<string | null>(null);
   if (part.capability === "role_cannot_author") {
     return (
-      <div role="note" className="nova-chat-item flex max-w-3xl items-start gap-2 rounded-lg bg-subtle px-3 py-2 type-body text-ink-secondary">
+      <div role="note" className="lakespace-chat-item flex max-w-3xl items-start gap-2 rounded-lg bg-subtle px-3 py-2 type-body text-ink-secondary">
         <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <span>{part.message}</span>
       </div>
@@ -109,7 +109,7 @@ export function SaveSuggestion({ part, scope }: { part: SaveSuggestionPart; scop
   const unsaved = drafts.filter((artifact) => !part.saved[artifact.draft.draft_ref] && !artifact.saved);
   const savingPart = drafts.find((artifact) => artifact.draft.draft_ref === saving);
   return (
-    <div className="nova-chat-item flex max-w-3xl flex-col gap-2 rounded-lg border bg-card px-3 py-2.5 type-body" data-testid="save-suggestion">
+    <div className="lakespace-chat-item flex max-w-3xl flex-col gap-2 rounded-lg border bg-card px-3 py-2.5 type-body" data-testid="save-suggestion">
       {unsaved.length ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <LayoutDashboard aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />

@@ -152,6 +152,7 @@ async def test_visibility_column_upgrade_is_idempotent(monkeypatch):
 
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_migration_preserves_private_identity_vqr_and_is_idempotent(monkeypatch):
     store = _LegacyStore(collision=True, count=21)
@@ -189,6 +190,7 @@ async def test_migration_preserves_private_identity_vqr_and_is_idempotent(monkey
     audit.assert_awaited_once()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_invalid_legacy_verified_query_remains_draft_for_review(monkeypatch):
     store = _LegacyStore(count=1)
@@ -202,6 +204,7 @@ async def test_invalid_legacy_verified_query_remains_draft_for_review(monkeypatc
     assert len(store.versions["legacy-model-id"]["definition"]["verified_queries"]) == 1
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_unsupported_legacy_shape_becomes_private_review_draft(monkeypatch):
     store = _LegacyStore(count=0)
@@ -231,6 +234,7 @@ async def test_unsupported_legacy_shape_becomes_private_review_draft(monkeypatch
     assert version["validation"]["migration"]["raw_definition"] == raw
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_malformed_legacy_vqr_blocks_import_without_dropping_row(monkeypatch):
     store = _LegacyStore(count=1)
@@ -247,6 +251,7 @@ async def test_malformed_legacy_vqr_blocks_import_without_dropping_row(monkeypat
     assert len(store.verified) == 1
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_a_validated_legacy_draft_is_published_on_rerun(monkeypatch):
     store = _LegacyStore(count=1)
@@ -278,6 +283,7 @@ async def test_a_validated_legacy_draft_is_published_on_rerun(monkeypatch):
     assert store.versions["legacy-model-id"]["status"] == "ACTIVE"
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_a_foreign_view_with_the_legacy_id_is_not_taken_over(monkeypatch):
     store = _LegacyStore(count=0)
@@ -295,6 +301,7 @@ async def test_a_foreign_view_with_the_legacy_id_is_not_taken_over(monkeypatch):
     assert store.views["legacy-model-id"]["status"] == "DRAFT"
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["legacy", "embedded", "malformed_legacy"])
 async def test_native_import_defers_verified_models_before_any_write(monkeypatch, source):

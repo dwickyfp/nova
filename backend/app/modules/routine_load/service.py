@@ -56,9 +56,8 @@ RETIRED = (
 
 def retired() -> bool:
     """Whether routine loads are retired: the process runs on the LakeSpace engine."""
-    from app.sql_frontend.engine import current_engine
 
-    return current_engine().name == "nova"
+    return True
 
 
 class RoutineLoadError(Exception):

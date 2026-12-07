@@ -3,11 +3,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.modules.stages.access import StageAccessDenied
+from tests.unit.single_engine import starrocks_path
 from tests.unit.stage_metadata_fakes import install_stages
 
 pytestmark = pytest.mark.usefixtures("fake_metadata_db")
 
 
+@starrocks_path
 @pytest.mark.asyncio
 async def test_object_browser_hides_denied_stage_schemas(monkeypatch):
     import app.modules.objects.service as module
@@ -21,13 +23,13 @@ async def test_object_browser_hides_denied_stage_schemas(monkeypatch):
             for schema in ("bronze", "silver")
         ],
     )
-    monkeypatch.setattr(module, "session_password", lambda value: "pw")
+    monkeypatch.setattr(module, "session_password", lambda value: "pw", raising=False)
 
     async def authorize(stage, **kwargs):
         if stage["schema_name"] == "silver":
             raise StageAccessDenied("Stage access denied")
 
-    monkeypatch.setattr(module, "check_stage_access", authorize)
+    monkeypatch.setattr(module, "check_stage_access", authorize, raising=False)
     rows = await service.list_schemas(
         "db", username="analyst", encrypted_password="encrypted", role="analyst"
     )
@@ -63,7 +65,9 @@ async def test_explorer_hides_denied_stage_metadata(monkeypatch):
         if stage["schema_name"] == "silver":
             raise StageAccessDenied("Stage access denied")
 
-    monkeypatch.setattr("app.modules.stages.metadata_service.check_stage_access", authorize)
+    monkeypatch.setattr("app.modules.stages.metadata_service.check_stage_access", authorize,
+        raising=False,
+    )
     _allow_all_caller(module, monkeypatch)
     result = await module.ExplorerService().get_database_objects(
         "db",
@@ -77,6 +81,7 @@ async def test_explorer_hides_denied_stage_metadata(monkeypatch):
     assert [stage.name for stage in result.stages] == ["bronze_stage"]
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_stage_list_checks_each_schema_once(monkeypatch):
     import app.modules.stages.router as module
@@ -100,7 +105,9 @@ async def test_stage_list_checks_each_schema_once(monkeypatch):
         if stage["schema_name"] == "silver":
             raise StageAccessDenied("Stage access denied")
 
-    monkeypatch.setattr("app.modules.stages.metadata_service.check_stage_access", authorize)
+    monkeypatch.setattr("app.modules.stages.metadata_service.check_stage_access", authorize,
+        raising=False,
+    )
     result = await module.list_stages(
         user={"username": "analyst", "active_role": "analyst", "assigned_roles": ["analyst"]}
     )

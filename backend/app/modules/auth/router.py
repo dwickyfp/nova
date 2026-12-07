@@ -31,7 +31,6 @@ from app.modules.auth.schemas import (
 )
 from app.modules.auth.service import auth_service
 from app.modules.auth.user_store import LakeSpaceUserRepository
-from app.sql_frontend.engine import current_engine
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -165,7 +164,7 @@ async def get_me(user: CurrentUser):
         actor = actor_for(user)
     except HTTPException:
         actor = None  # no valid active role: no flag can be read for this session
-    if actor is not None and current_engine().name == "nova":
+    if actor is not None:
         async with metadata_transaction(actor, read_only=True) as scope:
             row = await LakeSpaceUserRepository(scope.connection, actor).user(actor.principal)
         if row is None:

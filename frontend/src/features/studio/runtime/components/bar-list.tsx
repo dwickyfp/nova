@@ -47,7 +47,7 @@ export function BarList({ plan, action }: { plan: Plan; /** The header action, s
     <figure
       data-slot="bar-list"
       aria-label={plan.title || "Chart"}
-      className="nova-chat-item flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 max-sm:[--bar-scale:190px]"
+      className="lakespace-chat-item flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 max-sm:[--bar-scale:190px]"
     >
       <div className="flex min-w-0 items-center gap-2">
         <p className="min-w-0 flex-1 truncate type-caption font-medium text-muted-foreground">

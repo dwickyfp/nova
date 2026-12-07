@@ -133,7 +133,7 @@ function StudioAppContent() {
   const [initialPrompt, setInitialPrompt] = useState("");
   // A News story handed to Studio: its own thread, Mission and prompt.
   const [handoff, setHandoff] = useState<StudioHandoff | null>(null);
-  // Shared with Nova's main sidebar, so the rail remembers its state whichever
+  // Shared with LakeSpace's main sidebar, so the rail remembers its state whichever
   // surface set it last.
   const [sidebarOpen, setSidebarOpen] = useState(
     () => getCookie("sidebar_state") !== "false",

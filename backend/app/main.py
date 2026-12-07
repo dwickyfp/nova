@@ -184,20 +184,9 @@ async def lifespan(app: FastAPI):
 async def _serve(app: FastAPI, role: str, service: str):
     """Everything the API process runs once its metadata pool is installed."""
     await current_engine().admin("engine_lifecycle").start()
-    # StarRocks detects its version and mode; LakeSpace answers without StarRocks.
-    await current_engine().capabilities()
-    # StarRocks: align the engine's global time_zone with LakeSpace's session pin
-    # (advisory; the per-session init_command is the guarantee). LakeSpace: the
-    # gateway must accept the configured zone, which each session takes.
+    # The gateway must accept the configured zone, which each session takes.
     await current_engine().admin("engine_lifecycle").apply_global_time_zone()
     await session_store.init()
-    # Train the app SQL parser's prediction caches before the first request, on
-    # this thread and on every parse worker thread (bounded; logged). The
-    # LakeSpace engine analyses statements itself (W5 R11).
-    if not current_engine().analyzes_statements:
-        from app.sql_frontend.warmup import warm_parser
-
-        warm_parser()
     control = _owns_control_plane(role)
     if control:
         await _bootstrap_exclusively()

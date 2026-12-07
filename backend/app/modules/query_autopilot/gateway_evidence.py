@@ -37,13 +37,6 @@ COMPACTION = frozenset({"OPTIMIZE", "REWRITE DELETE FILES"})
 _LINE = re.compile(r"^(?P<indent> *)(?P<operator>[A-Za-z][A-Za-z0-9_]*)(?::\s*(?P<rest>.*))?$")
 
 
-def on_gateway() -> bool:
-    """Whether Autopilot's engine is the LakeSpace gateway."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().name == "nova"
-
-
 def explain(sample: str) -> str:
     """The gateway plan statement for a replay sample."""
     return "EXPLAIN " + sample

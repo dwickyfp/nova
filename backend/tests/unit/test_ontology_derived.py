@@ -76,6 +76,7 @@ def test_naming_rules():
     assert role_name("driver_id") == "driver"
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "expression,own,parts",
     [
@@ -91,6 +92,7 @@ def test_metric_components_only_decompose_what_is_proven(expression, own, parts)
     assert metric_components(expression) == (own, parts)
 
 
+@pytest.mark.requires_gateway
 async def test_three_lab_views_give_a_traversable_graph_without_human_input():
     catalog, repository = lab_catalog(), FakeRepository()
     compilations = await compile_all(catalog, repository)
@@ -132,6 +134,7 @@ async def test_three_lab_views_give_a_traversable_graph_without_human_input():
     assert all(item.counts["entities"] for item in compilations)
 
 
+@pytest.mark.requires_gateway
 async def test_recompiling_is_idempotent_and_a_dropped_dataset_is_retired():
     catalog, repository = lab_catalog(), FakeRepository()
     await compile_all(catalog, repository)
@@ -153,6 +156,7 @@ async def test_recompiling_is_idempotent_and_a_dropped_dataset_is_retired():
     assert ("sales_orders", "employees", "salesman") not in relations(found, "RELATED_TO")
 
 
+@pytest.mark.requires_gateway
 async def test_the_same_metric_in_two_views_is_equivalent():
     catalog, repository = lab_catalog("outlet_stock"), FakeRepository()
     catalog.publish("outlet_stock_copy", catalog.views["outlet_stock"].definition)
@@ -167,6 +171,7 @@ async def test_the_same_metric_in_two_views_is_equivalent():
     assert not relations(items(repository), "EQUIVALENT_TO")
 
 
+@pytest.mark.requires_gateway
 async def test_readers_see_only_evidence_from_views_they_can_see():
     catalog, repository = lab_catalog(), FakeRepository()
     await compile_all(catalog, repository)
@@ -227,6 +232,7 @@ def client(monkeypatch, fake_metadata_db):
     return TestClient(app), catalog, state, audits
 
 
+@pytest.mark.requires_gateway
 def test_compile_and_read_routes(client):
     http, catalog, state, audits = client
     assert http.get("/ontology/derived").json()["items"] == []

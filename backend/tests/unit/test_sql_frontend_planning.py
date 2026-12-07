@@ -11,8 +11,8 @@ from app.sql_frontend.ast.builder import ast_builders
 from app.sql_frontend.ast.statements import Statement
 from app.sql_frontend.binding.catalog import Binder
 from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
-from app.sql_frontend.capabilities.starrocks import EngineCapabilities
 from app.sql_frontend.context import PlanningContext
+from app.sql_frontend.engine.capabilities import EngineCapabilities
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.parser import parse_statement
 from app.sql_frontend.planning.execution import (

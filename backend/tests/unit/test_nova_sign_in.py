@@ -177,6 +177,33 @@ async def test_sign_in_uses_the_user_store_and_the_gateway(gateway, sessions, si
     assert sessions.stored_passwords == [""]  # the session holds no password (D3.3)
 
 
+async def test_an_administrator_session_carries_the_application_role_name(
+    gateway, sessions, signs_in
+) -> None:
+    """The store keeps ``accountadmin`` folded; the session names it
+    ``ACCOUNTADMIN`` so role gates and metadata grants match, and the gateway
+    still receives the folded name."""
+    state, _ = signs_in
+    state["outcome"] = StoredUser("ada", frozenset({"accountadmin", "public"}), "accountadmin",
+                                  False)
+    result = await AuthService().login("ada", PASSWORD)
+
+    assert result["roles"] == ["ACCOUNTADMIN", "public"]
+    assert result["active_role"] == result["default_role"] == "ACCOUNTADMIN"
+    assert sessions.created[0]["active_role"] == "ACCOUNTADMIN"
+    [probe] = gateway.opened
+    assert probe.active_role == "accountadmin"
+
+
+def test_only_built_in_roles_change_their_session_name() -> None:
+    from app.modules.auth.user_store import session_role
+
+    assert session_role("accountadmin") == "ACCOUNTADMIN"
+    assert session_role("securityadmin") == "SECURITYADMIN"
+    assert session_role("analyst") == "analyst"
+    assert session_role("security_admin") == "security_admin"
+
+
 async def test_a_refused_password_creates_no_session(gateway, sessions, signs_in) -> None:
     signs_in[0]["outcome"] = SignInRefused()
     with pytest.raises(InvalidCredentialsError) as refused:
@@ -330,28 +357,6 @@ async def test_a_password_change_for_another_user_is_refused(gateway, own_passwo
     assert own_password[0] == []
 
 
-async def test_the_starrocks_engine_never_asks_the_user_store(monkeypatch, sessions) -> None:
-    class StarRocks:
-        name = "starrocks"
-        signs_in_by_identity = False
-
-    monkeypatch.setattr(service_module, "current_engine", lambda: StarRocks())
-
-    class Untouched:
-        def __init__(self, database) -> None:
-            raise AssertionError("the user store was asked on StarRocks")
-
-    monkeypatch.setattr(service_module, "LakeSpaceSignIn", Untouched)
-
-    async def refused(username, password):
-        return False
-
-    service = AuthService()
-    monkeypatch.setattr(service, "verify_credentials", refused)
-    with pytest.raises(InvalidCredentialsError):
-        await service.login("alice", "wrong")
-
-
 # ── Role lists (Studio's role picker and completions) ────────────────────
 
 
@@ -478,14 +483,6 @@ def test_a_session_without_a_password_opens_with_none_on_the_gateway(monkeypatch
 
     monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(True))
     assert session_password("") == "" and session_password(None) == ""
-
-
-def test_a_session_without_a_password_is_unusable_on_starrocks(monkeypatch) -> None:
-    from app.core.security import session_password
-
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: _Engine(False))
-    with pytest.raises(ValueError):
-        session_password("")
 
 
 def test_a_stored_password_still_decrypts(monkeypatch) -> None:

@@ -94,7 +94,7 @@ declare module '@tanstack/react-router' {
 }
 
 // Render the app
-// The access token is renewed before it lapses while the Nova session lives.
+// The access token is renewed before it lapses while the LakeSpace session lives.
 startTokenRenewal()
 
 const rootElement = document.getElementById('root')!

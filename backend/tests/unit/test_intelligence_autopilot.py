@@ -19,6 +19,7 @@ from tests.benchmark.business_intelligence.model import (
 )
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "change",
     [
@@ -77,6 +78,7 @@ def test_reviewed_changes_preserve_normalized_definitions(change):
     assert restored["datasets"][0]["primary_key"] == original["datasets"][0]["primary_key"]
 
 
+@pytest.mark.requires_gateway
 def test_dataset_candidate_and_duplicate_change_admission():
     original = starter_definition()
     dataset = deepcopy(original["datasets"][0])
@@ -87,6 +89,7 @@ def test_dataset_candidate_and_duplicate_change_admission():
         apply_changes(original, [change, change])
 
 
+@pytest.mark.requires_gateway
 async def test_canonical_authority_does_not_hide_competing_domain_definitions(monkeypatch):
     definition = apply_changes(
         starter_definition(), [SemanticChange.model_validate(c) for c in teaching_changes()]

@@ -8,7 +8,6 @@ from hashlib import sha256
 from app.core.exceptions import StarRocksError
 from app.modules.query.repository import QueryRepository, QueryResult
 from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
-from app.sql_frontend.binding.types import UnknownType
 from app.sql_frontend.context import ExecutionContext
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.parser import parse_statement
@@ -22,111 +21,6 @@ def _identifier(value: str) -> str:
     if not value or "\x00" in value:
         raise SemanticError("Invalid catalog identifier")
     return "`" + value.replace("`", "``") + "`"
-
-
-def column_projection(columns: tuple[BoundColumn, ...], *, text_limit: int | None = None) -> str:
-    if (
-        not 1 <= len(columns) <= 512
-        or len({column.name.casefold() for column in columns}) != len(columns)
-        or text_limit is not None
-        and (type(text_limit) is not int or not 1 <= text_limit <= 65536)
-    ):
-        raise SemanticError("Invalid column projection")
-    parts = []
-    for column in columns:
-        name = _identifier(column.name)
-        if text_limit is not None and column.sql_type.kind in {"CHAR", "VARCHAR"}:
-            parts.append(f"LEFT({name},{text_limit}) AS {name}")
-        else:
-            parts.append(name)
-    return ",".join(parts)
-
-
-def source_projection(
-    table: BoundTable,
-    columns: tuple[str, ...],
-    *,
-    limit: int,
-    offset: int = 0,
-    text_limit: int | None = None,
-    order_by: tuple[str, ...] = (),
-) -> str:
-    """Project only catalog-bound columns; names never become SQL fragments."""
-    if (
-        type(limit) is not int
-        or not 0 <= limit <= 1000
-        or type(offset) is not int
-        or not 0 <= offset <= 10_000
-        or not columns
-        or len(columns) > 512
-        or len(set(columns)) != len(columns)
-        or not set(columns) <= {column.name for column in table.columns}
-        or not set(order_by) <= set(columns)
-        or len(order_by) != len(set(order_by))
-        or table.name.database is None
-    ):
-        raise SemanticError("Invalid source projection")
-    qualified = ".".join(
-        _identifier(value)
-        for value in (
-            table.name.catalog,
-            table.name.database,
-            table.name.table,
-        )
-    )
-    available = {column.name: column for column in table.columns}
-    projection = column_projection(
-        tuple(available[name] for name in columns), text_limit=text_limit
-    )
-    order = (
-        " ORDER BY " + ",".join(_identifier(name) + " ASC" for name in order_by) if order_by else ""
-    )
-    return f"SELECT {projection} FROM {qualified}{order} LIMIT {limit}" + (
-        f" OFFSET {offset}" if offset else ""
-    )
-
-
-def query_output_schema(result: QueryResult) -> tuple[BoundColumn, ...]:
-    """Decode the pinned FE's schema result, refusing incomplete or ambiguous metadata."""
-    if (
-        result.error
-        or result.columns != ["ordinal", "name", "physical_type", "nullable"]
-        or not 1 <= len(result.rows) <= 512
-    ):
-        raise SemanticError("Query output schema is unavailable")
-    columns = []
-    seen: set[str] = set()
-    size = 0
-    for index, row in enumerate(result.rows, 1):
-        if (
-            len(row) != 4
-            or any(type(value) is not str for value in row)
-            or row[0] != str(index)
-            or row[3] not in {"YES", "NO"}
-        ):
-            raise SemanticError("Invalid query output metadata")
-        _, name, physical_type, nullable = row
-        if (
-            not name
-            or len(name) > 256
-            or "\x00" in name
-            or name.casefold() in seen
-            or not physical_type
-            or len(physical_type) > 65535
-        ):
-            raise SemanticError("Query output names must be unique and bounded")
-        try:
-            size += sum(len(value.encode("utf-8")) for value in row)
-        except UnicodeEncodeError:
-            raise SemanticError("Invalid query output text") from None
-        if size > 1_048_576:
-            raise SemanticError("Query output metadata exceeds the byte limit")
-        column = BoundColumn(name, physical_type, index, nullable == "YES")
-        if isinstance(column.sql_type, UnknownType):
-            raise SemanticError("Unsupported query output type")
-        columns.append(column)
-        seen.add(name.casefold())
-    return tuple(columns)
 
 
 class StarRocksCatalogProvider:

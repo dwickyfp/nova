@@ -17,7 +17,7 @@ describe("MCP tool steps in the rail", () => {
       type: "tool",
       tool_call_id: "c1",
       tool_name: "mcp_3f2a9b0c4d5e6f708192a3b4c5d6e7f8",
-      display_name: "Nova test tools: fx convert",
+      display_name: "LakeSpace test tools: fx convert",
       ...extra,
     });
 
@@ -26,7 +26,7 @@ describe("MCP tool steps in the rail", () => {
     expect(event).not.toBeNull();
     const parts = reduceEvents([event!]).parts;
     const [step] = stepsFromParts(parts);
-    expect(step.text).toBe("Using Nova test tools: fx convert");
+    expect(step.text).toBe("Using LakeSpace test tools: fx convert");
     expect(step.text).not.toContain("mcp_");
   });
 
@@ -34,11 +34,11 @@ describe("MCP tool steps in the rail", () => {
     const done = parseStudioRecord("tool.status", { run_id: "r", seq: 2, part_id: "r#1", status: "done" });
     const parts = reduceEvents([start()!, done!]).parts;
     const steps = stepsFromParts(parts);
-    expect(steps[0].text).toBe("Used Nova test tools: fx convert");
-    expect(processSummary(steps, false)).toBe("Used Nova test tools: fx convert");
+    expect(steps[0].text).toBe("Used LakeSpace test tools: fx convert");
+    expect(processSummary(steps, false)).toBe("Used LakeSpace test tools: fx convert");
   });
 
-  it("keeps the established labels for Nova's own tools", () => {
+  it("keeps the established labels for LakeSpace's own tools", () => {
     expect(describeTool("query_execute", null, "ignored")).toBe("Ran a SQL query");
   });
 });

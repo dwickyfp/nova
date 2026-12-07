@@ -5,9 +5,7 @@ stage their active role can read, and the file is sent with the next message
 like an upload. The limits are the composer's (``studio-attachments.ts``):
 the same file types, 32 KB for text and 2 MB for any other file.
 
-On StarRocks the stage is the registered one that the caller's grants let them read,
-and the file is read through the existing stage owner. On LakeSpace the file
-is read with ``GET @stage/path`` in the caller's own gateway session, under
+The file is read with ``GET @stage/path`` in the caller's own gateway session, under
 the active role, so the gateway's READ check decides. The gateway's
 ``Capabilities`` action in that session says whether it serves ``GET`` and its
 size limit (``lakespace-capabilities/1``); where it does not, or where the
@@ -17,7 +15,6 @@ another way.
 
 from __future__ import annotations
 
-import asyncio
 import re
 from typing import Any
 
@@ -125,20 +122,6 @@ def check_size(filename: str, size: int, cap: int = MAX_BINARY_BYTES) -> None:
         )
 
 
-async def read_registered(stage: dict[str, Any], filename: str) -> bytes:
-    """StarRocks: the file through the stage owner, read no further than the limit."""
-    from app.modules.stages.service import stage_service
-
-    limit = limit_for(filename)
-    body = await stage_service.open_file(stage, filename)
-    try:
-        content: bytes = await asyncio.to_thread(body.read, limit + 1)
-    finally:
-        body.close()
-    check_size(filename, len(content))
-    return content
-
-
 def _content(rows: list[dict[str, Any]]) -> bytes:
     """The file's bytes from ``GET``'s one row: its ``content`` column, else its binary value."""
     if not rows:
@@ -158,16 +141,11 @@ def _content(rows: list[dict[str, Any]]) -> bytes:
 async def availability(actor: SecurityContext) -> dict[str, Any]:
     """Whether "From a stage" can read files for this caller, and the largest file.
 
-    On StarRocks the registered stages are read through their owner, up to the
-    composer's limit. On LakeSpace it is the gateway's ``Capabilities`` answer
-    in the caller's session; any other answer, or a gateway without the action,
-    is unavailable.
+    It is the gateway's ``Capabilities`` answer in the caller's session; any
+    other answer, or a gateway without the action, is unavailable.
     """
-    from app.modules.stages import gateway
     from app.sql_frontend.engine import current_engine
 
-    if not gateway.on_gateway():
-        return {"available": True, "max_bytes": MAX_BINARY_BYTES, "reason": None}
     # The LakeSpace session's own action; the engine port does not name it.
     caller: Any = current_engine().connect_as_caller(actor.principal, "", identity=actor)
     try:

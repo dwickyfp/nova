@@ -581,12 +581,9 @@ async def classify_as_caller(
     answer denies, and nothing falls back to the app's grammar. Elsewhere the
     app's grammar decides (:func:`classify_statements`).
     """
-    from app.common.sql_guard import split_sql_statements
     from app.sql_frontend.engine import current_engine
 
     engine = current_engine()
-    if not engine.analyzes_statements:
-        return classify_statements(split_sql_statements(sql))
     try:
         async with engine.connect_as_caller(
             identity.principal, "", identity=identity, database=database
@@ -606,15 +603,10 @@ async def single_read_as_caller(
     from app.sql_frontend.engine import current_engine
 
     engine = current_engine()
-    if engine.analyzes_statements:
-        analysis = await analyze_as_caller(sql, user=user, database=database, engine=engine)
-        if analysis is None:
-            return None
-        classification, decisions = classify_analysis(sql, analysis)
-    else:
-        from app.common.sql_guard import split_sql_statements
-
-        classification, decisions = classify_statements(split_sql_statements(sql))
+    analysis = await analyze_as_caller(sql, user=user, database=database, engine=engine)
+    if analysis is None:
+        return None
+    classification, decisions = classify_analysis(sql, analysis)
     if classification == "read_only" and len(decisions) == 1 and decisions[0].allowed:
         return decisions[0].statement
     return None

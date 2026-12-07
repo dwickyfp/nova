@@ -20,6 +20,7 @@ import pytest
 from app.modules.task_orchestration.dag import GraphState
 from app.modules.task_orchestration.ddl import parse_create_task
 from app.modules.task_orchestration.worker import GraphRunJob, GraphRunWorker
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_task_orchestration_worker import FakeRepository, RecordingExecutor
 
 
@@ -70,6 +71,7 @@ def _row_from_submit_task(name: str, body: str, *, task_id: str) -> dict:
 
 
 class TestCreateAndSubmitRowsExecuteIdentically:
+    @starrocks_path
     async def test_same_body_produces_the_same_submission(self, audit) -> None:
         body = "INSERT INTO t SELECT 1"
 
@@ -99,6 +101,7 @@ class TestCreateAndSubmitRowsExecuteIdentically:
         assert create_spec.name == submit_spec.name
         assert create_spec.database == submit_spec.database
 
+    @starrocks_path
     async def test_create_task_clauses_are_honoured_at_runtime(self, audit) -> None:
         """A `CREATE TASK` row with an `AFTER` edge runs in dependency order."""
         repo = FakeRepository()

@@ -59,7 +59,7 @@ export type QueryResponse = {
   elapsed_ms: number;
   /** The SQL type of each column ("BIGINT", "DECIMAL(18,2)"); empty when unknown. */
   column_types?: string[];
-  /** The whole run as Nova measured it, and its parts: Nova's own work
+  /** The whole run as LakeSpace measured it, and its parts: LakeSpace's own work
    * (parse, bind, policy), the engine round trip, and reading rows. */
   total_ms?: number | null;
   nova_ms?: number | null;
@@ -69,7 +69,7 @@ export type QueryResponse = {
   queue_ms?: number | null;
   nova_execution_id?: string | null;
   engine_query_ids?: string[];
-  /** Engine counters for the run (Nova engine only); absent elsewhere. */
+  /** Engine counters for the run (LakeSpace engine only); absent elsewhere. */
   statistics?: QueryStatistics | null;
   original_sql: string;
   executed_sql: string;

@@ -11,7 +11,7 @@ import { NativeDataviz } from "@/features/native-dataviz/native-dataviz";
 import { StudioChat } from "../studio-chat";
 import { DATAVIZ_ASSISTANT, DATAVIZ_ASSISTANT_ID } from "./assistant-agent";
 
-const PANEL_KEY = "nova.dataviz.assistant";
+const PANEL_KEY = "lakespace.dataviz.assistant";
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 640;
 // D6: the Astro pane is 388 wide beside a dashboard.
@@ -119,7 +119,7 @@ export function DatavizWorkspace({
     }),
     [],
   );
-  const askNeva = useCallback((prompt: string) => {
+  const askAstro = useCallback((prompt: string) => {
     setPanel((current) => ({ ...current, open: true }));
     // Clear first so asking the same question twice fills the composer again.
     setAskPrompt("");
@@ -167,7 +167,7 @@ export function DatavizWorkspace({
       ) : null}
       <div className="flex min-h-0 flex-1">
         <section aria-label="Dataviz" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <NativeDataviz onContextChange={onNativeContext} onAskNeva={askNeva} onCrumbsChange={onCrumbsChange} />
+          <NativeDataviz onContextChange={onNativeContext} onAskAstro={askAstro} onCrumbsChange={onCrumbsChange} />
         </section>
 
         {isMobile ? (

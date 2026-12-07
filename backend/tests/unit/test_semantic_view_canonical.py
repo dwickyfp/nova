@@ -174,6 +174,7 @@ async def test_private_import_requires_owner_or_verified_shared_agent(monkeypatc
     assert exc.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_draft_preview_and_quality_are_owner_only(monkeypatch):
     service = SemanticViewService()
@@ -263,6 +264,7 @@ async def test_unsupported_private_draft_can_be_inspected_and_replaced(monkeypat
     assert service._insert_version.await_args.args[1] == 2
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_verified_query_save_creates_new_draft_without_mutating_active(monkeypatch):
 

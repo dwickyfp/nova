@@ -15,6 +15,7 @@ from app.modules.agents.resources import ResourceBindings
 from app.modules.agents.tools import table_query
 from app.modules.agents.tools.table_query import TableQueryTool
 from app.modules.assistant.tools import ToolInvocation
+from tests.unit.single_engine import starrocks_path
 
 PHYSICAL = {
     "sales_db.refunds": ("refund_id", "order_id", "amount", "reason", "customer_email"),
@@ -60,7 +61,7 @@ def engine(monkeypatch):
     monkeypatch.setattr(table_query, "table_columns", columns)
     monkeypatch.setattr(service.query_service, "execute_statements", execute)
     monkeypatch.setattr(table_query, "write_audit_log", audit)
-    monkeypatch.setattr(table_query, "session_can_connect", lambda value: True)
+    monkeypatch.setattr(table_query, "session_can_connect", lambda value: True, raising=False)
     return SimpleNamespace(calls=calls, audits=audits)
 
 
@@ -71,6 +72,7 @@ def run(sql: str):
                                                arguments={"sql": sql}), context))
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(("sql", "reason"), [
     ("SELECT person FROM hr_db.salaries", "not a table this agent may use"),
     ("SELECT secret FROM sales_db.refunds", "not a column"),
@@ -94,6 +96,7 @@ def test_queries_outside_the_binding_never_run(engine, sql, reason):
     assert "SQL:" in outcome.summary
 
 
+@pytest.mark.requires_gateway
 def test_select_star_expands_only_to_bound_columns(engine, monkeypatch):
     narrow = {"tables": [{"table": "sales_db.refunds", "columns": ["refund_id", "amount"]}]}
     context = SimpleNamespace(user=dict(USER), audit_session_id="a1", last_result=None)
@@ -105,6 +108,7 @@ def test_select_star_expands_only_to_bound_columns(engine, monkeypatch):
     assert run("SELECT * FROM sales_db.refunds").ok is True
 
 
+@starrocks_path
 def test_runs_as_the_asking_role_and_shows_the_sql(engine):
     sql = "SELECT refund_id, customer_email FROM sales_db.refunds"
     outcome = run(sql)

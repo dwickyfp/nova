@@ -106,6 +106,7 @@ async def lab(monkeypatch):
     return lab
 
 
+@pytest.mark.requires_gateway
 async def test_roles_and_validated_words_become_one_proposal_per_domain(lab):
     model = FakeModel(ANSWER)
     result = await enrich(
@@ -143,6 +144,7 @@ async def test_roles_and_validated_words_become_one_proposal_per_domain(lab):
     assert model.sent[0]["response_format"]["json_schema"]["strict"] is True
 
 
+@pytest.mark.requires_gateway
 async def test_after_approval_and_release_everyday_words_resolve(lab):
     result = await enrich(
         EnrichRequest(operation_id="op-enrich-2", domain_id=lab.sales),
@@ -170,6 +172,7 @@ async def test_after_approval_and_release_everyday_words_resolve(lab):
     }
 
 
+@pytest.mark.requires_gateway
 async def test_concepts_with_open_proposals_are_left_alone(lab):
     await enrich(
         EnrichRequest(operation_id="op-enrich-3", domain_id=lab.sales),
@@ -192,6 +195,7 @@ async def test_concepts_with_open_proposals_are_left_alone(lab):
             assert "penjualan bersih" not in change["body"]["aliases"]
 
 
+@pytest.mark.requires_gateway
 async def test_no_provider_and_unknown_domains_are_refused(lab):
     with pytest.raises(HTTPException) as missing:
         await enrich(
@@ -211,6 +215,7 @@ async def test_no_provider_and_unknown_domains_are_refused(lab):
     assert hidden.value.status_code == 404
 
 
+@pytest.mark.requires_gateway
 async def test_unreadable_model_output_proposes_only_what_is_proven(lab):
     result = await enrich(
         EnrichRequest(operation_id="op-enrich-7", domain_id=lab.sales),
@@ -262,6 +267,7 @@ class FlakyModel(FakeModel):
         return {"content": json.dumps(self.answer)}
 
 
+@pytest.mark.requires_gateway
 async def test_unreadable_output_is_repaired_once(lab):
     model = FlakyModel(ANSWER)
     result = await enrich(
@@ -297,6 +303,7 @@ def test_hyphenated_words_count_as_one_word():
     assert accepted["c1"].aliases == [("rata-rata jarak check-in", "model")]
 
 
+@pytest.mark.requires_gateway
 async def test_a_view_synonym_of_another_official_metric_is_taken(lab):
     answer = {
         "concepts": [
@@ -333,6 +340,7 @@ class SlowModel(FakeModel):
         return {"content": json.dumps(self.answer)}
 
 
+@pytest.mark.requires_gateway
 async def test_a_batch_that_times_out_is_reported_not_fatal(lab, monkeypatch):
     from app.modules.ontology import enrichment
 

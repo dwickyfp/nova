@@ -14,7 +14,6 @@ from app.sql_frontend.engine.expressions import (
     AnalyzedExpressions,
     ExpressionAnalysis,
 )
-from app.sql_frontend.engine.port import AnalysisUnavailable
 
 
 def _answer(text: str) -> ExpressionAnalysis:
@@ -82,13 +81,6 @@ async def test_an_expression_over_the_gateways_limit_is_an_error_without_asking(
     assert answers[long].error is not None
     assert answers[long].error.code == "LAKESPACE_SYNTAX_ERROR"
     assert engine.asked == []
-
-
-async def test_starrocks_has_no_expression_analysis_and_no_fallback(engine) -> None:
-    engine.analyzes_statements = False
-    with pytest.raises(AnalysisUnavailable):
-        await syntax.analyze_expressions(["a"])
-    assert engine.opened == []
 
 
 def test_the_cache_keeps_the_most_recent_answers() -> None:

@@ -5,21 +5,21 @@ import type { editor as MonacoEditorNS, IDisposable, languages } from "monaco-ed
 import { DesignIcon, type DesignIconName } from "@/components/ui/design-icon";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import type { CompletionKind, NovaCompletionFields } from "./sql-completion-fields";
+import type { CompletionKind, LakeSpaceCompletionFields } from "./sql-completion-fields";
 
 /** Monaco has this on every code editor; its public typings leave it out. */
 type AriaEditor = { setAriaOptions(options: { activeDescendant?: string }): void };
 
 /**
- * The editor's completion list (frame 02r), drawn by Nova over Monaco's own
+ * The editor's completion list (frame 02r), drawn by LakeSpace over Monaco's own
  * suggest controller. Monaco still asks the completion provider for items,
  * filters them as the person types and owns the keys (↑↓, Enter, Tab, Escape);
  * this popover mirrors its list and focus and adds the details pane.
  */
 
-type NovaCompletion = languages.CompletionItem & NovaCompletionFields;
+type LakeSpaceCompletion = languages.CompletionItem & LakeSpaceCompletionFields;
 
-type SuggestItem = { completion: NovaCompletion; editStart?: { lineNumber: number; column: number } };
+type SuggestItem = { completion: LakeSpaceCompletion; editStart?: { lineNumber: number; column: number } };
 type SuggestModel = { items: SuggestItem[] };
 type Event<T> = (listener: (value: T) => void) => IDisposable;
 
@@ -61,17 +61,17 @@ const LABEL_INSET = 33;
 const VISIBLE_ROWS = 8;
 const ROW = 26;
 
-function labelOf(completion: NovaCompletion): string {
+function labelOf(completion: LakeSpaceCompletion): string {
   return typeof completion.label === "string" ? completion.label : completion.label.label;
 }
 
-function hintOf(completion: NovaCompletion): string {
-  if (completion.novaHint) return completion.novaHint;
+function hintOf(completion: LakeSpaceCompletion): string {
+  if (completion.lakespaceHint) return completion.lakespaceHint;
   if (typeof completion.label !== "string" && completion.label.description) return completion.label.description;
-  return completion.novaKind ?? "";
+  return completion.lakespaceKind ?? "";
 }
 
-const HIDE_MONACO_LIST = "nova-own-suggest";
+const HIDE_MONACO_LIST = "lakespace-own-suggest";
 
 /** Monaco's widget keeps the state and the keys but is not shown, and screen readers skip it. */
 function hideMonacoList(editor: MonacoEditorNS.IStandaloneCodeEditor) {
@@ -166,7 +166,7 @@ export function SqlCompletionPopover({
   const [above, setAbove] = useState(false);
   const focusedIndex = state?.focused ?? -1;
 
-  // Screen readers follow Nova's list, not Monaco's hidden one. Monaco sets the
+  // Screen readers follow LakeSpace's list, not Monaco's hidden one. Monaco sets the
   // active descendant itself after each focus change, so this runs after it.
   useEffect(() => {
     if (!state) return;
@@ -230,7 +230,7 @@ export function SqlCompletionPopover({
         >
           {state.items.map((item, index) => {
             const on = index === state.focused;
-            const kind = item.completion.novaKind;
+            const kind = item.completion.lakespaceKind;
             return (
               <div
                 key={`${labelOf(item.completion)}-${index}`}
@@ -288,8 +288,8 @@ const count = (value: number, one: string, many: string) =>
   `${value.toLocaleString("en-US")} ${value === 1 ? one : many}`;
 
 /** The pane beside the list: a table's columns and size, or what a function does. */
-function CompletionDetails({ completion, role }: { completion: NovaCompletion; role: string }) {
-  const relation = completion.novaRelation;
+function CompletionDetails({ completion, role }: { completion: LakeSpaceCompletion; role: string }) {
+  const relation = completion.lakespaceRelation;
   const columns = useQuery({
     queryKey: ["workspaces", "completion-columns", relation?.database, relation?.table, role],
     enabled: Boolean(relation),
@@ -334,19 +334,19 @@ function CompletionDetails({ completion, role }: { completion: NovaCompletion; r
       </Pane>
     );
   }
-  if (completion.novaFunction) {
+  if (completion.lakespaceFunction) {
     return (
       <Pane>
-        <span className="break-all type-mono text-foreground">{completion.novaFunction.signature}</span>
-        <span className="type-caption text-muted-foreground">{completion.novaFunction.description}</span>
+        <span className="break-all type-mono text-foreground">{completion.lakespaceFunction.signature}</span>
+        <span className="type-caption text-muted-foreground">{completion.lakespaceFunction.description}</span>
       </Pane>
     );
   }
-  if (completion.novaKind === "column" && completion.novaHint) {
+  if (completion.lakespaceKind === "column" && completion.lakespaceHint) {
     return (
       <Pane>
         <span className="truncate type-mono text-foreground">{labelOf(completion)}</span>
-        <span className="type-caption text-muted-foreground">{completion.novaHint}</span>
+        <span className="type-caption text-muted-foreground">{completion.lakespaceHint}</span>
       </Pane>
     );
   }

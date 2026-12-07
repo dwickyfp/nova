@@ -505,6 +505,7 @@ async def journey(program, mission_io, monkeypatch):
     return result
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_governed_lifecycle_survives_objective_separation_replay_and_next_session(
     journey,
@@ -958,6 +959,7 @@ async def test_governed_lifecycle_survives_objective_separation_replay_and_next_
     await j.link(mission_id, "outcome", next_outcome, next_user)
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("wrong_contribution,wrong_causal_status", [
     (False, False), (True, False), (False, True),
 ])

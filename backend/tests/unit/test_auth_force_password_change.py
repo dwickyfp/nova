@@ -58,6 +58,7 @@ def service(monkeypatch):
     return svc
 
 
+@pytest.mark.requires_gateway
 async def test_login_requires_a_change_when_flagged(service, monkeypatch):
     async def flagged(username):
         return True
@@ -70,6 +71,7 @@ async def test_login_requires_a_change_when_flagged(service, monkeypatch):
     assert result["access_token"] == "tok"
 
 
+@pytest.mark.requires_gateway
 async def test_login_is_normal_when_not_flagged(service, monkeypatch):
     async def not_flagged(username):
         return False
@@ -81,6 +83,7 @@ async def test_login_is_normal_when_not_flagged(service, monkeypatch):
     assert result["status"] == "AUTHENTICATED"
 
 
+@pytest.mark.requires_gateway
 async def test_change_password_clears_the_flag(service, monkeypatch):
     cleared: list[str] = []
 

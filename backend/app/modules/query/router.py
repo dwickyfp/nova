@@ -28,7 +28,6 @@ from app.modules.query.column_types import display_types
 from app.modules.query.service import _context_after, query_service
 from app.modules.query.worksheet import WorksheetRoleChange, run_worksheet
 from app.proxy.session import parse_role_statement
-from app.sql_frontend.engine import current_engine
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -305,7 +304,7 @@ async def execute_query(
     Stops on first error — returns results collected so far plus an error result.
     Always returns a list (single statement → list with one element).
     """
-    native = current_engine().guards_worksheets is True
+    native = True
     if native:
         if req.temporary_password is not None:
             raise HTTPException(
@@ -520,28 +519,13 @@ async def explain_query(
 
     Translates @stage references first, then returns the execution plan.
     """
-    if current_engine().guards_worksheets is True:
-        worksheet = await run_worksheet(
-            req.sql, SecurityContext.from_session(user), database=req.database,
-            schema=req.schema_name, max_rows=req.max_rows, confirm=False,
-            allow_stage_export=False, explain=True,
-        )
-        assert isinstance(worksheet, list)
-        result = worksheet[0].result
-    else:
-        result = await query_service.explain(
-            sql=req.sql,
-            username=user["username"],
-            encrypted_password=user["encrypted_password"],
-            database=req.database,
-            role=_resolve_active_role(user),
-            schema=req.schema_name,
-        )
-
-        # ``success`` is derived from ``error``, so the marker has to reach the
-        # response: omitting it here makes a refused ``@stage`` translation
-        # (``"success": false`` on the result) serialise as ``"error": null`` and
-        # leaves the client no reason for the failure.
+    worksheet = await run_worksheet(
+        req.sql, SecurityContext.from_session(user), database=req.database,
+        schema=req.schema_name, max_rows=req.max_rows, confirm=False,
+        allow_stage_export=False, explain=True,
+    )
+    assert isinstance(worksheet, list)
+    result = worksheet[0].result
     return QueryResponse(
         success=result.success,
         columns=result.columns,

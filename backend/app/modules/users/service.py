@@ -280,7 +280,7 @@ class UserService:
             )
             password += secrets.choice(string.digits)
         validate_new_password(password)
-        native = current_engine().name == "nova"
+        native = True
         if native and host != "%":
             raise ValueError("The account does not exist on this host")
         async with independent_transaction(actor) as scope:
@@ -373,26 +373,6 @@ class UserService:
         safe_user = self._escape(username)
         result = await _admin().execute(f"SHOW PROPERTY FOR '{safe_user}'")
         return self._normalize_properties(result["rows"])
-
-    async def get_user_authentication(self, username: str, host: str = "%") -> dict:
-        safe_user = self._escape(username)
-        result = await _admin().execute(f"SHOW AUTHENTICATION FOR {safe_user}")
-
-        row = result["rows"][0] if result["rows"] else []
-        password_enabled = bool(row and str(row[1]).upper() == "YES")
-        auth_plugin = None if not row or row[2] in (None, "NULL") else str(row[2])
-        plugin_user = None if not row or row[3] in (None, "NULL") else str(row[3])
-        identity = str(row[0]) if row else self._user_identity(username, host)
-        parsed = self._parse_identity(identity)
-        return {
-            "username": parsed["username"],
-            "host": parsed["host"],
-            "identity": parsed["identity"],
-            "password_enabled": password_enabled,
-            "auth_plugin": auth_plugin,
-            "auth_mode": self._normalize_auth_mode(auth_plugin, password_enabled),
-            "plugin_user": plugin_user,
-        }
 
     async def get_user_default_roles(self, username: str, host: str = "%") -> dict:
         safe_user = self._escape(username)
@@ -571,16 +551,6 @@ class UserService:
             "users": users,
             "nested_roles": sorted(set(nested_roles)),
             "parent_roles": sorted(set(parent_roles)),
-        }
-
-    async def get_role_detail(self, name: str) -> dict:
-        flags = self._role_flags(name)
-        members = await self.get_role_members(name)
-
-        return {
-            "name": name,
-            **flags,
-            "members": members,
         }
 
     async def list_databases(self) -> list[str]:

@@ -898,14 +898,6 @@ class CatalogMetadataRepository:
         )
         return {row["id"]: row for row in rows}
 
-    async def lineage_edges_of(self, securable_id: str, limit: int = 200) -> list[dict[str, Any]]:
-        await self._bound()
-        return await self._all(
-            "SELECT * FROM nova_meta.catalog_lineage WHERE source_id=%s OR target_id=%s "
-            "ORDER BY last_seen_at DESC NULLS LAST,id LIMIT %s",
-            (securable_id, securable_id, int(limit)),
-        )
-
     async def upsert_lineage(self, edges: Iterable[dict[str, Any]]) -> int:
         """Record harvested edges; a span only widens, whatever the arrival order."""
         await self._bound()

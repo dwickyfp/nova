@@ -195,7 +195,7 @@ describe("transcriptReducer", () => {
   it("places each turn's loading activity after its own user message", () => {
     const firstUser = transcriptReducer([], {
       type: "user_message",
-      content: "What can Neva do?",
+      content: "What can Astro do?",
     });
     const firstTurn = reduce(
       firstUser,

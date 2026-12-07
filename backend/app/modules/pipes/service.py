@@ -60,11 +60,6 @@ def _pipe(row: dict) -> dict:
     }
 
 
-def _no_schema(schema: str | None) -> None:
-    if schema:
-        raise PipeError("A StarRocks pipe has no schema; name its database only")
-
-
 class PipeService:
     """Pipes as the caller. On LakeSpace they are the gateway's pipes
     (:mod:`app.modules.pipes.gateway`); on StarRocks, StarRocks pipes."""
@@ -85,127 +80,36 @@ class PipeService:
     async def list_pipes(
         self, database: str | None = None, schema: str | None = None, **caller
     ) -> list[dict]:
-        if gateway.on_gateway():
-            return await gateway.list_pipes(database, schema, **caller)
-        _no_schema(schema)
-        if database:
-            sql = f"SHOW PIPES FROM `{check_identifier(database, field='database')}`"
-        else:
-            # ``SHOW PIPES`` needs a current database; the catalog table lists
-            # every pipe the caller's role can see.
-            sql = (
-                "SELECT DATABASE_NAME, PIPE_NAME, STATE, PROPERTIES, CREATED_TIME "
-                "FROM information_schema.pipes ORDER BY DATABASE_NAME, PIPE_NAME"
-            )
-        return [_pipe(row) for row in await self._query(sql, database=database, **caller)]
+        return await gateway.list_pipes(database, schema, **caller)
 
     async def get_pipe(
         self, name: str, database: str | None = None, schema: str | None = None, **caller
     ) -> dict | None:
-        if gateway.on_gateway():
-            return await gateway.get_pipe(name, database, schema, **caller)
-        _no_schema(schema)
-        qualified = _qualified(name, database)
-        sql = "SHOW PIPES"
-        if database:
-            sql += f" FROM `{database}`"
-        sql += f" WHERE NAME = '{name}'"
-        rows = await self._query(sql, database=database, **caller)
-        if not rows:
-            return None
-        result = _pipe(rows[0])
-        details = await self._query(f"DESCRIBE PIPE {qualified}", database=database, **caller)
-        if details:
-            detail = _pipe(details[0])
-            result.update(sql=detail["sql"], properties=detail["properties"])
-        return result
+        return await gateway.get_pipe(name, database, schema, **caller)
 
     async def create_pipe(self, data: dict, **caller) -> dict:
         body = PipeCreate.model_validate(data)
-        if gateway.on_gateway():
-            return await gateway.create_pipe(body, **caller)
-        _no_schema(body.schema_name)
-        database = body.database or None
-        qualified = _qualified(body.name, database)
-        sql = (
-            f"CREATE PIPE {qualified} PROPERTIES ("
-            f'"AUTO_INGEST"="{str(body.auto_ingest).lower()}", '
-            f'"POLL_INTERVAL"="{body.poll_interval}", '
-            f'"BATCH_SIZE"="{body.batch_size}", '
-            f'"BATCH_FILES"="{body.batch_files}") AS {body.sql}'
-        )
-        await self._query(sql, database=database, **caller)
-        result = await self.get_pipe(body.name, database=database, **caller)
-        return result or {"name": body.name, "database": body.database, "state": "UNKNOWN"}
+        return await gateway.create_pipe(body, **caller)
 
     async def suspend_pipe(
         self, name: str, database: str | None = None, schema: str | None = None, **caller
     ) -> dict:
-        if gateway.on_gateway():
-            return await gateway.alter_pipe(name, "SUSPEND", database, schema, **caller)
-        _no_schema(schema)
-        await self._query(
-            f"ALTER PIPE {_qualified(name, database)} SUSPEND", database=database, **caller
-        )
-        return {"success": True, "message": f"Pipe '{name}' suspended"}
+        return await gateway.alter_pipe(name, "SUSPEND", database, schema, **caller)
 
     async def resume_pipe(
         self, name: str, database: str | None = None, schema: str | None = None, **caller
     ) -> dict:
-        if gateway.on_gateway():
-            return await gateway.alter_pipe(name, "RESUME", database, schema, **caller)
-        _no_schema(schema)
-        await self._query(
-            f"ALTER PIPE {_qualified(name, database)} RESUME", database=database, **caller
-        )
-        return {"success": True, "message": f"Pipe '{name}' resumed"}
+        return await gateway.alter_pipe(name, "RESUME", database, schema, **caller)
 
     async def drop_pipe(
         self, name: str, database: str | None = None, schema: str | None = None, **caller
     ) -> dict:
-        if gateway.on_gateway():
-            return await gateway.drop_pipe(name, database, schema, **caller)
-        _no_schema(schema)
-        await self._query(
-            f"DROP PIPE {_qualified(name, database)}",
-            database=database,
-            confirm_destructive=True,
-            **caller,
-        )
-        return {"success": True, "message": f"Pipe '{name}' dropped"}
+        return await gateway.drop_pipe(name, database, schema, **caller)
 
     async def list_pipe_files(
         self, name: str, database: str | None = None, schema: str | None = None, **caller
     ) -> list[dict]:
-        if gateway.on_gateway():
-            return await gateway.list_pipe_files(name, database, schema, **caller)
-        _no_schema(schema)
-        _qualified(name, database)
-        if await self.get_pipe(name, database=database, **caller) is None:
-            return []
-        where = f"pipe_name = '{name}' AND database_name = "
-        where += f"'{database}'" if database else "DATABASE()"
-        rows = await self._query(
-            "SELECT file_name, load_state, file_size, error_msg, finish_load_time "
-            f"FROM information_schema.pipe_files WHERE {where} "
-            "ORDER BY staged_time DESC",
-            database=database,
-            **caller,
-        )
-        files = []
-        for row in rows:
-            lower = {key.casefold(): value for key, value in row.items()}
-            finished = lower.get("finish_load_time")
-            files.append(
-                {
-                    "file_name": lower.get("file_name", ""),
-                    "state": lower.get("load_state", "UNKNOWN"),
-                    "file_size": lower.get("file_size"),
-                    "error_message": lower.get("error_msg"),
-                    "loaded_at": str(finished) if finished else None,
-                }
-            )
-        return files
+        return await gateway.list_pipe_files(name, database, schema, **caller)
 
 
 pipe_service = PipeService()

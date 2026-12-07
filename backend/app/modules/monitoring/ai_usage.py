@@ -35,44 +35,6 @@ FUNCTIONS = frozenset(
 _FUNCTION_PATTERNS = tuple(f"%{name}%" for name in sorted(FUNCTIONS))
 
 
-def sql_actions(sql: str) -> list[str]:
-    """The ``AI_*`` functions a StarRocks statement calls, read by its lexer.
-
-    StarRocks only: on the LakeSpace engine the calls are measured from the
-    gateway's ``AI_FUNCTION`` audit events instead.
-    """
-    from antlr4 import CommonTokenStream
-
-    from app.modules.query.dialect.parser import CaseInsensitiveInputStream, _visible_tokens
-    from app.sql_dialect.grammar import StarRocksLexer
-
-    lexer = StarRocksLexer(CaseInsensitiveInputStream(sql))
-    lexer.removeErrorListeners()
-    stream = CommonTokenStream(lexer)
-    stream.fill()
-    tokens = _visible_tokens(stream)
-    if not tokens or tokens[0].text.upper() not in {
-        "SELECT",
-        "WITH",
-        "INSERT",
-        "UPDATE",
-        "DELETE",
-        "CREATE",
-    }:
-        return []
-    words = [t.text.upper() for t in tokens]
-    # Function definitions and EXPLAIN do not constitute executions.
-    if words[0] == "CREATE" and "TABLE" not in words[:5]:
-        return []
-    return sorted(
-        {
-            token.text.strip("`").upper()
-            for token, following in zip(tokens, tokens[1:], strict=False)
-            if token.text.strip("`").upper() in FUNCTIONS and following.text == "("
-        }
-    )
-
-
 def _count(value: Any) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
@@ -193,38 +155,7 @@ class AIUsageService:
     ) -> tuple[list[dict], bool]:
         if actor is None:
             raise AIUsageUnavailable
-        from app.sql_frontend.engine import current_engine
-
-        if current_engine().analyzes_statements:
-            return await self._gateway_functions(start, end, actor=actor)
-        rows = await MonitoringRepository().ai_query_usage(
-            actor,
-            start,
-            end,
-            patterns=_FUNCTION_PATTERNS,
-            limit=SOURCE_LIMIT + 1,
-        )
-        events = []
-        for row in rows[:SOURCE_LIMIT]:
-            actions = sql_actions(row["sql_text"] or "")
-            if actions:
-                events.append(
-                    _event(
-                        f"query:{row['log_id']}",
-                        row["event_time"],
-                        row["user_name"],
-                        "functions",
-                        " + ".join(actions),
-                        None,
-                        None,
-                        None,
-                        None,
-                        str(row["status"]).lower(),
-                        row["duration_ms"],
-                        active_role=row.get("active_role"),
-                    )
-                )
-        return events, len(rows) > SOURCE_LIMIT
+        return await self._gateway_functions(start, end, actor=actor)
 
     async def _gateway_functions(
         self, start: datetime, end: datetime, *, actor: SecurityContext,

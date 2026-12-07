@@ -33,14 +33,14 @@ def test_ordering_requires_the_bound_columns_and_equal_rows_for_ties():
     (ActionKind.REFRESH_POLICY, "SHOW CREATE"),
 ])
 def test_native_mv_refusal_precedes_sql_generation(monkeypatch, kind, reason):
-    monkeypatch.setattr(actions, "native_structure", lambda: True)
+    monkeypatch.setattr(actions, "native_structure", lambda: True, raising=False)
     with pytest.raises(ValueError, match=reason):
         actions.require_native_action(kind)
 
 
 def test_a_native_materialized_view_is_trialled_but_never_applied(monkeypatch):
     # It becomes a sandbox dynamic-table trial and an owner recommendation.
-    monkeypatch.setattr(actions, "native_structure", lambda: True)
+    monkeypatch.setattr(actions, "native_structure", lambda: True, raising=False)
     actions.require_native_action(ActionKind.MATERIALIZED_VIEW)
     with pytest.raises(ValueError, match="no transparent rewrite"):
         actions.require_native_apply(ActionKind.MATERIALIZED_VIEW)

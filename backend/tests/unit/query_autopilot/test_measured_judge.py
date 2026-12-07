@@ -3,7 +3,17 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.modules.query_autopilot.detection import Facts
+from app.modules.query_autopilot.models import utcnow
+from app.modules.query_autopilot.statistics import Distribution, Window, compare_baseline
 from tests.benchmark.query_autopilot.measured_judge import review, review_cases
+
+
+def facts_for(samples: list[float]) -> Facts:
+    distribution = Distribution()
+    for sample in samples:
+        distribution.add(sample)
+    return Facts(distribution, compare_baseline(Window(utcnow(), distribution), []))
 
 
 def test_review_never_includes_sql_logs_credentials_or_fixture_diagnoses():
@@ -67,8 +77,6 @@ async def test_unavailable_registry_produces_a_failed_report_without_provider_ca
 
 
 def test_measured_aggregate_review_preserves_structure_but_does_not_invent_a_trial():
-    from tests.benchmark.query_autopilot.scenarios_live import facts_for
-
     value = review_cases({"cases": [{
         "case": "F-detection", "latency": facts_for([10] * 120).latency.as_dict(),
         "query_ids": ["private-engine-id"],

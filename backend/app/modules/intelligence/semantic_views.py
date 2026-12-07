@@ -18,7 +18,6 @@ from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.security import session_can_connect
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import FieldKind, SemanticModelIR
@@ -293,7 +292,7 @@ class SemanticViewService:
 
     @staticmethod
     async def _source_access(definition: dict, user: dict) -> bool:
-        if not user.get("username") or not session_can_connect(user.get("encrypted_password")):
+        if not user.get("username"):
             return False
         sources = list(
             dict.fromkeys(

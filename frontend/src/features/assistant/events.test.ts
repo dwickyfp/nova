@@ -406,7 +406,7 @@ describe("parseAssistantEvent native dashboard events", () => {
     expect(parseAssistantEvent("dashboard_changed", JSON.stringify({ tool_call_id: "c1", dashboard_id: "d1", revision: "5" }))).toBeNull();
   });
 
-  it("keeps Neva's proposed target, bounded, and drops anything unknown", () => {
+  it("keeps Astro's proposed target, bounded, and drops anything unknown", () => {
     const ids = Array.from({ length: 20 }, (_, index) => `w${index}`);
     const parsed = parseAssistantEvent("dashboard_activity", JSON.stringify({
       tool_call_id: "c1", dashboard_id: "d1", action: "move", widget_ids: [...ids, 7], page_id: "p1", sql: "DROP",

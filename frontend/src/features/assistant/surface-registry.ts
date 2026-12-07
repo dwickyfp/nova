@@ -2,31 +2,31 @@ import type { z } from "zod";
 import {
   boundAppContext,
   createApplicationEvent,
-  type NevaAppContext,
-  type NevaApplicationEvent,
-  type NevaEventInput,
-  type NevaSurfaceContext,
+  type AstroAppContext,
+  type AstroApplicationEvent,
+  type AstroEventInput,
+  type AstroSurfaceContext,
 } from "./app-context";
 
 /** A starter the welcome lists under "Try asking"; `icon` names the row's glyph. */
-export type NevaSuggestedAction = {
+export type AstroSuggestedAction = {
   label: string;
   prompt: string;
   icon?: "file-code" | "gauge" | "table" | "wrench";
 };
-export type NevaCapabilityRisk = "safe" | "draft" | "reversible" | "privileged";
+export type AstroCapabilityRisk = "safe" | "draft" | "reversible" | "privileged";
 
 /** A model can name this action, but only application code can implement it. */
-export type NevaClientCapability = {
+export type AstroClientCapability = {
   name: string;
-  risk: NevaCapabilityRisk;
+  risk: AstroCapabilityRisk;
   /** Navigation and tab actions may intentionally replace their source page. */
   mayChangeSurface: boolean;
   invoke: (args: unknown) => Promise<unknown>;
 };
 
 /**
- * The page's own spelling of a choice Neva named in any letter case
+ * The page's own spelling of a choice Astro named in any letter case
  * ("protected" → "Protected"); anything else is refused.
  */
 export function choiceOf<T extends string>(
@@ -40,7 +40,7 @@ export function choiceOf<T extends string>(
   return found;
 }
 
-export function defineNevaCapability<T extends z.ZodType>({
+export function defineAstroCapability<T extends z.ZodType>({
   name,
   risk,
   mayChangeSurface = false,
@@ -48,11 +48,11 @@ export function defineNevaCapability<T extends z.ZodType>({
   execute,
 }: {
   name: string;
-  risk: NevaCapabilityRisk;
+  risk: AstroCapabilityRisk;
   mayChangeSurface?: boolean;
   argsSchema: T;
   execute: (args: z.infer<T>) => unknown | Promise<unknown>;
-}): NevaClientCapability {
+}): AstroClientCapability {
   return {
     name,
     risk,
@@ -61,19 +61,19 @@ export function defineNevaCapability<T extends z.ZodType>({
   };
 }
 
-export type NevaSurfaceDefinition = {
+export type AstroSurfaceDefinition = {
   id: string;
   route: string;
   title?: string;
-  context: () => NevaSurfaceContext;
-  capabilities?: readonly NevaClientCapability[];
-  suggestedActions?: readonly NevaSuggestedAction[];
+  context: () => AstroSurfaceContext;
+  capabilities?: readonly AstroClientCapability[];
+  suggestedActions?: readonly AstroSuggestedAction[];
 };
 
-type SurfaceEntry = { get: () => NevaSurfaceDefinition };
+type SurfaceEntry = { get: () => AstroSurfaceDefinition };
 
 /** Owned by AssistantProvider; registrations are revoked on page unmount. */
-export class NevaSurfaceRegistry {
+export class AstroSurfaceRegistry {
   private entries = new Map<symbol, SurfaceEntry>();
   private listeners = new Set<() => void>();
   private version = 0;
@@ -86,8 +86,8 @@ export class NevaSurfaceRegistry {
 
   getSnapshot = () => this.version;
 
-  register(get: () => NevaSurfaceDefinition): () => void {
-    const token = Symbol("neva-surface");
+  register(get: () => AstroSurfaceDefinition): () => void {
+    const token = Symbol("astro-surface");
     this.entries.set(token, { get });
     this.refresh(true);
     return () => {
@@ -96,7 +96,7 @@ export class NevaSurfaceRegistry {
     };
   }
 
-  getActive(): NevaSurfaceDefinition | null {
+  getActive(): AstroSurfaceDefinition | null {
     const entries = [...this.entries.values()];
     return entries.length ? entries[entries.length - 1].get() : null;
   }
@@ -124,17 +124,17 @@ export class NevaSurfaceRegistry {
 
   buildContext(
     fallback: { database?: string | null; schema?: string | null; role?: string | null },
-    events: readonly NevaApplicationEvent[],
-  ): NevaAppContext {
+    events: readonly AstroApplicationEvent[],
+  ): AstroAppContext {
     const surface = this.getActive();
-    let details: NevaSurfaceContext = {};
+    let details: AstroSurfaceContext = {};
     try {
       details = surface?.context() ?? {};
     } catch {
       // A broken page context must not block a turn.
     }
     const route = typeof window === "undefined" ? "/" : window.location.pathname;
-    const id = surface?.id ?? "nova.global";
+    const id = surface?.id ?? "lakespace.global";
     return boundAppContext({
       version: 1,
       surface: { id, route: surface?.route ?? route, title: surface?.title },
@@ -172,8 +172,8 @@ export class NevaSurfaceRegistry {
 }
 
 /** Small, private evidence buffer. A turn only includes events for its active page. */
-export class NevaApplicationEvents {
-  private events: NevaApplicationEvent[] = [];
+export class AstroApplicationEvents {
+  private events: AstroApplicationEvent[] = [];
   private listeners = new Set<() => void>();
   private version = 0;
 
@@ -183,9 +183,9 @@ export class NevaApplicationEvents {
   };
 
   getSnapshot = () => this.version;
-  getRecent = (): readonly NevaApplicationEvent[] => this.events;
+  getRecent = (): readonly AstroApplicationEvent[] => this.events;
 
-  publish(input: NevaEventInput): NevaApplicationEvent {
+  publish(input: AstroEventInput): AstroApplicationEvent {
     const event = createApplicationEvent(input);
     this.events = [...this.events, event].slice(-16);
     this.version += 1;

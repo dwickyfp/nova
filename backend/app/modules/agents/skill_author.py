@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-SKILL_AUTHOR_ID = "nova-skill-author"
+SKILL_AUTHOR_ID = "lakespace-skill-author"
 
 
 def skill_author_config(owner_name: str) -> dict:

@@ -17,11 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.sql_frontend.antlr_utils import walk_nodes
-from app.sql_frontend.binding.relations import identifier, table_name
-from app.sql_frontend.engine.joins import JoinPair
-from app.sql_frontend.errors import SQLFrontendError
-from app.sql_frontend.parser import parse_statement
+from app.sql_frontend.binding.relations import identifier
 
 
 def _column(node: Any) -> tuple[str, str] | None:
@@ -35,40 +31,3 @@ def _column(node: Any) -> tuple[str, str] | None:
         if len(children) != 1:
             return None
         current = children[0]
-
-
-def join_pairs(sql: str, *, database: str | None = None) -> list[JoinPair]:
-    """Every equality of two qualified columns from two different named tables."""
-    try:
-        parsed = parse_statement(sql)
-    except SQLFrontendError:
-        return []
-    nodes = list(walk_nodes(parsed.statement_context))
-    tables: dict[str, str] = {}
-    for node in nodes:
-        if type(node).__name__ != "TableAtomContext":
-            continue
-        try:
-            name = table_name(node.qualifiedName(), database)
-        except SQLFrontendError:
-            continue
-        if not name.database:
-            continue
-        full = f"{name.database}.{name.table}"
-        tables[name.table.lower()] = full
-        if node.alias is not None:
-            tables[identifier(node.alias).lower()] = full
-    pairs: list[JoinPair] = []
-    for node in nodes:
-        if type(node).__name__ != "ComparisonContext":
-            continue
-        if node.comparisonOperator().getText() != "=":
-            continue
-        left, right = _column(node.left), _column(node.right)
-        if left is None or right is None:
-            continue
-        left_table, right_table = tables.get(left[0].lower()), tables.get(right[0].lower())
-        if not left_table or not right_table or left_table == right_table:
-            continue
-        pairs.append(JoinPair(left_table, left[1], right_table, right[1]))
-    return pairs

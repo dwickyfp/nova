@@ -47,27 +47,6 @@ async def test_system_pool_pins_the_session_timezone(monkeypatch):
     assert captured["init_command"] == "SET time_zone = 'Asia/Jakarta'"
 
 
-async def test_user_connection_pins_the_session_timezone(monkeypatch):
-    captured: dict = {}
-
-    class _FakeConn:
-        def close(self) -> None:  # pragma: no cover - never reached
-            pass
-
-    async def _connect(**kwargs):
-        captured.update(kwargs)
-        return _FakeConn()
-
-    monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Europe/Berlin")
-    monkeypatch.setattr(asyncmy, "connect", _connect)
-
-    factory = database.StarRocksConnectionFactory()
-    async with factory.user_conn("analyst", "pw"):
-        pass
-
-    assert captured["init_command"] == "SET time_zone = 'Europe/Berlin'"
-
-
 @pytest.mark.asyncio
 async def test_apply_global_time_zone_is_best_effort(monkeypatch):
     """A missing GLOBAL privilege must not raise; sessions are already pinned."""

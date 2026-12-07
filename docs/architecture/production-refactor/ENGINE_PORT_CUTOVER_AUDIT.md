@@ -15,7 +15,14 @@ proxy addendum, [IDENTITY_ASSERTION.md](../native-engine/IDENTITY_ASSERTION.md),
 [USER_STORE.md](../native-engine/USER_STORE.md) and
 [POLICY_STORE.md](../native-engine/POLICY_STORE.md).
 
-## How the app picks an engine today
+## How the app picked an engine at the time of this audit
+
+Superseded by the single-engine decision: LakeSpace is the only engine, the
+StarRocks executor (`sql_frontend/engine/starrocks.py`) and its capability
+probe (`sql_frontend/capabilities/`) are deleted, and `current_engine()`
+(`sql_frontend/engine/selection.py`) always builds `NovaEngine`. Control
+metadata administration still goes through `StarRocksAdmin` until it moves to
+PostgreSQL. The bullets below record the state the audit found.
 
 - `current_engine()` (`sql_frontend/engine/starrocks.py`) returns one module
   constant, `StarRocksEngine()`. There is no setting; every process (API,

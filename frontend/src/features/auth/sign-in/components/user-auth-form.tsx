@@ -92,14 +92,14 @@ export function UserAuthForm({
   const [welcomeMessage, setWelcomeMessage] = useState<string | null>(null);
   const [setupToken, setSetupToken] = useState<string | null>(null);
   // Set when the admin required a password change: the credential is valid, but
-  // the user must set a new password before entering Nova.
+  // the user must set a new password before entering LakeSpace.
   const [forcedChangeToken, setForcedChangeToken] = useState<string | null>(
     null,
   );
   const navigate = useNavigate();
   const { auth } = useAuthStore();
 
-  function enterNova(result: LoginResult, message: string) {
+  function enterLakeSpace(result: LoginResult, message: string) {
     if (result.status !== "AUTHENTICATED" || !result.access_token || !result.user) {
       toast.error("Please sign in again to continue.");
       setSetupToken(null);
@@ -171,7 +171,7 @@ export function UserAuthForm({
         setForcedChangeToken(result.access_token);
         toast.info("Please set a new password before continuing.");
       } else if (result.status === "AUTHENTICATED") {
-        enterNova(result, `Welcome back, ${data.username}.`);
+        enterLakeSpace(result, `Welcome back, ${data.username}.`);
       }
     } catch {
       toast.error("Network error. Please try again.");
@@ -218,7 +218,7 @@ export function UserAuthForm({
 
         if (loginRes.ok) {
           const loginResult = (await loginRes.json()) as LoginResult;
-          enterNova(loginResult, "Password changed. Welcome to LakeSpace.");
+          enterLakeSpace(loginResult, "Password changed. Welcome to LakeSpace.");
         } else {
           toast.error(
             "Password changed but login failed. Please log in manually.",
@@ -269,7 +269,7 @@ export function UserAuthForm({
       });
       if (loginRes.ok) {
         const loginResult = (await loginRes.json()) as LoginResult;
-        enterNova(loginResult, "Password changed. Welcome to LakeSpace.");
+        enterLakeSpace(loginResult, "Password changed. Welcome to LakeSpace.");
       } else {
         toast.error(
           "Password changed but login failed. Please log in manually.",

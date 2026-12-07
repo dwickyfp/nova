@@ -45,7 +45,7 @@ class Engine:
 def engine(request, monkeypatch) -> Engine:
     engine = Engine(by_identity=request.param)
     monkeypatch.setattr(deps, "current_engine", lambda: engine)
-    monkeypatch.setattr(deps, "session_password", lambda encrypted: "pw")
+    monkeypatch.setattr(deps, "session_password", lambda encrypted: "pw", raising=False)
     return engine
 
 
@@ -72,13 +72,6 @@ async def test_on_the_gateway_a_session_without_a_valid_role_opens_nothing(engin
 @pytest.mark.parametrize("engine", [True], indirect=True)
 async def test_on_the_gateway_starrocks_routes_refuse_before_a_session(engine) -> None:
     with pytest.raises(LakeSpaceException) as refused:
-        _ = [s async for s in deps.get_starrocks_user_connection(USER)]
+        await deps.get_starrocks_user_connection(USER)
     assert refused.value.status_code == 501
     assert engine.opened == []
-
-
-@pytest.mark.parametrize("engine", [False], indirect=True)
-async def test_on_starrocks_both_open_the_callers_password_session(engine) -> None:
-    assert [s async for s in deps.get_user_connection(USER)] == ["session"]
-    assert [s async for s in deps.get_starrocks_user_connection(USER)] == ["session"]
-    assert engine.opened == [("alice", "pw", None), ("alice", "pw", None)]

@@ -77,6 +77,7 @@ async def test_the_model_is_sent_to_the_official_view_before_anything_runs(monke
     execute.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_every_answer_names_the_view_that_answered(monkeypatch):
     tool, _provider, _execute = setup_tool(monkeypatch, _plan())
     outcome = await _run(tool, "Revenue")
@@ -85,6 +86,7 @@ async def test_every_answer_names_the_view_that_answered(monkeypatch):
     assert outcome.evidence["view_name"] == "sales"
 
 
+@pytest.mark.requires_gateway
 async def test_a_question_the_glossary_grounds_is_never_moved(monkeypatch):
     tool, _provider, _execute = setup_tool(monkeypatch, _plan())
     official = AsyncMock(return_value="retail")

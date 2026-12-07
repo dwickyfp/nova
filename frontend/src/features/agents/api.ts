@@ -360,7 +360,7 @@ export type DatavizTurnContext = {
   native_filters_key: string | null;
   edit_state: "clean" | "dirty" | "unknown";
   path: string | null;
-  /** The native dashboard open in Dataviz; Neva edits it through committed revisions. */
+  /** The native dashboard open in Dataviz; Astro edits it through committed revisions. */
   native_dashboard?: {
     dashboard_id: string;
     revision: number;
@@ -986,7 +986,7 @@ export type TraceStep =
       }[];
       /** Tool-specific, bounded, credential-free observability payload. */
       trace_detail?: Record<string, unknown>;
-      /** Evidence accepted by Nova's verifier for final composition. */
+      /** Evidence accepted by LakeSpace's verifier for final composition. */
       evidence_id?: string;
     }
   | {

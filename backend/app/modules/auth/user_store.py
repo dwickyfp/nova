@@ -125,6 +125,22 @@ def open_user_session(
     )
 
 
+#: Built-in roles the application names in upper case (role gates, audit,
+#: metadata grants and row-level security compare these names exactly).
+_CANONICAL_SYSTEM_ROLES = {name.lower(): name for name in ("ACCOUNTADMIN", "SECURITYADMIN")}
+
+
+def session_role(role: str) -> str:
+    """The name a LakeSpace session carries for a stored (folded) role.
+
+    The user store and the gateway keep role names folded to lowercase; the
+    application names its built-in system roles in upper case. A session
+    carries the application's name so every role check and the metadata actor
+    role match; the gateway assertion folds it again (``fold_role``).
+    """
+    return _CANONICAL_SYSTEM_ROLES.get(fold_role(role), role)
+
+
 def _folded_roles(roles: Iterable[str]) -> list[str]:
     folded = sorted({fold_role(role.strip()) for role in roles})
     if not folded or any(not role for role in folded):

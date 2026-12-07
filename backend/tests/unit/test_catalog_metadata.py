@@ -32,6 +32,7 @@ from app.modules.catalog.securables import (
     relation_id,
 )
 from app.modules.catalog.sync import Harvest, Relation
+from tests.unit.single_engine import starrocks_path
 
 T0 = datetime(2026, 11, 5, 10, 0, 0)
 T1 = datetime(2026, 11, 5, 11, 0, 0)
@@ -640,6 +641,7 @@ def _edge(source, target, kind="insert"):
             "target_name": target.full_name, "statement_kind": kind, "last_seen_at": T0}
 
 
+@starrocks_path
 async def test_lineage_shows_only_endpoints_the_caller_can_see(engine, audits):
     rollup = _relation("default_catalog", "sales", "rollup")
     for role in ("marketing", "ACCOUNTADMIN"):
@@ -662,6 +664,7 @@ async def test_lineage_shows_only_endpoints_the_caller_can_see(engine, audits):
             ENGINE[role]["default_catalog"]["sales"].discard("rollup")
 
 
+@starrocks_path
 async def test_lineage_to_an_unsynced_relation_uses_its_recorded_name(engine, audits):
     unsynced = _relation("default_catalog", "sales", "orders_copy")
     ENGINE["marketing"]["default_catalog"]["sales"].add("orders_copy")
@@ -830,6 +833,7 @@ def client(engine, audits, monkeypatch):
         yield test_client, user, service
 
 
+@starrocks_path
 def test_api_maps_visibility_and_authorization(client, policy):
     test_client, user, _service_ = client
     assert test_client.get(f"/api/v1/catalog/objects/{PAYROLL.id}").status_code == 404

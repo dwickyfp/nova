@@ -62,7 +62,7 @@ function chromeColors(mode: 'light' | 'dark'): Record<string, string> {
 }
 
 /**
- * Registers the two Nova SQL themes on a Monaco namespace and selects one.
+ * Registers the two LakeSpace SQL themes on a Monaco namespace and selects one.
  *
  * Shared by the worksheet editor and the read-only version preview so a
  * snapshot looks exactly like the file it came from. Definition is idempotent:
@@ -74,10 +74,10 @@ function chromeColors(mode: 'light' | 'dark'): Record<string, string> {
  * themes are defined in the same call, so reading the current class would bake
  * the active mode into both. `dark` only chooses which one is selected.
  */
-export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
+export function applyLakeSpaceSqlTheme(monaco: Monaco, dark: boolean) {
   const lightForeground = readModeToken('--foreground', 'light', '#1e293b')
   const darkForeground = readModeToken('--foreground', 'dark', '#f7f8fa')
-  monaco.editor.defineTheme('nova-light', {
+  monaco.editor.defineTheme('lakespace-light', {
     base: 'vs',
     inherit: true,
     rules: syntaxRules((name) => readModeToken(name, 'light', lightForeground)),
@@ -90,7 +90,7 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
       ...chromeColors('light'),
     },
   })
-  monaco.editor.defineTheme('nova-dark', {
+  monaco.editor.defineTheme('lakespace-dark', {
     base: 'vs-dark',
     inherit: true,
     rules: syntaxRules((name) => readModeToken(name, 'dark', darkForeground)),
@@ -103,7 +103,7 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
       ...chromeColors('dark'),
     },
   })
-  monaco.editor.setTheme(dark ? 'nova-dark' : 'nova-light')
+  monaco.editor.setTheme(dark ? 'lakespace-dark' : 'lakespace-light')
 }
 
 /**
@@ -115,14 +115,14 @@ export function applyNovaSqlTheme(monaco: Monaco, dark: boolean) {
  */
 let cellThemeVersion = 0
 
-export function applyNovaCellTheme(monaco: Monaco, dark: boolean): string {
+export function applyLakeSpaceCellTheme(monaco: Monaco, dark: boolean): string {
   const mode = dark ? 'dark' : 'light'
   const clear = readToken('--editor-surface-clear', '#00000000')
   const foreground = readToken('--foreground', '#2c3e50')
   // A new name each time: Monaco does not repaint when the active theme is
   // redefined under the same name.
   cellThemeVersion += 1
-  const name = `nova-cell-${mode}-${cellThemeVersion}`
+  const name = `lakespace-cell-${mode}-${cellThemeVersion}`
   monaco.editor.defineTheme(name, {
     base: dark ? 'vs-dark' : 'vs',
     inherit: true,

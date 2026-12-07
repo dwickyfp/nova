@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api.js";
 import "./monaco-setup";
 import { api } from "@/lib/api-client";
-import { novaCompletionFields } from "./sql-completion-fields";
+import { lakespaceCompletionFields } from "./sql-completion-fields";
 import { SqlCompletionPopover } from "./sql-completion-popover";
 import "@/styles/index.css";
 
@@ -49,7 +49,7 @@ beforeEach(() => {
           insertText: item.label,
           sortText: String(index),
           range,
-          ...novaCompletionFields(item, { catalog: "default_catalog", database: "sales_db" }),
+          ...lakespaceCompletionFields(item, { catalog: "default_catalog", database: "sales_db" }),
         })),
       };
     },
@@ -86,7 +86,7 @@ describe("SqlCompletionPopover", () => {
     await expect.element(page.getByText("sales_db.regions")).toBeVisible();
     await expect.element(page.getByText("6 rows · 2 columns")).toBeVisible();
     await expect.element(page.getByText("VARCHAR")).toBeVisible();
-    // Screen readers follow Nova's list: the editor names the focused option.
+    // Screen readers follow LakeSpace's list: the editor names the focused option.
     await vi.waitFor(() => {
       const active = host.querySelector("[aria-activedescendant]")?.getAttribute("aria-activedescendant");
       expect(active && document.getElementById(active)?.textContent).toBe("regionstable");

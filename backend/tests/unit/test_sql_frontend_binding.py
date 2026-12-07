@@ -8,7 +8,6 @@ from app.sql_frontend.binding.catalog import Binder
 from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
 from app.sql_frontend.binding.starrocks import StarRocksCatalogProvider
 from app.sql_frontend.binding.types import SqlType, UnknownType, parse_sql_type
-from app.sql_frontend.capabilities.starrocks import EngineCapabilities, StarRocksCapabilityProvider
 from app.sql_frontend.context import ExecutionContext
 from app.sql_frontend.errors import SemanticError
 
@@ -248,25 +247,3 @@ async def test_schema_digest_changes_for_name_type_nullability_and_identity():
             QueryResult(rows=[[identity, "BASE TABLE"]])]
         digests.add((await provider.get_source_schema(TableName("t"))).schema_version)
     assert len(digests) == 5
-
-
-@pytest.mark.parametrize("version", ["4.1.4", "unknown", "4.99.0"])
-def test_capabilities_are_conservative(version):
-    profile = StarRocksCapabilityProvider().for_version(version)
-    assert not profile.native_merge
-    assert not profile.merge_all_by_name
-    assert not profile.merge_schema_evolution
-
-
-async def test_detection_is_optional_and_cached_per_target():
-    provider = StarRocksCapabilityProvider()
-    reader = AsyncMock(return_value="4.1.4")
-    assert provider.for_version().version == "4.1.4"
-    reader.assert_not_called()
-    first = await provider.detect("cluster-one", reader)
-    assert await provider.detect("cluster-one", reader) is first
-    reader.assert_awaited_once()
-    await provider.detect("cluster-two", reader)
-    assert reader.await_count == 2
-    with pytest.raises(ValueError):
-        provider.register(EngineCapabilities())

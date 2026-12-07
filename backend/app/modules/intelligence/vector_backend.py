@@ -529,7 +529,7 @@ class EngineVectorBackend:
         self.gateway = GatewayVectorBackend()
 
     def _selected(self) -> StarRocksVectorBackend | GatewayVectorBackend:
-        return self.gateway if gateway_store.on_gateway() else self.starrocks
+        return self.gateway
 
     async def health(self) -> dict[str, bool]:
         return await self._selected().health()

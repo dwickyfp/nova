@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.security import session_can_connect, session_password
+from app.core.security import session_password
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome, report_tool_progress
 from app.modules.assistant.tools.redaction import redact_rows
@@ -95,7 +95,7 @@ class MLExecuteTool:
         user = getattr(context, "user", None) or {}
         username = user.get("username")
         encrypted_password = str(user.get("encrypted_password") or "")
-        if not username or not session_can_connect(encrypted_password):
+        if not username:
             return ToolOutcome(
                 ok=False,
                 summary="",

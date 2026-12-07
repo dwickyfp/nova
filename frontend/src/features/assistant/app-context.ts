@@ -1,5 +1,5 @@
-/** The bounded application state Neva receives with each turn. */
-export type NevaAppContext = {
+/** The bounded application state Astro receives with each turn. */
+export type AstroAppContext = {
   version: 1;
   surface: { id: string; route: string; title?: string | null };
   entity?: {
@@ -36,7 +36,7 @@ export type NevaAppContext = {
   view?: {
     activeTab?: string | null;
     filters?: Record<string, unknown>;
-    /** The values each filter accepts, so Neva sets one the page knows. */
+    /** The values each filter accepts, so Astro sets one the page knows. */
     filterOptions?: Record<string, readonly string[]>;
     /** Small facts the page shows, such as how many rows match. */
     summary?: Record<string, unknown>;
@@ -51,14 +51,14 @@ export type NevaAppContext = {
     providerId?: string | null;
   };
   capabilities: string[];
-  events?: NevaApplicationEvent[];
+  events?: AstroApplicationEvent[];
 };
 
-export type NevaSurfaceContext = Partial<
-  Omit<NevaAppContext, "version" | "surface" | "capabilities" | "events">
+export type AstroSurfaceContext = Partial<
+  Omit<AstroAppContext, "version" | "surface" | "capabilities" | "events">
 >;
 
-export type NevaApplicationEvent = {
+export type AstroApplicationEvent = {
   id: string;
   timestamp: string;
   source: "assistant" | "surface" | "execution" | "user";
@@ -71,12 +71,12 @@ export type NevaApplicationEvent = {
   payload?: Record<string, unknown>;
 };
 
-export type NevaEventInput = Omit<NevaApplicationEvent, "id" | "timestamp">;
+export type AstroEventInput = Omit<AstroApplicationEvent, "id" | "timestamp">;
 
 const MAX_CONTEXT_BYTES = 16_384;
-/** Longest SQL a page sends Neva; longer SQL is withheld whole, never cut. */
-export const MAX_NEVA_SQL_CHARS = 4_000;
-const MAX_EDITOR_TEXT = MAX_NEVA_SQL_CHARS;
+/** Longest SQL a page sends Astro; longer SQL is withheld whole, never cut. */
+export const MAX_ASTRO_SQL_CHARS = 4_000;
+const MAX_EDITOR_TEXT = MAX_ASTRO_SQL_CHARS;
 const MAX_EVENTS = 8;
 const SENSITIVE_TEXT =
   /password|passwd|passphrase|secret|token|credential|api[\s._-]*key|access[\s._-]*key|private[\s._-]*key|account[\s._-]*key|authorization|authentication|bearer|identified\s+by|cookie/i;
@@ -137,8 +137,8 @@ function scalarRecord(
 }
 
 /** Only named fields cross the model boundary; unknown surface state is discarded. */
-export function boundAppContext(context: NevaAppContext): NevaAppContext {
-  const current: NevaAppContext = {
+export function boundAppContext(context: AstroAppContext): AstroAppContext {
+  const current: AstroAppContext = {
     version: 1,
     surface: {
       id: clip(context.surface.id, 96) || "nova",
@@ -278,8 +278,8 @@ export function boundAppContext(context: NevaAppContext): NevaAppContext {
 
 let eventSequence = 0;
 export function createApplicationEvent(
-  input: NevaEventInput,
-): NevaApplicationEvent {
+  input: AstroEventInput,
+): AstroApplicationEvent {
   eventSequence += 1;
   return {
     ...input,

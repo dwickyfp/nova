@@ -20,7 +20,6 @@ from app.modules.query_autopilot.runtime import (
     AuthorizedSQL,
     EvidenceUnsupported,
 )
-from app.sql_frontend.autopilot import quote_path
 
 _OPERATOR = re.compile(r"^\s*(?:[|+\- ]*)(\d+)\s*:\s*([A-Za-z][A-Za-z0-9_ ]*)$")
 _NUMBER = re.compile(r"\b(cardinality|avgRowSize|cpu|memory|cost)\s*[:=]\s*([\d.eE+-]+)", re.I)
@@ -101,7 +100,7 @@ class EvidenceCollector:
             cohort_id=scope.cohort_id,
             kind=kind,
             availability=Availability.UNAVAILABLE,
-            source="lakespace" if gateway.on_gateway() else "starrocks",
+            source="lakespace",
             collected_at=now,
             expires_at=now + timedelta(hours=policy.payload_hours),
             query_ids=query_ids,
@@ -225,38 +224,22 @@ class EvidenceCollector:
     ) -> Evidence:
         """The replay sample's plan: ``EXPLAIN COSTS`` on StarRocks, the
         gateway's ``EXPLAIN`` on LakeSpace."""
-        if gateway.on_gateway():
-            return await self.capture(
-                family_id=family_id, scope=scope, kind="plan",
-                statement=gateway.explain(sample), connection=connection,
-                parameter_digest=parameter_digest, summarize=gateway.plan_summary,
-            )
         return await self.capture(
             family_id=family_id, scope=scope, kind="plan",
-            statement="EXPLAIN COSTS " + sample, connection=connection,
-            parameter_digest=parameter_digest,
+            statement=gateway.explain(sample), connection=connection,
+            parameter_digest=parameter_digest, summarize=gateway.plan_summary,
         )
 
     async def profile(
         self, family_id: str, scope: Scope, query_id: str, connection, *, observed_at=None
     ) -> Evidence:
         identifier = str(UUID(query_id))
-        if gateway.on_gateway():
-            # The statement's record in the gateway's query history.
-            return await self.capture(
-                family_id=family_id, scope=scope, kind="profile",
-                statement=gateway.describe_query(identifier), connection=connection,
-                query_ids=(identifier,), observed_at=observed_at,
-                summarize=lambda columns, rows: gateway.query_summary(columns, rows, identifier),
-            )
+        # The statement's record in the gateway's query history.
         return await self.capture(
-            family_id=family_id,
-            scope=scope,
-            kind="profile",
-            statement=f"SELECT get_query_profile('{identifier}')",
-            connection=connection,
-            query_ids=(identifier,),
-            observed_at=observed_at,
+            family_id=family_id, scope=scope, kind="profile",
+            statement=gateway.describe_query(identifier), connection=connection,
+            query_ids=(identifier,), observed_at=observed_at,
+            summarize=lambda columns, rows: gateway.query_summary(columns, rows, identifier),
         )
 
     async def analyze_profile(
@@ -267,7 +250,7 @@ class EvidenceCollector:
             family_id=family_id,
             scope=scope,
             kind="analyzed_profile",
-            statement=None if gateway.on_gateway() else f"ANALYZE PROFILE FROM '{identifier}'",
+            statement=None,
             connection=connection,
             query_ids=(identifier,),
             observed_at=observed_at,
@@ -276,49 +259,24 @@ class EvidenceCollector:
     async def statistics(
         self, family_id: str, scope: Scope, table: str, connection
     ) -> list[Evidence]:
-        if gateway.on_gateway():
-            # The gateway keeps no statistics metadata to read; its table
-            # health names the maintenance (statistics included) it recommends.
-            return [
-                await self.capture(
-                    family_id=family_id, scope=scope, kind="statistics",
-                    statement=None, connection=connection,
-                ),
-                await self.capture(
-                    family_id=family_id, scope=scope, kind="table",
-                    statement=gateway.table_health(table, scope.database),
-                    connection=connection,
-                    summarize=lambda columns, rows: gateway.health_summary(
-                        columns, rows, table, scope.database
-                    ),
-                ),
-            ]
-        path = quote_path(table)
-        database = check_identifier(
-            path.split(".")[-2].strip("`") if "." in path else scope.database, field="database"
-        )
+        # The gateway keeps no statistics metadata to read; its table
+        # health names the maintenance (statistics included) it recommends.
         return [
             await self.capture(
-                family_id=family_id,
-                scope=scope,
-                kind="statistics",
-                statement=(
-                    f"SHOW STATS META WHERE `Table` = '{path.split('.')[-1].strip('`')}'"
-                    f" AND `Database` = '{database}'"
-                ),
-                connection=connection,
+                family_id=family_id, scope=scope, kind="statistics",
+                statement=None, connection=connection,
             ),
             await self.capture(
-                family_id=family_id,
-                scope=scope,
-                kind="table",
-                statement=f"SHOW PARTITIONS FROM {path}",
+                family_id=family_id, scope=scope, kind="table",
+                statement=gateway.table_health(table, scope.database),
                 connection=connection,
+                summarize=lambda columns, rows: gateway.health_summary(
+                    columns, rows, table, scope.database
+                ),
             ),
         ]
 
     async def resource(self, family_id: str, scope: Scope, group: str, connection) -> Evidence:
-        from app.common.identifiers import check_identifier
 
         group = check_identifier(group, field="resource group")
         return await self.capture(
@@ -326,10 +284,7 @@ class EvidenceCollector:
             scope=scope,
             kind="resource",
             connection=connection,
-            statement=None if gateway.on_gateway() else (
-                "SELECT BE_ID,NAME,LABELS,VALUE FROM information_schema.be_metrics "
-                f"WHERE LABELS = 'name={group}' AND NAME LIKE 'resource_group_%' LIMIT 1000"
-            ),
+            statement=None,
         )
 
     async def logs(self, family_id: str, scope: Scope, query_id: str, connection) -> Evidence:
@@ -338,10 +293,7 @@ class EvidenceCollector:
             family_id=family_id,
             scope=scope,
             kind="logs",
-            statement=None if gateway.on_gateway() else (
-                f"SELECT * FROM information_schema.be_logs WHERE LOG LIKE "
-                f"'%{identifier}%' LIMIT 200"
-            ),
+            statement=None,
             connection=connection,
             query_ids=(identifier,),
         )

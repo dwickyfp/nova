@@ -879,6 +879,21 @@ jobs:
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
         run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
 
+      # Unit tests whose logic needs the gateway's SQL analysis: a session
+      # gateway (tests/unit/gateway_syntax.py) answers syntax.analyze_*. The
+      # plain unit run deselects them.
+      - name: Unit and agent trajectory tests that need the gateway's SQL analysis
+        id: gateway-unit
+        working-directory: backend
+        env:
+          LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
+          LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
+        run: |
+          uv run pytest tests/unit -m requires_gateway -q -rs
+          FERNET_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())') \
+          SECRET_KEY=$(openssl rand -hex 32) \
+            uv run pytest tests/eval -m requires_gateway -q -rs
+
       # Sign-in on the LakeSpace engine: the user store on the metadata job's
       # disposable PG17 TLS fixture, the gateway on loopback.
       - name: Build pinned metadata test runtime and transaction pooler
@@ -976,7 +991,7 @@ jobs:
         run: docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v || true
 
       - name: Upload the gateway logs
-        if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure' || steps.proxy-e2e.outcome == 'failure')
+        if: failure() && (steps.gateway-e2e.outcome == 'failure' || steps.gateway-unit.outcome == 'failure' || steps.sign-in-e2e.outcome == 'failure' || steps.proxy-e2e.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: gateway-e2e-logs

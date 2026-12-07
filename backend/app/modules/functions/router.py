@@ -3,7 +3,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.core.deps import get_current_user, get_starrocks_user_connection
+from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for
 from app.modules.functions import gateway
 from app.modules.functions.schemas import (
@@ -25,11 +25,8 @@ CurrentUser = Annotated[dict, Depends(get_current_user)]
 async def _starrocks_connection(user: CurrentUser):
     """The caller's StarRocks session; none on LakeSpace, where the gateway
     module opens the caller's gateway session itself."""
-    if gateway.on_gateway():
-        yield None
-        return
-    async for session in get_starrocks_user_connection(user):
-        yield session
+    yield None
+    return
 
 
 UserConnection = Annotated[Any, Depends(_starrocks_connection)]
@@ -58,12 +55,7 @@ async def list_udfs(
     """List user-defined functions: the caller's on LakeSpace, via SHOW FULL
     FUNCTIONS on StarRocks."""
     try:
-        if gateway.on_gateway():
-            functions, databases = await gateway.list_functions(actor_for(user), database)
-        else:
-            functions, databases = await function_service.list_udfs_with_databases(
-                database=database
-            )
+        functions, databases = await gateway.list_functions(actor_for(user), database)
     except gateway.GatewayFunctionError:
         raise
     except Exception as e:
@@ -83,13 +75,7 @@ async def create_udf(
     conn: UserConnection,
 ):
     """Create a new user-defined function as the caller."""
-    if gateway.on_gateway():
-        sql = await gateway.create_function(data, actor_for(user))
-        return {"message": "Function created", "sql": sql}
-    try:
-        sql = await function_service.create_udf(data, conn)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to create UDF: {e}") from e
+    sql = await gateway.create_function(data, actor_for(user))
     return {"message": "Function created", "sql": sql}
 
 
@@ -103,10 +89,7 @@ async def drop_udf(
 ):
     """Drop a user-defined function as the caller."""
     try:
-        if gateway.on_gateway():
-            sql = await gateway.drop_function(database, schema, name, actor_for(user))
-        else:
-            sql = await function_service.drop_udf(database, name, conn)
+        sql = await gateway.drop_function(database, schema, name, actor_for(user))
     except gateway.GatewayFunctionError:
         raise
     except LookupError as e:

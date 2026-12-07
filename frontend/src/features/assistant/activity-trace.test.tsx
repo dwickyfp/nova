@@ -45,7 +45,7 @@ describe("ActivityTrace", () => {
     await expect.element(screen.getByText("Loading skill: create-table")).toBeVisible();
   });
 
-  it("opens while Neva is working and says what it is doing", async () => {
+  it("opens while Astro is working and says what it is doing", async () => {
     const screen = await render(
       <ActivityTrace
         message={activityMessage({

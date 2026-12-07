@@ -484,12 +484,12 @@ it("preserves the draft when the user switches agents", async () => {
 });
 
 it("remembers the agent a message was sent with", async () => {
-  window.localStorage.removeItem("nova.studio.lastAgent");
+  window.localStorage.removeItem("lakespace.studio.lastAgent");
   const screen = await renderStudio();
   await userEvent.fill(screen.getByRole("textbox", { name: "Message Astro" }), "Top SKUs");
   await screen.getByRole("button", { name: "Send", exact: true }).click();
   await expect.element(screen.getByText("Omzet tertinggi ada di", { exact: false })).toBeVisible();
-  expect(window.localStorage.getItem("nova.studio.lastAgent")).toBe("a1");
+  expect(window.localStorage.getItem("lakespace.studio.lastAgent")).toBe("a1");
 });
 
 it("explains that Studio needs an agent when the user has none", async () => {
@@ -532,9 +532,9 @@ it("welcomes by first name, notes a role switch and mixes artifacts into Continu
     if (url.endsWith("/studio/artifacts"))
       return Response.json({ artifacts: [{
         artifact_id: "art-1", kind: "slides", title: "Q4 revenue deck", subtitle: null,
-        owner: { principal: "nova", display_name: "Nova" }, revision: 1,
+        owner: { principal: "nova", display_name: "LakeSpace" }, revision: 1,
         updated_at: new Date(Date.now() - hour).toISOString(),
-        updated_by: { type: "person", person: { principal: "nova", display_name: "Nova" } },
+        updated_by: { type: "person", person: { principal: "nova", display_name: "LakeSpace" } },
         thread_id: null, access: "owner", pending_changes: 0, shared_with: [], general: "restricted", thumbnail: {},
       }] });
     return fallback(input, init);
@@ -918,7 +918,7 @@ describe("studio transcript click-through", () => {
       .toBeVisible();
   });
 
-  it("shows the personalized Nova welcome without a chat header", async () => {
+  it("shows the personalized LakeSpace welcome without a chat header", async () => {
     await renderStudio();
 
     await expect
@@ -932,7 +932,7 @@ describe("studio transcript click-through", () => {
       .element(page.getByText("What would you like to work on?"))
       .toBeVisible();
     await expect
-      .element(page.getByText("Nova Studio", { exact: true }))
+      .element(page.getByText("LakeStudio", { exact: true }))
       .not.toBeInTheDocument();
   });
 

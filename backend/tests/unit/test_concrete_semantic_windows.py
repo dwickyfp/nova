@@ -54,6 +54,7 @@ def test_leap_year_span_and_dst_are_explicit():
     assert context["current_duration_seconds"] != context["baseline_duration_seconds"]
 
 
+@pytest.mark.requires_gateway
 def test_concrete_compiler_uses_identical_half_open_bounds():
     fixed = resolve_execution_time(
         "current_month", "previous_period", now=datetime(2026, 10, 4, 12, tzinfo=UTC),

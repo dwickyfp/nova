@@ -34,6 +34,7 @@ from app.storage.secrets import (
     SecretValue,
     clear_secret_cache,
 )
+from tests.unit.single_engine import starrocks_path
 
 ACCESS_KEY = "AKIA_NOVA65_ACCESS_PLACEHOLDER"
 SECRET_KEY = "NOVA65_SECRET_PLACEHOLDER"
@@ -140,6 +141,7 @@ class TestMLEngineLoaderResolvesTheStageConnection:
         monkeypatch.setattr(svc, "_connect", fake_connect)
         return svc
 
+    @pytest.mark.requires_gateway
     async def test_ml_uses_authorized_stage_resolver(self, monkeypatch, referenced_provider):
         """ML uses the same reference binding as worksheet queries."""
         from app.modules.ml_engine.service import MLEngineService
@@ -166,6 +168,7 @@ class TestMLEngineLoaderResolvesTheStageConnection:
         assert calls == [("db", "sch", "analyst")]
         assert referenced_provider.calls == []
 
+    @starrocks_path
     async def test_ml_resolver_fails_closed_on_provider_error(self, monkeypatch):
         """A provider failure raises; it never falls back to inline values."""
         from app.modules.ml_engine.service import MLEngineService
@@ -223,12 +226,12 @@ class TestExplainFailsClosedAndRedacted:
             ),
         )
         monkeypatch.setattr(service_module, "write_audit_log", fake_write_audit_log)
-        monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+        monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
 
         async def allowed_stage(*args, **kwargs):
             return None
 
-        monkeypatch.setattr(service_module, "check_stage_access", allowed_stage)
+        monkeypatch.setattr(service_module, "check_stage_access", allowed_stage, raising=False)
 
         from tests.unit.stage_metadata_fakes import install_stages
         install_stages(monkeypatch, [{
@@ -238,6 +241,7 @@ class TestExplainFailsClosedAndRedacted:
 
         return svc, audits
 
+    @pytest.mark.requires_gateway
     async def test_explain_returns_redacted_error_not_500(self, monkeypatch):
         provider = FakeProvider(error=RuntimeError("AccessDenied"))
         svc, audits = self._service(monkeypatch, provider)
@@ -260,6 +264,7 @@ class TestExplainFailsClosedAndRedacted:
         assert facts[-1]["object_name"] == REF
         assert ACCESS_KEY not in str(facts[-1])
 
+    @pytest.mark.requires_gateway
     async def test_explain_uses_resolved_secret_when_provider_works(self, monkeypatch):
         provider = FakeProvider(SecretValue(ACCESS_KEY, SECRET_KEY))
         svc, _audits = self._service(monkeypatch, provider)

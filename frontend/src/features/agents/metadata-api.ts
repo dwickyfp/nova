@@ -13,7 +13,7 @@ export type CatalogInfo = {
   databases: string[]
 }
 
-/** The system database is Nova's own; it is never a valid agent/semantic target. */
+/** The system database is LakeSpace's own; it is never a valid agent/semantic target. */
 export const EXCLUDED_DATABASES = ['NOVA_SYSTEM', 'information_schema', '_statistics_']
 
 export type TableSummary = {
@@ -49,7 +49,7 @@ export type TableDetail = {
 
 export const metadataApi = {
   /**
-   * Databases on the internal catalog, excluding Nova's own and the engine's
+   * Databases on the internal catalog, excluding LakeSpace's own and the engine's
    * information schemas. Sorted, so the dropdown order is stable.
    */
   async listDatabases(includeSystem = false, signal?: AbortSignal): Promise<string[]> {

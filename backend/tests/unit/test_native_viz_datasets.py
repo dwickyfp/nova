@@ -32,8 +32,8 @@ from app.modules.viz.contracts.authoring import (
 from app.modules.viz.contracts.datasets import DatasetDefinition
 from app.modules.viz.contracts.parameters import Parameter, ParameterInput
 from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
-from app.sql_frontend.binding.starrocks import source_projection
 from app.sql_frontend.errors import SemanticError
+from tests.unit.single_engine import starrocks_dataset_path
 
 
 def schema_result(columns):
@@ -108,6 +108,7 @@ async def preview_setup(setup, inspection_request, monkeypatch):
     )
 
 
+@starrocks_dataset_path
 async def test_preview_preserves_exact_values_and_queries_only_as_caller(preview_setup):
     case = preview_setup
     result = await case.service.preview(case.user, case.document.dataset_id, case.request)
@@ -136,6 +137,7 @@ async def test_preview_preserves_exact_values_and_queries_only_as_caller(preview
     assert case.provider.get_source_schema.await_count == 4
 
 
+@starrocks_dataset_path
 async def test_preview_denied_document_never_reaches_data_engine(preview_setup):
     case = preview_setup
     case.repository.read.side_effect = MetadataPermissionDenied()
@@ -145,6 +147,7 @@ async def test_preview_denied_document_never_reaches_data_engine(preview_setup):
     case.provider.get_source_schema.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_preview_stale_revision_never_reaches_data_engine(preview_setup):
     case = preview_setup
     with pytest.raises(LakeSpaceException, match="revision changed"):
@@ -154,6 +157,7 @@ async def test_preview_stale_revision_never_reaches_data_engine(preview_setup):
     case.execute.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_publication_preview_does_not_request_an_unpublished_revision(preview_setup):
     case = preview_setup
     await case.service.preview(case.user, case.document.dataset_id,
@@ -163,6 +167,7 @@ async def test_publication_preview_does_not_request_an_unpublished_revision(prev
                for call in case.repository.read.await_args_list)
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("when", ["before", "after"])
 async def test_preview_refuses_reused_source_identity(preview_setup, source, when):
     case = preview_setup
@@ -174,6 +179,7 @@ async def test_preview_refuses_reused_source_identity(preview_setup, source, whe
         await case.service.preview(case.user, case.document.dataset_id, case.request)
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("change", ["metadata_revision", "grants_revision", "publication_id"])
 async def test_preview_discards_rows_when_metadata_changes(preview_setup, change):
     case = preview_setup
@@ -182,6 +188,7 @@ async def test_preview_discards_rows_when_metadata_changes(preview_setup, change
         await case.service.preview(case.user, case.document.dataset_id, case.request)
 
 
+@starrocks_dataset_path
 async def test_preview_role_switch_while_reading_discards_rows(preview_setup):
     case = preview_setup
 
@@ -196,6 +203,7 @@ async def test_preview_role_switch_while_reading_discards_rows(preview_setup):
         await case.service.preview(case.user, case.document.dataset_id, case.request)
 
 
+@starrocks_dataset_path
 async def test_preview_engine_failure_is_redacted(preview_setup):
     case = preview_setup
     case.execute.side_effect = StarRocksError("private-engine-marker")
@@ -205,6 +213,7 @@ async def test_preview_engine_failure_is_redacted(preview_setup):
     assert "private-engine-marker" not in str(error.value)
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("failure", [
     StarRocksError("Connection error: (2003, \"Can't connect\")"),
     StarRocksError("SQL error: (1203) too many connections", engine_code=1203),
@@ -221,6 +230,7 @@ async def test_an_unreachable_engine_is_unavailable_not_a_refusal(preview_setup,
     assert "connect" not in error.value.message.lower()
 
 
+@starrocks_dataset_path
 async def test_an_engine_refusal_stays_a_refusal(preview_setup):
     case = preview_setup
     case.execute.side_effect = StarRocksError("SQL error: (1142) denied", engine_code=1142)
@@ -229,6 +239,7 @@ async def test_an_engine_refusal_stays_a_refusal(preview_setup):
     assert error.value.status_code == 403
 
 
+@starrocks_dataset_path
 async def test_preview_deadline_cancels_the_stream(preview_setup, monkeypatch):
     case = preview_setup
     cancelled = asyncio.Event()
@@ -248,6 +259,7 @@ async def test_preview_deadline_cancels_the_stream(preview_setup, monkeypatch):
     assert error.value.status_code == 504 and cancelled.is_set()
 
 
+@starrocks_dataset_path
 async def test_preview_capacity_refusal_precedes_metadata_and_engine_io(preview_setup, monkeypatch):
     case = preview_setup
     admission = QueryAdmission()
@@ -331,6 +343,7 @@ def setup(monkeypatch, source):
     )
 
 
+@starrocks_dataset_path
 async def test_empty_source_has_catalog_owned_exact_schema_and_stable_ids(
     setup, inspection_request
 ):
@@ -364,6 +377,7 @@ async def test_empty_source_has_catalog_owned_exact_schema_and_stable_ids(
     )
 
 
+@starrocks_dataset_path
 async def test_selection_preserves_requested_order_and_engine_spelling(
     setup, inspection_request, source
 ):
@@ -375,6 +389,7 @@ async def test_selection_preserves_requested_order_and_engine_spelling(
     assert [f.source_column for f in result.fields] == ["amount", "id"]
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize(
     "data_type",
     ["bigint", "decimal(38,12)", "float", "double", "varchar(100)", "char(2)",
@@ -390,6 +405,7 @@ async def test_supported_source_types_need_no_sample_rows(
     assert result.fields[0].physical_type == data_type
 
 
+@starrocks_dataset_path
 async def test_analyzer_distinguishes_boolean_from_catalog_tinyint(
     setup, inspection_request, source
 ):
@@ -422,6 +438,7 @@ async def test_unrepresentable_types_fail_before_query_instead_of_guessing(
     setup.execute.assert_not_awaited()
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("change", ["physical_id", "schema_version"])
 async def test_replacement_or_schema_change_during_query_is_stale(
     setup, inspection_request, source, change
@@ -446,6 +463,7 @@ async def test_catalog_reflection_does_not_substitute_for_select_permission(
     assert document_service.write_audit_log.call_args.kwargs["decision"] == "DENY"
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize(
     "result",
     [
@@ -464,6 +482,7 @@ async def test_projection_protocol_mismatch_does_not_infer_from_rows(
     assert "private-engine-marker" not in str(error.value)
 
 
+@starrocks_dataset_path
 async def test_role_change_during_inspection_discards_the_schema(setup, inspection_request, source):
     async def execute(**kwargs):
         setup.stored["security_context_version"] += 1
@@ -508,6 +527,7 @@ async def test_inspection_deadline_cancels_dependency(setup, inspection_request,
     assert cancelled.is_set()
 
 
+@starrocks_dataset_path
 async def test_create_commits_only_server_derived_schema_after_external_io(
     setup, inspection_request, monkeypatch
 ):
@@ -543,6 +563,7 @@ async def test_create_commits_only_server_derived_schema_after_external_io(
     assert args.kwargs["operation_id"] == key
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize(
     "field,value",
     [("expected_physical_id", "old-object"), ("expected_schema_fingerprint", "b" * 64)],
@@ -617,6 +638,7 @@ async def update_setup(setup, inspection_request, monkeypatch):
     )
 
 
+@starrocks_dataset_path
 async def test_update_reinspects_before_revision_cas_without_holding_pg(update_setup):
     case = update_setup
     key = uuid4()
@@ -634,6 +656,7 @@ async def test_update_reinspects_before_revision_cas_without_holding_pg(update_s
     }
 
 
+@starrocks_dataset_path
 async def test_update_replay_does_not_reopen_changed_source(update_setup):
     case = update_setup
     receipt = {"new_revision": 2}
@@ -648,6 +671,7 @@ async def test_update_replay_does_not_reopen_changed_source(update_setup):
     assert [scope.get("read_only") for scope in case.transactions] == [True]
 
 
+@starrocks_dataset_path
 async def test_update_receipt_conflict_prevents_source_inspection(update_setup):
     case = update_setup
     case.repository.dataset_intent_receipt.side_effect = MetadataConflict()
@@ -661,6 +685,7 @@ async def test_update_receipt_conflict_prevents_source_inspection(update_setup):
     case.execute.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_update_source_error_rechecks_concurrent_receipt(update_setup, source):
     case = update_setup
     receipt = {"new_revision": 2}
@@ -674,6 +699,7 @@ async def test_update_source_error_rechecks_concurrent_receipt(update_setup, sou
     assert all(scope["read_only"] for scope in case.transactions)
 
 
+@starrocks_dataset_path
 async def test_update_checks_document_permission_before_source_io(update_setup):
     case = update_setup
     case.repository.read.side_effect = MetadataPermissionDenied()
@@ -686,6 +712,7 @@ async def test_update_checks_document_permission_before_source_io(update_setup):
     case.repository.replace.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_update_refuses_a_source_that_changed_after_inspection(update_setup, source):
     case = update_setup
     case.provider.get_source_schema.return_value = replace(source, physical_id="999999")
@@ -696,6 +723,7 @@ async def test_update_refuses_a_source_that_changed_after_inspection(update_setu
     case.repository.replace.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_update_keeps_concurrent_edit_conflicts(update_setup):
     case = update_setup
     case.repository.replace.side_effect = MetadataConflict()
@@ -705,6 +733,7 @@ async def test_update_keeps_concurrent_edit_conflicts(update_setup):
         )
 
 
+@starrocks_dataset_path
 async def test_source_update_cannot_silently_remove_semantic_bindings(update_setup):
     case = update_setup
     document = case.current.model_copy(update={"grain": (case.current.fields[0].field_id,)})
@@ -715,32 +744,6 @@ async def test_source_update_cannot_silently_remove_semantic_bindings(update_set
         )
     case.execute.assert_not_awaited()
     case.repository.replace.assert_not_awaited()
-
-
-def test_projection_quotes_catalog_bound_names_as_identifiers(source):
-    table = replace(
-        source,
-        name=TableName("x`; DROP TABLE x;--", database="my db"),
-        columns=(BoundColumn("x`y", "bigint", 1, False),),
-    )
-    sql = source_projection(table, ("x`y",), limit=0)
-    assert sql == "SELECT `x``y` FROM `default_catalog`.`my db`.`x``; DROP TABLE x;--` LIMIT 0"
-
-
-@pytest.mark.parametrize(
-    "columns,limit",
-    [
-        ((), 1),
-        (("unknown",), 1),
-        (("id", "id"), 1),
-        (("id",), -1),
-        (("id",), 1001),
-        (("id",), True),
-    ],
-)
-def test_projection_rejects_unbound_columns_or_limits(source, columns, limit):
-    with pytest.raises(SemanticError):
-        source_projection(source, columns, limit=limit)
 
 
 @pytest.mark.parametrize(
@@ -767,6 +770,7 @@ def sql_request(setup):
     )
 
 
+@starrocks_dataset_path
 async def test_sql_inspection_binds_sources_and_uses_authorized_engine_schema(setup, sql_request):
     result = await setup.service.inspect(setup.user, sql_request)
     assert result.source.kind == "sql"
@@ -814,12 +818,14 @@ async def test_invalid_sql_dataset_never_reaches_catalog_or_engine(setup, sql_re
     setup.provider.get_source_schema.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_sql_replaced_source_is_refused_after_engine_inspection(setup, sql_request, source):
     setup.provider.get_source_schema.side_effect = [source, replace(source, physical_id="new")]
     with pytest.raises(LakeSpaceException, match="SCHEMA_STALE"):
         await setup.service.inspect(setup.user, sql_request)
 
 
+@starrocks_dataset_path
 async def test_sql_schema_change_alters_fingerprint(setup, sql_request):
     first = await setup.service.inspect(setup.user, sql_request)
     setup.execute.return_value.rows[0][2] = "bigint(20)"
@@ -828,6 +834,7 @@ async def test_sql_schema_change_alters_fingerprint(setup, sql_request):
     assert first.fields[0].field_id == second.fields[0].field_id
 
 
+@starrocks_dataset_path
 async def test_sql_comments_and_terminator_do_not_change_field_identity(setup, sql_request):
     first = await setup.service.inspect(setup.user, sql_request)
     request = sql_request.model_copy(
@@ -847,6 +854,7 @@ async def test_sql_comments_and_terminator_do_not_change_field_identity(setup, s
     assert first.fields == second.fields
 
 
+@starrocks_dataset_path
 async def test_sql_create_persists_only_verified_definition_after_external_reads(
     setup,
     sql_request,
@@ -878,6 +886,7 @@ async def test_sql_create_persists_only_verified_definition_after_external_reads
     assert "rows" not in document.model_dump()
 
 
+@starrocks_dataset_path
 async def test_sql_create_cannot_persist_stale_preview(setup, sql_request, monkeypatch):
     monkeypatch.setattr(
         module, "document_workspace", AsyncMock(return_value=SimpleNamespace(id="p"))
@@ -914,6 +923,7 @@ def parameter_request(sql_request):
     )
 
 
+@starrocks_dataset_path
 async def test_parameter_inspection_requires_only_declarations_and_persists_their_meaning(
     setup, parameter_request,
 ):
@@ -938,6 +948,7 @@ async def test_parameter_inspection_requires_only_declarations_and_persists_thei
     assert observed.fields == result.fields
 
 
+@starrocks_dataset_path
 async def test_parameter_preview_keeps_values_private_and_uses_existing_stream_and_identity(
     setup, parameter_request, monkeypatch,
 ):
@@ -995,6 +1006,7 @@ async def test_parameter_preview_keeps_values_private_and_uses_existing_stream_a
 REFUSED = (LakeSpaceException, HTTPException)
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("claim", [
     # A service or metadata login name with no LakeSpace sign-in session.
     {"username": "nova_meta_web", "session_id": "nova_meta_web", "active_role": "NOVA_SERVICE"},
@@ -1016,6 +1028,7 @@ async def test_service_or_metadata_identity_cannot_query_dataset_rows(
     case.execute.assert_not_awaited()
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("claim", [
     {"username": "root", "active_role": "ACCOUNTADMIN", "assigned_roles": ["ACCOUNTADMIN"]},
     {"username": "nova_meta_web", "active_role": "ANALYST", "assigned_roles": ["ANALYST"]},
@@ -1031,6 +1044,7 @@ async def test_live_session_cannot_be_borrowed_by_another_principal(preview_setu
     case.execute.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_task_connection_for_one_account_does_not_serve_another(preview_setup, monkeypatch):
     """NDV-ACL-024: an impersonated task connection only counts for its own account."""
     from app.modules.query.service import delegated_connection

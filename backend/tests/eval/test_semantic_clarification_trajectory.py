@@ -3,8 +3,9 @@
 The model's clarification question is the answer; the turn does not fail with
 ``data_evidence_incomplete`` and no other data path runs.
 """
-
 from __future__ import annotations
+
+import pytest
 
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantThread
@@ -193,6 +194,7 @@ async def test_a_turn_that_holds_results_answers_from_them_even_after_a_clarific
     assert context.verified_evidence["tables"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_direct_agent_still_fails_when_a_required_capability_never_runs(monkeypatch):
     from tests.eval.harness import EvalTool
 
@@ -214,6 +216,7 @@ async def test_a_direct_agent_still_fails_when_a_required_capability_never_runs(
     assert "required_capability_incomplete" in "".join(frames)
 
 
+@pytest.mark.requires_gateway
 async def test_a_direct_ml_turn_asks_for_the_data_again_without_the_ml_steps(monkeypatch):
     """A direct agent asked for a forecast or a route: its first query carries the ML
     and map steps, which are not data. It asks once more for the data alone instead of
@@ -247,6 +250,7 @@ async def test_a_direct_ml_turn_asks_for_the_data_again_without_the_ml_steps(mon
     assert_answer_with_window_probes(execute, USER)
 
 
+@pytest.mark.requires_gateway
 async def test_a_compound_turn_that_answers_with_a_question_is_sent_to_query_its_parts(monkeypatch):
     """The direct route agent's failure: the whole request as one query was refused,
     and after the hint the model asked "shall I continue?" instead of querying. It is

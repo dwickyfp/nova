@@ -38,7 +38,7 @@ import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -173,50 +173,15 @@ def writer_configured() -> bool:
     return bool(settings.STREAM_WRITER_USER and settings.STREAM_WRITER_PASSWORD)
 
 
-@asynccontextmanager
-async def writer_conn() -> AsyncIterator[Any]:
-    """An engine session as the stream writer account, with its role active.
+def writer_conn() -> AbstractAsyncContextManager[Any]:
+    """Refuse the stream writer session that kept the app journal.
 
-    The writer is the only account that commits captured writes; it was
-    granted each registered source and its journal, nothing else. The engine
-    activates and confirms the role; on LakeSpace the service assertion names it,
-    and a writer without one is refused.
-
-    On LakeSpace a stream's changes are its source table's own commits, so the
-    app journal this writer keeps would commit apart from the data: refused.
+    A stream's changes are its source table's own commits, so an app journal
+    would commit apart from the data.
     """
     from app.modules.streams import gateway
 
-    if gateway.on_gateway():
-        raise StreamError("STREAM_NOT_SERVED", gateway.NO_APP_JOURNAL)
-    if not writer_configured():
-        raise StreamError(
-            "STREAM_CHANGE_TRACKING_UNAVAILABLE",
-            "Streams need the stream writer account (STREAM_WRITER_USER), which is not set "
-            "up on this deployment",
-        )
-    from app.common.identifiers import check_identifier
-    from app.sql_frontend.engine import current_engine
-
-    role = (
-        check_identifier(settings.STREAM_WRITER_ROLE, field="stream writer role")
-        if settings.STREAM_WRITER_ROLE
-        else None
-    )
-    try:
-        connection = current_engine().connect_as_service_principal(
-            settings.STREAM_WRITER_USER, settings.STREAM_WRITER_PASSWORD,
-            purpose="stream_writer", role=role,
-        )
-        conn = await connection.__aenter__()
-    except Exception:
-        raise StreamError(
-            "STREAM_CHANGE_TRACKING_UNAVAILABLE", "The stream writer account could not connect"
-        ) from None
-    try:
-        yield conn
-    finally:
-        await connection.__aexit__(None, None, None)
+    raise StreamError("STREAM_NOT_SERVED", gateway.NO_APP_JOURNAL)
 
 
 async def writer_query(conn: Any, sql: str, params: tuple | list | None = None) -> list[tuple]:

@@ -85,7 +85,7 @@ import {
   NATIVE_DASHBOARD_ACTIVITY,
   NATIVE_DASHBOARD_CHANGED,
   type NativeDashboardActivity,
-  type NevaState,
+  type AstroState,
 } from "@/features/native-dataviz/dashboard/events";
 import {
   applyToTurn,
@@ -325,7 +325,7 @@ export function StudioChat({
     }
     if (event.type === "tool.status") {
       const toolCallId = toolParts.current.get(event.partId);
-      const state: NevaState | null = event.status === "running" || event.status === "approved" ? "saving"
+      const state: AstroState | null = event.status === "running" || event.status === "approved" ? "saving"
         : event.status === "failed" ? "failed"
         : event.status === "denied" || event.status === "cancelled" ? "stopped" : null;
       if (state && toolCallId) activity({ kind: "status", tool_call_id: toolCallId, state });
@@ -902,10 +902,10 @@ export function StudioChat({
   /**
    * Extended thinking, implemented honestly.
    *
-   * The provider exposes no hidden reasoning channel, and Nova will not
+   * The provider exposes no hidden reasoning channel, and LakeSpace will not
    * pretend one exists. This asks the agent a follow-up that pushes on the
    * answer it already gave, and streams the response into the same pane as a
-   * deepening pass. It is Nova's own re-run, and it is labelled as one.
+   * deepening pass. It is LakeSpace's own re-run, and it is labelled as one.
    */
   const deepen = useCallback(
     async (turn: TranscriptTurn) => {
@@ -1327,7 +1327,7 @@ function RunEndBar({
 }) {
   const Icon = failed ? CircleAlert : CirclePause;
   return (
-    <div role={failed ? "alert" : "status"} className="nova-chat-item flex min-h-8 items-center gap-2 rounded-lg bg-subtle py-[3px] ps-2.5 pe-1.5">
+    <div role={failed ? "alert" : "status"} className="lakespace-chat-item flex min-h-8 items-center gap-2 rounded-lg bg-subtle py-[3px] ps-2.5 pe-1.5">
       <Icon aria-hidden="true" className={cn("size-[13px] shrink-0", failed ? "text-status-danger" : "text-muted-foreground")} />
       <span className="min-w-0 flex-1 type-caption break-words text-ink-secondary">{text}</span>
       {action ? (
@@ -1346,7 +1346,7 @@ function RunEndBar({
  */
 function RoleChangeNotice({ role }: { role: string }) {
   return (
-    <div role="status" className="nova-chat-item flex items-center gap-3 type-caption text-muted-foreground">
+    <div role="status" className="lakespace-chat-item flex items-center gap-3 type-caption text-muted-foreground">
       <span aria-hidden="true" className="h-px flex-1 bg-divider" />
       <span className="max-w-[80%] text-center">
         Role changed to <span className="type-caption-medium text-foreground">{role}</span>. Earlier messages
@@ -1438,12 +1438,12 @@ const TurnView = memo(function TurnView({
   return (
     <div className="flex flex-col gap-3 max-lg:gap-2.5">
       {turn.origin === "reconsider" ? (
-        <div className="nova-chat-item flex items-center gap-2 type-body text-muted-foreground">
+        <div className="lakespace-chat-item flex items-center gap-2 type-body text-muted-foreground">
           <RefreshCcw aria-hidden="true" className="size-3.5" />
           <span>Reconsidering the previous answer</span>
         </div>
       ) : (
-        <div className="nova-chat-item group/user relative flex flex-col items-end gap-1">
+        <div className="lakespace-chat-item group/user relative flex flex-col items-end gap-1">
           <div className="max-w-[520px] rounded-[14px] bg-muted px-3.5 py-[9px] type-body text-foreground max-lg:max-w-[268px] max-lg:rounded-[18px] max-lg:py-2.5 max-lg:text-[15px] max-lg:leading-[21px] max-sm:max-w-[85%]">
             {turn.attachments?.length ? (
               <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Attached files">
@@ -1470,7 +1470,7 @@ const TurnView = memo(function TurnView({
       )}
 
       {/* SPEC "Agent" head: a lake icon tile, the agent's name and how the run stands. */}
-      <div className="nova-chat-item mt-1.5 flex h-6 items-center gap-2">
+      <div className="lakespace-chat-item mt-1.5 flex h-6 items-center gap-2">
         <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-tile-lake-bg text-tile-lake">
           <BrainCircuit className="size-3.5" />
         </span>
@@ -1482,7 +1482,7 @@ const TurnView = memo(function TurnView({
         segment.kind === "save" ? (
           <SaveSuggestion key={segment.id} part={segment.part} scope={artifacts} />
         ) : segment.kind === "artifact" ? (
-          <div key={segment.id} className="nova-chat-item max-w-[420px]">
+          <div key={segment.id} className="lakespace-chat-item max-w-[420px]">
             <ArtifactChatCard
               artifactId={segment.part.artifact.artifact_id}
               kind={segment.part.artifact.kind}
@@ -1536,7 +1536,7 @@ const TurnView = memo(function TurnView({
       {turn.error && turn.state !== "error" ? (
         <div
           role="alert"
-          className="nova-chat-item flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          className="lakespace-chat-item flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
         >
           <X aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{turn.error}</span>
@@ -1561,7 +1561,7 @@ const TurnView = memo(function TurnView({
       ) : null}
 
       {!running && onAsk && followUps.length ? (
-        <nav aria-label="Suggested follow-up questions" className="nova-chat-item flex flex-wrap gap-2">
+        <nav aria-label="Suggested follow-up questions" className="lakespace-chat-item flex flex-wrap gap-2">
           {followUps.map((question) => (
             <button
               key={question}

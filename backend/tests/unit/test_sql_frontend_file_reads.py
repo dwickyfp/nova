@@ -120,30 +120,6 @@ def test_pipe_still_refuses_a_storage_address_in_files():
         SQLPlanner().semantics.validate(statement, PlanningContext(database="db"))
 
 
-async def test_query_service_refuses_before_the_engine(monkeypatch):
-    from unittest.mock import AsyncMock
-
-    from app.modules.query.service import QueryService
-
-    audits: list[dict] = []
-
-    async def audit(**fields):
-        audits.append(fields)
-        return "audit-id"
-
-    monkeypatch.setattr("app.modules.query.service.write_audit_log", audit)
-    monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "pw")
-    service = QueryService()
-    service._repo.execute_as_user = AsyncMock()
-    result = await service.execute(
-        sql=REJECTED[0], username="alice", encrypted_password="enc", role="analyst"
-    )
-    assert not result.success
-    assert result.error == FILES_READ_REFUSAL
-    service._repo.execute_as_user.assert_not_awaited()
-    assert [entry["status"] for entry in audits] == ["ERROR"]
-
-
 # --- The migration import: LakeSpace's one generated FILES() read --------------------
 
 _ROOT = "s3://stages/migration-staging"

@@ -28,7 +28,6 @@ from typing import Any
 
 from app.common.metadata_audit import AuditFilter, AuditReader
 from app.sql_frontend.analysis.lineage import StatementLineage, statement_lineage
-from app.sql_frontend.engine import current_engine
 
 from .metadata_repository import CATALOG_REFRESHER, catalog_transaction
 from .repository import row_id
@@ -59,9 +58,6 @@ def edge_id(source_id: str, target_id: str) -> str:
 
 
 class LineageRepository:
-    async def edges_of(self, securable_id: str, limit: int = 200) -> list[dict]:
-        async with catalog_transaction(read_only=True) as repo:
-            return await repo.lineage_edges_of(securable_id, limit)
 
     async def existing(self, ids: list[str]) -> dict[str, dict]:
         async with catalog_transaction(read_only=True) as repo:
@@ -86,7 +82,7 @@ class LineageRepository:
                 (engine_time(since),),
             )
             state = await sealed.fetchone()
-            if not state or not state["sealed"] and current_engine().records_catalog_lineage:
+            if not state or not state["sealed"]:
                 raise RuntimeError("Native catalog lineage requires a verified legacy drain")
             if state["sealed"]:
                 return []

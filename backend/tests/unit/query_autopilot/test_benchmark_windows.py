@@ -153,21 +153,6 @@ def test_resume_rejects_unverifiable_history(change):
         retained_history(value, "autopilot_fixture", now)
 
 
-async def test_persisted_workload_rejects_controlled_clock_before_sql(monkeypatch):
-    from unittest.mock import AsyncMock
-
-    import pytest
-
-    from tests.benchmark.query_autopilot.contention_live import contention_case
-
-    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
-    execute = AsyncMock()
-    monkeypatch.setattr("tests.benchmark.query_autopilot.contention_live.db.user_conn", execute)
-    with pytest.raises(ValueError, match="durable_workload_requires_natural_windows"):
-        await contention_case("autopilot_fixture", persist_workload=True)
-    execute.assert_not_called()
-
-
 @pytest.mark.parametrize("flag,sales,customers,reason", [
     ("0", 50000, 200, "Explicit isolated patched-FE fixture required"),
     ("1", 999, 200, "fixture_row_budget"),
@@ -279,20 +264,6 @@ def test_rolling_comparison_waits_for_the_last_second_batch_completion():
         deadline - timedelta(minutes=30) <= datetime.fromisoformat(value["observed_at"]) < deadline
         for value in observations[30:]
     )
-
-
-@pytest.mark.parametrize("seconds", [0, 11, -1, True, 1.5, "1); DROP TABLE orders"])
-async def test_contention_budget_is_checked_before_any_database_operation(monkeypatch, seconds):
-    from unittest.mock import AsyncMock
-
-    from tests.benchmark.query_autopilot.contention_live import contention_case
-
-    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
-    connect = AsyncMock()
-    monkeypatch.setattr("tests.benchmark.query_autopilot.contention_live.db.user_conn", connect)
-    with pytest.raises(ValueError, match="fixture_blocker_budget"):
-        await contention_case("autopilot_fixture", blocker_seconds=seconds)
-    connect.assert_not_called()
 
 
 @pytest.mark.parametrize("seconds", [1, 5, 10])

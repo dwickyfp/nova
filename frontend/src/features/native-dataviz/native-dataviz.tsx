@@ -3,7 +3,7 @@ import { DashboardEditor, type NativeDashboardContext } from './dashboard/editor
 import { DashboardHome } from './dashboard/dashboard-home'
 import { NATIVE_DASHBOARD_OPEN, type LinkedSelection, type NativeDashboardOpen } from './dashboard/events'
 
-const OPEN_KEY = 'nova.dataviz.native.open'
+const OPEN_KEY = 'lakespace.dataviz.native.open'
 type Open = { dashboardId: string; workspaceId: string }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -34,11 +34,11 @@ function writeOpen(value: Open | null) {
 }
 
 /** Native Dataviz: the dashboard list and the shared Canvas/Data editor. */
-export function NativeDataviz({ onContextChange, onAskNeva, onCrumbsChange, refreshToken, density }: {
+export function NativeDataviz({ onContextChange, onAskAstro, onCrumbsChange, refreshToken, density }: {
   onContextChange?: (context: NativeDashboardContext | null) => void
   /** The open dashboard's title (and "Edit"), for the host's top bar. */
   onCrumbsChange?: (crumbs: string[] | null) => void
-  onAskNeva?: (prompt: string) => void
+  onAskAstro?: (prompt: string) => void
   refreshToken?: number
   density?: 'full' | 'panel'
 }) {
@@ -60,5 +60,5 @@ export function NativeDataviz({ onContextChange, onAskNeva, onCrumbsChange, refr
   const selections = linked?.dashboardId === open.dashboardId ? linked.selections : undefined
   return <DashboardEditor key={`${open.dashboardId}:${selections ? JSON.stringify(selections) : ''}`}
     dashboardId={open.dashboardId} workspaceId={open.workspaceId} initialSelections={selections}
-    onBack={() => select(null)} onContextChange={onContextChange} onAskNeva={onAskNeva} onCrumbsChange={onCrumbsChange} refreshToken={refreshToken} density={density} />
+    onBack={() => select(null)} onContextChange={onContextChange} onAskAstro={onAskAstro} onCrumbsChange={onCrumbsChange} refreshToken={refreshToken} density={density} />
 }

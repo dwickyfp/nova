@@ -26,43 +26,25 @@ class MySQLBatchDataSource:
         """A cursor on the caller's own session with exactly their active role."""
         security.validate()
         engine = current_engine()
-        if engine.signs_in_by_identity:
-            # The gateway signs the caller in under exactly this role, so the
-            # session's role is fixed at sign-in: no SET ROLE, no password.
-            identity = SecurityContext(
-                principal=security.username,
-                active_role=str(security.role),
-                session_id=security.session_id,
-                security_context_version=security.security_context_version,
-            )
-            async with (
-                engine.connect_as_caller(
-                    security.username, "", database=security.database, identity=identity
-                ) as session,
-                session.cursor(streaming=True) as cursor,
-            ):
-                if security.database and security.schema:
-                    schema = check_identifier(security.schema, field="schema")
-                    await cursor.execute(f"USE SCHEMA {schema}")
-                yield cursor
-            return
+        # The gateway signs the caller in under exactly this role, so the
+        # session's role is fixed at sign-in: no SET ROLE, no password.
+        identity = SecurityContext(
+            principal=security.username,
+            active_role=str(security.role),
+            session_id=security.session_id,
+            security_context_version=security.security_context_version,
+        )
         async with (
             engine.connect_as_caller(
-                security.username, security.password, database=security.database
+                security.username, "", database=security.database, identity=identity
             ) as session,
             session.cursor(streaming=True) as cursor,
         ):
-            if security.role:
-                await cursor.execute(f"SET ROLE {check_identifier(security.role, field='role')}")
-                from app.modules.access_control.role_activation import _active_role_names
-
-                await cursor.execute("SELECT CURRENT_ROLE()")
-                row = await cursor.fetchone()
-                # SSCursor.fetchone() leaves the EOF packet unread before the next command.
-                await cursor.fetchall()
-                if not row or _active_role_names(str(row[0])) != {security.role}:
-                    raise PermissionError("ML connection did not confirm the active role")
+            if security.database and security.schema:
+                schema = check_identifier(security.schema, field="schema")
+                await cursor.execute(f"USE SCHEMA {schema}")
             yield cursor
+        return
 
     async def columns(self, sql: str, security: MLSecurityContext) -> list[str]:
         """The output column names of ``sql``, read without fetching any row."""

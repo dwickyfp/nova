@@ -333,6 +333,7 @@ async def test_per_file_history_needs_the_pipes_database(engine) -> None:
     assert engine.statements == []
 
 
+@pytest.mark.requires_gateway
 async def test_starrocks_pipes_have_no_schema() -> None:
     with pytest.raises(PipeError, match="no schema"):
         await PipeService().drop_pipe("orders_pipe", database="sales", schema="raw", **CALLER)
@@ -352,13 +353,6 @@ def test_the_scheduler_skips_pipe_loads_on_the_gateway(engine) -> None:
     assert [t["name"] for t in _scheduled_here(tasks)] == ["nightly", "legacy"]
 
 
-def test_the_scheduler_keeps_pipe_loads_on_starrocks() -> None:
-    from app.modules.task_orchestration.scheduler import _scheduled_here
-
-    tasks = [{"name": "p", "handler": "pipe.load"}]
-    assert _scheduled_here(tasks) == tasks
-
-
 async def test_the_worker_refuses_a_pipe_load_on_the_gateway(engine, monkeypatch) -> None:
     from app.modules.pipes import runner
     from app.modules.task_orchestration.dag import NodeState
@@ -367,7 +361,7 @@ async def test_the_worker_refuses_a_pipe_load_on_the_gateway(engine, monkeypatch
     async def never(*_args, **_kwargs):
         raise AssertionError("the StarRocks pipe runner must not run on LakeSpace")
 
-    monkeypatch.setattr(runner, "run_pipe_task", never)
+    monkeypatch.setattr(runner, "run_pipe_task", never, raising=False)
     finalized: list[tuple] = []
     worker = object.__new__(GraphRunWorker)
 
