@@ -139,7 +139,7 @@ S1 to S5 are valuable under all three options and do not lock in a choice.
 
 - Polaris as the managed catalog (or a REST fixture for development); the
   StarRocks Iceberg catalog enabled in the product path with user identity and
-  Ranger (rejected today: `docs/architecture/starrocks-compat/INFRA.md`).
+  Ranger (rejected in the product path at the time of writing).
 - Minimal storage safety (pin, expiry, GC dry run) and non-destructive
   maintenance for Iceberg tables.
 - **Exit gate:** SAFE-001/003/004, MAINT-001/002/003 dry run, Ranger row

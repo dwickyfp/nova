@@ -1,7 +1,8 @@
 # Routine Load from Kafka in LakeSpace (W8)
 
 Status: implemented on `feat/dataviz-native` (2026-11-16), metadata migration
-0057. Plan context: [PLAN.md](PLAN.md) W8; test services: [INFRA.md](INFRA.md).
+0057. The StarRocks compatibility plan, its Kafka test service and the live
+StarRocks run evidence were removed on 2026-12-07 (LakeSpace is the only engine).
 
 ## Problem
 
@@ -169,4 +170,3 @@ same checks pass.
 - Unit: `backend/tests/unit/test_routine_load.py`,
   `backend/tests/unit/test_catalog_stream_and_lake_sources.py`.
 - PG17: `backend/tests/integration/test_metadata_routine_loads.py`.
-- Live: `docs/reports/starrocks-compat/w8-routine-load-live.json`.

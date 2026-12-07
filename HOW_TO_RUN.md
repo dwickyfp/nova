@@ -69,14 +69,6 @@ cd docker
 cp .env.example .env
 ```
 
-Isi `RANGER_ADMIN_PASSWORD` dengan secret lokal yang berbeda dari
-`RANGER_DB_PASSWORD`, serta konfigurasi signing/encryption yang diwajibkan file
-tersebut. Simpan `.env` dengan izin `600` dan jangan commit isinya. Password admin
-digunakan oleh Ranger Admin, policy proxy, bootstrap, dan client LakeSpace. Mengubah
-file environment saja tidak merotasi akun Ranger yang sudah tersimpan; rotasi akun
-dan client harus diselaraskan. Catatan perbaikan stack lokal ada di
-[local-ranger.md](docs/local-ranger.md).
-
 Untuk stack baru, setelah konfigurasi lengkap:
 
 ```bash

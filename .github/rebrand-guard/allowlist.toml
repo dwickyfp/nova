@@ -84,16 +84,6 @@ glob = "docker/init-nova.sql"
 reason = "NOVA_SYSTEM bootstrap for StarRocks; retires with StarRocks."
 removed_in = "W5"
 
-[[paths]]
-glob = "backend/java-udf/**"
-reason = "StarRocks Java UDF com.nova.udf; retires with StarRocks."
-removed_in = "W5"
-
-[[paths]]
-glob = "backend/coverage.xml"
-reason = "Generated coverage report; follows the module renames of R3."
-removed_in = "R3"
-
 
 [[paths]]
 glob = ".github/rebrand-guard/**"

@@ -36,7 +36,7 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | Ranger services: `ranger-solr`, `ranger-db`, `ranger-admin`, `ranger-policy-proxy`, `ranger-bootstrap` | `docker-compose-engine.yml`, `docker/ranger/` (`bootstrap.py`, `ranger-starrocks-security.xml`) | Lane C | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
 | App services wait for `starrocks-init` and `ranger-bootstrap` and get `STARROCKS_*` and `RANGER_*` settings | `lakespace-backend`, `lakespace-query`, workers in `docker-compose-engine.yml` and `docker-compose.split.yml` | W5 | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
 | `starrocks:` block (root user for system work) | `docker/lakespace.yaml` | W5 with Lane C (System rows of the cutover audit) | No |
-| StarRocks compat fixtures: `kafka`, `iceberg-rest`, `iceberg-minio-init` (profile `starrocks-compat`) | `docker-compose-engine.yml`, [starrocks-compat/INFRA.md](../starrocks-compat/INFRA.md) | W5 | Only by profile; they never start by default |
+| StarRocks compat fixtures: `kafka`, `iceberg-rest`, `iceberg-minio-init` (profile `starrocks-compat`) | `docker-compose-engine.yml` | W5 | Removed 2026-12-07 with the compat lane |
 | Gateway side already present: `lakespace-gateway`, `lakespace-polaris`, `lakespace-lake`, `lakespace-catalog-db`, `lakespace-engine-bootstrap` | `docker-compose-engine.yml` | Lane A / Lane C | Stays |
 
 ## Identity, governance and metadata
@@ -103,8 +103,8 @@ catalogs.
 |---|---|---|---|
 | Prometheus scrapes `starrocks-fe:8030` and `starrocks-be:8040`; Ranger health probe | `docker/observability/prometheus/prometheus.yml`, `prometheus.split.yml`, `alerts.yml` | W5 | No: they watch the default engine. The gateway has its own metrics endpoint |
 | StarRocks Grafana dashboard and panels in other dashboards | `docker/observability/grafana/dashboards/nova-starrocks.json`, `nova-dependencies.json`, `nova-overview.json`, `nova-api-sql.json`, `nova-jobs-agents.json`, `nova-host-system.json`; `build_dashboards.py`, `check_stack.py` | W5 | No |
-| StarRocks backup and restore | User docs `administration/04-backup-and-restore.md`, `docs/21-backup-recovery.md`, `backend/scripts/starrocks_compat/backup_restore_live.py` | W5; engine DR is `lakespace-dr` (M6-005, Lane A) | No: today's data lives in StarRocks |
-| StarRocks compat lane scripts | `backend/scripts/starrocks_compat/`, `docs/architecture/starrocks-compat/` | W5 | No |
+| StarRocks backup and restore | User docs `administration/04-backup-and-restore.md`, `docs/21-backup-recovery.md` | W5; engine DR is `lakespace-dr` (M6-005, Lane A) | No: today's data lives in StarRocks |
+| StarRocks compat lane scripts | `backend/scripts/starrocks_compat/`, `docs/architecture/starrocks-compat/` (plan and infra), `docs/reports/starrocks-compat/` | W5 | Removed 2026-12-07. `ROUTINE_LOAD.md` and `PIPES.md` stay while their modules exist |
 | Seed and verification scripts that write through StarRocks or Ranger | `backend/scripts/seed_*.py` | W5 | No. The Ranger scripts (`verify_ranger_e2e.py`, `verify_autopilot_ranger.py`, `_ranger_fixture.py` and the scripts built on them) were removed 2026-12-07 |
 
 ## Tests and CI
