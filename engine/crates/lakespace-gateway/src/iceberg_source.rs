@@ -355,16 +355,38 @@ impl IcebergSource {
         })
     }
 
-    /// Runs a catalog listing from a synchronous DataFusion call. Outside a
-    /// multi-thread runtime it lists nothing: a listing hides, never shows.
-    fn list<T>(&self, f: impl std::future::Future<Output = iceberg::Result<Vec<T>>>) -> Vec<T> {
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return vec![];
+    /// Runs a catalog listing of `what` from a synchronous DataFusion call.
+    /// A listing hides, never shows: when the catalog refuses it, or the
+    /// call is outside the gateway's multi-thread runtime, it lists nothing
+    /// and says so on stderr, with the error's kind only (an error may name
+    /// storage locations).
+    fn list<T>(
+        &self,
+        what: &str,
+        f: impl std::future::Future<Output = iceberg::Result<Vec<T>>>,
+    ) -> Vec<T> {
+        let handle = match tokio::runtime::Handle::try_current() {
+            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => h,
+            _ => {
+                log_warn(&format!(
+                    "database {}: listing {what} needs the gateway's multi-thread runtime; \
+                     nothing is listed",
+                    self.database
+                ));
+                return vec![];
+            }
         };
-        if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
-            return vec![];
+        match tokio::task::block_in_place(|| handle.block_on(f)) {
+            Ok(listed) => listed,
+            Err(e) => {
+                log_warn(&format!(
+                    "database {}: the catalog refused listing {what} ({:?}); nothing is listed",
+                    self.database,
+                    e.kind()
+                ));
+                vec![]
+            }
         }
-        tokio::task::block_in_place(|| handle.block_on(f)).unwrap_or_default()
     }
 
     /// Whether the record names a live table `namespace.name`.
@@ -593,7 +615,7 @@ impl CatalogProvider for IcebergDatabase {
     fn schema_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .0
-            .list(self.0.catalog.list_namespaces(None))
+            .list("its schemas", self.0.catalog.list_namespaces(None))
             .into_iter()
             .filter_map(|n| match n.as_ref().as_slice() {
                 [one] => Some(one.clone()),
@@ -627,7 +649,10 @@ impl SchemaProvider for IcebergSchema {
         let prefix = format!("{}.{}.", self.source.database, self.namespace);
         let mut names: Vec<String> = self
             .source
-            .list(self.source.catalog.list_tables(&ns))
+            .list(
+                &format!("the tables of {}", self.namespace),
+                self.source.catalog.list_tables(&ns),
+            )
             .into_iter()
             .map(|t| t.name().to_owned())
             .filter(|n| self.source.readable.granted(&format!("{prefix}{n}")))
@@ -643,7 +668,10 @@ impl SchemaProvider for IcebergSchema {
     fn table_exist(&self, name: &str) -> bool {
         let ns = NamespaceIdent::new(self.namespace.clone());
         self.source
-            .list(self.source.catalog.list_tables(&ns))
+            .list(
+                &format!("the tables of {}", self.namespace),
+                self.source.catalog.list_tables(&ns),
+            )
             .iter()
             .any(|t| t.name() == name)
     }
