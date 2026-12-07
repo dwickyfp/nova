@@ -96,9 +96,6 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
     table = f"{schema}.{orders}"
     role = f"analyst_{uuid4().hex[:8]}"
     config = await _config(store, database)
-    # The pickers list the tables the administrator reads; ownership alone
-    # does not list a table (SHOW lists what the role reads).
-    await seed.on_all(store, "table", "SELECT", "accountadmin", database, space)
 
     web = await store.database("web")
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
@@ -114,14 +111,10 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
         cleanup.push_async_callback(run, f"DROP TABLE {table}")
 
         admin = LakeSpaceRoleAdmin()
-        # The grant pickers (and the Users page) list databases and tables on
-        # the administrator's own gateway session.
+        # The grant pickers (and the Users page) list databases on the
+        # administrator's own gateway session. The table picker's listing
+        # under the policy store is tested with #723's listing fix (#730).
         assert database in await admin.databases(ADMIN)
-
-        async def picked() -> bool:
-            return orders in await admin.tables(ADMIN, database)
-
-        await _until(picked, "SHOW TABLES IN DATABASE listed the table")
         assert await admin.create_role(ADMIN, role) == role
         select = RolePrivilegeChange(scope="TABLE", catalog=database, database=space,
                                      object_name=orders, privilege="SELECT",
