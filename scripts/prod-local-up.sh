@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# Runs the production Compose (deploy/production/compose.yaml) on this
+# machine, with every value an owner would supply generated locally.
+#
+#   scripts/prod-local-up.sh up        init, load or build images, start, wait, check
+#   scripts/prod-local-up.sh status    the services and their health
+#   scripts/prod-local-up.sh check     the local full-stack check
+#   scripts/prod-local-up.sh stop      stop every container; data stays
+#   scripts/prod-local-up.sh start     start the stopped stack again
+#   scripts/prod-local-up.sh destroy --yes   remove the containers AND their volumes
+#
+# The deployment lives outside Git, in $LAKESPACE_LOCAL_DIR (default
+# ~/.local/share/lakespace/prod-local, mode 700): the rendered compose.yaml,
+# secrets/ (from deploy/production/init-secrets.sh), a local CA for the
+# self-signed edge certificate, local.state (the epoch, deployment ID and
+# image tag) and admin-password (the first administrator's password).
+# Nothing is ever printed from secrets/.
+#
+# Images come from a run of the Release images workflow (.github/workflows/
+# images.yml) for this machine's architecture: LAKESPACE_IMAGES_RUN=<run id>,
+# or the newest successful run on the current branch. --build builds them
+# locally with BuildKit instead (the gateway is a release Rust build: slow,
+# and its build cache needs several GiB; it is pruned after each build).
+#
+# Settings (environment): LAKESPACE_LOCAL_HOST (lakespace.localhost),
+# LAKESPACE_LOCAL_HTTPS_PORT (8443), LAKESPACE_LOCAL_ADMIN (admin),
+# LAKESPACE_LOCAL_MIN_FREE_GIB (10: refuse to load or build below this).
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+dir=${LAKESPACE_LOCAL_DIR:-$HOME/.local/share/lakespace/prod-local}
+host=${LAKESPACE_LOCAL_HOST:-lakespace.localhost}
+https_port=${LAKESPACE_LOCAL_HTTPS_PORT:-8443}
+admin=${LAKESPACE_LOCAL_ADMIN:-admin}
+min_free_gib=${LAKESPACE_LOCAL_MIN_FREE_GIB:-10}
+worker=lakespace_worker
+project=lakespace
+helper=alpine:3.21
+images="backend frontend gateway notebook-runtime"
+
+say() { printf 'prod-local: %s\n' "$*" >&2; }
+die() { say "$*"; exit 1; }
+compose() { docker compose -p "$project" --project-directory "$dir" -f "$dir/compose.yaml" "$@"; }
+
+free_gib() {  # free space on the volume that holds Docker's disk
+  df -k "${HOME}" | awk 'NR==2 {printf "%d", $4 / 1048576}'
+}
+need_space() {  # GiB the next step may take at its peak
+  local free; free=$(free_gib)
+  (( free - $1 >= min_free_gib )) ||
+    die "stopping: $free GiB free, the next step may take $1 GiB, and the floor is $min_free_gib GiB"
+}
+state() { sed -n "s/^$1=//p" "$dir/local.state" 2>/dev/null; }
+set_state() {
+  { grep -v "^$1=" "$dir/local.state" 2>/dev/null || true; echo "$1=$2"; } >"$dir/local.state.tmp"
+  mv "$dir/local.state.tmp" "$dir/local.state"
+}
+arch() { case $(docker info --format '{{.Architecture}}') in aarch64|arm64) echo arm64 ;; *) echo amd64 ;; esac; }
+
+# ── images ────────────────────────────────────────────────────────────
+
+have_images() {
+  local image
+  for image in $images; do docker image inspect "lakespace-$image:$1" >/dev/null 2>&1 || return 1; done
+}
+
+load_images() {
+  local run=${LAKESPACE_IMAGES_RUN:-} sha tag image tmp
+  if [[ -z $run ]]; then
+    run=$(gh run list -R "$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
+      --workflow images.yml --branch "$(git -C "$repo" branch --show-current)" \
+      --status success --limit 1 --json databaseId -q '.[0].databaseId')
+    [[ -n $run ]] || die "no successful Release images run on this branch; set LAKESPACE_IMAGES_RUN or use --build"
+  fi
+  sha=$(gh run view "$run" --json headSha -q .headSha)
+  tag=${sha:0:12}
+  if have_images "$tag"; then set_state TAG "$tag"; return; fi
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' RETURN
+  for image in $images; do
+    docker image inspect "lakespace-$image:$tag" >/dev/null 2>&1 && continue
+    # Peak: the compressed download plus the loaded image.
+    case $image in backend|notebook-runtime) need_space 3 ;; *) need_space 1 ;; esac
+    say "loading lakespace-$image:$tag ($(arch)) from run $run"
+    gh run download "$run" -n "lakespace-$image-$(arch)" -D "$tmp"
+    gunzip -c "$tmp/lakespace-$image.tar.gz" | docker load -q
+    rm -f "$tmp/lakespace-$image.tar.gz"
+  done
+  set_state TAG "$tag"
+}
+
+build_images() {
+  local tag image
+  tag=$(git -C "$repo" rev-parse --short=12 HEAD)
+  for image in $images; do
+    docker image inspect "lakespace-$image:$tag" >/dev/null 2>&1 && continue
+    case $image in
+      gateway) need_space 9 ;;
+      backend|notebook-runtime) need_space 5 ;;
+      *) need_space 3 ;;
+    esac
+    say "building lakespace-$image:$tag"
+    if [[ $image == notebook-runtime ]]; then
+      DOCKER_BUILDKIT=1 docker build -t "lakespace-$image:$tag" "$repo/docker/notebook-runtime"
+    else
+      local file=docker/$image.Dockerfile
+      [[ $image == gateway ]] && file=docker/lakespace-gateway.Dockerfile
+      DOCKER_BUILDKIT=1 docker build -f "$repo/$file" -t "lakespace-$image:$tag" "$repo"
+    fi
+    docker builder prune --force >/dev/null
+    docker image prune --force >/dev/null
+  done
+  set_state TAG "$tag"
+}
+
+# ── secrets and the rendered file ─────────────────────────────────────
+
+init_secrets() {
+  # As root in a throwaway container: init-secrets.sh gives each file to its
+  # container user, which the host user cannot do. It never replaces a file.
+  docker run --rm --network bridge -e HOST="$host" \
+    -v "$dir:/deploy" -v "$repo/deploy/production/init-secrets.sh:/init-secrets.sh:ro" \
+    "$helper" sh -euc '
+      apk add -q --no-cache openssl >/dev/null
+      sh /init-secrets.sh /deploy
+      s=/deploy/secrets ca=/deploy/local-ca
+      # The local CA, kept for the next certificate and for the browser trust.
+      if [ ! -e "$ca/ca.crt" ]; then
+        umask 077; mkdir -p "$ca"
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+          -subj "/CN=LakeSpace local CA" -keyout "$ca/ca.key" -out "$ca/ca.crt" 2>/dev/null
+        chmod 644 "$ca/ca.crt"
+      fi
+      if grep -q __REQUIRED__ "$s/edge_tls_cert"; then
+        w=$(mktemp -d)
+        openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$HOST" \
+          -keyout "$w/key" -out "$w/csr" 2>/dev/null
+        printf "subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n" "$HOST" >"$w/ext"
+        openssl x509 -req -in "$w/csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial \
+          -days 397 -extfile "$w/ext" -out "$w/crt" 2>/dev/null
+        cat "$w/crt" "$ca/ca.crt" >"$s/edge_tls_cert.tmp"
+        cp "$w/key" "$s/edge_tls_key.tmp"
+        chown 101:101 "$s/edge_tls_cert.tmp" "$s/edge_tls_key.tmp"
+        chmod 644 "$s/edge_tls_cert.tmp"; chmod 600 "$s/edge_tls_key.tmp"
+        mv "$s/edge_tls_cert.tmp" "$s/edge_tls_cert"; mv "$s/edge_tls_key.tmp" "$s/edge_tls_key"
+        rm -rf "$w"
+      fi
+      if grep -q __REQUIRED__ "$s/worker_impersonation_password"; then
+        # The user store wants a digit in every password.
+        printf "%s9" "$(openssl rand -hex 24)" >"$s/worker_impersonation_password.tmp"
+        chown 10001:10001 "$s/worker_impersonation_password.tmp"
+        chmod 600 "$s/worker_impersonation_password.tmp"
+        mv "$s/worker_impersonation_password.tmp" "$s/worker_impersonation_password"
+      fi
+    '
+}
+
+render() {
+  local tag schema cpus
+  tag=$(state TAG)
+  [[ -n $(state EPOCH) ]] || set_state EPOCH "$(uuidgen | tr 'A-Z' 'a-z')"
+  [[ -n $(state DEPLOYMENT_ID) ]] || set_state DEPLOYMENT_ID "$(uuidgen | tr 'A-Z' 'a-z')"
+  schema=$(docker run --rm --network none --entrypoint python "lakespace-backend:$tag" -c \
+    'from app.core.metadata_schema import load_migrations; print(len(load_migrations()))')
+  cpus=$(docker info --format '{{.NCPU}}')
+  python3 -I "$repo/deploy/production/local/render.py" \
+    "$repo/deploy/production/compose.yaml" "$dir/compose.yaml" \
+    --tag "$tag" --host "$host" --https-port "$https_port" --schema "$schema" \
+    --epoch "$(state EPOCH)" --deployment-id "$(state DEPLOYMENT_ID)" \
+    --release "$(git -C "$repo" rev-parse HEAD)" --worker "$worker" --cpus "$cpus"
+  chmod 600 "$dir/compose.yaml"
+}
+
+# ── first start ───────────────────────────────────────────────────────
+
+admin_sql() {
+  compose exec -T lakespace-metadata-db sh -ec \
+    'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U lakespace_control_admin -d nova_control -v ON_ERROR_STOP=1 -tA "$@"' sh "$@"
+}
+
+publish_epoch() {
+  # A fresh install has nothing to import. Releases with the cutover's
+  # initialize-epoch command publish the deployment's epoch and open writes in
+  # one journalled step, only on a store never frozen, published or imported
+  # into (a rerun is refused with epoch_already_published: already done).
+  # Older releases lack it; for those the epoch is set directly, as the CI
+  # full-stack check does.
+  local current
+  if docker run --rm --network none --entrypoint python "lakespace-backend:$(state TAG)" -c \
+      'import inspect, app.core.metadata_cutover as m; raise SystemExit("initialize-epoch" not in inspect.getsource(m))'; then
+    local out
+    if out=$(compose run --rm -T lakespace-metadata-migrate sh -c \
+        'exec python -m app.core.metadata_cutover initialize-epoch --epoch "$1" --app-version "$2" --operator prod-local --reason "First start"' \
+        sh "$(state EPOCH)" "$(git -C "$repo" rev-parse HEAD)" 2>&1); then
+      say "published epoch $(state EPOCH)"
+    elif [[ $out != *epoch_already_published* ]]; then
+      die "initialize-epoch failed: $(printf '%s' "$out" | tail -1)"
+    fi
+  else
+    current=$(admin_sql -c 'SELECT coalesce(metadata_epoch::text, '"''"') FROM nova_meta.deployment_state')
+    if [[ -z $current ]]; then
+      admin_sql -c "UPDATE nova_meta.deployment_state SET metadata_epoch='$(state EPOCH)', maintenance=false" >/dev/null
+      say "published epoch $(state EPOCH)"
+    elif [[ $current != "$(state EPOCH)" ]]; then
+      die "nova_control serves epoch $current, not this deployment's $(state EPOCH)"
+    fi
+  fi
+}
+
+in_web() {  # a command in the web role, with its secrets loaded as at startup
+  compose exec -T lakespace-web sh /lakespace/secret-env.sh "$@"
+}
+
+first_admin() {
+  [[ -s $dir/admin-password ]] && return
+  local out=/tmp/first-admin-password
+  in_web python -m app.modules.auth.first_admin --user "$admin" --password-out "$out" >/dev/null
+  (umask 077; compose exec -T lakespace-web sh -c "cat $out && rm -f $out" >"$dir/admin-password")
+  say "first administrator $admin created; password in $dir/admin-password (change it at first sign-in)"
+}
+
+worker_account() {
+  # The account scheduled work runs through (WORKER_IMPERSONATION_USER): its
+  # own role, no administrator role, the password from its secret.
+  in_web python - "$admin" "$worker" <<'PY'
+import asyncio, sys
+from pathlib import Path
+from app.core.metadata_process import open_process_metadata
+from app.modules.access_control.policy_store import LakeSpacePolicyRepository
+from app.modules.access_control.security_context import SecurityContext
+from app.modules.auth.user_store import LakeSpaceUserRepository
+
+admin, worker = sys.argv[1], sys.argv[2]
+
+async def main() -> None:
+    database = await open_process_metadata("web")
+    actor = SecurityContext(admin, "ACCOUNTADMIN", session_id="prod-local-worker")
+    try:
+        async with database.transaction(actor) as connection:
+            users = LakeSpaceUserRepository(connection, actor)
+            if await users.user(worker) is not None:
+                return
+            await LakeSpacePolicyRepository(connection, actor).create_role(
+                worker, "The account scheduled work runs through")
+            password = Path("/run/secrets/worker_impersonation_password").read_text().strip()
+            await users.create_user(worker, roles=[worker], default_role=worker,
+                                    password=password, must_change_password=False)
+            print(f"prod-local: created the worker account {worker}", file=sys.stderr)
+    finally:
+        await database.close()
+
+asyncio.run(main())
+PY
+}
+
+# ── checks ────────────────────────────────────────────────────────────
+
+check() {
+  local bad
+  bad=$(compose ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' |
+    awk -F'|' '($2=="running" && $3!="" && $3!="healthy") || ($2=="exited" && $4!="0") || ($2!="running" && $2!="exited")')
+  [[ -z $bad ]] || die "not healthy: $bad"
+  curl -fsS --cacert "$dir/local-ca/ca.crt" --resolve "$host:$https_port:127.0.0.1" \
+    "https://$host:$https_port/" | grep -qi '<html' || die "the UI did not answer"
+  # The API through the edge: an unauthenticated request gets the app's 401.
+  [[ $(curl -sS -o /dev/null -w '%{http_code}' --cacert "$dir/local-ca/ca.crt" \
+    --resolve "$host:$https_port:127.0.0.1" "https://$host:$https_port/api/v1/auth/me") == 401 ]] ||
+    die "the API did not answer through the edge"
+  # The gateway: a governed session as the worker account, over the
+  # engine's TLS, with the app's identity assertion.
+  in_web python - "$worker" <<'PY' || die "the gateway session failed"
+import sys
+from pathlib import Path
+from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
+from app.sql_frontend.engine.gateway import GatewayClient
+worker = sys.argv[1]
+key = load_assertion_key(Path("/run/secrets/assertion_signing_key").read_text().strip(), "lakespace-app-1")
+client = GatewayClient("grpc+tls://lakespace-gateway:32010", tls_root_certs=Path("/lakespace-engine/tls/ca.crt").read_bytes())
+with client.open_session(sign_assertion(key, principal=worker, role=worker, security_context_version=1, session="prod-local-check")) as session:
+    rows = [row for batch in session.query("SELECT 1 AS ok").batches for row in batch.to_pylist()]
+assert rows == [{"ok": 1}], rows
+PY
+  say "check passed: every service healthy, the UI, the API and a gateway session answer"
+}
+
+# ── commands ──────────────────────────────────────────────────────────
+
+up() {
+  local build=false
+  [[ ${1:-} == --build ]] && build=true
+  command -v docker >/dev/null && command -v python3 >/dev/null || die "docker and python3 are required"
+  mkdir -p "$dir" && chmod 700 "$dir"
+  if $build; then build_images; else load_images; fi
+  init_secrets
+  render
+  compose up lakespace-config --exit-code-from lakespace-config >/dev/null
+  compose up -d --wait lakespace-metadata-db
+  compose run --rm lakespace-metadata-migrate >/dev/null
+  publish_epoch
+  compose up -d --wait --wait-timeout 900
+  first_admin
+  worker_account
+  check
+  say "ready: https://$host:$https_port (trust $dir/local-ca/ca.crt; see deploy/production/README.md)"
+}
+
+case ${1:-} in
+  up) shift; up "$@" ;;
+  status) compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Status}}' ;;
+  check) check ;;
+  stop) compose stop ;;
+  start) compose up -d --wait --wait-timeout 900 ;;
+  destroy)
+    [[ ${2:-} == --yes ]] || die "destroy removes every volume of the stack; run: destroy --yes"
+    compose down -v --remove-orphans ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+esac

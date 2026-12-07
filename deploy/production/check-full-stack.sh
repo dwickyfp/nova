@@ -44,7 +44,7 @@ compose up lakespace-config --exit-code-from lakespace-config
 compose up -d --wait lakespace-metadata-db
 compose run --rm lakespace-metadata-migrate
 compose exec -T lakespace-metadata-db sh -ec \
-  'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U nova_control_admin -d nova_control -v ON_ERROR_STOP=1' <<SQL
+  'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U lakespace_control_admin -d nova_control -v ON_ERROR_STOP=1' <<SQL
 UPDATE nova_meta.deployment_state SET metadata_epoch='$epoch', maintenance=false;
 -- The policy store alone grants roles (W5 R2): the policy file names the
 -- check's identity and the store holds its role, written before the gateway

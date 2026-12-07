@@ -75,13 +75,13 @@ x-app: &app
   volumes:
     - *config
     # The engine's CA (to verify lakespace-gateway) and the MySQL proxy's
-    # certificate and key, from the engine bootstrap.
+    # certificate and key, from the engine bootstrap. Their own volume, not
+    # a subpath of engine_state: some Docker runtimes ignore volume subpaths
+    # and would mount all of the engine's state here.
     - type: volume
-      source: engine_state
+      source: engine_tls
       target: /lakespace-engine/tls
       read_only: true
-      volume:
-        subpath: tls
 
 x-app-environment: &app-environment
   HOME: /tmp
@@ -153,12 +153,11 @@ services:
     entrypoint:
       - sh
       - -c
-      - set -eu; umask 022; rm -rf /out/* /out/.[!.]*;
-        mkdir /out/catalog-initdb;
+      - set -eu; umask 022; rm -rf /out/* /out/.[!.]* /catalog-initdb/*;
         cp /in/secret-env.sh /in/pg_hba.conf /in/lake-init.sh /in/engine-policy.json
         /in/edge-nginx.conf /in/opensandbox.toml /out/;
-        cp /in/10-polaris.sh /out/catalog-initdb/;
-        chmod -R a+rX,go-w /out
+        cp /in/10-polaris.sh /catalog-initdb/;
+        chmod -R a+rX,go-w /out /catalog-initdb
     configs:
       - { source: lakespace-secret-env, target: /in/secret-env.sh }
       - { source: lakespace-pg-hba, target: /in/pg_hba.conf }
@@ -169,6 +168,7 @@ services:
       - { source: lakespace-catalog-db-init, target: /in/10-polaris.sh }
     volumes:
       - config:/out
+      - catalog_initdb:/catalog-initdb
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: ["no-new-privileges:true"]
@@ -501,7 +501,7 @@ services:
       - password_encryption=scram-sha-256
     environment:
       POSTGRES_DB: nova_control
-      POSTGRES_USER: nova_control_admin
+      POSTGRES_USER: lakespace_control_admin
       POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
       # Loaded by secret-env.sh: the image re-reads a *_FILE secret after it
       # switches to the postgres user, which cannot read root's files.
@@ -517,7 +517,7 @@ services:
     depends_on:
       lakespace-config: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U nova_control_admin -d nova_control"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lakespace_control_admin -d nova_control"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -719,11 +719,9 @@ services:
     volumes:
       - *config
       - type: volume
-        source: config
+        source: catalog_initdb
         target: /docker-entrypoint-initdb.d
         read_only: true
-        volume:
-          subpath: catalog-initdb
       - catalog_db:/var/lib/postgresql/data
     security_opt: ["no-new-privileges:true"]
     depends_on:
@@ -744,6 +742,9 @@ services:
   # One-shot, idempotent: the Polaris tables and the realm's root principal.
   lakespace-polaris-bootstrap:
     <<: *unprivileged
+    # The image's own working directory (/home/polaris) is private to its
+    # built-in user; this service runs as another one.
+    working_dir: /tmp
     image: apache/polaris-admin-tool@sha256:813fddcd6e335e31e754d50fd47c3a3fb3e7fbbd20f015556a45990152c57e56
     user: "10020:0"
     restart: "no"
@@ -768,6 +769,7 @@ services:
 
   lakespace-polaris:
     <<: *unprivileged
+    working_dir: /tmp
     image: apache/polaris@sha256:f2a9a03f4e6ef40045c629bbd0d83d404f638e5900759438f5f4b6711a93d61c
     user: "10020:0"
     restart: unless-stopped
@@ -877,6 +879,7 @@ services:
     volumes:
       - *config
       - engine_state:/lakespace-engine
+      - engine_tls:/lakespace-engine/tls
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
@@ -904,6 +907,7 @@ services:
     volumes:
       - *config
       - engine_state:/lakespace-engine:ro
+      - engine_tls:/lakespace-engine/tls:ro
     depends_on:
       lakespace-engine-bootstrap: { condition: service_completed_successfully }
       # The policy store's schema (0080) before the gateway reads it.
@@ -991,6 +995,10 @@ volumes:
     name: "${COMPOSE_PROJECT_NAME}_catalog_db"
   engine_state:
     name: "${COMPOSE_PROJECT_NAME}_engine_state"
+  engine_tls:
+    name: "${COMPOSE_PROJECT_NAME}_engine_tls"
+  catalog_initdb:
+    name: "${COMPOSE_PROJECT_NAME}_catalog_initdb"
   opensandbox_data:
     name: "${COMPOSE_PROJECT_NAME}_opensandbox_data"
 

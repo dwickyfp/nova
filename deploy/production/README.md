@@ -155,13 +155,91 @@ exits with code 78 and names the secret.
 
    The bootstrap provisions the logins first. The migrator then installs the
    schema and leaves the deployment in maintenance with no epoch.
-4. Publish the epoch through the cutover procedure
+4. Set `LAKESPACE_METADATA_SCHEMA_VERSION` (the number of `nova_control`
+   migrations the image carries) and `LAKESPACE_METADATA_EPOCH` (a new UUID),
+   then publish that epoch. A fresh install has nothing to import, so it
+   publishes the epoch and opens writes in one journalled step:
+
+   ```sh
+   docker compose run --rm lakespace-metadata-migrate sh -c \
+     'exec python -m app.core.metadata_cutover initialize-epoch --epoch <epoch> \
+        --app-version <release SHA> --operator <name> --reason "First start"'
+   ```
+
+   It refuses a store that was ever frozen, published or imported into; a
+   rerun's `epoch_already_published` means it is done. A deployment that
+   imports existing metadata publishes through the cutover procedure instead
    ([`metadata_cutover`](../../backend/app/core/metadata_cutover.py),
-   [W5 runbook](../../docs/architecture/native-engine/W5_CUTOVER_PLAN.md)),
-   then set `LAKESPACE_METADATA_SCHEMA_VERSION` and `LAKESPACE_METADATA_EPOCH`.
+   [W5 runbook](../../docs/architecture/native-engine/W5_CUTOVER_PLAN.md)).
    Application roles refuse to become ready without a published epoch that
    matches.
 5. Start everything: `docker compose up -d --wait`.
+6. Create the first administrator. Its temporary password goes to a new
+   mode-600 file and must be changed at the first sign-in:
+
+   ```sh
+   docker compose exec lakespace-web sh /lakespace/secret-env.sh \
+     python -m app.modules.auth.first_admin --user <name> --password-out /tmp/first-admin
+   docker compose exec lakespace-web sh -c 'cat /tmp/first-admin && rm /tmp/first-admin' > admin-password
+   ```
+
+7. Sign in as that administrator and create `WORKER_IMPERSONATION_USER` with
+   its own role (never an administrator role) and the password in
+   `secrets/worker_impersonation_password`.
+
+## Run it on one machine
+
+[`scripts/prod-local-up.sh`](../../scripts/prod-local-up.sh) runs this file
+unchanged on a laptop, with every owner value generated locally. It is for
+trying the product through its UI, not a production deployment.
+
+```sh
+scripts/prod-local-up.sh up       # first time, and after a new image run
+scripts/prod-local-up.sh status
+scripts/prod-local-up.sh check
+scripts/prod-local-up.sh stop     # data stays in the volumes
+scripts/prod-local-up.sh start
+scripts/prod-local-up.sh destroy --yes   # removes the volumes too
+```
+
+What `up` does:
+
+- Images: loads the four images for the machine's architecture from the
+  newest successful [Release images](../../.github/workflows/images.yml) run
+  of the current branch (or `LAKESPACE_IMAGES_RUN=<run id>`), tagged with
+  that run's commit. `up --build` builds them locally instead; the gateway is
+  a release Rust build that needs several GiB of build cache, pruned after
+  each image. It stops when free disk would drop under 10 GiB
+  (`LAKESPACE_LOCAL_MIN_FREE_GIB`).
+- The deployment directory, outside Git: `~/.local/share/lakespace/prod-local`
+  (`LAKESPACE_LOCAL_DIR`), mode 700. It holds the rendered `compose.yaml`,
+  `secrets/` from `init-secrets.sh` (run as root in a throwaway container),
+  `local-ca/` with a local CA and the self-signed edge certificate it
+  signs, `local.state` (image tag, epoch, deployment ID) and
+  `admin-password`.
+- The rendered file ([`local/render.py`](local/render.py)) fills every
+  `__REQUIRED__`, publishes the edge on `127.0.0.1` only (HTTPS on 8443,
+  `LAKESPACE_LOCAL_HTTPS_PORT`, and MySQL on 4406), caps each service's CPUs
+  at the Docker VM's count and gives the gateway 1 GiB of query memory and
+  1 GiB of spill in a 3 GiB container. Nothing else changes.
+- First start: the schema, the epoch (`initialize-epoch`, or a direct update
+  on images that predate it), every service healthy, the first administrator
+  `admin`, and the worker account `lakespace_worker` with its own role.
+- `check`: every service healthy, the UI and the API answer through the
+  edge, and a governed gateway session runs `SELECT 1`.
+
+The UI is at `https://lakespace.localhost:8443` (`LAKESPACE_LOCAL_HOST`).
+Sign in as `admin` with the password in `admin-password`, then choose a new
+one. To trust the certificate, add the local CA to the login keychain once:
+
+```sh
+security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db \
+  ~/.local/share/lakespace/prod-local/local-ca/ca.crt
+```
+
+AI features (LakeStudio chat, the assistant, AI functions in SQL, AI Search
+embeddings) need a model provider. Add one in AI providers with its key; the
+local run configures none.
 
 ## What CI checks
 
