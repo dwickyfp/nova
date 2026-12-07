@@ -53,7 +53,21 @@ grant_target ::= kind object_name                 -- kind: ddl.md section 1
 
 show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER user_name
                              | OF ROLE role_name )
+show_effective_access ::= SHOW EFFECTIVE ACCESS TO ROLE role_name ON TABLE object_name
 ```
+
+- `SHOW EFFECTIVE ACCESS` (W5, on the policy store) answers what a role may
+  do with one table, from the same checks that authorize a statement and
+  govern a scan. One row per finding, as `kind`, `name` and `expression`:
+  `privilege` with a table privilege the role holds (granted to it or a role
+  it inherits, or through ownership); `read` with how a scan reads the table
+  as the role (`policy`, `owner`, `grant` or `refused`); `row_filter` when
+  its rows are filtered; and `mask` with each masked column. As for `SHOW
+  GRANTS TO ROLE`, an administrator role or a role that holds the role may
+  ask; only an administrator role reads the filter's and the masks'
+  expressions, and anyone else reads `NULL` there. A view is
+  `LAKESPACE_OBJECT_NOT_FOUND`. The LakeSpace app shows a role's access
+  (Access Control's Verify Access) from this answer.
 
 - A privilege that does not apply to the target kind (table below) is
   `LAKESPACE_INVALID_PROPERTY`.

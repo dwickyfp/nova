@@ -406,6 +406,9 @@ grant_target ::= kind object_name                 -- kind: ddl.md section 1
 show_grants  ::= SHOW GRANTS ( ON grant_target | TO ROLE role_name | TO USER user_name
                              | OF ROLE role_name )
 
+-- source: governance.md#2-grants-v1
+show_effective_access ::= SHOW EFFECTIVE ACCESS TO ROLE role_name ON TABLE object_name
+
 -- source: governance.md#3-row-access-policy-v1
 create_row_access_policy ::= CREATE [ OR REPLACE ] ROW ACCESS POLICY [ IF NOT EXISTS ] object_name
                              ON '(' list(identifier data_type) ')'
