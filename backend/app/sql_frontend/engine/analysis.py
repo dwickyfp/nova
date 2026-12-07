@@ -67,6 +67,20 @@ class OutputColumn:
 
 
 @dataclass(frozen=True)
+class TableReferences:
+    """The columns of one table a bound query uses, in any clause.
+
+    ``table`` is the full ``database.schema.table`` name. The planner reports
+    them as the active role, with ``*`` expanded, before row access and
+    masking policies apply; an output alias is not a column
+    (STATEMENT_ANALYSIS.md, "Column references").
+    """
+
+    table: str
+    columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class WorksheetRequirements:
     confirmation: bool
     stage_export: bool
@@ -190,6 +204,11 @@ class AnalyzedStatement:
     model: ModelDefinition | None = None
 
     worksheet: WorksheetRequirements | None = None
+    #: With ``bind`` and ``references``: per table a query reads, the columns
+    #: it uses. ``None`` when not asked or not reportable, then
+    #: ``references_error`` (a view or a stage) or ``error`` says why.
+    references: tuple[TableReferences, ...] | None = None
+    references_error: AnalysisError | None = None
 
     def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
         """The objects used with one of ``access``."""
@@ -313,8 +332,26 @@ def _statement(value: Any) -> AnalyzedStatement:
             for c in _require(columns, list, "columns")
         ),
         error=_error(s.get("error")),
+        references=_references(s.get("references")),
+        references_error=_error(s.get("references_error")),
         **_detail(s.get("detail")),
     )
+
+
+def _references(value: Any) -> tuple[TableReferences, ...] | None:
+    if value is None:
+        return None
+    out = []
+    for entry in _require(value, list, "references"):
+        r = _require(entry, Mapping, "reference")
+        out.append(TableReferences(
+            table=_require(r.get("table"), str, "reference.table"),
+            columns=tuple(
+                _require(c, str, "reference.columns")
+                for c in _require(r.get("columns"), list, "reference.columns")
+            ),
+        ))
+    return tuple(out)
 
 
 def _strings(value: Any, what: str) -> tuple[str, ...]:
@@ -395,10 +432,19 @@ def parse_analysis(payload: Mapping[str, Any]) -> StatementAnalysis:
 
 
 def analysis_request(
-    sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+    sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None,
+    references: bool = False,
 ) -> dict[str, Any]:
-    """The ``lakespace-analyze-request/1`` body for ``sql``."""
+    """The ``lakespace-analyze-request/1`` body for ``sql``.
+
+    ``references`` asks for each bound query's column references; the
+    gateway refuses it without ``bind``.
+    """
+    if references and not bind:
+        raise ValueError("column references are reported only with bind")
     request: dict[str, Any] = {"format": REQUEST_FORMAT, "sql": sql, "bind": bind}
+    if references:
+        request["references"] = True
     if names:
         request["parameters"] = {"names": dict(names)}
     return request

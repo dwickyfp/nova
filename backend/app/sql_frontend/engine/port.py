@@ -208,13 +208,15 @@ class EngineSession(Protocol):
     ) -> QueryResult: ...
 
     async def analyze(
-        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None,
+        references: bool = False,
     ) -> StatementAnalysis:
         """Parse, validate and classify ``sql`` as this session, without running it.
 
         The engine's own frontend answers (STATEMENT_ANALYSIS.md): names
         resolve in the session's database and schema, and ``bind`` reads a
-        query's output columns under its active role. On an engine whose
+        query's output columns under its active role; with ``bind``,
+        ``references`` adds each query's column references per table. On an engine whose
         ``analyzes_statements`` is false it raises ``AnalysisUnavailable``;
         nothing falls back to the app's grammar.
         """
@@ -236,6 +238,15 @@ class EngineSession(Protocol):
         Join discovery's reading of query history (STATEMENT_ANALYSIS.md,
         ``AnalyzeJoins``). Syntax only: nothing is bound or read. On an engine
         whose ``analyzes_statements`` is false it raises ``AnalysisUnavailable``.
+        """
+        ...
+
+    async def analyze_audit_text(self, statements: Sequence[str]) -> tuple[str | None, ...]:
+        """Each stored statement's literal-free text, or ``None`` for "Statement hidden".
+
+        The Audit screen's display (STATEMENT_ANALYSIS.md, ``AnalyzeAuditText``).
+        Syntax only. On an engine whose ``analyzes_statements`` is false it
+        raises ``AnalysisUnavailable``.
         """
         ...
 

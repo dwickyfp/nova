@@ -9,11 +9,19 @@ through ``QueryService`` on the asking person's connection with their active
 role, so the engine's grants, masks and row filters apply, and the row limit
 and timeout are the ones every assistant query uses. The SQL is always part of
 the answer.
+
+On an engine that analyses statements the gateway checks the query instead
+of the app's grammar (W5 R11): it binds the query on the asking person's own
+session under the active role and reports, per table read, the columns the
+query uses in any clause (``references``; STATEMENT_ANALYSIS.md, "Column
+references"). A query it cannot report, over a view or a stage or one the
+role may not run, is refused.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import fields
 from typing import Any
 
 from app.common.audit import write_audit_log
@@ -32,7 +40,7 @@ from app.modules.assistant.tools.query_execute import (
     _table_from_results,
 )
 from app.sql_frontend.binding.models import TableName
-from app.sql_frontend.bound_select import validate_bound_select
+from app.sql_frontend.bound_select import SYSTEM_SCHEMAS, BoundSelect, validate_bound_select
 from app.sql_frontend.errors import SemanticError
 
 logger = logging.getLogger(__name__)
@@ -76,8 +84,7 @@ class TableQueryTool:
                              sql_preview=safe_sql)
         session = {**user, "active_role": _active_role(context)}
         try:
-            checked = await validate_bound_select(
-                sql, self.tables, lambda name: _columns(session, name))
+            checked = await _check(sql, self.tables, session)
         except SemanticError as error:
             reason = str(error)
             await self._audit(context, username, safe_sql, "DENIED", "denied", reason, 0)
@@ -143,6 +150,77 @@ class TableQueryTool:
 
 async def _columns(user: dict, name: TableName) -> tuple[str, ...]:
     return await table_columns(user, name)
+
+
+async def _check(sql: str, bindings: dict, user: dict) -> BoundSelect:
+    """The binding check: the engine's own where it analyses statements."""
+    from app.sql_frontend.engine import current_engine
+
+    engine = current_engine()
+    if engine.analyzes_statements:
+        return await check_on_engine(sql, bindings, user, engine)
+    return await validate_bound_select(sql, bindings, lambda name: _columns(user, name))
+
+
+#: Effects a bound read may have; anything else is refused.
+_READ_EFFECTS = frozenset({"reads_data"})
+
+
+async def check_on_engine(sql: str, bindings: dict, user: dict, engine: Any) -> BoundSelect:
+    """Check ``sql`` against ``bindings`` (``"db.table"`` → columns) with the gateway.
+
+    The gateway binds the query on ``user``'s session under its active role and
+    reports each table it reads with the columns it uses in any clause, ``*``
+    expanded and output aliases not counted. Tables compare on their database
+    and table parts. Anything the gateway cannot report is refused; nothing
+    falls back to the app's grammar. Raises ``SemanticError``.
+    """
+    from app.modules.access_control.security_context import SecurityContext
+
+    allowed = {key.casefold(): {c.casefold() for c in cols} for key, cols in bindings.items()}
+    try:
+        identity = SecurityContext.from_session(user)
+        async with engine.connect_as_caller(
+            identity.principal, "", identity=identity
+        ) as session:
+            analysis = await session.analyze(sql, bind=True, references=True)
+    except Exception as error:  # noqa: BLE001 - an unanswered check refuses
+        raise SemanticError("The query could not be checked") from error
+    statements = analysis.statements
+    if analysis.error is not None or len(statements) != 1:
+        raise SemanticError("The query is not one valid SELECT statement")
+    statement = statements[0]
+    if statement.error is not None:
+        raise SemanticError(f"The query cannot run: {statement.error.message}")
+    effects = {f.name for f in fields(statement.effects) if getattr(statement.effects, f.name)}
+    if (statement.kind != "query" or not statement.read_only or statement.carries_secret
+            or effects - _READ_EFFECTS):
+        raise SemanticError("Only one SELECT over the agent's tables can run")
+    if statement.references is None:
+        why = statement.references_error.message if statement.references_error else (
+            "its columns could not be checked")
+        raise SemanticError(f"Only the agent's tables can be queried: {why}")
+    tables: list[str] = []
+    used: set[str] = set()
+    for reference in statement.references:
+        parts = reference.table.split(".")
+        if len(parts) != 3:
+            raise SemanticError(f"{reference.table} is not a table this agent may use")
+        database, schema, table = parts
+        if database.casefold() in SYSTEM_SCHEMAS or schema.casefold() in SYSTEM_SCHEMAS:
+            raise SemanticError(f"System tables cannot be queried: {reference.table}")
+        key = f"{database}.{table}".casefold()
+        if key not in allowed:
+            raise SemanticError(f"{database}.{table} is not a table this agent may use")
+        for column in reference.columns:
+            if column.casefold() not in allowed[key]:
+                raise SemanticError(
+                    f"{database}.{table}.{column} is not a column this agent may use")
+            used.add(column.casefold())
+        tables.append(key)
+    if not tables:
+        raise SemanticError("The query reads none of the agent's tables")
+    return BoundSelect(sql=sql, tables=tuple(sorted(set(tables))), columns=tuple(sorted(used)))
 
 
 def _sql(invocation: ToolInvocation) -> str:

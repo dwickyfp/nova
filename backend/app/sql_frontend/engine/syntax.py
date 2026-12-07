@@ -184,3 +184,36 @@ async def analyze_joins(
                     answered.statements)
         answers.update(zip(missing, answered.statements, strict=True))
     return {item: answer for item, answer in answers.items() if answer is not None}
+
+
+#: Audit display answers by stored text; ``(None,)`` is "Statement hidden".
+AUDIT_TEXTS: _AnswerCache[str, tuple[str | None]] = _AnswerCache()
+
+
+async def analyze_audit_text(texts: Iterable[str]) -> dict[str, str | None]:
+    """The literal-free audit text of each stored statement, ``None`` when hidden.
+
+    Asks the gateway's ``AnalyzeAuditText`` as the syntax analysis service for
+    the texts not cached. Raises like ``analyze_expressions``.
+    """
+    from app.core.config import settings
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.port import AnalysisUnavailable
+
+    engine = current_engine()
+    if not engine.analyzes_statements:
+        raise AnalysisUnavailable("Audit text analysis runs on the LakeSpace engine only")
+    answers: dict[str, tuple[str | None] | None] = {
+        text: AUDIT_TEXTS.get(text) for text in dict.fromkeys(texts)
+    }
+    missing = [text for text, answer in answers.items() if answer is None]
+    if missing:
+        async with engine.connect_as_service_principal(
+            settings.LAKESPACE_SYNTAX_ANALYSIS_PRINCIPAL, "", purpose=PURPOSE,
+            role=settings.LAKESPACE_SYNTAX_ANALYSIS_ROLE,
+        ) as session:
+            answered = await session.analyze_audit_text(missing)
+        wrapped = [(text,) for text in answered]
+        AUDIT_TEXTS.store(missing, "", wrapped)
+        answers.update(zip(missing, wrapped, strict=True))
+    return {text: answer[0] for text, answer in answers.items() if answer is not None}

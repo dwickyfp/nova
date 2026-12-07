@@ -36,16 +36,14 @@ RECORDED: dict[str, str] = {
     "modules/agents/resources.py":
         "the TableName model only; columns come from the engine's catalog provider",
     "modules/agents/tools/table_query.py":
-        "stays to step 11: the bound-column check needs every column reference "
-        "resolved to its table, which no gateway analysis reports; it fails closed "
-        "and the query runs in the caller's gateway session",
+        "check_on_engine reads column references from analyze with bind where "
+        "analyzes_statements; validate_bound_select is " + _STARROCKS_PATH,
     "modules/assistant/chat_grants.py":
         "scopes_as_caller asks analyze where analyzes_statements; call_scopes is "
         + _STARROCKS_PATH,
     "modules/monitoring/audit_projection.py":
-        "stays to step 11: it masks stored audit text at display time, with no "
-        "caller session, and no gateway records literal-free statement text; text "
-        "the lexer cannot read shows Statement hidden",
+        "audit_statements asks AnalyzeAuditText as the syntax analysis service where "
+        "analyzes_statements; audit_statement is " + _STARROCKS_PATH,
     "modules/task_orchestration/router.py":
         "graph table uses from analyze on the caller's session where "
         "analyzes_statements; statement_lineage is " + _STARROCKS_PATH,
