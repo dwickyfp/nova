@@ -745,7 +745,9 @@ async fn nsql_stg_009_loads_are_recorded_without_their_values() {
             ("mixed.csv", "PARTIALLY_LOADED", 2, 2)
         ]
     );
-    let debug = format!("{record:?}");
+    // The load id is random hex, so it is left out before looking for
+    // the values the load read ("dee" can appear inside it).
+    let debug = format!("{record:?}").replace(&record.load_id, "");
     for value in ["cy", "dee", "'x'"] {
         assert!(!debug.contains(value), "{value} in {debug}");
     }
