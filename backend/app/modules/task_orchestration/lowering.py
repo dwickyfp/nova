@@ -7,9 +7,8 @@ edges through :class:`~app.modules.task_orchestration.repository.TaskOrchestrati
 Two invariants from the design hold here:
 
 * **``CREATE TASK`` never reaches the engine.** The raw statement is parsed and
-  consumed; only ``CONFIG_TASK*`` rows are written. The engine statement for a
-  node is produced later, at execution time, by
-  :func:`app.modules.task_orchestration.execution.build_submit_task`.
+  consumed; only ``CONFIG_TASK*`` rows are written. At execution time the
+  worker runs the body as statements on the owner's gateway session.
 * **No credential is stored or logged.** Only task names, the body text, and
   schedule/condition metadata are persisted; the body is opaque to this layer.
 

@@ -34,15 +34,7 @@ from app.modules.task_orchestration.metadata_scheduler import (
     SchedulerRepository,
 )
 
-
 #: Columns a definition change may name (handler and owner identity are fixed).
-def _admin(purpose: str = "system_metadata"):
-    """Engine administration for this module (default purpose: system_metadata)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin(purpose)
-
-
 _TASK_CHANGES = frozenset(
     {
         "name", "database_name", "schema_name", "definition", "schedule_kind",
@@ -202,8 +194,10 @@ class TaskOrchestrationRepository:
         return task
 
     async def get_engine_timezone(self) -> str | None:
-        """Engine session timezone for interpreting native task timestamps."""
-        return await _admin("engine_lifecycle").session_time_zone()
+        """The gateway's session time zone, which schedules are read in."""
+        from app.sql_frontend.engine import current_engine
+
+        return await current_engine().admin("engine_lifecycle").session_time_zone()
 
     # ── Role bindings ──────────────────────────────────────────
 

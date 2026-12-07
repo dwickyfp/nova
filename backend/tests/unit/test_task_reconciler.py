@@ -25,10 +25,7 @@ from app.modules.task_orchestration.native import (
     NativeConfig,
     NativeRun,
     NativeState,
-    fetch_native_runs,
     parse_consecutive_failures,
-    read_frontend_config_rows,
-    read_latest_native_runs,
     schedule_is_paused,
 )
 from app.modules.task_orchestration.reconciler import Reconciler
@@ -543,22 +540,8 @@ class TestStaleNativeRowGuard:
         assert report.advanced == ["n1"]
 
 
-class TestFrontendConfigParsing:
-    def test_parses_both_keys(self):
-        rows = [
-            {"Key": "task_runs_ttl_second", "Value": "604800"},
-            {"Key": "max_task_consecutive_fail_count", "Value": "10"},
-            {"Key": "task_check_interval_second", "Value": "60"},
-        ]
-        config = read_frontend_config_rows(rows)
-        assert config.task_runs_ttl_second == 604800
-        assert config.max_task_consecutive_fail_count == 10
-        assert config.available is True
+class TestScheduleParsing:
 
-    def test_missing_keys_are_tolerated(self):
-        config = read_frontend_config_rows([])
-        assert config.available is False
-        assert config.task_runs_ttl_second is None
 
     def test_schedule_pause_markers(self):
         assert schedule_is_paused("PAUSED") is True
@@ -582,85 +565,8 @@ class TestNoRunningNodes:
         assert observer.config_reads == 0
 
 
-class _Cursor:
-    """A cursor that yields scripted rows, or raises on a chosen statement."""
-
-    def __init__(self, conn):
-        self._conn = conn
-        self._rows: list[dict[str, Any]] = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def execute(self, sql, params=None):
-        self._conn.executed.append(sql)
-        for marker, error in self._conn.failures:
-            if marker in sql:
-                raise RuntimeError(error)
-        self._rows = list(self._conn.rows)
-
-    async def fetchall(self):
-        return self._rows
-
-    async def fetchone(self):
-        return self._rows[0] if self._rows else None
-
-
-class _Connection:
-    """A connection whose empties may come from a dead-but-stale session.
-
-    ``rows=[]`` mimics a successful-but-empty read; ``raise_on="SELECT 1"``
-    mimics the liveness probe finding the engine gone, which is exactly the
-    stale-pool state NOVA-43 describes.
-
-    ``failures`` maps a SQL substring to the error that reading it must raise,
-    so NOVA-46's run-trace-surface failure (the *task_runs* read raising 1064
-    while ``SELECT 1`` still succeeds) can be replayed, as well as a generic
-    transport blip (which must stay ``UNKNOWN``).
-    """
-
-    def __init__(
-        self,
-        rows: list[dict[str, Any]] | None = None,
-        *,
-        raise_on: str | None = None,
-        raise_on_error: str = "engine gone",
-        failures: list[tuple[str, str]] | None = None,
-    ) -> None:
-        self.rows = rows if rows is not None else []
-        self.raise_on = raise_on
-        self.raise_on_error = raise_on_error
-        self.failures = list(failures or [])
-        if raise_on is not None:
-            self.failures.append((raise_on, raise_on_error))
-        self.executed: list[str] = []
-
-    def cursor(self, *args, **kwargs):
-        return _Cursor(self)
-
-
 class TestStaleReadStillLivenessChecked:
     """NOVA-43: an empty read is MISSING only if the engine is proven live."""
-
-    async def test_empty_read_with_dead_probe_is_unknown(self):
-        conn = _Connection(rows=[], raise_on="SELECT 1", raise_on_error="transport gone")
-        result = await read_latest_native_runs(conn, ["A"])
-        assert result["A"].state is NativeState.UNKNOWN
-        assert any("SELECT 1" in sql for sql in conn.executed)
-
-    async def test_empty_read_with_live_probe_is_missing(self):
-        conn = _Connection(rows=[])
-        result = await read_latest_native_runs(conn, ["A"])
-        assert result["A"].state is NativeState.MISSING
-
-    async def test_nonempty_read_skips_the_probe(self):
-        conn = _Connection(rows=[{"TASK_NAME": "A", "STATE": "FINISHED"}])
-        result = await read_latest_native_runs(conn, ["A"])
-        assert result["A"].state is NativeState.SUCCESS
-        assert not any("SELECT 1" in sql for sql in conn.executed)
 
     async def test_dead_probe_never_marks_a_node_abandoned(self, audit, monkeypatch):
         """The end-to-end consequence: stale empty + dead probe writes nothing."""
@@ -681,86 +587,8 @@ class TestStaleReadStillLivenessChecked:
         assert audit == []
 
 
-_ARCHIVE_1064 = (
-    "Getting analyzing error. Detail message: RepoExecutor execute sql failed: "
-    "SELECT history_content_json FROM _statistics_.task_run_history"
-)
-
-
 class TestArchiveFailureIsUnknownNotMissing:
-    """NOVA-46 / NOVA-47: a failed read is ``UNKNOWN``, never a settled trace.
-
-    On a fresh FE the ``information_schema.task_runs`` read raises 1064 because
-    ``_statistics_.task_run_history`` is not initialized, and it does so for
-    *every* ``task_runs`` read while ordinary statements still succeed. The
-    signal is engine-wide and carries no per-task information, so no verdict
-    about an individual task's trace may be drawn from it. Any failed read —
-    archive 1064, an FE RPC ``getTaskRuns`` failure, or a transport blip; on a
-    live engine or a dead one — is ``UNKNOWN`` and the reconciler writes
-    nothing. Lost traces are settled by the heartbeat path instead.
-    """
-
-    async def test_batch_read_1064_on_a_live_engine_is_unknown(self):
-        conn = _Connection(failures=[("ORDER BY TASK_NAME", _ARCHIVE_1064)])
-
-        result = await read_latest_native_runs(conn, ["lost_1"])
-
-        assert result["lost_1"].state is NativeState.UNKNOWN
-
-    async def test_fe_rpc_getTaskRuns_failure_is_unknown(self):
-        conn = _Connection(
-            failures=[
-                (
-                    "ORDER BY TASK_NAME",
-                    "1064 FE RPC failure, reason=Internal error processing "
-                    "getTaskRuns: BE:10001, host: unknown",
-                )
-            ]
-        )
-
-        result = await read_latest_native_runs(conn, ["lost_1"])
-
-        assert result["lost_1"].state is NativeState.UNKNOWN
-
-    async def test_batch_read_1064_with_dead_engine_is_unknown(self):
-        conn = _Connection(
-            failures=[("ORDER BY TASK_NAME", _ARCHIVE_1064), ("SELECT 1", "engine gone")]
-        )
-
-        result = await read_latest_native_runs(conn, ["A", "B"])
-
-        assert result["A"].state is NativeState.UNKNOWN
-        assert result["B"].state is NativeState.UNKNOWN
-
-    async def test_transport_blip_on_a_live_engine_is_unknown(self):
-        """A transport blip must NOT abandon healthy work (NOVA-43)."""
-        conn = _Connection(
-            failures=[("ORDER BY TASK_NAME", "Lost connection to MySQL server during query")]
-        )
-
-        result = await read_latest_native_runs(conn, ["A"])
-
-        assert result["A"].state is NativeState.UNKNOWN
-
-    async def test_single_task_1064_is_unknown(self):
-        from app.modules.task_orchestration.native import read_latest_native_run
-
-        conn = _Connection(failures=[("ORDER BY CREATE_TIME", _ARCHIVE_1064)])
-
-        result = await read_latest_native_run(conn, "lost_1")
-
-        assert result.state is NativeState.UNKNOWN
-
-    async def test_single_task_transport_blip_is_unknown(self):
-        from app.modules.task_orchestration.native import read_latest_native_run
-
-        conn = _Connection(
-            failures=[("ORDER BY CREATE_TIME", "Lost connection to MySQL server during query")]
-        )
-
-        result = await read_latest_native_run(conn, "A")
-
-        assert result.state is NativeState.UNKNOWN
+    """NOVA-46 / NOVA-47: an unreadable run is ``UNKNOWN``, never a settled trace."""
 
     async def test_archive_failure_does_not_settle_a_running_node(
         self, audit, monkeypatch
@@ -919,19 +747,6 @@ class TestLostTraceSettledByHeartbeat:
 class TestConnectionAcquireTolerance:
     """NOVA-44: acquiring a connection must not raise out of the reconciler."""
 
-    async def test_fetch_native_runs_returns_unknown_when_acquire_fails(self, monkeypatch):
-
-        def _boom():
-            raise RuntimeError("can't connect to MySQL server")
-
-        monkeypatch.setattr(core_database.db, "system_conn", _boom)
-
-        result = await fetch_native_runs(["A", "B"])
-
-        assert {n: r.state for n, r in result.items()} == {
-            "A": NativeState.UNKNOWN,
-            "B": NativeState.UNKNOWN,
-        }
 
     async def test_reconcile_native_degrades_without_raising(self, audit, monkeypatch):
 

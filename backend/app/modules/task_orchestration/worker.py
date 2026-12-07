@@ -46,15 +46,13 @@ from app.modules.task_orchestration.ddl import GATEWAY_SCOPE, SCRIPT_HANDLERS
 from app.modules.task_orchestration.execution import (
     DelegateExecutor,
     NodeExecutionError,
-    NodeOutcomeUnknown,
     TaskSpec,
-    native_attempt_name,
 )
 from app.modules.task_orchestration.repository import TaskOrchestrationRepository
 
 logger = logging.getLogger(__name__)
 
-# A stale heartbeat cannot prove whether StarRocks accepted the native submit.
+# A stale heartbeat cannot prove whether a node's statements took effect.
 # Keep uncertain runs active so overlap admission cannot start a replacement.
 _RUNNABLE = frozenset({NodeState.PENDING})
 
@@ -530,93 +528,19 @@ class GraphRunWorker:
         if handler == "pipe.load":
             await self._execute_pipe(job, task, run_id, lease, owner)
             return
-        if handler != "sql":
-            from app.modules.task_orchestration.internal_handlers import run_internal_task
-
-            try:
-                await run_internal_task(
-                    task, job, run_id, self._executor, self._repository,
-                    renew=lambda: self._heartbeat(job, run_id, lease),
-                )
-            except Exception as exc:
-                await self._finalize(
-                    job, task, run_id, lease, owner, NodeState.FAILED, error=_safe_message(exc)
-                )
-            else:
-                await self._finalize(job, task, run_id, lease, owner, NodeState.SUCCESS)
-            return
-
-        body = task.get("definition") or ""
-        if not body.strip():
-            await self._finalize(job, task, run_id, lease, owner, NodeState.SKIPPED)
-            return
-
-        spec = TaskSpec(
-            name=task["name"],
-            body=body,
-            database=task_scope(task)[0],
-            active_role=task.get("owner_role"),
-            execution_session_id=job.execution_session_id if job.trigger_type == "manual" else None,
-            schema=task_scope(task)[1],
-            work=f"task:{task['id']}",
-            native_name=native_attempt_name(run_id),
-        )
-
-        async def heartbeat() -> None:
-            await self._heartbeat(job, run_id, lease)
+        from app.modules.task_orchestration.internal_handlers import run_internal_task
 
         try:
-            result = await self._executor.execute(spec, owner, heartbeat=heartbeat)
-        except NodeOutcomeUnknown as exc:
-            await self._finalize(
-                job,
-                task,
-                run_id,
-                lease,
-                owner,
-                NodeState.ABANDONED,
-                query_id=exc.query_id,
-                error=str(exc),
+            await run_internal_task(
+                task, job, run_id, self._executor, self._repository,
+                renew=lambda: self._heartbeat(job, run_id, lease),
             )
-            return
-        except NodeExecutionError as exc:
-            await self._finalize(
-                job,
-                task,
-                run_id,
-                lease,
-                owner,
-                NodeState.FAILED,
-                query_id=exc.query_id,
-                error=str(exc),
-            )
-            return
-        except Exception as exc:  # noqa: BLE001 - any failure fails the node
-            # CredentialUnavailable and connection errors land here. Never
-            # include the exception's repr if it could carry a secret; the
-            # executor already redacts engine messages.
+        except Exception as exc:
             await self._finalize(
                 job, task, run_id, lease, owner, NodeState.FAILED, error=_safe_message(exc)
             )
-            return
-
-        state = (
-            NodeState.SUCCESS
-            if result.state.upper() in {"FINISHED", "SUCCESS"}
-            else NodeState.SUSPENDED
-            if result.state.upper() == "SUSPENDED"
-            else NodeState.FAILED
-        )
-        await self._finalize(
-            job,
-            task,
-            run_id,
-            lease,
-            owner,
-            state,
-            query_id=result.query_id,
-            error=result.error_message,
-        )
+        else:
+            await self._finalize(job, task, run_id, lease, owner, NodeState.SUCCESS)
 
     async def _execute_script(
         self,

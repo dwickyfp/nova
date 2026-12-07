@@ -55,8 +55,8 @@ class LoweredTask:
     """A ``CREATE TASK`` statement lowered to LakeSpace metadata.
 
     ``body`` is the engine-facing body for one run of the node (the ``AS``
-    fragment, e.g. an ``INSERT INTO …``), matching what ``TaskSpec.body`` and
-    ``execution.build_submit_task`` consume at execution time. The remaining
+    fragment, e.g. an ``INSERT INTO …``), which the worker runs as statements on
+    the owner's gateway session. The remaining
     fields are the normalised metadata.
 
     ``database_name`` / ``schema_name`` scope the task, exactly like a stage

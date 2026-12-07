@@ -28,7 +28,7 @@ from app.common.sql_guard import redact_sql_credentials
 from app.core.config import settings
 from app.core.deps import get_current_user
 
-from . import schemas
+from . import gateway_graphs, schemas
 from .access import graph_role, is_task_admin, owns_task, verify_active_role
 from .dag import finalizer_targets
 from .repository import TaskOrchestrationRepository, graph_ids_from
@@ -196,6 +196,11 @@ class _GraphAccess:
     def edges_for(self, graph_id: str) -> list[dict[str, Any]]:
         """Edges for a graph, from the per-request read model."""
         return self._edges_by_graph.get(graph_id, [])
+
+    async def qualified_task_names(self) -> list[str]:
+        """``database.schema.name`` of every app task, visible to the caller or not."""
+        await self._load()
+        return list(self._tasks_by_qualified)
 
     async def require(self, graph_id: str) -> list[dict[str, Any]]:
         """The graph's tasks, or 404 when absent **or** not the caller's.
@@ -426,6 +431,12 @@ async def list_graphs(user: dict = current_user) -> schemas.GraphListResponse:
                 next_run_at=_next_run(root, last_run, now),
             )
         )
+    view = await _gateway_view(access, user)
+    if view is not None:
+        listed = {summary.graph_id.lower() for summary in summaries}
+        for graph_id, graph in sorted(view.graphs.items()):
+            if graph_id.lower() not in listed:
+                summaries.append(_gateway_summary(view, graph, user, now))
     return schemas.GraphListResponse(graphs=summaries, count=len(summaries))
 
 
@@ -482,7 +493,22 @@ async def drop_graph(graph_id: str, user: dict = current_user) -> schemas.GraphD
     from app.modules.query.router import QueryRequest, execute_query
 
     access = _GraphAccess(_repository, user)
-    graph_tasks = await access.require(graph_id)
+    graph_tasks = await _app_graph(access, graph_id)
+    if graph_tasks is None:
+        _, graph = await _gateway_graph(access, user, graph_id, with_runs=False)
+        gone: list[str] = []
+        for node in _gateway_drop_order(graph):
+            try:
+                await _gateway_statement(
+                    f"DROP TASK {gateway_graphs.quoted(node.qualified)}", user, destructive=True
+                )
+            except HTTPException as exc:
+                detail = f"Could not drop {node.name}: {exc.detail}"
+                if gone:
+                    detail += f" Already dropped: {', '.join(gone)}."
+                raise HTTPException(409, detail) from None
+            gone.append(node.name)
+        return schemas.GraphDropResponse(graph_id=graph.graph_id, dropped=gone)
     await verify_active_role(user)
     dropped: list[str] = []
     for task in _drop_order(graph_tasks, access.edges_for(graph_id)):
@@ -505,7 +531,10 @@ async def drop_graph(graph_id: str, user: dict = current_user) -> schemas.GraphD
 async def get_graph(graph_id: str, user: dict = current_user) -> schemas.GraphDetailResponse:
     """A graph's definition: every node (including finalizers) and every edge."""
     access = _GraphAccess(_repository, user)
-    graph_tasks = await access.require(graph_id)
+    graph_tasks = await _app_graph(access, graph_id)
+    if graph_tasks is None:
+        _, graph = await _gateway_graph(access, user, graph_id, with_runs=False)
+        return _gateway_detail(graph)
     edges = access.edges_for(graph_id)
     finalizers = finalizer_targets(edges)
     last_states = await _last_node_states(graph_id)
@@ -555,7 +584,17 @@ async def get_graph(graph_id: str, user: dict = current_user) -> schemas.GraphDe
 async def get_task_sql(
     graph_id: str, task_id: str, user: dict = current_user
 ) -> schemas.TaskSQLResponse:
-    tasks = await _GraphAccess(_repository, user).require(graph_id)
+    access = _GraphAccess(_repository, user)
+    tasks = await _app_graph(access, graph_id)
+    if tasks is None:
+        _, graph = await _gateway_graph(access, user, graph_id, with_runs=False)
+        node = next((t for t in graph.tasks if t.qualified.lower() == task_id.lower()), None)
+        if node is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return schemas.TaskSQLResponse(
+            task_id=node.qualified, name=node.name,
+            sql=redact_sql_credentials(node.definition) if node.definition else None,
+        )
     task = next((task for task in tasks if str(task["id"]) == task_id), None)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -606,7 +645,16 @@ async def set_graph_lifecycle(
     from app.modules.task_orchestration.lowering import TaskLoweringError, set_task_lifecycle
 
     access = _GraphAccess(_repository, user)
-    tasks = await access.require(graph_id)
+    app_tasks = await _app_graph(access, graph_id)
+    if app_tasks is None:
+        view, graph = await _gateway_graph(access, user, graph_id)
+        action = "RESUME" if body.state == "STARTED" else "SUSPEND"
+        await _gateway_statement(
+            f"ALTER TASK {gateway_graphs.quoted(graph.graph_id)} {action}", user
+        )
+        summary = _gateway_summary(view, graph, user, datetime.now(UTC))
+        return summary.model_copy(update={"lifecycle_state": body.state})
+    tasks = app_tasks
     root = _root_task(access.edges_for(graph_id), tasks)
     if root is None:
         raise HTTPException(status_code=409, detail="Task graph has no root")
@@ -645,6 +693,22 @@ async def get_graph_triggers(graph_id: str, user: dict = current_user) -> dict[s
 
 @router.post("/graphs/{graph_id}/runs", response_model=schemas.GraphRunResponse, status_code=202)
 async def run_graph(graph_id: str, user: dict = current_user) -> schemas.GraphRunResponse:
+    access = _GraphAccess(_repository, user)
+    if await _app_graph(access, graph_id) is None:
+        _, graph = await _gateway_graph(access, user, graph_id, with_runs=False)
+        # The gateway starts the run at the graph's root, as the caller.
+        results = await _gateway_statement(
+            f"EXECUTE TASK {gateway_graphs.quoted(graph.graph_id)}", user
+        )
+        return schemas.GraphRunResponse(
+            id=_result_value(results, "run_id") or "",
+            graph_id=graph.graph_id,
+            trigger_type="manual",
+            state="pending",
+            overlap_policy=_narrow(graph.root.overlap, _OVERLAP_POLICIES, "skip"),
+            execution_user=user.get("username"),
+            execution_role=user.get("active_role"),
+        )
     return _run_response(await enqueue_manual_run(graph_id, user))
 
 
@@ -775,7 +839,13 @@ async def list_graph_runs(
     call.
     """
     access = _GraphAccess(_repository, user)
-    await access.require(graph_id)
+    if await _app_graph(access, graph_id) is None:
+        view, graph = await _gateway_graph(access, user, graph_id)
+        runs = view.runs_of(graph)
+        return schemas.GraphRunListResponse(
+            runs=[_gateway_run(graph, run) for run in runs[offset : offset + limit]],
+            count=len(runs),
+        )
     total = await _repository.count_graph_runs(graph_id)
     runs = await _repository.list_graph_runs_page(graph_id, limit=limit, offset=offset)
     return schemas.GraphRunListResponse(runs=[_run_response(run) for run in runs], count=total)
@@ -791,9 +861,25 @@ async def get_graph_run(
     cannot be used to enumerate someone else's runs by id.
     """
     run = await _repository.get_graph_run(graph_run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail=f"Run '{graph_run_id}' not found")
     access = _GraphAccess(_repository, user)
+    if run is None:
+        view = await _gateway_view(access, user)
+        found = view.run(graph_run_id) if view else None
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"Run '{graph_run_id}' not found")
+        graph, gateway_run = found
+        error = gateway_run["error"]
+        return schemas.GraphRunDetailResponse(
+            run=_gateway_run(graph, gateway_run),
+            node_runs=[schemas.NodeRunResponse(
+                id=gateway_run["id"],
+                task_id=gateway_run["task"],
+                state=gateway_run["node_state"],
+                error_message=redact_sql_credentials(error) if error else None,
+                started_at=gateway_run["started_at"],
+                finished_at=gateway_run["finished_at"],
+            )],
+        )
     await access.require(str(run["graph_id"]))
 
     node_runs = await _repository.list_node_runs(graph_run_id)
@@ -1178,3 +1264,205 @@ async def stream_consumers(
             )
         )
     return schemas.StreamConsumerListResponse(consumers=consumers)
+
+
+# ── Gateway tasks ──────────────────────────────────────────────────────────────
+# A task made with plain CREATE TASK is the gateway's. Its graph is read in the
+# caller's gateway session (see gateway_graphs) and changed through the governed
+# SQL path, so the gateway decides what the caller may see and do.
+
+
+async def _gateway_view(
+    access: _GraphAccess, user: dict[str, Any], *, with_runs: bool = True
+) -> gateway_graphs.GatewayView | None:
+    """The caller's gateway graphs, or ``None`` when the gateway cannot list them."""
+    from app.modules.access_control.security_context import SecurityContextError
+
+    app_tasks = {name.lower() for name in await access.qualified_task_names()}
+    try:
+        return await gateway_graphs.read(user, app_tasks=app_tasks, with_runs=with_runs)
+    except SecurityContextError:
+        # No valid active role: the caller sees no gateway task.
+        return gateway_graphs.GatewayView({}, [])
+    except Exception as exc:  # noqa: BLE001 - the app's graphs still list
+        logger.warning("Could not list gateway tasks: %s", type(exc).__name__)
+        return None
+
+
+async def _gateway_graph(
+    access: _GraphAccess, user: dict[str, Any], graph_id: str, *, with_runs: bool = True
+) -> tuple[gateway_graphs.GatewayView, gateway_graphs.GatewayGraph]:
+    """A gateway graph the caller may see; 404 when absent or not visible."""
+    view = await _gateway_view(access, user, with_runs=with_runs)
+    if view is None:
+        raise HTTPException(503, "Could not read tasks from LakeSpace. Retry later.")
+    graph = view.graph(graph_id)
+    if graph is None:
+        raise HTTPException(status_code=404, detail=f"Graph '{graph_id}' not found")
+    return view, graph
+
+
+async def _app_graph(access: _GraphAccess, graph_id: str) -> list[dict[str, Any]] | None:
+    """The app graph's tasks, or ``None`` when the app has no such graph for the caller."""
+    try:
+        return await access.require(graph_id)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        return None
+
+
+def _gateway_counts(runs: list[dict[str, Any]], now: datetime) -> schemas.RunCounts:
+    counts = schemas.RunCounts(total=len(runs))
+    durations: list[float] = []
+    for run in runs:
+        state = run["state"]
+        counts.success += state == "success"
+        counts.failed += state == "failed"
+        started = _as_instant(run["started_at"])
+        finished = _as_instant(run["finished_at"])
+        if state == "success" and started and finished:
+            durations.append((finished - started).total_seconds() * 1000)
+        if started is None:
+            continue
+        age_days = (now - started).total_seconds() / 86400
+        done = state in {"success", "failed"}
+        if age_days < 1:
+            counts.runs_day += 1
+            counts.failed_day += state == "failed"
+        elif age_days < 2:
+            counts.runs_prev_day += 1
+            counts.failed_prev_day += state == "failed"
+        if age_days < 30:
+            counts.finished_30d += done
+            counts.success_30d += state == "success"
+        elif age_days < 60:
+            counts.finished_prev_30d += done
+            counts.success_prev_30d += state == "success"
+    if durations:
+        counts.avg_duration_ms = int(sum(durations) / len(durations))
+    return counts
+
+
+def _gateway_run(
+    graph: gateway_graphs.GatewayGraph, run: dict[str, Any]
+) -> schemas.GraphRunResponse:
+    return schemas.GraphRunResponse(
+        id=run["id"],
+        graph_id=graph.graph_id,
+        trigger_type=run["trigger_type"],
+        state=run["state"],
+        overlap_policy=_narrow(graph.root.overlap, _OVERLAP_POLICIES, "skip"),
+        execution_user=run["execution_user"],
+        execution_role=run["execution_role"],
+        started_at=run["started_at"],
+        finished_at=run["finished_at"],
+    )
+
+
+def _gateway_summary(
+    view: gateway_graphs.GatewayView,
+    graph: gateway_graphs.GatewayGraph,
+    user: dict[str, Any],
+    now: datetime,
+) -> schemas.GraphSummary:
+    root = graph.root
+    kind, expr, zone = gateway_graphs.schedule_of(root)
+    runs = view.runs_of(graph)
+    last = runs[0] if runs else None
+    started = root.state == "STARTED"
+    return schemas.GraphSummary(
+        graph_id=graph.graph_id,
+        root_task=root.name,
+        owner_role=root.owner_role,
+        can_run=bool(root.owner_role) and root.owner_role == user.get("active_role"),
+        database_name=root.database_name,
+        schema_name=root.schema_name,
+        node_count=len(graph.tasks),
+        schedule_kind=_narrow(kind, get_args(schemas.ScheduleKind), "manual"),
+        schedule_expr=expr,
+        timezone=zone,
+        overlap_policy=_narrow(root.overlap, _OVERLAP_POLICIES, "skip"),
+        last_run=schemas.GraphRunSummary(
+            id=last["id"], state=last["state"], trigger_type=last["trigger_type"],
+            overlap_policy=_narrow(root.overlap, _OVERLAP_POLICIES, "skip"),
+            started_at=last["started_at"], finished_at=last["finished_at"],
+        ) if last else None,
+        run_counts=_gateway_counts(runs, now),
+        created_at=root.created_at,
+        lifecycle_state="STARTED" if started else "SUSPENDED",
+        next_run_at=root.next_run_at if started else None,
+    )
+
+
+def _gateway_detail(graph: gateway_graphs.GatewayGraph) -> schemas.GraphDetailResponse:
+    names = {task.qualified.lower(): task.name for task in graph.tasks}
+    nodes: list[schemas.GraphNode] = []
+    edges: list[schemas.GraphEdge] = []
+    for task in graph.tasks:
+        kind, expr, zone = gateway_graphs.schedule_of(task)
+        nodes.append(schemas.GraphNode(
+            name=task.name,
+            task_id=task.qualified,
+            database_name=task.database_name,
+            schema_name=task.schema_name,
+            schedule_kind=_narrow(kind, get_args(schemas.ScheduleKind), "manual"),
+            schedule_expr=expr,
+            timezone=zone,
+            overlap_policy=_narrow(task.overlap, _OVERLAP_POLICIES, "skip"),
+            is_finalizer=task.finalizer_of is not None,
+            last_state=_narrow(
+                gateway_graphs.node_state(task.last_run_state), _TASK_RUN_STATES, "pending"
+            ) if task.last_run_state else None,
+        ))
+        for parent in task.after:
+            if parent.lower() in names:
+                edges.append(schemas.GraphEdge(
+                    parent_task=names[parent.lower()], child_task=task.name, edge_kind="after",
+                ))
+        if task.finalizer_of and task.finalizer_of.lower() in names:
+            edges.append(schemas.GraphEdge(
+                parent_task=names[task.finalizer_of.lower()], child_task=task.name,
+                edge_kind="finalize",
+            ))
+    nodes.sort(key=lambda node: node.name)
+    return schemas.GraphDetailResponse(
+        graph_id=graph.graph_id, nodes=nodes, edges=edges, node_count=len(nodes)
+    )
+
+
+def _gateway_drop_order(graph: gateway_graphs.GatewayGraph) -> list[gateway_graphs.GatewayTask]:
+    """Finalizers and children before the tasks they follow."""
+    remaining = {task.qualified.lower(): task for task in graph.tasks}
+    order: list[gateway_graphs.GatewayTask] = []
+    while remaining:
+        parents = {
+            parent.lower()
+            for task in remaining.values()
+            for parent in (*task.after, *([task.finalizer_of] if task.finalizer_of else []))
+        }
+        leaves = sorted(name for name in remaining if name not in parents) or sorted(remaining)
+        order.extend(remaining.pop(name) for name in leaves)
+    return order
+
+
+async def _gateway_statement(sql: str, user: dict[str, Any], *, destructive: bool = False) -> Any:
+    """Run one task statement on the governed SQL path; 409 with its refusal."""
+    from app.modules.query.router import QueryRequest, execute_query
+
+    results = await execute_query(QueryRequest(sql=sql, confirm_destructive=destructive), user)
+    failure = _statement_failure(results)
+    if failure:
+        raise HTTPException(409, failure)
+    return results
+
+
+def _result_value(results: Any, column: str) -> str | None:
+    for result in results or ():
+        columns = result.get("columns") if isinstance(result, dict) else getattr(
+            result, "columns", None)
+        rows = result.get("rows") if isinstance(result, dict) else getattr(result, "rows", None)
+        if columns and rows and column in columns:
+            value = rows[0][list(columns).index(column)]
+            return None if value is None else str(value)
+    return None

@@ -55,10 +55,7 @@ from app.modules.task_orchestration.native import (
     NativeConfig,
     NativeRun,
     NativeState,
-    fetch_native_runs,
-    fetch_native_schedules,
     parse_consecutive_failures,
-    read_native_config,
     schedule_is_paused,
 )
 from app.modules.task_orchestration.repository import TaskOrchestrationRepository
@@ -92,24 +89,22 @@ class NativeObserver(Protocol):
 
 
 class EngineNativeObserver:
-    """Default observer: reads the engine on the system connection.
+    """Default observer on the LakeSpace engine: there is no native run to read.
 
-    Configuration is read via ``ADMIN SHOW FRONTEND CONFIG LIKE '%task%'`` — the
-    FE-config surface, not ``SHOW VARIABLES``. Every read tolerates an
-    unavailable engine by returning an ``UNKNOWN``/unavailable result rather
-    than raising, so reconciliation degrades instead of crashing. Connection
-    *acquisition* is inside the guard too: when the pool cannot reach the FE,
-    ``db.system_conn()`` is what raises (NOVA-44).
+    Every node runs as statements on the owner's gateway session (W5 R7), so
+    the engine keeps no native trace, config or pause marker for it. The
+    observer reports the config as unavailable and no runs or schedules; a
+    node whose worker stopped reporting is settled by the heartbeat path.
     """
 
     async def read_native_config(self) -> NativeConfig:
-        return await read_native_config()
+        return NativeConfig(available=False)
 
     async def read_runs(self, task_names: list[str]) -> dict[str, NativeRun]:
-        return await fetch_native_runs(task_names)
+        return {name: NativeRun(task_name=name, state=NativeState.UNKNOWN) for name in task_names}
 
     async def read_schedules(self, task_names: list[str]) -> dict[str, str]:
-        return await fetch_native_schedules(task_names)
+        return {}
 
 
 #: Written on a node when its worker's heartbeat lapses, before the outcome is known.
@@ -545,12 +540,13 @@ class Reconciler:
         return True
 
     async def reconcile_native(self) -> NativeReconcileReport:
-        """Advance running nodes from the engine's ``task_runs``; surface pauses.
+        """Advance running nodes from the observer's runs; surface pauses.
 
-        Only node rows that are ``running`` are observed: a node is running only
-        because a worker submitted its ``SUBMIT TASK``, so those are the only
-        rows whose native trace can settle them. Nothing here executes SQL —
-        node execution remains the worker's (design §2).
+        Only node rows that are ``running`` are observed. On LakeSpace the
+        default observer reads no native run, so every row stays as it is and
+        the heartbeat path settles a node whose worker stopped reporting.
+        Nothing here executes SQL — node execution remains the worker's
+        (design §2).
 
         A failed read is ``UNKNOWN`` and leaves the row untouched (design §1: an
         engine-side archive failure can never masquerade as a node's outcome).
