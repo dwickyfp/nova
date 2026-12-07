@@ -41,7 +41,7 @@ use async_trait::async_trait;
 use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::common::TableReference;
 use lakespace_policy::provider::object_of;
-use lakespace_policy::{Governance, LakeSpacePolicy, Object, TableName};
+use lakespace_policy::{Governance, LakeSpacePolicy, Object, ScopedKind, TableName};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
     Actor, GrantLookup, GrantOn, GrantRow, PolicyChange, Privilege, PrivilegeChange, Securable,
@@ -222,6 +222,19 @@ impl StorePolicy {
                     (Some(d), None) => Some(Object::ViewsInDatabase(d)),
                     _ => None,
                 },
+                ("all" | "future", Some(kind)) => {
+                    let kind = match kind {
+                        "task" => Some(ScopedKind::Task),
+                        "stage" => Some(ScopedKind::Stage),
+                        "pipe" => Some(ScopedKind::Pipe),
+                        "dynamic_table" => Some(ScopedKind::DynamicTable),
+                        _ => None,
+                    };
+                    match (kind, g.database) {
+                        (Some(kind), Some(d)) => Some(Object::KindIn(kind, d, g.schema)),
+                        _ => None,
+                    }
+                }
                 _ => None,
             };
             match object {
@@ -1174,6 +1187,90 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn all_and_future_tasks_stages_pipes_and_dynamic_tables_apply() {
+        let read =
+            |scope: &str, kind: &str, schema: Option<&str>, privilege: &str| StoredPrivileges {
+                revision: 1,
+                roles: vec![("operator".into(), vec![])],
+                grants: vec![
+                    by_name("database", None, (Some("lake"), None), "USAGE", "operator"),
+                    on_object(SCHEMA_ID, "schema", "USAGE", "operator"),
+                    by_name(
+                        scope,
+                        Some(kind),
+                        (Some("lake"), schema),
+                        privilege,
+                        "operator",
+                    ),
+                ],
+                users: vec![],
+                ..Default::default()
+            };
+        let name = TableReference::full("lake", "sales", "nightly");
+        let cases = [
+            (
+                "task",
+                "OPERATE",
+                Securable::Task(name.clone()),
+                Privilege::Operate,
+            ),
+            (
+                "pipe",
+                "MONITOR",
+                Securable::Pipe(name.clone()),
+                Privilege::Monitor,
+            ),
+            (
+                "stage",
+                "READ",
+                Securable::Stage(name.clone()),
+                Privilege::Read,
+            ),
+            (
+                "dynamic_table",
+                "SELECT",
+                Securable::DynamicTable(name.clone()),
+                Privilege::Select,
+            ),
+        ];
+        let other = TableReference::full("other", "sales", "nightly");
+        for (kind, granted, object, privilege) in cases {
+            for scope in ["all", "future"] {
+                for schema in [Some("sales"), None] {
+                    let grants = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+                    grants.replace(read(scope, kind, schema, granted));
+                    assert!(
+                        grants.may("operator", privilege, &object).await.unwrap(),
+                        "{scope} {kind} {schema:?}"
+                    );
+                    // Never ownership, and never the same kind elsewhere.
+                    assert!(
+                        !grants
+                            .may("operator", Privilege::Drop, &object)
+                            .await
+                            .unwrap()
+                    );
+                    let elsewhere = match &object {
+                        Securable::Task(_) => Securable::Task(other.clone()),
+                        Securable::Pipe(_) => Securable::Pipe(other.clone()),
+                        Securable::Stage(_) => Securable::Stage(other.clone()),
+                        _ => Securable::DynamicTable(other.clone()),
+                    };
+                    assert!(!grants.may("operator", privilege, &elsewhere).await.unwrap());
+                }
+            }
+            // Granted on another kind, it does not apply.
+            let grants = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+            let wrong = if kind == "task" { "pipe" } else { "task" };
+            grants.replace(read("all", wrong, Some("sales"), granted));
+            assert!(
+                !grants.may("operator", privilege, &object).await.unwrap(),
+                "{kind}"
+            );
+        }
     }
 
     /// Records each change; its read returns revision 9 with `reader`

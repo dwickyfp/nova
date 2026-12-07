@@ -5,8 +5,10 @@ Python client and the contract tests. The Engine Port exposes it as
 `EngineSession.analyze`, on engines whose `analyzes_statements` holds.
 Consumers move one at a time (Lane C, W5 R11); the checklist is in
 W5_CUTOVER_PLAN.md, "App users of the SQL parser". The first to move is the
-Studio assistant's `validate_sql`. Autopilot shapes and rewrites are a later
-stage.
+Studio assistant's `validate_sql`. Autopilot shapes use
+`AnalyzeAutopilotQuery` (below); Autopilot has no query rewrite on LakeSpace,
+and its materialized-view candidates become dynamic tables
+(W5_CUTOVER_PLAN.md, "Autopilot materialized-view candidates on LakeSpace").
 
 The gateway is meant to be the only SQL parser (W5 decision R11). The app
 classifies SQL through the `AnalyzeStatements` Flight action, which runs the
@@ -70,9 +72,10 @@ the statement count, never the text.
 
 Outside this contract: the tokenizer and lexer uses (the Ranger policy
 expression tokenizer, AI usage token counting) stay local, because they do
-not parse SQL statements. Rewrites (Autopilot's qualified names, snapshot
-pinning and materialized view shapes) are a later action, built when Lane C
-moves Autopilot.
+not parse SQL statements. Autopilot's qualified names, snapshot mapping and
+aggregate shapes come from `AnalyzeAutopilotQuery`. A transparent rewrite of
+a query onto a dynamic table is a post-cutover item (C in
+W5_CUTOVER_PLAN.md, "Autopilot materialized-view candidates on LakeSpace").
 
 ## Python client
 
@@ -321,3 +324,24 @@ existing errors. On StarRocks the app grammar answers until W5 step 11.
 and `ontology/lint.aggregate_columns` read that structure.
 `backend/tests/unit/test_semantic_expressions_on_gateway.py` checks them on the
 gateway path with the app grammar disabled.
+
+## Local parse paths kept until step 11
+
+Checked against the source on 7 December 2026: every consumer that runs on
+the LakeSpace engine asks `analyze`, `AnalyzeExpressions`,
+`AnalyzeAutopilotQuery` or `VerifySemanticQuery`. No app path on the LakeSpace
+engine calls the app grammar, so no consumer was left to move. Each local
+parse that remains is kept until the grammar is deleted at W5 step 11 for one
+of these reasons.
+
+| Reason | Consumers |
+|---|---|
+| Behind an engine capability; the LakeSpace branch asks the gateway | Worksheet `execute` and `execute_statements` (`query/service.py`, `analyzes_statements`); assistant SQL check (`validate_sql.py`) and tool policy (`classify_as_caller`); custom tools and agent routes; ML stream reads (`ml_engine/service.py`); join discovery (`ontology/evidence/discovery.py`); semantic expressions and verification (`verifies_semantic_queries`); Dataviz sources and binding (`viz/dataset_service.py`, `studio_publish.py`, `binds_dataset_queries`); MySQL proxy prepare, read checks and stage names (held gateway session); Autopilot shapes, samples and snapshot mapping (`native_structure()`, `analyzes_autopilot`; Lane C owns the rewrites) |
+| Only on the app's own StarRocks executor or planner | `streams/sql.py`, `task_orchestration/lowering.py`, `task_orchestration/ddl.py` and `stream_when.compile_when` (LakeSpace task DDL comes from the `task` and `task_alter` details), `query/dialect/`, the destructive-confirmation parse in `sql_pipeline.py` (LakeSpace callers turn the check off or confirm), held worksheet runs and remembered settings (`worksheet_session.py`; a LakeSpace script discards remembered state) |
+| StarRocks data or tools that retire with StarRocks | Ranger policy migration tokenizer, AI function UDF comparison (R9), the legacy catalog lineage harvester and drain (sealed before the switch), the Migration Connector's `FILES()` allowance, Autopilot patched-FE acceptance, the `ai_usage.py` lexer (LakeSpace counts `AI_FUNCTION` audit events) |
+| R8 | `pipes/definition.py`, `sql.py`, `storage.py`, `views.py`: pipes run on the gateway through `pipes/gateway.py` |
+| Load, not call | The API and the MySQL proxy import the grammar at start through the StarRocks engine adapter and `sql_frontend/parameters.py`; `warm_parser` runs only on StarRocks |
+
+`backend/tests/unit/test_app_parser_users.py` lists every module outside
+the parser that imports a parsing entry point, with its gate or reason. A new
+importer fails that test until it is recorded there and here.

@@ -13,4 +13,4 @@ pub mod provider;
 pub mod store;
 
 pub use provider::LakeSpacePolicy;
-pub use store::{Governance, Object, TableName};
+pub use store::{Governance, Object, ScopedKind, TableName};
