@@ -131,6 +131,43 @@ async def search_session() -> AsyncIterator[Any]:
         yield session
 
 
+class FeatureBuildRefused(PermissionError):
+    """A scheduled Feature View build cannot sign in as the view's owner.
+
+    The message is safe to record on the run: it names what is missing, never
+    a credential or an engine error's text.
+    """
+
+
+def feature_build_session(view: dict[str, Any]) -> Any:
+    """A gateway session for a scheduled build of ``view``, as its owner (W5 R7).
+
+    The task worker's account acts as the view's owner under the role the view
+    records, for ``feature_view:<view uuid>``. The gateway checks the
+    ``IMPERSONATE`` grant on the owner, fixes the role and admits only this
+    view's build statements. A view that records no owner role is refused,
+    never built under the owner's default role.
+    """
+    from app.core.config import settings
+    from app.sql_frontend.engine import current_engine
+    from app.sql_frontend.engine.assertion import TASK_WORKER_IMPERSONATION
+    from app.sql_frontend.engine.port import ActingAs
+
+    service, service_role = (
+        settings.WORKER_IMPERSONATION_USER, settings.WORKER_IMPERSONATION_ROLE,
+    )
+    if not service or not service_role:
+        raise FeatureBuildRefused("No task worker account is configured for scheduled runs.")
+    owner, role, view_id = view.get("owner_name"), view.get("owner_role"), view.get("id")
+    if not owner or not role or not view_id:
+        raise FeatureBuildRefused("The Feature View records no owner role for scheduled runs.")
+    acting = ActingAs(str(owner), str(role), f"feature_view:{str(view_id).lower()}")
+    return current_engine().connect_as_service_principal(
+        service, settings.WORKER_IMPERSONATION_PASSWORD,
+        purpose=TASK_WORKER_IMPERSONATION, role=service_role, acting_as=acting,
+    )
+
+
 async def run(
     session: Any, sql: str, *, role: str, max_rows: int | None = None
 ) -> list[list[Any]]:

@@ -147,11 +147,11 @@ async def test_a_feature_view_table_holds_what_the_caller_reads_and_is_dropped(
     alice = _studio_user("alice", "analyst")
     relation = gateway_store.relation(stores["feature_table"])
 
-    count = await FeatureStoreService._materialize_on_gateway(
-        relation, ["id", "region"], stores["source"], alice
+    counts = await FeatureStoreService._materialize_on_gateway(
+        relation, ["id", "region"], ["region"], stores["source"], alice
     )
 
-    assert count == 2  # the analyst's row filter applied to the build
+    assert counts == [2, 2]  # the analyst's row filter applied to the build
     assert await _read(alice, f"SELECT id, region FROM {relation} ORDER BY id") == [
         [1, "eu"], [2, "eu"],
     ]
