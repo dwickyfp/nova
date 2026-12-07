@@ -216,6 +216,6 @@ async def test_role_lists_are_the_users_own_stored_roles(
                        must_change_password=False)
     alice = sessions.rows[_session_id(await AuthService().login("alice", CHOSEN))]
     with acting_as_sync(SecurityContext.from_session(alice)):
-        assert await AuthService().get_user_roles("alice", "") == ["analyst", "reader"]
+        assert await AuthService().get_user_roles("alice") == ["analyst", "reader"]
         with pytest.raises(MetadataPermissionDenied):
-            await AuthService().get_user_roles("bob", "")
+            await AuthService().get_user_roles("bob")

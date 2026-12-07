@@ -96,6 +96,9 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
     table = f"{schema}.{orders}"
     role = f"analyst_{uuid4().hex[:8]}"
     config = await _config(store, database)
+    # The pickers list the tables the administrator reads; ownership alone
+    # does not list a table (SHOW lists what the role reads).
+    await seed.on_all(store, "table", "SELECT", "accountadmin", database, space)
 
     web = await store.database("web")
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
