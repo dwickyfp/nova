@@ -94,26 +94,55 @@ async def describe_task(
     return ["property", "value"], [[key, value] for key, value in facts]
 
 
+async def _observe_streams(
+    task: dict[str, Any],
+) -> list[tuple[str, str, tuple[bool, list[Any]] | Exception]]:
+    """Each stream a root's ``WHEN`` reads: whether it has data and the offsets
+    observed, or why it could not be read. Read in the task's confined stream
+    trigger check session, as the scheduler does (W5 R7)."""
+    from app.modules.streams.schemas import StreamError
+    from app.modules.task_orchestration import gateway_streams, stream_when
+
+    bound = sorted(stream_when.dependencies(task["when_ast"]).items())
+    if not gateway_streams.is_gateway_binding(dict(bound)):
+        refused = StreamError(
+            "STREAM_DEPENDENCY_INVALID", gateway_streams.NOT_A_LAKESPACE_STREAM
+        )
+        return [(text, stream_id, refused) for text, stream_id in bound]
+    role = str(task.get("owner_role") or "")
+    observed: list[tuple[str, str, tuple[bool, list[Any]] | Exception]] = []
+    try:
+        async with gateway_streams.trigger_check_session(task) as session:
+            for text, stream_id in bound:
+                try:
+                    state = await gateway_streams.trigger_state(
+                        session, role, stream_id, text
+                    )
+                except StreamError as exc:
+                    observed.append((text, stream_id, exc))
+                else:
+                    observed.append((text, stream_id, state))
+    except StreamError as exc:
+        return [(text, stream_id, exc) for text, stream_id in bound]
+    return observed
+
+
 async def _stream_facts(task: dict[str, Any], graph_id: str) -> list[tuple[str, Any]]:
     """The streams a stream ``WHEN`` reads, their backlog, and a no-progress warning."""
     if not task.get("when_ast"):
         return []
-    from app.modules.streams.schemas import StreamError
-    from app.modules.streams.service import stream_service
-    from app.modules.task_orchestration import stream_when
-
     facts: list[tuple[str, Any]] = []
     observed: dict[str, list[Any]] = {}
-    for text, stream_id in sorted(stream_when.dependencies(task["when_ast"]).items()):
-        try:
-            pending, state = await stream_service.trigger_state(
-                stream_id, stream_when.stream_name(text)
-            )
-            observed[text] = [stream_id, *state]
-            facts.append((f"stream {text}", f"offset {state[0]}, head {state[1]}"
-                          + (" (has data)" if pending else "")))
-        except StreamError as exc:
-            facts.append((f"stream {text}", f"{exc.code}: {exc}"))
+    waiting = False
+    for text, stream_id, answer in await _observe_streams(task):
+        if isinstance(answer, Exception):
+            facts.append((f"stream {text}", f"{getattr(answer, 'code', 'ERROR')}: {answer}"))
+            continue
+        pending, state = answer
+        observed[text] = [stream_id, *state]
+        waiting = waiting or pending
+        facts.append((f"stream {text}", f"offset {state[0]}, head {state[1]}"
+                      + (" (has data)" if pending else "")))
     runs = await task_orchestration_repository.latest_stream_runs(graph_id, 1)
     if runs and runs[0].get("state") == "success" and observed:
         marks = runs[0].get("wal_marks")
@@ -121,7 +150,7 @@ async def _stream_facts(task: dict[str, Any], graph_id: str) -> list[tuple[str, 
             marks = json.loads(marks) if isinstance(marks, str) else (marks or {})
         except ValueError:
             marks = {}
-        if marks.get("streams") == observed and any(h > o for _id, o, h in observed.values()):
+        if marks.get("streams") == observed and waiting:
             facts.append((
                 "warning",
                 "STREAM_NOT_CONSUMED: the last run succeeded but did not consume its "
@@ -133,23 +162,19 @@ async def _stream_facts(task: dict[str, Any], graph_id: str) -> list[tuple[str, 
 
 async def trigger_facts(task: dict[str, Any], graph_id: str) -> dict[str, Any]:
     """The streams a root task's ``WHEN`` reads and what the trigger last saw."""
-    from app.modules.streams.schemas import StreamError
-    from app.modules.streams.service import stream_service
-    from app.modules.task_orchestration import stream_when
-
     streams: list[dict[str, Any]] = []
     observed: dict[str, list[Any]] = {}
+    waiting = False
     if task.get("when_ast"):
-        for text, stream_id in sorted(stream_when.dependencies(task["when_ast"]).items()):
+        for text, stream_id, answer in await _observe_streams(task):
             item: dict[str, Any] = {"stream": text}
-            try:
-                pending, state = await stream_service.trigger_state(
-                    stream_id, stream_when.stream_name(text)
-                )
+            if isinstance(answer, Exception):
+                item.update(error=getattr(answer, "code", "ERROR"), message=str(answer))
+            else:
+                pending, state = answer
                 observed[text] = [stream_id, *state]
+                waiting = waiting or pending
                 item.update(offset=state[0], head=state[1], has_data=pending)
-            except StreamError as exc:
-                item.update(error=exc.code, message=str(exc))
             streams.append(item)
     runs = await task_orchestration_repository.latest_stream_runs(graph_id, 5)
     history = []
@@ -179,7 +204,7 @@ async def trigger_facts(task: dict[str, Any], graph_id: str) -> dict[str, Any]:
         and observed
         and history[0]["observed"]
         == {name: {"offset": v[1], "head": v[2]} for name, v in observed.items()}
-        and any(h > o for _id, o, h in observed.values())
+        and waiting
     ):
         warning = (
             "STREAM_NOT_CONSUMED: the last run succeeded but did not consume its streams, "

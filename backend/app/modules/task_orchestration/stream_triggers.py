@@ -61,7 +61,6 @@ async def plan_stream_triggers(
     repository: Any,
     engine_timezone: str = "UTC",
 ) -> list[DueGraph]:
-    from app.modules.streams.service import stream_service
     from app.observability.metrics import (
         STREAM_NOT_CONSUMED,
         STREAM_TRIGGER_ERRORS,
@@ -88,26 +87,15 @@ async def plan_stream_triggers(
                 bound = stream_when.dependencies(task["when_ast"])
                 observed: dict[str, list[Any]] = {}
 
-                async def has_data(text: str, bound=bound, observed=observed) -> bool:
-                    if text not in bound:
-                        raise StreamError("STREAM_DEPENDENCY_INVALID", f"{text} is not bound")
-                    pending, state = await stream_service.trigger_state(
-                        bound[text], stream_when.stream_name(text)
+                if not gateway_streams.is_gateway_binding(bound):
+                    raise StreamError(
+                        "STREAM_DEPENDENCY_INVALID", gateway_streams.NOT_A_LAKESPACE_STREAM
                     )
-                    # The stream's identity is part of what was observed: a
-                    # stream recreated under the same name starts at the same
-                    # offsets and must not look like one already handled.
-                    observed[text] = [bound[text], *state]
-                    return pending
-
-                if gateway_streams.is_gateway_binding(bound):
-                    # LakeSpace (W5 R7): the gateway's streams, read as the
-                    # task's owner in the confined stream trigger check.
-                    allowed = tree is not None and await _gateway_trigger(
-                        task, tree, bound, observed
-                    )
-                else:
-                    allowed = tree is not None and await stream_when.evaluate(tree, has_data)
+                # The gateway's streams, read as the task's owner in the
+                # confined stream trigger check (W5 R7).
+                allowed = tree is not None and await _gateway_trigger(
+                    task, tree, bound, observed
+                )
                 if not allowed:
                     continue
             except (StreamError, stream_when.WhenError) as exc:

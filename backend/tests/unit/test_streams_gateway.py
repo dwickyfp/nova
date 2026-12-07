@@ -18,8 +18,7 @@ from fastapi import HTTPException
 from app.core.exceptions import StarRocksError
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.query.repository import QueryResult
-from app.modules.streams import gateway, router, sources
-from app.modules.streams.schemas import StreamError
+from app.modules.streams import gateway, router
 
 USER = {
     "username": "alice",
@@ -120,20 +119,12 @@ class Engine:
         raise AssertionError(f"admin({purpose}) on LakeSpace")
 
 
-class NoStreamService:
-    """The app's stream records and journal: never reached on LakeSpace."""
-
-    def __getattr__(self, name: str):
-        raise AssertionError(f"stream_service.{name} on LakeSpace")
-
-
 @pytest.fixture
 def engine(monkeypatch) -> Engine:
     from app.sql_frontend import engine as engine_package
 
     fake = Engine()
     monkeypatch.setattr(engine_package, "current_engine", lambda: fake, raising=False)
-    monkeypatch.setattr(router, "stream_service", NoStreamService())
     return fake
 
 
@@ -245,6 +236,15 @@ async def test_consumptions_are_refused_rather_than_answered_empty(engine) -> No
     assert engine.statements == []
 
 
+async def test_change_insights_are_refused_rather_than_answered_empty(engine) -> None:
+    with pytest.raises(HTTPException) as refused:
+        await router.stream_insights("sales", "orders_changes", user=USER)
+
+    assert refused.value.status_code == 501
+    assert refused.value.detail["code"] == "STREAM_NOT_SERVED"
+    assert engine.statements == [] and engine.opened == []
+
+
 @pytest.mark.parametrize(
     ("message", "status", "code"),
     [
@@ -268,12 +268,3 @@ async def test_an_unsafe_database_name_is_refused_before_the_engine(engine) -> N
     with pytest.raises(Exception):  # noqa: B017 - the identifier check's own error
         await gateway.list_streams('sales"; DROP', ACTOR)
     assert engine.statements == []
-
-
-async def test_the_app_stream_writer_refuses_to_open_on_lakespace(engine) -> None:
-    with pytest.raises(StreamError) as refused:
-        async with sources.writer_conn():
-            pass  # pragma: no cover
-
-    assert refused.value.code == "STREAM_NOT_SERVED"
-    assert engine.opened == []

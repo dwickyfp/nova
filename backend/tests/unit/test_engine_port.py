@@ -26,7 +26,6 @@ MIGRATED = (
     "modules/ml_engine/data/mysql_fallback.py",
     "modules/query_autopilot/runtime.py",
     "modules/task_orchestration/execution.py",
-    "modules/streams/sources.py",
 )
 
 
@@ -111,10 +110,6 @@ ADMIN_MIGRATED = (
     "modules/query/repository.py",
     "modules/routine_load/service.py",
     "modules/routine_load/reconciler.py",
-    "modules/streams/service.py",
-    "modules/streams/sources.py",
-    "modules/streams/privileges.py",
-    "modules/streams/verification.py",
     "modules/task_orchestration/native.py",
     "modules/task_orchestration/execution.py",
     "modules/task_orchestration/repository.py",
@@ -298,7 +293,6 @@ HANDLE_FREE = (
     "modules/task_orchestration/delegation.py",
     "proxy/auth.py",
     "proxy/connection.py",
-    "modules/streams/sources.py",
     "modules/query_autopilot/runtime.py",
     "modules/query/repository.py",
 )

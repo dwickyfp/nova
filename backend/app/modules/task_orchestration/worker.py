@@ -471,7 +471,7 @@ class GraphRunWorker:
         if task.get("when_ast"):
             # A WHEN over streams is LakeSpace's to evaluate, as the run's identity.
             try:
-                allowed = await _stream_when_allows(task, owner)
+                allowed = await _stream_when_allows(task)
             except Exception as exc:  # noqa: BLE001 - an error is a failure, not a skip
                 await self._finalize(
                     job, task, run_id, lease, owner, NodeState.FAILED, error=_safe_message(exc)
@@ -810,35 +810,24 @@ def _to_node_state(raw: str) -> NodeState:
         return NodeState.PENDING
 
 
-async def _stream_when_allows(task: dict[str, Any], owner: str) -> bool:
-    """Evaluate a compiled stream ``WHEN`` for the run's user and the task's role."""
-    from app.modules.streams.service import StreamCaller, stream_service
+async def _stream_when_allows(task: dict[str, Any]) -> bool:
+    """Evaluate a compiled stream ``WHEN`` over the gateway's streams, read as the
+    task's owner under its role in the confined stream trigger check (W5 R7)."""
     from app.modules.task_orchestration import gateway_streams, stream_when
 
     tree = stream_when.load(task["when_ast"])
     bound = stream_when.dependencies(task["when_ast"])
-    if gateway_streams.is_gateway_binding(bound):
-        # LakeSpace (W5 R7): the gateway's streams, read as the task's owner
-        # under its role in the confined stream trigger check.
-        role = str(task.get("owner_role") or "")
-        async with gateway_streams.trigger_check_session(task) as session:
+    if not gateway_streams.is_gateway_binding(bound):
+        raise stream_when.WhenError(gateway_streams.NOT_A_LAKESPACE_STREAM)
+    role = str(task.get("owner_role") or "")
+    async with gateway_streams.trigger_check_session(task) as session:
 
-            async def gateway_has_data(text: str) -> bool:
-                if text not in bound:
-                    raise stream_when.WhenError(f"The task is not bound to stream {text}")
-                return await gateway_streams.has_data(session, role, bound[text], text)
+        async def has_data(text: str) -> bool:
+            if text not in bound:
+                raise stream_when.WhenError(f"The task is not bound to stream {text}")
+            return await gateway_streams.has_data(session, role, bound[text], text)
 
-            return tree is not None and await stream_when.evaluate(tree, gateway_has_data)
-    caller = StreamCaller(owner, task.get("owner_role"))
-
-    async def has_data(text: str) -> bool:
-        if text not in bound:
-            raise stream_when.WhenError(f"The task is not bound to stream {text}")
-        name = stream_when.stream_name(text)
-        await stream_service.trigger_state(bound[text], name)
-        return await stream_service.has_data(name, caller)
-
-    return tree is not None and await stream_when.evaluate(tree, has_data)
+        return tree is not None and await stream_when.evaluate(tree, has_data)
 
 
 def _safe_message(exc: Exception) -> str:

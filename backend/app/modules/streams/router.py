@@ -9,21 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for
 from app.modules.streams import gateway
-from app.modules.streams.namespace import StreamName
 from app.modules.streams.schemas import StreamError
-from app.modules.streams.service import StreamCaller, stream_service
 
 router = APIRouter()
 current_user = Depends(get_current_user)
 
 _NOT_FOUND = {"STREAM_NOT_FOUND"}
 _GONE = {"STREAM_STALE"}
-
-
-def _caller(user: dict[str, Any]) -> StreamCaller:
-    return StreamCaller(
-        user["username"], user.get("active_role"), int(user.get("security_context_version") or 1)
-    )
 
 
 def _http(exc: StreamError) -> HTTPException:
@@ -67,15 +59,12 @@ async def stream_backlog(database: str, name: str, user: dict = current_user) ->
 async def stream_insights(
     database: str, name: str, tz: str | None = None, user: dict = current_user
 ) -> dict[str, Any]:
-    """Waiting changes by kind, changes per hour and rows applied today. Counts only."""
-    from app.core.timezones import zone_name_or_utc
+    """Waiting changes by kind, changes per hour and rows applied today. Counts only.
 
-    try:
-        return await stream_service.insights(
-            StreamName(database, name), _caller(user), zone=zone_name_or_utc(tz)
-        )
-    except StreamError as exc:
-        raise _http(exc) from None
+    The gateway reports a stream's pending source commits (``status``), not
+    per-row change counts, so this is refused rather than answered empty."""
+    del database, name, tz, user
+    raise _http(StreamError("STREAM_NOT_SERVED", gateway.NO_CHANGE_INSIGHTS))
 
 
 @router.get("/{database}/{name}/consumptions")

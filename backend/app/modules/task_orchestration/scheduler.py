@@ -422,7 +422,6 @@ class SchedulerTick:
         #: Wakeup only; the job and its outbox event are already committed.
         self._transport = transport
         self.leader = leader
-        self._streams_maintained_at = float("-inf")
         self._roots: dict[tuple[str, str], dict[str, Any]] = {}
 
     async def tick(self, now: datetime | None = None) -> SchedulerPlan:
@@ -469,26 +468,7 @@ class SchedulerTick:
                 )
 
         SCHEDULER_OVERLAP_SKIPS.inc(plan.overlap_skipped)
-        await self._maintain_streams()
         return plan
-
-    async def _maintain_streams(self) -> None:
-        """Mark stale streams, trim consumed journals and refresh stream gauges."""
-        import time
-
-        from app.core.config import settings
-
-        if time.monotonic() - self._streams_maintained_at < (
-            settings.STREAM_MAINTENANCE_INTERVAL_SECONDS
-        ):
-            return
-        self._streams_maintained_at = time.monotonic()
-        try:
-            from app.modules.streams.service import stream_service
-
-            await stream_service.maintain()
-        except Exception:
-            logger.exception("stream maintenance failed; it runs again next interval")
 
     async def _enqueue(
         self, due: DueGraph, plan: SchedulerPlan, *, skip_existing_lookup: bool = False
