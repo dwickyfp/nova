@@ -112,6 +112,8 @@ import { PERSONAL, canEditSpace, uploadFiles, workspaceApi, type WorkspaceSpace 
 import { useExplorerController, type Place } from "./explorer/controller";
 import { freeName } from "./explorer/tree-data";
 import { WorkspaceExplorer } from "./explorer/workspace-explorer";
+import { DatabaseExplorerBar, SidebarSplitHandle } from "./explorer/sidebar-split";
+import { filesSectionStyle, useSidebarSplit } from "./explorer/sidebar-split-state";
 import { notebookApi } from "./notebook/api";
 import { progressLine, runningProgress, statisticTiles, type ActiveStatement } from "./query-progress";
 import { QueryProfileDialog } from "./query-profile-dialog";
@@ -907,10 +909,20 @@ export function WorkspacesPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const search = workspacesRoute.useSearch();
-  // The workspace panel stacks Workspace files over Database explorer; each
-  // section collapses to its header (RULES 10).
+  // The workspace panel stacks Workspace files over Database explorer (RULES
+  // 10). Workspace files collapses to its header; Database explorer minimizes
+  // to a label bar at the bottom. The line between them is dragged to resize,
+  // and the size and the minimized state are kept per person in this browser.
   const [filesCollapsed, setFilesCollapsed] = useState(false);
-  const [databasesCollapsed, setDatabasesCollapsed] = useState(false);
+  const splitUser = useAuthStore((state) => state.auth.user?.username ?? "");
+  const {
+    split: sidebarSplit,
+    setFilesHeight,
+    setDatabasesMinimized,
+  } = useSidebarSplit(splitUser);
+  const databasesCollapsed = sidebarSplit.databasesMinimized;
+  const [workspacePanel, setWorkspacePanel] = useState<HTMLElement | null>(null);
+  const [filesSection, setFilesSection] = useState<HTMLElement | null>(null);
   const sidebarTab: "workspaces" | "databases" =
     databasesCollapsed ? "workspaces" : "databases";
   const [secondaryCollapsed, setSecondaryCollapsed] = useState(false);
@@ -4705,6 +4717,7 @@ export function WorkspacesPage() {
         {filePanelOpen ? (
           portalOnMedium(
           <aside
+            ref={setWorkspacePanel}
             aria-label="Workspace panel"
             className={cn(
               medium
@@ -4736,6 +4749,17 @@ export function WorkspacesPage() {
               onSearchChange={setWorkspaceSearch}
               collapsed={filesCollapsed}
               onCollapsedChange={setFilesCollapsed}
+              sectionRef={setFilesSection}
+              {...(medium || filesCollapsed
+                ? {}
+                : databasesCollapsed && !compactPanel
+                  ? // Database explorer is minimized: the files take the freed height.
+                    { className: "max-h-none flex-1 border-b-0" }
+                  : // The split handle draws the line between the sections.
+                    {
+                      className: "border-b-0",
+                      style: filesSectionStyle(sidebarSplit.filesHeight),
+                    })}
               touch={medium}
               compact={compactPanel}
               onClose={() => setOverlayPanelOpen(false)}
@@ -4790,13 +4814,20 @@ export function WorkspacesPage() {
                 if (medium) setOverlayPanelOpen(false);
               }}
             />
-            {medium ? null : (
+            {medium ? null : databasesCollapsed && !compactPanel ? (
+              <DatabaseExplorerBar onExpand={() => setDatabasesMinimized(false)} />
+            ) : (
+            <>
+            {filesCollapsed ? null : (
+              <SidebarSplitHandle
+                files={filesSection}
+                panel={workspacePanel}
+                onHeight={setFilesHeight}
+              />
+            )}
             <section
               aria-label="Database explorer"
-              className={cn(
-                "flex min-h-0 flex-col gap-1.5 px-2 pt-2 pb-2.5",
-                !databasesCollapsed && "flex-1",
-              )}
+              className="flex min-h-0 flex-1 flex-col gap-1.5 px-2 pt-2 pb-2.5"
             >
               {/* No switcher in this header: it hugs the 22 px icon buttons (kit wsPanel). */}
               <div className="flex h-[22px] shrink-0 items-center gap-1 pl-1">
@@ -4828,20 +4859,15 @@ export function WorkspacesPage() {
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  aria-label={
-                    databasesCollapsed
-                      ? "Expand database explorer"
-                      : "Collapse database explorer"
-                  }
-                  aria-expanded={!databasesCollapsed}
-                  onClick={() => setDatabasesCollapsed((prev) => !prev)}
+                  aria-label="Minimize database explorer"
+                  title="Minimize"
+                  aria-expanded
+                  onClick={() => setDatabasesMinimized(true)}
                 >
-                  {databasesCollapsed ? <Plus /> : <Minus />}
+                  <Minus />
                 </Button>
                 )}
               </div>
-              {databasesCollapsed && !compactPanel ? null : (
-                <>
                   {compactPanel ? null : (
                   <div className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-input bg-surface px-2 focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/20">
                     <Search
@@ -4872,9 +4898,8 @@ export function WorkspacesPage() {
                       setSchemasByDatabase={setSchemasByDatabase}
                     />
                   </div>
-                </>
-              )}
             </section>
+            </>
             )}
           </aside>,
           )
