@@ -5,11 +5,13 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  Database,
   File,
   FileImage,
   FileSpreadsheet,
   FileText,
   Folder,
+  HardDrive,
   Image,
   Paperclip,
   RefreshCcw,
@@ -139,28 +141,36 @@ export function MemoryIndicator({ onOpen }: { onOpen?: () => void }) {
 }
 
 /**
- * Frame F4: the composer's Attach menu. The frame also draws "From a stage";
- * a chat reads attached files per message, and stage files reach an agent
- * through `@stage` in its queries, so the menu offers the computer and My
- * files only.
+ * Frame F4: the composer's Attach menu: the computer, My files with its
+ * count, and "From a stage", which picks files from the stages the active
+ * role can read.
  */
 export function AttachMenu({
   disabled,
   myFilesCount,
+  stageNames = null,
+  stageUnavailable = null,
   onUpload,
   onPhoto,
   onMyFiles,
+  onStage,
 }: {
   disabled: boolean;
   myFilesCount: number | null;
+  /** The stages the active role can read, for the phone row (M3); null while unknown. */
+  stageNames?: string[] | null;
+  /** Why stage files cannot be read here; the row stays, turned off, with this reason. */
+  stageUnavailable?: string | null;
   onUpload: () => void;
   /** Phone only: opens the camera (M3 "Take a photo"). */
   onPhoto?: () => void;
   /** Absent where My files is not offered. */
   onMyFiles?: () => void;
+  /** Absent where stage files are not offered. */
+  onStage?: () => void;
 }) {
   const phone = useIsMobile();
-  if (phone) return <PhoneAttach disabled={disabled} myFilesCount={myFilesCount} onUpload={onUpload} onPhoto={onPhoto} onMyFiles={onMyFiles} />;
+  if (phone) return <PhoneAttach disabled={disabled} myFilesCount={myFilesCount} stageNames={stageNames} stageUnavailable={stageUnavailable} onUpload={onUpload} onPhoto={onPhoto} onMyFiles={onMyFiles} onStage={onStage} />;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -189,6 +199,14 @@ export function AttachMenu({
           ) : null}
         </DropdownMenuItem>
         ) : null}
+        {onStage ? (
+          <DropdownMenuItem onSelect={onStage} disabled={Boolean(stageUnavailable)} title={stageUnavailable ?? undefined}
+            aria-description={stageUnavailable ?? undefined}>
+            <Database aria-hidden="true" />
+            <span className="min-w-0 flex-1">From a stage</span>
+            {stageUnavailable ? <span className="type-caption text-muted-foreground">Not available</span> : null}
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -200,22 +218,28 @@ function filesCount(count: number): string {
 
 /**
  * Frame M3: on a phone, Attach opens the "Add to this chat" sheet with
- * 60 px rows and slate tiles. "From a stage" is left out as on the desktop
- * menu (F4); chat files are read per message and not stored, so the note
- * says they stay in this chat.
+ * 60 px rows and slate tiles; "From a stage" names the stages the role can
+ * read. Chat files are read per message and not stored, so the note says
+ * they stay in this chat.
  */
 function PhoneAttach({
   disabled,
   myFilesCount,
+  stageNames,
+  stageUnavailable,
   onUpload,
   onPhoto,
   onMyFiles,
+  onStage,
 }: {
   disabled: boolean;
   myFilesCount: number | null;
+  stageNames: string[] | null;
+  stageUnavailable: string | null;
   onUpload: () => void;
   onPhoto?: () => void;
   onMyFiles?: () => void;
+  onStage?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const choose = (action: () => void) => {
@@ -227,6 +251,12 @@ function PhoneAttach({
     ...(onPhoto ? [{ key: "photo", icon: <Image aria-hidden="true" />, title: "Take a photo", sub: "Receipts, shelves, whiteboards", action: onPhoto }] : []),
     ...(onMyFiles
       ? [{ key: "files", icon: <Folder aria-hidden="true" />, title: "From My files", sub: myFilesCount !== null ? filesCount(myFilesCount) : null, action: onMyFiles }]
+      : []),
+    ...(onStage
+      ? [{
+          key: "stage", icon: <HardDrive aria-hidden="true" />, title: "From a stage", action: onStage, off: Boolean(stageUnavailable),
+          sub: stageUnavailable ?? (stageNames === null ? null : stageNames.length ? stageNames.map((name) => `@${name}`).join(", ") : "No stage your role can read"),
+        }]
       : []),
   ];
   return (
@@ -245,7 +275,7 @@ function PhoneAttach({
       <PhoneSheet open={open} onOpenChange={setOpen} title="Add to this chat" description="Choose where the files come from.">
         {rows.map((row, index) => (
           <PhoneTouchRow key={row.key} icon={row.icon} tone="slate" title={row.title} sub={row.sub} height={60}
-            last={index === rows.length - 1} onSelect={() => choose(row.action)} />
+            last={index === rows.length - 1} disabled={"off" in row && row.off} onSelect={() => choose(row.action)} />
         ))}
         <p className="px-0 text-[12px] leading-4 text-muted-foreground">Files stay in this chat. They are not added to your data.</p>
       </PhoneSheet>
