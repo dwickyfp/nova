@@ -32,7 +32,7 @@ sed -e 's/:__REQUIRED__/:ci/g' \
     -e "s/LAKESPACE_RELEASE: __REQUIRED__/LAKESPACE_RELEASE: $GITHUB_SHA/" \
     -e 's/WORKER_IMPERSONATION_USER: __REQUIRED__/WORKER_IMPERSONATION_USER: compose_check/' \
     -e 's/WORKER_IMPERSONATION_ROLE: __REQUIRED__/WORKER_IMPERSONATION_ROLE: checker/' \
-    -e 's/{"users": \[\], "roles": \[\]}/{"users":[{"name":"compose_check","roles":["checker"]}],"roles":[{"name":"checker","grants":[]}]}/' \
+    -e 's/{"users": \[\], "roles": \[\]}/{"users":[{"name":"compose_check"}],"roles":[]}/' \
     "$here/compose.yaml" > "$work/compose.yaml"
 sudo sh "$here/init-secrets.sh" "$work"
 sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
@@ -46,6 +46,17 @@ compose run --rm lakespace-metadata-migrate
 compose exec -T lakespace-metadata-db sh -ec \
   'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U nova_control_admin -d nova_control -v ON_ERROR_STOP=1' <<SQL
 UPDATE nova_meta.deployment_state SET metadata_epoch='$epoch', maintenance=false;
+-- The policy store alone grants roles (W5 R2): the policy file names the
+-- check's identity and the store holds its role, written before the gateway
+-- starts, as a fixture (triggers off, so no audit event or principal).
+SET session_replication_role=replica;
+INSERT INTO nova_meta.nova_roles (role_name,created_by,updated_by)
+VALUES ('checker','compose-check','compose-check');
+INSERT INTO nova_meta.nova_users (user_name,default_role,locked,created_by,updated_by)
+VALUES ('compose_check','checker',false,'compose-check','compose-check');
+INSERT INTO nova_meta.nova_user_roles (user_name,role_name,granted_by)
+VALUES ('compose_check','checker','compose-check');
+SET session_replication_role=origin;
 SQL
 compose up -d --wait --wait-timeout 600
 curl -fsS --cacert "$work/secrets/edge_tls_cert" https://localhost/ >/dev/null

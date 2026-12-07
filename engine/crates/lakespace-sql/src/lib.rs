@@ -8,6 +8,7 @@
 
 pub mod analyze;
 pub mod ast;
+pub mod audit_text;
 pub mod autopilot;
 pub mod dialect;
 pub mod error;

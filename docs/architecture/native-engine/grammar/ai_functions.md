@@ -89,8 +89,12 @@ app's fixed sentences, in the app's own refusal form, at most 160 characters
 on one line.
 
 Turning a model alias, model or provider off takes effect on the next batch:
-the app reads all three for every batch rather than from a cache. A
-per-provider switch for SQL AI functions arrives with the LakeSpace redesign.
+the app reads all three for every batch rather than from a cache. The same
+read applies the provider's **SQL AI functions can use this provider** switch
+(`sql_functions_enabled`, metadata 0116): when it is off, the batch is refused
+with "This AI provider is turned off for SQL AI functions. An administrator can
+allow it under AI Providers.", the sentence the StarRocks function gateway
+gives, and the refusal is audited under the caller.
 
 ## Audit
 

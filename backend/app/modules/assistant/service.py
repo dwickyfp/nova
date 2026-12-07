@@ -236,6 +236,9 @@ class LoopContext:
     )
     #: Human-input requests made in this turn.
     human_requests: int = 0
+    #: What "Allow for this chat" covers for each proposed call, by tool call
+    #: id, read once by the loop so the consent route never re-reads the SQL.
+    chat_scopes: dict[str, frozenset[str]] = field(default_factory=dict)
     app_context: AstroAppContext | None = None
     secure_input: dict[str, str] | None = field(default=None, repr=False)
     file_upload: tuple[str, Any, str] | None = field(default=None, repr=False)
@@ -2625,16 +2628,19 @@ class AssistantLoop:
             # and by which roles. Tools an admin turned off never reach here.
             tool_policy = (getattr(self._registry, "tool_policies", None) or {}).get(tool.name)
             shared_agent = bool(getattr(self._registry, "shared_agent", False))
-            from app.modules.assistant.chat_grants import call_scopes, source_names
+            from app.modules.assistant.chat_grants import scopes_as_caller, source_names
 
-            # What "Allow for this chat" covers for this call (P9).
-            scopes = call_scopes(
+            # What "Allow for this chat" covers for this call (P9), read by the
+            # engine that runs it; the consent route reuses it for this call.
+            scopes = await scopes_as_caller(
                 invocation.tool_name, invocation.arguments,
                 database=str(
                     invocation.arguments.get("database") or context.database or ""
                 ) or None,
                 role=str(context.role or ""),
+                user=context.user,
             )
+            context.chat_scopes[invocation.tool_call_id] = scopes
             needs_prompt = self._approval_gate and needs_tool_consent(
                 tool, classification, thread, user=context.user,
                 policy=tool_policy, shared_agent=shared_agent, scopes=scopes,

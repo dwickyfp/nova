@@ -43,6 +43,18 @@ from app.modules.query.service import query_service
 from app.modules.users.router import ADMIN_ROLES
 
 
+def _build_session(user: dict, scheduled: dict | None) -> tuple[Any, str]:
+    """The gateway session a Feature View build runs in, and its role.
+
+    A manual build or refresh runs in the caller's own session under the
+    caller's role. A scheduled build of ``scheduled`` runs as the view's owner
+    under the role the view records (W5 R7).
+    """
+    if scheduled is not None:
+        return gateway_store.feature_build_session(scheduled), str(scheduled["owner_role"])
+    return gateway_store.caller_session(user), user_actor(user).active_role
+
+
 def _admin():
     """Engine administration for this module (system_metadata)."""
     from app.sql_frontend.engine import current_engine
@@ -392,7 +404,7 @@ class FeatureStoreService:
     async def _materialize(
         self, name: str, view_id: str, version: int, definition: dict, user: dict, *,
         actor: SecurityContext | None = None, activate: bool = False,
-        refuse_empty: str | None = None,
+        refuse_empty: str | None = None, scheduled: dict | None = None,
     ) -> dict:
         """Build the engine table of a committed BUILDING version and record the outcome.
 
@@ -403,6 +415,9 @@ class FeatureStoreService:
         instead of a blind rebuild. A refresh that would serve no rows is refused,
         so serving keeps the previous values. ``refuse_empty`` is the reason a
         scheduled daily run gives when its source has no rows for the day before.
+        ``scheduled`` is the view of a scheduled run: on LakeSpace its build
+        runs as the view's owner under the view's recorded role, not in a
+        caller's session.
         """
         actor = actor or user_actor(user)
         relation = self._physical(view_id, version)
@@ -420,7 +435,7 @@ class FeatureStoreService:
         try:
             if gateway_store.on_gateway():
                 counts = await self._materialize_on_gateway(
-                    relation, columns, features, source, user
+                    relation, columns, features, source, user, scheduled=scheduled
                 )
                 # The gateway reports no column types here; nulls are still measured.
                 types: dict[str, str] = {}
@@ -431,15 +446,21 @@ class FeatureStoreService:
                 types = await self._starrocks_types(view_id, version)
             count = counts[0]
             stats = _column_stats(features, counts, types)
+        except gateway_store.FeatureBuildRefused as refused:
+            async with intelligence_metadata(actor) as repo:
+                await repo.finish_feature_view_version(
+                    name, version, row_count=None, error=str(refused)
+                )
+            raise FeatureRunRefused(str(refused)) from None
         except Exception:
-            await self._discard(relation, user)
+            await self._discard(relation, user, scheduled=scheduled)
             async with intelligence_metadata(actor) as repo:
                 await repo.finish_feature_view_version(
                     name, version, row_count=None, error="The engine could not build the table."
                 )
             raise
         if count == 0 and version > 1:
-            await self._discard(relation, user)
+            await self._discard(relation, user, scheduled=scheduled)
             reason = f"The source table {source} had no rows."
             async with intelligence_metadata(actor) as repo:
                 await repo.finish_feature_view_version(name, version, row_count=None, error=reason)
@@ -457,23 +478,26 @@ class FeatureStoreService:
             row = await repo.get_feature_view_version(name, version) if finished else None
         if row is None:
             # The view was dropped while building: its table is no longer owned.
-            await self._discard(relation, user)
+            await self._discard(relation, user, scheduled=scheduled)
             raise HTTPException(status_code=409, detail="Feature View changed during the build")
         return row
 
     @staticmethod
     async def _materialize_on_gateway(
-        relation: str, columns: list[str], features: list[str], source: str, user: dict
+        relation: str, columns: list[str], features: list[str], source: str, user: dict,
+        *, scheduled: dict | None = None,
     ) -> list[int]:
         """Create the version's Iceberg table in the caller's own gateway session.
 
         The query reads under the caller's role, with its row filters and
-        masks, and that role owns the table. Returns its row count, then each
-        feature column's count of non-null values.
+        masks, and that role owns the table. A scheduled run (``scheduled``)
+        builds as the view's owner under the view's recorded role instead.
+        Returns its row count, then each feature column's count of non-null
+        values.
         """
-        role = user_actor(user).active_role
+        opened, role = _build_session(user, scheduled)
         select = ",".join(gateway_store.identifier(column) for column in columns)
-        async with gateway_store.caller_session(user) as session:
+        async with opened as session:
             await gateway_store.run(
                 session,
                 "CREATE SCHEMA IF NOT EXISTS "
@@ -533,14 +557,15 @@ class FeatureStoreService:
         return {str(row[0]).casefold(): str(row[1]).upper() for row in described["rows"]}
 
     @staticmethod
-    async def _discard(relation: str, user: dict) -> None:
-        """Drop a version's table: in the caller's gateway session on LakeSpace."""
+    async def _discard(relation: str, user: dict, *, scheduled: dict | None = None) -> None:
+        """Drop a version's table: on LakeSpace in the caller's gateway session,
+        or as the view's owner for a scheduled run."""
         try:
             if gateway_store.on_gateway():
-                async with gateway_store.caller_session(user) as session:
+                opened, role = _build_session(user, scheduled)
+                async with opened as session:
                     await gateway_store.run(
-                        session, f"DROP TABLE IF EXISTS {relation}",
-                        role=user_actor(user).active_role,
+                        session, f"DROP TABLE IF EXISTS {relation}", role=role,
                     )
             else:
                 await _admin().execute(f"DROP TABLE IF EXISTS {relation}")

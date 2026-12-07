@@ -6,7 +6,7 @@ from datetime import date
 
 from app.core.timezones import zone_name_or_utc
 from app.modules.pipes.insights import error_row, per_day, source_summary
-from app.modules.task_orchestration.router import _sql_statements, _table_uses
+from app.modules.task_orchestration.router import _grammar_table_uses, _sql_statements
 
 
 def test_zone_name_falls_back_to_utc() -> None:
@@ -58,7 +58,7 @@ def test_graph_table_uses_come_from_each_statement() -> None:
              "statements": ["INSERT INTO sales_db.audit SELECT * FROM sales_db.orders"]
          }},
     ]
-    reads, writes = _table_uses(tasks)
+    reads, writes = _grammar_table_uses(tasks)
     assert [item.name for item in reads] == ["sales_db.orders", "sales_db.returns"]
     assert [item.name for item in writes] == ["finance_db.daily_revenue", "sales_db.audit"]
 

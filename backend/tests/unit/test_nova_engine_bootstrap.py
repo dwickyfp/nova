@@ -110,6 +110,45 @@ def test_a_policy_file_gains_the_apps_service_principals_with_their_roles(
     assert bootstrap.policy()["users"] == [own, {**AI_SEARCH, "roles": ["ai_search"]}]
 
 
+STORE_DSN = ("host=lakespace-control-pg dbname=nova_control user=nova_meta_engine "
+             "sslmode=verify-full sslrootcert=/run/secrets/metadata_tls_ca")
+
+
+def test_with_the_policy_store_the_services_keep_only_their_role_names(
+    bootstrap, monkeypatch, tmp_path
+) -> None:
+    """The store alone grants (W5 R2): the AI Search role's CREATE on the
+    engine database is granted in the store, not written to the gateway."""
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({"users": [], "roles": []}))
+    monkeypatch.setenv("LAKESPACE_ENGINE_POLICY", str(policy))
+    monkeypatch.setenv("LAKESPACE_POLICY_STORE_DSN", STORE_DSN)
+    loaded = bootstrap.policy()
+    assert loaded["users"] == [{**SYNTAX, "roles": ["syntax_analysis"]},
+                               {**AI_SEARCH, "roles": ["ai_search"]}]
+    assert loaded["roles"] == [{"name": "syntax_analysis", "grants": []},
+                               {"name": "ai_search", "grants": []}]
+
+
+@pytest.mark.parametrize("content", [
+    {"users": [], "governance": "/policy/governance.sql"},
+    {"users": [], "roles": [{"name": "analyst", "grants": [{"table": "lake.s.t"}]}]},
+    {"users": [], "roles": [{"name": "analyst", "grants": [],
+                             "privileges": [{"privilege": "create", "on": "lake"}]}]},
+    {"users": [{"name": "alice", "roles": ["analyst"]}],
+     "roles": [{"name": "analyst", "grants": []}]},
+])
+def test_with_the_policy_store_a_policy_file_grants_nothing(
+    bootstrap, monkeypatch, tmp_path, content
+) -> None:
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps(content))
+    monkeypatch.setenv("LAKESPACE_ENGINE_POLICY", str(policy))
+    monkeypatch.setenv("LAKESPACE_POLICY_STORE_DSN", STORE_DSN)
+    with pytest.raises(SystemExit, match="policy store"):
+        bootstrap.policy()
+
+
 def test_a_policy_file_may_hold_only_users_roles_and_governance(
     bootstrap, monkeypatch, tmp_path
 ) -> None:

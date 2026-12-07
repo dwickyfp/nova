@@ -22,7 +22,12 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.modules.llm_functions import engine_api, gateway
 from app.modules.llm_functions.engine_api import TOKEN_HEADER, render_prompt
-from app.modules.llm_functions.gateway import GatewayRefusal, LLMGateway, Resolution
+from app.modules.llm_functions.gateway import (
+    SQL_FUNCTIONS_REFUSAL,
+    GatewayRefusal,
+    LLMGateway,
+    Resolution,
+)
 
 PROVIDER_KEY = "sk-provider-secret-do-not-leak"
 SERVICE_TOKEN = "internal-service-token-for-tests"
@@ -82,7 +87,7 @@ def api(monkeypatch):
     monkeypatch.setattr(engine_api, "llm_gateway", llm)
     monkeypatch.setattr(llm, "resolve", AsyncMock(return_value=RESOLVED))
     selected = AsyncMock(return_value=(alias, None))
-    monkeypatch.setattr(engine_api, "_selected", selected)
+    monkeypatch.setattr(engine_api, "selected_function_alias", selected)
     monkeypatch.setattr(engine_api, "write_audit_log", AUDIT)
     AUDIT.reset_mock()
     AUDIT.side_effect = None
@@ -246,7 +251,7 @@ def test_an_answered_batch_is_audited_under_the_caller_without_its_rows(api):
 
 @pytest.mark.parametrize(
     "reason",
-    ["ALIAS_OFF", "MODEL_OFF", "PROVIDER_OFF"],
+    ["ALIAS_OFF", "MODEL_OFF", "PROVIDER_OFF", "SQL_FUNCTIONS_OFF"],
 )
 def test_a_turned_off_function_is_refused_with_its_reason_and_audited(api, reason):
     client, provider, _alias, selected = api
@@ -355,6 +360,12 @@ ON = {"is_active": True, "is_deleted": False}
         ),
         (
             {**ALIAS, "provider_id": "p", "model_id": "m"},
+            {**ON, "sql_functions_enabled": False},
+            ON,
+            "SQL_FUNCTIONS_OFF",
+        ),
+        (
+            {**ALIAS, "provider_id": "p", "model_id": "m"},
             {**ON, "is_deleted": True},
             ON,
             "NOT_CONFIGURED",
@@ -368,7 +379,7 @@ async def test_the_selected_alias_model_and_provider_are_read_for_each_batch(
 ):
     _registry(monkeypatch, alias=alias, provider=provider, model=model)
 
-    found, reason = await engine_api._selected("classify")
+    found, reason = await engine_api.selected_function_alias("classify")
 
     assert found is None and reason == getattr(engine_api, expected)
 
@@ -377,4 +388,15 @@ async def test_a_live_alias_model_and_provider_are_selected(monkeypatch):
     alias = {**ALIAS, "provider_id": "p", "model_id": None}
     _registry(monkeypatch, alias=alias, provider=ON, model=None)
 
-    assert await engine_api._selected("classify") == (alias, None)
+    assert await engine_api.selected_function_alias("classify") == (alias, None)
+
+
+async def test_a_provider_allowed_for_sql_functions_is_selected(monkeypatch):
+    alias = {**ALIAS, "provider_id": "p", "model_id": "m"}
+    _registry(monkeypatch, alias=alias, provider={**ON, "sql_functions_enabled": True}, model=ON)
+
+    assert await engine_api.selected_function_alias("classify") == (alias, None)
+
+
+def test_the_gateway_refusal_names_the_same_switch_as_the_function_gateway():
+    assert engine_api.SQL_FUNCTIONS_OFF == (403, SQL_FUNCTIONS_REFUSAL)

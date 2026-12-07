@@ -53,6 +53,14 @@ from app.sql_frontend.engine.analysis import (
     parse_analysis,
 )
 from app.sql_frontend.engine.assertion import authorization_header
+from app.sql_frontend.engine.audit_text import ACTION as AUDIT_TEXT_ACTION
+from app.sql_frontend.engine.audit_text import (
+    MAX_BODY_BYTES as MAX_AUDIT_TEXT_BYTES,
+)
+from app.sql_frontend.engine.audit_text import (
+    MAX_STATEMENTS as MAX_AUDIT_TEXTS,
+)
+from app.sql_frontend.engine.audit_text import audit_text_request, parse_audit_text
 from app.sql_frontend.engine.autopilot import AutopilotStructure
 from app.sql_frontend.engine.dataset import FORMAT as DATASET_FORMAT
 from app.sql_frontend.engine.dataset import DatasetQuery
@@ -644,17 +652,21 @@ class GatewaySession:
         return result["equivalent"]
 
     def analyze(
-        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None,
+        references: bool = False,
     ) -> StatementAnalysis:
         """Parse, validate and classify ``sql`` on the gateway without running it.
 
         The analysis is the session's own: names resolve in its current
         database and schema, and ``bind`` reads a query's output columns
         through its catalog and its active role's policies. ``names`` binds
-        ``IDENTIFIER(:name)``. SQL errors are part of the result; a malformed
-        request or a lost session is a ``GatewayFailure``.
+        ``IDENTIFIER(:name)``. With ``bind``, ``references`` adds each query's
+        column references per table. SQL errors are part of the result; a
+        malformed request or a lost session is a ``GatewayFailure``.
         """
-        body = json.dumps(analysis_request(sql, bind=bind, names=names)).encode()
+        body = json.dumps(
+            analysis_request(sql, bind=bind, names=names, references=references)
+        ).encode()
 
         def ask() -> list:
             return list(
@@ -750,6 +762,46 @@ class GatewaySession:
             dialect=dialect,
             statements=tuple(a if a is not None else _TOO_LONG_STATEMENT for a in answers),
         )
+
+    def analyze_audit_text(self, statements: Sequence[str]) -> tuple[str | None, ...]:
+        """Each stored statement's literal-free text, or ``None`` for "Statement hidden".
+
+        Syntax only. Requests go in batches under the gateway's statement and
+        size limits; a statement that alone exceeds the size limit is hidden
+        here unasked.
+        """
+        answers: list[str | None] = [None] * len(statements)
+        batches: list[list[int]] = []
+        size = 0
+        for index, sql in enumerate(statements):
+            cost = len(json.dumps(sql).encode()) + 2
+            if cost > MAX_AUDIT_TEXT_BYTES:
+                continue
+            if not batches or len(batches[-1]) >= MAX_AUDIT_TEXTS or (
+                size + cost > MAX_AUDIT_TEXT_BYTES
+            ):
+                batches.append([])
+                size = 0
+            batches[-1].append(index)
+            size += cost
+        for batch in batches:
+            body = json.dumps(audit_text_request([statements[i] for i in batch])).encode()
+
+            def ask(body: bytes = body) -> list:
+                return list(self._client._flight.do_action(
+                    flight.Action(AUDIT_TEXT_ACTION, body), self._options(),
+                ))
+
+            results = self._client._call(ask, first=True)
+            if len(results) != 1:
+                raise AnalysisFormatError("the gateway answered no audit text")
+            try:
+                payload = json.loads(results[0].body.to_pybytes())
+            except ValueError as exc:
+                raise AnalysisFormatError("the gateway's audit text is not JSON") from exc
+            for index, text in zip(batch, parse_audit_text(payload, len(batch)), strict=True):
+                answers[index] = text
+        return tuple(answers)
 
     def close(self) -> None:
         """End the session on the gateway; an open transaction rolls back there."""

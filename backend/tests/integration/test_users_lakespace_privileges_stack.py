@@ -34,6 +34,7 @@ from app.sql_frontend.engine.nova import NovaEngine
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
 
+from . import policy_store_seed as seed
 from .test_nova_dataset_inspection import catalog_config
 from .test_nova_gateway_e2e import KEY, running_gateway
 
@@ -59,14 +60,16 @@ async def _until(check: Any, what: str, timeout: float = 60) -> Any:
     raise AssertionError(f"{what} within {timeout}s (last refusal: {last!r})")
 
 
-def _config(store: Any, database: str, table: str) -> dict[str, Any]:  # noqa: F811
-    """A gateway on the catalog stack whose policy store is ``store``; the
-    administrator owns ``table`` in ``database``."""
+async def _config(store: Any, database: str) -> dict[str, Any]:  # noqa: F811
+    """A gateway on the catalog stack whose policy store is ``store``, the
+    only source of its grants: the administrator holds ``accountadmin`` and
+    ``USAGE`` and ``CREATE SCHEMA`` on ``database`` there."""
     stack_dir = os.environ.get("LAKESPACE_INSPECT_TEST_CATALOG")
     if not stack_dir:
         pytest.skip("requires the disposable catalog stack")
     iceberg = catalog_config(Path(stack_dir))
-    schema = table.rsplit(".", 1)[0]
+    await seed.user(store, ADMIN.principal, ["accountadmin"])
+    await seed.on_database(store, database, "accountadmin", "USAGE", "CREATE SCHEMA")
     return {
         "listen": "127.0.0.1:0",
         "assertion_keys": {KEY.kid: base64.b64encode(
@@ -76,12 +79,8 @@ def _config(store: Any, database: str, table: str) -> dict[str, Any]:  # noqa: F
         "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
-        "users": [{"name": ADMIN.principal, "roles": ["accountadmin"]}],
-        "roles": [{"name": "accountadmin", "grants": [{"table": table}], "privileges": [
-            {"privilege": "create", "on": database},
-            {"privilege": "create", "on": schema},
-            {"privilege": "ownership", "on": table},
-        ]}],
+        # Identities only: users and their roles are in the store.
+        "users": [],
     }
 
 
@@ -89,11 +88,14 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
     store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:
     database = "access_" + uuid4().hex[:12]
-    schema = f"{database}.public"
+    # A schema of its own: the catalog is shared, and only a schema this test
+    # creates has the object a schema grant names.
+    space = "s_" + uuid4().hex[:12]
+    schema = f"{database}.{space}"
     orders = f"orders_{uuid4().hex[:12]}"
     table = f"{schema}.{orders}"
     role = f"analyst_{uuid4().hex[:8]}"
-    config = _config(store, database, table)
+    config = await _config(store, database)
 
     web = await store.database("web")
     monkeypatch.setattr(lakespace_roles, "metadata_db", lambda: web)
@@ -105,13 +107,13 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
                             system=starrocks.StarRocksEngine())
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         run = m._gateway(m._actor(ADMIN.principal))
-        await run(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        await seed.own_schema(run, schema)
         await run(f"CREATE TABLE {table} (id BIGINT NOT NULL, region VARCHAR)")
         cleanup.push_async_callback(run, f"DROP TABLE {table}")
 
         admin = LakeSpaceRoleAdmin()
         assert await admin.create_role(ADMIN, role) == role
-        select = RolePrivilegeChange(scope="TABLE", catalog=database, database="public",
+        select = RolePrivilegeChange(scope="TABLE", catalog=database, database=space,
                                      object_name=orders, privilege="SELECT",
                                      selector_mode="specific")
 
@@ -122,7 +124,7 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
             "the grant was accepted",
         )
         assert statement == (
-            f'GRANT SELECT ON TABLE "{database}"."public"."{orders}" TO ROLE "{role}"'
+            f'GRANT SELECT ON TABLE "{database}"."{space}"."{orders}" TO ROLE "{role}"'
         )
 
         async def listed() -> list[dict[str, Any]]:
@@ -131,7 +133,7 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
 
         [granted] = await _until(listed, "SHOW GRANTS TO ROLE listed the grant")
         assert granted == {
-            "GRANTEE": role, "OBJECT_CATALOG": database, "OBJECT_DATABASE": "public",
+            "GRANTEE": role, "OBJECT_CATALOG": database, "OBJECT_DATABASE": space,
             "OBJECT_NAME": orders, "OBJECT_TYPE": "TABLE", "PRIVILEGE_TYPE": "SELECT",
             "IS_GRANTABLE": "NO", "POLICY_NAME": None, "AUTHORIZATION_PROVIDER": "LakeSpace",
         }
@@ -157,9 +159,12 @@ async def test_a_mask_and_a_row_access_policy_apply_from_the_policy_store(
     session; the gateway stores them, compiles them against the live table and
     applies them to the next query; detached, the table reads as before."""
     database = "masked_" + uuid4().hex[:12]
-    schema = f"{database}.public"
+    # A schema of its own: the catalog is shared, and only a schema this test
+    # creates has the object a schema grant names.
+    space = "s_" + uuid4().hex[:12]
+    schema = f"{database}.{space}"
     table = f"{schema}.orders_{uuid4().hex[:12]}"
-    config = _config(store, database, table)
+    config = await _config(store, database)
     async with AsyncExitStack() as cleanup:
         address = cleanup.enter_context(
             running_gateway(config, tmp_path, tmp_path / "audit.log")
@@ -168,7 +173,7 @@ async def test_a_mask_and_a_row_access_policy_apply_from_the_policy_store(
                             system=starrocks.StarRocksEngine())
         monkeypatch.setattr(selection, "_ENGINE", engine)
         run = m._gateway(m._actor(ADMIN.principal))
-        await run(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        await seed.own_schema(run, schema)
         await run(f"CREATE TABLE {table} (id BIGINT NOT NULL, region VARCHAR)")
         cleanup.push_async_callback(run, f"DROP TABLE {table}")
         await run(f"INSERT INTO {table} VALUES (1, 'north'), (2, 'south')")
