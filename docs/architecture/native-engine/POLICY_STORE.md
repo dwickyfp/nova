@@ -559,7 +559,10 @@ privileges, users' roles and row access and masking policies:
 - **Listings.** `SHOW SCHEMAS`, `SHOW TABLES`, the `information_schema`
   views and Flight SQL `GetTables` walk every Iceberg table the catalog
   lists; the session's policy, answered by the store, keeps the tables the
-  active role may read. The configuration's grants, which are empty here, do
+  active role may read, as a read is governed: a table the store names the
+  role owner of is listed with no `SELECT` grant, so the role that created
+  it sees it (`policy::owned_reads`, used by the planner and by
+  `plan/listing.rs`). The configuration's grants, which are empty here, do
   not prefilter them (`static_policy::build`). A catalog that refuses a
   listing lists nothing and the gateway logs the error's kind on stderr.
   Test: `test_gateway_listing_policy_store_stack.py`.
