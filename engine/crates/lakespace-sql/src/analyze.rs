@@ -659,6 +659,10 @@ impl Analyzer<'_> {
                 self.target(Some(ObjectKind::Stage), &files.stage.stage, Access::Write);
                 EXTERNAL.or(DROPS)
             }
+            Statement::Get(stage) => {
+                self.object(Some(ObjectKind::Stage), &stage.stage, Access::Read);
+                READS.or(EXTERNAL)
+            }
             Statement::CancelQuery(_) => METADATA,
         }
     }

@@ -178,11 +178,33 @@ impl StageCatalog for Store {
     }
 }
 
-/// Files in memory, by stage ID; records what was asked.
+/// Files in memory, by stage ID; records what was asked. `objects` holds
+/// the bytes of files put with [`put`], at `<stage id>/<path>`.
 #[derive(Debug, Default)]
 struct Files {
     files: Mutex<BTreeMap<String, Vec<StagedFile>>>,
     asked: Mutex<Vec<(String, Option<String>, StageAccess)>>,
+    objects: datafusion::object_store::memory::InMemory,
+}
+
+/// Puts `bytes` at `path` of stage `id`, listed and readable.
+async fn put(files: &Files, id: &str, path: &str, bytes: &[u8]) {
+    use datafusion::object_store::ObjectStoreExt;
+    files
+        .files
+        .lock()
+        .unwrap()
+        .entry(id.into())
+        .or_default()
+        .push(file(path, bytes.len() as u64));
+    files
+        .objects
+        .put(
+            &datafusion::object_store::path::Path::from(format!("{id}/{path}")),
+            bytes.to_vec().into(),
+        )
+        .await
+        .unwrap();
 }
 
 fn file(path: &str, size: u64) -> StagedFile {
@@ -220,6 +242,16 @@ impl StageStorage for Files {
         let before = held.len();
         held.retain(|f| !paths.contains(&f.path));
         Ok((before - held.len()) as u64)
+    }
+
+    async fn store(
+        &self,
+        stage: &ResolvedStage,
+    ) -> Result<lakespace_sql::plan::stages::StageStore> {
+        Ok(lakespace_sql::plan::stages::StageStore {
+            store: Arc::new(self.objects.clone()),
+            root: datafusion::object_store::path::Path::from(stage.id.as_str()),
+        })
     }
 }
 
@@ -860,4 +892,144 @@ async fn an_external_stage_reads_its_connections_location() {
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::ObjectNotFound);
+}
+
+/// `GET @stage/path` (W5, Attach From a stage): one file's bytes with READ.
+async fn get(s: &mut LakeSpaceSession, sql: &str) -> Result<(String, i64, Vec<u8>)> {
+    let batches = s.execute(sql).await?;
+    let b = &batches[0];
+    assert_eq!(b.num_rows(), 1);
+    let path = b
+        .column(0)
+        .as_any()
+        .downcast_ref::<arrow::array::StringArray>()
+        .unwrap();
+    let size = b
+        .column(1)
+        .as_any()
+        .downcast_ref::<arrow::array::Int64Array>()
+        .unwrap();
+    let content = b
+        .column(2)
+        .as_any()
+        .downcast_ref::<arrow::array::BinaryArray>()
+        .unwrap();
+    Ok((
+        path.value(0).to_owned(),
+        size.value(0),
+        content.value(0).to_vec(),
+    ))
+}
+
+/// A stage `landing` with three files, and the storage holding them.
+async fn landing() -> (Arc<Store>, Arc<Files>) {
+    let store = Arc::new(Store::default());
+    let files = Arc::new(Files::default());
+    let mut maker = session("maker", &store, Some(&files));
+    rows(&mut maker, "create stage sales.public.landing")
+        .await
+        .unwrap();
+    put(&files, "stage-1", "2026/a.csv", b"id\n1\n").await;
+    put(&files, "stage-1", "2026/ab.csv", b"id\n2\n").await;
+    put(&files, "stage-1", "top.json", b"{}").await;
+    (store, files)
+}
+
+#[tokio::test]
+async fn get_returns_one_file_of_a_stage_with_read() {
+    let (store, files) = landing().await;
+    let mut reader = session("reader", &store, Some(&files));
+    assert_eq!(
+        get(&mut reader, "get @sales.public.landing/2026/a.csv")
+            .await
+            .unwrap(),
+        ("2026/a.csv".into(), 5, b"id\n1\n".to_vec())
+    );
+    assert_eq!(
+        get(&mut reader, "get @sales.public.landing/top.json")
+            .await
+            .unwrap(),
+        ("top.json".into(), 2, b"{}".to_vec())
+    );
+    // A folder, a prefix of a file's name and a missing file are no file.
+    for path in ["2026", "2026/a", "2026/zz.csv"] {
+        let e = get(&mut reader, &format!("get @sales.public.landing/{path}"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectNotFound, "{path}: {e}");
+    }
+    // GET names a file.
+    let e = get(&mut reader, "get @sales.public.landing")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::SyntaxError);
+}
+
+#[tokio::test]
+async fn get_is_refused_as_list_is_without_read() {
+    let (store, files) = landing().await;
+    for role in ["writer", "viewer", "nobody"] {
+        let mut s = session(role, &store, Some(&files));
+        let listed = rows(&mut s, "list @sales.public.landing")
+            .await
+            .unwrap_err();
+        let got = get(&mut s, "get @sales.public.landing/2026/a.csv")
+            .await
+            .unwrap_err();
+        assert_eq!(got.code, listed.code, "{role}: {got}");
+        assert!(!got.message.contains("a.csv"), "{role}: {got}");
+    }
+    let mut nobody = session("nobody", &store, Some(&files));
+    let e = get(&mut nobody, "get @sales.public.landing/2026/a.csv")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound);
+}
+
+#[tokio::test]
+async fn get_refuses_a_file_over_the_session_limit() {
+    let (store, files) = landing().await;
+    let mut reader = session("reader", &store, Some(&files));
+    reader.set_stage_get_max_bytes(4);
+    let e = get(&mut reader, "get @sales.public.landing/2026/a.csv")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidProperty);
+    assert!(e.message.contains("at most 4 bytes"), "{e}");
+    reader.set_stage_get_max_bytes(5);
+    assert_eq!(
+        get(&mut reader, "get @sales.public.landing/2026/a.csv")
+            .await
+            .unwrap()
+            .1,
+        5
+    );
+    assert_eq!(reader.stage_get(), Some(5));
+    assert_eq!(LakeSpaceSession::new().stage_get(), None);
+}
+
+#[tokio::test]
+async fn get_refuses_a_path_that_leaves_its_folder() {
+    let (store, files) = landing().await;
+    let mut reader = session("reader", &store, Some(&files));
+    for path in [
+        "2026/../top.json",
+        "./top.json",
+        "2026/./a.csv",
+        "../landing/top.json",
+    ] {
+        let e = get(&mut reader, &format!("get @sales.public.landing/{path}"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(e.code, ErrorCode::InvalidProperty | ErrorCode::SyntaxError),
+            "{path}: {e}"
+        );
+    }
+    // `//` starts a comment: the path ends before it, at a folder.
+    let e = get(&mut reader, "get @sales.public.landing/2026//a.csv")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound);
+    assert!(e.message.contains("file 2026 "), "{e}");
 }

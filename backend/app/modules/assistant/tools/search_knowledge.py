@@ -1,4 +1,4 @@
-"""Search packaged Nova references without reading user files or contacting services."""
+"""Search packaged LakeSpace references without reading user files or contacting services."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ _SURFACE_REFERENCES: dict[str, tuple[tuple[str, int], ...]] = {
     "workspace": (("query-troubleshooting", 5), ("data-workspace-catalog", 4)),
     "role": (("security-governance", 6), ("stages-tasks-access", 2)),
     "roles": (("security-governance", 6),),
-    "studio": (("neva-workflows", 6), ("ml-ai-providers", 5)),
+    "studio": (("astro-workflows", 6), ("ml-ai-providers", 5)),
     "semantic": (("intelligence-semantic-features", 6),),
     "intelligence": (("intelligence-semantic-features", 5),),
     "monitoring": (("operations-monitoring", 6), ("query-troubleshooting", 2)),
@@ -57,7 +57,7 @@ def _surface_boosts(app_context: AstroAppContext | None) -> dict[str, int]:
 def search_references(
     query: str, *, app_context: AstroAppContext | None = None, refers_to_screen: bool = False,
 ) -> list[dict[str, str]]:
-    """Rank Nova's references for ``query``.
+    """Rank LakeSpace's references for ``query``.
 
     ``refers_to_screen`` (from the turn's intent frame) means the question points at
     the page the user is on ("explain this", "これは何?"): the page decides, not the
@@ -142,17 +142,17 @@ def reference_passages(references: list[dict[str, str]]) -> list[dict[str, str]]
 class SearchKnowledgeTool:
     name = "search_knowledge"
     description = (
-        "Search packaged Nova product guidance and SQL playbooks using topic keywords "
+        "Search packaged LakeSpace product guidance and SQL playbooks using topic keywords "
         "in English or Indonesian. Returns bounded guidance. "
         "For the exact SQL grammar of the connected engine use query 'syntax:CREATE TABLE' "
         "or an exact rule name from an earlier answer; referenced rules can be looked up "
         "the same way. "
-        "These references describe Nova; they do not prove current "
+        "These references describe LakeSpace; they do not prove current "
         "database contents, privileges, deployment configuration, or task status."
     )
     parameters = {
         "type": "object",
-        "properties": {"query": {"type": "string", "description": "Nova topic or question."}},
+        "properties": {"query": {"type": "string", "description": "LakeSpace topic or question."}},
         "required": ["query"],
         "additionalProperties": False,
     }
@@ -160,7 +160,7 @@ class SearchKnowledgeTool:
     requires_consent = False
 
     def preview(self, invocation: ToolInvocation) -> str:
-        return "Search Nova reference documentation"
+        return "Search LakeSpace reference documentation"
 
     async def run(self, invocation: ToolInvocation, context: Any) -> ToolOutcome:
         query = invocation.arguments.get("query")

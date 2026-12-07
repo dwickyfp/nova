@@ -3,7 +3,7 @@
 The turn planner (a model) reads the question and fills an :class:`IntentFrame`.
 Code never parses the user's sentence; it validates the frame and then uses it:
 the user's period, ranking, and threshold win over a later rewrite of the
-question, Nova's own sentences use the user's language, and so on. A field the
+question, LakeSpace's own sentences use the user's language, and so on. A field the
 model got wrong in shape is dropped, never guessed.
 """
 

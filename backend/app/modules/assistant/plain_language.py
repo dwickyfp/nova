@@ -1,7 +1,7 @@
 """Finds technical internals in text a person reads from the assistant.
 
-The assistant serves people who look after Nova, not its developers. Its
-answers, suggestions and the tool messages it repeats must not expose how Nova
+The assistant serves people who look after LakeSpace, not its developers. Its
+answers, suggestions and the tool messages it repeats must not expose how LakeSpace
 is built: route paths, the words "endpoint" or "API", HTTP statuses, internal
 tool, module, file or system-table names, stack traces or service addresses.
 Besides confusing the reader, those names map the system for an attacker.
@@ -77,7 +77,7 @@ class Leak:
     text: str
 
 
-#: Nova's page addresses, by the menu a person clicks instead.
+#: LakeSpace's page addresses, by the menu a person clicks instead.
 PAGE_MENUS: dict[str, str] = {
     "workspaces": "Data Management → Workspaces",
     "database-explorer": "Data Management → Database Explorer",
@@ -88,7 +88,7 @@ PAGE_MENUS: dict[str, str] = {
     "semantic-views": "AI & ML → Semantic Views",
     "business-ontology": "AI & ML → Business Ontology",
     "ai-search": "AI & ML → AI Search",
-    "studio": "AI & ML → Nova Studio",
+    "studio": "AI & ML → LakeStudio",
     "entities": "AI & ML → Entities",
     "feature-store": "AI & ML → Feature Store",
     "ml-models": "AI & ML → ML Models",
@@ -158,7 +158,7 @@ def find_technical_leaks(text: str) -> list[Leak]:
 #: What each internal tool did, in words a maintainer uses.
 _TOOL_WORDS = {
     "load_skill": "a skill",
-    "search_knowledge": "Nova's guides",
+    "search_knowledge": "LakeSpace's guides",
     "catalog_search": "the data catalog",
     "list_semantic_views": "the list of Semantic Views",
     "validate_sql": "a SQL check",
@@ -234,8 +234,8 @@ def tool_phrases(names: Iterable[str], *, limit: int = 5) -> str:
 _REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"Traceback \(most recent call last\):[\s\S]*?(?=\n\S|\Z)"), ""),
     (re.compile(r"File \"[^\"]+\", line \d+[^\n]*"), ""),
-    (re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/[\w/{}.\-]+"), "Nova"),
-    (re.compile(r"(?<![\w.])/api/[\w/{}.\-]*", re.I), "Nova"),
+    (re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/[\w/{}.\-]+"), "LakeSpace"),
+    (re.compile(r"(?<![\w.])/api/[\w/{}.\-]*", re.I), "LakeSpace"),
     (
         re.compile(
             r"\bhttps?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|[\w.-]+:\d{2,5})\S*",
@@ -247,9 +247,9 @@ _REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bend[- ]?points?\b", re.I), "service address"),
     (re.compile(r"\bAPIs?\b"), "service"),
     (re.compile(r"\bHTTP(?:S)?\s*(?:status\s*)?\d{3}\b|\bstatus code\b", re.I), "an error"),
-    (re.compile(r"\bNOVA_SYSTEM\.\w+|\bCONFIG_[A-Z][A-Z_]{3,}\b"), "Nova's internal records"),
-    (re.compile(r"\bapp\.(?:modules|core|common)(?:\.\w+)+"), "Nova"),
-    (re.compile(r"\b[\w/]+\.(?:py|tsx?|cjs)\b"), "Nova"),
+    (re.compile(r"\bNOVA_SYSTEM\.\w+|\bCONFIG_[A-Z][A-Z_]{3,}\b"), "LakeSpace's internal records"),
+    (re.compile(r"\bapp\.(?:modules|core|common)(?:\.\w+)+"), "LakeSpace"),
+    (re.compile(r"\b[\w/]+\.(?:py|tsx?|cjs)\b"), "LakeSpace"),
     (
         re.compile(
             r"`?(?<![\w.])("

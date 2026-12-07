@@ -1,4 +1,4 @@
-"""Neva's thread endpoint cannot open or delete a Studio conversation."""
+"""Astro's thread endpoint cannot open or delete a Studio conversation."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class _StudioThreadRepository:
         }
 
     async def delete_thread(self, thread_id: str, *, user_name: str) -> bool:
-        raise AssertionError("Studio thread reached Neva's delete path")
+        raise AssertionError("Studio thread reached Astro's delete path")
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ async def test_studio_cannot_open_a_astro_thread(monkeypatch):
 
     monkeypatch.setattr(agent_router, "assistant_repository", _AstroThreadRepository())
     with pytest.raises(HTTPException) as error:
-        await agent_router._require_agent_thread("neva-thread", "studio-agent", "alice")
+        await agent_router._require_agent_thread("astro-thread", "studio-agent", "alice")
     assert error.value.status_code == 404
 
 
@@ -71,11 +71,11 @@ async def test_studio_trace_uses_the_agent_scope(monkeypatch):
         await observability.thread_trace(
             owner_name="alice",
             agent_id="studio-agent",
-            thread_id="neva-thread",
+            thread_id="astro-thread",
         )
         is None
     )
-    store.agent_conversation.assert_awaited_once_with("neva-thread")
+    store.agent_conversation.assert_awaited_once_with("astro-thread")
 
 
 async def test_another_persons_conversation_needs_an_audit_first(monkeypatch):

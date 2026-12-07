@@ -336,7 +336,8 @@ fn classify(sql: &str) -> (Kind, bool) {
             | Statement::ShowGrants(_)
             | Statement::Describe(_)
             | Statement::Use(_)
-            | Statement::List(_) => true,
+            | Statement::List(_)
+            | Statement::Get(_) => true,
             Statement::Explain(e) => !e.analyze || reads(&e.statement),
             _ => false,
         }
@@ -681,6 +682,22 @@ pub const METRICS: &str = "Metrics";
 /// current schema (`CREATE MODEL`), before the LakeSpace app trains one. An empty
 /// result allows it; `LAKESPACE_PERMISSION_DENIED` refuses it. Audited either way.
 pub const AUTHORIZE_CREATE_MODEL: &str = "AuthorizeCreateModel";
+
+/// What the caller's session serves beyond the dialect, for the app to
+/// offer a feature only where it works. JSON, `lakespace-capabilities/1`:
+/// `stage_get` (`GET @stage/path` is served) and `stage_get_max_bytes` (the
+/// largest file it returns; `null` when it is not served). Nothing is read.
+pub const CAPABILITIES: &str = "Capabilities";
+
+/// The `Capabilities` answer of `session`.
+pub(crate) fn capabilities(session: &lakespace_sql::plan::LakeSpaceSession) -> serde_json::Value {
+    let stage_get = session.stage_get();
+    serde_json::json!({
+        "format": "lakespace-capabilities/1",
+        "stage_get": stage_get.is_some(),
+        "stage_get_max_bytes": stage_get,
+    })
+}
 
 /// Flight's `CloseSessionResult` with status `CLOSED` (field 1, value 1),
 /// encoded by hand: arrow-flight does not generate the session messages.
@@ -1569,6 +1586,18 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
+        if request.get_ref().r#type == CAPABILITIES {
+            let session = self.session(request.metadata())?;
+            let answer = {
+                let lakespace = session.lakespace.lock().await;
+                capabilities(&lakespace)
+            };
+            let output: <Self as FlightService>::DoActionStream =
+                Box::pin(stream::iter([Ok(arrow_flight::Result {
+                    body: answer.to_string().into_bytes().into(),
+                })]));
+            return Ok(Response::new(output));
+        }
         if request.get_ref().r#type == AUTHORIZE_CREATE_MODEL {
             let session = self.session(request.metadata())?;
             let decided = {
@@ -1664,6 +1693,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: crate::analyze::ANALYZE_AUDIT_TEXT.into(),
                 description: "Each statement's literal-free text for the audit display".into(),
+            }),
+            Ok(ActionType {
+                r#type: CAPABILITIES.into(),
+                description: "What the caller's session serves, such as GET @stage/path".into(),
             }),
             Ok(ActionType {
                 r#type: AUTHORIZE_CREATE_MODEL.into(),
@@ -1855,5 +1888,46 @@ mod tests {
             assert_eq!(classify(sql).1, control, "{sql}");
         }
         assert_eq!(classify("cancel query 'x'").0, Kind::Write);
+    }
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use lakespace_sql::plan::LakeSpaceSession;
+    use lakespace_sql::plan::stages::{ResolvedStage, StageStorage, StagedFile};
+
+    struct NoFiles;
+
+    #[async_trait]
+    impl StageStorage for NoFiles {
+        async fn list(&self, _: &ResolvedStage) -> lakespace_sql::error::Result<Vec<StagedFile>> {
+            Ok(vec![])
+        }
+        async fn remove(
+            &self,
+            _: &ResolvedStage,
+            _: &[String],
+        ) -> lakespace_sql::error::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn capabilities_say_whether_get_is_served_and_its_limit() {
+        let none = super::capabilities(&LakeSpaceSession::new());
+        assert_eq!(
+            none,
+            serde_json::json!({"format": "lakespace-capabilities/1",
+                               "stage_get": false, "stage_get_max_bytes": null})
+        );
+        let mut session = LakeSpaceSession::new();
+        session.set_stage_storage(Arc::new(NoFiles));
+        session.set_stage_get_max_bytes(1024);
+        let served = super::capabilities(&session);
+        assert_eq!(served["stage_get"], true);
+        assert_eq!(served["stage_get_max_bytes"], 1024);
     }
 }

@@ -10,7 +10,7 @@ Endpoints under ``/api/v1/assistant``:
   POST   /tool-calls/{tool_call_id}/decision       → resolve a pending tool call
   PUT    /threads/{thread_id}/grant                → set/clear the read-only grant
   DELETE /threads/{thread_id}/grant                → reset the conversation grant
-  GET    /memories                                 → what Neva remembers (active role)
+  GET    /memories                                 → what Astro remembers (active role)
   DELETE /memories/{memory_id}                     → forget one remembered fact
 
 Every route requires ``get_current_user``. Threads are scoped to their owner;
@@ -76,7 +76,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-#: How Neva grounds business words; Neva only, after the shared SQL primer.
+#: How Astro grounds business words; Astro only, after the shared SQL primer.
 ASTRO_GROUNDING = (
     "Business terms: when a question uses a business word (revenue, active customer, "
     "churn), first check its official meaning in the business glossary "
@@ -103,13 +103,13 @@ ASTRO_GROUNDING = (
 
 
 def _astro_loop(memory: str = "") -> AssistantLoop:
-    """The shared engine with Studio's analyst limits for Neva.
+    """The shared engine with Studio's analyst limits for Astro.
 
     The limits are ceilings, not targets: a simple question still ends after
     one or two steps, and :func:`_astro_budget` lowers them once the plan shows
-    a quick turn. Iterative mode lets Neva look further after a first result,
+    a quick turn. Iterative mode lets Astro look further after a first result,
     and long conversations are summarized instead of cut. ``memory`` is what
-    the person told Neva before, framed as untrusted data.
+    the person told Astro before, framed as untrusted data.
     """
     from app.modules.agents.service import BUDGET_PROFILES
     from app.modules.assistant.registry import build_astro_registry
@@ -130,7 +130,7 @@ def _astro_loop(memory: str = "") -> AssistantLoop:
     )
 
 
-#: Slack on top of the loop's own time budget before Neva stops a stalled turn.
+#: Slack on top of the loop's own time budget before Astro stops a stalled turn.
 _STALL_MARGIN_SECONDS = 30.0
 
 
@@ -148,7 +148,7 @@ async def _within_turn_budget(
     The loop keeps its own deadline, but a step that blocks without returning
     (a remote catalog whose host cannot be resolved, say) would keep the person
     waiting with no answer. Time spent waiting for the person's approval does
-    not count. When the ceiling passes, Neva says plainly that it stopped and
+    not count. When the ceiling passes, Astro says plainly that it stopped and
     the stalled work is cancelled without waiting for it.
     """
     from app.modules.assistant.messages import say
@@ -282,7 +282,7 @@ async def _readable_views(context: LoopContext) -> list[str]:
     try:
         models = await load_authorized_models(context)
     except Exception:  # noqa: BLE001 - fewer views, never other views
-        logger.info("Neva could not list readable Semantic Views")
+        logger.info("Astro could not list readable Semantic Views")
         context.authorized_semantic_models = []
         return []
     return [str(model["semantic_model_id"]) for model in models]
@@ -543,7 +543,7 @@ async def delete_thread(
 
 @router.get("/memories")
 async def list_memories(user: dict = Depends(get_current_user)):
-    """What Neva remembers for the caller under the active role."""
+    """What Astro remembers for the caller under the active role."""
     from app.modules.agents.memory import governed_memories, memory_repository
 
     memories = await memory_repository.list(
@@ -804,7 +804,7 @@ async def send_message(
                 except Exception:
                     logger.exception("Could not persist the assistant reply")
 
-        # Neva speaks to people who look after Nova: internal names never reach
+        # Astro speaks to people who look after LakeSpace: internal names never reach
         # the screen or the stored transcript.
         plain = plain_frames()
         frames = _with_retries(_within_turn_budget(_astro_loop(memory).run(
@@ -852,7 +852,7 @@ async def send_message(
         except Exception:  # noqa: BLE001 - never leak an internal trace
             logger.exception("Assistant stream failed")
             yield events.error(
-                "internal_error", "Neva could not finish this answer. Please try again."
+                "internal_error", "Astro could not finish this answer. Please try again."
             )
             done_frame = events.done(reply_message_id, finish_reason="error")
         finally:

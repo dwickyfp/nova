@@ -28,10 +28,10 @@ _RULE_START = re.compile(r"^([a-z_][a-z0-9_]*)\s*::=")
 _PHASE_TAG = re.compile(r"^--\s*\[(?:v1|v1\.x|P2|P3)\]")
 
 _STARROCKS_PREFACE = (
-    "StarRocks 4.1.4 + Nova packaged syntax. ANTLR notation: ? optional, "
+    "StarRocks 4.1.4 + LakeSpace packaged syntax. ANTLR notation: ? optional, "
     "* repetition, | alternatives; lowercase names refer to other rules. "
     "This is syntax evidence, not runtime/permission/function availability. "
-    "Nova ML/task/password parsers and sql-extensions take precedence. "
+    "LakeSpace ML/task/password parsers and sql-extensions take precedence. "
     "Do not expose this notation as executable SQL.\n\n"
 )
 _LAKESPACE_PREFACE = (

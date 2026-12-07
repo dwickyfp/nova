@@ -200,7 +200,7 @@ def provider_started(messages: list[dict] | None = None, extra: Any = None) -> N
     if measured is None:
         return
     measured.increment("provider_invocations")
-    # Keep the same bounded context estimate used by Nova; retain no source content.
+    # Keep the same bounded context estimate used by LakeSpace; retain no source content.
     import json
 
     size = estimate_messages_tokens(messages or [])

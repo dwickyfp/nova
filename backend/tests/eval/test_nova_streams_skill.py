@@ -96,7 +96,7 @@ async def test_astro_loads_stream_playbook_without_mutation(monkeypatch, prompt,
         async for frame in AssistantLoop(
             provider=provider,
             registry=registry,
-            system_prompt="Neva\n" + skill_library.catalog_prompt(),
+            system_prompt="Astro\n" + skill_library.catalog_prompt(),
         ).run(
             thread=AssistantThread(thread_id="streams", user_name="alice", title="Streams"),
             user_content=prompt,

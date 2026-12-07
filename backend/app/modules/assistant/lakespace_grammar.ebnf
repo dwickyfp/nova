@@ -120,7 +120,7 @@ statement ::= create_stmt | alter_stmt | drop_stmt | undrop_stmt
             | show_stmt | describe_stmt | use_stmt | session_stmt | explain_stmt
             | query | dml_stmt | transaction_stmt            -- query.md, dml.md
             | grant_stmt | revoke_stmt                       -- governance.md
-            | copy_stmt | list_stmt | remove_stmt | execute_task_stmt  -- pipelines.md
+            | copy_stmt | list_stmt | remove_stmt | get_stmt | execute_task_stmt  -- pipelines.md
 
 -- source: ddl.md#1-common-object-forms
 -- [v1] general form; each kind below narrows it
@@ -488,6 +488,9 @@ list_stmt    ::= LIST stage_ref [ LIKE string_literal ]
 
 -- source: pipelines.md#1-stage-and-files
 remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
+
+-- source: pipelines.md#1-stage-and-files
+get_stmt     ::= GET stage_ref   -- stage_ref names one file: @stage/path/to/file
 
 -- source: pipelines.md#2-copy-into-v1x
 copy_stmt ::= COPY INTO object_name [ '(' list(column_name) ')' ]

@@ -365,7 +365,7 @@ class PublishArgs(_Args):
 
 
 class InvalidArguments(Refusal):
-    """The call's arguments do not validate; the details are for Neva, not the reader."""
+    """The call's arguments do not validate; the details are for Astro, not the reader."""
 
 
 def _given(value: Any) -> Any:
@@ -436,7 +436,7 @@ def _query_refusal(exc: LakeSpaceException) -> str:
 
 
 def _fail(message: str, *, recoverable: bool = False) -> ToolOutcome:
-    """A refusal Neva can correct (a wrong field, a missing argument) stays in the turn."""
+    """A refusal Astro can correct (a wrong field, a missing argument) stays in the turn."""
     return ToolOutcome(
         ok=False, summary="", error=message, safe_detail=message,
         error_class="INVALID_REQUEST" if recoverable else None, recoverable=recoverable,

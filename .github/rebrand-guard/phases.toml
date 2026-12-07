@@ -172,10 +172,10 @@ names = ['\bNova\b']
 
 [[phases]]
 id = "R4"
-done = false
-scope = "Astro persona, model-facing libraries, backend agent identifiers and memory migration. Coordinate activation with the redesigned UI."
+done = true
+scope = "The assistant persona Astro in the backend: identifiers and the memory key with migration 0075 (part 1, scripts/rebrand/r4-astro-identifiers.py), then the word Neva (and the older Nove) in prompts, messages, docstrings, knowledge and skill libraries and tests, and the product word in the assistant module (part 2, scripts/rebrand/r4-astro-persona.py). Applied migrations, historical evidence paths and the frontend parity fixture keep their names."
 paths = ["backend/**"]
-names = ['(?i)neva']
+names = ['(?i)(?<![a-z])neva', '(?i)\\bnove\\b|(?<![a-z])nove[_-]sql']
 
 [[phases]]
 id = "R5e"

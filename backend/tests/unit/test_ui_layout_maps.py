@@ -215,7 +215,7 @@ async def test_the_model_cannot_write_a_checked_map_itself():
     for line in ['m = GeoMap({rows: []})',
                  'm = PlaceMap("x", [{label: "a", lat: 0, lon: 0, check: "verified"}], [])',
                  'p = Picture("https://upload.wikimedia.org/x.jpg", "x", "y")']:
-        with pytest.raises(ul.LayoutError, match="Nova"):  # rebrand-r3f: keep (assistant text, R4)
+        with pytest.raises(ul.LayoutError, match="LakeSpace"):
             await _check(line)
 
 

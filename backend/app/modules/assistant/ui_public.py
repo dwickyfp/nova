@@ -1,7 +1,7 @@
 """Public places, road routes and images for page layouts.
 
 A page may show public content next to verified data: a map of named places,
-the road route between them, a public image. Nova fetches that content while
+the road route between them, a public image. LakeSpace fetches that content while
 it checks the statement, stores it in the checked program and never lets the
 browser reach the outside service, so a replay works offline and shows what
 the live answer showed.
@@ -9,7 +9,7 @@ the live answer showed.
 * Places are typed by the model, so each coordinate is checked: it must be in
   range, and when its label names a known city it must lie near that city. A
   coordinate far from the city it names is replaced by the city's centre; a
-  place Nova cannot check is marked approximate.
+  place LakeSpace cannot check is marked approximate.
 * Road routes come from the OSRM server set as ``ROUTING_OSRM_URL`` (the
   public server by default; empty turns road routes off). Only city-level
   positions are sent (two decimals, about a kilometre), at most 25 of them. Places on
@@ -39,7 +39,7 @@ from app.core.config import settings
 
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 _HOSTS = frozenset({"commons.wikimedia.org"})
-_USER_AGENT = "NovaStudio/1.0 (Nova Studio public image check; +https://www.mediawiki.org/wiki/API:Etiquette)"
+_USER_AGENT = "NovaStudio/1.0 (LakeStudio public image check; +https://www.mediawiki.org/wiki/API:Etiquette)"
 _CONTACT = re.compile(r"^(?:https://[\x21-\x7e]{1,190}|mailto:[\x21-\x7e]{3,190}|[^\s@()<>;]{1,64}@[^\s@()<>;]{1,128})$")
 _IMAGE_HOSTS = frozenset({"upload.wikimedia.org"})
 _TIMEOUT_S = 8.0
@@ -212,7 +212,7 @@ def check_place(label: str, latitude: Any, longitude: Any) -> dict[str, Any]:
     """A place whose coordinate is in range and, when it names a known city, near it.
 
     ``check`` is ``verified`` (near the city it names), ``corrected`` (moved to
-    that city's centre) or ``approximate`` (Nova knows no city by that name).
+    that city's centre) or ``approximate`` (LakeSpace knows no city by that name).
     A coordinate out of range is refused unless the label names a known city.
     """
     lat, lon = _coordinate(latitude, -90, 90), _coordinate(longitude, -180, 180)

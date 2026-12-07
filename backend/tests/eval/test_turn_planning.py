@@ -212,7 +212,7 @@ async def test_a_plan_naming_an_unregistered_tool_is_replaced_by_a_safe_plan():
             )
         ]
     )
-    # The invalid plan is refused; Neva's read-only fallback plan offers only
+    # The invalid plan is refused; Astro's read-only fallback plan offers only
     # registered tools, so the unregistered one is never exposed or run.
     assert result.finish_reason != "planning_failed"
     assert "query_execute" not in result.tool_calls_proposed

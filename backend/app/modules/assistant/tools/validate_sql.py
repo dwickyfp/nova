@@ -48,13 +48,13 @@ def check_sql(sql: str) -> list[dict[str, Any]]:
         try:
             parsed = parse_statement(stmt)
             if type(parsed.statement_context).__name__ == "CreateWarehouseStatementContext":
-                raise ValueError("Nova warehouse creation is not supported")
+                raise ValueError("LakeSpace warehouse creation is not supported")
             statement = ast_builders.build(parsed)
             if isinstance(statement, StageAwareStatement):
-                dialect = "Nova stage"
+                dialect = "LakeSpace stage"
             elif not isinstance(statement, NativeStatement):
                 validate_action(statement)
-                dialect = "Nova " + type(statement).__name__.removesuffix("Statement")
+                dialect = "LakeSpace " + type(statement).__name__.removesuffix("Statement")
         except ValueError as exc:
             errors = [str(exc)[:500]]
         checks.append(
