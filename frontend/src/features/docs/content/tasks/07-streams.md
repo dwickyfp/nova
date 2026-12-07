@@ -261,6 +261,25 @@ replace it. When the last stream on a table is dropped, Nova stops capturing
 that table, deletes the change history it kept for it, and the refused writes
 above work again.
 
+## On the LakeSpace engine
+
+On the LakeSpace engine a stream's changes are its table's own saved writes.
+A change is recorded in the same commit as the data it describes, so every
+write to the table is captured, however it reached the table, and a stream
+is never **blocked**.
+
+- `SHOW STREAMS` lists the streams your active role may use. Its `state` is
+  `ACTIVE` for a healthy stream, `STALE` when the table's history after the
+  bookmark is gone, or `BROKEN_SOURCE` when the table was dropped; `reason`
+  says why. `offset_snapshot_id` is the bookmark, `current_snapshot_id` is
+  the table's latest write, and `pending_commits` counts the writes between
+  them.
+- Consuming a stream moves the bookmark only once the `INSERT` has been
+  saved. If LakeSpace cannot tell whether it was saved, the bookmark stays
+  where it was and the changes are held until LakeSpace has checked; they are
+  never applied twice or skipped.
+- A stream's past consumptions are not listed.
+
 ## Limits and errors
 
 | Message | What it means |

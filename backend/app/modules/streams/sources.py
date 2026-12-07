@@ -188,7 +188,14 @@ async def writer_conn() -> AsyncIterator[Any]:
     it each registered source and its journal, nothing else. The engine
     activates and confirms the role; on LakeSpace the service assertion names it,
     and a writer without one is refused.
+
+    On LakeSpace a stream's changes are its source table's own commits, so the
+    app journal this writer keeps would commit apart from the data: refused.
     """
+    from app.modules.streams import gateway
+
+    if gateway.on_gateway():
+        raise StreamError("STREAM_NOT_SERVED", gateway.NO_APP_JOURNAL)
     if not writer_configured():
         raise StreamError(
             "STREAM_CHANGE_TRACKING_UNAVAILABLE",
