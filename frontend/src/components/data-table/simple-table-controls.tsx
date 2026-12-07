@@ -30,10 +30,10 @@ export function SimpleTableViewport({
   return (
     <div
       className={cn(
-        'relative max-h-[56vh] min-h-0 overflow-auto rounded-lg border border-border bg-background',
+        'relative max-h-[56vh] min-h-0 overflow-auto rounded-xl border border-border bg-surface',
         '[&>table>thead]:sticky [&>table>thead]:top-0 [&>table>thead]:z-20',
-        '[&>table>thead]:border-b [&>table>thead]:border-border [&>table>thead]:bg-muted',
-        '[&>table>tbody]:bg-background',
+        '[&>table>thead]:bg-surface',
+        '[&>table>tbody]:bg-surface',
         className
       )}
     >
@@ -76,7 +76,7 @@ export function SimpleTableToolbar({
           placeholder={searchPlaceholder ?? 'Search...'}
           value={search ?? ''}
           onChange={(event) => onSearchChange(event.target.value)}
-          className='h-9 w-full sm:max-w-xs'
+          className='h-7 w-full sm:max-w-[240px]'
         />
       ) : null}
       {filters.map((filter) => (
@@ -87,12 +87,12 @@ export function SimpleTableToolbar({
           onChange={filter.onChange}
           label={filter.label}
           icon={filter.icon}
-          className='h-9'
+          className='h-7'
         />
       ))}
       {children}
       <div className='ml-auto flex items-center gap-2'>
-        <span className='text-sm text-muted-foreground'>{resultLabel}</span>
+        <span className='type-caption text-muted-foreground'>{resultLabel}</span>
         {actions}
       </div>
     </div>
@@ -125,13 +125,13 @@ export function SimpleTablePagination({
 
   return (
     <div className='mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
-      <div className='flex items-center gap-2 text-sm text-muted-foreground'>
+      <div className='flex items-center gap-2 type-caption text-muted-foreground'>
         <span>Rows per page</span>
         <Select
           value={String(pageSize)}
           onValueChange={(value) => onPageSizeChange(Number(value))}
         >
-          <SelectTrigger className='h-8 w-[70px]'>
+          <SelectTrigger className='h-7 w-[70px]'>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -144,7 +144,7 @@ export function SimpleTablePagination({
         </Select>
       </div>
 
-      <div className='flex flex-wrap items-center gap-3 text-sm text-muted-foreground'>
+      <div className='flex flex-wrap items-center gap-3 type-caption text-muted-foreground'>
         <span>
           Showing {pageStart}–{pageEnd} of {total}
         </span>
@@ -152,7 +152,7 @@ export function SimpleTablePagination({
           <Button
             variant='ghost'
             size='sm'
-            className='h-7 w-7 p-0'
+            className='size-[22px] p-0'
             disabled={currentPage === 1}
             onClick={() => onPageChange(1)}
           >
@@ -162,7 +162,7 @@ export function SimpleTablePagination({
           <Button
             variant='ghost'
             size='sm'
-            className='h-7 w-7 p-0'
+            className='size-[22px] p-0'
             disabled={currentPage === 1}
             onClick={() => onPageChange(Math.max(1, currentPage - 1))}
           >
@@ -175,7 +175,7 @@ export function SimpleTablePagination({
           <Button
             variant='ghost'
             size='sm'
-            className='h-7 w-7 p-0'
+            className='size-[22px] p-0'
             disabled={currentPage === totalPages}
             onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
           >
@@ -185,7 +185,7 @@ export function SimpleTablePagination({
           <Button
             variant='ghost'
             size='sm'
-            className='h-7 w-7 p-0'
+            className='size-[22px] p-0'
             disabled={currentPage === totalPages}
             onClick={() => onPageChange(totalPages)}
           >

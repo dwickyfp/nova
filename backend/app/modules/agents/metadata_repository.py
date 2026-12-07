@@ -61,12 +61,12 @@ _AGENT_FIELDS = (
     "model_provider_id", "model_name", "instructions_response", "instructions_orchestration",
     "response_style", "budget_seconds", "budget_tokens", "tool_not_accessible", "harness_mode",
     "policy", "semantic_model_id", "visibility", "budget_profile", "release_manifest_id",
-    *_AGENT_JSON,
+    "paused", *_AGENT_JSON,
 )
 _SKILL_FIELDS = ("name", "description", "body", "scope")
 _MCP_FIELDS = (
     "name", "description", "transport", "endpoint", "command", "args", "is_active",
-    "auth_headers", "auth_header_names",
+    "auth_headers", "auth_header_names", "auth_mode", "oauth_config", "oauth_client_secret",
 )
 _CUSTOM_TOOL_FIELDS = (
     "name", "description", "kind", "database_name", "function_name", "definition",
@@ -207,6 +207,78 @@ class AgentMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT * FROM nova_meta.config_agents ORDER BY owner_name,name,agent_id")
+
+    async def question_counts(self, agent_ids: list[str]) -> dict[str, int]:
+        """Runs per agent that the actor may read (row policy: their own runs)."""
+        await self._bound()
+        if not agent_ids:
+            return {}
+        rows = await self._all(
+            "SELECT agent_id,count(*)::int AS questions FROM nova_meta.config_agent_runs "
+            "WHERE agent_id=ANY(%s) GROUP BY agent_id", (agent_ids,))
+        return {str(row["agent_id"]): int(row["questions"]) for row in rows}
+
+    async def usage_figures(self, agent_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Counts only, for the agents the actor may open (0089); others are absent.
+
+        The key ``""`` holds the figures for all of those agents together.
+        """
+        await self._bound()
+        if not agent_ids:
+            return {}
+        rows = await self._all(
+            "SELECT * FROM nova_meta.agent_usage_figures(%s)", (agent_ids,))
+        return {str(row["agent_id"] or ""): dict(row) for row in rows}
+
+    async def usage_detail(self, agent_id: str, days: int) -> dict[str, Any]:
+        """One agent's usage for its owner or a security admin (0091)."""
+        await self._bound()
+        row = await self._one(
+            "SELECT nova_meta.agent_usage_detail(%s,%s) AS detail", (agent_id, days))
+        return dict(row["detail"]) if row and row["detail"] else {}
+
+    async def tool_policies(self) -> list[dict[str, Any]]:
+        """Every tool's consent policy (0091); readable by any actor-bound caller."""
+        await self._bound()
+        return [dict(row) for row in await self._all(
+            "SELECT tool_key,allowed,ask_mode,approver_roles,updated_by,updated_at "
+            "FROM nova_meta.config_tool_policies ORDER BY tool_key", ())]
+
+    async def set_tool_policy(self, tool_key: str, *, allowed: bool, ask_mode: str,
+                              approver_roles: list[str]) -> dict[str, Any]:
+        """Create or change one tool's policy; the row guard admits security admins only."""
+        await self._bound()
+        row = await self._one(
+            "INSERT INTO nova_meta.config_tool_policies "
+            "(tool_key,allowed,ask_mode,approver_roles) VALUES (%s,%s,%s,%s) "
+            "ON CONFLICT (tool_key) DO UPDATE SET allowed=EXCLUDED.allowed,"
+            "ask_mode=EXCLUDED.ask_mode,approver_roles=EXCLUDED.approver_roles "
+            "RETURNING tool_key,allowed,ask_mode,approver_roles,updated_by,updated_at",
+            (tool_key, allowed, ask_mode, Jsonb(approver_roles)))
+        return dict(row) if row else {}
+
+    async def tool_usage_stats(self) -> dict[str, Any]:
+        """Calls, errors and selecting agents per tool over 7 days (0091, admins)."""
+        await self._bound()
+        row = await self._one("SELECT nova_meta.tool_usage_stats() AS stats", ())
+        return dict(row["stats"]) if row and row["stats"] else {}
+
+    async def transfer_subject(self, agent_id: str) -> dict[str, Any] | None:
+        """The agent as stored, when the actor owns it or is a security admin (0089)."""
+        await self._bound()
+        row = await self._one(
+            "SELECT nova_meta.agent_transfer_subject(%s) AS subject", (agent_id,))
+        return row["subject"] if row and row["subject"] else None
+
+    async def transfer_agent(self, agent_id: str, recipient: str, *,
+                             expected_config_revision: str | None) -> str:
+        """Give the agent to ``recipient`` from the revision that was checked (0089)."""
+        await self._bound()
+        row = await self._one(
+            "SELECT nova_meta.agent_transfer(%s,%s,%s,%s) AS revision",
+            (agent_id, recipient, expected_config_revision, str(uuid4())))
+        assert row is not None
+        return str(row["revision"])
 
     async def update_agent(
         self, agent_id: str, changes: dict[str, Any], *, expected_config_revision: str | None,
@@ -416,8 +488,87 @@ class AgentMetadataRepository:
             raise MetadataConflict()
         return await self._load_skill_body(row)
 
+    async def replace_skill_files(self, skill_id: str, files: list[dict[str, Any]]) -> None:
+        """The skill's whole reference set, replaced inside the caller's transaction."""
+        await self._bound()
+        _screen(*(item["content"] for item in files))
+        await self.connection.execute(
+            "DELETE FROM nova_meta.config_skill_files WHERE skill_id=%s AND owner_name=%s",
+            (skill_id, self.actor.principal))
+        if files:
+            async with self.connection.cursor() as cursor:
+                await cursor.executemany(
+                    "INSERT INTO nova_meta.config_skill_files (skill_id,owner_name,name,"
+                    "media_type,content) VALUES (%s,%s,%s,%s,%s)",
+                    [(skill_id, self.actor.principal, item["name"], item["media_type"],
+                      item["content"]) for item in files])
+
+    async def skill_files(
+        self, owner_name: str, *, skill_id: str | None = None, content: bool = False,
+    ) -> list[dict[str, Any]]:
+        """The owner's reference files (one skill's when named); content only on request."""
+        await self._bound()
+        body = ",content" if content else ""
+        where, params = "owner_name=%s", [owner_name]
+        if skill_id is not None:
+            where, params = where + " AND skill_id=%s", [*params, skill_id]
+        return await self._all(
+            "SELECT skill_id,name,media_type,octet_length(content) AS size_bytes" + body
+            + " FROM nova_meta.config_skill_files WHERE " + where + " ORDER BY skill_id,name",
+            tuple(params))
+
+    async def shared_skills(self) -> list[dict[str, Any]]:
+        """Other people's skills shared with the caller's active role (0090)."""
+        await self._bound()
+        rows = await self._all(
+            "SELECT s.* FROM nova_meta.config_agent_skills s WHERE s.owner_name<>%s AND EXISTS ("
+            "SELECT 1 FROM nova_meta.config_skill_roles r WHERE r.skill_id=s.skill_id "
+            "AND r.owner_name=s.owner_name "
+            "AND r.role_name=current_setting('nova.active_role',true)) "
+            "ORDER BY s.name,s.owner_name",
+            (self.actor.principal,))
+        return [await self._load_skill_body(row) for row in rows]
+
+    async def skill_roles(self, skill_ids: list[str]) -> dict[str, list[str]]:
+        """The roles each skill is shared with, as far as the caller may see them."""
+        await self._bound()
+        if not skill_ids:
+            return {}
+        rows = await self._all(
+            "SELECT skill_id,role_name FROM nova_meta.config_skill_roles WHERE skill_id=ANY(%s) "
+            "ORDER BY skill_id,role_name", (list(skill_ids),))
+        found: dict[str, list[str]] = {}
+        for row in rows:
+            found.setdefault(row["skill_id"], []).append(row["role_name"])
+        return found
+
+    async def set_skill_roles(
+        self, skill_id: str, owner_name: str, roles: list[str],
+    ) -> list[str]:
+        """Share the skill with exactly ``roles``; the owner or a security admin only."""
+        await self._bound()
+        wanted = sorted(set(roles))
+        await self.connection.execute(
+            "DELETE FROM nova_meta.config_skill_roles WHERE skill_id=%s AND owner_name=%s "
+            "AND NOT (role_name=ANY(%s))", (skill_id, owner_name, wanted))
+        current = {row["role_name"] for row in await self._all(
+            "SELECT role_name FROM nova_meta.config_skill_roles WHERE skill_id=%s "
+            "AND owner_name=%s", (skill_id, owner_name))}
+        for role in wanted:
+            if role not in current:
+                await self.connection.execute(
+                    "INSERT INTO nova_meta.config_skill_roles (skill_id,owner_name,role_name) "
+                    "VALUES (%s,%s,%s)", (skill_id, owner_name, role))
+        return wanted
+
     async def delete_skill(self, skill_id: str) -> bool:
         await self._bound()
+        await self.connection.execute(
+            "DELETE FROM nova_meta.config_skill_roles WHERE skill_id=%s AND owner_name=%s",
+            (skill_id, self.actor.principal))
+        await self.connection.execute(
+            "DELETE FROM nova_meta.config_skill_files WHERE skill_id=%s AND owner_name=%s",
+            (skill_id, self.actor.principal))
         deleted = await self._count(
             "DELETE FROM nova_meta.config_agent_skills WHERE skill_id=%s AND owner_name=%s",
             (skill_id, self.actor.principal))
@@ -435,13 +586,16 @@ class AgentMetadataRepository:
             raise ValueError(f"Unsupported MCP server fields: {sorted(unknown)}")
         # Auth headers arrive already encrypted (``enc:``); only the plaintext
         # fields are screened for credential shapes.
-        _screen(*(value for key, value in fields.items() if key != "auth_headers"))
-        auth = fields.get("auth_headers")
-        if auth is not None and not str(auth).startswith("enc:"):
-            raise CredentialRefused()
+        secrets = {"auth_headers", "oauth_client_secret"}
+        _screen(*(value for key, value in fields.items() if key not in secrets))
+        for key in secrets:
+            value = fields.get(key)
+            if value is not None and not str(value).startswith("enc:"):
+                raise CredentialRefused()
         return {
             key: Jsonb(value)
-            if key in {"args", "auth_header_names"} and value is not None else value
+            if key in {"args", "auth_header_names", "oauth_config"} and value is not None
+            else value
             for key, value in fields.items()
         }
 
@@ -510,6 +664,99 @@ class AgentMetadataRepository:
         return await self._count(
             "DELETE FROM nova_meta.config_mcp_servers WHERE server_id=%s AND owner_name=%s",
             (server_id, (owner_name or self.actor.principal))) == 1
+
+    # ── Per-person MCP sign-in (0093) ─────────────────────────────────────
+    # Every value that is a secret arrives already encrypted ('enc:'); the
+    # rows belong to the actor, and RLS refuses anyone else's.
+
+    async def mcp_oauth_begin(
+        self, *, state: str, server_id: str, code_verifier: str, nonce: str, redirect_uri: str,
+    ) -> None:
+        await self._bound()
+        if not code_verifier.startswith("enc:"):
+            raise CredentialRefused()
+        await self.connection.execute(
+            "DELETE FROM nova_meta.config_mcp_oauth_pending WHERE user_name=%s "
+            "AND (expires_at<=clock_timestamp() OR server_id=%s)",
+            (self.actor.principal, server_id))
+        await self.connection.execute(
+            "INSERT INTO nova_meta.config_mcp_oauth_pending (state,server_id,user_name,"
+            "code_verifier,nonce,redirect_uri) VALUES (%s,%s,%s,%s,%s,%s)",
+            (state, server_id, self.actor.principal, code_verifier, nonce, redirect_uri))
+
+    async def mcp_oauth_take(self, state: str) -> dict[str, Any] | None:
+        """The actor's unexpired sign-in for this state, removed as it is read."""
+        await self._bound()
+        row = await self._one(
+            "DELETE FROM nova_meta.config_mcp_oauth_pending WHERE state=%s AND user_name=%s "
+            "RETURNING server_id,code_verifier,nonce,redirect_uri,"
+            "expires_at>clock_timestamp() AS fresh",
+            (state, self.actor.principal))
+        return row if row and row["fresh"] else None
+
+    async def mcp_oauth_save(
+        self, server_id: str, *, access_token: str, refresh_token: str | None,
+        expires_at: Any, scope: str | None,
+    ) -> None:
+        await self._bound()
+        if not access_token.startswith("enc:") or (
+                refresh_token is not None and not refresh_token.startswith("enc:")):
+            raise CredentialRefused()
+        await self.connection.execute(
+            "INSERT INTO nova_meta.config_mcp_oauth_tokens (server_id,user_name,access_token,"
+            "refresh_token,expires_at,scope) VALUES (%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (server_id,user_name) DO UPDATE SET access_token=EXCLUDED.access_token,"
+            "refresh_token=EXCLUDED.refresh_token,expires_at=EXCLUDED.expires_at,"
+            "scope=EXCLUDED.scope,updated_at=clock_timestamp()",
+            (server_id, self.actor.principal, access_token, refresh_token, expires_at, scope))
+
+    async def mcp_oauth_refreshed(
+        self, server_id: str, *, access_token: str, refresh_token: str | None, expires_at: Any,
+    ) -> bool:
+        """Store a refreshed token for the actor (any workload that runs as them)."""
+        await self._bound()
+        if not access_token.startswith("enc:") or (
+                refresh_token is not None and not refresh_token.startswith("enc:")):
+            raise CredentialRefused()
+        return await self._count(
+            "UPDATE nova_meta.config_mcp_oauth_tokens SET access_token=%s,"
+            "refresh_token=coalesce(%s,refresh_token),expires_at=%s,updated_at=clock_timestamp() "
+            "WHERE server_id=%s AND user_name=%s",
+            (access_token, refresh_token, expires_at, server_id, self.actor.principal)) == 1
+
+    async def mcp_oauth_token(self, server_id: str) -> dict[str, Any] | None:
+        await self._bound()
+        return await self._one(
+            "SELECT access_token,refresh_token,expires_at,scope FROM "
+            "nova_meta.config_mcp_oauth_tokens WHERE server_id=%s AND user_name=%s",
+            (server_id, self.actor.principal))
+
+    async def mcp_oauth_connections(self) -> list[dict[str, Any]]:
+        """Which servers the actor is signed in to; never the tokens."""
+        await self._bound()
+        return await self._all(
+            "SELECT server_id,expires_at,scope,updated_at,refresh_token IS NOT NULL AS renews "
+            "FROM nova_meta.config_mcp_oauth_tokens WHERE user_name=%s ORDER BY server_id",
+            (self.actor.principal,))
+
+    async def mcp_oauth_disconnect(self, server_id: str | None = None) -> int:
+        """Forget the actor's sign-in to one server, or to every server."""
+        await self._bound()
+        where, params = ("user_name=%s", [self.actor.principal])
+        if server_id is not None:
+            where += " AND server_id=%s"
+            params.append(server_id)
+        await self.connection.execute(
+            f"DELETE FROM nova_meta.config_mcp_oauth_pending WHERE {where}", tuple(params))
+        return await self._count(
+            f"DELETE FROM nova_meta.config_mcp_oauth_tokens WHERE {where}", tuple(params))
+
+    async def mcp_oauth_forget_user(self, user_name: str) -> int:
+        """Remove a removed person's sign-ins (user administrators only)."""
+        await self._bound()
+        row = await self._one(
+            "SELECT nova_meta.mcp_oauth_forget_user(%s) AS removed", (user_name,))
+        return int(row["removed"]) if row else 0
 
     async def upsert_tool(
         self, fields: dict[str, Any], *, owner_name: str | None = None
@@ -1178,6 +1425,55 @@ class AgentMetadataRepository:
             "LIMIT %s OFFSET %s",
             (owner, agent_id, role, limit, offset),
         )
+
+    async def list_role_memories(
+        self, owner: str, role: str, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
+        """Every memory the owner keeps under ``role``, across their agents."""
+        await self._bound()
+        return await self._all(
+            "SELECT * FROM nova_meta.config_agent_memories WHERE user_name=%s "
+            "AND role_name=%s ORDER BY updated_at DESC,memory_id DESC LIMIT %s OFFSET %s",
+            (owner, role, limit, offset),
+        )
+
+    async def count_role_memories(self, owner: str, role: str) -> int:
+        await self._bound()
+        row = await self._one(
+            "SELECT count(*) AS total FROM nova_meta.config_agent_memories "
+            "WHERE user_name=%s AND role_name=%s",
+            (owner, role),
+        )
+        return int(row["total"]) if row else 0
+
+    async def get_role_memory(
+        self, memory_id: str, owner: str, role: str
+    ) -> dict[str, Any] | None:
+        await self._bound()
+        return await self._one(
+            "SELECT * FROM nova_meta.config_agent_memories WHERE memory_id=%s "
+            "AND user_name=%s AND role_name=%s",
+            (memory_id, owner, role),
+        )
+
+    async def skill_use_frames(
+        self, owner: str, role: str, days: int
+    ) -> list[tuple[str, str]]:
+        """Tool-part frames that loaded a skill in the owner's runs under ``role``.
+
+        The run journal keeps each delivered frame; a skill load opens a tool
+        part that names ``skill_name``. Bounded, so a busy account stays cheap.
+        """
+        await self._bound()
+        rows = await self._all(
+            "SELECT e.run_id,e.frame FROM nova_meta.config_agent_run_events e "
+            "JOIN nova_meta.config_agent_runs r ON r.run_id=e.run_id "
+            "WHERE r.owner_name=%s AND r.role_name=%s "
+            "AND r.started_at >= now() - make_interval(days => %s) "
+            "AND strpos(e.frame, '\"skill_name\"') > 0 LIMIT 20000",
+            (owner, role, days),
+        )
+        return [(str(row["run_id"]), str(row["frame"])) for row in rows]
 
     async def scoped_memory_revisions(
         self, memory_id: str, owner: str, agent_id: str, role: str

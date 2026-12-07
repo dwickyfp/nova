@@ -1,3 +1,4 @@
+import type { AccessRefusal } from "../access-denied-card";
 /**
  * Studio stream protocol v2 (server → Studio chat).
  *
@@ -93,6 +94,8 @@ export type StudioEvent = Envelope &
         detail?: string;
         /** Why a failed call failed: one short, redacted line. */
         reason?: string;
+        /** The table the active role could not read (L9 access card). */
+        access?: AccessRefusal;
         evidence?: Record<string, unknown>;
         /** How long the call ran, sent with its terminal status. */
         durationMs?: number;
@@ -153,6 +156,7 @@ const AUX = new Set([
   "mission_continuation",
   "dashboard_changed",
   "dashboard_activity",
+  "studio_artifact",
   "client_action",
 ]);
 
@@ -344,6 +348,7 @@ export function parseStudioRecord(name: string, data: Record<string, unknown>): 
         ...(status.status === "failed" && typeof data.reason === "string" && data.reason.trim()
           ? { reason: data.reason.trim() }
           : {}),
+        ...(status.status === "failed" ? accessRefusal(data.access_denied) : {}),
         ...(evidence ? { evidence } : {}),
         ...(typeof data.duration_ms === "number" && Number.isFinite(data.duration_ms) && data.duration_ms >= 0
           ? { durationMs: data.duration_ms }
@@ -447,4 +452,14 @@ export function parseStudioRecord(name: string, data: Record<string, unknown>): 
       return event ? { ...envelope, type: "aux", event } : null;
     }
   }
+}
+
+/** A tool status's refused table, kept only when it names one. */
+function accessRefusal(value: unknown): { access?: AccessRefusal } {
+  const refusal = record(value);
+  if (!refusal || typeof refusal.object !== "string" || !refusal.object) return {};
+  const roles = Array.isArray(refusal.roles_with_access)
+    ? refusal.roles_with_access.filter((role): role is string => typeof role === "string")
+    : [];
+  return { access: { object: refusal.object, role: typeof refusal.role === "string" ? refusal.role : null, roles } };
 }

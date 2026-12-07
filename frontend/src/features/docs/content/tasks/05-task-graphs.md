@@ -69,10 +69,11 @@ The same rule applies to `ALTER TASK ... RESUME` and `SUSPEND`: use the root.
 
 1. Open **Tasks** in the sidebar.
 2. A graph shows as one row, named after its root. Click it.
-3. The page shows the tasks as boxes joined by arrows, in the order they run.
-   A final (`FINALIZE`) task has a dashed border. Each box shows the task's
-   schedule and its last state.
-4. Open **Run history** at the bottom and click a run to see the state of each
+3. The page shows the schedule, then the tasks as boxes joined by lines, in
+   the order they run. A final (`FINALIZE`) task comes last, with a dashed
+   border. Each box shows the task's kind and its last state.
+4. In the step on the right, open **Runs** and click **Open all runs**. In
+   **Run history** at the bottom, click a run to see the state of each
    task in that run.
 
 ## Skip steps with WHEN

@@ -11,9 +11,15 @@ import re
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from app.modules.intelligence.contracts import Contract, SemanticRef, fingerprint, utc_now
 
@@ -24,6 +30,84 @@ CURRENT_ALIAS = "current"
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
+
+
+class LaterFields(Contract):
+    """Contract version 2 fields (frames 16-16f) are optional and, while unset,
+    left out of every dump: stored payloads, content fingerprints, release
+    manifests, proposal digests and the OSI export of a record written before
+    them stay byte for byte the same."""
+
+    LATER: ClassVar[frozenset[str]] = frozenset()
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_later(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict):
+            for name in self.LATER:
+                if name in data and data[name] is None:
+                    del data[name]
+        return data
+
+
+TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,2}$")
+COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+VERB = re.compile(r"^[a-z][a-z ]{0,38}[a-z]$")
+Cardinality = Literal["1-1", "1-n", "n-1", "n-n"]
+DomainIcon = Literal[
+    "users",
+    "receipt",
+    "truck",
+    "percent",
+    "box",
+    "wallet",
+    "chart",
+    "building",
+    "globe",
+    "tag",
+]
+DomainTone = Literal["lake", "green", "amber", "teal", "violet", "rose", "slate"]
+#: The picture on a concept card (frame 16); the domain icons plus a few concept ones.
+ConceptIcon = Literal[
+    "users",
+    "receipt",
+    "truck",
+    "percent",
+    "box",
+    "wallet",
+    "chart",
+    "building",
+    "globe",
+    "tag",
+    "layers",
+    "sigma",
+    "package",
+    "calendar",
+    "store",
+]
+
+
+class TableRef(Contract):
+    """A physical table (``database.table`` or ``catalog.database.table``) and its key."""
+
+    table: str = Field(min_length=3, max_length=256)
+    keys: list[str] = Field(min_length=1, max_length=4)
+
+    @field_validator("table")
+    @classmethod
+    def valid_table(cls, value: str) -> str:
+        if not TABLE.match(value):
+            raise ValueError("Name a table as database.table")
+        return value
+
+    @field_validator("keys")
+    @classmethod
+    def valid_keys(cls, values: list[str]) -> list[str]:
+        if any(not COLUMN.match(value) for value in values):
+            raise ValueError("Key columns are letters, digits and underscores")
+        if len({value.casefold() for value in values}) != len(values):
+            raise ValueError("Key columns are unique")
+        return values
 
 
 class ConceptKind(StrEnum):
@@ -86,13 +170,17 @@ def _roles(values: list[str]) -> list[str]:
     return cleaned
 
 
-class Domain(OntologyRecord):
+class Domain(OntologyRecord, LaterFields):
+    LATER = frozenset({"icon", "tone"})
+
     name: str = Field(min_length=1, max_length=64)
     parent_id: str | None = Field(default=None, max_length=64)
     description: str = Field(default="", max_length=2000)
     steward_roles: list[str] = Field(min_length=1, max_length=16)
     visibility_roles: list[str] = Field(default_factory=list, max_length=64)
     status: Literal["ACTIVE", "RETIRED"] = "ACTIVE"
+    icon: DomainIcon | None = None
+    tone: DomainTone | None = None
 
     @field_validator("steward_roles", "visibility_roles")
     @classmethod
@@ -113,8 +201,10 @@ class Domain(OntologyRecord):
         return value
 
 
-class ConceptBody(Contract):
+class ConceptBody(LaterFields):
     """The business meaning a steward approves."""
+
+    LATER = frozenset({"stands_for", "headline_label", "icon", "summary"})
 
     domain_id: str = Field(min_length=1, max_length=64)
     kind: ConceptKind
@@ -127,6 +217,14 @@ class ConceptBody(Contract):
     time_semantics: str | None = Field(default=None, max_length=500)
     exclusions: list[str] = Field(default_factory=list, max_length=32)
     classification: Classification = Classification.INTERNAL
+    #: The table whose rows are this concept, and its key (frames 16a, 16d).
+    stands_for: TableRef | None = None
+    #: What the card's live figure is called, such as "Orders · 30 days" (frame 16).
+    headline_label: str | None = Field(default=None, min_length=1, max_length=60)
+    #: The card's picture (frame 16).
+    icon: ConceptIcon | None = None
+    #: A short line for the concept's card when the definition is longer (frames 16, 16e).
+    summary: str | None = Field(default=None, min_length=1, max_length=120)
 
     @field_validator("slug")
     @classmethod
@@ -171,7 +269,25 @@ def relation_id(source_id: str, relation: RelationType, target_id: str) -> str:
     return "rel_" + fingerprint([source_id, relation.value, target_id])[:32]
 
 
-class Relation(OntologyRecord):
+class RelationWording(LaterFields):
+    """How a relation reads and joins (frames 16-16f): "Customer places Order,
+    1-n", joined through a table on its keys. All optional."""
+
+    LATER = frozenset({"verb", "cardinality", "join"})
+
+    verb: str | None = Field(default=None, min_length=2, max_length=40)
+    cardinality: Cardinality | None = None
+    join: TableRef | None = None
+
+    @field_validator("verb")
+    @classmethod
+    def valid_verb(cls, value: str | None) -> str | None:
+        if value is not None and not VERB.match(value):
+            raise ValueError("A relation verb is lowercase words, such as 'places'")
+        return value
+
+
+class Relation(OntologyRecord, RelationWording):
     source_id: str = Field(min_length=1, max_length=64)
     type: RelationType
     target_id: str = Field(min_length=1, max_length=64)
@@ -219,7 +335,7 @@ class ConceptChange(Contract):
         return self
 
 
-class RelationChange(Contract):
+class RelationChange(RelationWording):
     target: Literal["relation"] = "relation"
     op: Literal["create", "retire"]
     source_id: str = Field(min_length=1, max_length=64)

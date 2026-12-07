@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "@/stores/auth-store";
 import { ThemeProvider } from "@/context/theme-provider";
 import { Main } from "@/components/layout/main";
-import { MonitoringPageScroller } from "../index";
 import { autopilot, type Overview, type RecordItem } from "./api";
 import { QueryAutopilot } from "./index";
 import "@/styles/index.css";
@@ -124,9 +123,9 @@ async function mount(dark = false, assistant = false) {
         >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Main fixed fluid className="min-h-0 p-0">
-              <MonitoringPageScroller>
+              <div className="minimal-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
                 <QueryAutopilot />
-              </MonitoringPageScroller>
+              </div>
             </Main>
           </div>
           {assistant && (

@@ -180,7 +180,7 @@ export function QualityCaseEditor({
         save.mutate();
       }}
     >
-      <h3 className="text-base font-medium">
+      <h3 className="type-title-section">
         {regression
           ? "Turn this failure into a test"
           : initial

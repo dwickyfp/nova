@@ -28,12 +28,12 @@ export function ArtifactProvider({ value, children }: { value: ArtifactScope; ch
 function SavedLink({ saved }: { saved: ArtifactSaved }) {
   const open = useOpenDashboard();
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+    <span className="inline-flex min-w-0 items-center gap-1 type-caption text-muted-foreground">
       <span className="truncate">Saved in {saved.dashboard_title || "a dashboard"}</span>
       <span aria-hidden="true">·</span>
       <button
         type="button"
-        className="shrink-0 rounded-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="shrink-0 rounded-xs type-caption-medium text-lake underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         aria-label={`Open dashboard ${saved.dashboard_title || ""}`.trim()}
         onClick={(event) => {
           event.stopPropagation();
@@ -55,27 +55,26 @@ export function ArtifactPreviewCard({ part, scope }: { part: ArtifactPart; scope
   const action = (
     <div className="flex shrink-0 items-center gap-2">
       {part.saved ? <SavedLink saved={part.saved} /> : draft.revision > 1 ? (
-        <span className="text-xs text-muted-foreground">Edited</span>
+        <span className="type-caption text-muted-foreground">Edited</span>
       ) : null}
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="h-7 gap-1.5 px-2 text-xs"
         disabled={!scope.ready}
         onClick={(event) => {
           event.stopPropagation();
           scope.open(part.id);
         }}
       >
-        <PanelRight aria-hidden="true" className="size-3.5" />
+        <PanelRight aria-hidden="true" />
         Edit
       </Button>
     </div>
   );
   return (
     <div
-      className="min-w-0 cursor-pointer rounded-xl transition-shadow hover:ring-1 hover:ring-border"
+      className="min-w-0 cursor-pointer rounded-xl transition-shadow hover:ring-1 hover:ring-lake"
       data-artifact={draft.draft_ref}
       onClick={() => scope.ready && scope.open(part.id)}
     >
@@ -96,8 +95,8 @@ export function SaveSuggestion({ part, scope }: { part: SaveSuggestionPart; scop
   const [saving, setSaving] = useState<string | null>(null);
   if (part.capability === "role_cannot_author") {
     return (
-      <div role="note" className="nova-chat-item flex max-w-3xl items-start gap-2 rounded-xl border bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground">
-        <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <div role="note" className="nova-chat-item flex max-w-3xl items-start gap-2 rounded-lg bg-subtle px-3 py-2 type-body text-ink-secondary">
+        <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <span>{part.message}</span>
       </div>
     );
@@ -110,17 +109,17 @@ export function SaveSuggestion({ part, scope }: { part: SaveSuggestionPart; scop
   const unsaved = drafts.filter((artifact) => !part.saved[artifact.draft.draft_ref] && !artifact.saved);
   const savingPart = drafts.find((artifact) => artifact.draft.draft_ref === saving);
   return (
-    <div className="nova-chat-item flex max-w-3xl flex-col gap-2 rounded-xl border px-3 py-2.5 text-sm" data-testid="save-suggestion">
+    <div className="nova-chat-item flex max-w-3xl flex-col gap-2 rounded-lg border bg-card px-3 py-2.5 type-body" data-testid="save-suggestion">
       {unsaved.length ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <LayoutDashboard aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <LayoutDashboard aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-48 flex-1">{part.message}</span>
           {unsaved.map((artifact) => (
             <Button
               key={artifact.id}
               type="button"
               size="sm"
-              variant="outline"
+              variant="secondary"
               className="max-w-full"
               disabled={!scope.ready}
               onClick={() => setSaving(artifact.draft.draft_ref)}
@@ -136,7 +135,7 @@ export function SaveSuggestion({ part, scope }: { part: SaveSuggestionPart; scop
         const saved = part.saved[artifact.draft.draft_ref] ?? artifact.saved;
         return saved ? [
           <div key={artifact.id} className="flex min-w-0 items-center gap-2">
-            <LayoutDashboard aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <LayoutDashboard aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             {drafts.length > 1 ? <span className="truncate">{artifact.draft.title}:</span> : null}
             <SavedLink saved={saved} />
           </div>,
@@ -209,22 +208,22 @@ function PanelBody({ part, scope }: { part: ArtifactPart; scope: ArtifactScope }
   const capability = state.data?.capability;
   return (
     <>
-      <SheetHeader className="shrink-0 gap-1 border-b px-4 py-3 pr-12">
-        <SheetTitle className="truncate">{part.draft.title}</SheetTitle>
-        <SheetDescription>
+      <SheetHeader className="shrink-0 gap-0.5 border-b px-3.5 py-2.5 pr-12">
+        <SheetTitle className="truncate type-body-medium">{part.draft.title}</SheetTitle>
+        <SheetDescription className="type-caption text-muted-foreground">
           {part.saved
             ? "A copy of this chart is saved. Changes here stay in this answer until you save again."
             : "Not saved yet. Change the chart here, then save it to a dashboard when it looks right."}
         </SheetDescription>
-        <div className="flex min-h-8 flex-wrap items-center gap-2 pt-1">
+        <div className="flex min-h-7 flex-wrap items-center gap-2 pt-1.5">
           {part.saved ? <SavedLink saved={part.saved} /> : null}
           {capability === "can_save" ? (
-            <Button type="button" size="sm" variant="outline" onClick={() => setSaveOpen(true)}>
+            <Button type="button" size="sm" variant="secondary" onClick={() => setSaveOpen(true)}>
               <LayoutDashboard aria-hidden="true" />
               Save to dashboard…
             </Button>
           ) : capability === "role_cannot_author" ? (
-            <p role="note" className="flex items-start gap-1.5 text-xs text-muted-foreground">
+            <p role="note" className="flex items-start gap-1.5 type-caption text-muted-foreground">
               <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
               {state.data?.message}
             </p>
@@ -233,13 +232,13 @@ function PanelBody({ part, scope }: { part: ArtifactPart; scope: ArtifactScope }
       </SheetHeader>
       <div className="min-h-0 flex-1">
         {state.isPending ? (
-          <p role="status" className="p-4 text-sm text-muted-foreground">Loading the chart’s fields…</p>
+          <p role="status" className="px-3.5 py-3 type-body text-muted-foreground">Loading the chart’s fields…</p>
         ) : state.isError ? (
-          <p role="alert" className="p-4 text-sm text-muted-foreground">
+          <p role="alert" className="px-3.5 py-3 type-body text-muted-foreground">
             {state.error instanceof ApiError ? state.error.message : "This chart is not available right now."}
           </p>
         ) : !state.data.fields.length ? (
-          <p role="note" className="p-4 text-sm text-muted-foreground">{state.data.message}</p>
+          <p role="note" className="px-3.5 py-3 type-body text-muted-foreground">{state.data.message}</p>
         ) : (
           <ChartInspector
             key={part.draft.revision}

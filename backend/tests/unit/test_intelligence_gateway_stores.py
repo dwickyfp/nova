@@ -136,12 +136,13 @@ def test_a_feature_table_is_named_in_the_engine_database(gateway) -> None:
 
 
 async def test_a_feature_table_is_created_in_the_callers_session(gateway) -> None:
-    gateway.session.answers = {"SELECT COUNT(*)": [[42]]}
+    gateway.session.answers = {"SELECT COUNT(*)": [[42, 40]]}
     relation = feature_store.FeatureStoreService._physical(VIEW, 1)
-    count = await feature_store.FeatureStoreService._materialize_on_gateway(
-        relation, ["Customer_Id", "event_at", "spend"], "sales.public.Orders", USER
+    counts = await feature_store.FeatureStoreService._materialize_on_gateway(
+        relation, ["Customer_Id", "event_at", "spend"], ["spend"], "sales.public.Orders", USER
     )
-    assert count == 42
+    # The row count, then each feature column's non-null count (frame 19a).
+    assert counts == [42, 40]
     assert gateway.callers == [("alice", "", "ANALYST")]
     assert gateway.services == []
     assert gateway.session.statements == [
@@ -149,7 +150,7 @@ async def test_a_feature_table_is_created_in_the_callers_session(gateway) -> Non
         (f"DROP TABLE IF EXISTS {relation}", "ANALYST"),
         (f'CREATE TABLE {relation} AS SELECT "customer_id","event_at","spend" '
          'FROM "sales"."public"."orders"', "ANALYST"),
-        (f"SELECT COUNT(*) FROM {relation}", "ANALYST"),
+        (f'SELECT COUNT(*),COUNT("spend") FROM {relation}', "ANALYST"),
     ]
 
 

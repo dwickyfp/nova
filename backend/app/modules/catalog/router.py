@@ -5,7 +5,7 @@
   GET    /catalogs/{name}                             → detail, redacted engine DDL
   PATCH  /catalogs/{name}                             → alter (as the caller)
   DELETE /catalogs/{name}                             → drop (as the caller)
-  POST   /catalogs/{name}/refresh                     → sync one catalog (admin)
+  POST   /catalogs/{name}/refresh                     → sync one catalog (see refresh_access)
   GET    /catalogs/{name}/sync-runs                   → recent syncs
   GET    /catalogs/{name}/databases/{db}/objects      → relations the caller can list
   GET    /catalogs/{name}/databases/{db}/objects/{o}/columns → stored columns

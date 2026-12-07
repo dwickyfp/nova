@@ -10,16 +10,31 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from app.common.audit_origin import CLIENT_LABELS
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_scope import metadata_transaction
 from app.modules.access_control.security_context import SecurityContext
+from app.modules.monitoring.audit_projection import audit_statement
 
 if TYPE_CHECKING:
     from app.modules.monitoring.alerts import AlertMetrics
     from app.modules.monitoring.readiness import AuditInput
+
+def _audit_policy_ids(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    try:
+        ids = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(ids, list) or not all(type(item) is int and item > 0 for item in ids):
+        return None
+    return ", ".join(map(str, ids)) or None
+
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +68,8 @@ _LOAD_COLUMNS = (
 
 
 def _load_item(row: tuple) -> dict:
+    from .load_recovery import diagnostic
+
     return {
         "label": row[0] or "",
         "db_name": row[1] or "",
@@ -64,10 +81,28 @@ def _load_item(row: tuple) -> dict:
         "load_start_time": str(row[7]) if row[7] else "",
         "load_commit_time": str(row[8]) if row[8] else "",
         "load_finish_time": str(row[9]) if row[9] else "",
-        "error_msg": row[10],
+        **diagnostic(row[10]),
         "sink_rows": row[11] or 0,
         "scan_rows": row[12] or 0,
     }
+
+
+async def _caller_statement(actor: SecurityContext, sql: str):
+    from app.core.exceptions import SessionExpiredError
+    from app.core.redis import session_store
+    from app.core.security import session_password
+    from app.sql_frontend.engine import current_engine
+
+    session = await session_store.get(actor.session_id) if actor.session_id else None
+    if not session or (
+        session.get("username"), session.get("active_role"),
+        session.get("security_context_version", 1)
+    ) != (actor.principal, actor.active_role, actor.security_context_version):
+        raise SessionExpiredError()
+    async with current_engine().connect_as_caller(
+        actor.principal, session_password(session["encrypted_password"]), identity=actor,
+    ) as connection:
+        return await connection.execute(sql, role=actor.active_role)
 
 
 class MonitoringRepository:
@@ -78,9 +113,16 @@ class MonitoringRepository:
     ) -> list[dict]:
         """Token counters only; conversation bodies never enter monitoring."""
         async with metadata_transaction(actor, read_only=True) as scope:
+            if actor.active_role == "OPS_ADMIN":
+                cursor = await scope.connection.execute(
+                    "SELECT * FROM nova_meta.operations_assistant_usage(%s,%s,%s)",
+                    (start, end, limit),
+                )
+                return list(await cursor.fetchall())
             cursor = await scope.connection.execute(
                 "SELECT m.message_id,m.created_at,m.user_name,m.model_name,m.prompt_tokens,"
-                "m.completion_tokens,m.total_tokens,t.workspace_file_id "
+                "m.completion_tokens,m.total_tokens,t.workspace_file_id,m.agent_id,"
+                "m.security_context->>'active_role' AS active_role "
                 "FROM nova_meta.config_assistant_messages m "
                 "LEFT JOIN nova_meta.config_assistant_threads t "
                 "ON t.thread_id=m.thread_id AND t.user_name=m.user_name "
@@ -101,7 +143,7 @@ class MonitoringRepository:
             return []
         async with metadata_transaction(actor, read_only=True) as scope:
             cursor = await scope.connection.execute(
-                "SELECT log_id,event_time,user_name,sql_text,status,duration_ms "
+                "SELECT log_id,event_time,user_name,sql_text,status,duration_ms,active_role "
                 "FROM nova_meta.audit_log WHERE event_type='query' "
                 "AND event_time>=%s AND event_time<%s "
                 f"AND ({' OR '.join(['UPPER(sql_text) LIKE %s'] * len(patterns))}) "
@@ -145,8 +187,13 @@ class MonitoringRepository:
         date_from: str | None = None,
         date_to: str | None = None,
         search: str | None = None,
+        relation: tuple[str, str] | None = None,
     ) -> dict:
-        """Paginated query history (event_type='query' only)."""
+        """Paginated query history (event_type='query' only).
+
+        ``relation`` ``(database, table)`` keeps statements naming that table,
+        the rule the Explorer's Insights counts use ("View all").
+        """
         selection = audit_filter(
             event_type="query",
             user_name=user_name or None,
@@ -156,6 +203,7 @@ class MonitoringRepository:
             since=date_from,
             through=date_to,
             sql_contains=search or None,
+            names_relation=relation,
         )
         async with metadata_transaction(actor, read_only=True) as scope:
             reader = AuditReader(scope.connection)
@@ -219,6 +267,11 @@ class MonitoringRepository:
         event_type: str | None = None,
         user_name: str | None = None,
         status: str | None = None,
+        result: str | None = None,
+        users: tuple[str, ...] = (),
+        change_kind: str | None = None,
+        change_search: str | None = None,
+        rule_changes_only: bool = False,
         date_from: str | None = None,
         date_to: str | None = None,
     ) -> dict:
@@ -227,51 +280,43 @@ class MonitoringRepository:
             event_type=event_type or None,
             user_name=user_name or None,
             status=status.upper() if status else None,
+            result=result, users=users, change_kind=change_kind, change_search=change_search,
+            rule_changes_only=rule_changes_only,
             since=date_from,
             through=date_to,
         )
         async with metadata_transaction(actor, read_only=True) as scope:
             reader = AuditReader(scope.connection)
             total = await reader.count(selection)
-            rows = await reader.events(
-                selection,
-                ("log_id", "query_id", "event_type", "event_time", "user_name",
-                 "object_type", "object_name", "action", "sql_text", "status",
-                 "error_message", "duration_ms", "rows_affected", "session_id",
-                 "database_name", "schema_name"),
-                limit=limit, offset=offset,
-            )
-        items = [
-            {
-                "log_id": row["log_id"],
-                "query_id": row["query_id"] or "",
-                "event_type": row["event_type"] or "",
-                "event_time": str(row["event_time"]) if row["event_time"] else "",
-                "user_name": row["user_name"] or "",
-                "object_type": row["object_type"],
-                "object_name": row["object_name"],
-                "action": row["action"] or "",
-                "sql_text": row["sql_text"],
-                "status": row["status"] or "",
-                "error_message": row["error_message"],
-                "duration_ms": row["duration_ms"],
-                "rows_affected": row["rows_affected"],
-                "session_id": row["session_id"],
-                "database_name": row["database_name"],
-                "schema_name": row["schema_name"],
-            }
-            for row in rows
-        ]
-        return {"items": items, "total": total}
+            rows = await reader.audit_page(selection, limit=limit, offset=offset)
+            people = await reader.audit_people(replace(selection, user_name=None, users=()))
+
+        def project() -> list[dict]:
+            items = []
+            for row in rows:
+                item = dict(row)
+                item["sql_text"] = audit_statement(row["sql_text"])
+                item["client_label"] = CLIENT_LABELS.get(item.pop("client_category"))
+                filename = item.pop("file_name", None)
+                if row["file_id"]:
+                    item["source_label"] = (
+                        f"SQL editor · {filename}" if filename else "Workspace file"
+                    )
+                item["ranger_policy_ids"] = _audit_policy_ids(row["ranger_policy_ids"])
+                item["event_time"] = row["event_time"].isoformat() if row["event_time"] else ""
+                items.append(item)
+            return items
+
+        return {"items": await asyncio.to_thread(project), "total": total, "people": people}
 
     # ── Active Queries (processlist) ─────────────────────────────────
 
-    async def get_active_queries(self) -> list[dict]:
+    async def get_active_queries(self, *, actor: SecurityContext) -> list[dict]:
         """Current running queries via SHOW PROCESSLIST."""
-        result = await _admin().execute("SHOW PROCESSLIST")
+        result = await _caller_statement(actor, "SHOW PROCESSLIST")
 
         items = []
-        for row in result["rows"]:
+        for row in result.rows:
             # SHOW PROCESSLIST columns (15):
             # 0:ServerName, 1:Id, 2:User, 3:Host, 4:Db,
             # 5:Command, 6:ConnectionStartTime, 7:Time, 8:State, 9:Info,
@@ -306,10 +351,10 @@ class MonitoringRepository:
 
         return items
 
-    async def kill_query(self, connection_id: int) -> bool:
+    async def kill_query(self, connection_id: int, *, actor: SecurityContext) -> bool:
         """Kill a running query by connection ID."""
         try:
-            await _admin().execute(f"KILL QUERY {int(connection_id)}")
+            await _caller_statement(actor, f"KILL QUERY {int(connection_id)}")
             return True
         except Exception as exc:
             logger.warning("Failed to kill query %s: %s", connection_id, exc)

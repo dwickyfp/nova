@@ -35,8 +35,8 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
 
-FIRST = "a generated first password"
-CHOSEN = "alice chose this password"
+FIRST = "a generated first password 1"
+CHOSEN = "alice chose this password 2"
 
 
 class Sessions:
@@ -46,7 +46,8 @@ class Sessions:
         self.rows: dict[str, dict] = {}
         self._ids = itertools.count(1)
 
-    async def create(self, username, encrypted, roles, *, default_role=None, active_role=None):
+    async def create(self, username, encrypted, roles, *, default_role=None, active_role=None,
+                     credential_epoch=None):
         assert default_role in roles and active_role in roles
         session_id = f"nova-session-{next(self._ids)}"
         self.rows[session_id] = {
@@ -54,8 +55,19 @@ class Sessions:
             "roles": list(roles), "assigned_roles": list(roles),
             "default_role": default_role, "active_role": active_role,
             "security_context_version": 1, "session_id": session_id,
+            "credential_epoch": credential_epoch or "0",
         }
         return session_id
+
+    async def credential_epoch(self, username):
+        return "0"  # no password reset is pending in these runs
+
+    async def owned_by(self, session_id, username):
+        row = self.rows.get(session_id)
+        return bool(row) and row["username"] == username
+
+    async def console_work_revoked(self, session_id):
+        return False
 
     async def get(self, session_id):
         row = self.rows.get(session_id)
@@ -81,7 +93,8 @@ def sessions(monkeypatch, store) -> Sessions:  # noqa: F811
 
     monkeypatch.setattr(settings, "SECRET_KEY", secrets.token_urlsafe(32))  # this run only
     held = Sessions()
-    for name in ("create", "get", "delete", "set_active_role"):
+    for name in ("create", "get", "delete", "set_active_role", "credential_epoch",
+                 "owned_by", "console_work_revoked"):
         monkeypatch.setattr(service_module.session_store, name, getattr(held, name),
                             raising=False)
     monkeypatch.setattr(service_module, "metadata_db", lambda: store.web)

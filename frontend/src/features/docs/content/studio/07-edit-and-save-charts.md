@@ -33,7 +33,7 @@ answer's query, as you and under your current role, each time it is shown.
    **Edited**.
 
 Your changes stay in this answer. They are still there when you reopen the
-conversation from **History**.
+conversation from **Recent**.
 
 ## Save a chart to a dashboard
 
@@ -49,7 +49,7 @@ After an answer with a chart, Studio shows a suggestion:
    chart now show **Saved in** and the dashboard name. Click **Open** next to
    it to go to the dashboard.
 
-Nova saves the chart as it looks at that moment, including your edits, with
+LakeSpace saves the chart as it looks at that moment, including your edits, with
 its query as a dataset of that dashboard. Everyone who opens the dashboard
 sees only the rows their own role allows.
 

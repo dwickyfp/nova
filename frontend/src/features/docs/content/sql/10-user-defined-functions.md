@@ -7,7 +7,7 @@ description: Write a reusable SQL function once, call it in any query, and remov
 
 A **user-defined function** is a small formula you name and store in a
 database. After you create it, you call it in a query like a built-in function.
-Nova's own AI functions, such as `ai_complete`, are global functions that Nova
+LakeSpace's own AI functions, such as `ai_complete`, are global functions that LakeSpace
 manages for you.
 
 ## Before you start
@@ -57,6 +57,45 @@ The result is `Hello, Nova`.
 To see the functions in a database, open **Database Explorer** and expand the
 database; its **Functions** appear with its other objects.
 
+The **Functions** page (go to `/functions` in the address bar) lists every
+function your role can see. The tabs split them by language (**SQL**,
+**Python**, **Java**) and show the **Built-in** functions with their
+**Category** and **Description**. Search by name, or click **+ Database** (or
+**+ Category** on **Built-in**) to filter. Each function's **...** menu has
+**Copy signature** and **Delete function...**; global functions cannot be
+deleted there.
+
+**New function** (on the **Functions** page, or on a database's **Functions**
+in **Database Explorer**) opens a form:
+
+1. Fill in **Name**, **Database** and **Language** (**SQL** or **Python**).
+2. Add the arguments with **Add argument**, giving each a name and a type, and
+   choose what it **Returns**.
+3. **Owner role** is your active role: a function belongs to the role that
+   creates it.
+4. In **Who can call it**, choose the roles that may use the function. Only a
+   security administrator role can grant, so other roles see **Only the owner
+   role**.
+5. Write the **Body**. For a SQL function, edit the sample values under the
+   body and click **Test with sample values** to see what it returns; nothing
+   is created by the test.
+6. Click **Create function**. A new SQL file opens with the `CREATE FUNCTION`
+   statement and one `GRANT USAGE ON FUNCTION` statement per role. Read it, then
+   click **Run**.
+
+## Let a role call a function
+
+A security administrator role can let another role call a function. Name the
+function with its database and argument types:
+
+```sql
+GRANT USAGE ON FUNCTION docs_udf_examples.add_one(INT) TO ROLE ANALYST
+```
+
+`REVOKE USAGE ON FUNCTION docs_udf_examples.add_one(INT) FROM ROLE ANALYST`
+takes it back. The grant becomes a Data Access rule; the function's **Access**
+tab in **Database Explorer** lists it.
+
 ## Remove a function
 
 Name the argument types, exactly as you created them:
@@ -77,7 +116,7 @@ DROP FUNCTION docs_udf_examples.greet(VARCHAR(100))
   the argument types are missing. Add them in brackets, for example `(INT)`.
 - **No matching function with signature**: the function does not exist with
   those argument types. Check the database name and the value types you pass.
-- Nova's global AI functions, such as `ai_complete`, are described in
+- LakeSpace's global AI functions, such as `ai_complete`, are described in
   [AI SQL functions](/docs/ai-ml/ai-sql-functions).
 
 ## On the LakeSpace engine

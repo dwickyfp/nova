@@ -19,3 +19,14 @@ def resolve_timezone(name: str) -> tzinfo:
         return ZoneInfo(name)
     except ZoneInfoNotFoundError:
         raise ValueError("Unknown timezone") from None
+
+
+def zone_name_or_utc(name: str | None) -> str:
+    """An IANA zone name a browser sent, or ``UTC`` when it is missing or unknown."""
+    if name:
+        try:
+            ZoneInfo(name)
+            return name
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    return "UTC"

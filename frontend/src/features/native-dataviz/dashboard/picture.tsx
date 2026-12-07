@@ -17,7 +17,7 @@ export function DashboardPicture({ dashboardId, assetId, alt, fit }: {
   }
   if (image.status === 'failed') {
     return <div role='img' aria-label={alt ? `${alt} (image unavailable)` : 'Image unavailable'}
-      className='flex size-full flex-col items-center justify-center gap-1 bg-muted/60 p-2 text-center text-xs text-muted-foreground'>
+      className='flex size-full flex-col items-center justify-center gap-1 bg-muted/60 p-2 text-center type-caption text-muted-foreground'>
       <ImageOff className='size-4' aria-hidden />
       <span>Image unavailable</span>
     </div>

@@ -1,17 +1,17 @@
 ---
 title: What is Dataviz?
-description: Learn what the Dataviz tab in Nova Studio is, how it relates to BI, and how to open it.
+description: Learn what Dataviz in LakeStudio is, how it relates to BI, and how to open it.
 ---
 
 ## What it is
 
-**Dataviz** is the dashboard workspace inside Nova Studio. It opens on Nova's
+**Dataviz** is the dashboard workspace inside LakeStudio. It opens on LakeSpace's
 own **native dashboards**: you add datasets, build charts and KPIs, arrange
-them on a 12-column canvas, add filters, and publish, all on governed Nova
-data. Next to it sits the **Dataviz assistant**, which can explain a
+them on a 12-column canvas, add filters, and publish, all on governed
+LakeSpace data. Next to it sits **Astro**, which can explain a
 dashboard and change it for you.
 
-You can also open Dataviz from the Console menu item **Dataviz**.
+The LakeSpace sidebar has no separate **Dataviz** item: open **Studio** first.
 
 Some words used on these pages:
 
@@ -25,27 +25,29 @@ Some words used on these pages:
 
 ## Before you start
 
-- Sign in to Nova and open **Nova Studio** from the Console menu.
+- Sign in to LakeSpace and open **Studio** from the sidebar.
 - Everything you see is governed by your **active role**: charts run with your
   sign-in, under your role's row filters and masks. See
   [Who sees what](/docs/dataviz/who-sees-what).
 
 ## Open Dataviz
 
-1. In Studio, click **Dataviz** in the switch at the top of the page.
+1. In Studio, click **Dashboards** in the Studio sidebar. On a phone, tap
+   **Dashboards** in the tab bar at the bottom.
 2. The list of dashboards you can open appears.
-3. The **Assistant** panel opens on the right. Click **Close assistant** to
-   hide it and give the dashboard the full width; click **Assistant** at the
-   top to bring it back.
+3. The **Astro** panel opens on the right. Click **Close Astro** to
+   hide it and give the dashboard the full width; click **Astro** at the
+   top right to bring it back.
 
-Click **Agent** in the same switch to go back to the chat. Studio keeps the
-dashboard you had open, so switching back and forth does not lose your place.
+Click **New chat** or a conversation in the Studio sidebar to go back to the
+chat. Studio keeps the dashboard you had open, so going back and forth does
+not lose your place.
 
 ## What you can do
 
 - [Build a native dashboard](/docs/dataviz/native-dashboards)
 - [Who sees what](/docs/dataviz/who-sees-what)
-- [Ask the Dataviz assistant about a dashboard](/docs/dataviz/dataviz-assistant)
+- [Ask Astro about a dashboard](/docs/dataviz/dataviz-assistant)
 - [Add a chart from an agent's answer](/docs/studio/add-to-dataviz)
 
 ## Limits

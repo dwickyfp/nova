@@ -26,7 +26,7 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
-PASSWORD = "correct horse battery"
+PASSWORD = "correct horse battery 7"
 
 
 @pytest.fixture
@@ -55,6 +55,8 @@ async def test_a_user_is_created_listed_and_read_in_the_starrocks_shapes(admin) 
         "roles": ["analyst", "reader"], "default_roles": ["analyst"],
         "default_role_mode": "explicit", "auth_plugin": None, "auth_mode": "native_password",
         "password_enabled": True, "last_login": None, "properties": {},
+        # The account lock and the revision a lock change is checked against.
+        "locked": False, "lock_revision": 1,
     }
     listed = {u["username"]: u for u in await admin.list_users(ADMIN)}
     assert listed["ana"] == {**created, "last_login": "2026-12-06 09:00:00+00:00"}
@@ -75,7 +77,7 @@ async def test_an_update_is_one_transaction(admin, store) -> None:  # noqa: F811
     await admin.create(ADMIN, _create(roles=()))
     done = await admin.update(ADMIN, "ana", UserUpdate(
         granted_roles_add=["READER"], granted_roles_remove=["analyst"],
-        default_role_mode="explicit", default_roles=["reader"], password="a new passphrase",
+        default_role_mode="explicit", default_roles=["reader"], password="a new passphrase 8",
     ))
     assert done == ["GRANT ROLE reader", "SET DEFAULT ROLE reader", "REVOKE ROLE analyst",
                     "SET PASSWORD"]

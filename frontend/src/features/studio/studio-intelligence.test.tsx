@@ -10,6 +10,7 @@ import {
   type News,
 } from "@/features/intelligence/lifecycle-api";
 import { DecisionDetail, StudioIntelligence } from "./studio-intelligence";
+import { newspaperApi, type Incident } from "./news/newspaper-api";
 import "@/styles/index.css";
 
 const ref = { view_id: "finance", version: 1, fingerprint: "pinned" };
@@ -405,4 +406,83 @@ it("forwards Mission context when observing the selected Decision outcome", asyn
   );
   await screen.getByRole("button", { name: "Evaluate outcome" }).click();
   expect(outcome).toHaveBeenCalledWith(decision.id, "mission-resumed");
+});
+
+// N5: once the newsroom groups an alert into an incident, the desk shows the
+// incident's six-step state in the list badge and the stepper.
+it("shows the incident state of an alert it belongs to", async () => {
+  await page.viewport(1280, 800);
+  vi.spyOn(intelligenceApi, "page").mockResolvedValue({ items: [news], next_after: null });
+  vi.spyOn(intelligenceApi, "get").mockResolvedValue(news);
+  const incident: Incident = {
+    id: "incident-1",
+    revision: 3,
+    status: "DECISION_PENDING",
+    severity: "warning",
+    causal_status: "unknown",
+    note: "",
+    signals: [
+      {
+        id: "signal-1",
+        source: { type: "MONITOR_NEWS_ITEM", id: "news-1" },
+        semantic_view_id: "finance",
+        metric: "revenue",
+        concept: null,
+        binding: "NO_RELEASE",
+        direction: "decrease",
+        severity: "warning",
+        window,
+      },
+    ],
+    grouping: [],
+    transitions: [],
+    updates: [],
+  };
+  vi.spyOn(newspaperApi, "incidents").mockResolvedValue([incident]);
+  const screen = await mount({ item: "news-1" });
+
+  const steps = screen.getByRole("list", { name: "Incident state" });
+  await expect.element(steps.getByRole("listitem")).toHaveLength(6);
+  await expect.element(steps.getByText("Decision pending")).toBeVisible();
+  const current = document.querySelector('[aria-label="Incident state"] [aria-current="step"]');
+  expect(current?.textContent).toBe("Decision pending");
+  await expect
+    .element(screen.getByRole("button", { name: /Jakarta sales declined/ }).getByText("Decision pending"))
+    .toBeVisible();
+});
+
+it("tracks the alert's own six steps when no incident holds it", async () => {
+  vi.spyOn(intelligenceApi, "page").mockResolvedValue({ items: [news], next_after: null });
+  vi.spyOn(intelligenceApi, "get").mockResolvedValue({ ...news, status: "acting" });
+  vi.spyOn(newspaperApi, "incidents").mockResolvedValue([]);
+  const screen = await mount({ item: "news-1" });
+  const steps = screen.getByRole("list", { name: "Incident state" });
+  await expect.element(steps.getByRole("listitem")).toHaveLength(6);
+  await expect.element(screen.getByRole("heading", { level: 2 })).toBeVisible();
+  expect(document.querySelector('[aria-label="Incident state"] [aria-current="step"]')?.textContent).toBe("Action in progress");
+});
+
+// N5: a rate alert reads in points and lists every measure, with its owner and story link.
+it("shows the owner, the story link and every measure in the alert's unit", async () => {
+  const rate = {
+    ...news,
+    unit: "%",
+    owner: "FINANCE_OPS",
+    story_id: "story-1",
+    measures: [
+      { monitor_id: "news-monitor", label: "Refund rate", unit: "%", before: 5.6, after: 11.8, change: 6.2 },
+      { monitor_id: "refunds", label: "Refunds per day", unit: null, before: 216, after: 452, change: 236 },
+      { monitor_id: "refund-cost", label: "Cost of refunds per day", unit: "Rp", before: 13.8e6, after: 28.9e6, change: 15.1e6 },
+    ],
+  };
+  vi.spyOn(intelligenceApi, "page").mockResolvedValue({ items: [rate], next_after: null });
+  vi.spyOn(intelligenceApi, "get").mockResolvedValue(rate);
+  vi.spyOn(newspaperApi, "incidents").mockResolvedValue([]);
+  const screen = await mount({ item: "news-1" });
+
+  await expect.element(screen.getByText(/owner FINANCE_OPS · linked to a News story/)).toBeVisible();
+  const table = screen.getByRole("table");
+  await expect.element(table.getByRole("row", { name: /Refund rate 5.6% 11.8% \+6.2 pts/ })).toBeVisible();
+  await expect.element(table.getByRole("row", { name: /Refunds per day 216 452 \+109%/ })).toBeVisible();
+  await expect.element(table.getByRole("row", { name: /Cost of refunds per day Rp 13.8 M Rp 28.9 M \+Rp 15.1 M/ })).toBeVisible();
 });

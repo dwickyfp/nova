@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { ApiError } from "@/lib/api-client";
 import { Main } from "@/components/layout/main";
 import { ThemeProvider } from "@/context/theme-provider";
 import { useAuthStore } from "@/stores/auth-store";
-import { MonitoringPageScroller } from "../index";
 import { MonitoringAI } from "./index";
 import {
   fetchAIUsage,
@@ -108,7 +115,8 @@ const fixture: AIUsage = {
 };
 
 let client: QueryClient;
-beforeEach(() => {
+beforeEach(async () => {
+  await page.viewport(1280, 800);
   client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
@@ -134,6 +142,23 @@ afterEach(async () => {
   await page.viewport(1280, 800);
 });
 
+// The page draws phone section links, so it renders inside a router as in the app.
+function RoutedMonitoringAI() {
+  const [router] = useState(() => {
+    const root = createRootRoute();
+    const ai = createRoute({
+      getParentRoute: () => root,
+      path: "/monitoring/ai",
+      component: MonitoringAI,
+    });
+    return createRouter({
+      routeTree: root.addChildren([ai]),
+      history: createMemoryHistory({ initialEntries: ["/monitoring/ai"] }),
+    });
+  });
+  return <RouterProvider router={router} />;
+}
+
 async function mount({
   dark = false,
   assistant = false,
@@ -153,9 +178,9 @@ async function mount({
               Nova console test header
             </header>
             <Main fixed fluid className="min-h-0 p-0">
-              <MonitoringPageScroller>
-                <MonitoringAI />
-              </MonitoringPageScroller>
+              <div className="minimal-scrollbar min-h-0 w-full flex-1 overflow-y-auto">
+                <RoutedMonitoringAI />
+              </div>
             </Main>
           </div>
           {assistant && (
@@ -189,7 +214,7 @@ describe("AI Monitoring", () => {
       .not.toBeInTheDocument();
     await expect.poll(() => document.activeElement === trigger).toBe(true);
     await userEvent.keyboard("{Tab}");
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Source");
+    await expect.element(view.getByRole("button", {name:"Export", exact:true})).toHaveFocus();
     const focused = getComputedStyle(document.activeElement!);
     expect(
       focused.boxShadow !== "none" || focused.outlineStyle !== "none",
@@ -387,7 +412,7 @@ describe("AI Monitoring", () => {
       .toBeVisible();
     await failed.getByRole("button", { name: "Retry" }).click();
     await expect
-      .element(failed.getByRole("heading", { name: "Daily token usage" }))
+      .element(failed.getByRole("heading", { name: "Daily tokens" }))
       .toBeVisible();
     await failed.unmount();
     client.clear();
@@ -399,7 +424,7 @@ describe("AI Monitoring", () => {
       .element(denied.getByText("Administrator access required"))
       .toBeVisible();
     await expect
-      .element(denied.getByRole("heading", { name: "Daily token usage" }))
+      .element(denied.getByRole("heading", { name: "Daily tokens" }))
       .not.toBeInTheDocument();
   });
 
@@ -448,7 +473,8 @@ describe("AI Monitoring", () => {
   ])(
     "contains long content at $width px (dark=$dark, assistant=$assistant)",
     async ({ width, dark, assistant }) => {
-      await page.viewport(width, 800);
+      // The compact layout (P10b) is shorter; a shorter phone still has to scroll it.
+      await page.viewport(width, width < 640 ? 560 : 800);
       const view = await mount({ dark, assistant });
       await expect
         .element(view.getByText("83.3%", { exact: true }))

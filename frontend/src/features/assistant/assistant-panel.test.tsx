@@ -1,9 +1,23 @@
+import "@/styles/index.css";
 import { page } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { AssistantPanel } from "./assistant-panel";
 
 describe("AssistantPanel", () => {
+  it("draws the phone header: Astro, what it looks at and as which role", async () => {
+    await page.viewport(390, 844);
+    const { getByRole, getByText } = await render(
+      <AssistantPanel open onOpenChange={() => {}} title="orders_by_region.sql" activeRole="ANALYST" onNewChat={() => {}} />,
+    );
+    await expect.element(getByRole("dialog", { name: "Astro" })).toBeInTheDocument();
+    const newChat = getByRole("button", { name: "New chat" }).element();
+    expect(newChat.getBoundingClientRect().width).toBe(44);
+    expect(newChat.querySelector("svg")?.getBoundingClientRect().width).toBe(20);
+    await expect.element(getByText("Astro", { exact: true }).last()).toBeVisible();
+    await expect.element(getByText("Looking at orders_by_region.sql · ANALYST")).toBeInTheDocument();
+  });
+
   it("renders nothing inline when closed", async () => {
     const { container } = await render(
       <AssistantPanel open={false} onOpenChange={() => {}} />,
@@ -17,7 +31,7 @@ describe("AssistantPanel", () => {
       const { getByRole } = await render(
         <AssistantPanel open onOpenChange={() => {}} />,
       );
-      const panel = getByRole("complementary", { name: "Neva" });
+      const panel = getByRole("complementary", { name: "Astro" });
       await expect.element(panel).toBeInTheDocument();
     } finally {
       await page.viewport(375, 800);
@@ -28,7 +42,7 @@ describe("AssistantPanel", () => {
     const { getByText, getByRole } = await render(
       <AssistantPanel open onOpenChange={() => {}} />,
     );
-    await expect.element(getByText("How can I help you with Nova?")).toBeInTheDocument();
+    await expect.element(getByText(/^I'm Astro\./)).toBeInTheDocument();
     await expect
       .element(getByRole("button", { name: "Close assistant" }))
       .toBeInTheDocument();
@@ -41,7 +55,7 @@ describe("AssistantPanel", () => {
       </AssistantPanel>,
     );
     await expect.element(getByText("SELECT 1")).toBeInTheDocument();
-    expect(container.textContent).not.toContain("How can I help you with Nova?");
+    expect(container.textContent).not.toContain("I'm Astro.");
   });
 
   it("submits a trimmed message and clears the composer", async () => {
@@ -53,7 +67,7 @@ describe("AssistantPanel", () => {
         onSendMessage={onSendMessage}
       />,
     );
-    const field = getByPlaceholder("Ask a question or describe a query");
+    const field = getByPlaceholder("Ask about this page, your data or SQL");
     await field.fill("  how many rows?  ");
     await getByRole("button", { name: "Send message" }).click();
 
@@ -73,7 +87,7 @@ describe("AssistantPanel", () => {
     const send = getByRole("button", { name: "Send message" });
     await expect.element(send).toBeDisabled();
 
-    await getByPlaceholder("Ask a question or describe a query").fill("   ");
+    await getByPlaceholder("Ask about this page, your data or SQL").fill("   ");
     await expect.element(send).toBeDisabled();
     expect(onSendMessage).not.toHaveBeenCalled();
   });
@@ -87,40 +101,64 @@ describe("AssistantPanel", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("labels the header with the given title instead of the default", async () => {
-    const { getByText } = await render(
+  it("names the file Astro is looking at and asks about it", async () => {
+    // The desktop header; a phone draws the P8 header (tested below).
+    await page.viewport(1440, 900);
+    const { getByText, getByPlaceholder } = await render(
       <AssistantPanel open onOpenChange={() => {}} title="sales.sql" />,
     );
-    await expect.element(getByText("sales.sql")).toBeInTheDocument();
+    await expect.element(getByText("Looking at sales.sql")).toBeInTheDocument();
+    await expect.element(getByText("Astro · sales.sql")).toBeInTheDocument();
+    await expect
+      .element(getByPlaceholder("Ask about this file, your data or SQL"))
+      .toBeInTheDocument();
   });
 
-  it("renders a seamless header without a bottom divider", async () => {
+  it("titles the header New chat until the conversation has a title", async () => {
     await page.viewport(1440, 900);
     try {
       const { getByRole } = await render(
         <AssistantPanel open onOpenChange={() => {}} />,
       );
-      const header = getByRole("heading", { name: "Neva" }).element()
-        .parentElement as HTMLElement;
-      expect(header.className).not.toContain("border-b");
+      await expect
+        .element(getByRole("heading", { name: "New chat" }))
+        .toBeInTheDocument();
     } finally {
       await page.viewport(375, 800);
     }
   });
 
-  it("uses the Nova mark in the header", async () => {
+  it("separates the 52 px header from the transcript with a divider", async () => {
+    await page.viewport(1440, 900);
+    try {
+      const { getByRole } = await render(
+        <AssistantPanel open onOpenChange={() => {}} />,
+      );
+      const header = getByRole("button", { name: "Close assistant" })
+        .element()
+        .closest("[data-slot=assistant-header]") as HTMLElement;
+      expect(header.className).toContain("border-b");
+      expect(header.className).toContain("h-[52px]");
+    } finally {
+      await page.viewport(375, 800);
+    }
+  });
+
+  it("uses the Astro mark in the header", async () => {
     await render(
       <AssistantPanel open onOpenChange={() => {}} />,
     );
 
-    const logo = document.querySelector<HTMLImageElement>(
-      'img[src="/images/nova-mark-128.png"]',
+    const mark = document.querySelector<HTMLElement>(
+      "[data-slot=astro-mark]",
     );
-    expect(logo).not.toBeNull();
-    expect(logo?.getAttribute("aria-hidden")).toBe("true");
+    expect(mark).not.toBeNull();
+    expect(mark?.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector("[data-slot=logo-mark]")).toBeNull();
   });
 
-  it("gives every header action the same visual slot", async () => {
+  it("gives every desktop header action the same visual slot", async () => {
+    await page.viewport(1440, 900);
     const { getByRole } = await render(
       <AssistantPanel
         open
@@ -130,14 +168,22 @@ describe("AssistantPanel", () => {
     );
     const newChat = getByRole("button", { name: "New chat" }).element();
     const close = getByRole("button", { name: "Close assistant" }).element();
-    const protection = close.parentElement?.querySelector<HTMLElement>(
-      '[aria-label="Enterprise data protection"]',
-    );
 
-    expect(protection).not.toBeNull();
-    expect(protection?.classList.contains("size-9")).toBe(true);
-    expect(newChat.classList.contains("size-9")).toBe(true);
-    expect(close.classList.contains("size-9")).toBe(true);
+    // One 22 px ghost icon button for every header action (SPEC Icon button sm).
+    for (const el of [newChat, close]) {
+      expect(el.classList.contains("size-[22px]")).toBe(true);
+    }
+  });
+
+  it("states enterprise data protection under the title", async () => {
+    // The desktop header; a phone draws the P8 header (tested below).
+    await page.viewport(1440, 900);
+    const { getByLabelText } = await render(
+      <AssistantPanel open onOpenChange={() => {}} />,
+    );
+    await expect
+      .element(getByLabelText("Enterprise data protection"))
+      .toBeInTheDocument();
   });
 
   it("greets the signed-in user in the empty state", async () => {
@@ -191,7 +237,7 @@ describe("AssistantPanel", () => {
     await expect
       .element(getByText("Revenue is grouped by region."))
       .toBeInTheDocument();
-    expect(container.textContent).not.toContain("How can I help you with Nova?");
+    expect(container.textContent).not.toContain("I'm Astro.");
   });
 
   it("swaps Send for Stop while streaming and fires onStop", async () => {
@@ -296,5 +342,63 @@ describe("AssistantPanel", () => {
     } finally {
       await page.viewport(375, 800);
     }
+  });
+  describe("beside a workspace file (02b)", () => {
+    it("says it sees the file as the active role and keeps the composer to one row", async () => {
+      const { getByText, getByPlaceholder, getByRole } = await render(
+        <AssistantPanel
+          open
+          onOpenChange={() => {}}
+          title="orders_by_region.sql"
+          activeRole="ANALYST"
+          fileReview={{ change: null }}
+          onNewChat={() => {}}
+        />,
+      );
+      await expect.element(getByText("Sees this file · as ANALYST")).toBeInTheDocument();
+      const header = getByRole("button", { name: "Close assistant" })
+        .element()
+        .closest("[data-slot=assistant-header]") as HTMLElement;
+      expect(header.className).toContain("h-[50px]");
+      await expect.element(getByRole("button", { name: "New chat" })).toBeInTheDocument();
+      await expect.element(getByPlaceholder("Ask about this file")).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain("Astro can make mistakes");
+      expect(document.querySelector('[aria-label="Add file"]')).toBeNull();
+    });
+
+    it("shows the proposed change as a card whose Accept and Reject reach the editor review", async () => {
+      const onAccept = vi.fn();
+      const onReject = vi.fn();
+      const { getByRole, getByLabelText } = await render(
+        <AssistantPanel
+          open
+          onOpenChange={() => {}}
+          title="orders_by_region.sql"
+          fileReview={{
+            change: { fileName: "orders_by_region.sql", added: 2, removed: 1, onAccept, onReject },
+          }}
+          messages={[
+            {
+              message_id: "u1",
+              role: "user",
+              content: "Is this right for last quarter?",
+              tool_call: null,
+              created_at: "2026-12-05T00:00:00Z",
+              turn_state: "done",
+            },
+          ]}
+        />,
+      );
+      const card = getByLabelText("Astro's changes to orders_by_region.sql");
+      await expect.element(card).toHaveTextContent("+2");
+      await expect.element(card).toHaveTextContent("−1");
+      await getByRole("button", { name: "Accept" }).click();
+      await getByRole("button", { name: "Reject" }).click();
+      expect(onAccept).toHaveBeenCalledOnce();
+      expect(onReject).toHaveBeenCalledOnce();
+      const bubble = document.querySelector<HTMLElement>("[data-slot=user-bubble]");
+      // Questions are lake bubbles here, not the muted A2 bubble.
+      expect(bubble?.closest("[data-file-review]")?.className).toContain("[&_[data-slot=user-bubble]]:bg-lake");
+    });
   });
 });

@@ -1,18 +1,34 @@
 import { useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Ban,
-  Check,
-  ChevronRight,
-  Loader2,
-  ShieldAlert,
+  ChevronDown,
+  CircleCheck,
+  CircleDashed,
+  CircleStop,
+  CircleX,
+  ChartLine,
+  LoaderCircle,
+  Search,
+  ShieldCheck,
+  Terminal,
+  UserCog,
+  Wrench,
+  type LucideIcon,
 } from "lucide-react";
+import hljs from "highlight.js/lib/core";
+import sqlLanguage from "highlight.js/lib/languages/sql";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
-import type { ToolCallView, ToolCallStatus } from "./types";
+import type { TableBlock, ToolCallView, ToolCallStatus } from "./types";
+import { AstroResultGrid } from "./astro-result-grid";
+import { formatSeconds, useTicker } from "./thinking-block";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { PhoneToolCard } from "./phone-tool-card";
 
 const STATUS_LABEL: Record<ToolCallStatus, string> = {
+  queued: "Queued",
   pending: "Awaiting approval",
   approved: "Approved",
   denied: "Denied",
@@ -23,7 +39,7 @@ const STATUS_LABEL: Record<ToolCallStatus, string> = {
 };
 
 /** What each step is called for the person; internal names never show. */
-const TOOL_LABEL: Record<string, string> = {
+export const TOOL_LABEL: Record<string, string> = {
   query_execute: "Run query",
   semantic_query: "Query data",
   list_semantic_views: "List business views",
@@ -56,11 +72,35 @@ const TOOL_LABEL: Record<string, string> = {
   knowledge_withdraw: "Withdraw a definition suggestion",
 };
 
+if (!hljs.getLanguage("sql")) hljs.registerLanguage("sql", sqlLanguage);
+
+/** The tile icon for each kind of step (A3). */
+export const TOOL_ICON: Record<string, LucideIcon> = {
+  query_execute: Terminal,
+  semantic_query: Terminal,
+  semantic_view_query: Terminal,
+  query_mutate: Terminal,
+  validate_sql: ShieldCheck,
+  verify_query_repair: ShieldCheck,
+  catalog_search: Search,
+  search_knowledge: Search,
+  ai_search: Search,
+  web_search: Search,
+  data_to_chart: ChartLine,
+  inspect_role_access: UserCog,
+  grant_role_access: UserCog,
+  provision_user: UserCog,
+};
+
 export type ToolCallDecision = {
   toolCallId: string;
   decision: "approve" | "deny";
   secureInput?: { password: string };
   uploadFile?: File;
+  /** A3b: "Always allow read-only queries in this conversation" was ticked. */
+  alwaysAllowReadOnly?: boolean;
+  /** P9: "Allow for this chat", for the sources this read-only call reads. */
+  forChat?: boolean;
 };
 
 export type ToolCallCardProps = {
@@ -70,17 +110,91 @@ export type ToolCallCardProps = {
   onDecide?: (decision: ToolCallDecision) => void;
   /** Disables the controls while a decision is in flight. */
   busy?: boolean;
+  /** The panel's clock for this call (ms since epoch); absent on a restored card. */
+  startedAt?: number;
+  endedAt?: number;
+  /** The latest progress line of a running call. */
+  progress?: string;
+  /** The rows this call returned, shown as Output when the card is opened. */
+  output?: TableBlock;
+  /** The active role and where the call runs ("default_catalog.sales_db"). */
+  role?: string | null;
+  runsOn?: string | null;
+  /** Stops the turn this call belongs to. */
+  onStop?: () => void;
+  /** Astro ran this failed call again (A3b), with the new call's reason when it gave one. */
+  retried?: { purpose?: string };
 };
 
-export function ToolCallCard({
+/** The query tools whose card names the table and the role it runs as. */
+const QUERY_TOOLS = new Set(["query_execute", "query_mutate", "semantic_query", "semantic_view_query"]);
+
+/** The first table a statement reads, e.g. "sales_db.orders". */
+export function sqlTarget(sql: string): string | null {
+  const match = sql.match(/\b(?:FROM|INTO|UPDATE|TABLE)\s+([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*){0,2})/i);
+  return match?.[1] ?? null;
+}
+
+/** "sales_db.orders · as ANALYST": what a call touches and as whom (RULES §10d). */
+export function toolTarget(toolCall: ToolCallView, role?: string | null): string | null {
+  if (QUERY_TOOLS.has(toolCall.tool_name)) {
+    const table = sqlTarget(toolCall.sql_preview);
+    if (!table) return toolCall.sql_preview.trim().split("\n")[0]?.slice(0, 80) || toolCall.purpose || null;
+    const extra =
+      toolCall.status === "pending"
+        ? toolCall.purpose
+        : toolCall.status === "failed"
+          ? null
+          : role
+            ? `as ${role}`
+            : null;
+    return [table, extra].filter(Boolean).join(" · ");
+  }
+  return toolCall.result_summary || toolCall.purpose || null;
+}
+
+const SCALE: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
+/** The share done from "Scanning 1.2M of 3.1M rows", or null when the line has no "x of y". */
+export function progressShare(text: string | undefined): number | null {
+  const match = text?.match(/([\d.,]+)\s*([KMB])?\s+of\s+([\d.,]+)\s*([KMB])?/i);
+  if (!match) return null;
+  const value = (n: string, unit?: string) => Number(n.replace(/,/g, "")) * (unit ? SCALE[unit.toUpperCase()] : 1);
+  const done = value(match[1], match[2]);
+  const total = value(match[3], match[4]);
+  return total > 0 ? Math.min(1, Math.max(0, done / total)) : null;
+}
+
+/**
+ * One step of a run. A phone draws the P8 card and asks for approval in the
+ * P9 sheet; a step that needs a password or a file keeps the full card.
+ */
+export function ToolCallCard(props: ToolCallCardProps) {
+  const phone = useIsMobile();
+  const secureInput =
+    props.toolCall.tool_name === "provision_user" || props.toolCall.tool_name === "call_ui_operation";
+  return phone && !secureInput ? <PhoneToolCard {...props} /> : <WorkStepCard {...props} />;
+}
+
+function WorkStepCard({
   toolCall,
   toolCallId,
   onDecide,
   busy,
+  startedAt,
+  endedAt,
+  progress,
+  output,
+  role,
+  runsOn,
+  onStop,
+  retried,
 }: ToolCallCardProps) {
   const [showDetails, setShowDetails] = useState(false);
+  const [alwaysAllow, setAlwaysAllow] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const running = toolCall.status === "running" || toolCall.status === "approved";
+  const now = useTicker(running && startedAt !== undefined);
   const needsPassword = toolCall.tool_name === "provision_user";
   const needsFile =
     toolCall.tool_name === "call_ui_operation" &&
@@ -92,7 +206,9 @@ export function ToolCallCard({
     toolCall.status === "pending" && Boolean(onDecide && toolCallId);
   const detailsVisible = toolCall.status === "pending" || showDetails;
   const title =
-    TOOL_LABEL[toolCall.tool_name] ?? "Work step";
+    toolCall.classification === "session_change"
+      ? "Change role"
+      : TOOL_LABEL[toolCall.tool_name] ?? toolCall.display_name ?? "Work step";
 
   const decide = (decision: "approve" | "deny") => {
     if (!toolCallId) return;
@@ -128,104 +244,215 @@ export function ToolCallCard({
       ...(decision === "approve" && needsFile && uploadFile
         ? { uploadFile }
         : {}),
+      ...(decision === "approve" && alwaysAllow && toolCall.classification === "read_only"
+        ? { alwaysAllowReadOnly: true }
+        : {}),
     });
     if (passwordField) passwordField.value = "";
     if (fileField) fileField.value = "";
   };
 
+  const head = STATUS_HEAD[toolCall.status];
+  const ToolIcon =
+    toolCall.classification === "session_change" ? UserCog : TOOL_ICON[toolCall.tool_name] ?? Wrench;
+  const quiet = toolCall.status === "denied" || toolCall.status === "cancelled";
+  const looksLikeSql = /^\s*(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CREATE|DROP|ALTER|GRANT|REVOKE|USE|SHOW|EXPLAIN|TRUNCATE)\b/i.test(
+    toolCall.sql_preview,
+  );
+  const target = toolTarget(toolCall, role);
+  const elapsed =
+    startedAt !== undefined ? formatSeconds((endedAt ?? now) - startedAt) : null;
+  const time = running && elapsed ? elapsed.replace(/\.\d s$/, " s") : elapsed;
+  const share = running ? progressShare(progress) : null;
+  const rows = output?.rows.length ?? 0;
+  const outputMeta = output
+    ? [`${rows} row${rows === 1 ? "" : "s"}`, elapsed].filter(Boolean).join(" · ")
+    : null;
+  const runsAs = role
+    ? `Runs as ${role}${runsOn ? ` on ${runsOn}` : ""}.`
+    : "Runs as your active role.";
+
   return (
+    // A3: one card per call. Radius 10; amber edge while it waits for
+    // approval, red when it failed.
     <div
       data-slot="tool-call-card"
       data-classification={toolCall.classification}
+      data-status={toolCall.status}
       className={cn(
-        "min-w-0 border-l pl-3 text-xs text-muted-foreground",
-        toolCall.status === "failed" && "border-destructive/60",
+        "min-w-0 overflow-hidden rounded-lg border bg-surface",
+        toolCall.status === "pending"
+          ? "border-status-warning"
+          : toolCall.status === "failed"
+            ? "border-status-danger"
+            : "border-border",
       )}
     >
-      <div className="flex min-h-11 min-w-0 items-center gap-1.5 sm:min-h-7">
-        {toolCall.status === "running" ? (
-          <Loader2
-            aria-hidden="true"
-            className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-          />
-        ) : toolCall.status === "failed" ? (
-          <AlertTriangle
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-destructive"
-          />
-        ) : toolCall.status === "done" ? (
-          <Check
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-success-strong"
-          />
-        ) : null}
-        <span className="shrink-0 font-medium text-foreground">{title}</span>
-        <span aria-hidden="true">·</span>
+      <div className="flex min-h-[38px] min-w-0 items-center gap-2 ps-2 pe-2.5">
         <span
-          className={cn(
-            "shrink-0",
-            toolCall.status === "failed" && "text-destructive",
-          )}
+          aria-hidden="true"
+          className="grid size-[22px] shrink-0 place-items-center rounded-sm bg-subtle text-ink-secondary"
         >
-          {STATUS_LABEL[toolCall.status]}
+          <ToolIcon className="size-3" />
         </span>
-        {toolCall.status !== "pending" ? (
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span
+            className={cn(
+              "truncate type-body-medium",
+              quiet ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {title}
+          </span>
+          {target ? (
+            <span className="truncate type-caption text-muted-foreground">
+              {target}
+            </span>
+          ) : null}
+        </div>
+        {head.badge ? (
+          <StatusBadge tone={head.badge}>{STATUS_LABEL[toolCall.status]}</StatusBadge>
+        ) : (
+          <span className="flex shrink-0 items-center gap-1.5 type-caption text-muted-foreground tabular-nums">
+            {head.icon ? (
+              <head.icon
+                aria-hidden="true"
+                className={cn(
+                  "size-[13px] shrink-0",
+                  head.tone,
+                  running && "animate-spin motion-reduce:animate-none",
+                )}
+              />
+            ) : null}
+            <span>{time ?? STATUS_LABEL[toolCall.status]}</span>
+            {time ? <span className="sr-only">{STATUS_LABEL[toolCall.status]}</span> : null}
+          </span>
+        )}
+        {running && onStop ? (
           <button
             type="button"
-            aria-label={`${detailsVisible ? "Hide" : "Show"} ${title} details`}
-            aria-expanded={detailsVisible}
-            onClick={() => setShowDetails((value) => !value)}
-            className="ml-auto inline-flex size-11 shrink-0 items-center justify-center rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-8"
+            aria-label={`Stop ${title}`}
+            onClick={onStop}
+            className="grid size-[22px] shrink-0 place-items-center rounded-sm border border-border hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:size-11"
           >
-            <ChevronRight
-              aria-hidden="true"
-              className={cn(
-                "size-3.5 transition-transform",
-                detailsVisible && "rotate-90",
-              )}
-            />
+            <span aria-hidden="true" className="size-2 rounded-[2px] bg-ink-secondary" />
           </button>
         ) : null}
+        <button
+          type="button"
+          aria-label={`${detailsVisible ? "Hide" : "Show"} ${title} details`}
+          aria-expanded={detailsVisible}
+          disabled={toolCall.status === "pending"}
+          onClick={() => setShowDetails((value) => !value)}
+          className="-me-1 grid size-[22px] shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:hover:bg-transparent max-sm:size-11"
+        >
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "size-3 transition-transform motion-reduce:transition-none",
+              detailsVisible && "rotate-180",
+            )}
+          />
+        </button>
       </div>
 
-      {detailsVisible ? (
-        <div className="mt-1.5 space-y-1.5">
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground">
-            {toolCall.sql_preview}
-          </pre>
+      {running && progress ? (
+        <div className="flex flex-col gap-1.5 pe-2.5 pb-2.5 ps-[38px]">
+          <div
+            role="progressbar"
+            aria-label={`${title} progress`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={share === null ? undefined : Math.round(share * 100)}
+            className="h-1 overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className={cn("h-full rounded-full bg-lake", share === null && "w-1/3 animate-pulse motion-reduce:animate-none")}
+              style={share === null ? undefined : { width: `${share * 100}%` }}
+            />
+          </div>
+          <p className="type-caption text-muted-foreground">{progress}</p>
         </div>
       ) : null}
 
-      {isDecidable && toolCall.classification !== "read_only" ? (
-        <p className="mt-1.5 flex items-center gap-1.5 text-warning-strong">
-          <ShieldAlert aria-hidden="true" className="size-3.5 shrink-0" />
-          {toolCall.classification === "session_change"
-            ? "This statement changes your active role and requires approval."
-            : "This statement changes data. It is never covered by an always-allow grant."}
-        </p>
+      {detailsVisible ? (
+        <>
+          <div className="flex h-[22px] items-center gap-1.5 border-t border-border px-2.5">
+            <span className="flex-1 type-caption-medium text-muted-foreground">Input</span>
+            {looksLikeSql ? (
+              <span className="type-caption text-muted-foreground">SQL</span>
+            ) : null}
+          </div>
+          <pre className="max-h-48 overflow-auto bg-subtle px-3 py-1.5 font-mono text-[11px] leading-[18px] whitespace-pre-wrap break-words text-foreground">
+            {looksLikeSql ? (
+              <code
+                className="hljs font-mono"
+                // highlight.js escapes the preview; only its own spans are added.
+                dangerouslySetInnerHTML={{
+                  __html: hljs.highlight(toolCall.sql_preview, { language: "sql" }).value,
+                }}
+              />
+            ) : (
+              toolCall.sql_preview
+            )}
+          </pre>
+          {output ? (
+            <>
+              <div className="flex h-[22px] items-center gap-1.5 border-t border-border px-2.5">
+                <span className="flex-1 type-caption-medium text-muted-foreground">Output</span>
+                <span className="type-caption text-muted-foreground tabular-nums">{outputMeta}</span>
+              </div>
+              <AstroResultGrid columns={output.columns} rows={output.rows.slice(0, 20)} label={`${title} output`} />
+            </>
+          ) : toolCall.result_summary && !running && toolCall.status !== "pending" ? (
+            <>
+              <div className="flex h-[22px] items-center border-t border-border px-2.5">
+                <span className="type-caption-medium text-muted-foreground">Output</span>
+              </div>
+              <p className="px-2.5 pb-2 type-caption text-ink-secondary">{toolCall.result_summary}</p>
+            </>
+          ) : null}
+        </>
       ) : null}
 
-      {toolCall.result_summary ? (
-        <p className="mt-1 text-muted-foreground">{toolCall.result_summary}</p>
-      ) : null}
-
-      {toolCall.error ? (
-        <p
-          role="alert"
-          className="mt-1 flex items-start gap-1.5 text-destructive"
-        >
-          <AlertTriangle
-            aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0"
-          />
-          {toolCall.error}
-        </p>
+      {toolCall.error || (retried && toolCall.status === "failed") ? (
+        <div className="flex flex-col gap-1 border-t border-border bg-status-danger-bg px-2.5 py-2">
+          {toolCall.error ? (
+            <p role="alert" className="type-caption text-status-danger">
+              {toolCall.error}
+            </p>
+          ) : null}
+          {retried ? (
+            <p className="type-caption text-ink-secondary">
+              {retried.purpose
+                ? `Astro retried with ${retried.purpose.replace(/\.$/, "")}.`
+                : "Astro retried this step."}
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       {isDecidable ? (
-        <div className="mt-2 space-y-2">
+        <div className="flex flex-col gap-2.5 border-t border-border p-2.5">
+          <p className="type-caption text-ink-secondary">
+            {toolCall.classification === "read_only"
+              ? `Read-only. ${runsAs}`
+              : toolCall.classification === "session_change"
+                ? "This statement changes your active role and requires approval."
+                : "This statement changes data. It always asks before it runs."}
+          </p>
+          {toolCall.classification === "read_only" ? (
+            <label className="flex min-h-4 items-center gap-2 type-caption text-ink-secondary max-sm:min-h-11">
+              <Checkbox
+                checked={alwaysAllow}
+                disabled={busy}
+                onCheckedChange={(value) => setAlwaysAllow(value === true)}
+              />
+              Always allow read-only queries in this conversation
+            </label>
+          ) : null}
           {needsPassword ? (
-            <label className="block space-y-1.5 text-xs text-muted-foreground">
+            <label className="flex flex-col gap-1.5 type-caption text-ink-secondary">
               Password for the new user
               <Input
                 ref={passwordRef}
@@ -238,7 +465,7 @@ export function ToolCallCard({
             </label>
           ) : null}
           {needsFile ? (
-            <label className="block space-y-1.5 text-xs text-muted-foreground">
+            <label className="flex flex-col gap-1.5 type-caption text-ink-secondary">
               File to upload
               <Input
                 ref={fileRef}
@@ -249,26 +476,24 @@ export function ToolCallCard({
               />
             </label>
           ) : null}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-end gap-1.5">
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="min-h-11 sm:min-h-0"
+              variant="secondary"
+              className="max-sm:h-11"
               disabled={busy}
               onClick={() => decide("deny")}
             >
-              <Ban aria-hidden="true" className="size-4" />
               Deny
             </Button>
             <Button
               type="button"
               size="sm"
-              className="min-h-11 sm:min-h-0"
+              className="max-sm:h-11"
               disabled={busy}
               onClick={() => decide("approve")}
             >
-              <Check aria-hidden="true" className="size-4" />
               Allow
             </Button>
           </div>
@@ -277,3 +502,18 @@ export function ToolCallCard({
     </div>
   );
 }
+
+/** The head's right side per status (A3, A8 tool call states). */
+const STATUS_HEAD: Record<
+  ToolCallStatus,
+  { icon?: LucideIcon; tone?: string; badge?: "warning" | "neutral" }
+> = {
+  queued: { icon: CircleDashed, tone: "text-disabled" },
+  pending: { badge: "warning" },
+  denied: { badge: "neutral" },
+  approved: { icon: LoaderCircle, tone: "text-lake" },
+  running: { icon: LoaderCircle, tone: "text-lake" },
+  done: { icon: CircleCheck, tone: "text-status-success" },
+  failed: { icon: CircleX, tone: "text-status-danger" },
+  cancelled: { icon: CircleStop, tone: "text-muted-foreground" },
+};

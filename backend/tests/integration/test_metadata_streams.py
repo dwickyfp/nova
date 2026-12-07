@@ -664,3 +664,15 @@ async def test_import_keeps_legacy_rows_only_under_maintenance(streams):
                 "stream_id": stream_id, "source_database": "sales", "source_name": "orders",
                 "source_id": "legacy-src", "owner_role": "ANALYST", "cursor_epoch": 3,
                 "cursor_sequence": 0, "status": "DROPPED"})
+
+
+async def test_changes_in_ranges_counts_each_commit_once(streams):
+    """Typed bigint arrays (no server-side cast): overlapping ranges count a commit once."""
+    source = await ready_source(streams, commits=3)
+    async with streams.transaction(read_only=True) as (repo, _):
+        source_id = source["source_id"]
+        assert await repo.changes_in_ranges(source_id, [(0, 2)]) == 2
+        assert await repo.changes_in_ranges(source_id, [(0, 2), (1, 3)]) == 3
+        assert await repo.changes_in_ranges(source_id, [(3, 3)]) == 0
+        assert await repo.changes_in_ranges(source_id, [(2**40, 2**41)]) == 0
+        assert await repo.changes_in_ranges(source_id, []) == 0

@@ -44,7 +44,7 @@ REGISTRY_READER = service_actor("ai")
 
 _PROVIDER_FIELDS = (
     "id", "name", "type", "endpoint", "default_params", "is_active", "created_at",
-    "created_by", "has_api_key", "api_key_masked",
+    "created_by", "has_api_key", "api_key_masked", "agents_enabled", "sql_functions_enabled",
 )
 _MODEL_FIELDS = (
     "id", "provider_id", "name", "display_name", "type", "max_tokens", "logical_alias",
@@ -133,6 +133,8 @@ class AIService:
             encrypted_api_key=_api_key_ciphertext(data.get("api_key")),
             default_params=_params_text(data.get("default_params")),
             is_active=True,
+            agents_enabled=bool(data.get("agents_enabled", True)),
+            sql_functions_enabled=bool(data.get("sql_functions_enabled", True)),
         )
         async with metadata_scope(actor) as connection:
             change = await AIConfigurationService(connection).create_provider(
@@ -164,6 +166,10 @@ class AIService:
                     else _params_text(params)
                 ),
                 is_active=bool(data.get("is_active", existing["is_active"] is not False)),
+                agents_enabled=bool(data.get("agents_enabled", existing["agents_enabled"])),
+                sql_functions_enabled=bool(
+                    data.get("sql_functions_enabled", existing["sql_functions_enabled"])
+                ),
             )
             change = await AIConfigurationService(connection).replace_provider(
                 provider_id, definition, expected_revision=existing["metadata_revision"],

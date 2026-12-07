@@ -404,6 +404,7 @@ async def test_adding_a_chart_commits_a_revision_in_the_dashboards_workspace(doc
         chart.chart_id for _, chart in docs.created
     }
     assert docs.applied[0].expected_revision == 1
+    assert docs.applied[0].origin == "astro"  # D10b: Version history lists it under By Astro
     assert not _leaks(outcome.summary, json.dumps(outcome.data, default=str))
 
 

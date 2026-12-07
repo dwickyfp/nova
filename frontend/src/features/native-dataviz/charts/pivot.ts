@@ -117,6 +117,10 @@ function matches(format: ConditionalFormat, value: number): boolean {
     case 'lt': return value < target
     case 'lte': return value <= target
     case 'eq': return value === target
+    case 'between': {
+      const maximum = Number(format.maximum?.value)
+      return Number.isFinite(maximum) && value >= target && value <= maximum
+    }
     default: return false
   }
 }
@@ -132,6 +136,13 @@ export function ranges(values: { field_id: string | null; value: number | null }
   return out
 }
 
+/** A KPI card's rules run top to bottom and the first match wins (LakeSpace D14). */
+export function firstRule(formats: readonly ConditionalFormat[] | undefined, fieldId: string | null,
+  value: number | null): ConditionalFormat | undefined {
+  if (!formats?.length || fieldId === null || value === null) return undefined
+  return formats.find(format => format.field_id === fieldId && format.kind === 'rule' && matches(format, value))
+}
+
 /** The last rule for this field that the value passes; it decides the cell's highlight. */
 export function matchedRule(formats: readonly ConditionalFormat[] | undefined, fieldId: string | null,
   value: number | null): ConditionalFormat | undefined {
@@ -140,24 +151,29 @@ export function matchedRule(formats: readonly ConditionalFormat[] | undefined, f
 }
 
 const RULE_WORDS: Record<NonNullable<ConditionalFormat['operator']>, string> = {
-  gt: 'above', gte: 'at least', lt: 'below', lte: 'at most', eq: 'equal to',
+  gt: 'above', gte: 'at least', lt: 'below', lte: 'at most', eq: 'equal to', between: 'from',
 }
 
 /** What a highlight means in words, for people who cannot tell it by colour. */
 export function ruleMeaning(rule: ConditionalFormat, format: (value: number) => string): string {
   const target = Number(rule.value?.value)
   const words = rule.operator ? RULE_WORDS[rule.operator] : null
-  return words && Number.isFinite(target) ? `Highlighted: ${words} ${format(target)}` : 'Highlighted'
+  if (!words || !Number.isFinite(target)) return 'Highlighted'
+  const maximum = Number(rule.maximum?.value)
+  if (rule.operator === 'between' && Number.isFinite(maximum)) return `Highlighted: from ${format(target)} to ${format(maximum)}`
+  return `Highlighted: ${words} ${format(target)}`
 }
 
 /** The cell's shading from the chart's formats: a matching rule wins over a scale. */
 export function cellStyle(formats: readonly ConditionalFormat[] | undefined, fieldId: string | null, value: number | null,
-  range?: { min: number; max: number }): { backgroundColor?: string; fontWeight?: number } | undefined {
+  range?: { min: number; max: number }): { backgroundColor?: string; fontWeight?: number; color?: string } | undefined {
   if (!formats?.length || fieldId === null || value === null) return undefined
   const own = formats.filter(format => format.field_id === fieldId)
   const rule = matchedRule(own, fieldId, value)
   // Weight and the cell's marker carry the meaning without colour.
-  if (rule) return { backgroundColor: `color-mix(in oklab, ${TONES[rule.tone ?? 'accent']} 22%, transparent)`, fontWeight: 600 }
+  // A rule that colours the value leaves the cell unshaded, as a change column reads (+9.2% green, −1.3% red).
+  if (rule && rule.effect && rule.effect !== 'fill') return { color: TONES[rule.tone ?? 'accent'] }
+  if (rule) return { backgroundColor: `color-mix(in oklab, ${TONES[rule.tone ?? 'accent']} 22%, transparent)`, fontWeight: 500 }
   const scale = own.find(format => format.kind === 'scale')
   if (!scale || !range) return undefined
   const share = range.max > range.min ? (value - range.min) / (range.max - range.min) : 1

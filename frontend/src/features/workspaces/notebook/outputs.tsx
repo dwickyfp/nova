@@ -1,39 +1,25 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Binary,
-  Braces,
-  Calendar,
-  CalendarClock,
-  CaseSensitive,
-  ChevronRight,
-  CircleDashed,
-  Clock,
-  Copy,
-  Download,
-  Hash,
-  ToggleLeft,
-  type LucideIcon,
-} from "lucide-react";
+import { ChartColumn, ChevronRight, Copy, Download, Table2 } from "./icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/features/assistant/markdown";
 import { readToken } from "@/lib/read-token";
 import { cn } from "@/lib/utils";
 import { ChartVisualization } from "../chart-visualization";
+import { ResultGrid } from "../result-grid";
 import type { QueryResponse } from "../types";
 import {
-  columnKind,
-  formatCell,
   framePage,
   needsScripts,
   OUTPUT_FRAME,
-  type ColumnKind,
 } from "./helpers";
 import type { CellOutput, TablePayload } from "./types";
 
+type GridCell = string | number | boolean | null;
+
 const ORIGIN_LABEL: Record<string, string> = {
   local_duckdb: "Computed in DuckDB",
-  nova: "Computed by Nova",
+  nova: "Computed by LakeSpace",
   python_memory: "Python data in memory",
 };
 
@@ -70,6 +56,32 @@ const TableOutput = memo(function TableOutput({
   actions?: React.ReactNode;
 }) {
   const [view, setView] = useState<"table" | "chart">("table");
+  const [sort, setSort] = useState<{ column: number; direction: "asc" | "desc" } | null>(null);
+  const gridRows = useMemo(
+    () =>
+      table.rows.map((row) =>
+        row.map((value): GridCell =>
+          value === undefined || value === null
+            ? null
+            : typeof value === "object"
+              ? String(value)
+              : (value as GridCell),
+        ),
+      ),
+    [table.rows],
+  );
+  const sortedRows = useMemo(() => {
+    if (!sort) return gridRows;
+    const factor = sort.direction === "asc" ? 1 : -1;
+    return [...gridRows].sort((a, b) => {
+      const left = a[sort.column];
+      const right = b[sort.column];
+      if (left === right) return 0;
+      if (left === null) return 1;
+      if (right === null) return -1;
+      return (left < right ? -1 : 1) * factor;
+    });
+  }, [gridRows, sort]);
   const chartInput = useMemo(
     () =>
       ({
@@ -96,133 +108,95 @@ const TableOutput = memo(function TableOutput({
     URL.revokeObjectURL(url);
   }
 
+  const iconButton =
+    "size-[22px] bg-surface/90 shadow-xs [&_svg:not([class*='size-'])]:size-[13px]";
+  const note = table.truncated || (table.total_rows != null && table.total_rows !== table.rows.length);
+
+  // Frame 03: a result is the grid alone, in a bordered frame (radius 8) that
+  // hugs its columns. Row count and time sit in the cell header; the view
+  // switch and copy/download show on hover or focus, over the grid's corner.
   return (
-    <div className="rounded-md border border-surface-border bg-card">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-surface-border px-3 py-2">
-        <div
-          role="tablist"
-          aria-label="Result view"
-          className="flex rounded-md bg-muted p-0.5"
+    <div className="group/table relative flex max-w-full flex-col gap-1 self-start">
+      <div
+        className="absolute top-1 right-1 z-10 flex items-center gap-1 rounded-md opacity-0 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100"
+        title={ORIGIN_LABEL[table.origin] ?? "Result"}
+      >
+        {name ? <span className="sr-only">{name}</span> : null}
+        {actions}
+        <Button
+          size="icon-sm"
+          variant="secondary"
+          className={iconButton}
+          aria-label={view === "table" ? "Show as a chart" : "Show as a table"}
+          aria-pressed={view === "chart"}
+          title={view === "table" ? "Show as a chart" : "Show as a table"}
+          onClick={() => setView(view === "table" ? "chart" : "table")}
         >
-          {(["table", "chart"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              role="tab"
-              aria-selected={view === mode}
-              onClick={() => setView(mode)}
-              className={cn(
-                "rounded px-2.5 py-1 text-xs transition-colors",
-                view === mode
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {mode === "table" ? "Table" : "Chart"}
-            </button>
-          ))}
-        </div>
-        {name ? <span className="font-mono text-xs text-foreground">{name}</span> : null}
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {rowCountLabel(table)}
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {ORIGIN_LABEL[table.origin] ?? "Result"}
-        </span>
-        <div className="ml-auto flex items-center gap-1">
-          {actions}
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-7 text-muted-foreground"
-            aria-label="Copy rows as CSV"
-            title="Copy rows as CSV"
-            onClick={() => {
-              void navigator.clipboard.writeText(toCsv(table));
-              toast.success("Rows copied");
-            }}
-          >
-            <Copy className="size-3.5" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-7 text-muted-foreground"
-            aria-label="Download rows as CSV"
-            title="Download rows as CSV"
-            onClick={download}
-          >
-            <Download className="size-3.5" />
-          </Button>
-        </div>
+          {view === "table" ? <ChartColumn /> : <Table2 />}
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="secondary"
+          className={iconButton}
+          aria-label="Copy rows as CSV"
+          title="Copy rows as CSV"
+          onClick={() => {
+            void navigator.clipboard.writeText(toCsv(table));
+            toast.success("Rows copied");
+          }}
+        >
+          <Copy />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="secondary"
+          className={iconButton}
+          aria-label="Download rows as CSV"
+          title="Download rows as CSV"
+          onClick={download}
+        >
+          <Download />
+        </Button>
       </div>
       {view === "table" ? (
-        <div className="max-h-96 overflow-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead className="sticky top-0 z-10 bg-card">
-              <tr>
-                {table.schema.map((column) => {
-                  const kind = columnKind(column.type);
-                  const Icon = KIND_ICON[kind];
-                  return (
-                    <th
-                      key={column.name}
-                      scope="col"
-                      title={column.type}
-                      className={cn(
-                        "border-r border-b border-surface-border px-3 py-2 align-bottom font-medium whitespace-nowrap last:border-r-0",
-                        kind === "number" ? "text-right" : "text-left",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1.5 text-foreground",
-                          kind === "number" && "flex-row-reverse",
-                        )}
-                      >
-                        <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span>{column.name}</span>
-                        <span className="sr-only">({column.type})</span>
-                      </span>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody className="viz-numerals">
-              {table.rows.map((row, rowIndex) => (
-                <tr key={rowIndex} className="hover:bg-surface-1">
-                  {row.map((value, columnIndex) => (
-                    <td
-                      key={columnIndex}
-                      className={cn(
-                        "max-w-80 truncate border-r border-b border-surface-border px-3 py-1.5 whitespace-nowrap last:border-r-0",
-                        typeof value === "number" && "text-right tabular-nums",
-                        value === null && "text-muted-foreground",
-                      )}
-                      title={value === null ? "null" : String(value)}
-                    >
-                      {formatCell(value)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        // Frame 03: the grid's own width is its column minimum, so the frame
+        // hugs the columns instead of filling the cell, and is at least 420 px
+        // wide; text columns take what the fixed ones leave (PLAN 168).
+        <div className="max-h-96 max-w-full overflow-auto rounded-md border border-border bg-surface [&_table]:w-0">
+          <ResultGrid
+            columns={table.schema.map((column) => column.name)}
+            rows={sortedRows}
+            allRows={gridRows}
+            firstRowNumber={1}
+            sortColumn={sort?.column ?? null}
+            sortDirection={sort?.direction ?? "asc"}
+            onSort={(column, direction) =>
+              setSort((current) => ({
+                column,
+                direction:
+                  direction ?? (current?.column === column && current.direction === "asc" ? "desc" : "asc"),
+              }))
+            }
+            onCellContextMenu={() => {}}
+            distribution={false}
+            minWidth={418}
+            columnTypes={table.schema.map((column) => column.type)}
+          />
           {table.rows.length === 0 ? (
-            <p className="px-3 py-4 text-sm text-muted-foreground">
+            <p className="px-3 py-4 type-body text-muted-foreground">
               The query ran and returned no rows
             </p>
           ) : null}
         </div>
       ) : (
-        <div className="h-96">
+        <div className="h-96 w-[min(100cqw,720px)] overflow-hidden rounded-md border border-border bg-surface">
           <ChartVisualization queryResult={chartInput} builderInitiallyCollapsed />
         </div>
       )}
-      {table.truncated && view === "chart" ? (
-        <p className="border-t border-surface-border px-3 py-1.5 text-xs text-muted-foreground">
-          The chart uses the rows shown in the table
+      {note ? (
+        <p className="px-0.5 type-caption text-muted-foreground">
+          {rowCountLabel(table)} · {ORIGIN_LABEL[table.origin] ?? "Result"}
+          {view === "chart" ? ". The chart uses the rows shown in the table" : ""}
         </p>
       ) : null}
     </div>
@@ -320,19 +294,6 @@ function SandboxedMarkup({ markup, title }: { markup: string; title: string }) {
   );
 }
 
-/** One icon per kind of column; the exact type is in the header's tooltip. */
-const KIND_ICON: Record<ColumnKind, LucideIcon> = {
-  number: Hash,
-  text: CaseSensitive,
-  date: Calendar,
-  timestamp: CalendarClock,
-  time: Clock,
-  boolean: ToggleLeft,
-  nested: Braces,
-  binary: Binary,
-  other: CircleDashed,
-};
-
 export function CellOutputs({
   outputs,
   tableActions,
@@ -350,7 +311,7 @@ export function CellOutputs({
               <pre
                 key={index}
                 className={cn(
-                  "max-h-96 overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap",
+                  "max-h-96 overflow-auto type-mono break-words whitespace-pre-wrap",
                   output.name === "stderr" ? "text-warning-strong" : "text-foreground",
                 )}
               >
@@ -361,7 +322,7 @@ export function CellOutputs({
             return (
               <pre
                 key={index}
-                className="max-h-96 overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap text-foreground"
+                className="max-h-96 overflow-auto type-mono break-words whitespace-pre-wrap text-foreground"
               >
                 {output.text}
               </pre>
@@ -395,7 +356,7 @@ export function CellOutputs({
                 key={index}
                 alt="Cell output"
                 src={`data:${output.mime === "image/jpeg" ? "image/jpeg" : "image/png"};base64,${output.data}`}
-                className="max-h-[480px] max-w-full self-start rounded-md border border-surface-border bg-white"
+                className="max-h-[480px] max-w-full self-start rounded-md bg-white"
               />
             );
           case "svg":

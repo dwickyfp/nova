@@ -103,7 +103,7 @@ class FakeProvider:
 
         return scripted_turn_plan(self._script)
 
-    async def resolve(self, *, provider_id=None, model=None):
+    async def resolve(self, *, provider_id=None, model=None, for_agent=False):
         from app.modules.assistant.provider import ProviderConfig
 
         return ProviderConfig(

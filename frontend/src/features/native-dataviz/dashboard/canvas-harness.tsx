@@ -71,7 +71,7 @@ export async function mount(elements: Element[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   clients.push(client)
   const screen = render(<QueryClientProvider client={client}>
-    <div style={{ width: 1220, height: 900, display: 'flex', flexDirection: 'column' }}><Harness start={page(elements)} /></div>
+    <div style={{ width: 1232, height: 900, display: 'flex', flexDirection: 'column' }}><Harness start={page(elements)} /></div>
   </QueryClientProvider>)
   await expect.poll(() => document.querySelectorAll('[data-element-id]').length).toBe(elements.length)
   return screen

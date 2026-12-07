@@ -38,6 +38,9 @@ class TrainModelRequest(BaseModel):
         default=None,
         description="Algorithm-specific hyperparameters (e.g., {'n_estimators': 100})",
     )
+    validation_size: float = Field(default=0, ge=0, lt=1)
+    group_column: str | None = Field(default=None, min_length=1, max_length=256)
+    metric: Literal["roc_auc", "accuracy", "f1", "rmse", "mae", "r2"] | None = None
     test_size: float = Field(
         default=0.2, ge=0.0, lt=1.0, description="Fraction of data for testing"
     )
@@ -202,8 +205,24 @@ class ForecastResponse(BaseModel):
 # ── Model Management ──────────────────────────────────────────
 
 
+class ModelDescriptionUpdate(BaseModel):
+    description: str = Field(max_length=512)
+    expected_revision: int = Field(ge=1)
+
+
 class ModelInfo(BaseModel):
     """Model metadata."""
+
+    description: str | None = None
+    metadata_revision: int | None = None
+    training_version: int | None = None
+    training_percent: int | None = None
+    latest_training_duration_ms: int | None = None
+    predictions_7d: int = 0
+    previous_predictions_7d: int = 0
+    endpoint_calls_7d: int = 0
+    batch_calls_7d: int = 0
+    latency_ms: int | None = None
 
     model_id: str
     model_name: str
@@ -220,6 +239,7 @@ class ModelInfo(BaseModel):
     latest_version: int | None = None
     latest_status: str | None = None
     latest_metrics: dict[str, Any] | None = None
+    previous_metrics: dict[str, Any] | None = None
     training_rows: int | None = None
 
 

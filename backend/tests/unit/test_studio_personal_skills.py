@@ -3,17 +3,25 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.modules.agents import personal_skills, studio_router
 from app.modules.agents.repository import agent_repository
 from app.modules.agents.schemas import McpServerCreateRequest
 from app.modules.agents.service import agent_service
+from app.modules.assistant.schemas import SkillFile
 from tests.unit.agent_metadata_fakes import install_agent_store
 
 DOCUMENT = (
     "---\nname: weekly-review\ndescription: Review the weekly report\n---\n\n"
     "Ask for the report. Summarize changes."
 )
+
+
+VERIFY_USER = {
+    "username": "alice", "active_role": "ANALYST", "roles": ["ANALYST"],
+    "session_id": "s1", "security_context_version": 1,
+}
 
 
 def row(owner="alice"):
@@ -36,10 +44,10 @@ def test_parse_skill_supports_utf8_bom_crlf_and_multiline_yaml():
     assert result["scope"] == "user"
 
 
-def test_upload_accepts_exactly_25_mb_and_rejects_one_extra_byte():
+def test_upload_accepts_exactly_5_mb_and_rejects_one_extra_byte():
     document = DOCUMENT + "x" * (personal_skills.MAX_SKILL_BYTES - len(DOCUMENT.encode()))
     assert personal_skills.parse_skill_document(document)["body"] == document
-    with pytest.raises(ValueError, match="25 MB"):
+    with pytest.raises(ValueError, match="5 MB"):
         personal_skills.parse_skill_document(document + "x")
 
 
@@ -133,13 +141,15 @@ async def test_verify_does_not_save_and_checks_owner_name_conflicts(monkeypatch)
     monkeypatch.setattr(agent_repository, "list_skills", listing)
     monkeypatch.setattr(agent_repository, "create_skill", create)
     request = personal_skills.SkillDocumentRequest(document=DOCUMENT)
-    result = await studio_router.verify_personal_skill(request, {"username": "alice"})
-    assert result == {"name": "weekly-review", "description": "Review the weekly report"}
+    result = await studio_router.verify_personal_skill(request, VERIFY_USER)
+    assert {key: result[key] for key in ("name", "description")} == {
+        "name": "weekly-review", "description": "Review the weekly report"}
+    assert [check["id"] for check in result["checks"]] == ["name", "data", "overlap", "secrets"]
     listing.assert_awaited_once_with(owner_name="alice")
     create.assert_not_awaited()
     listing.return_value = [row()]
     with pytest.raises(HTTPException) as error:
-        await studio_router.verify_personal_skill(request, {"username": "alice"})
+        await studio_router.verify_personal_skill(request, VERIFY_USER)
     assert error.value.status_code == 409
 
 
@@ -360,3 +370,52 @@ async def test_builtin_tool_seeding_writes_only_missing_or_changed_rows(monkeypa
     assert sorted(w["name"] for w in writes) == ["ai_search", "data_to_chart"]
     # A builtin the owner switched off stays off when its catalog text changes.
     assert next(w for w in writes if w["name"] == "ai_search")["is_enabled"] is False
+
+
+def test_reference_files_share_the_5_mb_limit_and_are_screened():
+    table = SkillFile(name="refund_reasons.csv", media_type="text/csv", content="code,reason\n")
+    assert personal_skills.check_files(DOCUMENT, [table]) == [table.model_dump()]
+    room = personal_skills.MAX_SKILL_BYTES - len(DOCUMENT.encode())
+    full = table.model_copy(update={"content": "x" * room})
+    assert personal_skills.check_files(DOCUMENT, [full])
+    with pytest.raises(ValueError, match="5 MB"):
+        over = full.model_copy(update={"content": "x" * (room + 1)})
+        personal_skills.check_files(DOCUMENT, [over])
+    with pytest.raises(ValueError, match="own name"):
+        twin = table.model_copy(update={"name": "Refund_Reasons.csv"})
+        personal_skills.check_files(DOCUMENT, [table, twin])
+    with pytest.raises(ValueError, match="SKILL.md"):
+        personal_skills.check_files(DOCUMENT, [table.model_copy(update={"name": "skill.md"})])
+    secret = table.model_copy(update={"content": "password=hunter2-hunter2-hunter2"})
+    with pytest.raises(ValueError, match="credentials"):
+        personal_skills.check_files(DOCUMENT, [secret])
+    with pytest.raises(ValidationError):
+        SkillFile(name="../etc/passwd", media_type="text/csv", content="")
+    with pytest.raises(ValidationError):
+        SkillFile(name="tool.py", media_type="text/x-python", content="")
+
+
+def test_an_agent_reads_reference_files_after_the_skill_clipped_to_32_kb():
+    body = personal_skills.with_references(DOCUMENT, [
+        {"name": "refund_reasons.csv", "content": "code,reason\nD1,Arrived damaged\n"},
+        {"name": "big.txt", "content": "y" * (40 * 1024)},
+    ])
+    assert body.startswith(DOCUMENT.rstrip())
+    assert "### refund_reasons.csv\n```\ncode,reason\nD1,Arrived damaged\n```" in body
+    assert "(The first 32 KB of big.txt.)" in body
+    assert personal_skills.with_references(DOCUMENT, []) == DOCUMENT
+
+
+async def test_upload_saves_reference_files_with_the_skill(monkeypatch):
+    monkeypatch.setattr(agent_repository, "list_skills", AsyncMock(return_value=[]))
+    create = AsyncMock(return_value={**row(), "files": [
+        {"name": "refund_reasons.csv", "media_type": "text/csv", "size_bytes": 12}]})
+    monkeypatch.setattr(agent_repository, "create_skill", create)
+    monkeypatch.setattr(personal_skills, "write_audit_log", AsyncMock())
+    request = personal_skills.SkillDocumentRequest(document=DOCUMENT, files=[
+        SkillFile(name="refund_reasons.csv", media_type="text/csv", content="code,reason\n")])
+    view = await studio_router.upload_personal_skill(request, {"username": "alice"})
+    assert create.call_args.kwargs["files"] == [
+        {"name": "refund_reasons.csv", "media_type": "text/csv", "content": "code,reason\n"}]
+    assert [item.name for item in view.files] == ["refund_reasons.csv"]
+    assert "content" not in view.files[0].model_dump()

@@ -1,0 +1,356 @@
+{
+  "actions": [
+    {
+      "action_id": "00000000-0000-4000-8000-000000000040",
+      "kind": "highlight",
+      "mappings": [
+        {
+          "source": {
+            "dataset_id": "00000000-0000-4000-8000-000000000900",
+            "dataset_revision": 4,
+            "field_id": "city"
+          },
+          "target": {
+            "dataset_id": "00000000-0000-4000-8000-000000000900",
+            "dataset_revision": 4,
+            "field_id": "city"
+          },
+          "transform": "identity"
+        }
+      ],
+      "run_on": "select",
+      "source_widget_id": "00000000-0000-4000-8000-000000000011",
+      "target_page_id": null,
+      "target_widget_ids": [
+        "00000000-0000-4000-8000-000000000010"
+      ]
+    }
+  ],
+  "calculations": [
+    {
+      "calculation_id": "00000000-0000-4000-8000-000000000050",
+      "dataset_id": "00000000-0000-4000-8000-000000000900",
+      "description": "Average basket size for members only, in rupiah",
+      "format": {
+        "currency": "IDR",
+        "decimals": 0,
+        "kind": "currency",
+        "locale": "en-US"
+      },
+      "formula": "SUM(IF [member_tier] <> \"None\" THEN [net_revenue] END)\n  / COUNTD(IF [member_tier] <> \"None\" THEN [order_id] END)",
+      "name": "avg_basket_members"
+    },
+    {
+      "calculation_id": "00000000-0000-4000-8000-000000000051",
+      "dataset_id": "00000000-0000-4000-8000-000000000900",
+      "format": {
+        "currency": null,
+        "decimals": 2,
+        "kind": "number",
+        "locale": "en-US"
+      },
+      "formula": "SUM([net_revenue]) + SUM([refunds]) * [refund_cut]",
+      "name": "projected_net_revenue"
+    }
+  ],
+  "dashboard_id": "00000000-0000-4000-8000-000000000001",
+  "datasets": [
+    {
+      "dataset_id": "00000000-0000-4000-8000-000000000900",
+      "revision": 4
+    }
+  ],
+  "description": "",
+  "filters": [
+    {
+      "allow_all": true,
+      "defaults": [],
+      "depends_on": [],
+      "field": {
+        "dataset_id": "00000000-0000-4000-8000-000000000900",
+        "dataset_revision": 4,
+        "field_id": "region"
+      },
+      "filter_id": "00000000-0000-4000-8000-000000000030",
+      "include_null": false,
+      "kind": "single_value",
+      "mappings": [],
+      "pages": [
+        {
+          "page_id": "00000000-0000-4000-8000-000000000002",
+          "show": true,
+          "sync": true
+        },
+        {
+          "page_id": "00000000-0000-4000-8000-000000000003",
+          "show": false,
+          "sync": true
+        }
+      ],
+      "parameter": null,
+      "relative": null,
+      "scope": {
+        "kind": "global",
+        "page_id": null,
+        "widget_ids": []
+      },
+      "searchable": true,
+      "title": "Region"
+    },
+    {
+      "allow_all": true,
+      "defaults": [],
+      "depends_on": [
+        "00000000-0000-4000-8000-000000000030"
+      ],
+      "field": {
+        "dataset_id": "00000000-0000-4000-8000-000000000900",
+        "dataset_revision": 4,
+        "field_id": "city"
+      },
+      "filter_id": "00000000-0000-4000-8000-000000000031",
+      "include_null": false,
+      "kind": "multi_value",
+      "mappings": [],
+      "parameter": null,
+      "relative": null,
+      "scope": {
+        "kind": "global",
+        "page_id": null,
+        "widget_ids": []
+      },
+      "searchable": true,
+      "title": "City"
+    }
+  ],
+  "pages": [
+    {
+      "canvas": {
+        "background": null,
+        "fit": "page",
+        "grid": {
+          "baseline": 8,
+          "columns": 12,
+          "gutter": 16,
+          "margin": 24,
+          "show": true,
+          "snap": true,
+          "snap_to_elements": true
+        },
+        "height": 720,
+        "size": "16:9",
+        "width": 1280
+      },
+      "elements": [
+        {
+          "chart_ref": {
+            "chart_id": "00000000-0000-4000-8000-000000000020",
+            "revision": 3
+          },
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-000000000010",
+          "filters": null,
+          "geometry": {
+            "h": 284,
+            "rotation": 0,
+            "w": 548,
+            "x": 576,
+            "y": 200
+          },
+          "hidden": false,
+          "kind": "visual",
+          "locked": false,
+          "name": "Weekly revenue and refund rate",
+          "overrides": {
+            "palette": null,
+            "show_labels": null,
+            "show_legend": null,
+            "show_title": null
+          },
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          },
+          "title": "",
+          "tooltip_page_id": "00000000-0000-4000-8000-000000000004"
+        },
+        {
+          "chart_ref": {
+            "chart_id": "00000000-0000-4000-8000-000000000021",
+            "revision": 1
+          },
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-000000000011",
+          "filters": null,
+          "geometry": {
+            "h": 284,
+            "rotation": 0,
+            "w": 548,
+            "x": 16,
+            "y": 200
+          },
+          "hidden": false,
+          "kind": "visual",
+          "locked": false,
+          "name": "Revenue by city",
+          "overrides": {
+            "palette": null,
+            "show_labels": null,
+            "show_legend": null,
+            "show_title": null
+          },
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          },
+          "title": ""
+        },
+        {
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-000000000012",
+          "geometry": {
+            "h": 129,
+            "rotation": 0,
+            "w": 356,
+            "x": 384,
+            "y": 496
+          },
+          "hidden": false,
+          "kind": "parameter",
+          "locked": false,
+          "name": "What if we cut refunds?",
+          "parameter_id": "refund_cut",
+          "result": "projected_net_revenue",
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          },
+          "title": "What if we cut refunds?"
+        }
+      ],
+      "mobile": {
+        "hidden": [],
+        "order": []
+      },
+      "page_id": "00000000-0000-4000-8000-000000000002",
+      "tab_order": [],
+      "title": "Overview"
+    },
+    {
+      "canvas": {
+        "background": null,
+        "fit": "page",
+        "grid": {
+          "baseline": 8,
+          "columns": 12,
+          "gutter": 16,
+          "margin": 24,
+          "show": true,
+          "snap": true,
+          "snap_to_elements": true
+        },
+        "height": 720,
+        "size": "16:9",
+        "width": 1280
+      },
+      "elements": [],
+      "mobile": {
+        "hidden": [],
+        "order": []
+      },
+      "page_id": "00000000-0000-4000-8000-000000000003",
+      "tab_order": [],
+      "title": "Stores"
+    },
+    {
+      "canvas": {
+        "background": null,
+        "fit": "page",
+        "grid": {
+          "baseline": 8,
+          "columns": 4,
+          "gutter": 8,
+          "margin": 8,
+          "show": true,
+          "snap": true,
+          "snap_to_elements": true
+        },
+        "height": 160,
+        "size": "custom",
+        "width": 270
+      },
+      "elements": [],
+      "kind": "tooltip",
+      "mobile": {
+        "hidden": [],
+        "order": []
+      },
+      "page_id": "00000000-0000-4000-8000-000000000004",
+      "tab_order": [],
+      "title": "Week detail"
+    }
+  ],
+  "parameters": [
+    {
+      "control": "slider",
+      "default": {
+        "type": "decimal",
+        "value": "0"
+      },
+      "kind": "what_if",
+      "maximum": {
+        "type": "decimal",
+        "value": "50"
+      },
+      "minimum": {
+        "type": "decimal",
+        "value": "0"
+      },
+      "parameter_id": "refund_cut",
+      "step": {
+        "type": "decimal",
+        "value": "5"
+      },
+      "title": "Cut refunds",
+      "unit": "percent"
+    },
+    {
+      "dataset_id": "00000000-0000-4000-8000-000000000900",
+      "default_field_id": "city",
+      "kind": "fields",
+      "options": [
+        {
+          "field_id": "city",
+          "label": "City"
+        },
+        {
+          "field_id": "store_name",
+          "label": "Store"
+        },
+        {
+          "field_id": "channel",
+          "label": "Channel"
+        }
+      ],
+      "parameter_id": "breakdown",
+      "targets": [
+        "00000000-0000-4000-8000-000000000010"
+      ],
+      "title": "Breakdown"
+    }
+  ],
+  "schema_version": 3,
+  "title": "Retail performance"
+}

@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ChartScatter, Play, Tags } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { Search } from '@/components/search'
+import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ModelsTab } from './models-tab'
@@ -11,44 +11,47 @@ import { AliasesTab } from './aliases-tab'
 
 export function MLModels() {
   const [activeTab, setActiveTab] = useState('models')
+  const [trainOpen, setTrainOpen] = useState(false)
 
   return (
     <>
-      <Header fixed>
-        <Search />
+      <Header className='pb-2.5'>
+        <PageHeader
+          className='w-full'
+          title='ML Models'
+          description='Trained models, their versions and the aliases that serve them.'
+          actions={
+            <Button
+              onClick={() => {
+                setActiveTab('models')
+                setTrainOpen(true)
+              }}
+            >
+              <Plus />
+              Train model
+            </Button>
+          }
+        />
       </Header>
 
-      <Main scroll>
-        <PageHeader
-          className='mb-6'
-          title='ML Models'
-          description='Train classification and regression models from a SQL query, score new rows, and point aliases at the version in production'
-        />
-
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
-            <TabsTrigger value='models' className='gap-1.5'>
-              <ChartScatter className='size-3.5' />
-              Models
-            </TabsTrigger>
-            <TabsTrigger value='predict' className='gap-1.5'>
-              <Play className='size-3.5' />
-              Predict
-            </TabsTrigger>
-            <TabsTrigger value='aliases' className='gap-1.5'>
-              <Tags className='size-3.5' />
-              Aliases
-            </TabsTrigger>
+      <Main fixed fluid className='p-0 [header+&]:pt-0'>
+        <Tabs value={activeTab} onValueChange={setActiveTab} className='flex min-h-0 flex-1 flex-col gap-0'>
+          <TabsList className='w-full max-w-full shrink-0 justify-start overflow-x-auto px-5 [scrollbar-width:none] [&>[role=tab]]:flex-none'>
+            <TabsTrigger value='models'>Models</TabsTrigger>
+            <TabsTrigger value='predict'>Predict</TabsTrigger>
+            <TabsTrigger value='aliases'>Aliases</TabsTrigger>
           </TabsList>
-          <TabsContent value='models' className='mt-4'>
-            <ModelsTab />
-          </TabsContent>
-          <TabsContent value='predict' className='mt-4'>
-            <PredictTab />
-          </TabsContent>
-          <TabsContent value='aliases' className='mt-4'>
-            <AliasesTab />
-          </TabsContent>
+          <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-5'>
+            <TabsContent value='models'>
+              <ModelsTab trainOpen={trainOpen} onTrainOpenChange={setTrainOpen} />
+            </TabsContent>
+            <TabsContent value='predict'>
+              <PredictTab />
+            </TabsContent>
+            <TabsContent value='aliases'>
+              <AliasesTab />
+            </TabsContent>
+          </div>
         </Tabs>
       </Main>
     </>

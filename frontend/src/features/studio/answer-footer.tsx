@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
-  Cpu,
   RefreshCcw,
   ThumbsDown,
   ThumbsUp,
@@ -20,8 +19,16 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { formatSeconds } from "./run-trace";
 
 export type AnswerFeedback = "like" | "dislike" | null;
+
+/** 412, 1.2K, 12.4K, 3.1M. */
+function compactCount(value: number): string {
+  if (value < 1000) return String(value);
+  const [n, unit] = value < 1_000_000 ? [value / 1000, "K"] : [value / 1_000_000, "M"];
+  return `${n >= 100 ? Math.round(n) : Number(n.toFixed(1))}${unit}`;
+}
 
 export function AnswerFooter({
   answer,
@@ -34,8 +41,14 @@ export function AnswerFooter({
   onReconsider,
   reconsidering = false,
   reconsiderDisabled = false,
+  elapsedMs,
+  steps,
 }: {
   answer: string;
+  /** How long the run took, when it was measured or recorded. */
+  elapsedMs?: number;
+  /** How many recorded steps the run took. */
+  steps?: number;
   model?: string;
   tokens?: number;
   inputTokens?: number;
@@ -148,12 +161,18 @@ export function AnswerFooter({
     tokens !== undefined ||
     inputTokens !== undefined ||
     outputTokens !== undefined;
+  // L5: "38 s · 4 steps · 12.4K tokens" at the row's end.
+  const meta = [
+    elapsedMs !== undefined && elapsedMs >= 1000 ? formatSeconds(elapsedMs) : null,
+    steps ? `${steps} ${steps === 1 ? "step" : "steps"}` : null,
+    tokens !== undefined ? `${compactCount(tokens)} tokens` : null,
+  ].filter(Boolean).join(" · ");
 
   return (
     <div
       role="group"
       aria-label="Answer actions"
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground"
+      className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground"
     >
       <div className="flex shrink-0 items-center gap-0.5">
         {actions.map(({ label, icon: Icon, onClick, disabled, pressed }) => (
@@ -167,7 +186,7 @@ export function AnswerFooter({
                 disabled={disabled}
                 onClick={onClick}
                 className={cn(
-                  "size-8 rounded-md hover:text-foreground",
+                  "size-[22px] rounded-md hover:text-foreground max-sm:size-11",
                   pressed !== undefined && "bg-transparent hover:bg-transparent dark:hover:bg-transparent",
                   pressed && (Icon === ThumbsUp
                     ? "text-info-strong hover:text-info-strong"
@@ -177,7 +196,7 @@ export function AnswerFooter({
                 <Icon
                   aria-hidden="true"
                   className={cn(
-                    "size-4",
+                    "size-[13px]",
                     reconsidering && Icon === RefreshCcw && "animate-spin",
                   )}
                 />
@@ -192,23 +211,16 @@ export function AnswerFooter({
       {model || hasUsage ? (
         <Popover>
           <PopoverTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
+            <button
+              type="button"
               aria-label="Answer details"
-              className="min-w-0 max-w-full gap-2 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+              className="ms-auto min-w-0 max-w-full truncate rounded-sm type-caption tabular-nums text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              <Cpu aria-hidden="true" className="size-3.5 shrink-0" />
-              {model ? <span className="truncate">{model}</span> : null}
-              {tokens !== undefined ? (
-                <span className="shrink-0 tabular-nums">
-                  {tokens.toLocaleString()} tokens
-                </span>
-              ) : null}
-            </Button>
+              {meta || model}
+            </button>
           </PopoverTrigger>
           <PopoverContent
-            align="start"
+            align="end"
             side="top"
             sideOffset={8}
             className="max-w-[calc(100vw-2rem)] space-y-3 text-sm"

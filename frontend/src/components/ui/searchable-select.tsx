@@ -8,6 +8,7 @@ import {
 import { cn } from '@/lib/utils'
 
 export type SearchableSelectProps = {
+  optionLabels?: Record<string, string>
   options: string[]
   value: string
   onChange: (value: string) => void
@@ -22,6 +23,7 @@ export type SearchableSelectProps = {
 
 export function SearchableSelect({
   options,
+  optionLabels,
   value,
   onChange,
   label,
@@ -39,8 +41,8 @@ export function SearchableSelect({
   const filtered = useMemo(() => {
     if (!search) return options
     const q = search.toLowerCase()
-    return options.filter((o) => o.toLowerCase().includes(q))
-  }, [options, search])
+    return options.filter((o) => (optionLabels?.[o] ?? o).toLowerCase().includes(q))
+  }, [options, optionLabels, search])
 
   return (
     <Popover
@@ -56,7 +58,7 @@ export function SearchableSelect({
           aria-label={label}
           disabled={disabled}
           className={cn(
-            'flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-sm transition-colors hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-50',
+            'flex h-7 items-center gap-1.5 rounded-md border border-input bg-surface pe-2 ps-2.5 type-body text-foreground transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50',
             className,
           )}
         >
@@ -64,7 +66,7 @@ export function SearchableSelect({
             <span className='text-muted-foreground'>{icon}</span>
           )}
           <span className='truncate'>
-            {value || emptyLabel || `All ${label}`}
+            {optionLabels?.[value] || value || emptyLabel || `All ${label}`}
           </span>
           <ChevronDown className='ml-auto size-3.5 shrink-0 text-muted-foreground' />
         </button>
@@ -86,7 +88,7 @@ export function SearchableSelect({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={placeholder ?? `Search ${label.toLowerCase()}…`}
-              className='h-11 w-full rounded-md border border-border bg-background pl-8 pr-2 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring'
+              className='h-7 w-full rounded-md border border-input bg-surface pl-8 pr-2 type-body outline-none max-sm:h-11 placeholder:text-muted-foreground focus:ring-2 focus:ring-ring'
             />
           </div>
         </div>
@@ -100,7 +102,7 @@ export function SearchableSelect({
                 setOpen(false)
               }}
               className={cn(
-                'flex min-h-11 w-full items-center gap-2 px-3 py-2 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                'flex min-h-7 w-full items-center gap-2 rounded-sm px-2 type-body outline-none transition-colors hover:bg-muted max-sm:min-h-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                 value === '' ? 'bg-accent text-accent-foreground' : 'text-foreground',
               )}
             >
@@ -112,7 +114,7 @@ export function SearchableSelect({
           ) : null}
 
           {filtered.length === 0 && (
-            <div className='px-3 py-4 text-center text-xs text-muted-foreground'>
+            <div className='px-3 py-4 text-center type-caption text-muted-foreground'>
               No results
             </div>
           )}
@@ -127,11 +129,11 @@ export function SearchableSelect({
                   setOpen(false)
                 }}
                 className={cn(
-                  'flex min-h-11 w-full items-center gap-2 px-3 py-2 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                  'flex min-h-7 w-full items-center gap-2 rounded-sm px-2 type-body outline-none transition-colors hover:bg-muted max-sm:min-h-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   isActive ? 'bg-accent text-accent-foreground' : 'text-foreground',
                 )}
               >
-                <span className='truncate'>{option}</span>
+                <span className='truncate'>{optionLabels?.[option] ?? option}</span>
                 {isActive && (
                   <Check className='ml-auto size-3.5 shrink-0' />
                 )}

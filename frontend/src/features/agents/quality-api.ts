@@ -65,6 +65,8 @@ export type QualityCase = {
   revision: number;
   name: string;
   prompt: string;
+  /** The answer a person expects, in their words. */
+  expected_answer?: string | null;
   mandatory: boolean;
   critical: boolean;
   assertions: QualityAssertion[];

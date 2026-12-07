@@ -285,7 +285,7 @@ export default function RouteStopsMap({
                 <span
                   aria-label={`${route.key}, stop ${position + 1}: ${stop.label}`}
                   className={cn(
-                    "flex items-center justify-center rounded-full border-2 border-card font-semibold text-[10px] leading-none text-white tabular-nums shadow-sm",
+                    "flex items-center justify-center rounded-full border-2 border-card font-medium text-xs leading-none text-white tabular-nums shadow-sm",
                     numbered ? "size-5" : "size-2.5",
                     position === 0 && "ring-2 ring-foreground/70",
                     stop.row === selectedRow && "ring-2 ring-foreground",

@@ -142,7 +142,7 @@ describe('CatalogMetadataSection', () => {
     const screen = await render(wrap(
       <CatalogMetadataSection catalog='default_catalog' database='sales' object='fresh' />,
     ))
-    await expect.element(screen.getByText(/not in the Nova Catalog yet/)).toBeVisible()
+    await expect.element(screen.getByText(/not in the LakeSpace Catalog yet/)).toBeVisible()
   })
 })
 

@@ -1,6 +1,8 @@
 import { getInstanceByDom } from 'echarts/core'
 import { api } from '@/lib/api-client'
 import { readLightToken } from '@/lib/read-token'
+import { saveBlob } from '@/lib/save-blob'
+import { safeSheetNames, xlsxBlob } from '@/lib/xlsx-writer'
 import type { ChartDefinition, DatasetQueryResult } from '../contracts'
 import { cellLabel, columnLabel } from '../charts/chart-query'
 
@@ -57,34 +59,18 @@ export function toCsv(table: ResultTable): Blob {
 
 /** Sheet names: at most 31 characters, none of []:*?/\ and unique in the book. */
 export function sheetNames(titles: string[]): string[] {
-  const used = new Set<string>()
-  return titles.map(title => {
-    const base = (title.replace(/[[\]:*?/\\]/g, ' ').replace(/\s+/g, ' ').trim() || 'Chart').slice(0, 31).trimEnd()
-    let name = base
-    for (let n = 2; used.has(name.toLowerCase()); n++) {
-      const suffix = ` (${n})`
-      name = base.slice(0, 31 - suffix.length).trimEnd() + suffix
-    }
-    used.add(name.toLowerCase())
-    return name
-  })
+  return safeSheetNames(titles, 'Chart')
 }
 
 /** An Excel workbook with one sheet per table. */
-export async function toXlsx(sheets: { title: string; table: ResultTable }[]): Promise<Blob> {
-  const XLSX = await import('xlsx')
-  const book = XLSX.utils.book_new()
+export function toXlsx(sheets: { title: string; table: ResultTable }[]): Promise<Blob> {
   const names = sheetNames(sheets.map(sheet => sheet.title))
-  sheets.forEach((sheet, index) => {
-    const worksheet = XLSX.utils.aoa_to_sheet([sheet.table.headers, ...sheet.table.rows])
-    worksheet['!cols'] = sheet.table.headers.map((header, column) => ({
-      wch: Math.min(48, Math.max(header.length, ...sheet.table.rows.slice(0, 200)
-        .map(row => String(row[column] ?? '').length)) + 2),
-    }))
-    XLSX.utils.book_append_sheet(book, worksheet, names[index])
-  })
-  const bytes = XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
-  return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  return xlsxBlob(sheets.map((sheet, index) => ({
+    name: names[index],
+    rows: [sheet.table.headers, ...sheet.table.rows],
+    widths: sheet.table.headers.map((header, column) => Math.min(48, Math.max(header.length, ...sheet.table.rows.slice(0, 200)
+      .map(row => String(row[column] ?? '').length)) + 2)),
+  })))
 }
 
 /**
@@ -134,15 +120,7 @@ export function fileName(title: string, extension: string): string {
 }
 
 export function saveFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  document.body.append(link)
-  link.click()
-  link.remove()
-  // Give the browser time to start the download before the URL is released.
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  saveBlob(blob, name)
 }
 
 export type ReportItem =

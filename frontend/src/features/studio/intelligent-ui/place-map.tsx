@@ -154,7 +154,7 @@ export default function PlaceMap({ title, places, routes, unavailable, optimized
               <span
                 aria-label={`${routed ? `Stop ${index + 1}: ` : ""}${place.label}${place.check === "approximate" ? ", approximate position" : ""}`}
                 className={cn(
-                  "flex size-5 items-center justify-center rounded-full border-2 border-card text-[10px] leading-none font-semibold text-brand-foreground tabular-nums shadow-sm",
+                  "flex size-5 items-center justify-center rounded-full border-2 border-card text-xs leading-none font-medium text-brand-foreground tabular-nums shadow-sm",
                   place.check === "approximate" && "outline-2 outline-offset-1 outline-dashed outline-foreground/60",
                 )}
                 style={{ background: `var(${ROUTE_TOKEN})` }}

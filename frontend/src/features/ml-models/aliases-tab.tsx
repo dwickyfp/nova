@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, MoreHorizontal, Plus, Tags, Trash2 } from 'lucide-react'
+import { ContextChip } from '@/features/intelligence/lake-kit'
+import { trainedAt } from './model-format'
 import { toast } from 'sonner'
-import {
-  SimpleTableToolbar,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
-import { Badge } from '@/components/ui/badge'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -153,80 +151,86 @@ export function AliasesTab() {
   if (loading) {
     return (
       <div className='flex items-center justify-center py-12'>
-        <Loader2 className='size-5 animate-spin text-muted-foreground' />
+        <Loader2 aria-label='Loading aliases' className='size-4 animate-spin text-muted-foreground' />
       </div>
     )
   }
 
+  const th = 'h-[30px] border-b border-border px-2.5 text-start type-caption font-normal whitespace-nowrap text-muted-foreground'
+
   return (
-    <div className='space-y-4'>
-      <SimpleTableToolbar resultLabel={`${filtered.length} alias${filtered.length !== 1 ? 'es' : ''}`}>
+    <div className='flex flex-col gap-3'>
+      <div className='flex flex-wrap items-center gap-2'>
         <Input
+          type='search'
+          aria-label='Search aliases'
           placeholder='Search aliases'
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className='h-8 max-w-xs'
+          className='h-[26px] w-full sm:w-[220px]'
         />
-        <div className='ml-auto'>
-          <Button size='sm' onClick={openCreateDialog}>
-            <Plus className='mr-1.5 size-3.5' />
-            Add Alias
-          </Button>
-        </div>
-      </SimpleTableToolbar>
+        <span className='flex-1' />
+        <span className='type-caption text-muted-foreground tabular-nums'>
+          {filtered.length} {filtered.length === 1 ? 'alias' : 'aliases'}
+        </span>
+        <Button variant='outline' onClick={openCreateDialog}>
+          <Plus />
+          New alias
+        </Button>
+      </div>
 
       {filtered.length === 0 ? (
-        <div className='rounded-lg bg-card p-8 text-center'>
-          <Tags className='mx-auto mb-3 size-8 text-muted-foreground' />
-          <p className='text-sm text-muted-foreground'>
-            {search
-              ? 'No aliases match your search'
-              : 'No model aliases yet. Create one to use for predictions'}
-          </p>
-        </div>
+        <EmptyState
+          icon={Tags}
+          title={search ? 'No aliases match' : 'No aliases yet'}
+          description={
+            search
+              ? 'Clear the search to see every alias.'
+              : 'An alias names the model version that predictions use, so callers keep working when you deploy a new version.'
+          }
+          action={
+            search ? undefined : (
+              <Button variant='outline' onClick={openCreateDialog}>
+                <Plus />
+                New alias
+              </Button>
+            )
+          }
+        />
       ) : (
-        <SimpleTableViewport>
-          <table>
+        <div className='overflow-x-auto rounded-xl border border-border bg-surface'>
+          <table className='w-full'>
             <thead>
               <tr>
-                <th className='text-left'>Alias</th>
-                <th className='text-left'>Model</th>
-                <th className='text-left'>Database</th>
-                <th className='text-left'>Version</th>
-                <th className='text-left'>Created</th>
-                <th className='w-10' />
+                <th className={th}>Alias</th>
+                <th className={th}>Model</th>
+                <th className={th}>Database</th>
+                <th className={th}>Version</th>
+                <th className={th}>Created</th>
+                <th className={`${th} w-10`}><span className='sr-only'>Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((alias) => (
-                <tr key={aliasKey(alias)}>
-                  <td className='font-medium'>{alias.alias_name}</td>
-                  <td className='text-muted-foreground'>
-                    {alias.model_name ?? '—'}
+                <tr key={aliasKey(alias)} className='h-[34px] border-b border-divider last:border-0 hover:bg-subtle'>
+                  <td className='px-2.5 font-mono text-xs text-foreground'>{alias.alias_name}</td>
+                  <td className='px-2.5 type-body text-foreground'>{alias.model_name ?? '—'}</td>
+                  <td className='px-2.5 type-body text-ink-secondary'>{alias.database_name ?? '—'}</td>
+                  <td className='px-2.5'>
+                    <ContextChip label='Version' value={`v${alias.version}`} />
                   </td>
-                  <td className='text-muted-foreground'>
-                    {alias.database_name ?? '—'}
-                  </td>
-                  <td>
-                    <Badge variant='secondary'>v{alias.version}</Badge>
-                  </td>
-                  <td className='text-xs text-muted-foreground'>
-                    {alias.created_at ?? '—'}
-                  </td>
-                  <td>
+                  <td className='px-2.5 type-body text-ink-secondary'>{trainedAt(alias.created_at)}</td>
+                  <td className='px-2.5 text-end'>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant='ghost' size='icon' className='size-7'>
-                          <MoreHorizontal className='size-3.5' />
+                        <Button variant='ghost' size='icon-sm' aria-label={`More for ${alias.alias_name}`}>
+                          <MoreHorizontal />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align='end'>
-                        <DropdownMenuItem
-                          className='text-destructive'
-                          onClick={() => setDeleteDialog(alias)}
-                        >
-                          <Trash2 className='mr-2 size-3.5' />
-                          Delete
+                        <DropdownMenuItem variant='destructive' onClick={() => setDeleteDialog(alias)}>
+                          <Trash2 />
+                          Delete alias
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -235,112 +239,91 @@ export function AliasesTab() {
               ))}
             </tbody>
           </table>
-        </SimpleTableViewport>
+        </div>
       )}
 
-      {/* Create Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className='max-w-md'>
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create model alias</DialogTitle>
+            <DialogTitle>New alias</DialogTitle>
             <DialogDescription>
-              Create an alias to reference a specific model version for
-              predictions.
+              Name a model version for predictions. Saving an existing name moves it to this version.
             </DialogDescription>
           </DialogHeader>
-          <div className='space-y-4 py-2'>
-            <div>
-              <Label className='mb-1.5 block text-xs'>Alias name</Label>
+          <div className='flex flex-col gap-3.5'>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='alias-name'>Alias name</Label>
               <Input
-                placeholder='e.g. status_predictor'
+                id='alias-name'
+                placeholder='churn_prod'
                 value={form.alias_name}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, alias_name: e.target.value }))
-                }
+                onChange={(e) => setForm((prev) => ({ ...prev, alias_name: e.target.value }))}
               />
             </div>
-            <div>
-              <Label className='mb-1.5 block text-xs'>Model</Label>
-              <Select
-                value={form.model_id}
-                onValueChange={(v) =>
-                  setForm((prev) => ({ ...prev, model_id: v, version: '1' }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder='Select model' />
-                </SelectTrigger>
-                <SelectContent>
-                  {models.map((m) => (
-                    <SelectItem key={m.model_id} value={m.model_id}>
-                      {m.database_name
-                        ? `${m.model_name} (${m.database_name})`
-                        : m.model_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className='mb-1.5 block text-xs'>Version</Label>
-              <Select
-                value={form.version}
-                onValueChange={(v) =>
-                  setForm((prev) => ({ ...prev, version: v }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder='Select version' />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableVersions.map((v) => (
-                    <SelectItem key={v} value={String(v)}>
-                      Version {v}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className='grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px]'>
+              <div className='flex min-w-0 flex-col gap-1.5'>
+                <Label htmlFor='alias-model'>Model</Label>
+                <Select
+                  value={form.model_id}
+                  onValueChange={(v) => setForm((prev) => ({ ...prev, model_id: v, version: '1' }))}
+                >
+                  <SelectTrigger id='alias-model' className='w-full'>
+                    <SelectValue placeholder='Choose a model' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {models.map((m) => (
+                      <SelectItem key={m.model_id} value={m.model_id}>
+                        {m.model_name}
+                        {m.database_name ? <span className='ms-1.5 text-muted-foreground'>{m.database_name}</span> : null}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className='flex min-w-0 flex-col gap-1.5'>
+                <Label htmlFor='alias-version'>Version</Label>
+                <Select value={form.version} onValueChange={(v) => setForm((prev) => ({ ...prev, version: v }))}>
+                  <SelectTrigger id='alias-version' className='w-full'>
+                    <SelectValue placeholder='Version' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {availableVersions.map((v) => (
+                      <SelectItem key={v} value={String(v)}>
+                        v{v}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </div>
           <DialogFooter>
-            <Button variant='outline' onClick={() => setDialogOpen(false)}>
+            <Button variant='ghost' onClick={() => setDialogOpen(false)}>
               Cancel
             </Button>
             <Button onClick={handleSubmit} disabled={submitting}>
-              {submitting && (
-                <Loader2 className='mr-2 size-3.5 animate-spin' />
-              )}
-              Save Alias
+              {submitting ? <Loader2 className='animate-spin' /> : null}
+              Save alias
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Delete Dialog */}
-      <Dialog
-        open={!!deleteDialog}
-        onOpenChange={(open) => !open && setDeleteDialog(null)}
-      >
-        <DialogContent className='max-w-md'>
+      <Dialog open={!!deleteDialog} onOpenChange={(open) => !open && setDeleteDialog(null)}>
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete alias</DialogTitle>
             <DialogDescription>
-              Delete alias &ldquo;{deleteDialog?.alias_name}&rdquo;? The model
-              itself will not be affected.
+              Delete {deleteDialog?.alias_name}? Predictions that use it stop working. The model and its versions stay.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button
-              variant='outline'
-              onClick={() => setDeleteDialog(null)}
-            >
+            <Button variant='ghost' onClick={() => setDeleteDialog(null)}>
               Cancel
             </Button>
             <Button variant='destructive' onClick={handleDelete} disabled={submitting}>
-              {submitting && (
-                <Loader2 className='mr-2 size-3.5 animate-spin' />
-              )}
-              Delete
+              {submitting ? <Loader2 className='animate-spin' /> : null}
+              Delete alias
             </Button>
           </DialogFooter>
         </DialogContent>

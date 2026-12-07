@@ -94,6 +94,32 @@ describe("transcriptReducer", () => {
     expect(state[0].tool_call?.sql_preview).toBe("SELECT 1");
   });
 
+  it("marks the failed call when Astro retries it", () => {
+    const call = (id: string, status: "pending" | "failed") => ({
+      type: "tool_call" as const,
+      payload: {
+        tool_call_id: id,
+        tool_name: "query_execute",
+        sql_preview: "SELECT 1",
+        classification: "read_only" as const,
+        status,
+      },
+    });
+    const state = reduce(
+      [],
+      call("c1", "failed"),
+      call("c2", "pending"),
+      { type: "tool_retry", failed_tool_call_id: "c1", tool_call_id: "c2", purpose: "a date filter" },
+    );
+    expect(state[0].retried).toEqual({ purpose: "a date filter" });
+    expect(state[1].retried).toBeUndefined();
+  });
+
+  it("names the thread without adding a message", () => {
+    const before = reduce([], { type: "text_delta", text: "Hi" });
+    expect(reduce(before, { type: "thread_title", thread_id: "t1", title: "Q3 gap" })).toEqual(before);
+  });
+
   it("marks a streaming message done on the done event", () => {
     const state = reduce(
       [],

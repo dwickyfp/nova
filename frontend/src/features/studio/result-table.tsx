@@ -1,5 +1,7 @@
 import { memo, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Download, Search } from "lucide-react";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { statusTone } from "@/components/ui/status-tone";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -24,6 +26,14 @@ import { columnLabel, formatResultValue } from "./result-format";
  * the CSV keep the values the engine returned.
  */
 
+/** How a result's own status words read as a badge (L5: Above, Watch, Normal); other words use the shared lifecycle tones. */
+const RESULT_TONES: Record<string, "success" | "warning" | "danger"> = {
+  normal: "success", "on track": "success", within: "success", good: "success",
+  watch: "warning", "at risk": "warning", near: "warning", warning: "warning",
+  above: "danger", "over limit": "danger", breach: "danger", critical: "danger", late: "danger",
+};
+const resultTone = (value: string) => RESULT_TONES[value.trim().toLowerCase()] ?? statusTone(value);
+
 const ENGINE_CAP_NOTE =
   "Capped at the engine's row limit for this query. Run the SQL above to see the full result.";
 
@@ -34,6 +44,8 @@ export const ResultTable = memo(function ResultTable({
   emptyText = "The query returned no rows.",
   heading = true,
   filterable = true,
+  badges = false,
+  titleBar = true,
 }: {
   block: TableBlock;
   /** A header action, such as Add to Dataviz when the server allows it. */
@@ -45,6 +57,10 @@ export const ResultTable = memo(function ResultTable({
   heading?: boolean;
   /** False where the page filters the rows itself. */
   filterable?: boolean;
+  /** Draw a column named Status as status badges (an interactive answer's table). */
+  badges?: boolean;
+  /** False inside a chat answer's page (L5): no title, download or filter bar; the title stays the table's name. */
+  titleBar?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{
@@ -123,9 +139,9 @@ export const ResultTable = memo(function ResultTable({
 
   return (
     <div className="nova-chat-item overflow-hidden rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+      <div className={cn("flex min-h-10 flex-wrap items-center gap-2 border-b px-3 py-1.5", !titleBar && "hidden")}>
         {heading ? (
-          <h3 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h3>
+          <h3 className="min-w-0 flex-1 truncate type-body-medium">{title}</h3>
         ) : (
           <span className="flex-1" />
         )}
@@ -135,8 +151,7 @@ export const ResultTable = memo(function ResultTable({
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="size-7"
+              size="icon-sm"
               aria-label="Download results as CSV"
               onClick={exportCsv}
             >
@@ -147,7 +162,7 @@ export const ResultTable = memo(function ResultTable({
         </Tooltip>
       </div>
 
-      <div className={cn("flex items-center gap-2 border-b px-3 py-2", !filterable && "hidden")}>
+      <div className={cn("flex items-center gap-2 border-b px-3 py-1.5", !filterable && "hidden")}>
         <Search
           aria-hidden="true"
           className="size-3.5 shrink-0 text-muted-foreground"
@@ -157,17 +172,17 @@ export const ResultTable = memo(function ResultTable({
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Filter rows"
           aria-label="Filter rows"
-          className="h-8 border-muted-foreground bg-background px-2 text-sm shadow-none"
+          className="h-7 px-2"
         />
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 type-caption tabular-nums text-muted-foreground">
           {rows.length}
           {filtered ? ` / ${block.rows.length}` : ""} rows
         </span>
       </div>
 
       <div className="max-h-96 overflow-auto">
-        <table className="w-full border-separate border-spacing-0 text-sm">
-          <thead className="sticky top-0 z-10 bg-muted">
+        <table className="w-full border-separate border-spacing-0 type-body" aria-label={titleBar ? undefined : title}>
+          <thead className="sticky top-0 z-10 bg-card">
             <tr>
               {block.columns.map((column, i) => (
                 <th
@@ -180,14 +195,14 @@ export const ResultTable = memo(function ResultTable({
                         : "descending"
                       : "none"
                   }
-                  className="border-b border-r border-border p-0 align-middle font-medium last:border-r-0"
+                  className="h-7.5 border-b border-border p-0 align-middle font-normal"
                 >
                   <button
                     type="button"
                     title={column}
                     onClick={() => toggleSort(i)}
                     className={cn(
-                      "flex w-full items-center gap-1.5 whitespace-nowrap px-3 py-2 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
+                      "flex h-7.5 w-full items-center gap-1 whitespace-nowrap px-2.5 type-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
                       numericColumns[i]
                         ? "flex-row-reverse text-right"
                         : "text-left",
@@ -214,13 +229,13 @@ export const ResultTable = memo(function ResultTable({
             {rows.map((row, rowIndex) => (
               <tr
                 key={rowIndex}
-                className="even:bg-muted/20 last:[&>td]:border-b-0"
+                className="hover:bg-subtle last:[&>td]:border-b-0"
               >
                 {row.map((cell, cellIndex) => (
                   <td
                     key={cellIndex}
                     className={cn(
-                      "border-b border-r border-border px-3 py-2 align-middle last:border-r-0",
+                      "h-7 border-b border-divider px-2.5 py-1.5 align-middle",
                       numericColumns[cellIndex]
                         ? "whitespace-nowrap text-right tabular-nums"
                         : "text-left",
@@ -228,6 +243,8 @@ export const ResultTable = memo(function ResultTable({
                   >
                     {cell === null ? (
                       <span className="text-muted-foreground">null</span>
+                    ) : badges && typeof cell === "string" && cell.length <= 24 && /^status$/i.test(block.columns[cellIndex].trim()) ? (
+                      <StatusBadge tone={resultTone(cell)}>{cell}</StatusBadge>
                     ) : (
                       formatResultValue(cell, block.columns[cellIndex])
                     )}
@@ -239,7 +256,7 @@ export const ResultTable = memo(function ResultTable({
               <tr>
                 <td
                   colSpan={block.columns.length}
-                  className="px-3 py-6 text-center text-sm text-muted-foreground"
+                  className="px-3 py-6 text-center type-body text-muted-foreground"
                 >
                   {query ? `No row matches "${query}".` : emptyText}
                 </td>
@@ -250,7 +267,7 @@ export const ResultTable = memo(function ResultTable({
       </div>
 
       {block.rows.length > 0 && note && (note !== ENGINE_CAP_NOTE || block.truncated) ? (
-        <p className="border-t px-3 py-2 text-xs text-muted-foreground">{note}</p>
+        <p className="border-t px-3 py-2 type-caption text-muted-foreground">{note}</p>
       ) : null}
     </div>
   );

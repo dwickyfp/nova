@@ -1,22 +1,13 @@
 import { AssistantPanel } from "./assistant-panel";
-import { AssistantToggle } from "./assistant-toggle";
-import { useAssistant, useAssistantPanelProps } from "./assistant-provider";
+import { useAssistantPanelProps } from "./assistant-provider";
 
 /**
- * The global assistant surface: the panel plus its persistent toggle. Mounted
- * once in the authenticated layout so every route shares one conversation and
- * one open/closed state. On `lg` and up the panel is an inline flex sibling of
- * the page content; below `lg` it becomes a `Sheet` while the same toggle stays
- * as the trigger.
+ * The global Astro panel. Mounted once in the authenticated layout so every
+ * route shares one conversation and one open/closed state. The top bar's
+ * "Astro" control opens and closes it. On `lg` and up the panel is an inline
+ * column of the content surface; below `lg` it becomes a `Sheet`.
  */
 export function AssistantDock() {
-  const { open } = useAssistant();
   const panelProps = useAssistantPanelProps();
-
-  return (
-    <>
-      <AssistantPanel {...panelProps} />
-      <AssistantToggle draggable={!open} />
-    </>
-  );
+  return <AssistantPanel {...panelProps} />;
 }

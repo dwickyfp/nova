@@ -78,3 +78,34 @@ async def test_semantic_view_rejects_explicit_draft_query(monkeypatch):
             "view", SemanticViewQuery(metrics=["revenue"], version=2), {"username": "u"}
         )
     assert exc.value.status_code == 404
+
+
+def test_search_list_shows_the_served_version_chunks_and_a_build_in_progress():
+    from app.modules.intelligence.search import _list_summary
+
+    definition = {"name": "support_docs", "active_version": 2}
+    versions = [
+        {
+            "version": 1,
+            "build_status": "DEPRECATED",
+            "indexed_rows": 9,
+            "completed_at": "2026-12-01 06:00:00",
+        },
+        {
+            "version": 2,
+            "build_status": "ACTIVE",
+            "indexed_rows": 18204,
+            "completed_at": "2026-12-05 10:55:00",
+        },
+    ]
+    summary = _list_summary(definition, versions)
+    assert summary["indexed_rows"] == 18204
+    assert summary["refreshed_at"] == "2026-12-05 10:55:00"
+    assert summary["building"] is False
+
+    building = _list_summary(
+        {"name": "contracts", "active_version": None},
+        [{"version": 1, "build_status": "BUILDING", "indexed_rows": 0, "completed_at": None}],
+    )
+    assert building["indexed_rows"] is None and building["refreshed_at"] is None
+    assert building["building"] is True

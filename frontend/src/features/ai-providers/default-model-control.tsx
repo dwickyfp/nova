@@ -99,17 +99,17 @@ export function DefaultModelControl({
   return (
     <section
       aria-labelledby={`${id}-label`}
-      className="space-y-3 rounded-md border p-4"
+      className="flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5"
     >
-      <div className="space-y-1">
-        <Label id={`${id}-label`} htmlFor={id}>
+      <div className="flex flex-col gap-0.5">
+        <Label id={`${id}-label`} htmlFor={id} className="type-title-section text-foreground">
           Default assistant model
         </Label>
-        <p id={`${id}-description`} className="text-sm text-muted-foreground">
-          Used when an agent or conversation has no explicit model selection.
+        <p id={`${id}-description`} className="type-caption text-muted-foreground">
+          Used by Astro and agents without their own model.
         </p>
       </div>
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex min-w-0 items-center gap-2">
         <Select
           value={selection}
           onValueChange={(value) => {
@@ -121,7 +121,7 @@ export function DefaultModelControl({
           <SelectTrigger
             id={id}
             aria-describedby={`${id}-description`}
-            className="w-full min-w-0 sm:max-w-lg"
+            className="w-full min-w-0 flex-1"
           >
             <SelectValue placeholder="Loading default model…" />
           </SelectTrigger>
@@ -141,6 +141,8 @@ export function DefaultModelControl({
         </Select>
         {canEdit && (
           <Button
+            variant="outline"
+            aria-label="Save default"
             onClick={() => void save()}
             disabled={
               !settings ||
@@ -149,17 +151,17 @@ export function DefaultModelControl({
               selection === (settings.model_id || "automatic")
             }
           >
-            {saving ? "Saving…" : "Save default"}
+            {saving ? "Saving…" : "Save"}
           </Button>
         )}
       </div>
       {!canEdit && (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-caption text-muted-foreground">
           An administrator can change the default model.
         </p>
       )}
       {unavailable && !loading && (
-        <p className="text-sm text-destructive">
+        <p className="type-caption text-status-danger">
           The configured model is unavailable. Choose an active language model
           to resume default assistant requests.
         </p>
@@ -167,17 +169,17 @@ export function DefaultModelControl({
       {error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+          className="flex flex-wrap items-center gap-2 type-body text-status-danger"
         >
           <span>{error}</span>
           {!settings && (
-            <Button size="sm" variant="outline" onClick={() => void load()}>
+            <Button variant="outline" onClick={() => void load()}>
               Retry
             </Button>
           )}
         </div>
       )}
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="type-caption text-muted-foreground empty:sr-only">
         {saved ? "Default model saved." : ""}
       </p>
     </section>

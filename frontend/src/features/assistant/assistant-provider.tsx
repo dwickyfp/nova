@@ -13,7 +13,7 @@ import { api } from "@/lib/api-client";
 import { getCookie, setCookie } from "@/lib/cookies";
 import { useAuthStore } from "@/stores/auth-store";
 import type { WorkspaceTreeResponse } from "@/features/workspaces/types";
-import { createThread, listThreads } from "./thread-client";
+import { createThread, listThreads, type ThreadListResponse } from "./thread-client";
 import type { TurnContext } from "./stream-client";
 import type { NevaAppContext, NevaEventInput } from "./app-context";
 import { NevaSurfaceContext } from "./neva-surface-hook";
@@ -34,12 +34,9 @@ import {
   type ProposedRewrite,
 } from "./query-attach";
 import {
-  ASSISTANT_OFFSET_Y_COOKIE,
-  assistantRestOffsetY,
   ASSISTANT_WIDTH_COOKIE,
   assistantCollapsedToPersist,
   clampAssistantWidth,
-  parseAssistantOffsetY,
   parseAssistantWidth,
 } from "./assistant-panel-state";
 
@@ -63,6 +60,18 @@ type AssistantBinding = {
   onUiActionCompleted?: (action: UiAction) => void;
   /** Label the header shows for this binding, e.g. the open worksheet's name. */
   title?: string;
+};
+
+/**
+ * A change Astro proposed to the open workspace file (02b): the panel shows it
+ * as a card whose Accept and Reject do what the editor's review bar does.
+ */
+export type AssistantFileChange = {
+  fileName: string;
+  added: number;
+  removed: number;
+  onAccept: () => void;
+  onReject: () => void;
 };
 
 /** The model pinned for turns, or null to let the backend choose. */
@@ -100,6 +109,9 @@ type AssistantContextType = {
    * workspace editor. Null when there is nothing to review.
    */
   proposedRewrite: ProposedRewrite | null;
+  /** The open file's pending change as the panel shows it; null when none. */
+  fileChange: AssistantFileChange | null;
+  setFileChange: (change: AssistantFileChange | null) => void;
   /** Publishes a proposed rewrite (called by the turn driver). */
   setProposedRewrite: (rewrite: ProposedRewrite | null) => void;
   /** Model pinned for the next turn; persisted across the session. */
@@ -117,22 +129,19 @@ type AssistantContextType = {
   width: number;
   setWidth: (width: number) => void;
   /**
-   * Vertical offset in px for the floating toggle: 0 is the default lower-right
-   * position, positive is upward. Persisted in a cookie like the width.
-   */
-  offsetY: number;
-  setOffsetY: (offsetY: number) => void;
-  /**
    * The database/schema/role the panel's Run buttons execute against — the same
    * context a turn is sent with, so a card runs where the conversation is.
    */
   activeContext: TurnContext;
-  /** Label the header shows, e.g. the open worksheet's name; "Neva" when none. */
+  /** Label the header shows, e.g. the open worksheet's name; "New chat" when none. */
   headerTitle?: string;
   suggestedActions: readonly NevaSuggestedAction[];
 };
 
 const AssistantContext = createContext<AssistantContextType | null>(null);
+
+/** Window event that asks Astro a question in a new chat (detail: the prompt). */
+export const ASK_ASTRO_EVENT = "lakespace:ask-astro";
 
 const EMPTY_CONTEXT: TurnContext = { database: null, schema: null, role: null };
 
@@ -164,15 +173,6 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
   const [width, setWidthState] = useState(() =>
     parseAssistantWidth(getCookie(ASSISTANT_WIDTH_COOKIE)),
   );
-  // Same synchronous-read trick as the width: the toggle mounts at its stored
-  // offset on the first paint instead of jumping from the default.
-  const [offsetY, setOffsetYState] = useState(() => {
-    const stored = getCookie(ASSISTANT_OFFSET_Y_COOKIE);
-    // A position the user dragged to wins; otherwise rest at three quarters.
-    return stored
-      ? parseAssistantOffsetY(stored)
-      : assistantRestOffsetY(typeof window === "undefined" ? 0 : window.innerHeight);
-  });
   // Same key and fetcher as WorkspacesPage, so the two consumers share one
   // cache entry instead of issuing a second GET when both are mounted.
   const workspaceTreeQuery = useQuery<WorkspaceTreeResponse>({
@@ -261,6 +261,25 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     [activeBinding, queryClient],
   );
 
+  // A2: the summary title arrives while Astro works; the header and the
+  // recent list show it at once, then the lists reload from the server.
+  const onThreadTitle = useCallback(
+    (threadId: string, title: string) => {
+      queryClient.setQueryData<ThreadListResponse>(["assistant-threads", "recent"], (data) =>
+        data
+          ? {
+              ...data,
+              threads: data.threads.map((thread) =>
+                thread.thread_id === threadId ? { ...thread, title } : thread,
+              ),
+            }
+          : data,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["assistant-threads"] });
+    },
+    [queryClient],
+  );
+
   // The selected model is layered onto the binding's own context so the turn
   // driver reads one context object; it does not participate in the binding
   // identity, so changing the model must not start a new conversation.
@@ -287,6 +306,7 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
     onProposedRewrite: activeBinding.onProposedRewrite,
     canApproveUiAction: activeBinding.canApproveUiAction,
     onUiActionCompleted,
+    onThreadTitle,
   });
 
   /**
@@ -297,6 +317,7 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
   const [attachments, setAttachments] = useState<AttachedQuery[]>([]);
   const [proposedRewrite, setProposedRewriteState] =
     useState<ProposedRewrite | null>(null);
+  const [fileChange, setFileChange] = useState<AssistantFileChange | null>(null);
   const bindingKey = activeBinding.key;
   useEffect(() => {
     setAttachments([]);
@@ -388,18 +409,21 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
   const setOpen = useCallback((next: boolean) => setOpenState(next), []);
   const toggle = useCallback(() => setOpenState((prev) => !prev), []);
 
+  // The command menu sits outside this provider; its "Ask Astro about …"
+  // action starts a new chat here (frame 80).
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const prompt = (event as CustomEvent<string>).detail;
+      if (typeof prompt === "string" && prompt.trim()) newChatAndSend(prompt);
+    };
+    window.addEventListener(ASK_ASTRO_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_ASTRO_EVENT, onAsk);
+  }, [newChatAndSend]);
+
   const setWidth = useCallback((next: number) => {
     const clamped = clampAssistantWidth(next);
     setWidthState(clamped);
     setCookie(ASSISTANT_WIDTH_COOKIE, String(clamped));
-  }, []);
-
-  // The toggle clamps against its own measured rect before calling this, so
-  // the provider only persists what it is given.
-  const setOffsetY = useCallback((next: number) => {
-    const rounded = Math.round(next);
-    setOffsetYState(rounded);
-    setCookie(ASSISTANT_OFFSET_Y_COOKIE, String(rounded));
   }, []);
 
   const collapsedToPersist = useCallback(
@@ -440,6 +464,8 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       clearAttachments,
       proposedRewrite,
       setProposedRewrite,
+      fileChange,
+      setFileChange,
       selectedModel,
       setSelectedModel,
       loadingThread: conversation.loadingThread,
@@ -448,8 +474,6 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       newChatAndSend,
       width,
       setWidth,
-      offsetY,
-      setOffsetY,
       activeContext: context,
       headerTitle: activeBinding.title,
       suggestedActions: activeSurface?.suggestedActions ?? [],
@@ -472,14 +496,13 @@ export function AssistantProvider({ children, loadWorkspaceDefaults = true }: {
       clearAttachments,
       proposedRewrite,
       setProposedRewrite,
+      fileChange,
       selectedModel,
       openThread,
       newChat,
       newChatAndSend,
       width,
       setWidth,
-      offsetY,
-      setOffsetY,
       context,
       activeBinding.title,
       activeSurface?.suggestedActions,
@@ -522,17 +545,27 @@ export function useAssistantPanelProps(): AssistantPanelProps {
     newChat,
     width,
     setWidth,
-    offsetY,
-    setOffsetY,
     activeContext,
     headerTitle,
     suggestedActions,
     publishApplicationEvent,
     askNeva,
+    fileChange,
   } = useAssistant();
   // The greeting addresses the signed-in user by name; until `/auth/me` lands
   // the store is empty and the empty state falls back to a neutral salutation.
-  const userName = useAuthStore((state) => state.auth.user?.username ?? null);
+  const username = useAuthStore((state) => state.auth.user?.username ?? null);
+  // "Good afternoon, Dwicky": the profile's first name, else the login name.
+  // Same cache entry as the account card and the Profile page.
+  const profileQuery = useQuery({
+    queryKey: ["account-profile", username],
+    queryFn: () => api.get<{ first_name?: string | null }>("/auth/profile"),
+    enabled: Boolean(username),
+    staleTime: 300_000,
+    retry: false,
+  });
+  const userName = profileQuery.data?.first_name?.trim() || username;
+  const activeRole = useAuthStore((state) => state.auth.user?.activeRole ?? null);
   // Keep the recent-list cache separate from the popover's infinite-query pages.
   const threadsQuery = useQuery({
     queryKey: ["assistant-threads", "recent"],
@@ -540,7 +573,7 @@ export function useAssistantPanelProps(): AssistantPanelProps {
     staleTime: 0,
   });
   const recentThreads = useMemo(
-    () => (threadsQuery.data?.threads ?? []).slice(0, 4),
+    () => (threadsQuery.data?.threads ?? []).slice(0, 3),
     [threadsQuery.data],
   );
   return useMemo(
@@ -548,7 +581,11 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       open,
       onOpenChange: setOpen,
       title: headerTitle,
+      // 02b: the panel turns into the file review only while Astro proposes a
+      // change to the bound file; otherwise it is the full panel (A1–A7).
+      fileReview: headerTitle && fileChange ? { change: fileChange } : undefined,
       userName,
+      activeRole,
       recentThreads,
       messages: conversation.messages,
       onSendMessage: sendMessage,
@@ -570,8 +607,6 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       onLoadOlderMessages: conversation.loadOlderMessages,
       width,
       onResize: setWidth,
-      offsetY,
-      onOffsetYChange: setOffsetY,
       activeContext,
       suggestedActions,
       onExecutionEvent: publishApplicationEvent,
@@ -591,14 +626,14 @@ export function useAssistantPanelProps(): AssistantPanelProps {
       newChat,
       width,
       setWidth,
-      offsetY,
-      setOffsetY,
       activeContext,
       suggestedActions,
       publishApplicationEvent,
       askNeva,
       headerTitle,
+      fileChange,
       userName,
+      activeRole,
       recentThreads,
     ],
   );

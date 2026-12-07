@@ -372,9 +372,9 @@ describe('grid dashboard spacers', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     clients.push(client)
     const noop = () => undefined
-    // 1,200 page pixels across plus the canvas padding, so the page draws at its saved size.
+    // 1,200 page pixels across plus the 16 px canvas padding each side, so the page draws at its saved size.
     return render(<QueryClientProvider client={client}>
-      <div style={{ width: 1220, height: 900, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ width: 1232, height: 900, display: 'flex', flexDirection: 'column' }}>
         <DashboardCanvas definition={dashboardDefinition} page={spaced()} draft={false} editing={editing} selection={[]}
           onSelect={noop} onArrange={noop} onEditChart={noop} onDuplicate={noop} onRemove={noop} contextFor={() => BASE} onSelectValue={noop} />
       </div>

@@ -173,7 +173,7 @@ describe("AnswerFooter", () => {
         outputTokens={0}
       />,
     );
-    await expect.element(page.getByText("1,200 tokens")).toBeVisible();
+    await expect.element(page.getByText("1.2K tokens")).toBeVisible();
     await page.getByRole("button", { name: "Answer details" }).click();
     await expect.element(page.getByText("Input tokens")).toBeVisible();
     await expect.element(page.getByText("Output tokens")).toBeVisible();

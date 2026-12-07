@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, TypeVar
 
 from fastapi import HTTPException
@@ -191,6 +191,21 @@ class IntelligenceRepository:
             ),
         )
         return model.model_validate(payload) if payload is not None else None
+
+    async def editions_between(
+        self, view_id: str, scope: Scope, start: date, end: date, model: type[R], *,
+        actor: SecurityContext | None = None,
+    ) -> list[R]:
+        """The view's editions with an edition day from ``start`` to ``end``, oldest first."""
+        rows = await self._read(
+            actor or scope_actor(scope),
+            lambda repo: repo.current_records(
+                "editions", scope=scope_actor(scope), match={"semantic.view_id": view_id},
+                between=("edition_date", start.isoformat(), end.isoformat()), limit=62,
+            ),
+        )
+        ordered = sorted(rows, key=lambda row: str(row["payload"].get("edition_date", "")))
+        return [model.model_validate(row["payload"]) for row in ordered]
 
     async def edition_stories(
         self, story_ids: list[str], scope: Scope, model: type[R], *,

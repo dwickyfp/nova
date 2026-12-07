@@ -41,7 +41,7 @@ export function ChecksTab() {
     <div className='flex flex-col gap-4'>
       <div className='flex flex-wrap items-start justify-between gap-3'>
         <p className='max-w-2xl text-sm text-muted-foreground'>
-          Nova compares each approved definition with the formula Studio runs, and the names
+          LakeSpace compares each approved definition with the formula Studio runs, and the names
           people use with the concepts they mean. These are advice for stewards; releases list
           them as warnings and never block on them.
         </p>
@@ -70,7 +70,7 @@ export function ChecksTab() {
       ) : (
         <ul className='grid gap-3'>
           {findings.map((finding, index) => (
-            <li key={`${finding.rule}:${finding.concept_id}:${index}`} className='rounded-lg border bg-card p-4'>
+            <li key={`${finding.rule}:${finding.concept_id}:${index}`} className='rounded-xl border bg-card p-4'>
               <div className='flex flex-wrap items-center gap-2'>
                 <StatusBadge tone={finding.severity === 'error' ? 'danger' : 'warning'}>
                   {finding.severity === 'error' ? 'Mismatch' : 'Check'}
@@ -175,7 +175,7 @@ function SuggestForm({ onOpenChange }: { onOpenChange: (open: boolean) => void }
         <DialogDescription>
           Relation roles such as driver become names directly. A language model suggests the
           everyday Indonesian and English words people use, and a definition where only a
-          placeholder exists. It sees names, definitions and formulas, never data. Nova keeps
+          placeholder exists. It sees names, definitions and formulas, never data. LakeSpace keeps
           only words no other concept uses, and sends one proposal per domain.
         </DialogDescription>
       </DialogHeader>

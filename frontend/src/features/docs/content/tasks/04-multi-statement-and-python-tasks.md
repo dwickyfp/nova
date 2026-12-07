@@ -7,7 +7,7 @@ description: Run several SQL statements in order, or a Python script with lakesp
 
 A task can run more than one SQL statement. Put the statements between
 `BEGIN` and `END` (or between `$$` and `$$`), and end **each** statement with a
-semicolon. Nova runs them in order, one after the other.
+semicolon. LakeSpace runs them in order, one after the other.
 
 ```sql
 CREATE TASK close_and_total AS BEGIN
@@ -31,7 +31,7 @@ $$;
   your role's permissions, data policies, and `@stage` names all apply.
 - When a run succeeds, the run's step shows a summary such as
   `2 statements ran; 4 rows affected`.
-- If a statement fails, Nova stops there. Statements that already ran are
+- If a statement fails, LakeSpace stops there. Statements that already ran are
   **kept**, not undone. The step's error says which statement failed, for
   example:
 
@@ -73,11 +73,11 @@ print(df.to_string(index=False))
 $$;
 ```
 
-- `lakespace.connect()` connects to every catalog your role can see. Nova
+- `lakespace.connect()` connects to every catalog your role can see. LakeSpace
   tables are named `nova.<database>.<table>`. The examples on this page use a
   database called `DOCS_QA_TASK`; use your own database name.
-- What the script prints is kept with the run. Open the task, click the run in
-  **Run history**, and read it under **Output**. The run above printed:
+- What the script prints is kept with the run. Open the task, open the step's
+  **Runs** tab, click the run, and read it under **Output**. The run above printed:
 
   ```text
   status  n  total
@@ -101,7 +101,7 @@ run's permissions, like a statement you type yourself.
 
 pandas, numpy, pyarrow, polars and DuckDB are already installed. To use another
 package, list it in `PACKAGES`. Only packages on your deployment's approved
-list can be used; Nova installs them at the start of each run. `RUNTIME_VERSION`
+list can be used; LakeSpace installs them at the start of each run. `RUNTIME_VERSION`
 picks the Python version; `3.12` is the one available.
 
 This task counts rows, writes the counts to the `step_counts` table, and prints
@@ -159,4 +159,4 @@ a SQL task that does the same work.
 | `'requests' is not on this deployment's approved package list. Ask an administrator to approve it.` | The package is not approved. Packages are checked when you create the task and again at every run. |
 | `RUNTIME_VERSION '3.9' is not available; use 3.12` | Use `RUNTIME_VERSION = '3.12'` or leave it out. |
 | `The Python runtime could not start: ...` | The runtime service did not start. Run the task again; if it keeps failing, tell your administrator. |
-| A step is `abandoned` and its run is `running` | The outcome could not be confirmed. Earlier statements may have committed. Nova does not repeat the step. When the step can no longer be making changes, the run ends `failed` (see [Run states](/docs/tasks/manage-and-monitor-tasks)). Check whether its changes were applied before running the task again. |
+| A step is `abandoned` and its run is `running` | The outcome could not be confirmed. Earlier statements may have committed. LakeSpace does not repeat the step. When the step can no longer be making changes, the run ends `failed` (see [Run states](/docs/tasks/manage-and-monitor-tasks)). Check whether its changes were applied before running the task again. |

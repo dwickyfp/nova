@@ -1,6 +1,7 @@
 """Auth-specific exceptions."""
 
 from app.core.exceptions import LakeSpaceException
+from app.modules.auth.passwords import PASSWORD_RULE
 
 
 class InvalidCredentialsError(LakeSpaceException):
@@ -29,7 +30,7 @@ class PasswordMismatchError(LakeSpaceException):
 
 
 class WeakPasswordError(LakeSpaceException):
-    def __init__(self, message: str = "Password must be at least 8 characters"):
+    def __init__(self, message: str = PASSWORD_RULE):
         super().__init__(message, status_code=400)
 
 

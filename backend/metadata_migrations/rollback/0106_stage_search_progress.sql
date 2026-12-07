@@ -1,0 +1,1 @@
+ALTER TABLE nova_meta.config_ai_search_sync_state DROP COLUMN files_processed_percent;

@@ -4,6 +4,9 @@ import baselineConfig from './eslint.design-system-baseline.json' with { type: '
 // listed, so a new violation cannot land. Each entry leaves the list with the
 // refactor group that owns the file. Never add to it.
 const baseline = new Set(baselineConfig.grandfathered)
+// A4 (DESIGN.md section 3) landed with every violation fixed, so it has no
+// baseline: it applies to every file from the start.
+const noBaseline = new Set()
 
 export const PALETTE_COLORS = [
   'red',
@@ -59,6 +62,13 @@ export const PALETTE_PATTERN = String.raw`(?:\s|^|['"\`])(?:[a-z-]+:)*(?:${utili
 export const HEX_PATTERN = String.raw`#[0-9a-fA-F]{3,8}\b`
 
 export const STORAGE_VENDOR_PATTERN = String.raw`(?:s3:\/\/|s3a:\/\/|gs:\/\/|gcs:\/\/|minio|\bazure\b|blob\.core\.windows\.net)`
+
+// LakeSpace type (RULES.md 1-3): weights 400 and 500 only, sentence case with
+// no letter-spaced labels, and nothing under 11px. Any variant prefix counts.
+export const TYPE_SCALE_PATTERN = String.raw`(?:\s|^|['"\`])(?:[a-z0-9-]+:)*(?:font-(?:semibold|bold|extrabold|black)|uppercase|tracking-(?:wide|wider|widest|\[\d[^\]]*\])|text-\[(?:[0-9]|10)(?:\.\d+)?px\])(?=[\s'"\`]|$)`
+
+const TYPE_SCALE_MESSAGE =
+  'LakeSpace type: use weights 400/500 only (font-medium for titles and names), sentence case without uppercase or tracked labels, and nothing under 11px. See DESIGN.md section 3 A4.'
 
 const PALETTE_MESSAGE =
   'Raw Tailwind palette class in feature code. Use a semantic token instead (bg-success, text-warning-strong, border-destructive). See DESIGN.md section 3 A1.'
@@ -199,17 +209,20 @@ export const assembledValues = (node) => {
 // Selectors cannot see the current filename, so the baseline lives in a rule
 // wrapper instead of config matching: a grandfathered file is reported at
 // "off" strength, everything else fails the build.
-const gate = (checks, { allowTokenFallback = false } = {}) => ({
+const gate = (
+  checks,
+  { allowTokenFallback = false, grandfathered: grandfatheredFiles = baseline } = {}
+) => ({
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Nova design system gate: semantic tokens only, no hex literals, no storage vendor names.',
+        'LakeSpace design system gate: semantic tokens only, no hex literals, no storage vendor names, LakeSpace type scale.',
     },
     schema: [],
   },
   create(context) {
-    const grandfathered = baseline.has(normalize(context.filename))
+    const grandfathered = grandfatheredFiles.has(normalize(context.filename))
 
     if (grandfathered) return {}
 
@@ -277,6 +290,9 @@ export const novaPlugin = {
     'semantic-tokens-features': gate(FEATURE_CHECKS, {
       allowTokenFallback: true,
     }),
+    'type-scale': gate([[TYPE_SCALE_PATTERN, TYPE_SCALE_MESSAGE]], {
+      grandfathered: noBaseline,
+    }),
   },
 }
 
@@ -294,6 +310,7 @@ export default [
     plugins: { nova: novaPlugin },
     rules: {
       'nova/semantic-tokens': 'error',
+      'nova/type-scale': 'error',
     },
   },
   {

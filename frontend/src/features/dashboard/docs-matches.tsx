@@ -29,22 +29,22 @@ export function DocsMatches({ query }: { query: string }) {
   if (hits.length === 0) return null;
 
   return (
-    <div className="max-w-5xl space-y-2">
-      <h2 className="text-sm text-muted-foreground">From the docs</h2>
+    <div className="flex flex-col gap-2">
+      <h3 className="type-caption text-muted-foreground">From the docs</h3>
       <ul className="grid gap-2 md:grid-cols-2">
         {hits.map(({ page, heading }) => (
           <li key={docs.docsPath(page)}>
             <Link
               {...docs.docsLink(page)}
               hash={heading?.id}
-              className="flex items-start gap-3 rounded-lg border border-surface-border bg-card px-4 py-3 transition-colors hover:bg-surface-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex items-start gap-2.5 rounded-xl border border-border bg-surface px-3 py-2.5 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <BookMarked className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <BookMarked aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0">
-                <span className="block truncate text-sm font-medium">
+                <span className="block truncate type-body-medium">
                   {page.title}
                 </span>
-                <span className="line-clamp-1 text-xs text-muted-foreground">
+                <span className="line-clamp-1 type-caption text-muted-foreground">
                   {heading?.text ?? page.description}
                 </span>
               </span>

@@ -84,9 +84,9 @@ function PreviewScope({ datasetId, revision, draft, title, parameters = [], secu
       setOffset(0)
       setInputError('')
     }} />
-    {inputError && <p role='alert' className='text-sm text-destructive'>{inputError}</p>}
+    {inputError && <p role='alert' className='type-body text-status-danger'>{inputError}</p>}
     <div className='flex shrink-0 flex-wrap items-center gap-2'>
-      <span id={labelId} className='text-sm text-muted-foreground'>Row limit</span>
+      <span id={labelId} className='type-body text-muted-foreground'>Row limit</span>
       <Select value={String(limit)} disabled={query.isFetching} onValueChange={value => {
         setOffset(0)
         setLimit(Number(value))
@@ -101,17 +101,17 @@ function PreviewScope({ datasetId, revision, draft, title, parameters = [], secu
       <Button variant='outline' onClick={runPreview} disabled={query.isFetching || parameters.some(parameter => parameter.sensitive)}>
         {requested ? 'Refresh preview' : 'Run preview'}
       </Button>
-      {query.isFetching && <span role='status' className='text-sm text-muted-foreground'>Loading preview…</span>}
+      {query.isFetching && <span role='status' className='type-body text-muted-foreground'>Loading preview…</span>}
     </div>
-    {query.isError ? <div role='alert' className='min-h-0 flex-1 overflow-auto p-4 text-sm'>
+    {query.isError ? <div role='alert' className='min-h-0 flex-1 overflow-auto p-4 type-body'>
       {previewError(query.error)}
     </div> : query.isFetching ? <div aria-busy='true' className='min-h-0 flex-1' />
       : data ? <DataTable fields={data.fields} rows={data.rows} label={`${title} rows`}
         contextKey={`${datasetId}:${revision}:${draft}:${securityEpoch}:${offset}:${limit}`} />
-        : <p className='min-h-0 flex-1 p-4 text-sm text-muted-foreground'>
+        : <p className='min-h-0 flex-1 p-4 type-body text-muted-foreground'>
           Run a preview to read this dataset with your current role.
         </p>}
-    {data && !query.isError && !query.isFetching && <div className='flex shrink-0 flex-wrap items-center gap-2 text-sm'>
+    {data && !query.isError && !query.isFetching && <div className='flex shrink-0 flex-wrap items-center gap-2 type-body'>
       <span role='status' className='me-auto text-muted-foreground'>{range}</span>
       {data.has_more && data.next_offset === null && <span className='text-muted-foreground'>Preview limit reached.</span>}
       <Button variant='outline' disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>Previous</Button>

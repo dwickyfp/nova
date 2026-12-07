@@ -79,37 +79,45 @@ function controller(permission: WorkspaceSpace["permission"], parentPath = ""): 
 }
 
 describe("NewItemButton", () => {
-  it("creates a SQL file where the person selected, and the rest from its menu", async () => {
+  it("adds a SQL file, notebook or folder where the person selected", async () => {
     const onSqlFile = vi.fn();
     const onNotebook = vi.fn();
     const ctrl = controller("owner", "reports");
     await render(<NewItemButton controller={ctrl} onSqlFile={onSqlFile} onNotebook={onNotebook} />);
 
-    await userEvent.click(page.getByRole("button", { name: "SQL file", exact: true }));
+    await userEvent.click(page.getByRole("button", { name: "Add new" }));
+    // The personal workspace reads as "My workspace" (frame 02l).
+    await expect.element(page.getByTitle("Add a file or folder in My workspace / reports")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^SQL file/ })).toBeVisible();
+    await expect.element(page.getByText("Query one or more databases")).toBeVisible();
+    await userEvent.click(page.getByRole("menuitem", { name: /^SQL file/ }));
     expect(onSqlFile).toHaveBeenCalledWith(ctrl.place);
 
-    await userEvent.click(page.getByRole("button", { name: "More things to create" }));
-    await expect.element(page.getByText("In Personal Workspace / reports")).toBeVisible();
-    await userEvent.click(page.getByRole("menuitem", { name: "Notebook" }));
+    await userEvent.click(page.getByRole("button", { name: "Add new" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /^Notebook/ }));
     expect(onNotebook).toHaveBeenCalledWith(ctrl.place);
 
-    await userEvent.click(page.getByRole("button", { name: "More things to create" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Folder" }));
+    await userEvent.click(page.getByRole("button", { name: "Add new" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /^Folder/ }));
     expect(ctrl.open).toHaveBeenCalledWith({ kind: "new-folder", place: ctrl.place });
   });
 
-  it("only offers a new shared workspace in a workspace shared to view", async () => {
+  it("offers nothing to add in a workspace shared to view", async () => {
     const ctrl = controller("view");
-    await render(<NewItemButton controller={ctrl} onSqlFile={vi.fn()} onNotebook={vi.fn()} />);
-    expect(page.getByRole("button", { name: "SQL file", exact: true }).element()).toHaveProperty(
-      "disabled",
-      true,
-    );
-    await userEvent.click(page.getByRole("button", { name: "More things to create" }));
+    const onSqlFile = vi.fn();
+    await render(<NewItemButton controller={ctrl} onSqlFile={onSqlFile} onNotebook={vi.fn()} />);
+    await userEvent.click(page.getByRole("button", { name: "Add new" }));
+    await expect.element(page.getByTitle("Add a file or folder in Finance")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^SQL file/ })).toBeVisible();
+    for (const name of [/^SQL file/, /^Notebook/, /^Folder/]) {
+      await expect
+        .element(page.getByRole("menuitem", { name }))
+        .toHaveAttribute("aria-disabled", "true");
+    }
+    // New workspaces are created from the workspace switcher, not here.
     await expect
-      .element(page.getByRole("menuitem", { name: "Notebook" }))
-      .toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(page.getByRole("menuitem", { name: "Shared workspace" }));
-    expect(ctrl.open).toHaveBeenCalledWith({ kind: "new-workspace" });
+      .element(page.getByRole("menuitem", { name: "Shared workspace" }))
+      .not.toBeInTheDocument();
+    expect(onSqlFile).not.toHaveBeenCalled();
   });
 });

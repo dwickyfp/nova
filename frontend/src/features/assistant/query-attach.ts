@@ -55,6 +55,14 @@ export type ProposedRewrite = {
   sourceMessageId: string;
 };
 
+/** 02xb "Show in editor": the workspace selects the attached lines again. */
+export const SHOW_ATTACHMENT_EVENT = "lakespace:show-attachment";
+export function showAttachmentInEditor(attachment: Pick<AttachedQuery, "tabId" | "sql">) {
+  window.dispatchEvent(
+    new CustomEvent(SHOW_ATTACHMENT_EVENT, { detail: { tabId: attachment.tabId, sql: attachment.sql } }),
+  );
+}
+
 export type AttachContext = Omit<AttachedQuery, "id" | "createdAt">;
 
 let attachmentSeq = 0;

@@ -6,7 +6,7 @@ description: Track the rows that change in a table, read those changes, and proc
 ## What a stream is
 
 A **stream** watches one table (its **source**) and records every row that is
-added, changed or removed through Nova. You can then ask "what changed since I
+added, changed or removed through LakeSpace. You can then ask "what changed since I
 last looked?" and get just those rows.
 
 A stream does not copy the table. It keeps a bookmark (its **offset**). Reading
@@ -160,8 +160,8 @@ Initial rows are limited to 100,000.
 
 ## Which writes are captured
 
-While a table has streams, Nova captures these writes made through Nova
-(worksheets, tasks, notebooks and other Nova tools):
+While a table has streams, LakeSpace captures these writes made through LakeSpace
+(worksheets, tasks, notebooks and other LakeSpace tools):
 
 | Write | Shows in a standard stream as |
 | --- | --- |
@@ -197,9 +197,9 @@ One write can change at most 50,000 rows of a table that has streams.
 | `INSERT OVERWRITE orders ...` | `INSERT OVERWRITE on a table with streams is not supported; drop its streams first` |
 | Any write, after a row filter or masking policy was added for the table | `Writes to <database>.orders are refused while it has streams: The source has a row filter or masking policy; ...` |
 
-> **Warning:** A write that reaches the table **without** going through Nova
+> **Warning:** A write that reaches the table **without** going through LakeSpace
 > (for example a load job run directly against the database engine) cannot be
-> captured. Nova notices it, and the stream becomes **blocked**: reading it
+> captured. LakeSpace notices it, and the stream becomes **blocked**: reading it
 > fails until you recreate the stream with `CREATE OR REPLACE STREAM`.
 
 ## Check a stream's health
@@ -257,7 +257,7 @@ DROP STREAM IF EXISTS orders_changes;
 ```
 
 `DROP STREAM` asks you to confirm. Only the stream's owner role can drop or
-replace it. When the last stream on a table is dropped, Nova stops capturing
+replace it. When the last stream on a table is dropped, LakeSpace stops capturing
 that table, deletes the change history it kept for it, and the refused writes
 above work again.
 
@@ -268,12 +268,12 @@ above work again.
 | `Streams need a Primary Key table: row lineage and before images come from the primary key` | The source is not a Primary Key table. |
 | `A table or view occupies this name` | A stream cannot have the same name as a table or view. |
 | `A stream named … exists; a table, view or materialized view cannot take its name` | `CREATE TABLE`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW`, `RECOVER TABLE` or a rename would give a table a stream's name. Choose another name, or drop the stream first. |
-| `… is both a stream and a table or view; rename or drop one of them` | A table with the stream's name was created outside Nova. Nova will not guess which one you mean, so any query that names it, including one that would consume the stream, is refused until one of them is renamed or dropped. |
+| `… is both a stream and a table or view; rename or drop one of them` | A table with the stream's name was created outside LakeSpace. LakeSpace will not guess which one you mean, so any query that names it, including one that would consume the stream, is refused until one of them is renamed or dropped. |
 | `Only a role with ALTER on … can start capturing its changes` | The table has no stream yet, and your active role cannot alter it. Ask the table's owner to create the first stream. |
 | `Creating a stream in … needs the CREATE TABLE privilege there` | Your active role cannot create objects in that database. Create the stream in a database where it can, or ask an administrator. |
 | `Role … already owns … streams, the most allowed` | Your role reached its stream limit. Drop a stream you no longer use. |
 | `Role …'s streams already read … tables, the most allowed` | Your role's streams already watch as many tables as allowed. Drop the streams of a table, or add the stream to a table your role already watches. |
-| `Your … privilege could not be verified, so the stream was not created` | Nova could not confirm your privileges with the database. Try again; if it keeps happening, ask an administrator. |
+| `Your … privilege could not be verified, so the stream was not created` | LakeSpace could not confirm your privileges with the database. Try again; if it keeps happening, ask an administrator. |
 | `Stream already exists with a different source or mode` | `CREATE STREAM IF NOT EXISTS` found a stream with that name on another table or in another mode. |
 | `Use either OR REPLACE or IF NOT EXISTS, not both` | Pick one. |
 | `The source has a row filter or masking policy; a stream would expose historical values those policies cannot govern` | A row filter or masking policy could apply to the table. Ask an administrator, or use another table. |
@@ -281,8 +281,8 @@ above work again.
 
 Streams on views, external catalogs or partitioned tables are not supported.
 
-Nova keeps each table's change history in tables whose names start with
-`__nova_stream_`. Only Nova uses them: they do not appear in `SHOW TABLES` or
+LakeSpace keeps each table's change history in tables whose names start with
+`__nova_stream_`. Only LakeSpace uses them: they do not appear in `SHOW TABLES` or
 `information_schema` (only the `ACCOUNTADMIN` role still sees them), and SQL
 that names one fails with
 `Tables named __nova_stream_… are managed by Nova Streams and cannot be used

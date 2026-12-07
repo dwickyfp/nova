@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from statistics import median
 from typing import Any
 
 from app.common.metadata_actors import metadata_scope
@@ -88,6 +89,9 @@ def _event(
     total: Any,
     status: str,
     duration_ms: Any = None,
+    *,
+    active_role: str | None = None,
+    agent_id: str | None = None,
 ) -> dict:
     at = at if isinstance(at, datetime) else datetime.fromisoformat(str(at))
     at = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
@@ -106,6 +110,8 @@ def _event(
         "total_tokens": total,
         "status": status,
         "duration_ms": _count(duration_ms),
+        "active_role": active_role,
+        "agent_id": agent_id,
     }
 
 
@@ -113,6 +119,7 @@ def _stats(events: list[dict]) -> dict:
     reported = [e for e in events if e["total_tokens"] is not None]
     durations = [e["duration_ms"] for e in events if e["duration_ms"] is not None]
     total = sum(e["total_tokens"] for e in reported)
+    failed = [e["at"] for e in events if e["status"] in {"error", "failed"}]
     return {
         "activities": len(events),
         "reported_activities": len(reported),
@@ -127,6 +134,8 @@ def _stats(events: list[dict]) -> dict:
         "avg_tokens": round(total / len(reported), 1) if reported else None,
         "coverage_percent": round(len(reported) / len(events) * 100, 1) if events else None,
         "avg_duration_ms": round(sum(durations) / len(durations)) if durations else None,
+        "p50_duration_ms": round(median(durations)) if durations else None,
+        "last_failed_at": max(failed) if failed else None,
     }
 
 
@@ -169,6 +178,7 @@ class AIUsageService:
                 row["completion_tokens"],
                 row["total_tokens"],
                 "recorded",
+                active_role=row.get("active_role"), agent_id=row.get("agent_id"),
             )
             for row in rows[:SOURCE_LIMIT]
         ]
@@ -211,6 +221,7 @@ class AIUsageService:
                         None,
                         str(row["status"]).lower(),
                         row["duration_ms"],
+                        active_role=row.get("active_role"),
                     )
                 )
         return events, len(rows) > SOURCE_LIMIT
@@ -297,6 +308,7 @@ class AIUsageService:
         days: int = 7,
         source: str | None = None,
         model: str | None = None,
+        models: list[str] | None = None,
         user_name: str | None = None,
         offset: int = 0,
         limit: int = 25,
@@ -350,6 +362,7 @@ class AIUsageService:
             return (
                 (not source or event["source"] == source)
                 and (not model or event["model"] == model)
+                and (not models or event["model"] in models)
                 and (not user_name or event["user_name"] == user_name)
             )
 

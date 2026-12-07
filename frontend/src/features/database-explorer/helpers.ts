@@ -1,22 +1,27 @@
 import {
-  ArrowRightLeft,
-  Box,
-  CalendarClock,
-  BrainCircuit,
+  Boxes,
   Database,
   Eye,
+  Fingerprint,
+  Folder,
   FolderOpen,
-  FolderTree,
-  Layers3,
-  Network,
+  HardDrive,
+  History,
+  Layers,
+  Radio,
   Sigma,
+  Split,
+  Table,
   Table2,
+  Workflow,
 } from 'lucide-react'
 import type {
+  TableActionTarget,
   CatalogInfo,
   DatabaseObjectsResponse,
   ExplorerNode,
   ExplorerNodeType,
+  FunctionDetailResponse,
 } from './types'
 
 export function formatBytes(bytes: number | null): string {
@@ -33,36 +38,49 @@ export function stripBackticks(value: string | null): string {
 
 export function formatModel(model: string | null): string {
   if (!model) return 'Unknown'
-  return model
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase())
+  // The engine's key models read as the design names them: DUP_KEYS is "Duplicate key".
+  const named: Record<string, string> = {
+    DUP_KEYS: 'Duplicate key',
+    DUPLICATE_KEYS: 'Duplicate key',
+    PRIMARY_KEYS: 'Primary key',
+    UNIQUE_KEYS: 'Unique key',
+    AGG_KEYS: 'Aggregate key',
+    AGGREGATE_KEYS: 'Aggregate key',
+  }
+  if (named[model.toUpperCase()]) return named[model.toUpperCase()]
+  // Otherwise sentence case.
+  const words = model.replace(/_/g, ' ').toLowerCase()
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 // ── Icons ─────────────────────────────────────────────────────
 
 export function getNodeIcon(type: ExplorerNodeType) {
   switch (type) {
-    case 'catalog': return FolderTree
-    case 'database': return Database
+    case 'catalog': return Database
+    case 'database': return Folder
     case 'group': return FolderOpen
-    case 'table': return Table2
+    case 'table': return Table
     case 'view': return Eye
-    case 'materialized_view': return Layers3
+    case 'materialized_view': return Table2
     case 'function': return Sigma
-    case 'pipe': return ArrowRightLeft
-    case 'stage': return Box
-    case 'task': return CalendarClock
-    case 'entity': return Network
-    case 'semantic_view': return BrainCircuit
-    case 'feature_view': return Layers3
+    case 'pipe': return Split
+    case 'stream': return History
+    case 'routine_load': return Radio
+    case 'stage': return HardDrive
+    case 'task': return Workflow
+    case 'entity': return Fingerprint
+    case 'semantic_view': return Layers
+    case 'feature_view': return Boxes
   }
 }
 
 export function getNodeTypeLabel(type: ExplorerNodeType) {
   switch (type) {
-    case 'materialized_view': return 'Materialized View'
-    case 'semantic_view': return 'Semantic View'
-    case 'feature_view': return 'Feature View'
+    case 'materialized_view': return 'Materialized view'
+    case 'routine_load': return 'Routine load'
+    case 'semantic_view': return 'Semantic view'
+    case 'feature_view': return 'Feature view'
     default: return type.charAt(0).toUpperCase() + type.slice(1)
   }
 }
@@ -138,15 +156,14 @@ export function findNodeById(nodes: ExplorerNode[], id: string): ExplorerNode | 
 // ── Build catalog root node from API data ─────────────────────
 
 export function buildCatalogTree(catalog: CatalogInfo): ExplorerNode {
-  const catalogLabel =
-    catalog.name === 'default_catalog' ? 'Nova Catalog' : catalog.name
+  const catalogLabel = catalog.name
   return {
     id: `catalog-${catalog.name}`,
     label: catalogLabel,
     type: 'catalog',
     path: [catalogLabel],
     metadata: [
-      { label: 'Source', value: catalog.source_label ?? catalog.type },
+      { label: 'Source', value: catalogSourceLabel(catalog) },
       { label: 'Databases', value: String(catalog.databases.length) },
       ...(catalog.comment ? [{ label: 'Comment', value: catalog.comment }] : []),
     ],
@@ -206,7 +223,7 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
           ]
         : [
             { label: 'Model', value: formatModel(t.table_model) },
-            { label: 'Engine', value: t.engine || 'Nova' },
+            { label: 'Engine', value: t.engine || 'LakeSpace' },
             ...(t.row_count != null ? [{ label: 'Rows', value: String(t.row_count) }] : []),
             ...(t.data_size != null ? [{ label: 'Size', value: formatBytes(t.data_size) }] : []),
             ...(t.create_time ? [{ label: 'Created', value: t.create_time.split('T')[0] }] : []),
@@ -224,7 +241,7 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
     })),
   },
   materialized_views: {
-    idSuffix: 'mvs', itemIdPart: 'mv', label: 'Materialized Views', type: 'materialized_view',
+    idSuffix: 'mvs', itemIdPart: 'mv', label: 'Materialized views', type: 'materialized_view',
     items: (data, _db, external) => data.materialized_views.map((m) => ({
       id: m.name, name: m.name,
       metadata: external
@@ -244,24 +261,24 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
       metadata: [
         { label: 'Source relation', value: entity.relation },
         { label: 'Key columns', value: entity.key_columns.join(', ') },
-        { label: 'Nova schema', value: entity.schema_name || db },
+        { label: 'LakeSpace schema', value: entity.schema_name || db },
       ],
     })),
   },
   semantic_views: {
-    idSuffix: 'semantic_views', itemIdPart: 'semantic_views', label: 'Semantic Views',
+    idSuffix: 'semantic_views', itemIdPart: 'semantic_views', label: 'Semantic views',
     type: 'semantic_view',
     items: (data, db) => (data.semantic_views ?? []).map((view) => ({
       id: view.id, name: view.name,
       metadata: [
         { label: 'Status', value: view.status },
         { label: 'Active version', value: view.active_version?.toString() ?? '—' },
-        { label: 'Nova schema', value: view.schema_name || db },
+        { label: 'LakeSpace schema', value: view.schema_name || db },
       ],
     })),
   },
   feature_views: {
-    idSuffix: 'feature_views', itemIdPart: 'feature_views', label: 'Feature Views',
+    idSuffix: 'feature_views', itemIdPart: 'feature_views', label: 'Feature views',
     type: 'feature_view',
     items: (data) => (data.feature_views ?? []).map((view) => ({
       id: view.name, name: view.name,
@@ -292,6 +309,28 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
       ],
     })),
   },
+  streams: {
+    idSuffix: 'streams', itemIdPart: 'stream', label: 'Streams', type: 'stream',
+    items: (data) => (data.streams ?? []).map((s) => ({
+      id: s.name, name: s.name,
+      metadata: [
+        { label: 'Source', value: s.source },
+        { label: 'Mode', value: s.mode },
+        ...(s.owner_role ? [{ label: 'Owner', value: s.owner_role }] : []),
+      ],
+    })),
+  },
+  routine_loads: {
+    idSuffix: 'routine-loads', itemIdPart: 'routine-load', label: 'Routine loads', type: 'routine_load',
+    items: (data) => (data.routine_loads ?? []).map((r) => ({
+      id: r.name, name: r.name,
+      metadata: [
+        { label: 'State', value: r.state },
+        { label: 'Target', value: r.table_name },
+        { label: 'Topic', value: r.topic },
+      ],
+    })),
+  },
   stages: {
     idSuffix: 'stages', itemIdPart: 'stage', label: 'Stages', type: 'stage',
     items: (data) => data.stages.map((s) => ({
@@ -317,18 +356,59 @@ export const OBJECT_GROUP_DEFS: Record<string, GroupDef> = {
   },
 }
 
-/** Groups of Nova's own catalog, in the order the backend lists them. */
+/**
+ * Groups of LakeSpace's own catalog in tree order (RULES 10a): Tables, Views,
+ * Materialized views, Streams, Pipes, Routine loads, Stages, Tasks, Functions, Semantic views,
+ * Entities and Feature views.
+ */
 export const NATIVE_OBJECT_GROUPS = [
-  'tables', 'views', 'materialized_views', 'entities', 'semantic_views', 'feature_views',
-  'functions', 'pipes', 'stages', 'tasks',
+  'tables', 'views', 'materialized_views', 'streams', 'pipes', 'routine_loads', 'stages', 'tasks', 'functions',
+  'semantic_views', 'entities', 'feature_views',
 ]
 
-/** The groups a catalog declares, falling back by kind for an older backend. */
+/** The groups a catalog declares, in tree order, falling back by kind for an older backend. */
 export function catalogObjectGroups(catalog: CatalogInfo | undefined | null): string[] {
-  if (catalog?.object_groups?.length) return catalog.object_groups
-  return !catalog || catalog.name === 'default_catalog'
-    ? NATIVE_OBJECT_GROUPS
-    : ['tables', 'views', 'materialized_views']
+  const groups = catalog?.object_groups?.length
+    ? catalog.object_groups
+    : !catalog || catalog.name === 'default_catalog'
+      ? NATIVE_OBJECT_GROUPS
+      : ['tables', 'views', 'materialized_views']
+  const rank = (key: string) => {
+    const index = NATIVE_OBJECT_GROUPS.indexOf(key)
+    return index === -1 ? NATIVE_OBJECT_GROUPS.length : index
+  }
+  return [...groups].sort((a, b) => rank(a) - rank(b))
+}
+
+/** The product name of the system a catalog reads; LakeSpace for its own catalog. */
+export function catalogSourceLabel(catalog: CatalogInfo): string {
+  if (catalog.source_type === 'internal' || catalog.name === 'default_catalog') return 'LakeSpace'
+  return catalog.source_label ?? catalog.type
+}
+
+/** A count as the tree shows it: 6, 1.2K, 48M, 1.4B. */
+/**
+ * 48210904 → "48M" in the tree; `precise` keeps one decimal below 100 ("48.2M"),
+ * as the object header and figures show it.
+ */
+/** Usage counts as the explorer prints them: "6,410", then "182K" and "1.2M" from 10,000. */
+export function usageCount(value: number): string {
+  if (value < 10_000) return value.toLocaleString('en-US')
+  if (value < 1_000_000) return `${Number((value / 1000).toPrecision(3))}K`
+  return `${Number((value / 1_000_000).toPrecision(3))}M`
+}
+
+export function compactCount(value: number, precise = false): string {
+  if (!Number.isFinite(value)) return ''
+  const units: Array<[number, string]> = [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]
+  for (const [size, unit] of units) {
+    if (value >= size) {
+      const scaled = value / size
+      const limit = precise ? 100 : 10
+      return `${scaled >= limit ? Math.round(scaled) : Math.round(scaled * 10) / 10}${unit}`
+    }
+  }
+  return String(value)
 }
 
 export function buildDatabaseChildren(
@@ -337,7 +417,7 @@ export function buildDatabaseChildren(
   groups: string[] = NATIVE_OBJECT_GROUPS
 ): ExplorerNode[] {
   const db = data.database
-  const catalogPath = catalog === 'default_catalog' ? 'Nova Catalog' : catalog
+  const catalogPath = catalog
   const idBase = `${catalog}-${db}`
   const external = catalog !== 'default_catalog'
 
@@ -350,6 +430,7 @@ export function buildDatabaseChildren(
       id: groupId,
       label: def.label,
       type: 'group',
+      kind: def.type,
       path: [catalogPath, db, def.label],
       database: db,
       catalog,
@@ -402,4 +483,62 @@ export function qualifiedNameOf(node: ExplorerNode | null): string | null {
   if (node.type === 'group' || !node.database) return null
   const name = node.type === 'stage' ? `@${node.label}` : node.label
   return node.type === 'stage' ? name : `${catalog}.${node.database}.${name}`
+}
+
+function quoteIdentifier(identifier: string) {
+  return `\`${identifier.replace(/`/g, '``')}\``
+}
+
+/** The statement a table action runs as the caller; the SQL frontend and Ranger decide. */
+export function tableActionSql(target: TableActionTarget, newName = ''): string {
+  const relation = `${quoteIdentifier(target.database)}.${quoteIdentifier(target.table)}`
+  if (target.kind === 'drop') return `DROP TABLE ${relation}`
+  if (target.kind === 'truncate') return `TRUNCATE TABLE ${relation}`
+  return `ALTER TABLE ${relation} RENAME ${quoteIdentifier(newName)}`
+}
+
+/** SQL, Java or Python: StarRocks keeps a Java or Python UDF's type in its properties. */
+export function functionLanguage(detail: Pick<FunctionDetailResponse, 'properties'>): string {
+  const properties = (detail.properties ?? '').toLowerCase()
+  if (properties.includes('python')) return 'Python'
+  if (properties.includes('java') || properties.includes('.jar')) return 'Java'
+  return 'SQL'
+}
+
+/** The parameter names of `CREATE FUNCTION db.f(a TYPE, b TYPE)`, for "Use in query". */
+export function parameterNames(ddl: string | null): string[] {
+  const open = ddl?.indexOf('(') ?? -1
+  if (!ddl || open < 0) return []
+  let depth = 0
+  let close = -1
+  for (let i = open; i < ddl.length; i += 1) {
+    if (ddl[i] === '(') depth += 1
+    if (ddl[i] === ')') depth -= 1
+    if (depth === 0) {
+      close = i
+      break
+    }
+  }
+  if (close < 0) return []
+  const list = ddl.slice(open + 1, close)
+  const parts: string[] = []
+  let current = ''
+  depth = 0
+  for (const char of list) {
+    if (char === '(') depth += 1
+    if (char === ')') depth -= 1
+    if (char === ',' && depth === 0) {
+      parts.push(current)
+      current = ''
+    } else current += char
+  }
+  if (current.trim()) parts.push(current)
+  return parts.map((part) => part.trim().split(/\s+/)[0] ?? '').filter((name) => /^[A-Za-z_]\w*$/.test(name))
+}
+
+/** The Semantic View ID inside a tree node ID (`<db>-semantic_views-<id>`). */
+export function semanticViewIdOf(node: ExplorerNode): string {
+  const marker = '-semantic_views-'
+  const at = node.id.lastIndexOf(marker)
+  return at >= 0 ? node.id.slice(at + marker.length) : node.id
 }

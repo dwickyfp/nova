@@ -10,6 +10,7 @@ must never place a credential-bearing statement here.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -26,6 +27,8 @@ def utc_datetime(value: datetime) -> datetime:
 
 ToolClassification = Literal["read_only", "session_change", "destructive", "denied"]
 ToolStatus = Literal[
+    #: Proposed in the same model response as a call before it; it runs next (A3).
+    "queued",
     "pending",
     "approved",
     "denied",
@@ -55,6 +58,12 @@ class ToolCallView(BaseModel):
     status: ToolStatus = "pending"
     result_summary: str | None = None
     error: str | None = None
+    #: The model's short reason for the call ("gross and discounts"), redacted
+    #: and bounded; the card shows it under the title (A3).
+    purpose: str | None = None
+    #: The sources "Allow for this chat" would cover for this pending call
+    #: (P9). Set only when that choice is offered.
+    chat_sources: list[str] | None = None
 
 
 class AttachmentView(BaseModel):
@@ -163,14 +172,21 @@ class MessageRequest(BaseModel):
     app_context: AstroAppContext | None = None
     #: Files the person attached: text is read as data, images by name only.
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=3)
+    #: Files uploaded ahead of the message (A7), by the ids the upload returned.
+    attachment_ids: list[str] = Field(default_factory=list, max_length=3)
+    #: The Astro panel's approval mode for this chat (A6c). "need_approval"
+    #: asks before read-only queries too; writes ask in either mode.
+    approval_mode: Literal["need_approval", "always_allow_read_only"] = "need_approval"
     _prepared_attachments: list[dict] = PrivateAttr(default_factory=list)
 
     model_config = {"populate_by_name": True}
 
     @model_validator(mode="after")
     def validate_message(self) -> MessageRequest:
-        if not self.content.strip() and not self.attachments:
+        if not self.content.strip() and not self.attachments and not self.attachment_ids:
             raise ValueError("Write a message or attach a file.")
+        if len(self.attachments) + len(self.attachment_ids) > 3:
+            raise ValueError("Attach at most 3 files.")
         self._prepared_attachments = validate_attachments(
             [item.model_dump() for item in self.attachments]
         )
@@ -243,8 +259,100 @@ class DatavizTurnInput(BaseModel):
                 if self.native_dashboard is not None else None}
 
 
+class StudioArtifactRegion(BaseModel):
+    """The area of an artifact the person marked for Astro (AR10b)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=120)
+    anchor: dict[str, Any]
+
+    @field_validator("anchor")
+    @classmethod
+    def bounded_anchor(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if value.get("type") not in {"cells", "text", "elements", "area"}:
+            raise ValueError("anchor type is not supported")
+        if len(json.dumps(value, default=str)) > 4_000:
+            raise ValueError("anchor is too large")
+        return value
+
+
+class StudioArtifactTurnInput(BaseModel):
+    """The Studio artifact open beside the chat (L10, AR2–AR9e).
+
+    Untrusted hints: the artifact tools read it again as the caller.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: UUID
+    revision: int | None = Field(default=None, ge=1)
+    region: StudioArtifactRegion | None = None
+
+    def turn_hints(self) -> dict[str, Any]:
+        return self.model_dump(mode="json")
+
+
+#: SKILL.md and every reference file together (LakeSpace frame C2).
+MAX_SKILL_BYTES = 5 * 1024 * 1024
+#: Text a skill may keep beside SKILL.md, such as a small lookup table.
+SKILL_FILE_TYPES = (
+    "text/csv",
+    "text/markdown",
+    "text/plain",
+    "application/json",
+    "application/yaml",
+    "text/tab-separated-values",
+)
+
+
+class SkillFile(BaseModel):
+    """A reference file kept beside SKILL.md."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(
+        min_length=1, max_length=127, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,126}$"
+    )
+    media_type: Literal[
+        "text/csv",
+        "text/markdown",
+        "text/plain",
+        "application/json",
+        "application/yaml",
+        "text/tab-separated-values",
+    ]
+    content: str = Field(max_length=MAX_SKILL_BYTES)
+
+
+class SkillTrial(BaseModel):
+    """An unsaved skill to try on one question; nothing about it is stored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document: str = Field(min_length=1, max_length=MAX_SKILL_BYTES)
+    files: list[SkillFile] = Field(default_factory=list, max_length=10)
+
+
+class AgentTrial(BaseModel):
+    """Unsaved instructions the owner tries on one turn (frame 11f, Test agent).
+
+    Only how the agent answers can change; its sources, tools and skills stay
+    as saved, so a test never reaches anything the saved agent cannot.
+    """
+
+    instructions_response: str | None = Field(default=None, max_length=20_000)
+    instructions_orchestration: str | None = Field(default=None, max_length=20_000)
+    response_style: str | None = Field(default=None, max_length=64)
+
+
 class AgentMessageRequest(MessageRequest):
     dataviz: DatavizTurnInput | None = None
+    #: The owner's unsaved instructions for this one turn; nothing is stored.
+    trial_agent: AgentTrial | None = None
+    #: Try an unsaved skill on this turn (C2 "Try it"); the skill is not saved.
+    trial_skill: SkillTrial | None = None
+    artifact: StudioArtifactTurnInput | None = None
     work_intent: Literal["ANSWER", "ANALYZE", "INVESTIGATE", "PLAN", "RESEARCH", "ACT"] | None = (
         None
     )
@@ -263,6 +371,13 @@ class ConsentDecisionRequest(BaseModel):
 
     decision: Literal["allow_once", "deny"]
     secure_input: dict[str, str] | None = None
+    #: "Always allow read-only queries in this conversation" (A3b): with an
+    #: approval, read-only calls in this chat stop asking. Writes still ask.
+    always_allow_read_only: bool = False
+    #: "Allow for this chat" (P9): with an approval of a read-only call, later
+    #: read-only calls that read the same sources as the same role stop
+    #: asking. Writes still ask, and an admin's "ask every time" still asks.
+    scope: Literal["once", "chat"] = "once"
 
 
 class HumanInputAnswerRequest(BaseModel):

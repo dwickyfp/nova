@@ -474,6 +474,15 @@ class PublicMonitor(PublicRecord, PublicMonitorConfiguration):
     pass
 
 
+class PublicNewsMeasure(PublicContract):
+    monitor_id: str
+    label: str
+    unit: str | None = None
+    before: float
+    after: float
+    change: float
+
+
 class PublicNews(PublicRecord):
     monitor_id: str
     monitor_revision: int = Field(default=1, ge=1)
@@ -492,6 +501,10 @@ class PublicNews(PublicRecord):
     investigation_id: str | None = None
     baseline_windows: list[PublicWindow] = Field(default_factory=list, max_length=2)
     status_note: str = ""
+    unit: str | None = None
+    measures: list[PublicNewsMeasure] = Field(default_factory=list, max_length=4)
+    owner: str | None = None
+    story_id: str | None = None
 
 
 class PublicInvestigationContext(PublicContract):

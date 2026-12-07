@@ -75,12 +75,12 @@ export function SkillEditor({
           />
           <p className="text-xs text-muted-foreground">
             Include a name and description in YAML frontmatter, followed by the
-            instructions. Maximum 25 MB.
+            instructions. Maximum 5 MB.
           </p>
           {tooLarge || save.error ? (
             <p role="alert" className="text-sm text-destructive">
               {tooLarge
-                ? "SKILL.md must be 25 MB or smaller."
+                ? "SKILL.md must be 5 MB or smaller."
                 : save.error?.message}
             </p>
           ) : null}

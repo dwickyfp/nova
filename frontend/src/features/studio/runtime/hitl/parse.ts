@@ -42,6 +42,10 @@ function field(value: unknown): FormField | null {
     widget,
     ...(text(data.description) ? { description: text(data.description) } : {}),
     ...(widget === "select" ? { values: strings(data.values) } : {}),
+    ...(widget === "select" && Array.isArray(data.value_descriptions)
+      && data.value_descriptions.length === strings(data.values).length
+      ? { valueDescriptions: data.value_descriptions.map((item) => (typeof item === "string" ? item : "")) }
+      : {}),
     ...(num(data.minimum) !== undefined ? { minimum: num(data.minimum) } : {}),
     ...(num(data.maximum) !== undefined ? { maximum: num(data.maximum) } : {}),
     ...(num(data.max_length) !== undefined ? { maxLength: num(data.max_length) } : {}),

@@ -349,15 +349,28 @@ class TaskOrchestrationRepository:
             rows = await store.list_graph_runs(graph_id, limit=limit, offset=offset)
         return self._runs(rows)
 
-    async def count_graph_runs_by_graph(self) -> dict[str, dict[str, int]]:
-        """Per-graph ``{total, success, failed}``; ``cancelled`` counts only in total."""
+    async def count_graph_runs_by_graph(self) -> dict[str, dict[str, int | None]]:
+        """Per-graph run tallies; ``cancelled`` counts only in ``total``.
+
+        Besides ``{total, success, failed}`` each graph carries the average
+        duration of its successful runs and the counts of the last day and
+        30 days with the window before each, for the Tasks list figures.
+        """
         async with self._store(read_only=True) as store:
             rows = await store.count_graph_runs_by_graph()
+        windows = (
+            "runs_day", "runs_prev_day", "failed_day", "failed_prev_day",
+            "success_30d", "finished_30d", "success_prev_30d", "finished_prev_30d",
+        )
         return {
             str(row["graph_id"]): {
                 "total": int(row["total"] or 0),
                 "success": int(row["success"] or 0),
                 "failed": int(row["failed"] or 0),
+                "avg_duration_ms": (
+                    None if row.get("avg_duration_ms") is None else int(row["avg_duration_ms"])
+                ),
+                **{key: int(row.get(key) or 0) for key in windows},
             }
             for row in rows
         }
@@ -426,6 +439,20 @@ class TaskOrchestrationRepository:
                 {**data, "id": run_id, "job_id": reservation["job_id"]},
             )
         return self._run(row) or {}, created
+
+    async def notifications(self, graph_id: str) -> list[dict[str, Any]]:
+        async with self._store(read_only=True) as store:
+            return await store.notifications(graph_id)
+
+    async def replace_notifications(self, graph_id: str, targets: list[str]) -> None:
+        async with self._store() as store:
+            await store.replace_notifications(graph_id, targets)
+
+    async def failure_events(
+        self, graph_id: str, since: datetime, *, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        async with self._store(read_only=True) as store:
+            return await store.failure_events(graph_id, since, limit=limit)
 
     async def get_graph_run(self, run_id: str) -> dict[str, Any] | None:
         async with self._store(read_only=True) as store:

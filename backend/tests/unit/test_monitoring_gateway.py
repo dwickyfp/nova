@@ -175,6 +175,32 @@ async def test_only_a_query_id_reaches_cancel_query(engine, query_id) -> None:
     assert engine.statements == [] and engine.opened == []
 
 
+@pytest.mark.asyncio
+async def test_ops_admin_termination_audits_the_active_actor_before_and_after(engine, monkeypatch):
+    from app.modules.monitoring import service
+
+    events = []
+    actor = SecurityContext("dwicky", "OPS_ADMIN", session_id="ops", security_context_version=7)
+
+    async def record(**event):
+        events.append(event)
+        if event["status"] == "STARTED":
+            assert not engine.statements
+        return "request-id"
+
+    monkeypatch.setattr(service, "write_audit_log", record)
+    assert await monitoring_service.kill_query(QUERY_ID, actor=actor)
+    assert [e["status"] for e in events] == ["STARTED", "SUCCESS"]
+    assert events[1]["query_id"] == "request-id"
+    for event in events:
+        identity = (event["user_name"], event["active_role"], event["session_id"])
+        assert identity == ("dwicky", "OPS_ADMIN", "ops")
+        assert event["security_context_version"] == 7
+        assert (event["action"], event["object_name"]) == ("STOP_QUERY", QUERY_ID)
+
+
+
+
 async def test_a_cancel_the_gateway_refuses_is_reported_as_failed(engine) -> None:
     engine.refuse = True
     assert await monitoring_service.kill_query(QUERY_ID, actor=ADMIN) is False
@@ -344,8 +370,16 @@ async def test_loads_come_from_the_callers_show_loads_with_rejected_rows(engine)
     assert engine.statements[-1] == ('SHOW LOADS IN DATABASE "sales"', "ACCOUNTADMIN")
     assert [i["label"] for i in only_failed["items"]] == ["l2"]
 
+    console_failed = await monitoring_service.get_data_loads(
+        actor=ADMIN, limit=50, offset=0, state="CANCELLED")
+    assert [i["label"] for i in console_failed["items"]] == ["l2"]
+    console_finished = await monitoring_service.get_data_loads(
+        actor=ADMIN, limit=50, offset=0, state="FINISHED")
+    assert "l2" not in [i["label"] for i in console_finished["items"]]
+    assert "l3" in [i["label"] for i in console_finished["items"]]
+
     stats = await monitoring_service.get_load_stats(actor=ADMIN)
-    assert stats == {"total": 3, "finished": 2, "cancelled": 0, "loading": 0, "other": 1}
+    assert stats == {"total": 3, "finished": 2, "cancelled": 1, "loading": 0, "other": 0}
 
 
 @pytest.mark.parametrize("db_name", ['sales"; DROP', "a b", "1db"])
@@ -434,11 +468,13 @@ async def test_starrocks_keeps_its_process_list_kill_and_frontend_metrics(monkey
     monkeypatch.setattr(engine_package, "current_engine", lambda: StarRocksEngine())
     calls: list[tuple] = []
 
-    async def active() -> list:
+    async def active(*, actor) -> list:
+        assert actor == ADMIN
         calls.append(("active",))
         return []
 
-    async def kill(connection_id: int) -> bool:
+    async def kill(connection_id: int, *, actor) -> bool:
+        assert actor == ADMIN
         calls.append(("kill", connection_id))
         return True
 
@@ -520,6 +556,17 @@ def _serving(monkeypatch, engine: Engine, serving: bool) -> None:
     from app.sql_frontend import engine as engine_package
 
     monkeypatch.setattr(engine_package, "current_engine", lambda: fake)
+
+
+@pytest.fixture(autouse=True)
+def no_operational_rules(monkeypatch) -> None:
+    """Operational alert rules live in metadata, which these tests leave out."""
+    from app.modules.monitoring import operational_rules
+
+    async def none(actor, *, deleted=False):
+        return []
+
+    monkeypatch.setattr(operational_rules, "list_rules", none)
 
 
 async def test_alerts_on_the_gateway_are_its_own_rules_read_as_the_caller(

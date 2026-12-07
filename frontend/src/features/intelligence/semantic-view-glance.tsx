@@ -113,7 +113,7 @@ export function SemanticViewGlance({
       : "Agents use this view once a version is live";
 
   return (
-    <section aria-label="At a glance" className="rounded-lg border bg-surface-1">
+    <section aria-label="At a glance" className="rounded-xl border bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <h2 className="sr-only">At a glance</h2>
@@ -163,7 +163,7 @@ export function SemanticViewGlance({
           {breakdowns.length ? (
             <ul className="flex flex-wrap gap-1.5">
               {breakdowns.slice(0, 12).map((name) => (
-                <li key={name} className="rounded-md border bg-background px-2 py-0.5 text-sm">
+                <li key={name} className="rounded-md border bg-surface px-2 py-0.5 text-sm">
                   {name}
                 </li>
               ))}
@@ -333,7 +333,7 @@ export function SemanticResultTable({ result }: { result: unknown }) {
       <p className="text-sm text-muted-foreground">
         {rows.length} row{rows.length === 1 ? "" : "s"}
       </p>
-      <div className="max-h-96 overflow-auto rounded-lg border">
+      <div className="max-h-96 overflow-auto rounded-xl border">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-muted text-left text-muted-foreground">
             <tr>

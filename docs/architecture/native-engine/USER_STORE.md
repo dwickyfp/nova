@@ -350,3 +350,8 @@ stays.
   W5 window, after the Ranger plan's roles.
 - A role revoked after sign-in stays on open sessions until the session's
   security context version changes, as it does today.
+
+
+### W5 password history follow-up
+
+Enforce the last-three-passwords rule in the PG user store for creation, administrative reset and self-service change before advertising it in Profile. Cover concurrent changes and confirm the check never exposes a hash or password. Until then, new passwords use 12 to 1024 characters, including a number. Existing sign-ins continue to use their stored verifier.

@@ -138,6 +138,10 @@ async def api(monkeypatch):
     sessions = {u["session_id"]: u for u in users}
     monkeypatch.setattr(session_store, "get", AsyncMock(side_effect=sessions.get))
     monkeypatch.setattr(session_store, "refresh", AsyncMock())
+    # Engine work stays bound to a live sign-in; these sessions stay signed in.
+    monkeypatch.setattr(session_store, "owned_by", AsyncMock(
+        side_effect=lambda sid, name: (sessions.get(sid) or {}).get("username") == name))
+    monkeypatch.setattr(session_store, "console_work_revoked", AsyncMock(return_value=False))
     refusals = AsyncMock()
     monkeypatch.setattr(document_service, "write_audit_log", refusals)
     app = FastAPI()

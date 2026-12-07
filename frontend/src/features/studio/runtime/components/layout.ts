@@ -69,6 +69,14 @@ const metric = z.object({
   badge: z.string().max(80).optional().describe("A short sublabel such as '6 months' or 'Held constant'."),
   currency: z.string().regex(/^[A-Z]{3}$/).optional().describe("ISO code, only when the data states it."),
   decimals: z.number().int().min(0).max(6).optional(),
+  delta_unit: z
+    .enum(["relative", "points"])
+    .optional()
+    .describe("\"points\" when value and delta are rates: delta is the difference of two rates (0.031 reads as +3.1 pts)."),
+  better: z
+    .enum(["up", "down"])
+    .optional()
+    .describe("\"down\" when a fall is good, such as refunds or costs: a rise then shows red."),
 });
 const chart = z.object({
   evidence: id.describe("The verified result id the chart draws."),
@@ -247,7 +255,7 @@ const RULES = [
   "Start with `root = Page([...])`, then define each referenced statement on its own line, top to bottom in reading order: Header first, then sections. Nova shows each statement as soon as its line is complete, so define blocks in the order they appear.",
   "Every figure comes from a verified result: write @Value(\"result-id\", \"column\", \"sum\") or a statement holding one, never a number you typed. Derived figures (differences, shares, scenarios) are arithmetic over those values and $variables, e.g. scenario = base * (1 + $uplift / 100). Use exact result ids and column names.",
   "Charts are Chart(\"result-id\", \"line\", \"month\", \"revenue\", \"Revenue by month\"): name the visual and exact result columns. Each chart draws one verified result; do not chart a scenario.",
-  "Metric(label, value, format, delta, badge): delta is a fraction computed from verified values, e.g. (jul - jun) / jun. badge is a few words such as \"6 months\". Use format \"currency\" with a currency code only when the data states one; otherwise use \"number\". Do not remark on a missing currency.",
+  "Metric(label, value, format, delta, badge): delta is a fraction computed from verified values, e.g. (jul - jun) / jun. badge is a few words such as \"6 months\". Use format \"currency\" with a currency code only when the data states one; otherwise use \"number\". Do not remark on a missing currency. For a rate (format \"percent\") compared with an earlier rate, pass delta_unit \"points\" and delta = new - old, e.g. Metric(\"Refund rate\", now, \"percent\", now - before, \"since Oct 27\", null, null, \"points\", \"down\"). Pass better \"down\" when a fall is good (refunds, costs, late deliveries).",
   "Comparing periods or groups: show the latest period's figures once, each with its delta against the earlier one and a badge such as \"vs. June\", rather than one row of tiles per period. Chart the full series beside them.",
   "What-if: declare each control's state with a literal default ($uplift = 10), put Slider/Segmented/Toggle nodes in a Controls panel above the figures they change, and label scenario values as scenarios. Controls only recompute values already on the page; they never fetch data.",
   "Maps: DataMap(\"result-id\", \"latitude\", \"longitude\", \"city\", \"revenue\", \"Revenue by city\") maps verified rows that have coordinates; when the result has none, name its city column instead, DataMap(\"result-id\", null, null, \"city\", \"revenue\", \"Revenue by city\"), and Nova places each row at that city's centre. RouteMap(title, [{label: \"Jakarta\", lat: -6.2088, lon: 106.8456}, ...], true) shows public places such as cities and, with true, the road route through them in order, with distance and travel time; add true as the fourth argument to visit them in the shortest order from the first. Use RouteMap only for public places by name, never for customer addresses or other private locations. A map asked for on its own is still one block: root = Page([map]).",

@@ -3,6 +3,7 @@ import { align, autoArrange, distribute, index, restack, type Alignment, type Re
 import { clampBox, frameGrid, nudgeBox, pageSize, sameBox, toGeometry, type Arrow, type Box } from './frame'
 import type { Element, Page } from './layout'
 import type { Change } from './operations'
+import { bandOf, type Band } from './insert'
 
 /**
  * Editor commands on the current selection, as the changes of one operation.
@@ -91,7 +92,11 @@ export function restackCommand(page: Page, selection: readonly string[], how: Re
   const top = new Set(chosen(page, selection).filter(item => item.parent === null && item.element).map(item => item.id))
   if (!top.size) return none('Select an item on the page, outside a group, to change its stacking')
   const order = (page.elements ?? []).map(item => item.element_id)
-  const next = restack(order, top, how)
+  // Each layer stacks on its own (shapes in front, visuals, behind visuals, background), so
+  // "Bring forward" passes the next item in the same layer, not one in another layer.
+  const byBand = new Map<Band, string[]>()
+  for (const item of page.elements ?? []) byBand.set(bandOf(item), [...(byBand.get(bandOf(item)) ?? []), item.element_id])
+  const next = (['background', 'behind', 'visuals', 'front'] as Band[]).flatMap(band => restack(byBand.get(band) ?? [], top, how))
   if (next.every((id, position) => id === order[position])) return none(`Already ${how === 'front' || how === 'forward' ? 'in front' : 'at the back'}`)
   return { changes: [{ op: 'elements.reorder', page_id: page.page_id, element_ids: next }], message: `Moved ${plural(top.size, 'item')} ${STACK_WORDS[how]}` }
 }

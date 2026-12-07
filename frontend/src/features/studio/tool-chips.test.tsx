@@ -42,7 +42,7 @@ describe("tool chip model", () => {
     expect(classifyTool("mcp_abcdef0123", undefined, "Weather: forecast")).toEqual({ kind: "mcp", name: "Forecast", source: "Weather" });
     expect(classifyTool("data_to_chart").kind).toBe("chart");
     expect(classifyTool("web_search").kind).toBe("web");
-    expect(classifyTool("inspect_role_access")).toEqual({ kind: "other", name: "Inspect role access", source: "Nova" });
+    expect(classifyTool("inspect_role_access")).toEqual({ kind: "other", name: "Inspect role access", source: "LakeSpace" });
     expect(classifyTool("load_skill", "monthly-revenue-review")).toEqual({ kind: "skill", name: "Monthly revenue review", source: "Skill" });
     expect(classifyTool("load_skill", "Sales playbook").name).toBe("Sales playbook");
   });

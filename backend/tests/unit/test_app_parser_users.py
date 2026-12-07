@@ -33,6 +33,21 @@ RECORDED: dict[str, str] = {
         "reads StarRocks Ranger policies for the migration; deleted with them at step 11",
     "main.py": "warm_parser runs only on StarRocks",
     "proxy/__main__.py": "warm_parser runs only on StarRocks",
+    "modules/agents/resources.py":
+        "the TableName model only; columns come from the engine's catalog provider",
+    "modules/agents/tools/table_query.py":
+        "open (R11): the bound-table check parses on both engines before the query runs "
+        "as the caller; moves to analyze with binding",
+    "modules/assistant/chat_grants.py":
+        "open (R11): chat grant names are read with the grammar on both engines; "
+        "moves to analyze",
+    "modules/monitoring/audit_projection.py":
+        "open (R11): the audit statement display strips literals with the lexer on "
+        "both engines; moves to the gateway's redacted text",
+    "modules/task_orchestration/router.py":
+        "open (R11): a task graph's table reads and writes come from statement_lineage "
+        "on both engines; moves to analyze",
+    "modules/viz/calculated.py": "the backtick quoting helper only; parses nothing",
     "modules/agents/semantic/expressions.py":
         "AnalyzeExpressions where analyzes_statements; grammar on StarRocks only",
     "modules/agents/semantic/verification.py":

@@ -39,6 +39,8 @@ class WorkspaceService:
     PREF_LAST_DATABASE = "workspace.last_database"
     PREF_LAST_SCHEMA = "workspace.last_schema"
     PREF_LAST_ROLE = "workspace.last_role"
+    #: Tabs the person pinned; pinned tabs stay first and survive "Close all".
+    PREF_PINNED_TABS = "workspace.pinned_tabs"
 
     def _client(self):
         config = load_lakespace_app_config()
@@ -66,6 +68,7 @@ class WorkspaceService:
 
     _TREE_PREFERENCES = (
         PREF_OPEN_TABS,
+        PREF_PINNED_TABS,
         PREF_ACTIVE_TAB,
         PREF_SIDEBAR_STATE,
         PREF_ASSISTANT_STATE,
@@ -89,6 +92,7 @@ class WorkspaceService:
             "root_name": "My Workspace",
             "entries": entries,
             "open_tabs": json.loads(prefs.get(self.PREF_OPEN_TABS, "[]")),
+            "pinned_tabs": json.loads(prefs.get(self.PREF_PINNED_TABS, "[]")),
             "active_tab": prefs.get(self.PREF_ACTIVE_TAB),
             "sidebar_collapsed": prefs.get(self.PREF_SIDEBAR_STATE, "false") == "true",
             "assistant_collapsed": prefs.get(self.PREF_ASSISTANT_STATE, "false") == "true",
@@ -129,12 +133,18 @@ class WorkspaceService:
 
     async def update_file(
         self, username: str, entry_id: str, content: str, *,
-        expected_revision: int | None = None,
+        expected_revision: int | None = None, source: str = "person",
     ) -> dict:
         """Save new content; the previous content becomes the next version."""
         return await self._files.update_file(
-            username, entry_id, content, expected_revision=expected_revision
+            username, entry_id, content, expected_revision=expected_revision, source=source
         )
+
+    async def list_events(
+        self, username: str, *, entry_id: str | None = None, limit: int = 100
+    ) -> list[dict]:
+        """Created, renamed, moved and deleted entries and sharing changes, newest first."""
+        return await self._files.list_events(username, entry_id=entry_id, limit=limit)
 
     async def list_file_versions(
         self, username: str, entry_id: str, limit: int = 100
@@ -159,6 +169,11 @@ class WorkspaceService:
     ) -> dict:
         return await self._files.rename_entry(username, entry_id, new_name, new_parent_path)
 
+    async def move_file_to(
+        self, namespace: str, entry_id: str, target_namespace: str, parent_path: str = "",
+    ) -> dict:
+        return await self._files.move_file_to(namespace, entry_id, target_namespace, parent_path)
+
     async def delete_entry(self, username: str, entry_id: str) -> None:
         await self._files.delete_entry(username, entry_id)
 
@@ -168,6 +183,7 @@ class WorkspaceService:
         *,
         open_tabs: list[str],
         active_tab: str | None,
+        pinned_tabs: list[str] | None = None,
         sidebar_collapsed: bool,
         assistant_collapsed: bool,
         last_database: str | None,
@@ -180,6 +196,11 @@ class WorkspaceService:
             self.PREF_SIDEBAR_STATE: "true" if sidebar_collapsed else "false",
             self.PREF_ASSISTANT_STATE: "true" if assistant_collapsed else "false",
         }
+        if pinned_tabs is not None:
+            # Only open tabs can be pinned; a stale id is dropped, not stored.
+            values[self.PREF_PINNED_TABS] = json.dumps(
+                [tab for tab in dict.fromkeys(pinned_tabs) if tab in open_tabs]
+            )
         for key, value in (
             (self.PREF_LAST_DATABASE, last_database),
             (self.PREF_LAST_SCHEMA, last_schema),

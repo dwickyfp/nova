@@ -1,42 +1,34 @@
 import { type LinkProps } from '@tanstack/react-router'
 
-type BaseNavItem = {
+type NavLink = {
   title: string
-  badge?: string
-  icon?: React.ElementType
-  showChevron?: boolean
-}
-
-type NavLink = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
-  items?: never
+  icon: React.ElementType
+  badge?: string
   /**
    * Open the URL in a new browser tab instead of routing in place. Used for a
-   * full-page surface that is meant to sit alongside the console (Nova Studio),
-   * so the console keeps its current page.
+   * full-page surface that sits alongside the console (LakeStudio, Docs).
    */
   newTab?: boolean
 }
 
-type NavCollapsible = BaseNavItem & {
-  items: (BaseNavItem & {
-    url: LinkProps['to'] | (string & {})
-    section?: string
-    /** See ``NavLink.newTab``. */
-    newTab?: boolean
-  })[]
-  url?: never
-}
-
-type NavItem = NavCollapsible | NavLink
-
-type NavGroup = {
+/** One sidebar section (RULES §10c): a Caption label that opens and closes. */
+type NavSection = {
+  key: string
   title: string
-  items: NavItem[]
+  /** Icon for the collapsed rail, where a section is one button. */
+  icon: React.ElementType
+  /** Open when nothing else decides it (Develop and AI). */
+  defaultOpen?: boolean
+  items: NavLink[]
 }
 
 type SidebarData = {
-  navGroups: NavGroup[]
+  /** Home and Studio, above the sections. */
+  top: NavLink[]
+  sections: NavSection[]
+  /** Docs, at the bottom above the account card. */
+  bottom: NavLink[]
 }
 
-export type { SidebarData, NavGroup, NavItem, NavCollapsible, NavLink }
+export type { SidebarData, NavSection, NavLink }

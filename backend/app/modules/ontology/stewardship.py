@@ -257,7 +257,8 @@ def _plan_relation(
         record = Relation(
             id=record_id, actor=actor, source_id=change.source_id, type=change.type,
             target_id=change.target_id, justification=change.justification.strip(),
-            proposal_id=proposal_id,
+            proposal_id=proposal_id, verb=change.verb, cardinality=change.cardinality,
+            join=change.join,
         )
     else:
         if current is None or current.status != "ACTIVE":

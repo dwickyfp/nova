@@ -41,6 +41,22 @@ export type News = LifecycleRecord & {
   investigation_id?: string;
   monitor_id: string;
   window: { start: string; end: string };
+  /** The monitored metric's unit; "%" reads changes in points. */
+  unit?: string | null;
+  /** The monitor's own measure first, then related monitors' for the same window. */
+  measures?: NewsMeasure[];
+  /** The role that owns the monitor. */
+  owner?: string | null;
+  /** The News story a reader linked this alert to. */
+  story_id?: string | null;
+};
+export type NewsMeasure = {
+  monitor_id: string;
+  label: string;
+  unit?: string | null;
+  before: number;
+  after: number;
+  change: number;
 };
 export type Investigation = LifecycleRecord & {
   news_id: string;

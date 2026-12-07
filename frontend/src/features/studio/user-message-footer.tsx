@@ -34,7 +34,7 @@ export function UserMessageFooter({
   }
 
   return (
-    <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
+    <div className="flex items-center justify-end gap-1.5 type-caption text-muted-foreground">
       {time ? (
         <time dateTime={timestamp} title={formatDateTime(timestamp)} className="whitespace-nowrap tabular-nums">
           {time}
@@ -49,9 +49,9 @@ export function UserMessageFooter({
               size="icon"
               aria-label={label}
               onClick={() => void copyMessage()}
-              className="size-11 rounded-md hover:text-foreground sm:size-8"
+              className="size-11 rounded-md hover:text-foreground sm:size-[22px]"
             >
-              {copied ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
+              {copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>{label}</TooltipContent>

@@ -8,7 +8,6 @@ vi.mock('@tanstack/react-router', () => ({ useSearch: () => ({ redirect: undefin
 vi.mock('./components/user-auth-form', () => ({
   UserAuthForm: () => <div>{Array.from({ length: 30 }, (_, index) => <p key={index}>Form row {index + 1}</p>)}</div>,
 }))
-vi.mock('./components/sign-in-visual', () => ({ SignInVisual: () => null }))
 
 describe('Sign in layout', () => {
   it('keeps a long form inside the viewport', async () => {
@@ -17,7 +16,7 @@ describe('Sign in layout', () => {
       const screen = await render(<SignIn2 />)
       const main = screen.getByRole('main').element()
       const frame = main.parentElement!
-      await expect.element(screen.getByRole('heading', { name: 'Sign in to Nova' })).toBeVisible()
+      await expect.element(screen.getByRole('heading', { name: 'Sign in to LakeSpace' })).toBeVisible()
       expect(main.scrollHeight).toBeGreaterThan(main.clientHeight)
       expect(frame.scrollHeight).toBeLessThanOrEqual(frame.clientHeight)
     } finally {

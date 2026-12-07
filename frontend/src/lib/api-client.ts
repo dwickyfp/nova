@@ -48,7 +48,7 @@ export function renewAccessToken(): Promise<boolean> {
   if (!token) return Promise.resolve(false)
   renewing ??= fetch(`${API_BASE}/auth/renew`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, ...surfaceHeader() },
   })
     .then(async (res) => {
       if (!res.ok) return false
@@ -97,6 +97,7 @@ export function apiBase() {
 export function authHeaders(extra?: Record<string, string>) {
   const token = useAuthStore.getState().auth.accessToken
   return {
+    ...surfaceHeader(),
     ...(extra ?? {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   }
@@ -168,6 +169,7 @@ async function request<T>(
   const token = useAuthStore.getState().auth.accessToken
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...surfaceHeader(),
     ...(options.headers as Record<string, string>),
   }
   if (token) {
@@ -248,7 +250,7 @@ export const api = {
     }),
   upload: <T>(path: string, formData: FormData) => {
     const token = useAuthStore.getState().auth.accessToken
-    const headers: Record<string, string> = {}
+    const headers: Record<string, string> = surfaceHeader()
     if (token) {
       headers['Authorization'] = `Bearer ${token}`
     }
@@ -269,4 +271,57 @@ export const api = {
       return res.json() as Promise<T>
     })
   },
+  /**
+   * The same upload with byte progress, for a page that shows each file's
+   * progress. Aborting `signal` stops the transfer.
+   */
+  uploadWithProgress: <T>(
+    path: string,
+    formData: FormData,
+    onProgress: (loaded: number, total: number) => void,
+    signal?: AbortSignal,
+  ) =>
+    new Promise<T>((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', `${API_BASE}${path}`)
+      const token = useAuthStore.getState().auth.accessToken
+      for (const [name, value] of Object.entries(surfaceHeader())) xhr.setRequestHeader(name, value)
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress(event.loaded, event.total)
+      }
+      xhr.onload = () => {
+        if (xhr.status === 401) {
+          signInAgain()
+          reject(new Error('Session expired'))
+          return
+        }
+        let body: { detail?: unknown } | null
+        try {
+          body = xhr.responseText ? JSON.parse(xhr.responseText) : null
+        } catch {
+          body = null
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(new Error(errorDetail(body?.detail ?? xhr.statusText, 'Upload failed')))
+          return
+        }
+        resolve(body as T)
+      }
+      xhr.onerror = () => reject(new Error('Connection lost'))
+      xhr.onabort = () => reject(new DOMException('Upload stopped', 'AbortError'))
+      if (signal) {
+        if (signal.aborted) {
+          reject(new DOMException('Upload stopped', 'AbortError'))
+          return
+        }
+        signal.addEventListener('abort', () => xhr.abort(), { once: true })
+      }
+      xhr.send(formData)
+    }),
+}
+
+function surfaceHeader() {
+  const studio = /^\/(?:agents\/)?studio(?:\/|$)/.test(window.location.pathname)
+  return { 'X-LakeSpace-Client': studio ? 'studio' : 'console' }
 }

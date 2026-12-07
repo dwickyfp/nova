@@ -281,7 +281,7 @@ export function CatalogMetadataSection({
   })
 
   const header = (
-    <h2 id={`catalog-metadata-${object}`} className='mb-4 text-base font-semibold'>
+    <h2 id={`catalog-metadata-${object}`} className='mb-4 text-base font-medium'>
       Business metadata
     </h2>
   )
@@ -301,7 +301,7 @@ export function CatalogMetadataSection({
         {header}
         <p className='text-sm text-muted-foreground'>
           {notSynced
-            ? 'This object is not in the Nova Catalog yet. Its metadata appears after the next catalog sync, or after a security admin refreshes the catalog.'
+            ? 'This object is not in the LakeSpace Catalog yet. Its metadata appears after the next catalog sync, or after a security admin refreshes the catalog.'
             : message(detail.error, 'Business metadata could not be loaded.')}
         </p>
       </section>
@@ -455,7 +455,7 @@ export function CatalogMetadataSection({
             </ul>
           ) : (
             <p className='text-sm text-muted-foreground'>
-              No lineage recorded. Lineage comes from INSERT ... SELECT and CREATE ... AS statements run through Nova.
+              No lineage recorded. Lineage comes from INSERT ... SELECT and CREATE ... AS statements run through LakeSpace.
             </p>
           )}
         </div>
@@ -481,7 +481,7 @@ export function CatalogMetadataSection({
 
       {data.columns.length > 0 && (
         <div className='mt-6 border-t border-border pt-4'>
-          <h3 className='mb-3 text-base font-semibold'>Column metadata</h3>
+          <h3 className='mb-3 text-base font-medium'>Column metadata</h3>
           <div className='overflow-x-auto'>
             <table className='w-full text-sm'>
               <thead>

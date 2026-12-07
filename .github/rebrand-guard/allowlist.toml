@@ -45,6 +45,16 @@ reason = "Dated reviews and audits are history."
 removed_in = "never"
 
 [[paths]]
+glob = "docs/design/lakespace/audit/**"
+reason = "The LakeSpace redesign's per-group measurement records: history, written with the names the screens had then."
+removed_in = "never"
+
+[[paths]]
+glob = "docs/design/lakespace/IMPLEMENTATION_PLAN.md"
+reason = "The redesign plan inventories the old Nova UI labels it replaced; section 3b holds the current naming rule."
+removed_in = "never"
+
+[[paths]]
 glob = "docs/architecture/*/source/**"
 reason = "Imported source specs kept verbatim."
 removed_in = "never"

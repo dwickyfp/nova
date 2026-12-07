@@ -36,6 +36,7 @@ from app.modules.query.service import query_service
 from . import visibility
 from .connectors import CatalogError, connector_for, safe_catalog_name
 from .metadata_repository import actor_of, catalog_transaction
+from .refresh_access import is_security_admin, may_refresh
 from .repository import credential_free
 from .schemas import (
     CatalogColumn,
@@ -169,6 +170,22 @@ class CatalogService:
             return None
         async with catalog_transaction(actor_of(user), read_only=True) as repo:
             runs = await repo.list_sync_runs(visible["name"], limit)
+        # Name only objects the caller's session lists now; a dropped object is
+        # no longer listed by anyone, so it stays in the run's counts only.
+        listed: dict[str, set[str]] = {}
+        for row in runs:
+            for change in row.get("changes") or []:
+                database = str(change.get("database") or "")
+                if database in visible["databases"] and database not in listed:
+                    listed[database] = set(
+                        await visibility.visible_relations(user, visible["name"], database)
+                    )
+            row["changes"] = [
+                change for change in row.get("changes") or []
+                if change.get("change") != "dropped"
+                and str(change.get("object") or "")
+                in listed.get(str(change.get("database")), set())
+            ]
         return [SyncRun(**row) for row in runs]
 
     # ── Changes, as the caller ──────────────────────────────────
@@ -272,7 +289,7 @@ class CatalogService:
                 await repo.mark_securables_dropped(name, None, generation=generation)
         await visibility.bump()
 
-    # ── Refresh (security admin) ────────────────────────────────
+    # ── Refresh (security admin, the owning role, or REFRESH on the catalog) ──
 
     async def refresh(self, name: str | None, user: dict) -> list[SyncRun]:
         """Sync one catalog, or reconcile every catalog when ``name`` is ``None``.
@@ -285,7 +302,14 @@ class CatalogService:
             # A SQL caller arrives with its validated context; a REST caller
             # with its session.
             security = user.get("security") or SecurityContext.from_session(user)
-            AccessControlService.require_security_admin(security)
+            if not name:
+                # Every catalog at once stays a security administration task.
+                AccessControlService.require_security_admin(security)
+            elif not await may_refresh(security, target):
+                raise AccessControlError(
+                    "The active role may not refresh this catalog: it needs to own the "
+                    "catalog or hold REFRESH on it"
+                )
         except (AccessControlError, SecurityContextError) as exc:
             await _audit(user, target, "DENIED", str(exc))
             raise CatalogAccessDenied(str(exc)) from exc
@@ -293,6 +317,10 @@ class CatalogService:
             if name:
                 async with catalog_transaction(security, read_only=True) as repo:
                     stored = await repo.get_catalog(target)
+                if (stored is None or stored.get("dropped_at") is not None) and not (
+                    is_security_admin(security)
+                ):
+                    raise CatalogError(f"Catalog '{target}' does not exist")
                 if stored is None or stored.get("dropped_at") is not None:
                     runs = [
                         run
@@ -319,7 +347,7 @@ class CatalogService:
             "ERROR" if failed else "SUCCESS",
             failed[0].get("error") if failed else None,
         )
-        return [SyncRun(**run) for run in runs]
+        return [SyncRun(**{**run, "changes": []}) for run in runs]
 
 
 def _summary(visible: dict, stored: dict | None) -> CatalogSummary:

@@ -114,3 +114,39 @@ async def test_provider_admin_assignment_does_not_authorize_inactive_role():
         await require_admin.dependency(user)
     user["active_role"] = "ACCOUNTADMIN"
     assert await require_admin.dependency(user) is user
+
+
+async def test_reset_revokes_existing_and_inflight_signins_and_notebook_tokens(store, monkeypatch):
+    from app.modules.access_control import data_tokens
+
+    monkeypatch.setattr(data_tokens, "session_store", store)
+    before = await store.credential_epoch("alice")
+    sid = await make_session(store)
+    # A deployed session created before epochs existed is revoked as well.
+    await store._redis.hdel(SESSION_PREFIX + sid, "credential_epoch")
+    token = await store.begin_password_reset("alice")
+    assert await store.get(sid) is None
+    with pytest.raises(data_tokens.DataTokenError, match="ended"):
+        await data_tokens.resolve_session(sid)
+    with pytest.raises(SessionExpiredError):
+        await store.create("alice", "sealed", ["analyst"], default_role="analyst",
+                           active_role="analyst", credential_epoch=before)
+    await store.finish_password_reset("alice", token)
+    assert await store.get(sid) is None
+    with pytest.raises(SessionExpiredError):
+        await store.create("alice", "sealed", ["analyst"], default_role="analyst",
+                           active_role="analyst", credential_epoch=before)
+    new = await store.create(
+        "alice",
+        "new",
+        ["analyst"],
+        default_role="analyst",
+        active_role="analyst",
+        credential_epoch=await store.credential_epoch("alice"),
+    )
+    assert (await store.get(new))["username"] == "alice"
+    older = await store.begin_password_reset("alice")
+    newer = await store.begin_password_reset("alice")
+    with pytest.raises(RuntimeError, match="newer"):
+        await store.finish_password_reset("alice", older)
+    await store.finish_password_reset("alice", newer)

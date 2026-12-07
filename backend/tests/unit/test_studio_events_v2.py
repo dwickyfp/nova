@@ -657,3 +657,25 @@ def test_a_reason_is_only_kept_for_a_failure() -> None:
     long = "word " * 80
     reason = failure_reason(long, "INVALID_SEMANTIC_PLAN")
     assert reason is not None and len(reason) <= 160 and reason.endswith("…")
+
+
+def test_a_refused_table_reaches_the_failed_status() -> None:
+    """Frame L9: the access card's table and roles ride the failed status."""
+    refusal = {"object": "finance_db.gl_adjustments", "role": "ANALYST",
+               "roles_with_access": ["FINANCE", 7]}
+    records = encode_case({
+        "name": "refused table", "run_id": "run-a", "role": "ANALYST",
+        "v1": [
+            _call("c1", "running"),
+            _f("tool_status", tool_call_id="c1", status="failed",
+               reason="The database denied this query for your user.", access_denied=refusal),
+            _f("done", message_id="m-a", finish_reason="stop"),
+        ],
+    })
+    status = next(
+        record["data"] for record in records
+        if record["event"] == "tool.status" and record["data"]["status"] == "failed"
+    )
+    assert status["access_denied"] == {
+        "object": "finance_db.gl_adjustments", "role": "ANALYST", "roles_with_access": ["FINANCE"],
+    }

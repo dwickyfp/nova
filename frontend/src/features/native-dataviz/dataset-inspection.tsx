@@ -22,7 +22,7 @@ export function DatasetInspectionPanel({ inspection }: {
       <Input aria-label='Search inspected fields' placeholder='Search fields' value={search}
         onChange={event => setSearch(event.target.value)} />
       <div className='max-h-80 overflow-auto rounded-md border'>
-        <table className='w-full text-left text-sm' aria-label='Inspected dataset fields'>
+        <table className='w-full text-left type-body' aria-label='Inspected dataset fields'>
           <thead className='sticky top-0 bg-muted'><tr>
             <th scope='col' className='p-2'>Field</th><th scope='col' className='p-2'>Type</th>
             <th scope='col' className='p-2'>Role</th><th scope='col' className='p-2'>Nullable</th>
@@ -34,10 +34,10 @@ export function DatasetInspectionPanel({ inspection }: {
             <td className='p-2'>{field.nullable ? 'Yes' : 'No'}</td>
           </tr>)}</tbody>
         </table>
-        {!fields.length && <p role='status' className='p-3 text-sm text-muted-foreground'>No matching fields.</p>}
+        {!fields.length && <p role='status' className='p-3 type-body text-muted-foreground'>No matching fields.</p>}
       </div>
     </TabsContent>
-    <TabsContent value='lineage' className='space-y-2 text-sm'>
+    <TabsContent value='lineage' className='space-y-2 type-body'>
       {'model_revision' in source && <p>Semantic View version {source.model_revision}</p>}
       {'dataset_revision' in source && <p>Dashboard metric view · Source revision {source.dataset_revision}</p>}
       <p className='text-muted-foreground'>The source inspection resolved these tables and views using your current access.</p>

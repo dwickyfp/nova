@@ -1,8 +1,85 @@
 # DESIGN.md, Design System LakeSpace
 
-> Sumber kebenaran tunggal untuk warna, permukaan, dan ikon di frontend LakeSpace.
+> Sumber kebenaran tunggal untuk warna, permukaan, tipe dan ikon di frontend LakeSpace.
 > Setiap aturan di sini punya gate yang menjalankannya. Melanggar aturan yang
-> punya gate berarti `pnpm lint` gagal, bukan sekadar catatan review.
+> punya gate berarti `pnpm lint` atau test gagal, bukan sekadar catatan review.
+>
+> **LakeSpace adalah tema yang berjalan** (bagian 0). Bagian 1 sampai 6
+> menjelaskan bagaimana ia diterapkan di `frontend/`.
+
+---
+
+## 0. LakeSpace
+
+LakeSpace adalah desain baru untuk seluruh frontend: Console (LakeSpace),
+Studio (LakeStudio) dan asisten (Astro, sebelumnya Neva). Desainnya digambar di
+FigCraft dari kode generator, jadi nilainya pasti, bukan perkiraan dari gambar.
+
+### 0.1 Di mana desainnya
+
+| Sumber | Isi |
+| --- | --- |
+| [`docs/design/lakespace/`](docs/design/lakespace/README.md) | Seluruh aset FigCraft, hasil generate: panduan agent (`AGENTS.md`), `tokens.json`, `tokens.css`, `RULES.md`, `INVENTORY.md`, `STATES.md`, gambar light dan dark tiap frame (`screens/INDEX.md`), file desain `.figcraft` dan kode generatornya (`source/`). Jangan diedit di sini. |
+| Folder desain FigCraft di mesin desain | Sumber asli. `handoff.py` di sana membangun ulang lalu menyalin semuanya ke folder di atas. |
+| Skill Claude Code `lakespace-design` | Mengarahkan agent ke folder di atas. |
+
+Urutan otoritas: `tokens.json` untuk nilai, `SPEC.md` untuk ukuran tiap bagian komponen, `RULES.md` untuk perilaku dan
+pemakaian token, kode generator dan file `.figcraft` untuk geometri, gambar
+untuk komposisi. Kalau dua sumber bertentangan, laporkan, jangan memilih diam-diam.
+
+### 0.2 Aturan LakeSpace yang paling sering dilanggar
+
+Detail lengkap ada di `RULES.md`; nomor bagian dikutip apa adanya.
+
+- **Huruf:** Geist untuk UI, Geist Mono hanya untuk kode dan identifier. Bobot
+  hanya 400 dan 500. Body 12px, tidak ada teks di bawah 11px. Sentence case,
+  tanpa label huruf besar. Satu elemen Medium per baris. (§1–3)
+- **Warna:** komponen menulis peran (`text/muted`, `bg/selected`,
+  `status/danger`), bukan hex. Satu aksen: Lake `#1A66CC`. Status selalu titik
+  dan label. Satu tombol primer per tampilan. (§4)
+- **Permukaan:** kanvas abu-abu, satu permukaan konten putih per layar, kartu
+  dengan border 1px tanpa bayangan. Bayangan hanya untuk lapisan mengambang.
+  Tanpa glass, gradien atau glow. (§5)
+- **Dark mode:** set token yang berganti, bukan warna pilihan per komponen.
+  Laporan dashboard dan konten pengguna mempertahankan warnanya. (§5a)
+- **Responsif:** Compact < 640, Medium 640–1023, Expanded 1024–1279,
+  Wide ≥ 1280; tiap keadaan adalah layout sendiri. Target sentuh 44px. Halaman
+  tidak pernah scroll ke samping. (§5b)
+- **Ukuran:** kontrol 26 (kecil 22, field 28), baris list 52, baris tabel 34,
+  nav 26, menu 28. Radius menurut peran: 4 kecil, 6 chip, 7 nav, 8 kontrol,
+  10 menu, 12 kartu dan permukaan, 14 dialog. Layout memakai langkah 4px;
+  di dalam kontrol gap 5 dan 6 memang disengaja. (§6)
+- **Detail kecil:** padding, gap, perataan, radius, sisi border, bayangan,
+  ukuran ikon dan gaya teks per varian komponen diukur dari file desain di
+  [`SPEC.md`](docs/design/lakespace/SPEC.md). Pakai angka itu apa adanya,
+  jangan dibulatkan ke grid.
+
+### 0.3 Status dan cutover
+
+**Diterapkan.** `frontend/src/styles/theme.css` berisi token LakeSpace sejak
+cutover di branch `feat/lakespace-redesign` (tahap Foundation). Tidak ada tema
+lama, flag, atau mode lama/baru. Bagian 1 sampai 6 di bawah menjelaskan tema
+LakeSpace sebagaimana ia berjalan di kode, dan gate A1 sampai A4 aktif.
+
+Cutover adalah **satu perubahan**, bukan tema paralel:
+
+1. Nilai `tokens.css` masuk ke `theme.css`. Nama variabel yang sudah dipakai
+   komponen tetap, nilainya diarahkan ke token LakeSpace (bagian 2.1).
+2. Prinsip, token, permukaan dan tipografi Nova diganti isi LakeSpace dalam
+   perubahan yang sama. Gate A1 sampai A3 dipertahankan dan A4 ditambahkan.
+3. Halaman dicocokkan ke layar desainnya lewat ID (`02h`, `D12b`, `P5`), dalam
+   light dan dark, plus keadaan terbuka di `STATES.md`, per tahap di
+   [rencana implementasi](docs/design/lakespace/IMPLEMENTATION_PLAN.md).
+
+**Nama produk (keputusan pemilik, 2026-12-01).** Di UI produk bernama
+**LakeSpace**, Studio menjadi **LakeStudio** dan asisten Neva menjadi
+**Astro**. Item navigasi ke LakeStudio tetap berlabel "Studio" seperti di
+frame; nama aplikasi di judul, wordmark dan docs adalah LakeStudio. Sejak
+keputusan owner 4 Desember 2026, rename juga mencakup kode, paket, env var,
+metrik, skema dan docs, bertahap per fase (AGENTS.md root, "Naming:
+LakeSpace"). Yang tetap: path API dan route yang netral, nama database dan
+skema StarRocks/PostgreSQL sampai cutover W5, ID opaque, serta alur StarRocks,
+Ranger dan ACCOUNTADMIN.
 
 ---
 
@@ -11,11 +88,13 @@
 1. **Satu arti, satu token.** Kalau dua tempat butuh makna yang sama, keduanya
    memakai token yang sama. Tidak ada nilai kembar yang dipilih per-komponen.
 2. **Warna semantik, bukan warna tampilan.** Komponen menulis *perannya*
-   (`text-success`), bukan *warnanya* (`text-emerald-600`). Palet mentah adalah
-   keputusan tema, bukan keputusan komponen.
-3. **Bangun di atas `theme.css`.** Token sudah ada dan sudah berkarakter:
-   `--primary` graphite netral untuk aksi, `--brand` biru-baja untuk semua
-   keadaan interaktif. Jangan menambah sistem warna paralel.
+   (`text-muted-foreground`, `bg-selected`, `text-status-danger`), bukan
+   *warnanya* (`text-emerald-600`). Palet mentah adalah keputusan tema.
+3. **LakeSpace adalah satu-satunya tema.** Nilai datang dari
+   `docs/design/lakespace/tokens.json`; `theme.css` menyalinnya. Kalau sebuah
+   nilai tidak punya token, tanyakan dulu sebelum menambah token (bagian 2.7
+   mencatat penyimpangan yang sudah disetujui). Jangan menambah sistem warna
+   paralel.
 4. **Setiap aturan punya alasan satu baris.** Kalau alasannya tidak muat dalam
    satu baris, keputusannya belum matang.
 
@@ -25,248 +104,173 @@
 
 Semua token didefinisikan di `frontend/src/styles/theme.css`, dipetakan ke
 utility Tailwind lewat blok `@theme inline`. Tidak ada file lain yang boleh
-mendefinisikan warna.
+mendefinisikan warna. Berkas itu punya tiga lapis:
 
-### 2.1 Warna inti
+1. Token LakeSpace dengan nama aslinya (`--bg-canvas`, `--text-muted`,
+   `--accent-lake`, `--status-danger-bg`, `--tile-teal`, …) untuk light di
+   `:root, .light` dan untuk dark di `.dark`.
+2. Nama peran yang dipakai komponen (`--background`, `--card`, `--primary`,
+   …), diarahkan ke token di atas. Blok ini dideklarasikan di
+   `:root, .light, .dark`, jadi wilayah bersarang `.light` atau `.dark`
+   (laporan dashboard, probe Monaco) menghitung ulang terhadap tokennya
+   sendiri, bukan mewarisi nilai halaman.
+3. `@theme inline`: utility Tailwind, skala tipe, radius dan bayangan.
 
-| Token | Arti | Dipakai untuk |
+### 2.1 Peta variabel
+
+| Variabel | Token LakeSpace | Dipakai untuk |
 |---|---|---|
-| `--background` | Kanvas aplikasi | `<body>`, area scroll utama |
-| `--foreground` | Teks utama di atas `--background` | Body copy, heading |
-| `--card`, `--card-foreground` | Permukaan isi tingkat 1 | Kartu, panel, dialog |
-| `--popover`, `--popover-foreground` | Permukaan mengambang | Dropdown, tooltip, command palette |
-| `--muted`, `--muted-foreground` | Permukaan teredam dan teks sekunder | Label, deskripsi, header tabel |
-| `--border`, `--input`, `--ring` | Garis struktur dan fokus | Border kartu, border input, focus ring |
-| `--primary`, `--primary-foreground` | Aksi utama, graphite netral | Tombol primer, fill aksi, tooltip, gelembung pesan |
-| `--brand`, `--brand-foreground` | Aksen interaktif biru-baja, satu keluarga dengan backdrop `#8fb4c4` | Tautan, focus ring (`--ring`), tab/toggle aktif, checkbox/switch tercentang, seleksi, rute peta, `--viz-highlight` |
-| `--editor-selection` | Seleksi teks di editor SQL | Monaco `editor.selectionBackground` |
-| `--brand-mark`, `--brand-mark-accent` | Merah bata dan tembaga phoenix; satu-satunya merah di antarmuka | Hanya logo (`Logo`, bintang di `Wordmark`, favicon). Bukan warna UI, bukan `--primary` |
+| `--background`, `--sidebar` | `bg/canvas` | Kanvas abu-abu di belakang sidebar dan top bar |
+| `--card`, `--popover`, `--surface-2`, `--surface-3` | `bg/surface` | Permukaan konten putih, kartu, popover, dialog |
+| `--surface-1` | `bg/subtle` | Hover baris, panel workspace |
+| `--muted`, `--secondary` | `bg/muted` | Isi teredam, segmen tidak aktif |
+| `--sidebar-accent` | `bg/emphasis` | Hover item navigasi |
+| `--accent` | `bg/selected` | Baris terpilih, tint baris editor |
+| `--foreground`, `--card-foreground`, `--popover-foreground` | `text/primary` | Konten: nama, nilai, sel |
+| `--ink-secondary`, `--sidebar-foreground` | `text/secondary` | Deskripsi, item nav dan tab tidak aktif |
+| `--muted-foreground` | `text/muted` | Metadata: header tabel, caption, waktu, placeholder |
+| `--border`, `--surface-border` | `border/default` | Kartu |
+| `--input` | `border/strong` | Input |
+| `--sidebar-border` | `border/shell` | Tepi shell, kontrol top bar |
+| `--primary`, `--primary-hover` | `action/primary`, `action/primary-hover` | Tombol primer (Lake) |
+| `--brand`, `--ring`, `--viz-highlight`, `--accent-foreground` | `accent/lake` | Tautan, focus ring, ikon nav aktif, seri utama |
+| `--primary-foreground`, `--brand-foreground` | putih | Label di atas Lake (dark memakai `#2A6CD6` agar putih tetap di atas 4.5:1) |
+| `--tooltip-neutral` | `ink` | Tooltip |
+| `--destructive`, `--danger` | `status/danger` | Hapus, error |
+| `--success(-strong)`, `--warning(-strong)`, `--info(-strong)` | `status/*` | Titik dan label status |
+| `--chart-1` … `--chart-7` | `chart/1` … `chart/7` | Seri data |
+| `--code-keyword/string/number/comment` | `code/*` | Sintaks |
+| `--editor-selection` | `diff/added-strong` | Seleksi teks Monaco |
+
+Utility peran LakeSpace yang baru: `bg-canvas`, `bg-surface`, `bg-subtle`,
+`bg-emphasis`, `bg-selected`, `border-shell`, `border-divider`
+(`border/subtle`, pemisah baris), `text-disabled`, `text-lake`, `bg-ink`,
+`text-status-*`/`bg-status-*-bg`, `text-tile-*`/`bg-tile-*-bg` dan
+`bg-diff-added-strong`/`bg-diff-removed-strong`.
 
 ### 2.2 Warna status
 
-| Token | Arti | Dipakai untuk |
-|---|---|---|
-| `--success` | Operasi berhasil, keadaan sehat | Badge sukses, "success rate", status aktif |
-| `--success-strong` | Teks sukses di atas permukaan terang | Teks status sukses, bukan latar |
-| `--warning`, `--warning-strong` | Perhatian, ambang terlampaui | Badge peringatan, "slow queries" |
-| `--info`, `--info-strong` | Informasi netral, bukan ajakan bertindak | Badge informasi, hint |
-| `--destructive` | Kerusakan, penghapusan, kegagalan | Tombol hapus, error |
-| `--danger` | Alias `--destructive` | Dipertahankan agar kosakata status konsisten |
-
-**Aturan varian.** Token dasar (`--warning`, `--info`, `--success`) adalah warna
-yang aman dipakai sebagai **latar** dengan `-foreground` gelap di atasnya.
-Varian `-strong` adalah warna yang lolos AA sebagai **teks**, dan diukur di
-ketiga permukaan tempatnya benar-benar muncul: `--background`, tint `/10` dari
-warna dasarnya sendiri, dan `--accent`. Ini yang membedakan `text-warning` dari
-`text-warning-strong`.
-
-Mengukur hanya di atas `--background` tidak cukup: tint `/10` menaikkan
-luminansi latar, dan itu yang menjatuhkan `#a06b11` ke 4.21:1 saat dipakai di
-dalam `StatusBadge`. Nilai sekarang (`#986411`, `#4369c4`, `#107c70`) dipilih
-supaya lolos di ketiganya sekaligus.
+Status selalu **titik 6px plus label** di atas latar lembutnya
+(`--status-*-bg`); warna tidak pernah satu-satunya sinyal (RULES.md §4, §9).
+Lima nada: success, warning, danger, info, neutral. Keadaan sebuah record
+dipetakan ke nada di `statusTone()` (`components/ui/status-tone.ts`), bukan
+diwarnai per layar. Ikon tile memakai enam tint `--tile-*` (lake, green,
+amber, rose, teal, slate) untuk membedakan kategori, bukan keadaan.
 
 ### 2.3 Permukaan
 
-Satu permukaan = satu token. Sembilan variasi `bg-card/40` sampai `bg-card/90`
-dan `border-border/50` sampai `border-border/80` dihapus sebagai kosakata.
-Opacity desimal pada token permukaan dilarang karena angkanya tidak punya arti
-dan setiap penulis kode berikutnya menambah nilai kesepuluh.
+Shell tenang dan datar: satu kanvas, tanpa gradien, tanpa glass (RULES.md §5).
 
-| Token | Arti |
-|---|---|
-| `--surface-1` | Permukaan bersarang di dalam `--card`, mis. baris tabel yang di-hover |
-| `--surface-2` | Permukaan kartu standar di atas `--background` |
-| `--surface-3` | Permukaan yang harus lebih menonjol, mis. kartu metrik utama |
-| `--surface-border` | Garis batas semua permukaan di atas |
+| Lapisan | Token | Aturan |
+|---|---|---|
+| Kanvas | `--background` (`bg/canvas`) | Di belakang sidebar (212px) dan top bar (44px); keduanya tanpa panel, border atau blur |
+| Permukaan konten | `--card`, radius 12 (`rounded-2xl`), border `border/shell`, `--shadow-surface` | Satu per layar; inspector adalah kolom kanan di dalamnya |
+| Kartu dan baris list | `--card`, radius 12 (`rounded-xl`), border `--border`, tanpa bayangan | Di dalam permukaan |
+| Lapisan mengambang | popover `--shadow-popover`, dialog `--shadow-dialog` di atas `--scrim-dialog` | Hanya ini yang punya bayangan |
 
-**Larangan.** `bg-card/60`, `bg-card/85`, `border-border/70`, dan sejenisnya
-tidak boleh dipakai lagi. Nilai yang sudah ada sebelumnya tersebar di 33
-kemunculan `bg-card/*` dan 22 kemunculan `border-border/*`; penggantinya adalah
-`--surface-*`. Migrasi dilakukan per grup refactor, bukan serentak.
+Radius Tailwind mengikuti peran (RULES.md §6, `SPEC.md`): `rounded-xs` 4
+(checkbox, bar kecil), `rounded-sm` 6 (chip, kbd, baris menu), `rounded-md` 8
+(tombol, input, tab), `rounded-lg` 10 (menu, popover, callout), `rounded-xl`
+12 (kartu, baris list), `rounded-2xl` 12 (permukaan konten), `rounded-3xl` 14
+(dialog, drawer). Pil nav dan kontrol top bar memakai
+`rounded-(--radius-nav)` (7).
 
-### LakeSpace Glass Shell
+Pemisah baris memakai `border/subtle` (`border-divider`), kartu `border/default`,
+input `border/strong`, tepi shell `border/shell`. Opacity pada token permukaan
+(`bg-card/60`, `border-border/70`) tetap dilarang. Glass shell lama
+(`--shell-backdrop`, `--sidebar-navigation-*`) sudah dihapus;
+`theme-contrast.test.ts` memastikan ia tidak kembali.
 
-**Satu backdrop, dua ketebalan tint.** Shell aplikasi punya satu lukisan latar
-(`--shell-backdrop`) yang dipasang pada koordinat viewport. Navigasi dan
-workspace sama-sama berdiri di atasnya dan sama-sama memakai warna tint
-`--background`; yang berbeda hanya opacity-nya. Karena itu sidebar dan konten
-selalu berada di satu keluarga hue, dan gradasi backdrop menyambung melewati
-batas kolom.
-
-| Lapisan | Dipakai oleh | Tint | Filter |
-|---|---|---|---|
-| Chrome (tipis) | Sidebar global, sidebar Studio, rail ikon, drawer mobile, frame inset Console | `--sidebar-navigation-tint` | Satu `backdrop-filter` pada shell |
-| Pane (tebal) | `SidebarInset` di bawah sidebar bermaterial navigasi, `<main>` Studio (`shell-pane`) | `--shell-pane-tint` | Tidak ada; komposit statis di atas `--background` opak |
-| Isi | Kartu, tabel, editor, transcript, inspector, dialog, popover, menu portal | `--card`, `--surface-*`, `--popover` | Tidak ada; tetap solid |
-
-Glass berhenti di pane. Permukaan isi tidak pernah transparan dan tidak pernah
-memakai `backdrop-filter`; material bukan tingkat `--surface-4`.
-
-| Token | Arti |
-|---|---|
-| `--shell-backdrop` | Lukisan latar shell: teal-slate di kiri atas, slate-biru di kiri bawah, amber di kanan bawah |
-| `--shell-pane-tint` | Tint workspace di atas backdrop; 100% di tema terang, 82% di tema gelap |
-| `--sidebar-navigation-tint` | Tint chrome di atas backdrop atau konten di belakang drawer |
-| `--sidebar-navigation-tint-opacity` | Alpha tint chrome; 45% terang, 46% gelap |
-| `--sidebar-navigation-fallback` | Latar opak saat blur tidak tersedia atau transparansi dikurangi |
-| `--sidebar-navigation-edge` | Hairline transparan; juga `--inset-border` di tema gelap |
-| `--sidebar-navigation-shadow` | Hairline pada sisi yang berbatasan dengan workspace; tidak dipakai pada Console inset |
-| `--sidebar-navigation-hover` | Plate interaksi transparan |
-| `--sidebar-navigation-selected` | Plate transparan lebih kuat untuk pilihan aktif |
-| `--sidebar-navigation-selected-shadow` | Hairline dan bayangan halus plate aktif di tema terang; `none` di tema gelap |
-| `--sidebar-navigation-foreground` | Teks navigasi; slate di tema terang, `--foreground` di tema gelap |
-| `--sidebar-navigation-muted-foreground` | Teks sekunder yang lolos AA di atas plate navigasi |
-| `--sidebar-navigation-ring` | Fokus biru-baja tua (`--accent-foreground`) dengan kontras terhadap plate navigasi |
-
-**Backdrop harus punya variasi hue.** Kaca hanya terbaca kalau ada sesuatu di
-belakangnya. Gradien abu-abu netral di bawah tint terlihat sama dengan warna
-solid, jadi backdrop memakai teal-slate, slate-biru dan amber dari palet LakeSpace sendiri.
-Blur tidak menggantikan variasi itu.
-
-**Plate dan hairline transparan, bukan hex opak.** Hover, selected, dan edge
-adalah putih ber-alpha di kedua tema, sehingga gradasi backdrop tetap terlihat
-di bawah baris aktif. Di tema terang plate mengangkat baris (lebih terang dari
-sekitarnya, dengan hairline dan bayangan halus); plate gelap di atas backdrop
-terang terbaca sebagai cat abu-abu, bukan kaca. Edge tetap slate di tema terang. Kontras diukur pada hasil kompositnya di
-setiap stop backdrop, bukan pada warna plate itu sendiri.
-
-**Pane terang tetap 100%.** `--brand` (5.2:1) dan token `-strong` diukur
-sebagai teks di atas `--background` tanpa ruang untuk tint, jadi pane tema
-terang tidak tembus. Tema gelap punya margin (teks sekunder 7.1:1 pada stop
-paling terang) dan memakai 82%. Mengubah opacity pane berarti menghitung ulang
-B4 untuk semua token teks.
-
-`--sidebar` dan `--background` tetap opak untuk layout dan konsumen lama.
-Sidebar global memilih `material="navigation"`; Studio memakai
-`sidebar-navigation-material` dan `shell-pane` tanpa menggabungkan implementasi
-navigasi kedua produk. Halaman tidak boleh mengecat `bg-background` selebar
-pane, karena itu menutup backdrop; latar pane milik shell.
-
-Material chrome mengisi seluruh kolom sidebar desktop sampai tepi viewport,
-termasuk padding layout di sekitar menu. Shell dalam transparan tanpa border,
-radius, atau shadow pembentuk card, termasuk pada variant `inset` dan
-`floating`. Header, menu, dan footer berada pada satu bidang kaca yang kontinu;
-tidak ada permukaan kaca kedua di dalam sidebar. Frame inset Console
-menggabungkan tint chrome dan backdrop sebagai latar statis tanpa filter.
-Provider dengan sidebar solid memakai latar sebelumnya. Biru-baja `--brand` untuk
-identitas dan penanda aktif, bukan latar seluruh sidebar.
-
-Shell memiliki paling banyak satu lapisan backdrop blur statis; header, baris,
-history, dan footer tidak memiliki blur sendiri. Sidebar Console inset tidak
-mengecat lapisan sendiri: kolomnya bening di atas frame wrapper, sehingga
-navigasi dan frame adalah satu permukaan tanpa tepi yang harus disejajarkan.
-Brand di header sidebar tidak pernah mendapat plate hover atau selected. `sidebar-navigation-item` berbagi hover dan
-selection di dalam shell saja. Drawer mobile memfilter shell agar animasi Sheet
-tidak membatasi backdrop; lapisan tint internal dinonaktifkan dan underlay
-memakai campuran tint yang sama pada opacity 90%. Blur dan tint tidak
-dianimasikan. Lebar, posisi kontrol, radius baris, kepadatan, dan perilaku
-navigasi tidak berubah.
-
-Fallback opak berlaku sebelum pemeriksaan `@supports`. Dukungan standar dan
-WebKit mengaktifkan blur; `prefers-reduced-transparency` mematikan blur dan
-gambar backdrop pada chrome, frame, dan pane. Forced colors memakai warna
-sistem dan pilihan aktif yang tetap terbaca. Keterbacaan tidak boleh bergantung
-pada blur.
+**Dark mode** (RULES.md §5a) adalah set token yang berganti di `.dark`;
+komponen tidak memilih warna dark sendiri. Kedalaman datang dari tingkat
+permukaan dan border 1px, bukan bayangan (`--shadow-surface: none`). Laporan
+dashboard dan konten pengguna mempertahankan warnanya: wilayah ber-class
+`.light` tetap terang di dalam halaman gelap.
 
 ### 2.4 Tipografi
 
-Satu keluarga huruf untuk seluruh UI: **Inter**, di-host sendiri dari
-`frontend/public/fonts/` dan didefinisikan di `fonts.css`. `--font-sans` menunjuk
-ke `--font-inter`; IBM Plex Sans dan font sistem tetap tersedia lewat
-`src/config/fonts.ts` sebagai pilihan, bukan default. Kode memakai JetBrains Mono.
+**Geist** untuk semua teks UI dan **Geist Mono** hanya untuk kode, SQL dan
+identifier, keduanya di-host sendiri dari `frontend/public/fonts/` (lisensi
+OFL di `LICENSE-Geist`) dan didefinisikan di `fonts.css`. Hanya dua bobot yang
+ada: **Regular 400** dan **Medium 500**. `font-semibold`, `font-bold` dan
+`font-heading` di-map ke 500, dan gate A4 menolak kelas-kelas itu di kode baru.
 
-| Peran | Ukuran | Bobot | Contoh |
-|---|---|---|---|
-| Judul halaman | `text-lg` | 600 gelap, 550 terang | `PageHeader` |
-| Label navigasi, judul baris, kontrol | `text-sm` | 500 gelap, 450 terang | Menu sidebar, judul riwayat Studio, tombol |
-| Body dan isi tabel | `text-sm` (14px) | 400 | Paragraf, sel |
-| Teks sekunder | `text-xs` (12px) | 400 | Timestamp, subjudul brand, label grup |
+Skala Tailwind diarahkan ke skala LakeSpace (RULES.md §3), jadi tidak ada teks
+di bawah 11px dan body 12px:
 
-- **Bobot dikoreksi per tema.** Teks gelap di atas latar terang terlihat lebih
-  tebal daripada bobot yang sama dalam keadaan terbalik. `--weight-medium` dan
-  `--weight-semibold` bernilai 450/550 di tema terang dan 500/600 di tema gelap;
-  `font-medium`, `font-semibold`, `font-bold`, dan `font-heading` membacanya.
-  Di dalam chrome navigasi tema terang keduanya turun sekali lagi ke 400/500
-  (`--sidebar-navigation-weight-*`): teks di atas tint tetap terasa tebal pada 450.
-  Komponen tidak menulis angka bobot sendiri.
-- **Teks utama tema terang adalah slate, bukan hitam.** `--foreground` bernilai
-  `#1e293b` (14.6:1 di atas putih). Hampir-hitam di atas putih membuat seluruh
-  halaman terasa tebal walau bobotnya 400. `--card-foreground`,
-  `--popover-foreground`, `--secondary-foreground`, dan teks navigasi mengikuti
-  token yang sama.
-- **Bobot maksimum 600.** `--font-weight-bold` dipetakan ke 600, jadi `font-bold`
-  tidak pernah lebih berat dari `font-semibold`. Hierarki dibangun dari ukuran
-  dan warna, bukan dari bobot ekstra.
-- **Teks terkecil 12px.** `text-[11px]` dan `text-[10px]` tidak dipakai untuk
-  teks baru; yang tersisa adalah label huruf besar di menu akun.
-- **Letter spacing body `-0.006em`**, rekomendasi Inter untuk 14px. Judul boleh
-  memakai `tracking-tight`; teks kecil tidak dirapatkan lagi.
-- `font-synthesis-weight: none` mencegah browser menebalkan huruf secara
-  sintetis saat berkas font belum termuat.
+| Kelas Tailwind | Ukuran / line height | Gaya LakeSpace |
+|---|---|---|
+| `text-xs` | 11 / 14 | Caption |
+| `text-sm` (default body) | 12 / 18 | Body |
+| `text-base` | 13 / 21 | Body/Prose, Title/Section |
+| `text-lg` | 16 / 24 | Title/Page |
+| `text-xl` | 20 / 28 | Title/Document, Figure/Large |
+| `text-2xl` | 22 / 28 | Display/Small |
+| `text-3xl` | 28 / 34 | Display |
+| `text-4xl` | 36 / 40 | Display/Large |
+
+Setiap gaya juga punya utility sendiri dengan nama dari `tokens.css`:
+`type-title-document`, `type-title-page`, `type-title-section`, `type-body`,
+`type-body-medium`, `type-body-prose`, `type-caption`, `type-caption-medium`,
+`type-figure-large`, `type-figure-small`, `type-mono`, `type-display-large`,
+`type-display`, `type-display-small`, `type-reading-lead`, `type-reading`,
+`type-reading-medium`. Display dan Reading hanya untuk permukaan baca (News,
+dokumen panjang, judul mobile). `type-unit` (satuan angka) dan `viz-numerals`
+(angka tabular) tetap ada.
+
+- Sentence case di mana-mana; tidak ada label huruf besar atau letter spacing
+  positif. Judul boleh memakai tracking negatif dari skala.
+- Satu elemen Medium per baris: nama atau judulnya.
+- Editor SQL dan sel notebook memakai Geist Mono 11/18; sintaks dibedakan
+  warna, tanpa tebal atau miring.
 
 ### 2.5 Grafik
 
-`--chart-1` sampai `--chart-9` dan `--chart-tone-1` sampai `--chart-tone-6`
-hanya untuk seri data di dalam grafik. Warna grafik tidak boleh dipakai sebagai
-warna UI, dan `--success` diambil dari `--chart-2` supaya bahasa status dan
-bahasa grafik tidak bercabang.
+`--chart-1` sampai `--chart-7` adalah seri LakeSpace dalam urutan gambar:
+Lake, amber, hijau, cyan, magenta, merah, lalu abu-abu `--chart-7` untuk
+"Other" (selalu berlabel). Grafik dengan lebih dari enam seri berwarna memakai
+`--chart-8` (`tile/slate`) dan `--chart-9` (`tile/amber` di light, `accent/lake-strong`
+di dark; amber tile dark sama dengan `chart/2`). Konsumen memakai urutan apa
+adanya. Dua seri mana pun berjarak lebih dari 0,08 di OKLab, dan setiap seri
+berwarna lolos 3:1 terhadap `--card` di kedua tema (`theme-contrast.test.ts`).
 
-- `--chart-1..9` adalah palet kategori dalam urutan gambar: biru-baja,
-  teal, amber, violet, coral, magenta, hijau, zaitun, cokelat. Konsumen memakai
-  urutan 1..9 apa adanya; jangan mengurutkan ulang di komponen. Dua slot
-  mana pun tidak boleh mirip (ΔE OKLab > 0,08 untuk setiap pasangan), dan setiap slot lolos 3:1 terhadap `--card`
-  di kedua tema (`src/styles/theme-contrast.test.ts`).
-- `--chart-1` sama dengan `--brand`; "aksen" di Dataviz (format kondisional,
-  rute) memakai `--chart-1`/`--brand`, bukan slot lain.
-- `--chart-tone-1..6` adalah ramp satu warna dari `--chart-1`, terkuat lebih dulu
-  (terang di tema gelap).
+`--chart-tone-1..6` adalah ramp satu warna dari Lake, terkuat lebih dulu:
+`accent/lake-strong`, `accent/lake`, dua campuran `color-mix` Lake ke
+permukaan, `diff/added-strong`, `accent/lake-subtle`. Grafik yang butuh warna
+konkret membacanya lewat `readToken` di `src/lib/read-token.ts`; pembaca itu
+juga menghitung token `color-mix(...)` menjadi hex.
 
-Grafik yang butuh warna konkret (recharts) membacanya lewat `readToken` di
-`src/lib/read-token.ts`, bukan menyalin hex. Token dibaca ulang saat tema
-berubah, jadi chart tidak memakai palet lama setelah toggle.
-
-### 2.6 Permukaan analitik (Explore, chart chat, dashboard)
-
-Layar analitik punya bahasa sendiri di atas token inti: data digambar netral,
-dan aksen hanya menunjuk temuan.
+### 2.6 Permukaan analitik
 
 | Token | Arti |
 |---|---|
-| `--viz-mark` | Isi mark data (bar, slice) dalam slate netral; lolos 3:1 terhadap card |
-| `--viz-line` | Garis dan titik data |
-| `--viz-highlight` | Satu mark yang dibicarakan jawaban view (`--brand`) |
-| `--viz-reference` | Garis referensi rata-rata, putus-putus |
-| `--viz-grid`, `--viz-axis` | Gridline horizontal dan garis sumbu |
-| `--pill-discrete*`, `--pill-continuous*` | Pill shelf: fill tint, border, teks kuat. Biru = header diskret, hijau = sumbu kontinu |
-| `--ink-secondary` | Tinta kedua: prosa dan pertanyaan, di antara `--foreground` dan `--muted-foreground` |
+| `--viz-mark` (`text/muted`) | Isi mark data netral |
+| `--viz-line` (`text/secondary`) | Garis dan titik data |
+| `--viz-highlight` (`accent/lake`) | Satu mark yang dibicarakan jawaban |
+| `--viz-reference` (`text/muted`) | Garis referensi |
+| `--viz-grid` (`border/subtle`), `--viz-axis` (`border/strong`) | Gridline dan garis nol |
+| `--pill-discrete*`, `--pill-continuous*` | Pill shelf: tile Lake dan tile teal |
 
-**Aturan highlight.** `--viz-highlight` hanya untuk mark yang disebut di
-jawaban (`describeView` di `features/viz/insight.ts`), dan teks subjek jawaban
-memakai warna yang sama hanya kalau subjek itu mark tersebut. Encoding warna
-kategorikal tetap memakai `--chart-*`, karena di sana hue adalah data.
+Label tick dan sumbu memakai Caption muted; judul grafik Body/Medium dengan
+subjudul Caption (RULES.md §10, chart view).
 
-**Peran tipe.** Setiap teks di layar analitik memakai tepat satu utilitas
-`type-*` dari `theme.css`; line-height di grid 4px, bobot membaca token
-`--weight-*` per tema.
+### 2.7 Penyimpangan dari `tokens.json` yang disetujui
 
-| Utilitas | Spesifikasi | Untuk |
-|---|---|---|
-| `type-display` | 32/36, semibold | Judul halaman |
-| `type-answer` | 26/32, semibold | Temuan sebuah view |
-| `type-figure` | 48/48, 400 | Satu angka utama per zona |
-| `type-title` | 15/20, semibold | Section, zona, kartu |
-| `type-question` | 13/20, medium, `--ink-secondary` | Pertanyaan yang dijawab view |
-| `type-body` | 14/22, `--ink-secondary` | Kalimat pendukung, maks 64ch |
-| `type-ui` | 13/20 | Kontrol, baris, tab |
-| `type-label` | 12/16, semibold | Judul panel, tanpa huruf kapital |
-| `type-meta` | 12/16, `--muted-foreground` | Caption, sumbu, status |
-| `type-code` | `--font-mono` 12/16, nol bergaris | Nama field, sumber, formula |
-| `type-unit` | 0.6em, `--muted-foreground` | Satuan angka (T, M, %) |
+Gate kontras (B4) tidak dilonggarkan. Tiga nilai token gagal AA di tema
+terang, jadi `theme.css` memakai warna lolos terdekat dengan hue yang sama
+(keputusan pemilik, 2026-12-01, opsi A, final). Ini dicatat sebagai
+ketidaksepakatan desain untuk desainer, yang diminta mengadopsinya di
+`tokens.json`.
 
-`viz-numerals` menyalakan angka tabular dan set huruf `ss02` (I/l/1, 0/O
-dibedakan) untuk permukaan data. `--font-mono` menunjuk JetBrains Mono lalu
-font mono sistem; JetBrains Mono belum di-host sendiri, jadi saat ini yang
-tampil adalah mono sistem.
+| Token | `tokens.json` | `theme.css` | Alasan |
+|---|---|---|---|
+| `status/danger` (light) | `#DC2626` | `#D12121` | Label Danger di atas `status/danger-bg` hanya 4.38:1 |
+| `chart/2` (light) | `#F59E0B` | `#D97706` | 2.15:1 terhadap permukaan putih; seri butuh 3:1 |
+| `chart/4` (light) | `#0EA5B7` | `#0E9AAB` | 2.96:1 terhadap permukaan putih |
+
+Token tanpa padanan di LakeSpace dipetakan ke token terdekat (keputusan D5):
+`--chart-8/9`, ramp tone, `--code-function/type/attr`, `--search-highlight`,
+`--tool-*`, `--pill-*`. Daftarnya ada di rencana implementasi bagian 2a.
 
 ---
 
@@ -359,6 +363,23 @@ Menyusul `AGENTS.md` aturan #1, frontend adalah storage-provider agnostic.
 Tidak boleh ada `s3://`, `minio`, `gs://`, `azure`, atau `gcs` di UI, state,
 maupun komentar yang dirender.
 
+### A4. Skala tipe LakeSpace di seluruh `src/**`
+
+Aturan `nova/type-scale` menolak kelas yang melanggar RULES.md §1–3 di semua
+berkas `src/**`, dengan prefix varian apa pun:
+
+- bobot di atas Medium: `font-semibold`, `font-bold`, `font-extrabold`, `font-black`;
+- label huruf besar dan renggang: `uppercase`, `tracking-wide`, `tracking-wider`,
+  `tracking-widest`, `tracking-[0.12em]` (tracking negatif untuk judul boleh);
+- teks di bawah 11px: `text-[10px]`, `text-[9.5px]`, dan seterusnya.
+
+Yang benar: `font-medium` untuk judul, nama baris, tombol dan tab aktif;
+sentence case; `text-xs` (11px) sebagai ukuran terkecil. A4 mendarat bersama
+cutover dengan **semua pelanggaran sudah diperbaiki**, jadi ia tidak punya
+baseline dan berlaku untuk setiap berkas, termasuk yang ada di baseline A1/A2.
+Bobot di objek gaya (`fontWeight: 600` untuk ECharts atau Recharts) juga
+memakai 500; gate tidak membaca angka, jadi itu dipegang review.
+
 ### Baseline hutang lama
 
 Gate ini mendarat di atas repo yang sudah punya 269 pelanggaran (katalog S1-S15
@@ -383,8 +404,10 @@ cd frontend
 pnpm lint
 ```
 
-Pelanggaran baru muncul sebagai `error` dengan nama aturan `nova/semantic-tokens`
-atau `nova/semantic-tokens-features`, dan pesannya menyebut pasal di dokumen ini.
+Pelanggaran baru muncul sebagai `error` dengan nama aturan `nova/semantic-tokens`,
+`nova/semantic-tokens-features` atau `nova/type-scale`, dan pesannya menyebut
+pasal di dokumen ini. (Prefix `nova/` adalah nama plugin di kode, bukan nama
+produk.)
 
 #### Nilai yang dirakit dari literal
 
@@ -412,7 +435,7 @@ Dua lapis, dan keduanya harus hijau:
 
 - `src/lib/design-system-gate.test.ts` — sembilan kasus predikat pengecualian A2
   terhadap bentuk AST.
-- `src/lib/design-system-gate.rule.test.ts` — plugin asli dijalankan lewat
+- `src/lib/design-system-gate.rule.test.ts` — plugin asli, termasuk A4, dijalankan lewat
   `Linter.verify` in-process, jadi perilaku rule-nya benar-benar diuji, bukan
   direkonstruksi ulang oleh test. Berkas ini berjalan di project vitest `node`
   (ESLint butuh built-in Node yang tidak bisa di-resolve runner browser).
@@ -485,31 +508,22 @@ Semua teks lolos WCAG AA: 4.5:1 untuk teks normal, 3:1 untuk teks 18px ke atas.
 Garis batas dan ikon non-teks lolos 3:1 terhadap warna di sebelahnya. Rasio
 dihitung, bukan diperkirakan.
 
-**Keputusan yang mengikat untuk warna aksi (pemilik, 2026-11-24).** Oranye
-`#d04738` diganti arah "graphite + biru-baja". `--primary` graphite (`#1f2937`
-terang, `#e5e7eb` gelap) dipakai untuk tombol dan fill aksi; `--brand` biru-baja
-(`#2f6fb0` terang, `#6aa5e0` gelap) adalah satu-satunya aksen interaktif.
-Keduanya lolos AA sebagai teks di kedua tema, jadi larangan lama "`text-primary`
-di gelap" tidak berlaku lagi. Aturannya sekarang:
+**Warna aksi di LakeSpace.** Lake (`--primary` dan `--brand`, keduanya
+`accent/lake`/`action/primary`) adalah satu-satunya aksen: tombol primer,
+tautan, focus ring, seleksi, checkbox dan switch yang aktif, ikon nav aktif dan
+seri grafik utama. Satu tombol primer per tampilan. Destructive tetap merah dan
+jelas berbeda dari Lake.
 
-- Fill aksi utama: `bg-primary text-primary-foreground`.
+- Fill aksi utama: `bg-primary text-primary-foreground`, hover `bg-primary-hover`.
 - Tautan, tab/toggle aktif, seleksi, item tercentang, indikator progres:
-  `text-brand`, `border-brand`, `bg-brand/10`, atau `bg-brand
-  text-brand-foreground`. Jangan memakai `--primary` untuk keadaan, karena
-  graphite tidak terbaca sebagai "aktif".
-- Destructive tetap merah dan sekarang jelas berbeda dari aksi utama.
-- Logo phoenix tetap merah bata (keputusan pemilik, 2026-11-24) lewat
-  `--brand-mark`. Di tema gelap merahnya diangkat (`#da614e`) agar 3:1 di atas
-  kaca navigasi; `Logo` menukar ke raster `-dark` pada `.dark`. Merah ini tidak
-  dipakai untuk elemen UI lain.
-- Wordmark "nova" (`src/assets/wordmark.tsx`, opsi A "Orbit spark", keputusan
-  pemilik 2026-11-24) digambar sebagai SVG, bukan font: garis `currentColor`
-  sehingga ikut tema, dan bintang empat sudut merah `--brand-mark` di orbit
-  huruf "o". Label di sampingnya (`STUDIO` di sidebar Studio, "Enterprise
-  Intelligence OS" di Console dan sign-in) kecil, renggang, dan `muted`. Saat
-  sidebar diciutkan hanya phoenix yang tampil.
-- `src/styles/theme-contrast.test.ts` mengukur pasangan teks (4.5:1), focus ring
-  dan seri chart (3:1) dari stylesheet asli di kedua tema.
+  `text-brand`, `bg-selected`, `bg-brand text-brand-foreground`.
+- Logo LakeSpace (logo mark dan wordmark) memakai `ink` (dipasang di tahap shell); phoenix merah dan
+  `--brand-mark` sudah tidak ada.
+- `src/styles/theme-contrast.test.ts` mengukur dari stylesheet asli di kedua
+  tema: teks utama, sekunder dan muted di kanvas, permukaan, subtle dan muted;
+  label status di latar lembutnya; ikon tile; sintaks; label di atas Lake
+  (4.5:1); focus ring dan setiap seri berwarna (3:1); jarak antar seri; dan
+  tidak adanya glass shell.
 
 ---
 
@@ -517,22 +531,27 @@ di gelap" tidak berlaku lagi. Aturannya sekarang:
 
 | Dilarang | Diganti |
 |---|---|
-| `bg-emerald-600`, `text-blue-500` | `bg-success`, `text-info-strong` |
-| `bg-card/60`, `border-border/70` | `bg-surface-2`, `border-surface-border` |
-| Hex warna di luar `theme.css` | `bg-primary`, `text-brand` |
+| `bg-emerald-600`, `text-blue-500` | `bg-status-success-bg text-status-success`, `text-lake` |
+| `bg-card/60`, `border-border/70` | `bg-subtle`, `border-divider` |
+| Hex warna di luar `theme.css` | Token peran (`bg-primary`, `text-brand`) |
+| `font-semibold`, `font-bold`, `uppercase`, `tracking-wider`, `text-[10px]` | `font-medium`, sentence case, `text-xs` (A4) |
+| Glass, gradien, glow, `backdrop-blur` di shell atau kartu | Kanvas datar, permukaan putih, border 1px |
+| Bayangan pada kartu | Border 1px; bayangan hanya untuk popover dan dialog |
 | `FILES('s3://...')` di UI | `SELECT * FROM @stage_name.data.csv` |
 | Nama vendor storage di UI/state/log | Nama koneksi (`lakespace.yaml`) atau `@stage` |
 | `text-primary`/`bg-primary` untuk keadaan aktif atau seleksi | `text-brand`, `bg-brand/10`, `bg-brand text-brand-foreground` |
-| Ikon AI generik untuk segala arti | Satu ikon, satu arti (B1) |
+| Ikon AI generik untuk segala arti | Satu ikon, satu arti (B1); agent memakai `brain-circuit` |
+| Tanda seru, emoji, sparkles di copy | Bahasa biasa dan label persis (RULES.md §11) |
 
 ---
 
 ## 6. Status penerapan
 
-Dokumen ini berlaku sejak Grup 1. Gate A1 sampai A3 aktif penuh; pelanggaran
-lama yang belum dimigrasi akan muncul sebagai error sampai grup pemiliknya
-dikerjakan. Karena itu A1 dan A2 hanya menargetkan berkas yang belum masuk
-daftar hutang, dan daftar hutang menyusut setiap PR.
-
-Aturan B1 sampai B4 belum bisa diekspresikan sebagai gate dan bergantung pada
-Grup 2 untuk primitifnya.
+Cutover LakeSpace berjalan per tahap di
+[rencana implementasi](docs/design/lakespace/IMPLEMENTATION_PLAN.md): token,
+font, skala tipe dan gate (Foundation) lebih dulu, lalu komponen dasar, shell,
+penggantian nama, halaman per area, layout responsif dan LakeStudio. Gate A1
+sampai A4 aktif penuh. Baseline A1/A2 hanya menyusut; A4 tidak punya baseline.
+Halaman yang belum melewati tahap halamannya sudah memakai token dan tipe
+LakeSpace, tetapi tata letaknya belum dicocokkan ke frame; log kecocokan frame
+ada di rencana implementasi.

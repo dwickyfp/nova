@@ -9,25 +9,32 @@ A **skill** is a written playbook an agent can load for a task. A **tool** is an
 operation it can call. Writing a skill does not create a tool or grant data
 access.
 
+The **Shared** filter shows skills other people share with you. **Mine** shows your skills, including the ones you share. Scroll the list to see more skills. To import Markdown, choose **Import**, then **Upload** or **From a stage**. **From Git** requires a Git connection and is unavailable.
+
 ## Add a skill
 
-1. Open **AI & ML → Skills** to reach **Skill Registry**.
-2. Click **Add skill**.
+1. Open **AI → Skills**.
+2. Click **New skill**.
 3. Enter **Name** using lowercase words separated by hyphens, and add a
    **Description**.
 4. Edit **SKILL.md**. Describe when to use the playbook, the steps to follow,
    and the evidence the answer should include. The form provides a template.
-5. Click **Add skill** and check that it appears in the registry.
+5. Click **Save skill** and check that it appears in the list.
 6. Open an agent's **Configuration → Skills** to review its skill choices.
+
+To keep reference files, such as a small CSV lookup table, beside SKILL.md and
+to try a skill before you save it, use **Upload a skill** in LakeStudio's
+capabilities. See [Capabilities](/docs/studio/capabilities).
 
 Keep secrets and personal credentials out of playbooks. Instructions in a
 skill do not bypass the user's permissions.
 
 ## Inspect tools
 
-Open **AI & ML → Tools** to reach **Tools Registry**. **Tools** lists tools
-provided by connected servers. **MCP servers** lists the connections that
-supply them. An empty registry means no connected tools are available there.
+Open **AI → Tools**. The **Tools** tab lists tools provided by connected
+servers in a table: the tool, what it does, what its server says it does to
+data, and an **Allowed** switch. **MCP servers** lists the connections that
+supply them. Select a server and scroll its tools table to review every tool. An empty registry means no connected tools are available there.
 If the registry fails to load, use **Retry**; a loading failure does not mean
 the registry is empty.
 
@@ -38,11 +45,12 @@ adding a server, obtain its connection details from the team that runs it and
 switch your active role to **ACCOUNTADMIN**. Having that role assigned while
 another role is active does not allow connector changes.
 
-1. Open **AI & ML → Tools** and choose **MCP servers**.
-2. Click **Add MCP server**.
+1. Open **AI → Tools**.
+2. Click **Add MCP server** at the top of the page. The **MCP servers** tab
+   opens with the form.
 3. Enter **Name**, choose **Transport**, and enter **Endpoint URL**. The
    address can be on the internet, on your company network, or on the same
-   machine as Nova.
+   machine as LakeSpace.
 4. If the server needs a key or token, click **Add header** under
    **Auth headers (optional)** and enter the header name (for example
    `Authorization`) and its value.
@@ -53,22 +61,22 @@ The **Endpoint URL** starts with `http://` or `https://`, for example
 `https://tools.example.com/mcp`. Put a key or token in **Auth headers**, never
 in the address; an address with a user name or password is refused.
 
-Nova runs tools only over **HTTP (Streamable)**. For a **stdio** server, enter
-the **Command** that starts it instead of an endpoint. Nova saves it for
+LakeSpace runs tools only over **HTTP (Streamable)**. For a **stdio** server, enter
+the **Command** that starts it instead of an endpoint. LakeSpace saves it for
 reference but never runs it: **Discover** reports "Nova does not run stdio
 servers". Run the server so it answers over HTTP, then add that address as an
 **HTTP (Streamable)** server.
 
 ### Auth headers
 
-Header values are write-only. Nova stores them encrypted, sends them only to
+Header values are write-only. LakeSpace stores them encrypted, sends them only to
 that server's endpoint, and never shows them again: the server row lists only
 the header names, for example **Auth headers: Authorization (values hidden)**.
 To change them, click **Auth headers** on the server, enter the new headers and
 click **Save headers**; saving replaces every saved header. **Remove all
 headers** deletes them.
 
-Nova does not follow a redirect from a connector. If Discover reports that the
+LakeSpace does not follow a redirect from a connector. If Discover reports that the
 server answered with a redirect, register the final address instead. A server
 that refuses the request reports "Check the connector's auth headers".
 
@@ -96,7 +104,7 @@ server says:**
 | **May delete or overwrite data** | The server says the tool can delete or overwrite data. |
 | **Not described** | The server does not say. |
 
-This is the server's own description; Nova does not check it.
+This is the server's own description; LakeSpace does not check it.
 
 ### Figures from an MCP tool
 

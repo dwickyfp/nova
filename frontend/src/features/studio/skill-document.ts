@@ -1,7 +1,18 @@
 import type { Skill } from "@/features/agents/api";
 
 export const CREATE_SKILL_COMMAND = "/create-skill-with-chat";
-export const MAX_SKILL_BYTES = 25 * 1024 * 1024;
+/** SKILL.md and the files it refers to, together (C2). */
+export const MAX_SKILL_BYTES = 5 * 1024 * 1024;
+/** Text a skill may keep beside SKILL.md, by extension. */
+export const SKILL_FILE_TYPES: Record<string, string> = {
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  md: "text/markdown",
+  txt: "text/plain",
+  json: "application/json",
+  yaml: "application/yaml",
+  yml: "application/yaml",
+};
 export const SKILL_AUTHOR_ID = "nova-skill-author";
 
 export function skillDocument(skill: Skill): string {

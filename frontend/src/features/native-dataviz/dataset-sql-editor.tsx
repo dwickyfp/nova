@@ -26,13 +26,13 @@ export function DatasetSqlEditor({ source, disabled, onChange }: {
       allowEmpty={false} emptyLabel='Choose a database' className='h-11 w-full justify-start sm:h-9'
       disabled={disabled || databases.isPending || databases.isError}
       onChange={database => onChange({ ...source, database })} />
-    {databases.isPending ? <p role='status' className='text-sm text-muted-foreground'>Loading databases…</p>
-      : databases.isError ? <div role='alert' className='space-y-2 text-sm'>
-          <p className='text-destructive'>Databases could not be loaded with your current access.</p>
+    {databases.isPending ? <p role='status' className='type-body text-muted-foreground'>Loading databases…</p>
+      : databases.isError ? <div role='alert' className='space-y-2 type-body'>
+          <p className='text-status-danger'>Databases could not be loaded with your current access.</p>
           <Button type='button' variant='outline' disabled={disabled || databases.isFetching}
             onClick={() => void databases.refetch()}>Retry loading databases</Button>
         </div>
-        : !databases.data?.length ? <p role='status' className='text-sm text-muted-foreground'>No databases are available with your current role.</p> : null}
+        : !databases.data?.length ? <p role='status' className='type-body text-muted-foreground'>No databases are available with your current role.</p> : null}
     <div className='h-64 min-w-0 overflow-hidden rounded-md border'>
       <Editor language='sql' defaultValue={source.sql} height='100%' theme={resolvedTheme === 'dark' ? 'nova-dark' : 'nova-light'}
         beforeMount={instance => { monaco.current = instance; applyNovaSqlTheme(instance, resolvedTheme === 'dark') }}
@@ -41,6 +41,6 @@ export function DatasetSqlEditor({ source, disabled, onChange }: {
           minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false,
           wordWrap: 'on', tabSize: 2, fixedOverflowWidgets: true }} />
     </div>
-    <p className='text-xs text-muted-foreground'>Use one read-only SELECT or WITH query. Inspect columns before saving. Rows load only when you run a preview.</p>
+    <p className='type-caption text-muted-foreground'>Use one read-only SELECT or WITH query. Inspect columns before saving. Rows load only when you run a preview.</p>
   </div>
 }

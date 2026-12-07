@@ -16,6 +16,8 @@ class AIProviderCreate(BaseModel):
     endpoint: str = Field(..., min_length=1, max_length=512)
     api_key: str | None = Field(default=None, max_length=512)
     default_params: dict[str, Any] | None = None
+    agents_enabled: bool = True
+    sql_functions_enabled: bool = True
 
 
 class AIProviderResponse(BaseModel):
@@ -33,6 +35,8 @@ class AIProviderResponse(BaseModel):
     api_key_masked: str | None = None
     default_params: dict[str, Any] | None = None
     is_active: bool = True
+    agents_enabled: bool = True
+    sql_functions_enabled: bool = True
     created_at: datetime | None = None
     created_by: str | None = None
 
@@ -53,6 +57,8 @@ class AIProviderUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=512)
     default_params: dict[str, Any] | None = None
     is_active: bool | None = None
+    agents_enabled: bool | None = None
+    sql_functions_enabled: bool | None = None
 
 
 # ── AI Models ─────────────────────────────────────────────────

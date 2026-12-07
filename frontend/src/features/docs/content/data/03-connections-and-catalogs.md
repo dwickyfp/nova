@@ -1,21 +1,21 @@
 ---
 title: Connections and external catalogs
-description: Connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your Nova data; connect Kafka for continuous loads.
+description: Connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data; connect Kafka for continuous loads.
 ---
 
 ## What it is
 
 - A **connection** stores how to reach another database: its type, address,
-  and the account Nova signs in with. The password is stored encrypted and is
+  and the account LakeSpace signs in with. The password is stored encrypted and is
   never shown again.
 - An **external catalog** is built from a connection. Its schemas and tables
   appear in [Database Explorer](/docs/data/database-explorer) and can be
   queried as `catalog.schema.table`.
 
-Nova can build catalogs from **StarRocks**, **PostgreSQL**, **Snowflake** and
+LakeSpace can build catalogs from **StarRocks**, **PostgreSQL**, **Snowflake** and
 **Iceberg** (REST catalog) connections. A **Kafka** connection backs no
 catalog: [routine loads](/docs/sql/routine-load-from-kafka) read topics from it
-into Nova tables. Iceberg has its own page:
+into LakeSpace tables. Iceberg has its own page:
 [Iceberg catalogs](/docs/data/iceberg-catalogs).
 
 ## Before you start
@@ -23,7 +23,7 @@ into Nova tables. Iceberg has its own page:
 - Managing connections needs a security administrator role, such as
   `ACCOUNTADMIN` or `SECURITYADMIN`. With another role, the **Connections**
   page says **Connections need a security admin role**.
-- The other database must be reachable from Nova, and you need an account on
+- The other database must be reachable from LakeSpace, and you need an account on
   it. For PostgreSQL, grant the source account only the schema access and
   table reads that this connection needs. Keep a separate account for notebook writes.
 - New catalogs are private: nobody can read their tables until an access
@@ -35,11 +35,13 @@ into Nova tables. Iceberg has its own page:
 2. Click the **...** button (**Explorer actions**) and choose **Manage
    connections**.
 
-The **Connections** page lists each connection with its **Name**, **Type**,
-**Credentials** (**Stored in Nova**, **Secret store**, **Not needed** for a
-Kafka cluster without sign-in, or **Missing**; plus **Writes allowed** when
-notebooks may write to it), **Catalogs** built from it (for Kafka, the roles
-that may load from it), and **Owner**. Each row's actions menu has:
+The **Connections** page lists each connection as a row with its name and
+description (or owner), its **Type**, the **Catalogs** built from it (for
+Kafka, **Loads**: the roles that may load from it), its **Credentials**
+(**Stored in LakeSpace**, **Secret store**, or **Not needed** for a Kafka
+cluster without sign-in; plus **writes allowed** when notebooks may write to
+it) and a status: **Ready**, or **Missing credentials**. **All**, **Ready** and
+**Needs attention** above the list filter it. Each row's **...** menu has:
 
 | Action | What it does |
 | --- | --- |
@@ -48,6 +50,16 @@ that may load from it), and **Owner**. Each row's actions menu has:
 | **Enter credentials** | Replaces the stored username and password. |
 | **Notebook writes** | (PostgreSQL and Snowflake) Sets a separate account that notebooks use to write to this source. |
 | **Remove** | Deletes the connection after you confirm. |
+
+Click a connection's name to open its details in a panel on the right.
+**Overview** shows its status, how many catalogs are built on it, whether its
+credentials are set and whether notebooks may write to it, then its type,
+sign-in method, owner and dates. It lists the catalogs built on it (for Kafka,
+the roles that may load from it). The second tab, **Catalogs** (for Kafka,
+**Roles**), lists them one per row. The panel never shows the address or the
+credentials. Its buttons are **Enter credentials** and **Create catalog** (for
+Kafka, **Roles that can load**); its **...** menu has **Notebook writes** and
+**Remove connection...**.
 
 ## Add a source and its catalog in one step
 
@@ -68,8 +80,11 @@ that may load from it), and **Owner**. Each row's actions menu has:
      and **Secret access key**).
 5. Optionally add a comment, then click **Add catalog**.
 
-To add only a connection, click **Add connection** on the Connections page.
-Under **Credentials** you can **Enter them now** or **Use a secret store
+To add only a connection, click **New connection** on the Connections page,
+choose the source, and click **Continue**; or pick a source under **Add another
+source** at the bottom of the list to go straight to its details. Fill in
+**Name** and the address, then click **Add connection** (**Back** returns to the
+source list). Under **Credentials** you can **Enter them now** or **Use a secret store
 reference** (the name of a secret your administrator set up, never the
 password itself). A Kafka connection with the `PLAINTEXT` or `SSL` security
 protocol asks for no credentials.
@@ -87,7 +102,7 @@ id  name
 2   Budi
 ```
 
-Join it with a Nova table:
+Join it with a LakeSpace table:
 
 ```sql
 SELECT COUNT(*)
@@ -122,7 +137,7 @@ read yet.
 
 ## Keep a catalog up to date
 
-Nova reads each catalog's list of schemas, tables, and columns and keeps it
+LakeSpace reads each catalog's list of schemas, tables, and columns and keeps it
 for search and browsing. When tables are added or changed in the source:
 
 - click **Refresh metadata** on the catalog in Database Explorer; or
@@ -141,7 +156,7 @@ pg_shop  ok      1          6          NULL
 
 `SHOW CONNECTIONS`, `DESCRIBE CONNECTION`, `CREATE CONNECTION`,
 `DROP CONNECTION`, and `CREATE FOREIGN CATALOG` do the same from SQL. See
-[Nova SQL reference](/docs/sql/nova-sql-reference#connections-and-external-catalogs).
+[LakeSpace SQL reference](/docs/sql/nova-sql-reference#connections-and-external-catalogs).
 
 ## Limits and errors
 

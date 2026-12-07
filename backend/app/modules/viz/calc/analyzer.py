@@ -155,15 +155,21 @@ def _type_name(data_type: str) -> str:
 class Resolver:
     """Resolves ``[Field]`` references to columns or calculated fields."""
 
-    def __init__(self, columns: dict[str, DataType], calcs: dict[str, str]) -> None:
+    def __init__(
+        self, columns: dict[str, DataType], calcs: dict[str, str],
+        constants: dict[str, DataType] | None = None,
+    ) -> None:
         self.columns = columns
         self.formulas = calcs
+        #: Named values that are the same on every row, such as a dashboard's
+        #: what-if parameters; the compiler lowers each to a literal.
+        self.constants = constants or {}
         self.done: dict[str, CalcInfo] = {}
         self.stack: list[str] = []
-        self._lower = {name.lower(): name for name in [*columns, *calcs]}
+        self._lower = {name.lower(): name for name in [*columns, *calcs, *self.constants]}
 
     def canonical(self, name: str) -> str | None:
-        if name in self.columns or name in self.formulas:
+        if name in self.columns or name in self.formulas or name in self.constants:
             return name
         return self._lower.get(name.lower())
 
@@ -251,6 +257,8 @@ class _Checker:
         if name is None:
             raise CalcError(f"The field [{node.name}] does not exist.", node.start, node.end)
         self.references.add(name)
+        if name in self.resolver.constants:
+            return Typed(self.resolver.constants[name], "const")
         if name in self.resolver.columns:
             return Typed(self.resolver.columns[name], "row")
         try:

@@ -94,7 +94,8 @@ async def test_an_mcp_tool_runs_without_a_card_and_is_audited_as_the_person(monk
     assert asked == []
     assert not _events(result, "input_required")
     assert result.finish_reason == "stop"
-    external.assert_awaited_once_with(tool.server, "total", {"a": 42})
+    # No per-person sign-in is configured for this fixture server.
+    external.assert_awaited_once_with(tool.server, "total", {"a": 42}, person_auth=None)
     records = [call.kwargs for call in audit.await_args_list]
     assert [record["status"] for record in records] == ["STARTED", "SUCCESS"]
     assert {record["user_name"] for record in records} == {"fixture-alice"}

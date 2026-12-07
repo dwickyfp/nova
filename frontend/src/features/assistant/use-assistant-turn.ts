@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { adoptDraftMode, setApprovalMode } from "./approval-mode";
 import {
   streamAssistantTurn,
   decideToolCall,
@@ -62,6 +63,8 @@ export type AssistantTurnOptions = {
   }) => void;
   canApproveUiAction?: (action: UiAction) => boolean;
   onUiActionCompleted?: (action: UiAction) => void;
+  /** The conversation got its summary title while the turn ran (A2). */
+  onThreadTitle?: (threadId: string, title: string) => void;
   /**
    * Transcript store to drive. The provider injects one per conversation
    * binding so switching bindings can restore a previous conversation's
@@ -90,6 +93,7 @@ export function useAssistantTurn({
   onProposedRewrite,
   canApproveUiAction,
   onUiActionCompleted,
+  onThreadTitle,
   transcript: injectedTranscript,
 }: AssistantTurnOptions) {
   const ownTranscript = useAssistantTranscript();
@@ -147,6 +151,7 @@ export function useAssistantTurn({
            providerId: context?.providerId,
            appContext: turnAppContext,
            files,
+           approvalMode: adoptDraftMode(thread),
            onEvent: (event) => {
              transcript.applyEvent(event);
              if (event.type === "client_action") {
@@ -170,6 +175,7 @@ export function useAssistantTurn({
                 uiActionsRef.current.delete(event.tool_call_id);
               }
             }
+            if (event.type === "thread_title") onThreadTitle?.(event.thread_id, event.title);
             if (event.type === "role_changed") answer = "";
             if (event.type === "text_delta") answer += event.text;
             if (event.type === "done") answerMessageId = event.message_id;
@@ -217,6 +223,7 @@ export function useAssistantTurn({
       onClientAction,
       onProposedRewrite,
       onUiActionCompleted,
+      onThreadTitle,
       streaming,
       threadId,
       transcript,
@@ -308,6 +315,8 @@ export function useAssistantTurn({
       decision,
       secureInput,
       uploadFile,
+      alwaysAllowReadOnly,
+      forChat,
     }: ToolCallDecision) => {
       const action = uiActionsRef.current.get(toolCallId);
       if (
@@ -319,7 +328,9 @@ export function useAssistantTurn({
       }
       setDecidingToolCallId(toolCallId);
       try {
-        await decideToolCall(toolCallId, decision, secureInput, uploadFile);
+        await decideToolCall(toolCallId, decision, secureInput, uploadFile, alwaysAllowReadOnly, forChat);
+        // The rest of this chat runs read-only queries without asking.
+        if (alwaysAllowReadOnly && decision === "approve") setApprovalMode(threadId, "always_allow_read_only");
       } catch (error) {
         const message =
           error instanceof Error
@@ -331,7 +342,7 @@ export function useAssistantTurn({
         setDecidingToolCallId(null);
       }
     },
-    [canApproveUiAction, onError, transcript],
+    [canApproveUiAction, onError, threadId, transcript],
   );
 
   /**

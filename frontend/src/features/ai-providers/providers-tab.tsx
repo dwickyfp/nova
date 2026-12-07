@@ -1,9 +1,19 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { StageEmbeddingRoles } from './stage-embedding-roles'
 import {
-  ChevronRight,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+} from 'react'
+import {
   CheckCircle2,
+  ChevronLeft,
   Cpu,
+  KeyRound,
   Loader2,
+  Lock,
   MoreHorizontal,
   Pencil,
   Plug,
@@ -12,13 +22,32 @@ import {
   XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import {
-  SimpleTablePagination,
-  SimpleTableToolbar,
-  SimpleTableViewport,
-} from '@/components/data-table/simple-table-controls'
+import { DialogTitleRow } from '@/features/monitoring/components/lake-overlays'
+import { useQuery } from '@tanstack/react-query'
+import { ProviderDrawer } from './provider-drawer'
 import { Badge } from '@/components/ui/badge'
-import { StateBadge } from '@/components/ui/status-badge'
+import { StatusBadge } from '@/components/ui/status-badge'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  ContextChip,
+  IconTile,
+  LakeEmpty,
+  ListRow,
+  SectionHeading,
+  Segmented,
+  SkeletonRows,
+  TableCard,
+  TableFooterBar,
+  Toolbar,
+  ToolbarSearch,
+} from '@/features/monitoring/components/lake-kit'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -32,9 +61,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { DialogSteps } from '@/features/intelligence/new-semantic-view-dialog'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -62,6 +94,8 @@ type AIProvider = {
   api_key_masked: string | null
   default_params: Record<string, unknown> | null
   is_active: boolean
+  agents_enabled?: boolean
+  sql_functions_enabled?: boolean
   created_at: string | null
   created_by: string | null
 }
@@ -94,8 +128,25 @@ type ProviderWithModels = AIProvider & {
 const PROVIDER_TYPES: { value: ProviderType; label: string }[] = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai_compatible', label: 'OpenAI Compatible' },
+  { value: 'openai_compatible', label: 'OpenAI compatible' },
 ]
+
+/** What each provider type is, and where it answers unless told otherwise. */
+const PROVIDER_INFO: Record<ProviderType, { caption: string; endpoint: string }> = {
+  anthropic: {
+    caption: 'Claude models through the Anthropic API',
+    endpoint: 'https://api.anthropic.com/v1',
+  },
+  openai: {
+    caption: 'GPT models through the OpenAI API',
+    endpoint: 'https://api.openai.com/v1',
+  },
+  openai_compatible: {
+    caption: 'Any server that speaks the OpenAI API, such as vLLM or Ollama',
+    endpoint: '',
+  },
+}
+const WIZARD_STEPS = ['Provider', 'Connection', 'Models'] as const
 
 const MODEL_TYPES: { value: ModelType; label: string }[] = [
   { value: 'llm', label: 'LLM' },
@@ -104,8 +155,8 @@ const MODEL_TYPES: { value: ModelType; label: string }[] = [
 
 const emptyProviderForm = {
   name: '',
-  type: 'openai' as ProviderType,
-  endpoint: '',
+  type: 'anthropic' as ProviderType,
+  endpoint: PROVIDER_INFO.anthropic.endpoint,
   api_key: '',
   default_params: '',
 }
@@ -124,7 +175,16 @@ const emptyModelForm = {
 
 // ── Component ───────────────────────────────────────────────────
 
-export function ProvidersTab() {
+export type ProvidersTabHandle = { openCreate: () => void }
+
+export function ProvidersTab({
+  handle,
+  onCount,
+}: {
+  handle?: Ref<ProvidersTabHandle>
+  /** Reports how many providers exist, for the page's tab count. */
+  onCount?: (count: number) => void
+} = {}) {
   const [providers, setProviders] = useState<ProviderWithModels[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -132,6 +192,12 @@ export function ProvidersTab() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
+  const [drawerProviderId, setDrawerProviderId] = useState<string | null>(null)
+  const defaultModel = useQuery({
+    queryKey: ['ai-default-model'],
+    queryFn: () => api.get<{ model_id: string | null }>('/ai/default-model'),
+    retry: false,
+  })
 
   // Dialog state
   const [providerDialogOpen, setProviderDialogOpen] = useState(false)
@@ -141,6 +207,11 @@ export function ProvidersTab() {
   const [editingProviderId, setEditingProviderId] = useState<string | null>(
     null
   )
+  const [replacingKey, setReplacingKey] = useState(false)
+  const editingProvider =
+    providerEditMode === 'edit'
+      ? providers.find((provider) => provider.id === editingProviderId) ?? null
+      : null
 
   const [modelDialogOpen, setModelDialogOpen] = useState(false)
   const [modelEditMode, setModelEditMode] = useState<'create' | 'edit'>(
@@ -161,8 +232,14 @@ export function ProvidersTab() {
   const [modelForm, setModelForm] = useState({ ...emptyModelForm })
   const [submitting, setSubmitting] = useState(false)
 
+  // Add provider wizard: 0 Provider, 1 Connection, 2 Models.
+  const [providerStep, setProviderStep] = useState(0)
+  const [customEndpoint, setCustomEndpoint] = useState(false)
+  const [pickedModels, setPickedModels] = useState<Set<string>>(new Set())
+
   // Test connection state
   const [testing, setTesting] = useState(false)
+  const [testMs, setTestMs] = useState<number | null>(null)
   const [testResult, setTestResult] = useState<{
     success: boolean
     message: string
@@ -239,8 +316,12 @@ export function ProvidersTab() {
   const openCreateProviderDialog = () => {
     setProviderForm({ ...emptyProviderForm })
     setTestResult(null)
+    setProviderStep(0)
+    setCustomEndpoint(false)
+    setPickedModels(new Set())
     setProviderEditMode('create')
     setEditingProviderId(null)
+    setReplacingKey(false)
     setProviderDialogOpen(true)
   }
 
@@ -258,6 +339,7 @@ export function ProvidersTab() {
     setTestResult(null)
     setProviderEditMode('edit')
     setEditingProviderId(provider.id)
+    setReplacingKey(false)
     setProviderDialogOpen(true)
   }
 
@@ -284,8 +366,28 @@ export function ProvidersTab() {
         await api.put(`/ai/providers/${editingProviderId}`, body)
         toast.success(`Provider '${providerForm.name}' updated`)
       } else {
-        await api.post('/ai/providers', body)
-        toast.success(`Provider '${providerForm.name}' created`)
+        const created = await api.post<{ id: string }>('/ai/providers', body)
+        // Models picked from the connection test are registered as LLMs;
+        // their type and limits can be changed on the provider afterwards.
+        const failed: string[] = []
+        for (const name of pickedModels) {
+          try {
+            await api.post(`/ai/providers/${created.id}/models`, {
+              provider_id: created.id,
+              name,
+              type: 'llm',
+            })
+          } catch {
+            failed.push(name)
+          }
+        }
+        if (failed.length > 0) {
+          toast.error(
+            `Provider '${providerForm.name}' created, but ${failed.join(', ')} could not be added`
+          )
+        } else {
+          toast.success(`Provider '${providerForm.name}' created`)
+        }
       }
 
       setProviderDialogOpen(false)
@@ -399,6 +501,8 @@ export function ProvidersTab() {
     }
     setTesting(true)
     setTestResult(null)
+    setTestMs(null)
+    const started = performance.now()
     try {
       const result = await api.post<{
         success: boolean
@@ -410,6 +514,8 @@ export function ProvidersTab() {
         api_key: providerForm.api_key.trim() || null,
       })
       setTestResult(result)
+      setTestMs(Math.round(performance.now() - started))
+      if (result.success) setPickedModels(new Set(result.models))
       if (result.success) {
         toast.success(result.message)
       } else {
@@ -451,371 +557,272 @@ export function ProvidersTab() {
 
   const typeOptions = useMemo(() => PROVIDER_TYPES.map((t) => t.label), [])
 
-  return (
-    <div className='space-y-4'>
-      <DefaultModelControl providers={providers} loading={loading} />
-      <WebSearchKeyControl />
-      {/* Filters */}
-      <SimpleTableToolbar
-        search={search}
-        onSearchChange={(value) => {
-          setSearch(value)
-          setPage(1)
-        }}
-        searchPlaceholder='Search providers or models'
-        resultLabel={`${filtered.length} provider${filtered.length !== 1 ? 's' : ''}`}
-        filters={[
-          {
-            label: 'Type',
-            value: typeFilter,
-            options: typeOptions,
-            onChange: (value) => {
-              setTypeFilter(value)
-              setPage(1)
-            },
-            icon: <Cpu size={14} />,
-          },
-        ]}
-        actions={
-          <Button
-            size='sm'
-            className='gap-1.5'
-            onClick={openCreateProviderDialog}
-          >
-            <Plus className='size-3.5' />
-            Add Provider
-          </Button>
-        }
-      />
+  useImperativeHandle(handle, () => ({ openCreate: openCreateProviderDialog }))
+  useEffect(() => {
+    if (!loading) onCount?.(providers.length)
+  }, [loading, providers.length, onCount])
 
-      {/* Table */}
-      <SimpleTableViewport>
-        <table className='w-full text-sm'>
-          <thead>
-            <tr>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Provider
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Type
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                Endpoint
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-muted-foreground'>
-                API Key
-              </th>
-              <th className='px-4 py-3 text-center text-xs font-medium text-muted-foreground'>
-                Models
-              </th>
-              <th className='px-4 py-3 text-center text-xs font-medium text-muted-foreground'>
-                Status
-              </th>
-              <th className='px-4 py-3 text-right text-xs font-medium text-muted-foreground'>
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
-              <tr>
-                <td colSpan={7} className='px-4 py-12 text-center'>
-                  <Loader2 className='mx-auto size-5 animate-spin text-muted-foreground' />
-                </td>
-              </tr>
-            )}
+  const selectedProvider =
+    filtered.find((provider) => provider.id === expandedProvider) ??
+    paginated[0] ??
+    null
+  const defaultProviderId =
+    providers.find((provider) =>
+      provider.models.some((model) => model.id === defaultModel.data?.model_id)
+    )?.id ?? null
+  const drawerSource = providers.find((provider) => provider.id === drawerProviderId)
+  const drawerProvider = drawerSource
+    ? {
+        ...drawerSource,
+        typeLabel:
+          PROVIDER_TYPES.find((item) => item.value === drawerSource.type)?.label ?? drawerSource.type,
+      }
+    : null
 
-            {!loading && paginated.length === 0 && (
-              <tr>
-                <td colSpan={7} className='px-4 py-12 text-center'>
-                  <Plug className='mx-auto mb-3 size-8 text-muted-foreground' />
-                  <p className='text-sm text-muted-foreground'>
-                    No AI providers registered yet.
-                  </p>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    className='mt-3 gap-1.5'
-                    onClick={openCreateProviderDialog}
+  const testBlock = (
+            <div className='flex flex-col gap-2'>
+              <div className='flex flex-wrap items-center gap-2.5'>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={handleTestConnection}
+                  disabled={testing || !providerForm.endpoint.trim()}
+                >
+                  {testing ? <Loader2 className='animate-spin' /> : <Plug />}
+                  {testing ? 'Testing…' : 'Test connection'}
+                </Button>
+                {testResult ? (
+                  <span
+                    role='status'
+                    className={cn(
+                      'flex min-w-0 items-center gap-1.5 type-caption',
+                      testResult.success ? 'text-ink-secondary' : 'text-status-danger'
+                    )}
                   >
-                    <Plus className='size-3.5' />
-                    Add your first provider
-                  </Button>
-                </td>
-              </tr>
-            )}
-
-            {!loading &&
-              paginated.map((provider) => (
-                <Fragment key={provider.id}>
-                  <tr
-                    className='cursor-pointer border-b border-border transition-colors hover:bg-muted/50'
-                    onClick={() =>
-                      setExpandedProvider(
-                        expandedProvider === provider.id ? null : provider.id
-                      )
-                    }
-                  >
-                    <td className='px-4 py-3'>
-                      <div className='flex items-center gap-2'>
-                        <ChevronRight
-                          aria-hidden='true'
-                          className={cn(
-                            'size-4 text-muted-foreground transition-transform',
-                            expandedProvider === provider.id && 'rotate-90'
-                          )}
-                        />
-                        <span className='font-medium'>{provider.name}</span>
-                      </div>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <Badge variant='secondary' className='font-normal'>
-                        {PROVIDER_TYPES.find((t) => t.value === provider.type)
-                          ?.label ?? provider.type}
-                      </Badge>
-                    </td>
-                    <td className='px-4 py-3'>
-                      <span className='font-mono text-xs text-muted-foreground'>
-                        {provider.endpoint}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3'>
-                      {provider.has_api_key ? (
-                        <span className='font-mono text-xs text-muted-foreground'>
-                          {provider.api_key_masked ?? '••••'}
-                        </span>
-                      ) : (
-                        <span className='text-xs text-muted-foreground'>—</span>
-                      )}
-                    </td>
-                    <td className='px-4 py-3 text-center'>
-                      <span className='font-medium'>
-                        {provider.model_count}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3 text-center'>
-                      <StateBadge status={provider.is_active ? 'active' : 'inactive'} />
-                    </td>
-                    <td className='px-4 py-3'>
-                      <div
-                        className='flex items-center justify-end'
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              className='h-7 w-7 p-0'
-                            >
-                              <MoreHorizontal className='size-4' />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end'>
-                            <DropdownMenuItem
-                              onClick={() => openEditProviderDialog(provider)}
-                            >
-                              <Pencil className='mr-2 size-3.5' />
-                              Edit Provider
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => openCreateModelDialog(provider)}
-                            >
-                              <Plus className='mr-2 size-3.5' />
-                              Add Model
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              className='text-destructive focus:text-destructive'
-                              onClick={() =>
-                                setDeleteDialog({
-                                  kind: 'provider',
-                                  provider,
-                                })
-                              }
-                            >
-                              <Trash2 className='mr-2 size-3.5' />
-                              Delete Provider
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </td>
-                  </tr>
-
-                  {/* Expanded models */}
-                  {expandedProvider === provider.id && (
-                    <tr key={`${provider.id}-models`} className='bg-muted/30'>
-                      <td colSpan={7} className='px-4 py-3'>
-                        <div className='ml-6'>
-                          <div className='mb-2 flex items-center gap-2'>
-                            <Cpu className='size-3.5 text-muted-foreground' />
-                            <span className='text-xs font-medium text-muted-foreground'>
-                              Models ({provider.models.length})
-                            </span>
-                          </div>
-                          {provider.models.length === 0 ? (
-                            <p className='py-2 text-xs text-muted-foreground'>
-                              No models registered.
-                            </p>
-                          ) : (
-                            <table className='w-full text-sm'>
-                              <thead>
-                                <tr className='border-b border-border'>
-                                  <th className='py-2 pr-4 text-left text-xs font-medium text-muted-foreground'>
-                                    Name
-                                  </th>
-                                  <th className='py-2 pr-4 text-left text-xs font-medium text-muted-foreground'>
-                                    Display Name
-                                  </th>
-                                  <th className='py-2 pr-4 text-left text-xs font-medium text-muted-foreground'>
-                                    Type
-                                  </th>
-                                  <th className='py-2 pr-4 text-right text-xs font-medium text-muted-foreground'>
-                                    Tokens / Dimensions
-                                  </th>
-                                  <th className='py-2 pr-4 text-center text-xs font-medium text-muted-foreground'>
-                                    Status
-                                  </th>
-                                  <th className='py-2 text-right text-xs font-medium text-muted-foreground'>
-                                    Actions
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {provider.models.map((model) => (
-                                  <tr
-                                    key={model.id}
-                                    className='border-b border-border/50 last:border-0'
-                                  >
-                                    <td className='py-2 pr-4 font-mono text-xs'>
-                                      {model.name}
-                                    </td>
-                                    <td className='py-2 pr-4 text-xs text-muted-foreground'>
-                                      <div>{model.display_name ?? '—'}</div>
-                                      {model.type === 'embedding' &&
-                                        model.logical_alias && (
-                                          <div className='font-mono text-xs'>
-                                            {model.logical_alias} ·{' '}
-                                            {model.revision}
-                                          </div>
-                                        )}
-                                    </td>
-                                    <td className='py-2 pr-4'>
-                                      <Badge
-                                        variant='outline'
-                                        className='font-normal'
-                                      >
-                                        {MODEL_TYPES.find(
-                                          (t) => t.value === model.type
-                                        )?.label ?? model.type}
-                                      </Badge>
-                                    </td>
-                                    <td className='py-2 pr-4 text-right font-mono text-xs'>
-                                      {model.type === 'embedding'
-                                        ? (model.dimensions?.toLocaleString() ??
-                                          '—')
-                                        : (model.max_tokens?.toLocaleString() ??
-                                          '—')}
-                                    </td>
-                                    <td className='py-2 pr-4 text-center'>
-                                      <StateBadge
-                                        status={model.is_active ? 'active' : 'inactive'}
-                                      />
-                                    </td>
-                                    <td className='py-2 text-right'>
-                                      <DropdownMenu>
-                                        <DropdownMenuTrigger asChild>
-                                          <Button
-                                            variant='ghost'
-                                            size='sm'
-                                            className='h-6 w-6 p-0'
-                                          >
-                                            <MoreHorizontal className='size-3.5' />
-                                          </Button>
-                                        </DropdownMenuTrigger>
-                                        <DropdownMenuContent align='end'>
-                                          <DropdownMenuItem
-                                            onClick={() =>
-                                              openEditModelDialog(
-                                                provider,
-                                                model
-                                              )
-                                            }
-                                          >
-                                            <Pencil className='mr-2 size-3' />
-                                            Edit Model
-                                          </DropdownMenuItem>
-                                          <DropdownMenuItem
-                                            className='text-destructive focus:text-destructive'
-                                            onClick={() =>
-                                              setDeleteDialog({
-                                                kind: 'model',
-                                                provider,
-                                                model,
-                                              })
-                                            }
-                                          >
-                                            <Trash2 className='mr-2 size-3' />
-                                            Delete Model
-                                          </DropdownMenuItem>
-                                        </DropdownMenuContent>
-                                      </DropdownMenu>
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                    {testResult.success ? (
+                      <CheckCircle2 aria-hidden='true' className='size-3.5 shrink-0 text-status-success' />
+                    ) : (
+                      <XCircle aria-hidden='true' className='size-3.5 shrink-0' />
+                    )}
+                    <span className='min-w-0'>
+                      {testResult.success
+                        ? `Connected${testMs === null ? '' : ` in ${testMs} ms`} · ${testResult.models.length} ${testResult.models.length === 1 ? 'model' : 'models'} available`
+                        : testResult.message}
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+              {providerEditMode === 'edit' && testResult?.success && testResult.models.length > 0 ? (
+                <div className='flex flex-wrap gap-1'>
+                  {testResult.models.slice(0, 15).map((m) => (
+                    <Badge key={m} variant='secondary' className='type-mono'>
+                      {m}
+                    </Badge>
+                  ))}
+                  {testResult.models.length > 15 && (
+                    <span className='type-caption text-muted-foreground'>
+                      +{testResult.models.length - 15} more
+                    </span>
                   )}
-                </Fragment>
-              ))}
-          </tbody>
-        </table>
-      </SimpleTableViewport>
+                </div>
+              ) : null}
+            </div>
+  )
 
-      {/* Pagination */}
-      <SimpleTablePagination
-        page={currentPage}
-        pageSize={pageSize}
-        total={filtered.length}
-        onPageChange={setPage}
-        onPageSizeChange={(value) => {
-          setPageSize(value)
-          setPage(1)
-        }}
-      />
+  const typeLabel = (type: ProviderType) =>
+    PROVIDER_TYPES.find((item) => item.value === type)?.label ?? type
+  const chooseType = (type: ProviderType) => {
+    setTestResult(null)
+    setPickedModels(new Set())
+    const custom = !PROVIDER_INFO[type].endpoint
+    setCustomEndpoint(custom)
+    setProviderForm((f) => ({
+      ...f,
+      type,
+      endpoint: custom ? '' : PROVIDER_INFO[type].endpoint,
+    }))
+  }
+  const connectionReady =
+    providerForm.name.trim() !== '' && providerForm.endpoint.trim() !== ''
 
-      {/* Provider Dialog (Create + Edit) */}
-      <Dialog open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>
-        <DialogContent className='max-w-lg'>
-          <DialogHeader>
-            <DialogTitle>
-              {providerEditMode === 'edit'
-                ? 'Edit Provider'
-                : 'Add AI Provider'}
-            </DialogTitle>
-            <DialogDescription>
-              {providerEditMode === 'edit'
-                ? 'Update provider connection settings.'
-                : 'Register an AI provider and configure its endpoint.'}
-            </DialogDescription>
-          </DialogHeader>
-          <div className='space-y-4 py-2'>
-            <div className='space-y-2'>
+  const wizardFields = (
+    <div className='flex flex-col gap-3.5'>
+      <DialogSteps step={providerStep} labels={WIZARD_STEPS} className='-mt-2 flex-wrap gap-y-1' />
+      {providerStep === 0 ? (
+        <div role='radiogroup' aria-label='Provider' className='flex flex-col gap-2'>
+          {PROVIDER_TYPES.map((t) => {
+            const checked = providerForm.type === t.value
+            return (
+              <button
+                key={t.value}
+                type='button'
+                role='radio'
+                aria-checked={checked}
+                onClick={() => chooseType(t.value)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  checked ? 'border-lake bg-lake-subtle' : 'border-border hover:bg-subtle'
+                )}
+              >
+                <IconTile icon={Cpu} tone={checked ? 'lake' : 'slate'} size={24} />
+                <span className='flex min-w-0 flex-1 flex-col'>
+                  <span className='type-body-medium text-foreground'>{t.label}</span>
+                  <span className='type-caption text-muted-foreground'>{PROVIDER_INFO[t.value].caption}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      {providerStep === 1 ? (
+        <>
+          <div className='flex items-center gap-2.5 rounded-lg border border-divider bg-subtle px-3 py-2.5'>
+            <IconTile icon={Cpu} tone='lake' size={24} />
+            <div className='flex min-w-0 flex-1 flex-col'>
+              <span className='type-body-medium text-foreground'>{typeLabel(providerForm.type)}</span>
+              <span className='type-caption text-muted-foreground'>{PROVIDER_INFO[providerForm.type].caption}</span>
+            </div>
+            <Button variant='ghost' size='sm' onClick={() => setProviderStep(0)}>
+              Change
+            </Button>
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-name'>Name</Label>
+            <Input
+              id='provider-name'
+              placeholder='e.g. anthropic_main'
+              value={providerForm.name}
+              onChange={(e) => setProviderForm((f) => ({ ...f, name: e.target.value }))}
+            />
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-apikey'>API key</Label>
+            <div className='relative'>
+              <Input
+                id='provider-apikey'
+                type='password'
+                autoComplete='off'
+                placeholder={providerForm.type === 'openai_compatible' ? 'Optional' : 'sk-...'}
+                className='pe-8 type-mono'
+                value={providerForm.api_key}
+                onChange={(e) => {
+                  setTestResult(null)
+                  setProviderForm((f) => ({ ...f, api_key: e.target.value }))
+                }}
+              />
+              <Lock
+                aria-hidden='true'
+                className='pointer-events-none absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground'
+              />
+            </div>
+            <p className='type-caption text-muted-foreground'>
+              Stored encrypted when you save. Nobody can read it back, including you.
+            </p>
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-endpoint-choice'>Endpoint</Label>
+            {PROVIDER_INFO[providerForm.type].endpoint ? (
+              <Select
+                value={customEndpoint ? 'custom' : 'default'}
+                onValueChange={(v) => {
+                  setTestResult(null)
+                  const custom = v === 'custom'
+                  setCustomEndpoint(custom)
+                  setProviderForm((f) => ({
+                    ...f,
+                    endpoint: custom ? '' : PROVIDER_INFO[f.type].endpoint,
+                  }))
+                }}
+              >
+                <SelectTrigger id='provider-endpoint-choice' className='w-full'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='default'>{typeLabel(providerForm.type)} default</SelectItem>
+                  <SelectItem value='custom'>Custom endpoint</SelectItem>
+                </SelectContent>
+              </Select>
+            ) : null}
+            {customEndpoint ? (
+              <Input
+                id={PROVIDER_INFO[providerForm.type].endpoint ? 'provider-endpoint' : 'provider-endpoint-choice'}
+                aria-label={PROVIDER_INFO[providerForm.type].endpoint ? 'Endpoint URL' : undefined}
+                placeholder='https://models.example.com/v1'
+                value={providerForm.endpoint}
+                onChange={(e) => {
+                  setTestResult(null)
+                  setProviderForm((f) => ({ ...f, endpoint: e.target.value }))
+                }}
+              />
+            ) : null}
+          </div>
+          {testBlock}
+        </>
+      ) : null}
+      {providerStep === 2 ? (
+        <>
+          <div className='flex flex-col gap-1.5'>
+            <span className='type-body-medium text-foreground'>Models to add</span>
+            {testResult?.success && testResult.models.length > 0 ? (
+              <ul aria-label='Models to add' className='flex max-h-56 flex-col overflow-y-auto rounded-lg border border-border'>
+                {testResult.models.map((model) => (
+                  <li key={model} className='border-b border-divider last:border-b-0'>
+                    <label className='flex h-8 items-center gap-2.5 px-3'>
+                      <Checkbox
+                        checked={pickedModels.has(model)}
+                        onCheckedChange={(on) =>
+                          setPickedModels((current) => {
+                            const next = new Set(current)
+                            if (on === true) next.add(model)
+                            else next.delete(model)
+                            return next
+                          })
+                        }
+                      />
+                      <span className='min-w-0 truncate type-mono text-foreground'>{model}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className='type-caption text-muted-foreground'>
+                Test the connection to pick models from the provider, or add them later from the provider's menu.
+              </p>
+            )}
+            <p className='type-caption text-muted-foreground'>
+              Models are added as text models. Change a model's type or limits from the provider afterwards.
+            </p>
+          </div>
+          <div className='flex flex-col gap-1.5'>
+            <Label htmlFor='provider-params'>Default parameters</Label>
+            <Input
+              id='provider-params'
+              className='type-mono'
+              placeholder='{"temperature": 0.7}'
+              value={providerForm.default_params}
+              onChange={(e) => setProviderForm((f) => ({ ...f, default_params: e.target.value }))}
+            />
+            <p className='type-caption text-muted-foreground'>Optional, as JSON.</p>
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
+
+  const providerFields = (
+<div className='flex flex-col gap-3.5'>
+            <div className='flex flex-col gap-1.5'>
               <Label htmlFor='provider-name'>Name</Label>
               <Input
                 id='provider-name'
-                placeholder='e.g. OpenAI, My vLLM'
+                placeholder='e.g. anthropic_main'
                 value={providerForm.name}
                 onChange={(e) =>
                   setProviderForm((f) => ({ ...f, name: e.target.value }))
                 }
               />
             </div>
-            <div className='space-y-2'>
+            <div className='flex flex-col gap-1.5'>
               <Label htmlFor='provider-type'>Type</Label>
               <Select
                 value={providerForm.type}
@@ -827,7 +834,7 @@ export function ProvidersTab() {
                   }))
                 }}
               >
-                <SelectTrigger id='provider-type'>
+                <SelectTrigger id='provider-type' className='w-full'>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -839,7 +846,64 @@ export function ProvidersTab() {
                 </SelectContent>
               </Select>
             </div>
-            <div className='space-y-2'>
+            {editingProvider?.has_api_key && !replacingKey ? (
+              <div className='flex flex-col gap-2 rounded-lg border border-border p-3.5'>
+                <div className='flex items-center justify-between gap-2'>
+                  <span className='type-body-medium text-foreground'>API key</span>
+                  <StatusBadge tone='success'>Stored</StatusBadge>
+                </div>
+                <div className='flex h-8 items-center gap-2 rounded-md bg-subtle px-2.5 text-muted-foreground'>
+                  <Lock aria-hidden='true' className='size-3.5 shrink-0' />
+                  <span className='truncate type-mono'>
+                    ••••••••••••••••
+                  </span>
+                </div>
+                <p className='type-caption text-muted-foreground'>
+                  The key is encrypted and cannot be shown or copied.
+                </p>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='self-start'
+                  onClick={() => setReplacingKey(true)}
+                >
+                  <KeyRound />
+                  Replace key
+                </Button>
+              </div>
+            ) : (
+              <div className='flex flex-col gap-1.5'>
+                <Label htmlFor='provider-apikey'>
+                  {editingProvider?.has_api_key ? 'New API key' : 'API key'}
+                </Label>
+                <div className='relative'>
+                  <Input
+                    id='provider-apikey'
+                    type='password'
+                    autoComplete='off'
+                    placeholder='sk-...'
+                    className='pe-8'
+                    value={providerForm.api_key}
+                    onChange={(e) =>
+                      setProviderForm((f) => ({
+                        ...f,
+                        api_key: e.target.value,
+                      }))
+                    }
+                  />
+                  <Lock
+                    aria-hidden='true'
+                    className='pointer-events-none absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground'
+                  />
+                </div>
+                <p className='type-caption text-muted-foreground'>
+                  {editingProvider?.has_api_key
+                    ? 'Replaces the stored key when you save. Leave it empty to keep the stored key.'
+                    : 'Stored encrypted when you save. Nobody can read it back, including you.'}
+                </p>
+              </div>
+            )}
+            <div className='flex flex-col gap-1.5'>
               <Label htmlFor='provider-endpoint'>Endpoint</Label>
               <Input
                 id='provider-endpoint'
@@ -853,30 +917,11 @@ export function ProvidersTab() {
                 }
               />
             </div>
-            <div className='space-y-2'>
-              <Label htmlFor='provider-apikey'>API Key</Label>
-              <Input
-                id='provider-apikey'
-                type='password'
-                placeholder='sk-...'
-                value={providerForm.api_key}
-                onChange={(e) =>
-                  setProviderForm((f) => ({
-                    ...f,
-                    api_key: e.target.value,
-                  }))
-                }
-              />
-              <p className='text-xs text-muted-foreground'>
-                Leave blank when editing to keep the existing API key.
-              </p>
-            </div>
-            <div className='space-y-2'>
-              <Label htmlFor='provider-params'>
-                Default Params (JSON, optional)
-              </Label>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='provider-params'>Default parameters</Label>
               <Input
                 id='provider-params'
+                className='type-mono'
                 placeholder='{"temperature": 0.7}'
                 value={providerForm.default_params}
                 onChange={(e) =>
@@ -886,95 +931,347 @@ export function ProvidersTab() {
                   }))
                 }
               />
+              <p className='type-caption text-muted-foreground'>Optional, as JSON.</p>
             </div>
+
+            {providerEditMode === 'edit' && editingProviderId && <StageEmbeddingRoles key={editingProviderId} providerId={editingProviderId} />}
+
+            {testBlock}
           </div>
+  )
 
-          {/* Test Connection */}
-          <div className='space-y-2'>
-            <Button
-              variant='outline'
-              size='sm'
-              className='gap-1.5'
-              onClick={handleTestConnection}
-              disabled={testing || !providerForm.endpoint.trim()}
-            >
-              {testing ? (
-                <Loader2 className='size-3.5 animate-spin' />
-              ) : (
-                <Plug className='size-3.5' />
-              )}
-              {testing ? 'Testing…' : 'Test connection'}
-            </Button>
+  return (
+    <div className='flex flex-col gap-4'>
+      <div className='grid gap-4 lg:grid-cols-2'>
+        <DefaultModelControl providers={providers} loading={loading} />
+        <WebSearchKeyControl />
+      </div>
 
-            {testResult && (
-              <div
-                className={cn(
-                  'flex items-start gap-2 rounded-md border px-3 py-2 text-sm',
-                  testResult.success
-                    ? 'border-success/30 bg-success/5'
-                    : 'border-destructive/30 bg-destructive/5'
-                )}
-              >
-                {testResult.success ? (
-                  <CheckCircle2 className='mt-0.5 size-4 shrink-0 text-success-strong' />
-                ) : (
-                  <XCircle className='mt-0.5 size-4 shrink-0 text-destructive' />
-                )}
-                <div className='min-w-0'>
-                  <p
-                    className={cn(
-                      'font-medium',
-                      testResult.success
-                        ? 'text-success-strong'
-                        : 'text-destructive'
-                    )}
-                  >
-                    {testResult.message}
-                  </p>
-                  {testResult.success && testResult.models.length > 0 && (
-                    <div className='mt-1.5 flex flex-wrap gap-1'>
-                      {testResult.models.slice(0, 15).map((m) => (
-                        <Badge
-                          key={m}
-                          variant='secondary'
-                          className='font-mono text-xs font-normal'
-                        >
-                          {m}
+      {providers.length > 5 ? (
+        <Toolbar>
+          <ToolbarSearch
+            value={search}
+            onChange={(value) => {
+              setSearch(value)
+              setPage(1)
+            }}
+            placeholder='Search providers or models'
+          />
+          <Segmented
+            label='Provider type'
+            items={[
+              { value: '', label: 'All' },
+              ...typeOptions.map((label) => ({ value: label, label })),
+            ]}
+            value={typeFilter}
+            onChange={(value) => {
+              setTypeFilter(value)
+              setPage(1)
+            }}
+          />
+        </Toolbar>
+      ) : null}
+
+      <section aria-label='Providers' className='flex flex-col gap-2'>
+        {loading ? (
+          <SkeletonRows rows={3} height={52} label='Loading providers' />
+        ) : paginated.length === 0 ? (
+          <div className='rounded-xl border border-border'>
+            <LakeEmpty
+              icon={Plug}
+              title={providers.length === 0 ? 'No AI providers yet' : 'No providers match'}
+              description={
+                providers.length === 0
+                  ? 'Add a provider to give Astro, agents and SQL AI functions a model.'
+                  : 'Try another search or type.'
+              }
+              action={
+                providers.length === 0 ? (
+                  <Button variant='outline' onClick={openCreateProviderDialog}>
+                    <Plus />
+                    Add your first provider
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : (
+          <ul className='flex flex-col gap-1.5'>
+            {paginated.map((provider) => {
+              const typeLabel =
+                PROVIDER_TYPES.find((t) => t.value === provider.type)?.label ?? provider.type
+              const modelNames = provider.models
+                .filter((m) => m.is_active)
+                .map((m) => m.display_name || m.name)
+              return (
+                <li key={provider.id}>
+                  <ListRow
+                    selected={selectedProvider?.id === provider.id}
+                    onOpen={() => { setExpandedProvider(provider.id); setDrawerProviderId(provider.id) }}
+                    tile={
+                      <IconTile
+                        icon={Cpu}
+                        size={28}
+                        tone={provider.is_active ? (provider.type === 'anthropic' ? 'lake' : 'teal') : 'slate'}
+                      />
+                    }
+                    name={provider.name}
+                    description={
+                      <span title={provider.endpoint}>
+                        {typeLabel} ·{' '}
+                        {provider.has_api_key ? 'key stored' : 'no key needed'}
+                      </span>
+                    }
+                    context={
+                      <ContextChip
+                        name='Models'
+                        value={
+                          modelNames.length > 0 && modelNames.length <= 2
+                            ? modelNames.join(', ')
+                            : provider.model_count === 1
+                              ? '1 model'
+                              : `${provider.model_count} models`
+                        }
+                      />
+                    }
+                    stats={
+                      <span className='truncate type-mono text-muted-foreground'>
+                        {provider.endpoint}
+                      </span>
+                    }
+                    end={
+                      <>
+                        <StatusBadge tone={provider.is_active ? 'success' : 'neutral'}>
+                          {provider.is_active ? 'Active' : 'Off'}
+                        </StatusBadge>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
+                              aria-label={`Actions for ${provider.name}`}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end' className='rounded-lg'>
+                            <DropdownMenuItem onClick={() => openEditProviderDialog(provider)}>
+                              <Pencil />
+                              Edit provider
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => openCreateModelDialog(provider)}>
+                              <Plus />
+                              Add model
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant='destructive'
+                              onClick={() => setDeleteDialog({ kind: 'provider', provider })}
+                            >
+                              <Trash2 />
+                              Delete provider
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </>
+                    }
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {filtered.length > pageSize ? (
+          <div className='overflow-hidden rounded-xl border border-border'>
+            <TableFooterBar
+              page={currentPage}
+              pageSize={pageSize}
+              total={filtered.length}
+              onPageChange={setPage}
+              onPageSizeChange={(value) => {
+                setPageSize(value)
+                setPage(1)
+              }}
+            />
+          </div>
+        ) : null}
+      </section>
+
+      {!loading && selectedProvider ? (
+        <section
+          aria-label={`Models on ${selectedProvider.name}`}
+          className='flex flex-col gap-3'
+        >
+          <SectionHeading
+            title={`Models on ${selectedProvider.name}`}
+            count={selectedProvider.models.length}
+            right={
+              <Button variant='outline' onClick={() => openCreateModelDialog(selectedProvider)}>
+                <Plus />
+                Add model
+              </Button>
+            }
+          />
+          <TableCard>
+            {selectedProvider.models.length === 0 ? (
+              <LakeEmpty
+                icon={Cpu}
+                title='No models yet'
+                description='Add a model this provider serves.'
+              />
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className='ps-2.5'>Model</TableHead>
+                    <TableHead className='hidden w-[220px] md:table-cell'>Display name</TableHead>
+                    <TableHead className='hidden w-[100px] sm:table-cell'>Type</TableHead>
+                    <TableHead className='w-[130px] text-right'>Max tokens / size</TableHead>
+                    <TableHead className='w-[100px]'>Status</TableHead>
+                    <TableHead className='w-[52px] pe-2.5'>
+                      <span className='sr-only'>Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {selectedProvider.models.map((model) => (
+                    <TableRow key={model.id} className='h-10'>
+                      <TableCell className='ps-2.5'>
+                        <span className='block truncate type-mono'>{model.name}</span>
+                      </TableCell>
+                      <TableCell className='hidden md:table-cell'>
+                        <span className='block truncate'>{model.display_name ?? '—'}</span>
+                        {model.type === 'embedding' && model.logical_alias ? (
+                          <span className='block truncate type-caption text-muted-foreground'>
+                            {model.logical_alias} · {model.revision}
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className='hidden sm:table-cell'>
+                        <Badge variant='secondary'>
+                          {MODEL_TYPES.find((t) => t.value === model.type)?.label ?? model.type}
                         </Badge>
-                      ))}
-                      {testResult.models.length > 15 && (
-                        <span className='text-xs text-muted-foreground'>
-                          +{testResult.models.length - 15} more
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
+                      </TableCell>
+                      <TableCell className='text-right tabular-nums'>
+                        {model.type === 'embedding'
+                          ? model.dimensions
+                            ? `${model.dimensions.toLocaleString()} dims`
+                            : '—'
+                          : (model.max_tokens?.toLocaleString() ?? '—')}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge tone={model.is_active ? 'success' : 'neutral'}>
+                          {model.is_active ? 'Active' : 'Off'}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className='pe-2.5 text-right'>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
+                              aria-label={`Actions for ${model.name}`}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align='end' className='rounded-lg'>
+                            <DropdownMenuItem
+                              onClick={() => openEditModelDialog(selectedProvider, model)}
+                            >
+                              <Pencil />
+                              Edit model
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              variant='destructive'
+                              onClick={() =>
+                                setDeleteDialog({
+                                  kind: 'model',
+                                  provider: selectedProvider,
+                                  model,
+                                })
+                              }
+                            >
+                              <Trash2 />
+                              Delete model
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
-          </div>
+          </TableCard>
+        </section>
+      ) : null}
 
-          <DialogFooter>
+      {drawerProvider ? (
+        <ProviderDrawer
+          provider={drawerProvider}
+          open={drawerProviderId !== null}
+          onOpenChange={(next) => { if (!next) setDrawerProviderId(null) }}
+          isDefaultProvider={defaultProviderId === drawerProvider.id}
+          onSaved={fetchAllModels}
+          onEditAll={() => { const target = providers.find((item) => item.id === drawerProvider.id); setDrawerProviderId(null); if (target) openEditProviderDialog(target) }}
+          onDelete={() => { const target = providers.find((item) => item.id === drawerProvider.id); setDrawerProviderId(null); if (target) setDeleteDialog({ kind: 'provider', provider: target }) }}
+        />
+      ) : null}
+      {(
+        <Dialog open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>
+        <DialogContent placement='top' className='top-[90px] sm:max-w-[540px]'>
+          <DialogTitleRow
+            title={providerEditMode === 'edit' ? 'Edit provider' : 'Add provider'}
+            description={
+              providerEditMode === 'edit'
+                ? 'Change how LakeSpace connects to this provider.'
+                : 'Connect a model provider for Astro, agents and SQL AI functions.'
+            }
+          />
+          {providerEditMode === 'edit' ? providerFields : wizardFields}
+          <DialogFooter className='sm:items-center'>
+            {providerEditMode === 'create' && providerStep > 0 ? (
+              <Button
+                variant='ghost'
+                className='sm:me-auto'
+                onClick={() => setProviderStep((step) => step - 1)}
+              >
+                <ChevronLeft />
+                Back
+              </Button>
+            ) : null}
             <Button
-              variant='outline'
+              variant='ghost'
               onClick={() => setProviderDialogOpen(false)}
             >
               Cancel
             </Button>
-            <Button onClick={handleSaveProvider} disabled={submitting}>
-              {submitting && <Loader2 className='mr-2 size-3.5 animate-spin' />}
-              {providerEditMode === 'edit' ? 'Save Changes' : 'Create Provider'}
-            </Button>
+            {providerEditMode === 'create' && providerStep < 2 ? (
+              <Button
+                disabled={providerStep === 1 && !connectionReady}
+                onClick={() => setProviderStep((step) => step + 1)}
+              >
+                Continue
+              </Button>
+            ) : (
+              <Button onClick={handleSaveProvider} disabled={submitting}>
+                {submitting && <Loader2 className='animate-spin' />}
+                {providerEditMode === 'edit' ? 'Save changes' : 'Create provider'}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      )}
 
       {/* Model Dialog (Create + Edit) */}
       <Dialog open={modelDialogOpen} onOpenChange={setModelDialogOpen}>
-        <DialogContent className='max-w-lg'>
+        <DialogContent className='sm:max-w-[480px]'>
           <DialogHeader>
             <DialogTitle>
-              {modelEditMode === 'edit' ? 'Edit Model' : 'Add Model'}
+              {modelEditMode === 'edit' ? 'Edit model' : 'Add model'}
               {modelDialogProvider && (
                 <span className='ml-1.5 text-muted-foreground'>
                   {modelEditMode === 'edit'
@@ -989,9 +1286,9 @@ export function ProvidersTab() {
                 : 'Register an LLM or embedding model under this provider.'}
             </DialogDescription>
           </DialogHeader>
-          <div className='space-y-4 py-2'>
-            <div className='space-y-2'>
-              <Label htmlFor='model-name'>Model Name</Label>
+          <div className='flex flex-col gap-3.5'>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='model-name'>Model name</Label>
               <Input
                 id='model-name'
                 placeholder='e.g. gpt-4o, claude-sonnet-4'
@@ -1001,8 +1298,8 @@ export function ProvidersTab() {
                 }
               />
             </div>
-            <div className='space-y-2'>
-              <Label htmlFor='model-display'>Display Name (optional)</Label>
+            <div className='flex flex-col gap-1.5'>
+              <Label htmlFor='model-display'>Display name (optional)</Label>
               <Input
                 id='model-display'
                 placeholder='e.g. GPT-4o (128K context)'
@@ -1015,8 +1312,8 @@ export function ProvidersTab() {
                 }
               />
             </div>
-            <div className='grid grid-cols-2 gap-4'>
-              <div className='space-y-2'>
+            <div className='grid grid-cols-2 gap-3'>
+              <div className='flex flex-col gap-1.5'>
                 <Label htmlFor='model-type'>Type</Label>
                 <Select
                   value={modelForm.type}
@@ -1038,8 +1335,8 @@ export function ProvidersTab() {
                 </Select>
               </div>
               {modelForm.type === 'llm' && (
-                <div className='space-y-2'>
-                  <Label htmlFor='model-tokens'>Max Tokens</Label>
+                <div className='flex flex-col gap-1.5'>
+                  <Label htmlFor='model-tokens'>Max tokens</Label>
                   <Input
                     id='model-tokens'
                     type='number'
@@ -1056,8 +1353,8 @@ export function ProvidersTab() {
               )}
             </div>
             {modelForm.type === 'embedding' && (
-              <div className='space-y-4 rounded-md border p-4'>
-                <div className='space-y-2'>
+              <div className='flex flex-col gap-3.5 rounded-lg border border-border p-3'>
+                <div className='flex flex-col gap-1.5'>
                   <Label htmlFor='model-alias'>Logical alias</Label>
                   <Input
                     id='model-alias'
@@ -1071,8 +1368,8 @@ export function ProvidersTab() {
                     }
                   />
                 </div>
-                <div className='grid grid-cols-2 gap-4'>
-                  <div className='space-y-2'>
+                <div className='grid grid-cols-2 gap-3'>
+                  <div className='flex flex-col gap-1.5'>
                     <Label htmlFor='model-revision'>Revision</Label>
                     <Input
                       id='model-revision'
@@ -1086,7 +1383,7 @@ export function ProvidersTab() {
                       }
                     />
                   </div>
-                  <div className='space-y-2'>
+                  <div className='flex flex-col gap-1.5'>
                     <Label htmlFor='model-dimensions'>Dimensions</Label>
                     <Input
                       id='model-dimensions'
@@ -1103,7 +1400,7 @@ export function ProvidersTab() {
                     />
                   </div>
                 </div>
-                <div className='space-y-2'>
+                <div className='flex flex-col gap-1.5'>
                   <Label htmlFor='model-metric'>Distance metric</Label>
                   <Select
                     value={modelForm.metric}
@@ -1122,7 +1419,7 @@ export function ProvidersTab() {
                 </div>
               </div>
             )}
-            <div className='space-y-2'>
+            <div className='flex flex-col gap-1.5'>
               <Label htmlFor='model-params'>
                 Default Params (JSON, optional)
               </Label>
@@ -1144,8 +1441,8 @@ export function ProvidersTab() {
               Cancel
             </Button>
             <Button onClick={handleSaveModel} disabled={submitting}>
-              {submitting && <Loader2 className='mr-2 size-3.5 animate-spin' />}
-              {modelEditMode === 'edit' ? 'Save Changes' : 'Create Model'}
+              {submitting && <Loader2 className='animate-spin' />}
+              {modelEditMode === 'edit' ? 'Save changes' : 'Create model'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1156,7 +1453,7 @@ export function ProvidersTab() {
         open={!!deleteDialog}
         onOpenChange={(open) => !open && setDeleteDialog(null)}
       >
-        <DialogContent className='max-w-md'>
+        <DialogContent className='sm:max-w-[440px]'>
           <DialogHeader>
             <DialogTitle>
               {deleteDialog?.kind === 'provider' ? 'Delete provider' : 'Delete model'}
@@ -1176,7 +1473,7 @@ export function ProvidersTab() {
               onClick={handleDelete}
               disabled={submitting}
             >
-              {submitting && <Loader2 className='mr-2 size-3.5 animate-spin' />}
+              {submitting && <Loader2 className='animate-spin' />}
               Delete
             </Button>
           </DialogFooter>

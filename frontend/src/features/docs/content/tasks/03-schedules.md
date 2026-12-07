@@ -5,7 +5,7 @@ description: Run a task every few minutes, every hour, or at set times of day, a
 
 ## What a schedule is
 
-A **schedule** tells Nova when to run a task by itself. There are two kinds:
+A **schedule** tells LakeSpace when to run a task by itself. There are two kinds:
 
 - an **interval**, such as every 5 minutes or every day;
 - a **cron** schedule, such as "every day at 03:00" or "weekdays at 07:30",
@@ -47,7 +47,7 @@ CREATE TASK daily_log
 AS INSERT INTO order_log SELECT NOW(), COUNT(*), SUM(amount) FROM orders;
 ```
 
-Intervals count from the moment the task was created. Nova checks for due
+Intervals count from the moment the task was created. LakeSpace checks for due
 tasks about every 15 seconds, so a run can start a few seconds after its time.
 
 ## Run at set times (cron)
@@ -73,7 +73,7 @@ AS INSERT INTO order_log SELECT NOW(), COUNT(*), SUM(amount) FROM orders;
 ```
 
 You can leave out `USING CRON` and the time zone and write only the five
-fields. Without a time zone, Nova uses the deployment's default time zone.
+fields. Without a time zone, LakeSpace uses the deployment's default time zone.
 `DESCRIBE TASK` shows which one the task uses.
 
 Weekdays (Monday to Friday) at 07:30:
@@ -123,8 +123,8 @@ AS INSERT INTO order_log SELECT NOW(), COUNT(*), SUM(amount) FROM orders;
 
    A run that is already going finishes; no new ones start.
 
-On the **Tasks** page, a scheduled task has a **Resume** or **Suspend** button
-on its row that does the same.
+On the **Tasks** page, the **On** switch on a scheduled task's row does the
+same, and so do **Pause** and **Resume** in the row's **⋯** menu.
 
 ## When a run is still going at the next start time
 

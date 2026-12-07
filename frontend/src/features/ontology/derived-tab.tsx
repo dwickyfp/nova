@@ -128,7 +128,7 @@ export function DerivedTab() {
     <div className='flex flex-col gap-4'>
       <div className='flex flex-wrap items-start justify-between gap-3'>
         <p className='max-w-2xl text-sm text-muted-foreground'>
-          What Nova proves from published Semantic Views, with the evidence for each item.
+          What LakeSpace proves from published Semantic Views, with the evidence for each item.
           Studio may use it as context. It is never an official definition until a steward
           approves it.
         </p>
@@ -165,7 +165,7 @@ export function DerivedTab() {
         <EmptyState
           icon={Network}
           title='Nothing derived yet'
-          description='Nova compiles a Semantic View when it is published. Compile now to derive from the views already published.'
+          description='LakeSpace compiles a Semantic View when it is published. Compile now to derive from the views already published.'
           action={
             <Button onClick={() => compile.mutate()} disabled={compile.isPending}>
               {compile.isPending ? 'Compiling…' : 'Compile now'}
@@ -183,7 +183,7 @@ export function DerivedTab() {
                 ['Relations', counts.relations],
               ] as const
             ).map(([label, value]) => (
-              <div key={label} className='rounded-lg border px-3 py-2'>
+              <div key={label} className='rounded-xl border px-3 py-2'>
                 <dt className='text-xs text-muted-foreground'>{label}</dt>
                 <dd className='text-lg font-medium tabular-nums'>{value}</dd>
               </div>
@@ -207,7 +207,7 @@ export function DerivedTab() {
               action={<Button variant='outline' onClick={() => setSearch('')}>Clear search</Button>}
             />
           ) : (
-            <div className='overflow-x-auto rounded-lg border'>
+            <div className='overflow-x-auto rounded-xl border'>
               <Table className='min-w-[40rem]'>
                 <TableHeader>
                   <TableRow>
@@ -485,7 +485,7 @@ function PromoteForm({ onOpenChange }: { onOpenChange: (open: boolean) => void }
           <DialogDescription>
             {result.proposals.length
               ? 'Each domain steward reviews the proposal for their domain under Proposals.'
-              : 'Everything Nova derived is already official or waiting for review.'}
+              : 'Everything LakeSpace derived is already official or waiting for review.'}
           </DialogDescription>
         </DialogHeader>
         {result.proposals.length ? (
@@ -523,7 +523,7 @@ function PromoteForm({ onOpenChange }: { onOpenChange: (open: boolean) => void }
       <DialogHeader>
         <DialogTitle>Propose to stewards</DialogTitle>
         <DialogDescription>
-          Nova drafts one proposal per domain with the metrics, entities and links it proved,
+          LakeSpace drafts one proposal per domain with the metrics, entities and links it proved,
           each with its evidence. A Semantic View belongs to the domain whose approved concepts
           it computes. Stewards approve or reject; nothing becomes official before that.
         </DialogDescription>

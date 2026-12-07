@@ -70,7 +70,7 @@ export function CreateDatabaseDialog({
         <DialogHeader>
           <DialogTitle>Create Database</DialogTitle>
           <DialogDescription>
-            Create a new database in <span className='font-semibold'>{catalog}</span>.
+            Create a new database in <span className='font-medium'>{catalog}</span>.
             In StarRocks a schema is a database, so this creates both.
           </DialogDescription>
         </DialogHeader>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -78,41 +79,35 @@ export function WebSearchKeyControl() {
   const configured = status?.configured ?? false;
   const editing = canEdit && (!configured || replacing);
   return (
-    <section aria-labelledby={`${id}-label`} className="space-y-3 rounded-md border p-4">
+    <section
+      aria-labelledby={`${id}-label`}
+      className="flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5"
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <Label id={`${id}-label`} htmlFor={editing ? id : `${id}-masked`}>
-            Tavily API key
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <Label
+            id={`${id}-label`}
+            htmlFor={editing ? id : `${id}-masked`}
+            className="type-title-section text-foreground"
+          >
+            Web search key
           </Label>
-          <p id={`${id}-description`} className="text-sm text-muted-foreground">
-            Agents with web search turned on use it to search the public web.
+          <p id={`${id}-description`} className="type-caption text-muted-foreground">
+            Tavily key for agents that search the web. Stored encrypted. It is never shown again.
           </p>
         </div>
         {status ? (
           configured ? (
-            <StatusBadge tone="success" dot>
-              Active
-            </StatusBadge>
+            <StatusBadge tone="success">Set</StatusBadge>
           ) : (
             <StatusBadge tone="neutral">Not set</StatusBadge>
           )
         ) : null}
       </div>
       {configured && !editing ? (
-        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
-          {/* Only the key's public type prefix is known here; the rest is never sent. */}
-          <output
-            id={`${id}-masked`}
-            aria-label="Stored Tavily API key, hidden"
-            className="flex h-9 w-full min-w-0 items-center overflow-hidden rounded-md border bg-muted/40 px-3 font-mono text-sm text-muted-foreground sm:max-w-lg"
-          >
-            <span className="truncate">
-              {status?.key_hint ?? ""}
-              {MASK}
-            </span>
-          </output>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {canEdit ? (
-            <div className="flex gap-2">
+            <>
               <Button
                 type="button"
                 variant="outline"
@@ -122,20 +117,27 @@ export function WebSearchKeyControl() {
                   setMessage("");
                 }}
               >
+                <KeyRound />
                 Replace key
               </Button>
-              <Button type="button" variant="outline" disabled={busy} onClick={remove}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={remove}>
                 Remove
               </Button>
-            </div>
+            </>
           ) : null}
+          {/* Only the key's public type prefix is known here; the rest is never sent. */}
+          <output
+            id={`${id}-masked`}
+            aria-label="Stored web search key, hidden"
+            className="min-w-0 truncate type-mono text-muted-foreground"
+          >
+            {status?.key_hint ?? ""}
+            {MASK}
+          </output>
         </div>
       ) : null}
       {editing ? (
-        <form
-          onSubmit={save}
-          className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
-        >
+        <form onSubmit={save} className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
           <Input
             id={id}
             type="password"
@@ -150,7 +152,7 @@ export function WebSearchKeyControl() {
             placeholder={configured ? "Enter the new key" : "tvly-…"}
             aria-describedby={`${id}-description`}
             disabled={!status || busy}
-            className="w-full min-w-0 sm:max-w-lg"
+            className="w-full min-w-0"
           />
           <div className="flex gap-2">
             <Button type="submit" disabled={!status || busy || !value.trim()}>
@@ -159,7 +161,7 @@ export function WebSearchKeyControl() {
             {replacing ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 disabled={busy}
                 onClick={() => {
                   setReplacing(false);
@@ -173,21 +175,21 @@ export function WebSearchKeyControl() {
         </form>
       ) : null}
       {!canEdit ? (
-        <p className="text-sm text-muted-foreground">
-          An administrator can set the Tavily API key.
+        <p className="type-caption text-muted-foreground">
+          An administrator can set the web search key.
         </p>
       ) : null}
       {error ? (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+        <div role="alert" className="flex flex-wrap items-center gap-2 type-body text-status-danger">
           <span>{error}</span>
           {!status ? (
-            <Button size="sm" variant="outline" onClick={() => void load()}>
+            <Button variant="outline" onClick={() => void load()}>
               Retry
             </Button>
           ) : null}
         </div>
       ) : null}
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="type-caption text-muted-foreground empty:sr-only">
         {message}
       </p>
     </section>

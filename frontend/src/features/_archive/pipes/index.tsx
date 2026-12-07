@@ -168,7 +168,7 @@ export default function PipesPage() {
     <div className="space-y-6 p-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Pipes</h1>
+        <h1 className="text-2xl font-medium tracking-tight">Pipes</h1>
         <p className="text-muted-foreground">
           Manage continuous data ingestion pipes from object storage.
         </p>
@@ -267,12 +267,12 @@ export default function PipesPage() {
                       <td colSpan={6} className="bg-muted/30 px-6 py-4 space-y-4">
                         {/* Full SQL */}
                         <div>
-                          <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">SQL Statement</p>
+                          <p className="mb-1 text-xs font-medium text-muted-foreground">SQL Statement</p>
                           <pre className="rounded bg-muted p-3 text-xs font-mono whitespace-pre-wrap">{pipe.sql}</pre>
                         </div>
                         {/* File status */}
                         <div>
-                          <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-1">
+                          <p className="mb-1 text-xs font-medium text-muted-foreground flex items-center gap-1">
                             <Upload className="h-3 w-3" /> File Ingestion Status
                           </p>
                           {!pipeFiles && <p className="text-xs text-muted-foreground">Loading files…</p>}

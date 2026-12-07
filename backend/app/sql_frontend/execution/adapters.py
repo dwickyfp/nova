@@ -1003,6 +1003,7 @@ class FeatureAdapters:
             )
             return result
         except Exception as exc:
+            denial = exc if isinstance(exc, StarRocksError) and exc.access_denied else None
             await self._audit(
                 event_type="query",
                 user_name=username,
@@ -1010,6 +1011,7 @@ class FeatureAdapters:
                 object_type="sql",
                 object_name=(database or "") if database else "workspace",
                 status="ERROR",
+                **({"decision": "DENY", "deny_reason": denial.deny_reason} if denial else {}),
                 sql_text=redacted_sql,
                 rewritten_sql=redacted_sql,
                 error_message=_redact_error_message(str(exc)),

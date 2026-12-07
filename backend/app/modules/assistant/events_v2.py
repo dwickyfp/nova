@@ -48,6 +48,7 @@ question, form or choice). It opens where the request was made, is followed by
 approval part names the ``tool`` part it decides (``tool_part_id``).
 Side-effect events (``suggestions``, ``mission_updated``,
 ``mission_continuation``, ``dashboard_changed``, ``dashboard_activity``,
+``studio_artifact``,
 ``client_action``, ``execution_time_context``, ``business_result``) keep their
 established payloads and are numbered in the same sequence.
 
@@ -97,6 +98,7 @@ PING = "ping"
 PASSTHROUGH = frozenset({
     "suggestions", "mission_updated", "mission_continuation",
     events.EVENT_DASHBOARD_CHANGED, events.EVENT_DASHBOARD_ACTIVITY,
+    events.EVENT_STUDIO_ARTIFACT,
     events.EVENT_CLIENT_ACTION, "execution_time_context", "business_result",
 })
 
@@ -301,6 +303,7 @@ class StudioStreamEncoder:
             return self._tool_status(
                 (origin, str(body.get("tool_call_id") or "")), str(body.get("status") or ""),
                 reason=body.get("reason"),
+                access_denied=body.get("access_denied"),
             )
         if name == events.EVENT_TOOL_PROGRESS:
             return self._tool_progress(origin, body)
@@ -471,6 +474,10 @@ class StudioStreamEncoder:
         key = (origin, tool_call_id)
         part_id, frames = self._tool_part(key, view)
         status = str(view.get("status") or "running")
+        # A call waiting behind the one running now: in protocol v2 a tool part
+        # that is pending without an approval request is the queued state.
+        if status == "queued":
+            status = "pending"
         preview = view.get("sql_preview") or None
         if status == "pending":
             # The call waits for approval; the request itself follows as a
@@ -486,6 +493,7 @@ class StudioStreamEncoder:
 
     def _tool_status(
         self, key: tuple[str, str], status: str, *, preview: Any = None, reason: Any = None,
+        access_denied: Any = None,
     ) -> list[str]:
         if not key[1] or not status:
             return []
@@ -498,6 +506,19 @@ class StudioStreamEncoder:
             payload["preview"] = preview
         if status == "failed" and isinstance(reason, str) and reason:
             payload["reason"] = reason
+        if status == "failed" and isinstance(access_denied, dict):
+            refused = access_denied.get("object")
+            role = access_denied.get("role")
+            roles = access_denied.get("roles_with_access")
+            readable = (
+                [r for r in roles if isinstance(r, str)][:8] if isinstance(roles, list) else []
+            )
+            if isinstance(refused, str) and refused:
+                payload["access_denied"] = {
+                    "object": refused,
+                    "role": role if isinstance(role, str) else None,
+                    "roles_with_access": readable,
+                }
         if status == "running":
             if key not in self._tool_started:
                 self._tool_started[key] = self._clock()

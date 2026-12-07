@@ -126,6 +126,7 @@ async def test_starrocks_keeps_its_own_path(monkeypatch) -> None:
     )
     listed = AsyncMock(return_value=[])
     monkeypatch.setattr(router.user_service, "list_roles", listed)
+    monkeypatch.setattr(router.access_control_service, "list_roles", AsyncMock(return_value=[]))
     monkeypatch.setattr(router, "lakespace_role_admin", SimpleNamespace())
     assert await router.list_roles(user=ADMIN) == {"roles": [], "count": 0}
     listed.assert_awaited_once()
@@ -160,6 +161,9 @@ def lakespace_users(lakespace, monkeypatch):
                  "get_user_default_roles", "reset_password", "set_default_roles"):
         monkeypatch.setattr(router.user_service, name, never)
     monkeypatch.setattr(router, "is_news_enabled", AsyncMock(return_value=False))
+    # Directory names and audit history come from metadata, left out here.
+    monkeypatch.setattr(router, "_directory_fields", AsyncMock())
+    monkeypatch.setattr(router, "_audit_fields", AsyncMock())
     return admin
 
 

@@ -38,7 +38,7 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
 
-PASSWORD = "alice chose this password"
+PASSWORD = "alice chose this password 2"
 
 
 def _closed_port() -> int:

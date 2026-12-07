@@ -5,12 +5,12 @@ description: Write query results or whole tables to CSV, Parquet, or ORC files i
 
 ## What it is
 
-**Unloading** writes rows out of Nova into files. The files go into a
-[stage](/docs/data/stages), a named folder of files that Nova manages. You
+**Unloading** writes rows out of LakeSpace into files. The files go into a
+[stage](/docs/data/stages), a named folder of files that LakeSpace manages. You
 can then download them from the stage, read them back with
 `SELECT * FROM @stage/...`, or load them somewhere else.
 
-Nova has four ways to unload. All of them write only to a stage:
+LakeSpace has four ways to unload. All of them write only to a stage:
 
 | Statement | Best for | File formats | Runs |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@ Nova has four ways to unload. All of them write only to a stage:
 
 You write the target as a stage path in quotes, for example
 `'@sales_exports/daily/'`. You never type storage addresses or keys: the stage
-supplies them, and Nova checks your access before it writes.
+supplies them, and LakeSpace checks your access before it writes.
 
 ## Before you start
 
@@ -32,7 +32,7 @@ supplies them, and Nova checks your access before it writes.
   that can read a stage cannot always write to it.
 - Your active role needs `SELECT` on the tables you unload. `EXPORT TABLE`
   also needs the `EXPORT` privilege on the table.
-- Run unloads in the **SQL worksheet**. Nova asks you to confirm each one
+- Run unloads in the **SQL worksheet**. LakeSpace asks you to confirm each one
   (see [Confirm the unload](#confirm-the-unload)). MySQL clients and the
   assistant's read-only query tool refuse unloads.
 
@@ -60,7 +60,7 @@ INSERT INTO sales_records VALUES
     (220317006,'Bob',2,'2022-03-17 12:00:00',9515.88);
 ```
 
-Every example on this page was run in Nova, and the files it wrote were read
+Every example on this page was run in LakeSpace, and the files it wrote were read
 back and compared with the table row by row.
 
 ## Write the stage path
@@ -118,8 +118,8 @@ Write each option as `"name" = "value"` inside `FILES(...)`, separated by commas
 | --- | --- | --- |
 | `path` | (required) | The stage folder, or folder plus file name prefix, to write to. |
 | `format` | (required) | `csv`, `parquet`, or `orc`. |
-| `compression` | The engine's default for the format | `uncompressed`, `gzip`, `snappy`, `zstd`, or `lz4`. The StarRocks guide asks you to always set it; Nova's engine also accepts Parquet and ORC unloads without it. CSV files cannot be compressed: use `uncompressed` or leave it out. |
-| `target_max_file_size` | `1073741824` (1 GB) | The size in bytes at which Nova starts a new file. A best effort: a file can be slightly larger. Use hundreds of MB or more for real data. |
+| `compression` | The engine's default for the format | `uncompressed`, `gzip`, `snappy`, `zstd`, or `lz4`. The StarRocks guide asks you to always set it; LakeSpace's engine also accepts Parquet and ORC unloads without it. CSV files cannot be compressed: use `uncompressed` or leave it out. |
+| `target_max_file_size` | `1073741824` (1 GB) | The size in bytes at which LakeSpace starts a new file. A best effort: a file can be slightly larger. Use hundreds of MB or more for real data. |
 | `single` | `false` | `true` writes everything into one file, whatever its size. |
 | `partition_by` | none | One or more column names, separated by commas. Rows go into subfolders named `<column>=<value>`, for example `store_id=1/`. The column stays in the files too. |
 | `csv.column_separator` | `\t` (tab) | The text between values in CSV files, up to 50 bytes, such as `,` or `|`. |
@@ -136,7 +136,7 @@ stage supplies them.
 
 ### Where the files go
 
-Without `single`, Nova names each file after the query that wrote it, for
+Without `single`, LakeSpace names each file after the query that wrote it, for
 example `@compat_unload_w2/daily/01a1e4b7-d396-7da7-867c-40b45d5f844d_0_0_0.parquet`.
 A path that ends in a name instead of `/`, such as `"@compat_unload_w2/daily/data1"`,
 creates a folder with that name and writes into it. Run `LIST` to see what was written:
@@ -270,7 +270,7 @@ SELECT * FROM sales_records;
 ## SELECT INTO OUTFILE
 
 Add `INTO OUTFILE` after a query. The path ends with the file name prefix;
-Nova adds a number and the extension.
+LakeSpace adds a number and the extension.
 
 ```sql
 SELECT * FROM sales_records
@@ -375,7 +375,7 @@ JobId    QueryId                               State     Progress  Path
 
 `State` is `PENDING`, `EXPORTING`, `FINISHED`, or `CANCELLED`. A cancelled or
 failed job explains why in `ErrorMsg`. `Path` shows the stage path. Exports to
-a location that is not a stage you can read, such as jobs started outside Nova,
+a location that is not a stage you can read, such as jobs started outside LakeSpace,
 show `<external location>`.
 
 Filter and sort like this:
@@ -396,7 +396,7 @@ job had already moved into place stay in the stage.
 
 ## COPY INTO and INSERT INTO a stage
 
-Nova's short forms write CSV files with a comma between values:
+LakeSpace's short forms write CSV files with a comma between values:
 
 ```sql
 COPY INTO @compat_unload_w2/copy_into/ FROM (SELECT * FROM sales_records);
@@ -441,10 +441,10 @@ download the files from the stage in **Database Explorer**.
 - `SHOW EXPORT` lists the export jobs of the database, including jobs other
   users started. A path shows as `@stage/...` only for stages your active role
   may read; anything else shows as `<external location>`.
-- Reading CSV files back with `SELECT * FROM @stage/...` uses Nova's CSV
+- Reading CSV files back with `SELECT * FROM @stage/...` uses LakeSpace's CSV
   detection: it guesses the separator and whether the first line is a header.
   Write CSV files with `'csv.include_header' = 'true'` and a comma separator
-  when you will read them back in Nova. A file whose first line is data can be
+  when you will read them back in LakeSpace. A file whose first line is data can be
   read with that line taken as column names, and a NULL written as `\N` inside
   quoted CSV can come back as the text `N`. The files themselves are correct;
   download them to check.

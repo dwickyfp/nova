@@ -107,52 +107,52 @@ function AttachDataset({ dashboardId, workspaceId, revision, references, onSaved
     if (receipt && current(controller)) onSaved(receipt, saved.datasetId)
   }
 
-  if (phase === 'saved') return <p role='status' className='text-sm'>Dataset added to this dashboard.</p>
+  if (phase === 'saved') return <p role='status' className='type-body'>Dataset added to this dashboard.</p>
 
   return <section aria-label='Use existing dataset' className='min-w-0 space-y-4'>
     <div className='space-y-1'>
-      <h3 className='text-base font-medium'>Use existing dataset</h3>
-      <p className='text-sm text-muted-foreground'>Choose a dataset you can edit in this workspace. The dashboard keeps the selected revision; later edits require an explicit update.</p>
+      <h3 className='type-title-section'>Use existing dataset</h3>
+      <p className='type-body text-muted-foreground'>Choose a dataset you can edit in this workspace. The dashboard keeps the selected revision; later edits require an explicit update.</p>
     </div>
-    <Input aria-label='Search this dataset page' placeholder='Search this page' className='h-11 sm:h-9'
+    <Input aria-label='Search this dataset page' placeholder='Search this page' className='h-11 sm:h-7'
       value={search} disabled={locked} onChange={event => setSearch(event.target.value)} />
     {listing.isPending ? <LoadingLines rows={3} />
-      : listing.isError ? <p role='alert' className='text-sm text-destructive'>Datasets could not be loaded with your current access.</p>
+      : listing.isError ? <p role='alert' className='type-body text-status-danger'>Datasets could not be loaded with your current access.</p>
         : <div role='group' aria-label='Available datasets' className='max-h-72 overflow-auto rounded-md border'>
           {visible.map(item => <button key={item.resource_id} type='button' disabled={locked || included(item.resource_id)}
             aria-pressed={selected?.resource_id === item.resource_id}
-            className={cn('flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60',
-              selected?.resource_id === item.resource_id ? 'bg-accent text-accent-foreground' : 'hover:bg-muted')}
+            className={cn('flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left type-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60',
+              selected?.resource_id === item.resource_id ? 'bg-selected text-foreground' : 'hover:bg-muted')}
             onClick={() => { setSelected(item); setError('') }}>
             <span className='min-w-0 break-words'>{item.title}</span>
-            <span className='shrink-0 text-xs'>{included(item.resource_id) ? 'Already added' : `Version ${item.revision}`}</span>
+            <span className='shrink-0 type-caption'>{included(item.resource_id) ? 'Already added' : `Version ${item.revision}`}</span>
           </button>)}
-          {!visible.length && <p role='status' className='p-3 text-sm text-muted-foreground'>
+          {!visible.length && <p role='status' className='p-3 type-body text-muted-foreground'>
             {search ? 'No matching datasets on this page.' : 'No editable datasets are available on this page.'}
           </p>}
         </div>}
     <div className='flex flex-wrap gap-2'>
-      <Button type='button' variant='outline' className='h-11 sm:h-9' disabled={locked || listing.isFetching}
+      <Button type='button' variant='outline' className='h-11 sm:h-[26px]' disabled={locked || listing.isFetching}
         onClick={() => { setSelected(null); if (cursor) setCursor(undefined); else void listing.refetch() }}>Reload list</Button>
-      <Button type='button' variant='outline' className='h-11 sm:h-9' disabled={locked || listing.isFetching || listing.isError || items.length < 50}
+      <Button type='button' variant='outline' className='h-11 sm:h-[26px]' disabled={locked || listing.isFetching || listing.isError || items.length < 50}
         onClick={() => { const last = items[items.length - 1]; if (last) { setCursor({ updatedAt: last.updated_at, resourceId: last.resource_id }); setSelected(null); setSearch('') } }}>Next page</Button>
     </div>
-    {selected && detail.isPending && <p role='status' className='text-sm text-muted-foreground'>Reading the selected revision…</p>}
-    {selected && detail.isError && <p role='alert' className='text-sm text-destructive'>This dataset revision is unavailable. Reload the list and choose again.</p>}
+    {selected && detail.isPending && <p role='status' className='type-body text-muted-foreground'>Reading the selected revision…</p>}
+    {selected && detail.isError && <p role='alert' className='type-body text-status-danger'>This dataset revision is unavailable. Reload the list and choose again.</p>}
     {dataset && <div className='space-y-3'>
-      <p className='break-words text-sm font-medium'>{dataset.title} · Version {selected?.revision}</p>
+      <p className='break-words type-body-medium'>{dataset.title} · Version {selected?.revision}</p>
       <DatasetInspectionPanel inspection={dataset} />
     </div>}
-    {references.length >= 128 && <p role='alert' className='text-sm'>This dashboard has reached its 128-dataset limit.</p>}
-    {error && <div role='alert' className='space-y-2 text-sm'>
-      <p className='text-destructive'>{error}</p>
+    {references.length >= 128 && <p role='alert' className='type-body'>This dashboard has reached its 128-dataset limit.</p>}
+    {error && <div role='alert' className='space-y-2 type-body'>
+      <p className='text-status-danger'>{error}</p>
       {conflictAt !== undefined && <Button type='button' variant='outline' onClick={onReload}>Reload dashboard</Button>}
     </div>}
-    {phase === 'saving' && <p role='status' className='text-sm text-muted-foreground'>Adding dataset…</p>}
+    {phase === 'saving' && <p role='status' className='type-body text-muted-foreground'>Adding dataset…</p>}
     <div className='flex flex-wrap gap-2'>
-      <Button type='button' className='h-11 sm:h-9' disabled={phase !== 'uncertain' && (locked || !ready)}
+      <Button type='button' className='h-11 sm:h-[26px]' disabled={phase !== 'uncertain' && (locked || !ready)}
         onClick={() => void save()}>{phase === 'uncertain' ? 'Retry save' : 'Add selected revision'}</Button>
-      <Button type='button' variant='ghost' className='h-11 sm:h-9' disabled={locked} onClick={onCancel}>Cancel</Button>
+      <Button type='button' variant='ghost' className='h-11 sm:h-[26px]' disabled={locked} onClick={onCancel}>Cancel</Button>
     </div>
   </section>
 }

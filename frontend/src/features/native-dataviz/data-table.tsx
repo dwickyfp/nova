@@ -107,7 +107,7 @@ function DataGrid({ fields, rows, label, className }: DataTableProps) {
   }
 
   if (!rows.length) {
-    return <div role='status' className='flex min-h-0 flex-1 items-center justify-center p-4 text-sm text-muted-foreground'>
+    return <div role='status' className='flex min-h-0 flex-1 items-center justify-center p-4 type-body text-muted-foreground'>
       No rows returned.
     </div>
   }
@@ -121,7 +121,7 @@ function DataGrid({ fields, rows, label, className }: DataTableProps) {
       aria-rowcount={rows.length + 1} aria-colcount={fields.length}
       aria-describedby={`${id}-help`} aria-activedescendant={cellId(active.row, active.column)}
       tabIndex={0} onKeyDown={navigate}
-      className={cn('group relative min-h-0 min-w-0 flex-1 overflow-auto border bg-card text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', className)}>
+      className={cn('group relative min-h-0 min-w-0 flex-1 overflow-auto border bg-card type-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', className)}>
       <div role='rowgroup' style={{ height: virtualRows.getTotalSize(), width: virtualColumns.getTotalSize() }}>
         <div role='row' aria-rowindex={1}
           className='sticky top-0 z-10 border-b bg-muted text-foreground'

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
-import type { ImageFill } from '../contracts'
+import type { ImageFill, StagePictures } from '../contracts'
 import type { Command } from './commands'
 import { clampBox, pageSize, toGeometry } from './frame'
 import { freeSpot } from './insert'
@@ -14,8 +14,9 @@ import type { Element, Page } from './layout'
  * the page fetches them with the viewer's session and shows a local copy.
  */
 
-export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
-export const MAX_IMAGE_BYTES = 2 * 1024 * 1024
+// D12: SVG drawings are accepted; the server rebuilds them from an allowlist before keeping them.
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'] as const
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 export const IMAGE_ACCEPT = IMAGE_TYPES.join(',')
 
 const uploaded = z.object({
@@ -30,9 +31,9 @@ export type UploadedImage = z.infer<typeof uploaded>
 /** Why a file cannot be used, before it is sent; the server checks the bytes again. */
 export function imageProblem(file: File): string | null {
   if (!(IMAGE_TYPES as readonly string[]).includes(file.type)) {
-    return 'Use a PNG, JPEG or WebP picture. Other files, including SVG, are not accepted.'
+    return 'Use a PNG, JPEG, WebP or SVG picture. Other files are not accepted.'
   }
-  if (file.size > MAX_IMAGE_BYTES) return 'Pictures can be up to 2 MB. Make this one smaller and try again.'
+  if (file.size > MAX_IMAGE_BYTES) return 'Pictures can be up to 5 MB. Make this one smaller and try again.'
   if (!file.size) return 'This file is empty.'
   return null
 }
@@ -121,4 +122,20 @@ export function addImageCommand(page: Page, image: UploadedImage, alt: string, i
 
 export function backgroundImage(image: UploadedImage, current?: ImageFill | null): ImageFill {
   return { kind: 'image', asset_id: image.asset_id, fit: current?.fit ?? 'cover', dim: current?.dim ?? 0 }
+}
+
+/** D12: the pictures and folders on a stage the caller may read. */
+export async function stagePictures(stageId: string, prefix: string, securityEpoch: number): Promise<StagePictures> {
+  const query = prefix ? `?prefix=${encodeURIComponent(prefix)}` : ''
+  return api.request<StagePictures>(`/viz/stages/${encodeURIComponent(stageId)}/pictures${query}`, { securityEpoch, cache: 'no-store' })
+}
+
+/** D12: add a stage picture to the dashboard; the server reads it as the caller and stores it like an upload. */
+export async function addStagePicture(dashboardId: string, stageId: string, path: string, securityEpoch: number): Promise<UploadedImage> {
+  const response = await api.request<unknown>(`${imagesPath(dashboardId)}/from-stage`, {
+    method: 'POST', body: JSON.stringify({ stage_id: stageId, path }), headers: { 'Content-Type': 'application/json' }, securityEpoch, cache: 'no-store',
+  })
+  const result = uploaded.safeParse(response)
+  if (!result.success) throw new Error('The picture was saved, but the reply was not understood. Reload and try again.')
+  return result.data
 }

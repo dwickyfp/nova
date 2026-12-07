@@ -59,7 +59,7 @@ describe("Access Control", () => {
   it("keeps the Ranger status with the page, not with one tab", async () => {
     const screen = await mount();
     const status = screen.getByLabelText("Authorization status");
-    await expect.element(status).toHaveTextContent("Ranger healthy");
+    await expect.element(status).toHaveTextContent("Enforcing");
     await expect.element(status).toHaveTextContent("3 changes syncing");
     // The status sits before the tabs and stays put when a tab changes.
     const tabs = screen.getByRole("tablist").element();
@@ -70,21 +70,58 @@ describe("Access Control", () => {
     await expect.element(status).toBeVisible();
   });
 
-  it("explains each tab in plain words", async () => {
+  it("lists rules by kind and opens a new rule from its card", async () => {
     const screen = await mount();
+    // Rules is the first tab: each rule shows its kind as a dot and label.
+    await expect.element(screen.getByRole("button", { name: "nova_sales_orders" })).toBeVisible();
+    await expect.element(screen.getByText("Allow", { exact: true }).first()).toBeVisible();
+    await expect.element(screen.getByText("Mask", { exact: true }).first()).toBeVisible();
+
+    // Selecting a rule opens its details beside the list.
+    await screen.getByRole("button", { name: "nova_mask_phone" }).click();
+    await expect
+      .element(screen.getByRole("complementary", { name: "Rule nova_mask_phone" }))
+      .toBeVisible();
+
+    // The kind filter narrows the list.
+    await screen.getByRole("radio", { name: /Masks/ }).click();
+    await expect.element(screen.getByText("nova_sales_orders")).not.toBeInTheDocument();
+
+    // Each kind card opens step 2 of the New rule dialog with that kind's form.
+    await screen.getByRole("button", { name: /Let a role use a table/ }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "Let a role use a table" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("listitem").filter({ hasText: "Target and roles" }))
+      .toHaveAttribute("aria-current", "step");
+    await expect.element(screen.getByRole("combobox", { name: "Allowed to" })).toHaveTextContent("Read");
+    // Review stays closed until the form names a role and a table.
+    await expect.element(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+    await screen.getByRole("button", { name: "Back" }).click();
+    await expect.element(screen.getByRole("radio", { name: /Let a role use a table/ })).toBeChecked();
+    await screen.getByRole("button", { name: "Cancel" }).click();
+
+    await screen.getByRole("button", { name: /Show only some rows/ }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "Show only some rows" }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Review" })).toBeVisible();
+    await screen.getByRole("button", { name: "Cancel" }).click();
+
+    // New rule starts at the Kind step.
+    await screen.getByRole("button", { name: "New rule" }).click();
+    await expect.element(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await screen.getByRole("radio", { name: /Hide a sensitive column/ }).click();
+    await screen.getByRole("button", { name: "Next" }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "Hide a sensitive column" }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "Cancel" }).click();
+
+    await screen.getByRole("tab", { name: /Roles/ }).click();
     await expect.element(screen.getByText(/A role is a group of people/)).toBeVisible();
     await expect.element(screen.getByText("Sales team in Jakarta")).toBeVisible();
-
-    await screen.getByRole("tab", { name: "Data access" }).click();
-    await expect.element(screen.getByRole("heading", { name: "Let a role use a table" })).toBeVisible();
-    await expect.element(screen.getByRole("heading", { name: "Show a person only some rows" })).toBeVisible();
-    await expect.element(screen.getByRole("heading", { name: "Hide a sensitive column" })).toBeVisible();
-    await expect.element(screen.getByRole("combobox", { name: "Allowed to" })).toHaveTextContent("Read");
-
-    await screen.getByRole("tab", { name: "Policies" }).click();
-    await expect.element(screen.getByText(/Nova writes them for you/)).toBeVisible();
-    await expect.element(screen.getByText("Table access", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Hidden column", { exact: true })).toBeVisible();
   });
 
   it("reads a checked result in words", async () => {
@@ -113,16 +150,20 @@ describe("Access Control", () => {
       await expect.element(choice).not.toBeInTheDocument();
       await expect.element(field).toHaveTextContent(option);
     };
+    await screen.getByRole("radio", { name: "User", exact: true }).click();
     await pick("Person", "ana");
-    await pick("Using role", "SALES_JAKARTA");
+    await pick("Role", "SALES_JAKARTA");
     mocks.get.mockImplementation(async (path: string) =>
       path.endsWith("/tables") ? { tables: ["orders"] } : DATA[path] ?? {});
     await pick("Database", "RETAIL");
     await pick("Table", "orders");
-    await screen.getByRole("button", { name: "Check access" }).click();
+    await screen.getByRole("button", { name: "Check", exact: true }).click();
     await expect.element(screen.getByText("Read", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("All rows")).toBeVisible();
     await expect.element(screen.getByText("phone (show as xxxx)")).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "SALES_JAKARTA can read RETAIL.orders" }))
+      .toBeVisible();
     for (const width of [1280, 390]) {
       await page.viewport(width, 900);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);

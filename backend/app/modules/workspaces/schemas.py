@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class WorkspaceEntry(BaseModel):
@@ -34,6 +34,7 @@ class WorkspaceTreeResponse(BaseModel):
     space: WorkspaceSpace | None = None
     entries: list[WorkspaceEntry]
     open_tabs: list[str] = []
+    pinned_tabs: list[str] = []
     active_tab: str | None = None
     sidebar_collapsed: bool = False
     assistant_collapsed: bool = False
@@ -59,8 +60,17 @@ class WorkspaceSpaceCreate(BaseModel):
 
 
 class WorkspaceShare(BaseModel):
-    role: str = Field(..., min_length=1, max_length=128)
+    """One share: a role, or a person by user name. Exactly one is set."""
+
+    role: str | None = Field(None, min_length=1, max_length=128)
+    user: str | None = Field(None, min_length=1, max_length=128)
     permission: Literal["view", "edit"] = "view"
+
+    @model_validator(mode="after")
+    def _one_principal(self) -> WorkspaceShare:
+        if (self.role is None) == (self.user is None):
+            raise ValueError("Share with one role or one person")
+        return self
 
 
 class WorkspaceSharesUpdate(BaseModel):
@@ -69,6 +79,8 @@ class WorkspaceSharesUpdate(BaseModel):
 
 class WorkspaceFileUpdate(BaseModel):
     content: str
+    #: "astro" when the person accepted an Astro suggestion; the person is still the editor.
+    source: Literal["person", "astro"] = "person"
     database: str | None = None
     schema_name: str | None = Field(None, alias="schema")
     role: str | None = None
@@ -78,6 +90,14 @@ class WorkspaceRenameRequest(BaseModel):
     id: str
     name: str = Field(..., min_length=1, max_length=256)
     parent_path: str | None = None
+
+
+class WorkspaceMoveToSpaceRequest(BaseModel):
+    """Move a file to another workspace the caller can edit."""
+
+    id: str
+    space: str = Field(..., min_length=1, max_length=64)
+    parent_path: str = ""
 
 
 class WorkspaceFileResponse(BaseModel):
@@ -94,6 +114,33 @@ class WorkspaceFileVersion(BaseModel):
     size_bytes: int = 0
     etag: str | None = None
     created_at: datetime | None = None
+    #: Who saved the change that replaced this content, and the role active
+    #: then. Unknown (None) for versions carried over from the earlier store.
+    edited_by: str | None = None
+    edited_role: str | None = None
+    #: The editor's preferred name, shown to members of the workspace only.
+    edited_by_name: str | None = None
+    #: "astro" when the save accepted an Astro suggestion.
+    edit_source: Literal["person", "astro"] = "person"
+
+
+class WorkspaceEvent(BaseModel):
+    """Something that happened in a workspace besides a content save."""
+
+    id: int
+    entry_id: str | None = None
+    event_type: Literal["created", "renamed", "moved", "deleted", "shared", "access", "unshared"]
+    actor: str
+    #: The actor's preferred name, shown to members of the workspace only.
+    actor_name: str | None = None
+    actor_role: str | None = None
+    #: Names and paths (files) or principal and permission (shares).
+    detail: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+class WorkspaceEventsResponse(BaseModel):
+    events: list[WorkspaceEvent]
 
 
 class WorkspaceFileVersionsResponse(BaseModel):
@@ -107,6 +154,7 @@ class WorkspaceFileVersionResponse(BaseModel):
 
 class WorkspaceStateRequest(BaseModel):
     open_tabs: list[str] = []
+    pinned_tabs: list[str] | None = Field(None, max_length=200)
     active_tab: str | None = None
     sidebar_collapsed: bool = False
     assistant_collapsed: bool = False

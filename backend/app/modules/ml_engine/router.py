@@ -29,6 +29,7 @@ from app.modules.ml_engine.schemas import (
     ModelAliasCreate,
     ModelAliasListResponse,
     ModelAliasResponse,
+    ModelDescriptionUpdate,
     ModelDetailResponse,
     ModelListResponse,
     PredictRequest,
@@ -108,6 +109,9 @@ async def train_model(
             feature_columns=req.feature_columns,
             hyperparameters=req.hyperparameters,
             test_size=req.test_size,
+            validation_size=req.validation_size,
+            group_column=req.group_column,
+            metric=req.metric,
             database_name=req.database_name,
             created_by=user["username"],
             username=user["username"],
@@ -326,7 +330,32 @@ async def list_models(
         actor=_actor(user),
         **_tenant_options(user),
     )
+    if models:
+        usage = await ml_engine_service.repository.prediction_usage(
+            [model["model_id"] for model in models], _actor(user)
+        )
+        by_id = {row["model_id"]: row for row in usage}
+        training = await ml_engine_service.repository.training_versions(
+            [model["model_id"] for model in models], _actor(user)
+        )
+        running = {row["model_id"]: row for row in training}
+        models = [
+            {**model, **by_id.get(model["model_id"], {}), **running.get(model["model_id"], {})}
+            for model in models
+        ]
     return {"models": models, "count": len(models)}
+
+
+@router.patch("/models/{model_id}/description", status_code=204)
+async def update_model_description(
+    model_id: str, req: ModelDescriptionUpdate, user: dict = require_user,
+):
+    updated = await ml_engine_service.repository.update_description(
+        _actor(user), model_id, user.get("tenant", "default"),
+        req.description, req.expected_revision,
+    )
+    if not updated:
+        raise HTTPException(409, "The model changed or is unavailable. Refresh the model list.")
 
 
 @router.get("/models/{model_id}", response_model=ModelDetailResponse)
@@ -346,6 +375,13 @@ async def get_model(
     if not result:
         raise HTTPException(status_code=404, detail="Model not found")
     return result
+
+
+@router.get("/models/{model_id}/versions/{version}/lineage")
+async def model_lineage(model_id: str, version: int, user: dict = require_user):
+    from app.modules.intelligence.feature_store import feature_store
+
+    return await feature_store.model_lineage(model_id, version, user)
 
 
 @router.delete("/models/{model_id}", response_model=DeleteModelResponse)

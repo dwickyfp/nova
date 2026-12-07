@@ -14,11 +14,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 from app.core.exceptions import LakeSpaceException
 
 from . import rebind_review
+from .calc import catalog as calculation_catalog
+from .calculated import FUNCTION_RETURNS
+from .calculation_drafts import draft_calculation
 from .contracts.authoring import (
     DashboardDatasetCreate,
     DatasetCreate,
@@ -27,6 +31,13 @@ from .contracts.authoring import (
     DatasetPreview,
     DatasetPreviewRequest,
     DatasetUpdate,
+)
+from .contracts.calculations import (
+    CalculationCheck,
+    CalculationDraft,
+    CalculationDraftRequest,
+    CalculationResult,
+    FunctionDoc,
 )
 from .contracts.charts import ChartDefinition
 from .contracts.commands import (
@@ -46,6 +57,8 @@ from .contracts.http import (
     DocumentSnapshot,
     DocumentSummary,
     EventPage,
+    FavoriteChange,
+    FavoriteDashboards,
     GrantState,
     OperationReceipt,
     RevisionSummary,
@@ -56,6 +69,8 @@ from .document_service import native_document_service as service
 from .documents import Kind
 from .export_schedules import ScheduleRequest
 from .export_schedules import native_export_schedules as schedules
+from .favorites import favorites as favorite_dashboards
+from .favorites import set_favorite
 from .presence import native_presence as presence
 
 logger = logging.getLogger(__name__)
@@ -169,6 +184,21 @@ async def approve_rebind(identity: UUID, window: UUID, revision: int,
     return await rebind_review.review(user, window, identity, revision, body)
 
 
+# Registered before the collection routes so "favorites" is never read as a collection.
+@router.get("/favorites/dashboards", response_model=FavoriteDashboards)
+async def my_favorite_dashboards(user: User) -> Any:
+    """The caller's own starred dashboards; nobody else's list is ever readable."""
+    return await favorite_dashboards(user)
+
+
+@router.put("/favorites/dashboards/{identity}", response_model=FavoriteDashboards)
+async def change_favorite_dashboard(identity: UUID, body: FavoriteChange, user: User) -> Any:
+    if body.favorite:
+        # Starring needs view access; unstarring a dashboard you lost access to is allowed.
+        await service.require_kind(user, identity, KINDS["dashboards"])
+    return await set_favorite(user, identity, body.favorite)
+
+
 @router.get("/{collection}", response_model=list[DocumentSummary])
 async def browse_documents(
     collection: Collection,
@@ -242,6 +272,29 @@ async def query_dataset(
     return await datasets.query(user, identity, body)
 
 
+@router.post("/datasets/{identity}/calculations/check", response_model=CalculationResult)
+async def check_calculation(
+    identity: UUID, body: CalculationCheck, user: User,
+) -> CalculationResult:
+    return await datasets.check_calculation(user, identity, body)
+
+
+@router.post("/datasets/{identity}/calculations/draft", response_model=CalculationDraft)
+async def draft_dataset_calculation(
+    identity: UUID, body: CalculationDraftRequest, user: User,
+) -> CalculationDraft:
+    return await draft_calculation(datasets, user, identity, body)
+
+
+@router.get("/calculations/functions", response_model=list[FunctionDoc])
+async def calculation_functions(user: User) -> list[FunctionDoc]:
+    """The calculation language's functions, for the formula editor's suggestions."""
+    del user
+    return [FunctionDoc.model_validate(
+        {**item, "returns": FUNCTION_RETURNS.get(str(item["name"]), "Any")})
+        for item in calculation_catalog()]
+
+
 @router.patch("/datasets/{identity}/draft", response_model=OperationReceipt)
 async def update_dataset(
     identity: UUID, body: DatasetUpdate,
@@ -266,6 +319,15 @@ async def read_document(
     revision: Annotated[int | None, Query(ge=1, le=MAX_REVISION)] = None,
 ) -> Any:
     document = await service.read(user, identity, draft=draft, revision=revision)
+    if not draft and isinstance(
+        document["definition"], (DashboardDefinition, DashboardDefinitionV2),
+    ):
+        await write_audit_log(
+            event_type="viz", action="VIEW_DASHBOARD", object_type="DASHBOARD",
+            object_name=str(identity), user_name=user["username"], status="SUCCESS",
+            active_role=user.get("active_role"), session_id=user.get("session_id"),
+            security_context_version=user.get("security_context_version"),
+        )
     response.headers["ETag"] = f'"{document["revision"]}"'
     return document
 
@@ -296,6 +358,9 @@ async def apply_operation(
     identity: UUID, body: Operation, user: User, key: Key, revision: Expected
 ) -> Any:
     command_matches(body, key, revision)
+    if body.origin != "person":
+        # Only Astro's own tool, inside the server, marks a change as drafted by Astro.
+        raise HTTPException(status_code=422, detail="A saved change is your own")
     await service.require_kind(user, identity, "dashboard")
     return await service.apply(user, identity, body)
 

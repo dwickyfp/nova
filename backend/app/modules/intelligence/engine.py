@@ -37,6 +37,7 @@ from app.modules.intelligence.contracts import (
     Monitor,
     MonitorConfiguration,
     NewsItem,
+    NewsMeasure,
     Outcome,
     OutcomeLearningRef,
     Record,
@@ -51,6 +52,15 @@ from app.modules.intelligence.engine_repository import intelligence_repository, 
 from app.modules.intelligence.metadata_repository import user_actor
 from app.modules.intelligence.semantic_views import semantic_view_service
 from app.modules.ml_engine.analysis import detect_change, outcome_dimensions
+
+
+def metric_unit(view: dict | None, metric: str) -> str | None:
+    """The unit the active semantic version gives a metric, when it gives one."""
+    try:
+        found = SemanticModelIR.from_ossie((view or {})["definition"]).metric(metric)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (found.unit if found else None) or None
 
 
 async def record_news_item_safely(news, monitor, user: dict) -> None:
@@ -945,6 +955,49 @@ class IntelligenceService:
             "observations", observation, user, _mission, collector=budget.canonicalization,
         )
 
+    async def _related_measures(
+        self, monitor: Monitor, window: Window, user: dict, budget: CycleBudget
+    ) -> list[NewsMeasure]:
+        """Related monitors' numbers for the same window against the week before.
+
+        A related monitor the caller cannot read, or one with too few samples,
+        is left out rather than failing the detection.
+        """
+        measures = []
+        week = timedelta(weeks=1)
+        previous = Window(start=window.start - week, end=window.end - week)
+        for related_id in monitor.related_monitor_ids:
+            try:
+                related = await self.get("monitors", related_id, user, budget=budget)
+                row = await self.authorize_semantic(
+                    related.semantic, user, active=True, budget=budget
+                )
+                observed = await self.observe(related, window, user, budget)
+                baseline = await self.observe(related, previous, user, budget)
+            except HTTPException as exc:
+                if exc.status_code not in {403, 404, 409, 422}:
+                    raise
+                continue
+            if (
+                observed.value is None
+                or baseline.value is None
+                or observed.sample_count is None
+                or baseline.sample_count is None
+                or min(observed.sample_count, baseline.sample_count) < related.minimum_samples
+            ):
+                continue
+            measures.append(
+                NewsMeasure(
+                    monitor_id=related.id,
+                    label=related.name,
+                    unit=metric_unit(row, related.value_column),
+                    before=baseline.value,
+                    after=observed.value,
+                    change=observed.value - baseline.value,
+                )
+            )
+        return measures[:3]
+
     async def run_monitor(
         self, monitor_id: str, window: Window, user: dict, budget: CycleBudget | None = None
     ) -> dict:
@@ -954,7 +1007,7 @@ class IntelligenceService:
             raise HTTPException(
                 status_code=422, detail="Scheduled monitoring needs reviewed counts"
             )
-        await self.authorize_semantic(monitor.semantic, user, active=True, budget=budget)
+        row = await self.authorize_semantic(monitor.semantic, user, active=True, budget=budget)
         if window.end > utc_now() or window.end - window.start != timedelta(
             hours=monitor.window_hours
         ):
@@ -1008,9 +1061,23 @@ class IntelligenceService:
         if prior and [item.digest for item in prior.evidence] == [item.digest for item in evidence]:
             await record_news_item_safely(prior, monitor, user)
             return {"observation_id": current.id, "detection": detection, "news_id": prior.id}
+        unit = metric_unit(row, monitor.value_column)
         news = NewsItem(
             id=dedup,
             dedup_key=dedup,
+            unit=unit,
+            owner=monitor.scope.active_role or None,
+            measures=[
+                NewsMeasure(
+                    monitor_id=monitor.id,
+                    label=monitor.name,
+                    unit=unit,
+                    before=detection["before"],
+                    after=detection["after"],
+                    change=detection["change"],
+                ),
+                *await self._related_measures(monitor, window, user, budget),
+            ],
             scope=Scope.from_user(user),
             monitor_id=monitor.id,
             monitor_revision=monitor.revision,

@@ -142,13 +142,17 @@ class AccessControlMetadataRepository:
 
     async def put_policy_state(
         self, name: str, ranger_result: dict[str, Any], state: ProjectionState, *,
-        expected_revision: int | None,
+        expected_revision: int | None, row_filter_definitions: dict | None = None,
+        mask_definition: dict | None = None,
     ) -> dict[str, Any]:
         desired = json.dumps(ranger_result, sort_keys=True, default=str)
         return await self._put(
             "config_security_policies", "policy_name", name,
             {"ranger_id": ranger_result.get("id"), "ranger_guid": ranger_result.get("guid"),
-             "state": state.value, "desired_hash": hashlib.sha256(desired.encode()).hexdigest()},
+             "state": state.value, "desired_hash": hashlib.sha256(desired.encode()).hexdigest(),
+             **({"mask_definition": Jsonb(mask_definition)} if mask_definition is not None else {}),
+             **({"row_filter_definitions": Jsonb(row_filter_definitions)}
+                if row_filter_definitions is not None else {})},
             expected_revision,
         )
 

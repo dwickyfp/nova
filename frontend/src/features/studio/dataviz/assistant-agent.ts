@@ -1,7 +1,7 @@
 import type { Agent } from "@/features/agents/api";
 
 /**
- * Nova's Dataviz assistant. It is not one of the user's agents and is never
+ * Astro for dashboards (the Dataviz assistant). It is not one of the user's agents and is never
  * chosen: the server assembles it per turn from the open dashboard, the
  * business ontology and what the active role may read
  * (backend/app/modules/agents/dataviz_assistant.py).
@@ -13,7 +13,7 @@ export const DATAVIZ_ASSISTANT: Agent = {
   owner_name: "",
   database_name: null,
   schema_name: null,
-  name: "Nova Dataviz assistant",
+  name: "Astro for dashboards",
   description: "Helps with the dashboards open in Dataviz.",
   avatar: null,
   color: null,

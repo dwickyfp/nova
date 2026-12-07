@@ -368,11 +368,11 @@ def test_protected_sql_binding_masks_request_and_adds_password_policy():
 
     req = QueryRequest(
         sql="CREATE USER 'audit.user' IDENTIFIED BY '<temporary_password>'",
-        temporary_password="private'p\\x",
+        temporary_password="private123'p\\x",
     )
     assert "private" not in repr(req) + req.model_dump_json()
     sql = _bind_temporary_password(req)
-    assert "IDENTIFIED BY 'private\\'p\\\\x'" in sql
+    assert "IDENTIFIED BY 'private123\\'p\\\\x'" in sql
     assert "ALTER USER 'audit.user' REQUIRE PASSWORD CHANGE" in sql
 
 
@@ -390,7 +390,7 @@ def test_protected_input_cannot_be_used_to_echo_password(sql):
     from app.modules.query.router import QueryRequest, _bind_temporary_password
 
     with pytest.raises(HTTPException):
-        _bind_temporary_password(QueryRequest(sql=sql, temporary_password="private-marker"))
+        _bind_temporary_password(QueryRequest(sql=sql, temporary_password="private-marker1"))
 
 
 @pytest.mark.parametrize(
@@ -425,7 +425,7 @@ def test_password_with_escaped_quote_and_semicolon_remains_one_statement():
     sql = _bind_temporary_password(
         QueryRequest(
             sql="CREATE USER 'audit.user' IDENTIFIED BY '<temporary_password>'",
-            temporary_password="private';not a statement\\suffix",
+            temporary_password="private1';not a statement\\suffix",
         )
     )
     statements = split_sql_statements(sql)

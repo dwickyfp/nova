@@ -1,0 +1,310 @@
+{
+  "actions": [],
+  "dashboard_id": "00000000-0000-4000-8000-000000000001",
+  "datasets": [],
+  "description": "",
+  "filters": [],
+  "pages": [
+    {
+      "canvas": {
+        "background": null,
+        "fit": "page",
+        "grid": {
+          "baseline": 8,
+          "columns": 12,
+          "gutter": 16,
+          "margin": 24,
+          "show": true,
+          "snap": true,
+          "snap_to_elements": true
+        },
+        "height": 641,
+        "size": "custom",
+        "width": 1140
+      },
+      "elements": [
+        {
+          "decorative": true,
+          "element_id": "00000000-0000-4000-8000-000000000010",
+          "geometry": {
+            "h": 72,
+            "rotation": 0,
+            "w": 1140,
+            "x": 0,
+            "y": 0
+          },
+          "hidden": false,
+          "kind": "shape",
+          "layer": "background",
+          "locked": true,
+          "name": "Header shape",
+          "shape": "rect",
+          "style": {
+            "fill": {
+              "kind": "solid",
+              "opacity": 100,
+              "token": "brand"
+            },
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          }
+        },
+        {
+          "decorative": true,
+          "element_id": "00000000-0000-4000-8000-000000000011",
+          "geometry": {
+            "h": 72,
+            "rotation": 0,
+            "w": 620,
+            "x": 200,
+            "y": 228
+          },
+          "hidden": false,
+          "kind": "shape",
+          "layer": "behind",
+          "locked": false,
+          "name": "Band \u00b7 Sales flow",
+          "shape": "arrow-chevron",
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          }
+        },
+        {
+          "chart_ref": {
+            "chart_id": "00000000-0000-4000-8000-000000000090",
+            "revision": 3
+          },
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-000000000020",
+          "filters": null,
+          "geometry": {
+            "h": 120,
+            "rotation": 0,
+            "w": 300,
+            "x": 16,
+            "y": 96
+          },
+          "hidden": false,
+          "kind": "visual",
+          "locked": false,
+          "name": "KPI \u00b7 Orders",
+          "overrides": {
+            "palette": null,
+            "show_labels": null,
+            "show_legend": null,
+            "show_title": null
+          },
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          },
+          "title": ""
+        },
+        {
+          "chart_ref": {
+            "chart_id": "00000000-0000-4000-8000-000000000091",
+            "revision": 2
+          },
+          "decorative": false,
+          "element_id": "00000000-0000-4000-8000-000000000021",
+          "filters": null,
+          "geometry": {
+            "h": 120,
+            "rotation": 0,
+            "w": 320,
+            "x": 432,
+            "y": 96
+          },
+          "hidden": false,
+          "kind": "visual",
+          "locked": false,
+          "name": "KPI \u00b7 Net revenue",
+          "overrides": {
+            "palette": null,
+            "show_labels": null,
+            "show_legend": null,
+            "show_title": null
+          },
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          },
+          "title": ""
+        },
+        {
+          "adjust": [
+            30,
+            50
+          ],
+          "decorative": true,
+          "element_id": "00000000-0000-4000-8000-000000000030",
+          "geometry": {
+            "h": 100,
+            "rotation": 0,
+            "w": 320,
+            "x": 176,
+            "y": 106
+          },
+          "hidden": false,
+          "kind": "shape",
+          "layer": "front",
+          "locked": false,
+          "name": "Arrow \u00b7 +6.4% vs LW",
+          "pinned_to": "00000000-0000-4000-8000-000000000020",
+          "shape": "arrow-right",
+          "style": {
+            "fill": {
+              "kind": "solid",
+              "opacity": 100,
+              "token": "chart-1"
+            },
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": {
+              "dash": "solid",
+              "token": "card",
+              "width": 2
+            }
+          },
+          "text": {
+            "runs": [
+              {
+                "kind": "text",
+                "text": "+6.4% vs LW",
+                "weight": null
+              }
+            ]
+          },
+          "text_style": {
+            "align": "center",
+            "size": 13,
+            "token": "card"
+          }
+        },
+        {
+          "adjust": [
+            38,
+            100
+          ],
+          "decorative": true,
+          "element_id": "00000000-0000-4000-8000-000000000031",
+          "geometry": {
+            "h": 56,
+            "rotation": 15,
+            "w": 216,
+            "x": 540,
+            "y": 390
+          },
+          "hidden": false,
+          "kind": "shape",
+          "layer": "front",
+          "locked": false,
+          "name": "Callout \u00b7 Promo week",
+          "shape": "callout-rect",
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          }
+        },
+        {
+          "decorative": true,
+          "element_id": "00000000-0000-4000-8000-000000000040",
+          "geometry": {
+            "h": 90,
+            "rotation": 0,
+            "w": 90,
+            "x": 1022,
+            "y": 302
+          },
+          "hidden": false,
+          "icon": "trending-up",
+          "kind": "icon",
+          "label": "",
+          "layer": "front",
+          "locked": false,
+          "name": "Icon \u00b7 trending-up",
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": null
+          }
+        },
+        {
+          "curve": "arc",
+          "decorative": true,
+          "element_id": "00000000-0000-4000-8000-000000000050",
+          "end": {
+            "element_id": "00000000-0000-4000-8000-000000000021",
+            "kind": "element",
+            "side": "n"
+          },
+          "geometry": {
+            "h": 200,
+            "rotation": 0,
+            "w": 200,
+            "x": 300,
+            "y": 200
+          },
+          "head": "arrow",
+          "hidden": false,
+          "kind": "connector",
+          "label": "drives",
+          "layer": "front",
+          "locked": false,
+          "name": "Connector \u00b7 drives",
+          "start": {
+            "element_id": "00000000-0000-4000-8000-000000000020",
+            "kind": "element",
+            "side": "s"
+          },
+          "style": {
+            "fill": null,
+            "opacity": 100,
+            "padding": 0,
+            "radius": 0,
+            "shadow": "none",
+            "stroke": {
+              "dash": "dash",
+              "token": "foreground",
+              "width": 2
+            }
+          }
+        }
+      ],
+      "mobile": {
+        "hidden": [],
+        "order": []
+      },
+      "page_id": "00000000-0000-4000-8000-000000000002",
+      "tab_order": [],
+      "title": "Funnel"
+    }
+  ],
+  "schema_version": 3,
+  "title": "Shapes on the canvas"
+}

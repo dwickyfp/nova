@@ -618,6 +618,10 @@ class SemanticQueryTool:
                 generation_duration_ms=generation_duration_ms,
                 execution_duration_ms=execution_duration_ms,
             )
+            if failed.engine_error_code is not None:
+                trace["engine_error_code"] = failed.engine_error_code
+            if failed.elapsed_ms > 0:
+                trace["statement_duration_ms"] = failed.elapsed_ms
             trace["error"] = "The generated query failed to run."
             return ToolOutcome(
                 ok=False,
@@ -1675,6 +1679,7 @@ async def _record_usage(
             ],
             time_grain=plan.time.grain if plan.time else None,
             execution_latency_ms=round(duration_ms), succeeded=succeeded, verified_query_id=None,
+            **asked_through(context),
         )
     except Exception as exc:  # noqa: BLE001 - telemetry must not fail a query
         logger.warning("semantic usage telemetry failed: %s", type(exc).__name__)
@@ -1703,6 +1708,27 @@ def _question_from(invocation: ToolInvocation) -> str:
 
 def _context_value(context: Any, name: str) -> Any:
     return getattr(context, name, None)
+
+
+def asked_through(context: Any) -> dict[str, str | None]:
+    """Where a semantic question came from, for "Asked through" (frame 04q).
+
+    A turn asked with a dashboard on screen is ``dashboard`` (its id); a Studio
+    agent's turn is ``chat`` (the agent id); the Astro assistant is ``astro``.
+    Ids only: the Explorer names them again as its caller.
+    """
+    from app.modules.agents.dataviz_assistant import is_dataviz_assistant
+
+    dataviz = _context_value(context, "dataviz")
+    native = dataviz.get("native_dashboard") if isinstance(dataviz, dict) else None
+    if isinstance(native, dict) and native.get("dashboard_id"):
+        return {"asked_via": "dashboard", "asked_via_id": str(native["dashboard_id"])[:128]}
+    agent_id = _context_value(context, "agent_id")
+    if isinstance(agent_id, str) and agent_id and not is_dataviz_assistant(agent_id):
+        return {"asked_via": "chat", "asked_via_id": agent_id[:128]}
+    if _context_value(context, "readable_views") is not None:
+        return {"asked_via": "astro", "asked_via_id": None}
+    return {"asked_via": None, "asked_via_id": None}
 
 
 #: Process-wide instance, registered by ``app.modules.agents.registry``.

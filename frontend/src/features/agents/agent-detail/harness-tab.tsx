@@ -153,7 +153,7 @@ export function AgentHarnessTab({ agentId }: { agentId: string }) {
     <div className="min-w-0 space-y-10">
       <section aria-labelledby="harness-surface-heading" className="space-y-3">
         <div className="space-y-1">
-          <h2 id="harness-surface-heading" className="text-base font-medium">
+          <h2 id="harness-surface-heading" className="type-title-section">
             What shapes this agent
           </h2>
           <p className="text-sm text-muted-foreground">
@@ -193,7 +193,7 @@ function SurfaceSummary({ surface }: { surface: HarnessSurface }) {
   const share = Math.min(100, Math.round((harness_chars / harness_cap) * 100));
   return (
     <div className="space-y-4">
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-xl border">
         <table className="w-full min-w-[34rem] text-sm">
           <caption className="sr-only">Harness components</caption>
           <thead className="bg-muted text-left text-muted-foreground">
@@ -251,7 +251,7 @@ function SurfaceSummary({ surface }: { surface: HarnessSurface }) {
           No problems found.
         </p>
       ) : (
-        <ul className="divide-y rounded-lg border" aria-label="Harness problems">
+        <ul className="divide-y rounded-xl border" aria-label="Harness problems">
           {surface.issues.map((issue, index) => (
             <li key={`${issue.component}-${index}`} className="flex gap-3 px-4 py-2.5">
               <CircleAlert
@@ -335,7 +335,7 @@ function PolicyEditor({ agent, surface }: { agent: Agent; surface: HarnessSurfac
     <section aria-labelledby={`${prefix}-policy`} className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h2 id={`${prefix}-policy`} className="text-base font-medium">
+          <h2 id={`${prefix}-policy`} className="type-title-section">
             Rules it follows
           </h2>
           <p className="max-w-2xl text-sm text-muted-foreground">
@@ -363,7 +363,7 @@ function PolicyEditor({ agent, surface }: { agent: Agent; surface: HarnessSurfac
       {dirty && problems.length > 0 ? (
         <ul
           aria-label="Fix before saving"
-          className="space-y-1 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3"
+          className="space-y-1 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3"
         >
           {problems.map((problem) => (
             <li key={problem} className="flex gap-2 text-sm">
@@ -495,7 +495,7 @@ function PolicyEditor({ agent, surface }: { agent: Agent; surface: HarnessSurfac
 
       <div className="space-y-3">
         <h3 className="text-sm font-medium">Safety rules</h3>
-        <ul className="divide-y rounded-lg border" aria-label="Platform guards">
+        <ul className="divide-y rounded-xl border" aria-label="Platform guards">
           {platformGuards.map((guard) => (
             <li key={guard.rule_id} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
               <StatusBadge tone="info">Platform</StatusBadge>
@@ -505,7 +505,7 @@ function PolicyEditor({ agent, surface }: { agent: Agent; surface: HarnessSurfac
           ))}
         </ul>
         {policy.guards.map((guard, index) => (
-          <fieldset key={index} className="space-y-3 rounded-lg border p-4">
+          <fieldset key={index} className="space-y-3 rounded-xl border p-4">
             <legend className="px-1 text-sm font-medium">
               Guard {guard.rule_id || index + 1}
             </legend>
@@ -687,17 +687,17 @@ function Experiments({ agentId }: { agentId: string }) {
   return (
     <section aria-labelledby={`${prefix}-experiments`} className="space-y-4">
       <div className="space-y-1">
-        <h2 id={`${prefix}-experiments`} className="text-base font-medium">
-          Let Nova try an improvement
+        <h2 id={`${prefix}-experiments`} className="type-title-section">
+          Let LakeSpace try an improvement
         </h2>
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Nova runs your test questions, tries two kinds of change (how the
+          LakeSpace runs your test questions, tries two kinds of change (how the
           agent works, and what it knows about the data), and keeps a change
           only if it helps without breaking any test. The result is saved as a
           draft; nothing is published.
         </p>
       </div>
-      <div className="space-y-4 rounded-lg border p-4">
+      <div className="space-y-4 rounded-xl border p-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor={`${prefix}-version`}>Baseline version</Label>
@@ -819,7 +819,7 @@ function ExperimentCard({
   const status = experimentTone(item);
   const started = item.started_at ? new Date(item.started_at).toLocaleString() : "";
   return (
-    <li className="rounded-lg border">
+    <li className="rounded-xl border">
       <button
         type="button"
         aria-expanded={open}
@@ -894,7 +894,7 @@ function ExperimentDetail({ item }: { item: HarnessExperiment }) {
       {item.edit_rows?.length ? (
         <div className="space-y-2">
           <h3 className="text-sm font-medium">What each candidate changed</h3>
-          <div className="overflow-x-auto rounded-lg border">
+          <div className="overflow-x-auto rounded-xl border">
             <table className="w-full min-w-[40rem] text-sm">
               <thead className="bg-muted text-left text-muted-foreground">
                 <tr>
@@ -907,7 +907,7 @@ function ExperimentDetail({ item }: { item: HarnessExperiment }) {
               </thead>
               <tbody className="divide-y">
                 {item.edit_rows.map((row) => (
-                  <tr key={row.candidate} className={row.adopted ? "bg-surface-1" : ""}>
+                  <tr key={row.candidate} className={row.adopted ? "bg-surface" : ""}>
                     <th scope="row" className="px-3 py-2 text-left font-medium">
                       {CANDIDATE_LABEL[row.candidate]}
                       {row.adopted ? " (adopted)" : ""}
@@ -956,7 +956,7 @@ function ExperimentDetail({ item }: { item: HarnessExperiment }) {
         </p>
       ) : null}
       {item.lesson ? (
-        <div className="space-y-1 rounded-lg border p-3 text-sm">
+        <div className="space-y-1 rounded-xl border p-3 text-sm">
           <p className="font-medium">Lesson recorded</p>
           <p>
             <span className="text-muted-foreground">When </span>
@@ -990,7 +990,7 @@ function Lessons({ agentId }: { agentId: string }) {
   return (
     <section aria-labelledby={`${prefix}-lessons`} className="space-y-3">
       <div className="space-y-1">
-        <h2 id={`${prefix}-lessons`} className="text-base font-medium">
+        <h2 id={`${prefix}-lessons`} className="type-title-section">
           What these tries taught
         </h2>
         <p className="max-w-2xl text-sm text-muted-foreground">
@@ -1010,7 +1010,7 @@ function Lessons({ agentId }: { agentId: string }) {
       ) : items.length === 0 ? (
         <p className="text-sm text-muted-foreground">No lessons yet.</p>
       ) : (
-        <ul className="divide-y rounded-lg border">
+        <ul className="divide-y rounded-xl border">
           {items.map((lesson) => (
             <li key={lesson.id} className="space-y-1.5 px-4 py-3">
               <div className="flex flex-wrap items-center gap-2">

@@ -730,6 +730,11 @@ class _Checker:
             props.get("currency"), Lit
         ):
             raise LayoutError("A currency Metric needs the currency the data states")
+        unit = props.get("delta_unit")
+        if isinstance(unit, Lit) and unit.value == "points" and not (
+            isinstance(fmt, Lit) and fmt.value == "percent"
+        ):
+            raise LayoutError("A Metric delta in points needs the percent format")
 
     @staticmethod
     def _validate(component: str, prop: str, value: Any) -> None:
