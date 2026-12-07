@@ -41,7 +41,7 @@
 | M6-003 pools, quotas, cancellation | Admission, queue timeout, memory and spill caps, statement timeout, cancel by Flight, `CANCEL QUERY`, session close, disconnect | Cancel while a statement waits in the pool queue or plans (`CANCEL QUERY` sees only kept or streaming statements); no load evidence |
 | M6-004 observability | Prometheus on loopback, JSON audit, `SHOW QUERIES` | Trace export; operator dashboard |
 | M6-005 HA/DR | Checkpoint, scratch restore, PG loss, warehouse loss, independent copy, stream cursors | Off-host retention; site loss; owner RPO/RTO |
-| M6-006 benchmarks | Harness only (`backend/tests/benchmark/engine/`) | Signed Track A–D report |
+| M6-006 benchmarks | TPC-H SF1 on the gateway in CI, 22 of 22 queries checked (W5 R14, [BASELINE.md](BASELINE.md#tpc-h-sf1-on-the-gateway-w5-r14)) | The coordinator's sign-off under the owner's delegation |
 | M6-007 data migration and cutover | **Nothing on `main`** for table data (ADR-003 D4) | Export, load, verification, canary, rollback |
 | M6-008 security and supply chain | cargo-deny, SBOM, operator guide | Signoff against the production topology |
 

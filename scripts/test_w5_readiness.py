@@ -219,6 +219,13 @@ class EvidenceTest(unittest.TestCase):
                          (False, "CI ignores it"))
         self.assertTrue(w5.ci_runs("backend/tests/unit/test_y.py", repo, ci)[0])
 
+    def test_a_file_ci_runs_as_a_module_is_run(self):
+        repo = w5.Repo(make_repo(self.root))
+        ci = CI + "      - run: uv run python -m tests.benchmark.engine.test_bench --out x\n"
+        self.assertEqual(w5.ci_runs("backend/tests/benchmark/engine/test_bench.py", repo, ci),
+                         (True, "run as a module in CI"))
+        self.assertFalse(w5.ci_runs("backend/tests/benchmark/engine/test_other.py", repo, ci)[0])
+
     def test_missing_files_functions_and_migrations_are_named(self):
         plan = PLAN.replace(
             "Drills (`test_drills.py`, `test_restore_works`)",

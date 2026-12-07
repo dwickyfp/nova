@@ -112,7 +112,9 @@ impl TableDdl for Recorder {
     }
 
     async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
-        assert_eq!(database, "nova");
+        if database != "nova" {
+            return Ok(vec![]); // `lake` is empty
+        }
         Ok(vec![ObjectInfo {
             schema: "public".into(),
             name: "public".into(),
