@@ -62,6 +62,20 @@ pub enum Object {
     /// `ALL VIEWS IN DATABASE` or `FUTURE VIEWS IN DATABASE`, read from the
     /// policy store: every view of every schema of the database.
     ViewsInDatabase(String),
+    /// `ALL` or `FUTURE` tasks, stages, pipes or dynamic tables in a schema
+    /// (`Some`) or in a whole database (`None`), read from the policy store:
+    /// every object of that kind there, whenever it was created.
+    KindIn(ScopedKind, String, Option<String>),
+}
+
+/// The object kinds an `ALL` or `FUTURE` grant by name covers besides tables
+/// and views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScopedKind {
+    Task,
+    Stage,
+    Pipe,
+    DynamicTable,
 }
 
 /// A row access or masking policy: `CASE WHEN CURRENT_ROLE() ...`.
@@ -374,6 +388,7 @@ impl Governance {
                         | Object::ViewsIn(..)
                         | Object::TablesInDatabase(_)
                         | Object::ViewsInDatabase(_)
+                        | Object::KindIn(..)
                 ) {
                     return Err(refused("ownership is granted on one object at a time"));
                 }
@@ -502,6 +517,7 @@ impl Governance {
                     | Object::ViewsIn(db, _)
                     | Object::TablesInDatabase(db)
                     | Object::ViewsInDatabase(db)
+                    | Object::KindIn(_, db, _)
                     | Object::Table((db, _, _))
                     | Object::Task((db, _, _))
                     | Object::DynamicTable((db, _, _))
@@ -597,7 +613,7 @@ impl Governance {
                     self.has_privilege(role, privilege, object)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
-                ("SELECT", Object::DynamicTable(_)) => self.has_privilege(role, privilege, object),
+                ("SELECT", Object::DynamicTable(_)) => self.held(role, privilege, object),
                 // Reading a table, as `may_read`: granted on the table or on
                 // all tables of its schema.
                 ("SELECT", Object::Table(_)) => {
@@ -607,7 +623,7 @@ impl Governance {
                 // A stage's files: each privilege on its own, or the stage's
                 // ownership.
                 ("USAGE" | "READ" | "WRITE", Object::Stage(_)) => {
-                    self.has_privilege(role, privilege, object)
+                    self.held(role, privilege, object)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
                 ("ALTER" | "DROP" | OWNERSHIP, Object::Stage(_)) => {
@@ -625,7 +641,7 @@ impl Governance {
                     "OPERATE" | "MONITOR",
                     Object::Task(_) | Object::Pipe(_) | Object::DynamicTable(_),
                 ) => {
-                    self.has_privilege(role, privilege, object)
+                    self.held(role, privilege, object)
                         || self.has_privilege(role, OWNERSHIP, object)
                 }
                 (
@@ -684,6 +700,27 @@ impl Governance {
             && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()))
             && (self.has_privilege(role, "SELECT", &Object::Table(table.clone()))
                 || self.tables_in_granted(role, "SELECT", d, s))
+    }
+
+    /// Whether `role` holds `privilege` on a task, stage, pipe or dynamic
+    /// table: granted on the object, or on all objects of its kind in its
+    /// schema or database. Ownership is never granted on a scope.
+    fn held(&self, role: &str, privilege: &str, object: &Object) -> bool {
+        let scoped = match object {
+            Object::Task(t) => Some((ScopedKind::Task, t)),
+            Object::Stage(t) => Some((ScopedKind::Stage, t)),
+            Object::Pipe(t) => Some((ScopedKind::Pipe, t)),
+            Object::DynamicTable(t) => Some((ScopedKind::DynamicTable, t)),
+            _ => None,
+        };
+        self.has_privilege(role, privilege, object)
+            || scoped.is_some_and(|(kind, (d, s, _))| {
+                self.has_privilege(
+                    role,
+                    privilege,
+                    &Object::KindIn(kind, d.clone(), Some(s.clone())),
+                ) || self.has_privilege(role, privilege, &Object::KindIn(kind, d.clone(), None))
+            })
     }
 
     /// Whether `role` holds `privilege` on all tables of schema `d.s`, granted
