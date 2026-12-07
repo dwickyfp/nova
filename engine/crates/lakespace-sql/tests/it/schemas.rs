@@ -507,13 +507,22 @@ fn show_databases_lists_the_empty_databases_a_role_may_use() {
 /// role that owns it, and not to a role that may not use it.
 #[test]
 fn show_schemas_lists_an_empty_schema_to_its_owner() {
-    let names = |role: &str| -> Vec<String> {
-        let (out, _, _) = run(role, "show schemas");
-        let batch = out.unwrap().remove(0);
+    let names = |role: &str, sql: &str| -> Vec<String> {
+        let (out, _, _) = run(role, sql);
+        let batch = arrow::compute::concat_batches(
+            &out.as_ref().unwrap()[0].schema(),
+            out.as_ref().unwrap(),
+        )
+        .unwrap();
         let c = batch.column_by_name("name").unwrap();
         let c = c.as_any().downcast_ref::<StringArray>().unwrap();
         (0..c.len()).map(|i| c.value(i).to_owned()).collect()
     };
-    assert_eq!(names("builder"), ["empty", "public"]);
-    assert_eq!(names("reader"), ["public"]);
+    // `information_schema.schemata` lists what `SHOW SCHEMAS` lists
+    // (NSQL-SHOW-001).
+    let viewed = "select name from information_schema.schemata order by name";
+    assert_eq!(names("builder", "show schemas"), ["empty", "public"]);
+    assert_eq!(names("builder", viewed), ["empty", "public"]);
+    assert_eq!(names("reader", "show schemas"), ["public"]);
+    assert_eq!(names("reader", viewed), ["public"]);
 }

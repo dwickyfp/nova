@@ -510,21 +510,54 @@ pub(crate) fn lower(query: &mut Query, database: &str) -> Result<Vec<InfoRef>> {
 /// Registers the statement's views as `i<N>` of the per-statement schema.
 /// `listed` holds, per view of `found`, the rows the session listed for an
 /// [`InfoView::Objects`] view.
+/// Adds to the schemata `rows` the recorded `schemas` inside `within` they
+/// lack: a schema the role owns or uses is listed while it holds no table
+/// the role reads, by `SHOW SCHEMAS` and `information_schema.schemata`
+/// alike (NSQL-SHOW-001).
+fn add_schemas(rows: &mut Vec<Row>, within: &Within, schemas: &[(String, super::ddl::ObjectInfo)]) {
+    for (database, schema) in schemas {
+        let row = Row {
+            database: database.clone(),
+            schema: None,
+            table: None,
+            name: schema.name.clone(),
+            column: None,
+            owner_role: schema.owner_role.clone(),
+            created_at: schema.created_at.and_then(micros),
+            comment: schema.comment.clone(),
+        };
+        if within.holds(&row)
+            && !rows
+                .iter()
+                .any(|r| r.database == row.database && r.name == row.name)
+        {
+            rows.push(row);
+        }
+    }
+    rows.sort_by(|a, b| (&a.database, &a.name).cmp(&(&b.database, &b.name)));
+}
+
+/// Registers the statement's `information_schema` views. `schemas` are the
+/// recorded schemas the role owns or uses, by database (see [`show`]).
 pub(crate) fn register(
     ctx: &datafusion::prelude::SessionContext,
     found: &[InfoRef],
     tables: &[ListedTable],
     listed: Vec<Option<RecordBatch>>,
+    schemas: &[(String, super::ddl::ObjectInfo)],
 ) -> Result<()> {
     let schema = super::travel::scratch_schema(ctx, CATALOG, SCHEMA);
     for (n, (info, listed)) in found.iter().zip(listed).enumerate() {
         let batch = match (info.view, listed) {
             (InfoView::Tables(view), _) => {
                 let within = Within::Database(info.database.clone());
-                let rows: Vec<Row> = rows(view, tables)
+                let mut rows: Vec<Row> = rows(view, tables)
                     .into_iter()
                     .filter(|r| view == View::Databases || within.holds(r))
                     .collect();
+                if view == View::Schemata {
+                    add_schemas(&mut rows, &within, schemas);
+                }
                 batch(view, &rows)?
             }
             (InfoView::Objects(_), Some(listed)) => listed,
@@ -596,26 +629,7 @@ pub(crate) fn show(
         rows.sort_by(|a, b| a.name.cmp(&b.name));
     }
     if view == View::Schemata {
-        for (database, schema) in schemas {
-            let row = Row {
-                database: database.clone(),
-                schema: None,
-                table: None,
-                name: schema.name.clone(),
-                column: None,
-                owner_role: schema.owner_role.clone(),
-                created_at: schema.created_at.and_then(micros),
-                comment: schema.comment.clone(),
-            };
-            if within.holds(&row)
-                && !rows
-                    .iter()
-                    .any(|r| r.database == row.database && r.name == row.name)
-            {
-                rows.push(row);
-            }
-        }
-        rows.sort_by(|a, b| (&a.database, &a.name).cmp(&(&b.database, &b.name)));
+        add_schemas(&mut rows, &within, schemas);
     }
     if let Some(pattern) = &show.like {
         let names = StringArray::from(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());

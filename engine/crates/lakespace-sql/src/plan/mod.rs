@@ -751,7 +751,12 @@ impl LakeSpaceSession {
         }
         let registered = match self.listed_objects(&infos).await {
             Ok(listed) => match self.readable_tables().await {
-                Ok(tables) => discovery::register(&self.ctx, &infos, &tables, listed),
+                Ok(tables) => match self.info_schemas(&infos).await {
+                    Ok(schemas) => {
+                        discovery::register(&self.ctx, &infos, &tables, listed, &schemas)
+                    }
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             },
             Err(e) => Err(e),
@@ -2182,11 +2187,6 @@ impl LakeSpaceSession {
         &self,
         scope: Option<&crate::ast::Scope>,
     ) -> Result<Vec<(String, ddl::ObjectInfo)>> {
-        let (Some(provider), Some(role), Some(hook)) =
-            (&self.policy, self.role.as_deref(), &self.table_ddl)
-        else {
-            return Ok(vec![]);
-        };
         let databases = match scope {
             None => vec![self.current().0],
             Some(crate::ast::Scope::Database(name)) => match parts(name).as_slice() {
@@ -2195,6 +2195,42 @@ impl LakeSpaceSession {
             },
             Some(crate::ast::Scope::Account) => self.usable_databases().await?,
             Some(_) => return Ok(vec![]),
+        };
+        self.recorded_schemas(databases).await
+    }
+
+    /// The recorded schemas the role owns or uses of the databases whose
+    /// `information_schema.schemata` a statement reads (see
+    /// [`usable_schemas`](Self::usable_schemas)).
+    async fn info_schemas(
+        &self,
+        infos: &[discovery::InfoRef],
+    ) -> Result<Vec<(String, ddl::ObjectInfo)>> {
+        let mut databases: Vec<String> = infos
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.view,
+                    discovery::InfoView::Tables(discovery::View::Schemata)
+                )
+            })
+            .map(|i| i.database.clone())
+            .collect();
+        databases.sort();
+        databases.dedup();
+        self.recorded_schemas(databases).await
+    }
+
+    /// The recorded schemas of `databases` the active role owns or holds
+    /// `USAGE` on, by database.
+    async fn recorded_schemas(
+        &self,
+        databases: Vec<String>,
+    ) -> Result<Vec<(String, ddl::ObjectInfo)>> {
+        let (Some(provider), Some(role), Some(hook)) =
+            (&self.policy, self.role.as_deref(), &self.table_ddl)
+        else {
+            return Ok(vec![]);
         };
         let mut usable = vec![];
         for database in databases {
