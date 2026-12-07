@@ -14,8 +14,9 @@
 # The deployment lives outside Git, in $LAKESPACE_LOCAL_DIR (default
 # ~/.local/share/lakespace/prod-local, mode 700): the rendered compose.yaml,
 # secrets/ (from deploy/production/init-secrets.sh), a local CA for the
-# self-signed edge certificate, local.state (the epoch, deployment ID and
-# image tag) and admin-password (the first administrator's password).
+# self-signed edge certificate, local.state (the epoch, deployment ID, image
+# tag and metadata database name) and admin-password (the first
+# administrator's password).
 # Nothing is ever printed from secrets/.
 #
 # Images come from a run of the Release images workflow (.github/workflows/
@@ -134,6 +135,23 @@ build_images() {
 
 # ── secrets and the rendered file ─────────────────────────────────────
 
+# The metadata database's name, kept for the life of the deployment: a new
+# install creates lakespace_control; a stack whose metadata volume predates
+# the setting keeps nova_control. An upgrade never renames or drops it.
+metadata_database() {
+  local name
+  name=$(state LAKESPACE_METADATA_DATABASE)
+  if [[ -z $name ]]; then
+    if docker volume inspect "${project}_metadata_db" >/dev/null 2>&1; then
+      name=nova_control
+    else
+      name=lakespace_control
+    fi
+    set_state LAKESPACE_METADATA_DATABASE "$name"
+  fi
+  printf '%s' "$name"
+}
+
 init_secrets() {
   # As root in a throwaway container: init-secrets.sh gives each file to its
   # container user, which the host user cannot do. It never replaces a file.
@@ -190,7 +208,7 @@ render() {
     --tag "$tag" --host "$host" --https-port "$https_port" --schema "$schema" \
     --epoch "$(state EPOCH)" --deployment-id "$(state DEPLOYMENT_ID)" \
     --release "$(git -C "$repo" rev-parse HEAD)" --worker "$worker" --cpus "$cpus" \
-    --notebook-proxy-address "$gateway_ip"
+    --notebook-proxy-address "$gateway_ip" --metadata-database "$(metadata_database)"
   chmod 600 "$dir/compose.yaml"
 }
 
@@ -198,7 +216,7 @@ render() {
 
 admin_sql() {
   compose exec -T lakespace-metadata-db sh -ec \
-    'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U lakespace_control_admin -d nova_control -v ON_ERROR_STOP=1 -tA "$@"' sh "$@"
+    'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U lakespace_control_admin -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tA "$@"' sh "$@"
 }
 
 publish_epoch() {
@@ -225,7 +243,7 @@ publish_epoch() {
       admin_sql -c "UPDATE nova_meta.deployment_state SET metadata_epoch='$(state EPOCH)', maintenance=false" >/dev/null
       say "published epoch $(state EPOCH)"
     elif [[ $current != "$(state EPOCH)" ]]; then
-      die "nova_control serves epoch $current, not this deployment's $(state EPOCH)"
+      die "the metadata database serves epoch $current, not this deployment's $(state EPOCH)"
     fi
   fi
 }
@@ -358,8 +376,8 @@ up() {
   command -v docker >/dev/null && command -v python3 >/dev/null || die "docker and python3 are required"
   mkdir -p "$dir" && chmod 700 "$dir"
   if $build; then build_images; else load_images; fi
-  init_secrets
   render
+  init_secrets
   compose up lakespace-config --exit-code-from lakespace-config >/dev/null
   migrate_object_store
   compose up -d --wait lakespace-metadata-db

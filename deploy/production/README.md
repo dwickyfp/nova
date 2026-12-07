@@ -3,8 +3,9 @@
 [`compose.yaml`](compose.yaml) is the single-host production deployment for
 after the W5 cutover. Governed SQL runs on the LakeSpace engine
 (`LAKESPACE_ENGINE=nova`) through `lakespace-gateway`. Polaris is the Iceberg
-catalog, RustFS is the object store, and PostgreSQL 17 holds `nova_control`
-and the engine database. The file has no StarRocks and no Ranger.
+catalog, RustFS is the object store, and PostgreSQL 17 holds the metadata
+database (`lakespace_control`) and the engine database. The file has no
+StarRocks and no Ranger.
 
 The file in Git is a credential-free template. The deployment copy lives
 outside Git, in a directory only the operator can read, next to its
@@ -31,8 +32,8 @@ on a production host: see [Open items](#open-items).
 | `lakespace-frontend` | The single-page app ([`docker/frontend.Dockerfile`](../../docker/frontend.Dockerfile)) | front |
 | `lakespace-web`, `lakespace-query`, `lakespace-proxy` | The API's web and query roles and the MySQL proxy | front, app, egress |
 | `lakespace-scheduler`, `lakespace-*-worker` | The scheduler and one container per worker role | app, egress |
-| `lakespace-metadata-db` | PostgreSQL 17, `nova_control`, TLS only | app |
-| `lakespace-metadata-bootstrap`, `lakespace-metadata-migrate` | One-shot: the `nova_control` logins ([PG_BOOTSTRAP.md](../../docs/architecture/production-refactor/PG_BOOTSTRAP.md)) and its schema ([PG_MIGRATIONS.md](../../docs/architecture/production-refactor/PG_MIGRATIONS.md)) | app |
+| `lakespace-metadata-db` | PostgreSQL 17, the metadata database, TLS only | app |
+| `lakespace-metadata-bootstrap`, `lakespace-metadata-migrate` | One-shot: the metadata database's logins ([PG_BOOTSTRAP.md](../../docs/architecture/production-refactor/PG_BOOTSTRAP.md)) and its schema ([PG_MIGRATIONS.md](../../docs/architecture/production-refactor/PG_MIGRATIONS.md)) | app |
 | `lakespace-redis` | Sessions, caches and wakeups; append-only, no eviction | app |
 | `lakespace-lake`, `lakespace-lake-init` | RustFS, the object store: the lake bucket, the app's bucket and their storage users | app, catalog |
 | `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database | catalog |
@@ -63,6 +64,16 @@ another volume, because some Docker runtimes ignore volume subpaths. A
 deployment that kept its engine certificates under `engine_state/tls` copies
 them into `engine_tls` before the upgrade, or the engine bootstrap issues a
 new set.
+
+A deployment created before `LAKESPACE_METADATA_DATABASE` existed has its
+metadata in `nova_control`. Set that name on the setting's line in the new
+file:
+
+```yaml
+  LAKESPACE_METADATA_DATABASE: &metadata-database nova_control
+```
+
+Its secrets already name that database, and nothing renames it.
 
 Keep the original Compose project name. Each volume declares its physical name from
 that project name and its original suffix. Compare the resolved volume definitions
@@ -112,7 +123,8 @@ environment still holds one exits with code 78 and names the variable.
 | `LAKESPACE_PROXY_TLS_NAMES` | `lakespace-engine-bootstrap` | The names on the MySQL proxy's certificate: replace `__REQUIRED__` with the `PROXY_PUBLIC_HOST` value and the `NOTEBOOK_PROXY_ADDRESS` IP, and keep `host.docker.internal`. `check-compose.py` refuses a file that leaves any out |
 | `NOTEBOOK_PROXY_ADDRESS` | `x-app-environment` | The IP notebook runtimes reach the edge's port 4406 at: Docker's host gateway as a container sees it (`docker run --rm --add-host h:host-gateway alpine getent hosts h`). Not a name: a sandbox's network policy refuses names |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
-| `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (the epoch three times: the app, the outbox worker and `lakespace-engine-bootstrap`, the same value in all three) | `x-app-environment`, `lakespace-outbox-worker`, `lakespace-engine-bootstrap` | The `nova_control` schema revision and the epoch this release serves; the gateway's policy store refuses any other epoch. See [First start](#first-start) |
+| `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (the epoch three times: the app, the outbox worker and `lakespace-engine-bootstrap`, the same value in all three) | `x-app-environment`, `lakespace-outbox-worker`, `lakespace-engine-bootstrap` | The metadata schema revision and the epoch this release serves; the gateway's policy store refuses any other epoch. See [First start](#first-start) |
+| `LAKESPACE_METADATA_DATABASE` | `x-app-environment` (`&metadata-database`) | The metadata database's name, `lakespace_control` by default. Set once: every service that reaches the database, its `POSTGRES_DB` and the connection strings `init-secrets.sh` writes take it from this line, so run `init-secrets.sh` after it is set. A deployment keeps the name it was created with; changing it later does not rename the database. A deployment created before this setting keeps `nova_control` |
 | `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
 | `LAKESPACE_RELEASE` | `lakespace-metadata-migrate` | The release commit, recorded with the schema |
 
@@ -159,12 +171,12 @@ in the deployment's off-host backup: a lost key cannot be recovered.
 | `app_s3_secret_key` | 10001 | The app's storage user `lakespace-app` (its own bucket only) |
 | `opensandbox_api_key` | 10001 | The notebook runtime server's API key |
 | `worker_impersonation_password` | 10001 | **Owner supplies.** The password of `WORKER_IMPERSONATION_USER` |
-| `metadata_bootstrap_dsn`, `metadata_role_passwords`, `metadata_migrator_dsn` | 10001 | `nova_control` administration: the bootstrap's DSN and login passwords, and the migrator's DSN |
-| `metadata_policy_store_dsn` | 0 | The engine gateway's `nova_control` login (`nova_meta_engine`) for the policy store; the engine bootstrap writes it into the gateway's configuration |
-| `metadata_login_<role>` | 10001 | One JSON file per workload with only that workload's `nova_control` password |
-| `metadata_tls_ca` | 10001, 644 | The CA that `nova_control` clients verify against |
-| `metadata_tls_cert`, `metadata_tls_key` | 0 | `nova_control`'s server certificate (for `lakespace-metadata-db`) and key |
-| `metadata_admin_password`, `redis_password` | 0 | The `nova_control` superuser and the Redis password |
+| `metadata_bootstrap_dsn`, `metadata_role_passwords`, `metadata_migrator_dsn` | 10001 | Metadata database administration: the bootstrap's DSN and login passwords, and the migrator's DSN |
+| `metadata_policy_store_dsn` | 0 | The engine gateway's metadata login (`nova_meta_engine`) for the policy store; the engine bootstrap writes it into the gateway's configuration |
+| `metadata_login_<role>` | 10001 | One JSON file per workload with only that workload's metadata password |
+| `metadata_tls_ca` | 10001, 644 | The CA that metadata database clients verify against |
+| `metadata_tls_cert`, `metadata_tls_key` | 0 | The metadata database's server certificate (for `lakespace-metadata-db`) and key |
+| `metadata_admin_password`, `redis_password` | 0 | The metadata database's superuser and the Redis password |
 | `catalog_db_admin_password`, `engine_db_owner_password`, `engine_db_app_password` | 0 | The catalog database's admin and the engine database's owner and gateway logins |
 | `polaris_owner_password`, `polaris_app_password`, `polaris_root_secret`, `polaris_token_key`, `polaris_s3_secret_key` | 10020 | Polaris's schema owner, server login, realm root, token signing key and storage user |
 | `lake_root_password` | 10001 | The object store's root login |
@@ -177,7 +189,9 @@ exits with code 78 and names the secret.
 
 ## First start
 
-1. Build and tag the three images for the release and set their tags.
+1. Build and tag the three images for the release and set their tags. Copy
+   the filled-in `compose.yaml` into the deployment directory before the next
+   step: `init-secrets.sh` reads `LAKESPACE_METADATA_DATABASE` from it.
 2. Run `init-secrets.sh`, then replace the three owner-supplied secrets.
    On a deployment created before the engine gateway's login, a rerun adds
    `nova_meta_engine` to `metadata_role_passwords` and writes
@@ -191,7 +205,7 @@ exits with code 78 and names the secret.
 
    The bootstrap provisions the logins first. The migrator then installs the
    schema and leaves the deployment in maintenance with no epoch.
-4. Set `LAKESPACE_METADATA_SCHEMA_VERSION` (the number of `nova_control`
+4. Set `LAKESPACE_METADATA_SCHEMA_VERSION` (the number of metadata
    migrations the image carries) and `LAKESPACE_METADATA_EPOCH` (a new UUID),
    then publish that epoch. A fresh install has nothing to import, so it
    publishes the epoch and opens writes in one journalled step:
@@ -252,7 +266,9 @@ What `up` does:
   (`LAKESPACE_LOCAL_DIR`), mode 700. It holds the rendered `compose.yaml`,
   `secrets/` from `init-secrets.sh` (run as root in a throwaway container),
   `local-ca/` with a local CA and the self-signed edge certificate it
-  signs, `local.state` (image tag, epoch, deployment ID) and
+  signs, `local.state` (image tag, epoch, deployment ID and the metadata
+  database name: `lakespace_control` for a new install, `nova_control` for a
+  stack created before the setting, kept on every upgrade) and
   `admin-password`.
 - The rendered file ([`local/render.py`](local/render.py)) fills every
   `__REQUIRED__`, publishes the edge on `127.0.0.1` only (HTTPS on 8443,
@@ -339,7 +355,7 @@ services after rotation.
 - Acceptance on the production host is part of the W5 go decision.
 - Redis is one instance. The app reads one `REDIS_URL`, so critical state and
   caches cannot be split yet.
-- Backups: `nova_control`, the catalog and engine databases, the lake and
+- Backups: the metadata database, the catalog and engine databases, the lake and
   `secrets/` need off-host copies and a tested restore. That runbook is
   separate.
 

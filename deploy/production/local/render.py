@@ -2,7 +2,7 @@
 
     python3 render.py TEMPLATE OUT --tag TAG --host HOST --https-port PORT \
         --schema N --epoch UUID --deployment-id UUID --release SHA --cpus N \
-        --worker USER --notebook-proxy-address IP
+        --worker USER --notebook-proxy-address IP --metadata-database NAME
 
 Fills every __REQUIRED__ the way an owner would and fits the stack on one
 small machine (a laptop's Docker VM): it caps each service's `cpus` at the
@@ -51,6 +51,7 @@ def render(text: str, args: argparse.Namespace) -> str:
         f"NOTEBOOK_PROXY_ADDRESS: {args.notebook_proxy_address}")
     sub(r"WORKER_IMPERSONATION_USER: __REQUIRED__", f"WORKER_IMPERSONATION_USER: {args.worker}")
     sub(r"WORKER_IMPERSONATION_ROLE: __REQUIRED__", f"WORKER_IMPERSONATION_ROLE: {args.worker}")
+    sub(r"&metadata-database lakespace_control$", f"&metadata-database {args.metadata_database}")
     sub(r'- "443:8443"', f'- "127.0.0.1:{args.https_port}:8443"', 1)
     sub(r'- "4406:4406"', '- "127.0.0.1:4406:4406"', 1)
 
@@ -80,6 +81,7 @@ def main() -> None:
     for name in ("tag", "host", "schema", "epoch", "deployment-id", "release", "worker",
                  "notebook-proxy-address"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--metadata-database", default="lakespace_control")
     parser.add_argument("--https-port", type=int, default=8443)
     parser.add_argument("--cpus", type=float, required=True)
     args = parser.parse_args()
