@@ -85,7 +85,6 @@ markers = [
     "engine_session: uses the real held engine session of a dataset read (connection faked)",
     "engine: requires the real StarRocks/Redis/MinIO stack from docker-compose.test.yml",
     "gateway: requires the lakespace-gateway binary on loopback; no Docker and no StarRocks",
-    "policy_equivalence: Ranger's policy engine (JVM) against nova-policy; no Docker and no StarRocks",
     "functional_sql: exhaustive SQL matrix against explicitly configured LakeSpace proxy and API",
     "slow: excluded from the fast local loop",
     "benchmark: deterministic microbenchmark; offline, no network, no engine",

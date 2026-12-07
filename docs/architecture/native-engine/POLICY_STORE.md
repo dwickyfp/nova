@@ -103,10 +103,6 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   (`lakespace-policy` on the `nova_meta_engine` login) and administrators call
   `policy_store_privileges()`. The ownership actor (`nova-object-ownership`)
   calls `retire_object_privileges`.
-- **Resolving the Ranger plan.** The plan names objects. At apply time each
-  object grant is resolved to the live object's ID in the object catalog;
-  the [D1.7 gate](RANGER_POLICY_MIGRATION.md#apply-and-verify-committed-grants) reads
-  committed grants after apply and compares offline decisions to the Ranger snapshot.
 - **User role grants.** `nova_user_roles.role_name` references `nova_roles`,
   so a user is granted only a role the store has. The migration creates no
   role: once the epoch is published the migrator cannot write the audit log.
@@ -192,6 +188,19 @@ statement before it is stored, and compiles it when it loads it.
   79`). The audit history and the store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_data_policies.py`
   on PG17 in CI's metadata job.
+- **Replacing a policy (0120).** `replace_data_policy(name, kind,
+  definition, arity)` serves `CREATE OR REPLACE`: it creates the policy when
+  the name is free (`created`) and otherwise changes the definition in the
+  same transaction, with its attachments kept (`replaced`). A table is never
+  unfiltered and a column never unmasked while a policy changes, as a detach,
+  drop, create and attach would leave them. A name held by the other kind
+  is `42710`. `arity` is the number of parameters the gateway read from the
+  statement; a replacement that differs from the columns an attachment
+  binds is `42P13`, so the policy must be detached first. 0120 extends the
+  audit trigger to `UPDATE`, recorded as `REPLACE_POLICY` without the body.
+  The web login and the engine's login may call it. Reverse with
+  `rollback/0120_policy_store_replace_data_policy.sql` (`--revert 120`).
+  Tests: `backend/tests/integration/test_metadata_policy_replace_data_policy.py`.
 
 ## App API
 
@@ -429,19 +438,21 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   statement. With the store as the only source of grants (below) the
   gateway serves these reads itself; a provider that does not know them,
   with no policy store, refuses them (fail closed).
-- **Row access and masking policies.** A session runs `CREATE [IF NOT
+- **Row access and masking policies.** A session runs `CREATE [OR REPLACE] [IF NOT
   EXISTS] ROW ACCESS | MASKING POLICY`, `DROP ROW ACCESS | MASKING POLICY
   [IF EXISTS]`, `ALTER TABLE t ADD | DROP ROW ACCESS POLICY p` and `ALTER
   TABLE t ALTER COLUMN c SET | UNSET MASKING POLICY p` against this store
   (`GrantLookup::change_policy`), as the signed-in user and its active role;
   the store decides who may. Names are taken in full (the session's database
-  and schema complete a short one). `CREATE OR REPLACE` of a policy is
-  refused (`LAKESPACE_FEATURE_UNSUPPORTED`): drop it and create it again.
+  and schema complete a short one). `CREATE OR REPLACE` of a policy changes its
+  body in one store transaction and keeps its attachments (0120); a
+  replacement that reads a different number of columns than an attachment
+  binds is refused (`LAKESPACE_DEPENDENT_OBJECTS`): detach it first.
   After a change the gateway reads the store again. With each read the
   gateway compiles the stored policies against each table's live schema, as
   it compiles the governance script's: a query reads the branches of the
-  active role and every role it inherits, and the most restrictive wins
-  (RANGER_POLICY_MIGRATION.md). A table whose policy does not compile, or
+  active role and every role it inherits, and the most restrictive wins.
+  A table whose policy does not compile, or
   whose schema cannot be read, is refused to every role
   (`LAKESPACE_PERMISSION_DENIED`) until it does; other tables are not
   affected. A table with a row access policy or a mask on the same column in

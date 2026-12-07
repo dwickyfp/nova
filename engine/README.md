@@ -78,8 +78,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   the process before it listens, as does any unknown setting: there is no
   setting that turns policy off.
 - `governance` names a LakeSpace governance script instead: roles, role and
-  privilege grants, and row access and masking policies, such as the Ranger
-  migration plan (`docs/architecture/native-engine/RANGER_POLICY_MIGRATION.md`).
+  privilege grants, and row access and masking policies.
   It is refused beside `policy_store`, which is then the only source of
   grants: roles keep only names, for service principals, and users have no
   roles in the file (`docs/architecture/native-engine/POLICY_STORE.md`).

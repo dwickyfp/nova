@@ -188,6 +188,7 @@ jobs:
               "tests/integration/test_metadata_policy_user_roles.py",
               "tests/integration/test_metadata_policy_grant_login.py",
               "tests/integration/test_metadata_policy_data_policies.py",
+              "tests/integration/test_metadata_policy_replace_data_policy.py",
               "tests/integration/test_metadata_policy_engine_login.py",
               "tests/integration/test_metadata_workspace_objects.py",
               "tests/integration/test_metadata_workspace_files.py",
@@ -826,8 +827,7 @@ jobs:
   gateway-e2e:
     # W2 exit: Studio's and Dataviz's query path on the LakeSpace engine, set inside
     # the test only, against the lakespace-gateway binary built from this commit.
-    # Also the policy equivalence check (ADR-003 D1.7). No Docker and no
-    # StarRocks. The product engine stays StarRocks until W5.
+    # No Docker and no StarRocks.
     name: LakeSpace gateway end to end
     needs: [changes]
     if: (needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true') && needs.changes.outputs.full == 'true'
@@ -848,26 +848,15 @@ jobs:
         with:
           workspaces: engine -> target
 
-      - name: Build lakespace-gateway and the policy decisions runner
+      - name: Build lakespace-gateway
         working-directory: engine
-        run: |
-          cargo build --locked -p lakespace-gateway --bin lakespace-gateway
-          cargo build --locked -p lakespace-policy --example policy_decisions
+        run: cargo build --locked -p lakespace-gateway --bin lakespace-gateway
 
-      # The policy equivalence check (ADR-003 D1.7) runs Ranger's own policy
-      # engine in a JVM: no Ranger admin, no StarRocks, no Docker.
-      - name: JDK 17 for Ranger's policy engine
+      - name: JDK 17 for Connector/J
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Restore Maven and the Ranger jars
-        id: ranger-tools
-        uses: actions/cache/restore@v4
-        with:
-          path: engine/.tools
-          key: ranger-tools-${{ hashFiles('engine/fixtures/ranger-java/pom.xml', 'engine/fixtures/ranger-oracle.sh') }}-mvn-3.9.11
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -979,17 +968,6 @@ jobs:
           export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
           uv run pytest tests/integration/test_proxy_gateway_e2e.py -m "gateway and metadata_pg" -v -rs
 
-      - name: Ranger decisions after applying grants to PostgreSQL 17
-        working-directory: backend
-        env:
-          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
-        run: |
-          LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
-          export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
-          uv run pytest tests/integration/test_ranger_applied_gate.py -m "metadata_pg and policy_equivalence" -v -rs --junitxml="$RUNNER_TEMP/ranger-applied.xml"
-          python -c 'import sys, xml.etree.ElementTree as E; s=E.parse(sys.argv[1]).find("testsuite"); assert int(s.attrib["tests"]) > 0 and s.attrib["skipped"] == "0"' "$RUNNER_TEMP/ranger-applied.xml"
-
       - name: Tear down PostgreSQL
         if: always()
         run: docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" down -v || true
@@ -1000,32 +978,6 @@ jobs:
         with:
           name: gateway-e2e-logs
           path: ${{ runner.temp }}/gateway-logs
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: Policy equivalence (Ranger's policy engine against lakespace-policy)
-        working-directory: backend
-        env:
-          LAKESPACE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-          LAKESPACE_POLICY_DECISIONS_BIN: ${{ github.workspace }}/engine/target/debug/examples/policy_decisions
-          LAKESPACE_RANGER_ORACLE: ${{ github.workspace }}/engine/fixtures/ranger-oracle.sh
-          LAKESPACE_POLICY_EQUIVALENCE_SEEDS: "200"
-          LAKESPACE_EQUIVALENCE_REPORT: ${{ github.workspace }}/backend/policy-equivalence.json
-        run: uv run pytest tests/policy_equivalence -m policy_equivalence -v -rs
-
-      - name: Save Maven and the Ranger jars
-        if: always() && steps.ranger-tools.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: engine/.tools
-          key: ranger-tools-${{ hashFiles('engine/fixtures/ranger-java/pom.xml', 'engine/fixtures/ranger-oracle.sh') }}-mvn-3.9.11
-
-      - name: Upload the policy equivalence report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: policy-equivalence
-          path: backend/policy-equivalence.json
           retention-days: 7
           if-no-files-found: ignore
 
@@ -1125,7 +1077,7 @@ jobs:
             echo "LAKESPACE_ASSERTION_SIGNING_KEY=$signing_key"
             echo "LAKESPACE_ASSERTION_KEY_ID=compose-ci"
             # Unselected services of the file still need their values to parse.
-            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY RANGER_ADMIN_PASSWORD LAKESPACE_OPENSANDBOX_API_KEY; do
+            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY LAKESPACE_OPENSANDBOX_API_KEY; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
           } 2>&1 >> "$GITHUB_ENV" | cat

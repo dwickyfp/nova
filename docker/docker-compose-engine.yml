@@ -1,43 +1,32 @@
 # ═══════════════════════════════════════════════════════════════════
-# LakeSpace Engine — Docker Compose
-# Patched StarRocks 4.1.4 + Apache Ranger 2.9.0 + MinIO + Redis
+# LakeSpace Engine — Docker Compose (development)
+# LakeSpace gateway + Polaris catalog + MinIO + Redis
 # ═══════════════════════════════════════════════════════════════════
 #
 # Services:
 #   - minio:          S3-compatible object storage (port 9000/9001)
 #   - minio-init:     Auto-creates buckets + service account
 #   - redis:          Session store + cache (port 6379)
-#   - starrocks-fe:   StarRocks Frontend (no host ports: 8030 HTTP, 9020 RPC,
-#                     9030 MySQL and 9408 Arrow Flight stay on the Docker network)
-#   - starrocks-be:   StarRocks Backend (port 8040 HTTP)
-#   - starrocks-init: Auto-creates NOVA_SYSTEM + admin + ACCOUNTADMIN
-#   - kafka, iceberg-rest, iceberg-minio-init: StarRocks compat test
+#   - kafka, iceberg-rest, iceberg-minio-init: compatibility test
 #     fixtures, profile `starrocks-compat` only
 #     (docs/architecture/starrocks-compat/INFRA.md)
 #   - lakespace-gateway, lakespace-polaris, lakespace-catalog-db, lakespace-lake and their
-#     one-shot setup: the Rust engine, profile `lakespace-engine` only
-#     (docker/lakespace-engine/README.md). StarRocks stays the default engine.
+#     one-shot setup: the LakeSpace engine, profile `lakespace-engine`
+#     (docker/lakespace-engine/README.md)
 #
 # Quick Start:
 #   cp .env.example .env
-#   docker compose -f docker-compose-engine.yml up -d
+#   docker compose -f docker-compose-engine.yml --profile lakespace-engine up -d
 #
 # Access:
-#   StarRocks FE:    not published; clients use the LakeSpace MySQL proxy or API
-#   StarRocks BE:    http://localhost:8040
 #   MinIO Console:   http://localhost:9001  (see MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
 #   MinIO API:       http://localhost:9000
-#   MySQL proxy:     mysql -h localhost -P 4406 -u nova_admin -p
+#   MySQL proxy:     mysql -h localhost -P 4406 -u <user> -p
 #   Redis:           redis-cli -h localhost -p 6379 -a novaredis
 #
 # Auth Model:
-#   root       → empty password, Docker internal only (NOT exposed externally)
-#   nova_admin → default '!1password' (docker/init-nova.sql); change it after first login
-#   All login users ARE StarRocks users (no separate user table)
-#
-# NOVA_SYSTEM tables are grouped by prefixes because StarRocks namespaces
-# objects as catalog.database.table and does not provide nested schemas:
-#   CONFIG_*, ML_*, AUDIT_*, STAGE_*, LINEAGE_*, QUALITY_*, USAGE_*
+#   Users, roles and grants are in the LakeSpace user and policy stores
+#   (PostgreSQL nova_control); the gateway governs every query from them.
 # ═══════════════════════════════════════════════════════════════════
 
 name: docker
@@ -60,26 +49,15 @@ services:
       dockerfile: docker/backend.Dockerfile
     container_name: lakespace-backend
     depends_on:
-      starrocks-init:
-        condition: service_completed_successfully
-      ranger-bootstrap:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       minio:
         condition: service_healthy
     environment:
-      STARROCKS_HOST: starrocks-fe
-      STARROCKS_FE_MYSQL_PORT: 9030
       REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY: ${MINIO_ACCESS_KEY:-nova}
       S3_SECRET_KEY: ${MINIO_SECRET_KEY:-novasecret}
-      RANGER_ADMIN_URL: http://ranger-admin:6080
-      RANGER_SERVICE_NAME: ${RANGER_SERVICE_NAME:-nova_starrocks}
-      RANGER_USERNAME: admin
-      RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
-      RANGER_TLS_VERIFY: "false"
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml
@@ -120,26 +98,15 @@ services:
       retries: 3
       start_period: 60s
     depends_on:
-      starrocks-init:
-        condition: service_completed_successfully
-      ranger-bootstrap:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       minio:
         condition: service_healthy
     environment:
-      STARROCKS_HOST: starrocks-fe
-      STARROCKS_FE_MYSQL_PORT: 9030
       REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY: ${MINIO_ACCESS_KEY:-nova}
       S3_SECRET_KEY: ${MINIO_SECRET_KEY:-novasecret}
-      RANGER_ADMIN_URL: http://ranger-admin:6080
-      RANGER_SERVICE_NAME: ${RANGER_SERVICE_NAME:-nova_starrocks}
-      RANGER_USERNAME: admin
-      RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
-      RANGER_TLS_VERIFY: "false"
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml
@@ -248,113 +215,6 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 
-  ranger-solr:
-    logging: *default-logging
-    image: apache/ranger-solr:${RANGER_VERSION:-2.9.0}
-    container_name: lakespace-ranger-solr
-    command: solr-precreate ranger_audits /opt/solr/server/solr/configsets/ranger_audits/
-    ports:
-      - "127.0.0.1:${RANGER_SOLR_PORT:-8983}:8983"
-    volumes:
-      - ranger_solr_data:/var/solr
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8983/solr/ranger_audits/admin/ping >/dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-    networks:
-      - lakespace
-
-  ranger-db:
-    logging: *default-logging
-    image: apache/ranger-db:${RANGER_VERSION:-2.9.0}
-    container_name: lakespace-ranger-db
-    environment:
-      POSTGRES_PASSWORD: ${RANGER_DB_PASSWORD:-rangerR0cks!}
-      RANGER_DB_USER: rangeradmin
-      RANGER_DB_PASSWORD: ${RANGER_DB_PASSWORD:-rangerR0cks!}
-    volumes:
-      - ranger_db_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "su -c 'pg_isready -q' postgres"]
-      interval: 10s
-      timeout: 3s
-      retries: 30
-    networks:
-      - lakespace
-
-  ranger-admin:
-    logging: *default-logging
-    image: apache/ranger:${RANGER_VERSION:-2.9.0}
-    container_name: lakespace-ranger-admin
-    hostname: ranger-admin
-    entrypoint: ["/bin/bash", "/opt/lakespace/ranger-admin-start.sh"]
-    volumes:
-      - ./ranger/admin-start.sh:/opt/lakespace/ranger-admin-start.sh:ro
-    depends_on:
-      ranger-db:
-        condition: service_healthy
-      ranger-solr:
-        condition: service_healthy
-    environment:
-      POSTGRES_PASSWORD: ${RANGER_DB_PASSWORD:-rangerR0cks!}
-      RANGER_ADMIN_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
-      RANGER_DB_USER: rangeradmin
-      RANGER_DB_PASSWORD: ${RANGER_DB_PASSWORD:-rangerR0cks!}
-    ports:
-      - "127.0.0.1:${RANGER_ADMIN_PORT:-6080}:6080"
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -u \"admin:$${RANGER_ADMIN_PASSWORD}\" http://localhost:6080/service/public/v2/api/service >/dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 60
-      start_period: 60s
-    networks:
-      - lakespace
-      - ranger-policy
-
-  ranger-policy-proxy:
-    logging: *default-logging
-    build:
-      context: ..
-      dockerfile: docker/ranger/policy-proxy.Dockerfile
-    container_name: lakespace-ranger-policy-proxy
-    depends_on:
-      ranger-admin:
-        condition: service_healthy
-    environment:
-      RANGER_ADMIN_URL: http://ranger-admin:6080
-      RANGER_USERNAME: admin
-      RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
-    expose:
-      - "6081"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:6081/healthz', timeout=2).read()"]
-      interval: 10s
-      timeout: 3s
-      retries: 10
-    networks:
-      - ranger-policy
-
-  ranger-bootstrap:
-    logging: *default-logging
-    build:
-      context: ..
-      dockerfile: docker/ranger/bootstrap.Dockerfile
-    container_name: lakespace-ranger-bootstrap
-    depends_on:
-      ranger-admin:
-        condition: service_healthy
-    environment:
-      RANGER_ADMIN_URL: http://ranger-admin:6080
-      RANGER_USERNAME: admin
-      RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
-      RANGER_SERVICE_NAME: ${RANGER_SERVICE_NAME:-nova_starrocks}
-    restart: "no"
-    networks:
-      - lakespace
-
   # ── MinIO (S3-compatible object storage) ──────────────────────────
   minio:
     logging: *default-logging
@@ -460,102 +320,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-    networks:
-      - lakespace
-
-  # ── StarRocks FE (Frontend — query, metadata, auth) ──────────────
-  starrocks-fe:
-    logging: *default-logging
-    build:
-      context: ..
-      dockerfile: docker/ranger/starrocks-fe.Dockerfile
-      args:
-        STARROCKS_VERSION: 4.1.4
-        STARROCKS_COMMIT: 4a9848edf03f5c936dac664b2d52527f48e72eb0
-    container_name: lakespace-starrocks-fe
-    hostname: starrocks-fe
-    depends_on:
-      ranger-bootstrap:
-        condition: service_completed_successfully
-      ranger-policy-proxy:
-        condition: service_healthy
-    # No host ports. The FE HTTP API (8030, including its SQL endpoint), RPC
-    # port (9020, rpc_port in fe.conf) and Arrow Flight (9408) would bypass
-    # LakeSpace's guards, role rules and audit, and root bypasses Ranger there.
-    # Services reach the FE on the Docker network; people go through LakeSpace.
-    environment:
-      TZ: ${TZ:-Asia/Jakarta}
-      HOST_TYPE: FQDN
-      ENV_TYPE: docker_compose_deploy
-      ENABLE_DEBUG_SOCKET: "false"
-      JAVA_OPTS: "-Xmx4g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 --add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED"
-      JAVA_TOOL_OPTIONS: "--add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED"
-    ulimits:
-      nproc:
-        soft: 65535
-        hard: 65535
-      nofile:
-        soft: 655350
-        hard: 655350
-    volumes:
-      - fe_meta:/opt/starrocks/fe/meta
-      - fe_log:/opt/starrocks/fe/log
-      - ./fe.conf:/opt/starrocks/fe/conf/fe.conf:ro
-      - ./ranger/ranger-starrocks-security.xml:/opt/starrocks/fe/conf/ranger-starrocks-security.xml:ro
-      - ./ranger/ranger-starrocks-audit.xml:/opt/starrocks/fe/conf/ranger-starrocks-audit.xml:ro
-    entrypoint: ["/bin/bash", "-c"]
-    command: ["/opt/starrocks/fe_entrypoint.sh starrocks-fe && tail -F /opt/starrocks/fe/log/fe.log"]
-    healthcheck:
-      test: ["CMD", "mysql", "-h", "127.0.0.1", "-P", "9030", "-u", "root", "-e", "SELECT 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 120s
-    networks:
-      - lakespace
-      - ranger-policy
-
-  # ── StarRocks BE (Backend — storage, compute) ────────────────────
-  starrocks-be:
-    logging: *default-logging
-    # Upstream BE plus the bundled JDBC drivers for LakeSpace Catalog connections.
-    build:
-      context: ..
-      dockerfile: docker/starrocks-be.Dockerfile
-      args:
-        STARROCKS_VERSION: 4.1.4
-    container_name: lakespace-starrocks-be
-    hostname: starrocks-be
-    depends_on:
-      starrocks-fe:
-        condition: service_healthy
-    ports:
-      - "8040:8040"   # HTTP API
-      - "9050:9050"   # Heartbeat port
-    environment:
-      TZ: ${TZ:-Asia/Jakarta}
-      HOST_TYPE: FQDN
-      ENV_TYPE: docker_compose_deploy
-      ENABLE_DEBUG_SOCKET: "false"
-    ulimits:
-      nproc:
-        soft: 65535
-        hard: 65535
-      nofile:
-        soft: 655350
-        hard: 655350
-    volumes:
-      - be_storage:/opt/starrocks/be/storage
-      - be_log:/opt/starrocks/be/log
-      - ./be.conf:/opt/starrocks/be/conf/be.conf:ro
-    entrypoint: ["/bin/bash", "-c"]
-    command: ["/opt/starrocks/be_entrypoint.sh starrocks-fe && tail -F /opt/starrocks/be/log/be.log"]
-    healthcheck:
-      test: ["CMD", "curl", "-s", "http://localhost:8040/api/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 120s
     networks:
       - lakespace
 
@@ -709,30 +473,10 @@ services:
     networks:
       - lakespace
 
-  # ── StarRocks Init (auto-create NOVA_SYSTEM + admin) ─────────────
-  starrocks-init:
-    logging: *default-logging
-    image: mysql:8.0
-    container_name: lakespace-starrocks-init
-    depends_on:
-      starrocks-fe:
-        condition: service_healthy
-      starrocks-be:
-        condition: service_healthy
-    entrypoint: ["/bin/bash", "/init-entrypoint.sh"]
-    environment:
-      TZ: ${TZ:-Asia/Jakarta}
-    volumes:
-      - ./init-entrypoint.sh:/init-entrypoint.sh:ro
-      - ./init-nova.sql:/docker-entrypoint-initdb.d/init-nova.sql:ro
-    networks:
-      - lakespace
-
   # ── LakeSpace engine (profile `lakespace-engine`, pre-cutover) ──────────────
   # The Rust gateway with its catalog (Polaris on PostgreSQL 17) and lake
   # (MinIO with STS), from the tested template in engine/catalog-stack.
-  # Opt-in and separate from StarRocks and Ranger, which stay the default
-  # until the W5 cutover. Nothing here is published on a host port: the
+  # Nothing here is published on a host port: the
   # backend reaches the gateway on the Compose network over TLS. Secrets come
   # from the environment; the bootstrap fails without them. See
   # docker/lakespace-engine/README.md.
@@ -911,22 +655,7 @@ services:
 
 networks:
   lakespace:
-  ranger-policy:
-    internal: true
-
 volumes:
-  ranger_solr_data:
-    name: docker_ranger_solr_data
-  ranger_db_data:
-    name: docker_ranger_db_data
-  fe_meta:
-    name: docker_ranger_fe_meta
-  fe_log:
-    name: docker_ranger_fe_log
-  be_storage:
-    name: docker_ranger_be_storage
-  be_log:
-    name: docker_ranger_be_log
   minio_data:
     name: docker_minio_data
   redis_data:
