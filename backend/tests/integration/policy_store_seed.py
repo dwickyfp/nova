@@ -58,10 +58,15 @@ async def own_schema(run: Any, schema: str, role: str = "accountadmin") -> None:
     one schema is keyed by its object ID, which only the gateway resolves.
     The role needs ``USAGE`` and ``CREATE SCHEMA`` on the database first.
     Until the store has the new schema's owner a grant may be refused, so
-    each is retried for a minute."""
+    each is retried for a minute. An accepted grant reaches the gateway's
+    snapshot of the store only at its next reconcile, so this returns once
+    a table can be created in the schema (``run`` must act as ``role``)."""
     await run(f"CREATE SCHEMA IF NOT EXISTS {schema}")
     for privilege in ("USAGE", "CREATE TABLE"):
         await until_accepted(run, f"GRANT {privilege} ON SCHEMA {schema} TO ROLE {role}")
+    probe = f"{schema}.lakespace_grant_probe"
+    await until_accepted(run, f"CREATE TABLE IF NOT EXISTS {probe} (id BIGINT)")
+    await run(f"DROP TABLE {probe}")
 
 
 async def until_accepted(run: Any, sql: str, timeout: float = 60) -> Any:

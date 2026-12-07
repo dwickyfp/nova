@@ -169,7 +169,8 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             await seed.until_accepted(run, f"GRANT USAGE ON SCHEMA {schema} TO ROLE sales_etl")
             await rows(f"CREATE TABLE {table} (id BIGINT NOT NULL, name VARCHAR)")
             cleanup.push_async_callback(rows, f"DROP TABLE {table}")
-            await rows(f"CREATE STAGE {stage}")
+            # The CREATE STAGE grant reaches the gateway at its next reconcile.
+            await seed.until_accepted(rows, f"CREATE STAGE {stage}")
             cleanup.push_async_callback(rows, f"DROP STAGE {stage}")
 
             async def put(row_id: int, name: str) -> str:
