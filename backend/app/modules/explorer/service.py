@@ -518,7 +518,7 @@ class ExplorerService:
     async def get_routine_load_detail(
         self, database: str, name: str, *, user: dict
     ) -> RoutineLoadDetailResponse | None:
-        """A Nova routine load into a table the caller can list, with the engine's view."""
+        """A LakeSpace routine load into a table the caller can list, with the engine's view."""
         from app.modules.routine_load.repository import routine_load_transaction
 
         async with routine_load_transaction(actor_for(user), read_only=True) as repo:
@@ -646,7 +646,7 @@ async def _visible_streams(user: dict, database: str) -> list[dict]:
 
 
 async def _visible_routine_loads(user: dict, database: str, tables: set[str]) -> list[dict]:
-    """Live Nova routine loads into a table of ``database`` the caller can list."""
+    """Live LakeSpace routine loads into a table of ``database`` the caller can list."""
     from app.modules.routine_load.repository import routine_load_transaction
 
     try:

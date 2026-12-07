@@ -124,7 +124,7 @@ class TaskSummary(BaseModel):
 
 
 class StreamSummary(BaseModel):
-    """A Nova stream over a table in this database the caller may read."""
+    """A LakeSpace stream over a table in this database the caller may read."""
 
     name: str
     source: str
@@ -135,7 +135,7 @@ class StreamSummary(BaseModel):
 
 
 class RoutineLoadSummary(BaseModel):
-    """A Nova-managed routine load into a table of this database the caller can see."""
+    """A LakeSpace-managed routine load into a table of this database the caller can see."""
 
     name: str
     table_name: str
