@@ -66,6 +66,14 @@ async def inspect_object(sql, candidate: Candidate, scope: Scope, connection) ->
         )
         return baseline_state(result, identity)
     name = object_name(candidate)
+    if candidate.kind == ActionKind.MATERIALIZED_VIEW and _native():
+        from app.modules.query_autopilot import dynamic_tables
+
+        result = await sql.execute(
+            dynamic_tables.inventory(candidate, scope.database), scope,
+            connection=connection, category="diagnostic",
+        )
+        return dynamic_tables.state(result, candidate)
     database = check_identifier(scope.database, field="database")
     if candidate.kind in {ActionKind.MATERIALIZED_VIEW, ActionKind.REFRESH_POLICY}:
         statement = f"SHOW MATERIALIZED VIEWS FROM `{database}`"
@@ -155,7 +163,14 @@ async def wait_ready(
         raise ValueError("engine_object_not_ready_outcome_uncertain") from None
 
 
-def compensation_sql(candidate: Candidate) -> str:
+def _native() -> bool:
+    from app.modules.query_autopilot.actions import native_structure
+
+    return native_structure()
+
+
+def compensation_sql(candidate: Candidate, *, database: str | None = None) -> str:
+    """The statement that removes the object; ``database`` is the one it was created in."""
     if candidate.kind == ActionKind.RESOURCE_GROUP:
         return f"DROP RESOURCE GROUP `{sandbox_resource_name(candidate)}`"
     if candidate.kind == ActionKind.PLAN_BASELINE:
@@ -164,6 +179,10 @@ def compensation_sql(candidate: Candidate) -> str:
             raise ValueError("baseline_ownership_identity_required")
         return f"DROP BASELINE {identity}"
     name = object_name(candidate)
+    if candidate.kind == ActionKind.MATERIALIZED_VIEW and _native():
+        from app.modules.query_autopilot import dynamic_tables
+
+        return dynamic_tables.drop(candidate, database or candidate.scope.database)
     if candidate.kind == ActionKind.MATERIALIZED_VIEW:
         return f"DROP MATERIALIZED VIEW `{name}`"
     if candidate.kind == ActionKind.ADD_INDEX:

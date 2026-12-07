@@ -3,8 +3,10 @@
 On StarRocks they are StarRocks statements. On the LakeSpace gateway only the
 kinds the LakeSpace dialect has are written, as gateway SQL: ``TABLE_OPTIMIZE``
 (``ALTER TABLE t OPTIMIZE``) and ``SORT_KEY`` (``ALTER TABLE t CLUSTER BY``),
-both recommendations the table's owner runs. Every other kind names the
-StarRocks statement it would need and is refused before any SQL is written.
+both recommendations the table's owner runs, and ``MATERIALIZED_VIEW`` as a
+``CREATE DYNAMIC TABLE`` the owner runs after a sandbox trial
+(``dynamic_tables.py``). Every other kind names the StarRocks statement it
+would need and is refused before any SQL is written.
 """
 
 from __future__ import annotations
@@ -47,12 +49,22 @@ def require_native_action(kind: ActionKind) -> None:
         return
     if kind in _STARROCKS_ONLY:
         raise ValueError(_STARROCKS_ONLY[kind])
-    if kind == ActionKind.MATERIALIZED_VIEW:
-        raise ValueError("LakeSpace does not support CREATE MATERIALIZED VIEW with "
-                         "DISTRIBUTED BY RANDOM and REFRESH MANUAL")
     if kind == ActionKind.REFRESH_POLICY:
         raise ValueError("LakeSpace does not support ALTER MATERIALIZED VIEW REFRESH ASYNC "
                          "or cloning a materialized view with SHOW CREATE")
+
+
+def require_native_apply(kind: ActionKind) -> None:
+    """``require_native_action`` for running the action in production.
+
+    On LakeSpace a materialized-view candidate is a dynamic table that the
+    table owner creates from the reviewed statement; Autopilot does not apply it.
+    """
+    require_native_action(kind)
+    if native_structure() and kind == ActionKind.MATERIALIZED_VIEW:
+        from app.modules.query_autopilot.dynamic_tables import NO_TRANSPARENT_REWRITE
+
+        raise ValueError(NO_TRANSPARENT_REWRITE)
 
 
 def action_sql(
@@ -60,7 +72,7 @@ def action_sql(
 ) -> tuple[str, ...]:
     require_native_action(candidate.kind)
     if native_structure():
-        return gateway_action_sql(candidate, targets=targets)
+        return gateway_action_sql(candidate, targets=targets, sample_sql=sample_sql)
     tables = tuple(quote_path(t) for t in (targets or candidate.targets))
     params = candidate.parameters
     if candidate.kind == ActionKind.STATISTICS:
@@ -156,9 +168,14 @@ def action_sql(
 
 
 def gateway_action_sql(
-    candidate: Candidate, *, targets: tuple[str, ...] | None = None
+    candidate: Candidate, *, targets: tuple[str, ...] | None = None,
+    sample_sql: str | None = None,
 ) -> tuple[str, ...]:
-    """A recommendation as LakeSpace gateway statements, one per target table."""
+    """A recommendation as LakeSpace gateway statements, one per target table.
+
+    A materialized-view candidate is one ``CREATE DYNAMIC TABLE`` over the
+    family's query (``sample_sql``), named in the first target's schema.
+    """
     from app.modules.intelligence.gateway_store import identifier
     from app.modules.query_autopilot import gateway_evidence as gateway
 
@@ -180,4 +197,10 @@ def gateway_action_sql(
             raise ValueError("bounded_cluster_columns_required")
         names = ", ".join(identifier(str(column)) for column in columns)
         return (f"ALTER TABLE {tables[0]} CLUSTER BY ({names})",)
+    if candidate.kind == ActionKind.MATERIALIZED_VIEW:
+        from app.modules.query_autopilot import dynamic_tables
+
+        if sample_sql is None:
+            raise ValueError("replay_sample_required")
+        return (dynamic_tables.recommendation(candidate, sample_sql),)
     raise ValueError("action_requires_supported_owner_adapter")

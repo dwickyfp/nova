@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -14,6 +15,7 @@ from app.modules.query_autopilot.actions import (
     action_sql,
     native_structure,
     require_native_action,
+    require_native_apply,
 )
 from app.modules.query_autopilot.aggregation import aggregate
 from app.modules.query_autopilot.correctness import prove_result
@@ -407,6 +409,8 @@ class AutopilotService:
                 candidate = transition(candidate, State.REJECTED)
             elif operation == "apply" and candidate.state not in {State.APPROVED, State.READY_AUTO}:
                 raise Conflict("candidate_not_ready_to_apply")
+            if operation == "apply":
+                require_native_apply(candidate.kind)
             if operation not in {"experiment", "approve", "reject", "apply"}:
                 raise ValueError("unsupported_operation")
             immediate = operation in {"approve", "reject"}
@@ -1022,6 +1026,13 @@ class AutopilotService:
                 policy_revision=candidate.scope.policy_revision,
             )
             targets = tuple(enrollment.table_mapping[t] for t in candidate.targets)
+            if native_structure() and candidate.kind == "MATERIALIZED_VIEW":
+                return await self.dynamic_table_experiment(
+                    candidate, enrollment, policy, job, sandbox=sandbox, targets=targets,
+                    original=original, replay=replay, control=control, structures=structures,
+                    sample_id=sample_evidence.id,
+                    application_definition_digest=application_definition_digest,
+                )
             trial_candidate = candidate
             refresh_source = None
             resource_source = None
@@ -1548,6 +1559,213 @@ class AutopilotService:
                 "reason": reason,
             }
 
+    async def dynamic_table_experiment(
+        self, candidate: Candidate, enrollment: Enrollment, policy: Policy, job: dict, *,
+        sandbox: Scope, targets: tuple[str, ...], original: str, replay: str, control: str,
+        structures: dict, sample_id: str, application_definition_digest: str,
+    ) -> dict:
+        """Trial a materialized-view candidate as a dynamic table on LakeSpace.
+
+        Everything runs in the sandbox session of the enrollment's execution
+        principal and role. The family is replayed against the base tables,
+        then a ``nova_ap_*`` dynamic table over the same query is created,
+        refreshed and, once published, read in place of the query. The
+        comparison is of the rows as a set: a stored table has no order, and
+        the owner's queries keep their own ``ORDER BY``. The dynamic table is
+        dropped through the verified sandbox cleanup. The reviewed production
+        statement was analyzed in the owner's session before the trial
+        (``application_definition_digest``); Autopilot never applies it.
+        """
+        from app.modules.query_autopilot import dynamic_tables
+
+        trial = candidate.model_copy(update={
+            "targets": targets,
+            "parameters": {"name": "nova_ap_" + digest([candidate.id, job["id"]])[:24]},
+        })
+        name = dynamic_tables.path(trial, sandbox.database)
+        statements = dynamic_tables.trial(name, replay)
+        budget = enrollment.budget
+        async with (
+            self.sql.connection(candidate.scope) as source_conn,
+            self.sql.connection(sandbox, sandbox=True) as connection,
+        ):
+            if (await inspect_object(self.sql, trial, sandbox, connection)).exists:
+                raise ValueError("sandbox_object_already_exists_requires_reconciliation")
+            evidence = EvidenceCollector(self.sql, self.repo, self.payloads)
+            plans: dict[str, Any] = {}
+            owned: dict[str, ObjectState] = {}
+            created = False
+            intent = {
+                "id": job["id"],
+                "candidate_id": candidate.id,
+                "state": "APPLYING",
+                "target": "sandbox",
+                "kind": candidate.kind,
+                "targets": candidate.targets,
+                "snapshot_id": enrollment.snapshot_id,
+                "statement_digests": [digest(statement) for statement in statements],
+                "enrollment_binding": digest(enrollment.model_dump(mode="json")),
+                "trial_candidate": trial.model_dump(mode="json"),
+            }
+
+            async def revalidate() -> bool:
+                current = Enrollment.model_validate(
+                    await self.repo.get("enrollments", enrollment.id)
+                )
+                if (
+                    not current.enabled
+                    or current.version != enrollment.version
+                    or (await self.policy()).version != policy.version
+                ):
+                    return False
+                await self.sql.execute(
+                    "EXPLAIN " + original, candidate.scope, connection=source_conn,
+                    category="diagnostic", max_rows=2000,
+                )
+                return True
+
+            async def snapshot() -> str | None:
+                return await dynamic_tables.snapshot(self.sql, enrollment, sandbox, connection)
+
+            counts: dict[tuple[str, bool], int] = {}
+
+            async def measure(phase: str, is_control: bool) -> Measurement:
+                statement = (control if is_control
+                             else dynamic_tables.read(name) if phase == "after" else replay)
+                result = await self.sql.execute(
+                    statement, sandbox, connection=connection, category="experiment",
+                    max_rows=budget.max_result_rows,
+                )
+                if is_control:
+                    ordered = structures[True].ordered(result.columns, result.rows)
+                else:
+                    if phase == "before":
+                        # Refuses a sample whose ordering ties are not deterministic.
+                        structures[False].ordered(result.columns, result.rows)
+                    ordered = False
+                proof = prove_result(
+                    result.rows, result.column_types, ordered=ordered,
+                    max_rows=budget.max_result_rows, max_bytes=budget.max_result_bytes,
+                    truncated=result.truncated,
+                )
+                key = (phase, is_control)
+                counts[key] = counts.get(key, 0) + 1
+                resource = None
+                if result.engine_query_ids and counts[key] in {
+                    budget.warmups + 1, budget.warmups + budget.repetitions,
+                }:
+                    profile = await evidence.profile(
+                        candidate.family_id, sandbox, result.engine_query_ids[0], connection
+                    )
+                    if profile.availability == Availability.AVAILABLE:
+                        resource = profile.summary.get("facts")
+                return Measurement(
+                    result.engine_roundtrip_ms or result.elapsed_ms, proof, resource=resource,
+                    query_id=result.engine_query_ids[0] if result.engine_query_ids else None,
+                )
+
+            async def apply_trial() -> None:
+                nonlocal created
+                plans["before"] = (await evidence.plan(
+                    candidate.family_id, sandbox, replay, connection)).summary
+                await self.repo.put(
+                    "experiments", job["id"], intent, family_id=candidate.family_id,
+                    cohort_id=candidate.scope.cohort_id, state="APPLYING",
+                )
+                created = True
+                for statement in statements:
+                    await self.sql.execute(
+                        statement, sandbox, connection=connection, category="experiment"
+                    )
+                owned["state"] = await wait_ready(self.sql, trial, sandbox, connection)
+                intent.update(owned_object=asdict(owned["state"]))
+                await self.repo.put(
+                    "experiments", job["id"], {**intent, "state": "APPLIED"},
+                    family_id=candidate.family_id, cohort_id=candidate.scope.cohort_id,
+                    state="APPLIED",
+                )
+                plans["after"] = (await evidence.plan(
+                    candidate.family_id, sandbox, dynamic_tables.read(name), connection)).summary
+
+            async def remove() -> str:
+                if not created:
+                    return "not_required"
+                state = owned.get("state")
+                if state is None:
+                    # Created by this job under a name derived from it, which
+                    # did not exist before; not yet published.
+                    state = await inspect_object(self.sql, trial, sandbox, connection)
+                    if not state.exists:
+                        return "verified_object_absent"
+                return await self.cleanup_trial(trial, state, sandbox, connection, job["id"])
+
+            runner = Experiment(budget, minimum_gain=policy.minimum_gain)
+            try:
+                result = await runner.run(
+                    measure=measure, snapshot=snapshot, apply=apply_trial,
+                    revalidate=revalidate,
+                )
+            except BaseException:
+                # The original failure is reported; the cleanup is best effort
+                # here and otherwise left to the recorded intent's reconciliation.
+                with contextlib.suppress(Exception):
+                    await remove()
+                raise
+            cleanup = await remove()
+            if cleanup not in {"not_required", "verified_object_removed",
+                               "verified_object_absent"}:
+                result = replace(result, status="INCONCLUSIVE", reason=cleanup)
+            if result.status == "SUCCESS" and any(
+                not values.get("resource") for values in (result.before, result.after)
+            ):
+                result = replace(
+                    result, status="INCONCLUSIVE", reason="resource_measurements_unavailable"
+                )
+            result_digest = digest({
+                "measurement": result.binding,
+                "sample": digest(original),
+                "control": digest(control),
+                "enrollment": enrollment.model_dump(mode="json"),
+                "candidate": candidate.binding,
+                "application_definition_digest": application_definition_digest,
+            })
+            await self.repo.put(
+                "experiments",
+                job["id"],
+                {
+                    "id": job["id"],
+                    "sample_id": sample_id,
+                    "application_definition_digest": application_definition_digest,
+                    "candidate_id": candidate.id,
+                    "candidate_binding": candidate.proposal_binding,
+                    "state": result.status,
+                    "result": asdict(result),
+                    "result_digest": result_digest,
+                    "plans": plans,
+                    "plan_diff": plan_diff(plans.get("before", {}), plans.get("after", {})),
+                    "snapshot_id": enrollment.snapshot_id,
+                    "cleanup": cleanup,
+                    "enrollment_binding": digest(enrollment.model_dump(mode="json")),
+                    "trial": "dynamic_table",
+                    "production_apply": "owner_runs_recommendation",
+                    "trial_candidate": trial.model_dump(mode="json"),
+                    "owned_object": asdict(owned["state"]) if owned else None,
+                },
+                family_id=candidate.family_id,
+                cohort_id=candidate.scope.cohort_id,
+                state=result.status,
+            )
+            if result.status == "SUCCESS":
+                candidate = transition(candidate, State.READY_APPROVAL).model_copy(
+                    update={"experiment_id": job["id"], "experiment_digest": result_digest}
+                )
+            else:
+                candidate = transition(
+                    candidate, State.INCONCLUSIVE, reason=result.reason or result.status
+                )
+            await self._candidate(candidate)
+            return {"state": "COMPLETED", "reason": result.reason}
+
     async def owned_refresh_object(self, candidate, scope, connection) -> ObjectState:
         require_native_action(candidate.kind)
         current = await inspect_object(self.sql, candidate, scope, connection)
@@ -1599,7 +1817,7 @@ class AutopilotService:
             ):
                 return "sandbox_cleanup_outcome_uncertain_no_retry"
             await self.sql.execute(
-                compensation_sql(candidate),
+                compensation_sql(candidate, database=sandbox.database),
                 sandbox,
                 connection=connection,
                 category="experiment",
@@ -1663,7 +1881,7 @@ class AutopilotService:
         self, candidate: Candidate, enrollment: Enrollment, policy: Policy, job: dict
     ) -> dict:
         try:
-            require_native_action(candidate.kind)
+            require_native_apply(candidate.kind)
         except ValueError as exc:
             return {"state": "BLOCKED", "reason": str(exc)}
         session = await session_store.get(job.get("actor_session_id", ""))
