@@ -27,7 +27,6 @@ from typing import Protocol
 
 import redis.asyncio as aioredis
 
-from app.core import legacy_redis_keys
 from app.core.redis import SESSION_PREFIX
 from app.core.security import decrypt_password
 
@@ -89,14 +88,9 @@ class SessionCredentialProvider:
 
 
 async def _session_keys(client: aioredis.Redis) -> AsyncIterator[str]:
-    """Every sign-in session, including those written before the R5c rename."""
-    for prefix in (SESSION_PREFIX, legacy_redis_keys.legacy_key(SESSION_PREFIX)):
-        if prefix:
-            async for key in client.scan_iter(match=f"{prefix}*"):
-                if prefix != SESSION_PREFIX:
-                    key = SESSION_PREFIX + _as_str(key)[len(prefix):]
-                    await legacy_redis_keys.adopt(client, key)
-                yield key
+    """Every sign-in session."""
+    async for key in client.scan_iter(match=f"{SESSION_PREFIX}*"):
+        yield key
 
 
 def _as_str(value: object) -> str:

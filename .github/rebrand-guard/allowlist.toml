@@ -172,20 +172,8 @@ pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|\bunevaluat\w*|\bgeneva\b'
 reason = "Ordinary words that contain the letters nova/neva."
 removed_in = "never"
 
-[[paths]]
-glob = "backend/app/core/legacy_redis_keys.py"
-reason = "One-release read of Redis keys written under nova: before R5c, so nobody signs in again."
-removed_in = "R5d"
 
-[[paths]]
-glob = "backend/app/modules/notebooks/runtime/key_sweep.py"
-reason = "One-release startup sweep of the notebook runtime keys written under nova:nb: before R5c."
-removed_in = "R5d"
 
-[[paths]]
-glob = "backend/tests/unit/test_legacy_redis_keys.py"
-reason = "Tests of the one-release R5c key fallback and notebook sweep."
-removed_in = "R5d"
 
 [[paths]]
 glob = "docs/architecture/native-engine/C1_EXIT_REPORT.md"
