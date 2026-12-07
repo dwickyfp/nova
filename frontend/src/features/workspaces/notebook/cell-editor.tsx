@@ -27,14 +27,16 @@ const CODE_LEFT = 56;
 
 export type CellKeyAction = "run" | "run-next" | "run-insert" | "escape";
 
-/** Markdown notes get room for a short paragraph before they grow. */
-function minLinesFor(kind: CellKind): number {
-  return kind === "markdown" ? 4 : 1;
+/**
+ * The editor is as tall as its lines, open or not, so focusing a cell never
+ * moves the page; past MAX_HEIGHT it scrolls inside.
+ */
+function heightFor(source: string): number {
+  return clampHeight(source.split("\n").length * LINE_HEIGHT + PADDING * 2);
 }
 
-function heightFor(source: string, kind: CellKind): number {
-  const lines = Math.max(minLinesFor(kind), source.split("\n").length);
-  return Math.min(MAX_HEIGHT, lines * LINE_HEIGHT + PADDING * 2);
+function clampHeight(contentHeight: number): number {
+  return Math.min(MAX_HEIGHT, Math.max(LINE_HEIGHT + PADDING * 2, contentHeight));
 }
 
 /**
@@ -67,7 +69,7 @@ export function CellEditor({
   // Monaco loads asynchronously: the static preview stays on screen until the
   // editor has painted, so opening a cell never flashes an empty box.
   const [ready, setReady] = useState(false);
-  const [height, setHeight] = useState(() => heightFor(value, kind));
+  const [height, setHeight] = useState(() => heightFor(value));
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const clickPoint = useRef<{ x: number; y: number } | null>(null);
   const editorRef = useRef<MonacoEditor | null>(null);
@@ -122,20 +124,25 @@ export function CellEditor({
     // Kept in state: the Editor re-applies its options prop on every render.
     const measured = editor.getLayoutInfo().lineNumbersWidth;
     setDecorations(Math.max(NUMBERS_WIDTH, measured) + CODE_LEFT - NUMBERS_WIDTH - measured);
-    const minHeight = minLinesFor(kind) * LINE_HEIGHT + PADDING * 2;
     // Resize in the same frame as the keystroke: waiting for a React render
     // lets Monaco scroll the new line into a too-short viewport and then jump
-    // back, which makes Enter feel sticky.
+    // back, which makes Enter feel sticky. editor.layout() can report a new
+    // content height synchronously, so the state is set before it: the
+    // innermost, latest measurement is the one that stays.
     const fit = (contentHeight: number) => {
-      const next = Math.min(MAX_HEIGHT, Math.max(minHeight, contentHeight));
+      const next = clampHeight(contentHeight);
+      setHeight(next);
       const wrapper = wrapperRef.current;
       if (wrapper && wrapper.style.height !== `${next}px`) {
         wrapper.style.height = `${next}px`;
         editor.layout({ width: wrapper.clientWidth, height: next });
       }
-      setHeight(next);
     };
     editor.onDidContentSizeChange((event) => fit(event.contentHeight));
+    // Monaco mounts at a few pixels wide, where word wrap puts every character
+    // on its own line. Lay it out at the cell's width before measuring.
+    const wrapper = wrapperRef.current;
+    if (wrapper) editor.layout({ width: wrapper.clientWidth, height: wrapper.clientHeight });
     fit(editor.getContentHeight());
     const { KeyMod, KeyCode } = monaco;
     editor.addCommand(KeyMod.Shift | KeyCode.Enter, () => keyHandler.current("run-next"));
