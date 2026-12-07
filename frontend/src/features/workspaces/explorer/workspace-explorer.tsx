@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { MembersStrip } from "./members-strip";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -368,7 +368,14 @@ export function WorkspaceExplorer({
   touch = false,
   compact = false,
   onClose,
+  className,
+  style,
+  sectionRef,
 }: {
+  /** Sizing from the panel's split (Database explorer below). */
+  className?: string;
+  style?: CSSProperties;
+  sectionRef?: Ref<HTMLElement>;
   /** The 220 px panel beside a collapsed app sidebar (ws_astro frames): no collapse control. */
   compact?: boolean;
   /** The tablet drawer (frame T3): 44 px header, search and rows, no section controls. */
@@ -663,13 +670,16 @@ export function WorkspaceExplorer({
 
   return (
     <section
+      ref={sectionRef}
       aria-label="Workspace files"
+      style={style}
       className={cn(
         "flex min-h-0 shrink-0 flex-col",
         touch
           ? "flex-1 gap-1 [&_[data-file-tree-row]]:text-foreground [--tree-file-shift:0px] [--tree-indent:18px] [--tree-pad:8px] [--tree-row-h:44px] [&_[data-file-tree-row]]:my-[1.5px] [&_[data-file-tree-row]]:gap-2 [&_[data-file-tree-row]]:rounded-lg [&_[data-file-tree-row]_svg]:size-4 [&_[data-file-tree-row]>svg:first-child]:size-3.5"
           : "gap-1.5 border-b border-border px-2 pt-2 pb-2.5",
         !touch && !collapsed && "max-h-[58%]",
+        className,
       )}
     >
       {touch ? (

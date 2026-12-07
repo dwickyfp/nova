@@ -32,6 +32,13 @@ A few words used on this page:
    **Database explorer** below. Your own files are in **My workspace**. To see
    a workspace someone shared with you, click the workspace name at the top of
    the panel and pick it from the list.
+   To give one section more room, drag the line between them up or down, or
+   click the line and press the Up and Down arrow keys. Double-click the line
+   to go back to the default size. Click **–** in the **Database explorer**
+   header to minimize it: only its name stays at the bottom of the panel and
+   your files use the space. Click **Database explorer** there to bring it
+   back. The panel keeps these choices the next time you sign in on this
+   browser.
 3. Click **Add new** and choose **SQL file**, **Notebook**, or **Folder**. The
    menu shows where the new item goes, for example **In My workspace / reports**.
    The same menu has **Upload files** and **Start from a template**, which
