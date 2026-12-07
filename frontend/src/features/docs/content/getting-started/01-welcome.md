@@ -51,7 +51,7 @@ refuse an action when your role is not allowed to use it.
 | Machine learning | **Entities**, **Feature Store**, **ML Models** | Prepare features and train and use models. |
 | Governance | **Users**, **Roles**, **Data Access**, **Audit** | Manage who can sign in, what each role may see, and review what happened. |
 | Monitor | **Queries**, **Data Loads**, **AI Monitoring**, **Cluster Monitor**, **Production Health** | Follow queries, data loads, AI usage, the cluster, and its health. |
-| Admin | **AI Providers**, **Admin Settings**, **Migration** | Connect AI model providers, change engine settings, and move data in from another system. |
+| Admin | **AI Providers**, **Admin Settings** | Connect AI model providers and change engine settings. |
 | (bottom) | **Docs** | Open this documentation in a new browser tab. |
 
 **Stages** and **Functions** have no item of their own in the sidebar. Open

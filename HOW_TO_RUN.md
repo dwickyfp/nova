@@ -18,7 +18,7 @@ Komponen development:
 
 - Infrastructure: PostgreSQL 17, StarRocks, Ranger, Redis, dan object storage
 - Web API: port `8000`; query API: `8001`; proxy MySQL: `4406`
-- Scheduler serta worker task, ingestion, ML, notebook, automation, Autopilot,
+- Scheduler serta worker task, ML, notebook, automation, Autopilot,
   maintenance, dan outbox berjalan sebagai proses terpisah
 - Frontend React/Vite: port `5173`
 
@@ -272,7 +272,7 @@ yang sama.
 | Query | `LAKESPACE_PROCESS_ROLE=query PROXY_ENABLED=false uvicorn app.main:app --port 8001` | SQL dan route ML; training memakai worker sesuai kontrak eksekusinya. |
 | Proxy MySQL | `python -m app.proxy` | SQL LakeSpace di port 4406. |
 | Scheduler | `python -m app.scheduler` | Reservasi jadwal dan pemeliharaan Streams. |
-| Worker launcher | `python -m app.worker` | Task, ingestion, ML, notebook, automation, Autopilot, maintenance dan outbox. |
+| Worker launcher | `python -m app.worker` | Task, ML, notebook, automation, Autopilot, maintenance dan outbox. |
 
 Perintah masing-masing proses hanya untuk diagnosis atau supervision terpisah;
 `./dev.sh` menjalankannya bersama dengan environment yang sesuai.
@@ -282,7 +282,7 @@ Jika salah satu child keluar, supervisor menghentikan yang lain dan keluar denga
 status gagal. SIGINT/SIGTERM diteruskan; setelah 40 detik child yang belum berhenti
 dihentikan paksa. Setiap role memiliki pool dan event loop sendiri. Untuk container
 atau kapasitas berbeda, gunakan `python -m app.worker --role ROLE`, dengan `ROLE`
-bernilai `task`, `ingestion`, `ml`, `notebook`, `automation`, `autopilot`, `maintenance`, atau `outbox`.
+bernilai `task`, `ml`, `notebook`, `automation`, `autopilot`, `maintenance`, atau `outbox`.
 Role `task` dan `automation` membutuhkan akun impersonasi khusus. Maintenance
 menangani build Search, refresh katalog/News dan pembersihan artifact ML; proses
 HTTP hanya menyimpan permintaan build Search untuk diambil poller.
@@ -292,7 +292,7 @@ CPU, memori, PID, dan waktu shutdown masing-masing. Ini masih konfigurasi develo
 bukan Compose produksi satu file yang ditargetkan refactor. `python -m
 app.worker.health ROLE` memeriksa proses lokal dan freshness heartbeat Redis;
 health ini belum membuktikan recovery job atau readiness semua dependency domain.
-Port metrics: task 9102, ingestion 9105, ML 9106, notebook 9107, automation 9108,
+Port metrics: task 9102, ML 9106, notebook 9107, automation 9108,
 autopilot 9109, maintenance 9110, outbox 9111. Override port memakai `LAKESPACE_METRICS_<SERVICE>_PORT`, misalnya
 `LAKESPACE_METRICS_ML_WORKER_PORT`. Jangan menjalankan supervisor lokal bersamaan
 dengan container worker pada stack yang sama.
@@ -915,15 +915,10 @@ Scheduler dan seluruh worker wajib berjalan untuk flow background; launcher
 memulai semuanya. Perintah individual pada bagian sebelumnya berguna untuk
 diagnosis, bukan pengganti startup harian ini.
 
-Job task memakai PG dan Redis wakeup; job migrasi diklaim dari PG oleh ingestion.
-Penambahan replika harus mengikuti gate claim/fencing dan recovery workload. API menerima
-`POST /api/v1/migration/execute-batch` dengan respons `202` dan ID job; pantau hasil
-per database lewat `GET /api/v1/migration/jobs/{id}`. Pemindahan skema dan data
-berjalan di worker. Jika worker tidak hidup, job tetap menunggu. Pastikan
-backend dan worker memakai nilai
-`FERNET_KEY`, `REDIS_URL`, dan `LAKESPACE_CONFIG_PATH` yang sama. Eksekusi migrasi
-selalu aktif; setiap job tetap meminta konfirmasi nama target dan pengakuan atas
-objek yang tidak dapat dimigrasikan.
+Job task memakai PG dan Redis wakeup.
+Penambahan replika harus mengikuti gate claim/fencing dan recovery workload. Pastikan
+backend dan worker memakai nilai `FERNET_KEY`, `REDIS_URL`, dan
+`LAKESPACE_CONFIG_PATH` yang sama.
 Jika koneksi sumber memakai `secret_ref`, worker juga harus memiliki konfigurasi
 dan akses ke penyedia secret yang sama dengan backend. Worker membuka koneksi
 ke cluster sumber dan menyelesaikan referensi secret saat job berjalan.
@@ -964,7 +959,7 @@ diganti dengan nama barunya. Header respons run Agent sekarang
 `X-LakeSpace-Run-ID`.
 
 Key Redis pindah dari `nova:` ke `lakespace:`. Sesi login, state worksheet,
-data token, sesi delegated dan sesi job ML/migrasi yang dibuat sebelum upgrade
+data token, sesi delegated dan sesi job ML yang dibuat sebelum upgrade
 dipindahkan saat pertama kali dibaca, jadi tidak ada yang perlu login ulang.
 Saat startup, satu proses memegang leader lock dan memindahkan key runtime
 notebook sekali. Web dan worker notebook menunggu sampai pemindahan selesai. Lock, cache dan stream wakeup dibuat ulang dengan nama baru.

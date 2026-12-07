@@ -1,9 +1,6 @@
 - targets: ["host.docker.internal:9102"]
   labels:
     service: lakespace-worker
-- targets: ["host.docker.internal:9105"]
-  labels:
-    service: lakespace-ingestion-worker
 - targets: ["host.docker.internal:9106"]
   labels:
     service: lakespace-ml-worker

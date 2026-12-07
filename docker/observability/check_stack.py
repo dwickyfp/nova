@@ -28,7 +28,6 @@ APP_TARGETS = {
 }
 WORKER_TARGETS = {
     "worker": ("lakespace-worker:9102", 9102),
-    "ingestion-worker": ("lakespace-ingestion-worker:9105", 9105),
     "ml-worker": ("lakespace-ml-worker:9106", 9106),
     "notebook-worker": ("lakespace-notebook-worker:9107", 9107),
     "automation-worker": ("lakespace-automation-worker:9108", 9108),

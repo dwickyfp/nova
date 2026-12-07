@@ -1,5 +1,13 @@
 # Module 28: Migration Connector
 
+> **Removed (historical).** The connector copied a source StarRocks cluster
+> into the StarRocks engine with StarRocks DDL. LakeSpace runs only its own
+> engine (owner decision, 7 December 2026), so the connector, its API, the
+> `ingestion` worker role and the Console **Migration** page were removed in
+> W5 step B1. The `nova_meta_ingestion` login, the `ingestion` durable-job
+> queue name and the `config_migration_*` tables remain in the applied
+> metadata migrations. This page describes the removed module.
+
 > Connect to a source StarRocks cluster, select databases, review a plan,
 > and execute the migration in `lakespace-worker`.
 

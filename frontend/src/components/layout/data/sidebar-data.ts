@@ -1,6 +1,5 @@
 import {
   Activity,
-  ArrowLeftRight,
   Book,
   BookOpen,
   Boxes,
@@ -116,7 +115,6 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'AI Providers', url: '/ai-providers', icon: Cpu },
         { title: 'Admin Settings', url: '/settings', icon: SlidersHorizontal },
-        { title: 'Migration', url: '/migration', icon: ArrowLeftRight },
       ],
     },
   ],

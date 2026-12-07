@@ -21,7 +21,6 @@ import { Route as AuthenticatedBusinessOntologyRouteImport } from './routes/_aut
 import { Route as AuthenticatedDatabaseExplorerRouteImport } from './routes/_authenticated/database-explorer'
 import { Route as AuthenticatedEntitiesRouteImport } from './routes/_authenticated/entities'
 import { Route as AuthenticatedFeatureStoreRouteImport } from './routes/_authenticated/feature-store'
-import { Route as AuthenticatedMigrationRouteImport } from './routes/_authenticated/migration'
 import { Route as AuthenticatedMonitoringRouteRouteImport } from './routes/_authenticated/monitoring/route'
 import { Route as AuthenticatedQueryCostRouteImport } from './routes/_authenticated/query-cost'
 import { Route as AuthenticatedQueryHistoryRouteImport } from './routes/_authenticated/query-history'
@@ -128,11 +127,6 @@ const AuthenticatedFeatureStoreRoute =
     path: '/feature-store',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedMigrationRoute = AuthenticatedMigrationRouteImport.update({
-  id: '/migration',
-  path: '/migration',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
 const AuthenticatedMonitoringRouteRoute =
   AuthenticatedMonitoringRouteRouteImport.update({
     id: '/monitoring',
@@ -386,7 +380,6 @@ export interface FileRoutesByFullPath {
   '/database-explorer': typeof AuthenticatedDatabaseExplorerRoute
   '/entities': typeof AuthenticatedEntitiesRoute
   '/feature-store': typeof AuthenticatedFeatureStoreRoute
-  '/migration': typeof AuthenticatedMigrationRoute
   '/query-cost': typeof AuthenticatedQueryCostRoute
   '/query-history': typeof AuthenticatedQueryHistoryRoute
   '/semantic-views': typeof AuthenticatedSemanticViewsRoute
@@ -438,7 +431,6 @@ export interface FileRoutesByTo {
   '/database-explorer': typeof AuthenticatedDatabaseExplorerRoute
   '/entities': typeof AuthenticatedEntitiesRoute
   '/feature-store': typeof AuthenticatedFeatureStoreRoute
-  '/migration': typeof AuthenticatedMigrationRoute
   '/query-cost': typeof AuthenticatedQueryCostRoute
   '/query-history': typeof AuthenticatedQueryHistoryRoute
   '/semantic-views': typeof AuthenticatedSemanticViewsRoute
@@ -495,7 +487,6 @@ export interface FileRoutesById {
   '/_authenticated/database-explorer': typeof AuthenticatedDatabaseExplorerRoute
   '/_authenticated/entities': typeof AuthenticatedEntitiesRoute
   '/_authenticated/feature-store': typeof AuthenticatedFeatureStoreRoute
-  '/_authenticated/migration': typeof AuthenticatedMigrationRoute
   '/_authenticated/query-cost': typeof AuthenticatedQueryCostRoute
   '/_authenticated/query-history': typeof AuthenticatedQueryHistoryRoute
   '/_authenticated/semantic-views': typeof AuthenticatedSemanticViewsRoute
@@ -553,7 +544,6 @@ export interface FileRouteTypes {
     | '/database-explorer'
     | '/entities'
     | '/feature-store'
-    | '/migration'
     | '/query-cost'
     | '/query-history'
     | '/semantic-views'
@@ -605,7 +595,6 @@ export interface FileRouteTypes {
     | '/database-explorer'
     | '/entities'
     | '/feature-store'
-    | '/migration'
     | '/query-cost'
     | '/query-history'
     | '/semantic-views'
@@ -661,7 +650,6 @@ export interface FileRouteTypes {
     | '/_authenticated/database-explorer'
     | '/_authenticated/entities'
     | '/_authenticated/feature-store'
-    | '/_authenticated/migration'
     | '/_authenticated/query-cost'
     | '/_authenticated/query-history'
     | '/_authenticated/semantic-views'
@@ -796,13 +784,6 @@ declare module '@tanstack/react-router' {
       path: '/feature-store'
       fullPath: '/feature-store'
       preLoaderRoute: typeof AuthenticatedFeatureStoreRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/migration': {
-      id: '/_authenticated/migration'
-      path: '/migration'
-      fullPath: '/migration'
-      preLoaderRoute: typeof AuthenticatedMigrationRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/monitoring': {
@@ -1137,7 +1118,6 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDatabaseExplorerRoute: typeof AuthenticatedDatabaseExplorerRoute
   AuthenticatedEntitiesRoute: typeof AuthenticatedEntitiesRoute
   AuthenticatedFeatureStoreRoute: typeof AuthenticatedFeatureStoreRoute
-  AuthenticatedMigrationRoute: typeof AuthenticatedMigrationRoute
   AuthenticatedQueryCostRoute: typeof AuthenticatedQueryCostRoute
   AuthenticatedQueryHistoryRoute: typeof AuthenticatedQueryHistoryRoute
   AuthenticatedSemanticViewsRoute: typeof AuthenticatedSemanticViewsRoute
@@ -1179,7 +1159,6 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedDatabaseExplorerRoute: AuthenticatedDatabaseExplorerRoute,
   AuthenticatedEntitiesRoute: AuthenticatedEntitiesRoute,
   AuthenticatedFeatureStoreRoute: AuthenticatedFeatureStoreRoute,
-  AuthenticatedMigrationRoute: AuthenticatedMigrationRoute,
   AuthenticatedQueryCostRoute: AuthenticatedQueryCostRoute,
   AuthenticatedQueryHistoryRoute: AuthenticatedQueryHistoryRoute,
   AuthenticatedSemanticViewsRoute: AuthenticatedSemanticViewsRoute,

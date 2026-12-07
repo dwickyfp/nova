@@ -1,4 +1,4 @@
-"""Assistant, access-control, migration and AI-usage metadata on real PG.
+"""Assistant, access-control and AI-usage metadata on real PG.
 
 Owner isolation, append-only retries, CAS one-winner concurrency, workload
 grants, maintenance, maintenance-only legacy import and credential refusal.
@@ -33,7 +33,6 @@ from app.modules.access_control.metadata_repository import (
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.assistant.metadata_repository import AssistantMetadataRepository
 from app.modules.llm_functions.metadata_repository import LLMUsageMetadataRepository
-from app.modules.migration.metadata_repository import MigrationMetadataRepository
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_workspaces import session
 
@@ -41,7 +40,6 @@ pytestmark = pytest.mark.metadata_pg
 SHA = "a" * 64
 REPOSITORIES = {
     "assistant": AssistantMetadataRepository, "access": AccessControlMetadataRepository,
-    "migration": MigrationMetadataRepository,
     "usage": LLMUsageMetadataRepository,
 }
 
@@ -553,88 +551,6 @@ async def test_a_policy_save_that_read_before_another_commit_is_a_conflict(meta)
     assert current["revision"] == 2 and current["definition"]["maximum_cost"] == 11
 
 
-# ── Migration ─────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("secret", [
-    "hunter2", "aws://", "aws://name with space", "vault://kv/db", "password=hunter2",
-])
-async def test_sources_refuse_anything_but_a_secret_reference(meta, secret):
-    with pytest.raises(MetadataIntegrityViolation):
-        async with meta.transaction("migration") as (repo, _):
-            await repo.create_source(name="legacy", host="sr.example", port=9030,
-                                     username="reader", secret_ref=secret)
-    log = await meta.admin("SELECT count(*) AS n FROM nova_meta.audit_log "
-                           "WHERE metadata_table='config_migration_sources'")
-    assert log[0]["n"] == 0
-
-
-async def test_sources_keep_references_and_audit_without_them(meta):
-    references = ("aws://prod/starrocks", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:sr")
-    async with meta.transaction("migration") as (repo, _):
-        for index, ref in enumerate(references):
-            await repo.create_source(name=f"src-{index}", host="sr.example", port=9030,
-                                     username="reader", secret_ref=ref)
-        await repo.create_source(name="no-password", host="sr.example", port=9030,
-                                 username="reader", secret_ref="")
-    with pytest.raises(MetadataConflict):
-        async with meta.transaction("migration") as (repo, _):
-            await repo.create_source(name="src-0", host="x", port=1, username="u",
-                                     secret_ref="")
-    async with meta.transaction("migration", workload="ingestion", name="worker",
-                                service=True) as (repo, _):
-        assert [s["secret_ref"] for s in await repo.get_source("src-0")] == [references[0]]
-    audit = await meta.admin(
-        "SELECT object_name,metadata_key::text AS key FROM nova_meta.audit_log "
-        "WHERE metadata_table='config_migration_sources'")
-    assert len(audit) == 3
-    assert all("aws" not in a["key"] and "aws" not in a["object_name"] for a in audit)
-
-
-async def test_migration_jobs_are_owned_and_lease_fenced(meta):
-    async def submit():
-        async with meta.transaction("migration") as (repo, _):
-            return await repo.create_job(job_id="job-1", operation="assess",
-                                         session_fingerprint="f" * 64, source="src",
-                                         request={"databases": ["sales"]})
-
-    results = await asyncio.gather(*(submit() for _ in range(3)))
-    assert sum(created for _, created in results) == 1
-    with pytest.raises(MetadataIntegrityViolation):
-        async with meta.transaction("migration") as (repo, _):
-            await repo.create_job(operation="execute", session_fingerprint="f", source="src",
-                                  request={"source": {"Password": "hunter2"}})
-    async with meta.transaction("migration", name="bob") as (repo, _):
-        assert await repo.get_job("job-1") is None
-    async with meta.transaction("migration", workload="ingestion", name="worker",
-                                service=True) as (repo, _):
-        assert [job["id"] for job in await repo.queued()] == ["job-1"]
-
-    async def claim():
-        async with meta.transaction("migration", workload="ingestion", name="worker",
-                                    service=True) as (repo, _):
-            return await repo.claim("job-1")
-
-    claims = await asyncio.gather(*(claim() for _ in range(3)))
-    assert sorted(claims, key=lambda c: c or 0) == [None, None, 1]
-    async with meta.transaction("migration", workload="ingestion", name="worker",
-                                service=True) as (repo, _):
-        assert await repo.heartbeat("job-1", generation=2) is False
-        assert await repo.progress("job-1", generation=1, current_database="sales",
-                                   result={"tables": 3}) is True
-        with pytest.raises(ValueError):
-            await repo.finish("job-1", generation=1, status="queued")
-        assert await repo.finish("job-1", generation=1, status="succeeded",
-                                 result={"tables": 4}) is True
-        assert await repo.finish("job-1", generation=1, status="failed") is False
-        assert await repo.prune_completed_reads() == 0  # finished less than a day ago
-    async with meta.transaction("migration") as (repo, _):
-        done = await repo.get_job("job-1")
-        assert done["status"] == "succeeded" and done["finished_at"] is not None
-        assert done["current_database"] is None
-        assert await repo.delete_finished_job("job-1") is True
-
-
 # ── Usage ─────────────────────────────────────────────────────────────────
 
 
@@ -753,10 +669,6 @@ async def test_import_keeps_legacy_rows_only_under_maintenance(meta):
                 "seq,role,content,created_at,feedback) VALUES (%s,'legacy-t','alice',0,'user',"
                 "'old',NULL,'like')", (message_id,))
         await conn.execute(
-            "INSERT INTO nova_meta.config_migration_sources (id,name,host,username,secret_ref) "
-            "VALUES ('src-old','old','h','u','legacy/bare-name'),"
-            "('src-old-2','old','h','u',NULL)")
-        await conn.execute(
             "INSERT INTO nova_meta.config_business_policies (id,revision,definition) VALUES "
             "('default:aaaa',3,'{\"revision\":3}'),('default:bbbb',3,'{\"revision\":3}')")
         await conn.execute(
@@ -768,8 +680,6 @@ async def test_import_keeps_legacy_rows_only_under_maintenance(meta):
             "legacy-1", "legacy-2"]
         row, created = await repo.append_message("legacy-t", role="user", content="new")
         assert created and row["seq"] == 1
-    async with meta.transaction("migration") as (repo, _):
-        assert [s["id"] for s in await repo.get_source("old")] == ["src-old", "src-old-2"]
     with pytest.raises(MetadataConflict):  # an unreconciled source race is not picked
         async with meta.transaction("access", workload="agent") as (repo, _):
             await repo.current_business_policy()
@@ -1022,39 +932,3 @@ async def test_named_mask_preserves_exceptions_and_refuses_stale_edits(meta, mon
         await rules.save_named_mask(security, edit)
     assert len(sent) == 3
 
-
-async def test_migration_cancel_is_role_scoped_audited_and_fences_next_database(meta):
-    async with meta.transaction("migration") as (repo, _):
-        for key in ("queued-cancel", "running-cancel"):
-            await repo.create_job(job_id=key, operation="execute_batch", session_fingerprint="old",
-                                  source="source", request={"databases": ["first", "second"]})
-    for user, role in [("alice", "OPS_ADMIN"), ("bob", "ANALYST")]:
-        async with meta.transaction("migration", name=user, role=role) as (repo, _):
-            assert await repo.request_cancel("queued-cancel") is None
-    async with meta.transaction("migration") as (repo, _):
-        cancelled = await repo.request_cancel("queued-cancel")
-        assert cancelled["status"] == "interrupted" and cancelled["error_code"] == "cancelled"
-    worker = {"workload": "ingestion", "name": "worker", "service": True}
-    async with meta.transaction("migration", **worker) as (repo, _):
-        assert await repo.claim("queued-cancel") is None
-        assert await repo.claim("running-cancel") == 1
-        assert await repo.progress("running-cancel", generation=1, current_database="first",
-                                   result={"results": []})
-    async with meta.transaction("migration", name="admin", role="ACCOUNTADMIN") as (repo, _):
-        running = await repo.request_cancel("running-cancel")
-        assert running["status"] == "running" and running["current_database"] == "first"
-    outcome = {"results": [{"database": "first", "status": "succeeded"}]}
-    async with meta.transaction("migration", **worker) as (repo, _):
-        assert await repo.progress("running-cancel", generation=1, current_database=None,
-                                   result=outcome)
-        assert not await repo.progress("running-cancel", generation=1, current_database="second",
-                                       result=outcome)
-        assert await repo.finish("running-cancel", generation=1, status="interrupted",
-                                 result=outcome, error_code="cancelled")
-    audit = await meta.admin(
-        "SELECT user_name,active_role FROM nova_meta.audit_log WHERE action='MIGRATION_CANCEL' "
-        "ORDER BY object_name",
-    )
-    assert [(r["user_name"], r["active_role"]) for r in audit] == [
-        ("alice", "ANALYST"), ("admin", "ACCOUNTADMIN"),
-    ]

@@ -121,16 +121,6 @@ services:
     networks:
       - lakespace
 
-  lakespace-ingestion-worker:
-    <<: *lakespace-worker
-    command: ["python", "-m", "app.worker", "--role", "ingestion"]
-    healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "ingestion"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-
   lakespace-ml-worker:
     <<: *lakespace-worker
     command: ["python", "-m", "app.worker", "--role", "ml"]

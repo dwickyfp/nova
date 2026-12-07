@@ -1,9 +1,6 @@
 - targets: ["lakespace-worker:9102"]
   labels:
     service: lakespace-worker
-- targets: ["lakespace-ingestion-worker:9105"]
-  labels:
-    service: lakespace-ingestion-worker
 - targets: ["lakespace-ml-worker:9106"]
   labels:
     service: lakespace-ml-worker

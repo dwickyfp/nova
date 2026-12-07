@@ -96,7 +96,6 @@ ADMIN_MIGRATED = (
     "main.py",
     "modules/users/service.py",
     "modules/llm_functions/service.py",
-    "modules/migration/repository.py",
     "modules/monitoring/repository.py",
     "modules/explorer/repository.py",
     "modules/explorer/service.py",

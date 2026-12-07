@@ -133,12 +133,6 @@ async def build_workload(role: str, client: aioredis.Redis) -> Workload:
 
         await probe_control_metadata()
         return build_worker_service(client)
-    if role == "ingestion":
-        from app.modules.migration.job_worker import MigrationJobWorker
-        from app.modules.migration.repository import migration_repo
-
-        await migration_repo.ensure_schema()
-        return MigrationJobWorker(client)
     if role == "ml":
         from app.modules.ml_engine.job_worker import MLJobWorker
         from app.modules.ml_engine.jobs import ml_job_repo

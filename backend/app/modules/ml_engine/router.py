@@ -461,8 +461,7 @@ async def delete_alias(
 @router.get("/jobs/{job_id}")
 async def training_job(job_id: str, user: dict = require_user):
     """Status of a training job queued for the worker, for the session that queued it."""
-    from app.modules.migration.jobs import session_fingerprint
-    from app.modules.ml_engine.jobs import ml_job_repo, public_status
+    from app.modules.ml_engine.jobs import ml_job_repo, public_status, session_fingerprint
 
     job = await ml_job_repo.get(_actor(user), job_id)
     if (
