@@ -342,8 +342,11 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - **Privilege checks.** With `policy_store`, the owner recorded here holds
   `OWNERSHIP` on the object, and with it `ALTER`, `DROP` and `OPERATE`, in
   addition to what the governance script or the static privileges grant
-  (until W5 both apply). `CREATE` is only granted, never implied by owning
-  the schema. Each DDL statement resolves the live object of the name in
+  (until W5 both apply). The owner of a schema also holds `USAGE` and every
+  `CREATE <kind>` on it (grammar/governance.md section 2), so the role that
+  creates a schema creates tables and other objects in it with no further
+  grant; it still needs `USAGE` on the database. No other `CREATE` privilege
+  comes from ownership. Each DDL statement resolves the live object of the name in
   the object catalog to its object ID and reads that object's owner; no
   object ID or owner is cached across statements, so a transfer applies to
   the next statement and a dropped or replaced object's owner never passes

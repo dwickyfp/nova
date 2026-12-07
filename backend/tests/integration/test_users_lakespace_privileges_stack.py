@@ -202,3 +202,27 @@ async def test_a_mask_and_a_row_access_policy_apply_from_the_policy_store(
         await run(f"DROP ROW ACCESS POLICY {schema}.rap_orders")
         await run(f"DROP MASKING POLICY IF EXISTS {schema}.mask_region")
         assert await rows() == [(1, "north"), (2, "south")]
+
+
+async def test_the_role_that_creates_a_schema_creates_tables_in_it(
+    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    """The creator owns the new schema, and an owner holds every privilege on
+    it (grammar/governance.md section 2): no grant, and no wait, comes between
+    CREATE SCHEMA and the first CREATE TABLE in it (smoke test, 7 December)."""
+    database = "owned_" + uuid4().hex[:12]
+    schema = f"{database}.s_{uuid4().hex[:12]}"
+    table = f"{schema}.orders"
+    config = await _config(store, database)
+    async with AsyncExitStack() as cleanup:
+        address = cleanup.enter_context(
+            running_gateway(config, tmp_path, tmp_path / "audit.log")
+        )
+        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
+        monkeypatch.setattr(selection, "_ENGINE", engine)
+        run = m._gateway(m._actor(ADMIN.principal))
+        await run(f"CREATE SCHEMA {schema}")
+        await run(f"CREATE TABLE {table} (id BIGINT NOT NULL)")
+        cleanup.push_async_callback(run, f"DROP TABLE {table}")
+        await run(f"INSERT INTO {table} VALUES (1)")
+        assert [r["id"] for r in await run(f"SELECT id FROM {table}")] == [1]

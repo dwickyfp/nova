@@ -1153,13 +1153,21 @@ fn a_create_leaves_the_warning_its_hook_returns() {
     assert_eq!(notice, None);
 }
 
-/// Grants no DDL privilege; ownership comes from [`Owners`].
+/// Grants no DDL privilege, except `USAGE` on database `nova` to `owner`
+/// when the flag is set; ownership comes from [`Owners`].
 #[derive(Debug)]
-struct OwnedElsewhere(Arc<Owners>);
+struct OwnedElsewhere(Arc<Owners>, bool);
 
 impl PolicyProvider for OwnedElsewhere {
     fn table_policy(&self, _: &TableReference, _: &str) -> Result<TablePolicy> {
         Ok(TablePolicy::default())
+    }
+
+    fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
+        Ok(self.1
+            && role == "owner"
+            && privilege == Privilege::Usage
+            && *object == Securable::Database("nova".into()))
     }
 
     fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
@@ -1207,7 +1215,7 @@ impl OwnerLookup for Owners {
 #[test]
 fn the_owner_in_the_policy_store_holds_ownership() {
     let owners = Arc::new(Owners::default());
-    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(owners.clone()));
+    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(owners.clone(), true));
     // OWNERSHIP allows ALTER and DROP on the owned table, which reach the
     // hook, and OPERATE (no maintenance hook here, so it stops after the
     // privilege check).
@@ -1243,20 +1251,33 @@ fn the_owner_in_the_policy_store_holds_ownership() {
         );
         assert!(calls.is_empty(), "{role}: {sql}: {calls:?}");
     }
-    // Owning the schema is not CREATE on it: CREATE is only granted, and the
-    // store is not asked for it.
-    owners.asked.lock().unwrap().clear();
-    let (out, _, _) = run_as(policy.clone(), "owner", "create table y (n INT)");
+    // The schema's owner creates in it (grammar/governance.md section 2),
+    // with USAGE on its database; another role does not.
+    let (out, _, calls) = run_as(policy.clone(), "owner", "create table y (n INT)");
+    out.unwrap();
+    assert!(
+        calls.len() == 1 && calls[0].contains("nova.public.y"),
+        "{calls:?}"
+    );
+    let (out, _, calls) = run_as(policy.clone(), "reader", "create table y (n INT)");
     assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
-    assert!(owners.asked.lock().unwrap().is_empty());
+    assert!(calls.is_empty(), "{calls:?}");
+    // Owning the schema is not USAGE on its database.
+    let without_usage: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(owners.clone(), false));
+    let (out, _, calls) = run_as(without_usage, "owner", "create table y (n INT)");
+    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
+    assert!(calls.is_empty(), "{calls:?}");
 }
 
 #[test]
 fn an_unreachable_policy_store_grants_nothing() {
-    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(Arc::new(Owners {
-        broken: true,
-        ..Owners::default()
-    })));
+    let policy: Arc<dyn PolicyProvider> = Arc::new(OwnedElsewhere(
+        Arc::new(Owners {
+            broken: true,
+            ..Owners::default()
+        }),
+        true,
+    ));
     let (out, _, calls) = run_as(policy.clone(), "owner", "drop table t");
     assert_eq!(code(&out), Some(ErrorCode::StorageUnavailable));
     assert!(calls.is_empty(), "{calls:?}");
