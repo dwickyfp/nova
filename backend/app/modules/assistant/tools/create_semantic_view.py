@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 class CreateSemanticViewTool:
     name = "create_semantic_view"
     description = (
-        "Create a real Nova Semantic View from named tables: inspect authorized "
+        "Create a real LakeSpace Semantic View from named tables: inspect authorized "
         "columns, generate an Ossie definition, validate it, and publish it when "
         "valid. This is an actual write, not a draft answer. Ask which tables to "
         "use if the user has not identified them. Requires explicit approval."
@@ -261,7 +261,7 @@ class CreateSemanticViewTool:
             return ToolOutcome(
                 ok=False,
                 summary="",
-                error="Semantic View creation was rejected by Nova.",
+                error="Semantic View creation was rejected by LakeSpace.",
                 error_class="AUTHORIZATION_FAILURE"
                 if exc.status_code in {401, 403, 404}
                 else "TOOL_ERROR",

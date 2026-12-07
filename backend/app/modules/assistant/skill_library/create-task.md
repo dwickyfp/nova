@@ -1,15 +1,15 @@
 ---
 name: create-task
 title: Schedule work with CREATE TASK
-summary: Author a Nova CREATE TASK statement stored by Nova and run by the task worker.
+summary: Author a LakeSpace CREATE TASK statement stored by LakeSpace and run by the task worker.
 triggers: create task, execute task, run task, resume task, suspend task, show tasks, describe task, stream task, jalankan task, schedule, jadwal, terjadwal, buat task, cron, pipeline, dag, finalize, orchestration, python task, multi statement
 source: docs/sql_docs/08-native-starrocks-sql.md, docs/08-task-manager.md
 ---
 
 # Skill: create-task
 
-Author a `CREATE TASK` statement. It is **not** sent to StarRocks; Nova parses and
-validates it, stores it as a Nova task, and returns the task's details. The worker builds the engine's `SUBMIT TASK` per node at run time.
+Author a `CREATE TASK` statement. It is **not** sent to StarRocks; LakeSpace parses and
+validates it, stores it as a LakeSpace task, and returns the task's details. The worker builds the engine's `SUBMIT TASK` per node at run time.
 
 ## Shape
 
@@ -128,7 +128,7 @@ EXECUTE TASK sales.etl.close_day;
   name is unique within its schema; `DROP TASK <name>` removes it (refused while
   other tasks run after it or while it is running) before creating it again.
 
-- Nova notes that the task was saved and has not run yet. Say so rather than
+- LakeSpace notes that the task was saved and has not run yet. Say so rather than
   implying a run happened.
 - A manual run (Run, or EXECUTE TASK) uses the session of the person who
   started it and fails if they sign out or switch roles first. Scheduled runs

@@ -1,4 +1,4 @@
-"""Neva corrects a failed lookup once, names a governed view, and never guesses one.
+"""Astro corrects a failed lookup once, names a governed view, and never guesses one.
 
 Found in the phase 2 live run (docs/testing/neva/phase-2-checkpoint.md): data
 questions were answered from the first readable view (deliveries) and a
@@ -400,7 +400,7 @@ async def test_a_suggested_edit_is_explained_in_the_person_s_words():
     assert "event: client_action" in events
     text = "".join(frame for frame in result.frames if frame.startswith("event: text_delta"))
     assert "membatasi" in text
-    # Neva's own instruction to the model never reaches the person.
+    # Astro's own instruction to the model never reaches the person.
     assert "person's language" not in text and "nothing has run" not in text
     assert result.finish_reason == "stop"
 
@@ -461,5 +461,5 @@ async def test_a_slow_model_call_ends_with_the_turn_s_time_budget():
     result = TurnResult(frames=frames)
     assert time.monotonic() - started < 10
     assert result.finish_reason == "timeout"
-    # Neva says plainly that it stopped; the person never gets an empty reply.
+    # Astro says plainly that it stopped; the person never gets an empty reply.
     assert any(frame.startswith("event: text_delta") for frame in frames)

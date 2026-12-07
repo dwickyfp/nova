@@ -8,15 +8,15 @@ source: docs/sql_docs/08-native-starrocks-sql.md
 
 # Skill: create-table
 
-Author `CREATE TABLE` DDL that StarRocks 4.1.4 accepts. Nova passes table DDL
+Author `CREATE TABLE` DDL that StarRocks 4.1.4 accepts. LakeSpace passes table DDL
 through to the engine unchanged (no interception), so the statement must already
 be valid StarRocks SQL. Draft when asked for SQL; use query_mutate with approval
 only when the user asks to execute it.
 
 ## Rules
 
-- The statement is **not** intercepted by Nova. It goes to StarRocks as written
-  (after the guard and any `@stage` translation). Do not invent Nova-only clauses.
+- The statement is **not** intercepted by LakeSpace. It goes to StarRocks as written
+  (after the guard and any `@stage` translation). Do not invent LakeSpace-only clauses.
 - Always qualify the table with its database: `db_name.table_name`.
 - Prefer `IF NOT EXISTS` unless the user asked for a strict create.
 - Every table needs a key model and a distribution strategy. Choose deliberately:

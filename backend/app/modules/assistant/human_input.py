@@ -6,7 +6,7 @@ asked it:
 * ``approval`` — a proposed action (a change to data or configuration, a role
   or session change) waits for Allow once or Deny. Read-only calls never ask.
   The loop builds it from the call; the model never asks for approval itself.
-  Only gated loops (Neva) ask; a Studio agent acts without asking.
+  Only gated loops (Astro) ask; a Studio agent acts without asking.
 * ``question`` — a clarifying question with suggested answers and/or free text.
 * ``form`` — a small form generated from a JSON Schema subset the model supplies.
 * ``choice`` — pick one of two to six described options.

@@ -1,4 +1,4 @@
-"""Neva puts SQL into the editor only as a change the person reviews."""
+"""Astro puts SQL into the editor only as a change the person reviews."""
 
 from __future__ import annotations
 

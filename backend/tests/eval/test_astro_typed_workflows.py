@@ -1,4 +1,4 @@
-"""Neva tool trajectories keep consent and postcondition claims tied to evidence."""
+"""Astro tool trajectories keep consent and postcondition claims tied to evidence."""
 
 from __future__ import annotations
 

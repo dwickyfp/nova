@@ -165,7 +165,7 @@ def test_seed_prompt_is_preserved_verbatim_and_first():
 
 
 def test_seed_prompt_names_the_assistant_astro():
-    assert "Neva" in _DEFAULT_SYSTEM_PROMPT
+    assert "Astro" in _DEFAULT_SYSTEM_PROMPT
 
 
 def test_seed_prompt_permits_authoring_account_ddl():
@@ -206,8 +206,8 @@ def test_seed_prompt_bounds_the_assistant_to_nova_scope():
     """
     prompt = _DEFAULT_SYSTEM_PROMPT
     # The prompt text is renamed with the assistant prompts.
-    assert "Nova data and AI platform" in prompt  # rebrand-r3f: keep (assistant prompt)
-    assert "Nova Studio agents are user-created domain agents" in prompt  # rebrand-r3f: keep
+    assert "LakeSpace data and AI platform" in prompt
+    assert "LakeStudio agents are user-created domain agents" in prompt
     assert "not bypassable" in prompt
     # The classic jailbreak framings are named so the model recognises them.
     assert "pretend" in prompt
@@ -224,7 +224,7 @@ def test_primer_carries_the_scope_boundary_section():
 
 
 def test_seed_prompt_carries_the_writing_style_rules():
-    """Neva's prose must not read as AI slop.
+    """Astro's prose must not read as AI slop.
 
     Every answer is prose, so the anti-slop rules live in the seed (shipped with
     every turn), not only in the load-on-demand library. This pins the parts

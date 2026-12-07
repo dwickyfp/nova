@@ -89,7 +89,7 @@ export const dataToChartArgs = z
     visual: z
       .enum(["auto", "bar", "line", "area", "pie", "scatter", "table", "kpi"])
       .optional()
-      .describe("bar: rankings and comparisons. line or area: trends over time. pie: share of a whole with few parts. kpi: headline numbers from the result. auto: let Nova choose."),
+      .describe("bar: rankings and comparisons. line or area: trends over time. pie: share of a whole with few parts. kpi: headline numbers from the result. auto: let LakeSpace choose."),
     x: columnName
       .optional()
       .describe("The category or date column, spelled exactly as in the result."),
@@ -140,7 +140,7 @@ export const TOOLS = {
   data_to_chart: {
     description:
       "Show a verified data result as a native Dataviz chart or as headline KPI tiles. " +
-      "Name the visual and the exact result columns (x, y); Nova reads every value from the " +
+      "Name the visual and the exact result columns (x, y); LakeSpace reads every value from the " +
       "result and binds the chart to its governed query. Call it after a query, or for a " +
       "follow-up about the preceding result. Do not call it before a data result exists. " +
       "The chart stays a draft in the answer: the person may edit it and decide to save it to " +

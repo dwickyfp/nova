@@ -1,4 +1,4 @@
-"""Acceptance: Neva's SQL planning check obeys Ranger for the caller's active role.
+"""Acceptance: Astro's SQL planning check obeys Ranger for the caller's active role.
 
 ``validate_sql`` asks the patched FE to plan (EXPLAIN) one SELECT as the caller.
 A table the role may read is verified; a table Ranger does not open to the role

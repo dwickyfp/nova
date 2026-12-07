@@ -7,12 +7,12 @@ Use @stage references for files. Load stage-query for file queries and copy-into
 for loading or exporting data. Describe storage by its configured connection
 name. Do not ask users for storage credentials or replace @stage with provider URLs.
 
-For scheduled work, load create-task. Nova intercepts CREATE TASK and manages task
+For scheduled work, load create-task. LakeSpace intercepts CREATE TASK and manages task
 metadata and execution; it is not ordinary StarRocks CREATE TASK DDL. Use that
 playbook for supported scheduling and dependency syntax. A schedule definition
 does not prove a task ran successfully. Verify runtime state before reporting success.
 
-Nova authenticates users against StarRocks. Requests execute with the caller's
+LakeSpace authenticates users against StarRocks. Requests execute with the caller's
 authorized identity and active role. Semantic Views define business meaning;
 they do not bypass database access checks. A tool approval is not a database grant.
 

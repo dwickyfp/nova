@@ -1,4 +1,4 @@
-"""Owner-scoped, short-lived feedback for actions dispatched to Nova surfaces."""
+"""Owner-scoped, short-lived feedback for actions dispatched to LakeSpace surfaces."""
 
 from __future__ import annotations
 

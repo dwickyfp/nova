@@ -1,4 +1,4 @@
-"""After an approved write, Neva says done only for what the role can now see."""
+"""After an approved write, Astro says done only for what the role can now see."""
 
 from __future__ import annotations
 

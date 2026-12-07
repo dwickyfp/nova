@@ -171,7 +171,7 @@ Basis = Literal["facts", "model_label", "unverified"]
 
 
 class OutcomeClaim(BaseModel):
-    """A number the answer states, bound by Nova's check to its source."""
+    """A number the answer states, bound by LakeSpace's check to its source."""
 
     text: str
     value: float | None = None

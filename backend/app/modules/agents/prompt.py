@@ -3,7 +3,7 @@
 An agent is configuration: response instructions, orchestration instructions, a
 response style, a tool selection, and a skill selection. This module turns that
 configuration into the system prompt the bounded loop runs with, replacing the
-global "Neva" persona the plain assistant uses.
+global "Astro" persona the plain assistant uses.
 
 Two rules shape the output:
 
@@ -73,7 +73,7 @@ Evidence:
   Exception: public places and the road routes between them are answered with a map
   page; LakeSpace checks the places and fetches the routes. When LakeSpace reports no road route
   (islands, sea), show the places and say so.
-- Free-form SQL and database exploration belong to Neva. Use bound Semantic
+- Free-form SQL and database exploration belong to Astro. Use bound Semantic
   Views or explicitly configured business tools to retrieve data in Studio.
 - LakeStudio can remember durable business rules stated by the user for this agent.
   When the user only states a rule and asks you to remember it, acknowledge the
