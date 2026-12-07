@@ -43,6 +43,7 @@ while IFS= read -r f; do
     # The frontend image (built and smoke-tested by the frontend image job).
     docker/frontend.Dockerfile | docker/frontend/*) frontend=true ;;
     backend/app/modules/viz/dataset_service.py | backend/app/proxy/* \
+      | backend/app/modules/streams/gateway.py \
       | backend/app/sql_frontend/engine/* \
       | backend/tests/integration/test_nova_dataset_inspection.py \
       | backend/tests/integration/test_mysql_gateway_transactions.py \

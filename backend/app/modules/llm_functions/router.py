@@ -156,7 +156,9 @@ async def get_function_usage(
 async def get_udf_status(
     user: dict = require_user,
 ):
-    """Check which LLM UDFs are registered in StarRocks."""
+    """Which AI functions the engine can answer now: on StarRocks, the
+    registered UDFs; on LakeSpace, the functions whose alias, model and
+    provider are turned on."""
     statuses = await llm_function_service.get_udf_status(actor=session_actor(user))
     items = [UDFStatusItem(**s) for s in statuses]
     registered = sum(1 for i in items if i.registered)

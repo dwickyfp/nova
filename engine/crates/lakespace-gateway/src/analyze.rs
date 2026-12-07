@@ -6,8 +6,19 @@
 //!
 //! ```json
 //! {"format": "lakespace-analyze-request/1", "sql": "...", "bind": false,
-//!  "parameters": {"names": {"t": "sales.orders"}}}
+//!  "references": false, "parameters": {"names": {"t": "sales.orders"}}}
 //! ```
+//!
+//! With `bind` and `references`, a query that binds also carries
+//! `references`: per table it reads (full name), the columns of it the query
+//! uses in any clause, resolved by the planner as the active role
+//! ([`LakeSpaceSession::column_references`]). When they cannot be reported
+//! (a view, a stage, or a refusal) the statement carries `references_error`
+//! instead, and never a partial list. The same query then carries
+//! `functions`, every function the plan calls in any clause or subquery by
+//! its canonical name, or `functions_error` when they cannot all be told (a
+//! table function in `FROM`, or a step the engine adds, such as an `ASOF
+//! JOIN`'s).
 //!
 //! One result holds the analysis (JSON, `lakespace-analysis/1`): per
 //! statement its byte span in `sql`, kind, effects (the backend's
@@ -34,6 +45,7 @@ use lakespace_sql::ast::{
 use lakespace_sql::error::{ErrorCode, LakeSpaceError};
 use lakespace_sql::features::Phase;
 use lakespace_sql::parser::{LakeSpaceParser, SpannedStatement};
+use lakespace_sql::plan::references::TableColumns;
 use lakespace_sql::plan::types::type_name;
 use lakespace_sql::plan::{LakeSpaceSession, Parameters};
 use lakespace_sql::validate::{ValidationContext, validate};
@@ -59,6 +71,8 @@ struct Request {
     sql: String,
     #[serde(default)]
     bind: bool,
+    #[serde(default)]
+    references: bool,
     #[serde(default)]
     parameters: RequestParameters,
 }
@@ -99,6 +113,11 @@ pub async fn analyze_request(
             "the script is longer than {MAX_SQL_BYTES} bytes"
         )));
     }
+    if request.references && !request.bind {
+        return Err(Status::invalid_argument(
+            "references are reported only with bind",
+        ));
+    }
     let sha256 = hex(&Sha256::digest(request.sql.as_bytes()));
     let (database, schema) = nova.current();
     let mut out = Map::new();
@@ -129,7 +148,12 @@ pub async fn analyze_request(
     }
     let mut statements = Vec::with_capacity(spanned.len());
     for s in &spanned {
-        statements.push(statement_json(nova, s, &database, &schema, request.bind, &params).await);
+        let bind = match (request.bind, request.references) {
+            (false, _) => Bind::No,
+            (true, false) => Bind::Columns,
+            (true, true) => Bind::References,
+        };
+        statements.push(statement_json(nova, s, &database, &schema, bind, &params).await);
     }
     out.insert("statements".into(), Value::Array(statements));
     Ok((
@@ -424,6 +448,72 @@ fn joins_json(s: &JoinStatement) -> Value {
     }
 }
 
+fn references_json(tables: &[TableColumns]) -> Value {
+    Value::Array(
+        tables
+            .iter()
+            .map(|t| json!({"table": t.table, "columns": t.columns}))
+            .collect(),
+    )
+}
+
+/// The `AnalyzeAuditText` action (R11): each statement's literal-free text
+/// for the audit display ([`lakespace_sql::audit_text::literal_free`]), so
+/// an administrator reads stored audit text without the app's grammar and
+/// without the author's session. Syntax only: nothing is bound or read.
+///
+/// Request (`lakespace-audit-text-request/1`): `{"format": ...,
+/// "statements": ["...", ...]}`, at most [`MAX_AUDIT_TEXTS`]. Result
+/// (`lakespace-audit-text/1`): `{"format": ..., "statements": [text or
+/// null, ...]}` in order; `null` is "Statement hidden". The audit records
+/// the body's SHA-256 and the number of statements, never the text.
+pub const ANALYZE_AUDIT_TEXT: &str = "AnalyzeAuditText";
+pub const AUDIT_TEXT_REQUEST_FORMAT: &str = "lakespace-audit-text-request/1";
+pub const AUDIT_TEXT_FORMAT: &str = "lakespace-audit-text/1";
+pub const MAX_AUDIT_TEXTS: usize = 512;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuditTextRequest {
+    format: String,
+    statements: Vec<String>,
+}
+
+pub fn audit_text_request(body: &[u8]) -> Result<(Value, AnalysisDigest), Status> {
+    if body.len() > MAX_SQL_BYTES * 4 {
+        return Err(Status::invalid_argument(
+            "the audit text request is too large",
+        ));
+    }
+    let r: AuditTextRequest = serde_json::from_slice(body).map_err(|_| {
+        Status::invalid_argument(format!(
+            "the body is not a {AUDIT_TEXT_REQUEST_FORMAT} request"
+        ))
+    })?;
+    if r.format != AUDIT_TEXT_REQUEST_FORMAT {
+        return Err(Status::invalid_argument(format!(
+            "the request format is not {AUDIT_TEXT_REQUEST_FORMAT}"
+        )));
+    }
+    if r.statements.len() > MAX_AUDIT_TEXTS {
+        return Err(Status::invalid_argument(format!(
+            "at most {MAX_AUDIT_TEXTS} statements"
+        )));
+    }
+    let texts: Vec<Value> = r
+        .statements
+        .iter()
+        .map(|sql| lakespace_sql::audit_text::literal_free(sql).into())
+        .collect();
+    Ok((
+        json!({"format": AUDIT_TEXT_FORMAT, "statements": texts}),
+        AnalysisDigest {
+            sha256: hex(&Sha256::digest(body)),
+            statements: r.statements.len(),
+        },
+    ))
+}
+
 fn expression_json(sql: &str) -> Value {
     match lakespace_sql::expression::analyze_expression(sql) {
         Err(e) => json!({"error": error_json(&e)}),
@@ -447,12 +537,22 @@ fn expression_json(sql: &str) -> Value {
     }
 }
 
+/// How much of a query [`statement_json`] binds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bind {
+    No,
+    /// Its output columns.
+    Columns,
+    /// Its output columns and the columns of each table it uses.
+    References,
+}
+
 async fn statement_json(
     nova: &LakeSpaceSession,
     s: &SpannedStatement,
     database: &str,
     schema: &str,
-    bind: bool,
+    bind: Bind,
     params: &Parameters,
 ) -> Value {
     let stmt = &s.statement;
@@ -495,7 +595,7 @@ async fn statement_json(
         });
         let error = match checked {
             Err(e) => Some(e.with_statement_index(stmt.index)),
-            Ok(()) if bind && matches!(stmt.statement, Statement::Query(_)) => {
+            Ok(()) if bind != Bind::No && matches!(stmt.statement, Statement::Query(_)) => {
                 match nova.describe(stmt, params).await {
                     Ok((output, _)) => {
                         let columns: Vec<Value> = output
@@ -510,6 +610,27 @@ async fn statement_json(
                             })
                             .collect();
                         o.insert("columns".into(), Value::Array(columns));
+                        if bind == Bind::References {
+                            match nova.query_uses(stmt, params).await {
+                                Ok(uses) => {
+                                    o.insert("references".into(), references_json(&uses.tables));
+                                    match uses.functions {
+                                        Ok(names) => {
+                                            o.insert("functions".into(), json!(names));
+                                        }
+                                        Err(e) => {
+                                            let e = e.with_statement_index(stmt.index);
+                                            o.insert("functions_error".into(), error_json(&e));
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    let e = bind_error(e, stmt.position)
+                                        .with_statement_index(stmt.index);
+                                    o.insert("references_error".into(), error_json(&e));
+                                }
+                            }
+                        }
                         None
                     }
                     Err(e) => Some(bind_error(e, stmt.position).with_statement_index(stmt.index)),
@@ -904,5 +1025,227 @@ mod detail_tests {
     fn other_statements_have_no_detail() {
         assert!(detail("SELECT 1").is_null());
         assert!(detail("DROP TABLE t").is_null());
+    }
+}
+
+#[cfg(test)]
+mod reference_tests {
+    use std::sync::Arc;
+
+    use arrow::array::{ArrayRef, Int32Array, RecordBatch, StringArray};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::common::{ScalarValue, TableReference};
+    use datafusion::datasource::MemTable;
+    use datafusion::prelude::{col, lit};
+    use lakespace_sql::plan::policy::{PolicyProvider, TablePolicy};
+
+    use super::*;
+
+    /// analyst reads `emp` under a row filter on `dept` and a mask on `salary`.
+    #[derive(Debug)]
+    struct Rules;
+
+    impl PolicyProvider for Rules {
+        fn table_policy(
+            &self,
+            _table: &TableReference,
+            role: &str,
+        ) -> lakespace_sql::error::Result<TablePolicy> {
+            Ok(match role {
+                "analyst" => TablePolicy {
+                    row_filter: Some(col("dept").eq(lit("eng"))),
+                    column_masks: vec![("salary".into(), lit(ScalarValue::Int32(None)))],
+                    bound: vec![],
+                },
+                _ => TablePolicy::default(),
+            })
+        }
+        fn may_activate(&self, _user: &str, role: &str) -> lakespace_sql::error::Result<bool> {
+            Ok(role == "analyst")
+        }
+        fn revision(&self) -> lakespace_sql::error::Result<String> {
+            Ok("r1".into())
+        }
+    }
+
+    fn session(role: Option<&str>) -> LakeSpaceSession {
+        let mut s = LakeSpaceSession::new();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("dept", DataType::Utf8, false),
+            Field::new("name", DataType::Utf8, false),
+            Field::new("salary", DataType::Int32, false),
+        ]));
+        let columns: Vec<ArrayRef> = vec![
+            Arc::new(StringArray::from(vec!["eng", "ops"])),
+            Arc::new(StringArray::from(vec!["ana", "bo"])),
+            Arc::new(Int32Array::from(vec![300, 100])),
+        ];
+        let batch = RecordBatch::try_new(schema.clone(), columns).unwrap();
+        let table = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        s.context().register_table("emp", Arc::new(table)).unwrap();
+        s.set_policy_provider(Arc::new(Rules));
+        if let Some(role) = role {
+            s.set_role(role);
+        }
+        s
+    }
+
+    /// The first statement of `sql` analysed as `role` with references.
+    fn analysed(
+        role: Option<&'static str>,
+        sql: &'static str,
+        references: bool,
+    ) -> Result<Value, Status> {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap();
+                let body = serde_json::to_vec(&json!({"format": REQUEST_FORMAT, "sql": sql,
+                    "bind": true, "references": references}))
+                .unwrap();
+                runtime
+                    .block_on(analyze_request(&session(role), &body))
+                    .map(|(v, _)| v["statements"][0].clone())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    fn columns(statement: &Value) -> Vec<String> {
+        let references = statement["references"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no references: {statement}"));
+        assert_eq!(references.len(), 1, "{statement}");
+        assert_eq!(references[0]["table"], "nova.public.emp");
+        serde_json::from_value(references[0]["columns"].clone()).unwrap()
+    }
+
+    #[test]
+    fn each_column_in_any_clause_is_resolved_to_its_table() {
+        let s = analysed(
+            Some("analyst"),
+            "select e.name from emp e where e.salary > 100 order by e.name",
+            true,
+        )
+        .unwrap();
+        // The row filter's dept is the policy's, never the query's.
+        assert_eq!(columns(&s), ["name", "salary"]);
+        let s = analysed(Some("analyst"), "select * from emp", true).unwrap();
+        assert_eq!(columns(&s), ["dept", "name", "salary"]);
+        let s = analysed(
+            Some("analyst"),
+            "select name from emp a where exists (select 1 from emp b where b.dept = a.dept)",
+            true,
+        )
+        .unwrap();
+        let used = columns(&s);
+        assert!(
+            used.contains(&"name".into()) && used.contains(&"dept".into()),
+            "{used:?}"
+        );
+    }
+
+    fn functions(statement: &Value) -> Vec<String> {
+        serde_json::from_value(statement["functions"].clone())
+            .unwrap_or_else(|_| panic!("no functions: {statement}"))
+    }
+
+    #[test]
+    fn every_function_the_plan_calls_is_reported_by_its_canonical_name() {
+        let s = analysed(
+            Some("analyst"),
+            "select upper(name), count(*), row_number() over (order by name) from emp \
+             where length(dept) > 1 and salary > (select max(salary) from emp where abs(salary) > 0) \
+             group by name",
+            true,
+        )
+        .unwrap();
+        let called = functions(&s);
+        for name in ["upper", "count", "row_number", "max", "abs"] {
+            assert!(
+                called.contains(&name.to_owned()),
+                "{name} not in {called:?}"
+            );
+        }
+        // length is an alias: the canonical name is reported.
+        assert!(called.iter().any(|f| f.contains("length")), "{called:?}");
+        // The row filter and the mask are the policy's, never the query's.
+        let s = analysed(Some("analyst"), "select name from emp", true).unwrap();
+        assert_eq!(functions(&s), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_table_function_reports_no_functions() {
+        let s = analysed(
+            Some("analyst"),
+            "select value from emp, lateral flatten(input => parse_json('[1]'))",
+            true,
+        )
+        .unwrap();
+        assert!(s.get("functions").is_none(), "{s}");
+        assert!(
+            s.get("functions_error").is_some()
+                || s.get("references_error").is_some()
+                || s.get("error").is_some(),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn an_alias_never_stands_for_another_column() {
+        let s = analysed(Some("analyst"), "select salary as name from emp", true).unwrap();
+        assert_eq!(columns(&s), ["salary"]);
+    }
+
+    #[test]
+    fn a_query_the_role_may_not_run_reports_no_references() {
+        let s = analysed(None, "select name from emp", true).unwrap();
+        assert!(s.get("error").is_some(), "{s}");
+        assert!(s.get("references").is_none(), "{s}");
+    }
+
+    #[test]
+    fn references_need_bind_and_are_asked_for() {
+        let s = analysed(Some("analyst"), "select name from emp", false).unwrap();
+        assert!(
+            s.get("references").is_none() && s.get("columns").is_some(),
+            "{s}"
+        );
+        let body = serde_json::to_vec(
+            &json!({"format": REQUEST_FORMAT, "sql": "select 1", "references": true}),
+        )
+        .unwrap();
+        let refused = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(analyze_request(&LakeSpaceSession::new(), &body))
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+    }
+
+    #[test]
+    fn audit_text_is_literal_free_or_hidden() {
+        let body = |statements: Vec<&str>| {
+            serde_json::to_vec(
+                &json!({"format": AUDIT_TEXT_REQUEST_FORMAT, "statements": statements}),
+            )
+            .unwrap()
+        };
+        let (v, digest) = audit_text_request(&body(vec![
+            "select name from emp where salary > 100",
+            "create user u password = 'x'",
+        ]))
+        .unwrap();
+        assert_eq!(
+            v,
+            json!({"format": AUDIT_TEXT_FORMAT,
+                   "statements": ["select name from emp where salary > ?", null]})
+        );
+        assert_eq!(digest.statements, 2);
+        assert!(audit_text_request(&body(vec!["select 1"; MAX_AUDIT_TEXTS + 1])).is_err());
+        assert!(audit_text_request(br#"{"format":"x","statements":[]}"#).is_err());
     }
 }

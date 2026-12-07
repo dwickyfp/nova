@@ -35,7 +35,9 @@ from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.nova import NovaEngine
 
+from . import policy_store_seed as seed
 from .test_metadata_bootstrap import disposable_environment
+from .test_metadata_policy_roles import Store
 from .test_nova_dataset_inspection import catalog_config
 from .test_nova_gateway_e2e import KEY, running_gateway
 
@@ -67,6 +69,19 @@ async def _await_run(engine_db: str, database: str, pipe: str, after: str) -> di
                                 strict=True))
             await asyncio.sleep(0.2)
     raise AssertionError(f"no finished run of pipe {pipe}")
+
+
+async def _load_as_owner(stage: str, table: str) -> str:
+    """The same load as alice under sales_etl, in her own session: a failed
+    run records only its error code, and this names what was refused."""
+    from app.modules.access_control.security_context import SecurityContext
+
+    alice = m._gateway(SecurityContext("alice", "SALES_ETL", session_id="pipe-diagnosis"))
+    try:
+        await alice(f"COPY INTO {table} FROM @{stage}/orders FORMAT = (TYPE = JSON)")
+    except Exception as refused:  # the message is the diagnosis
+        return str(refused)
+    return "the same load as alice under sales_etl succeeded"
 
 
 async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
@@ -102,6 +117,23 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             "UPDATE nova_meta.deployment_state SET metadata_epoch=%s, maintenance=false",
             (epoch,),
         )
+        # The policy store is the gateway's only source of grants: the
+        # cutover operator holds accountadmin, alice the owner role
+        # sales_etl, which may read the stage and read and load the tables
+        # of the schema and nothing to create. accountadmin operates the
+        # schema's pipes after it gives them away.
+        store = Store(env, epoch)
+        cleanup_store = store.close
+        await seed.roles(store, "sales_etl")
+        await seed.user(store, "cutover", ["accountadmin"])
+        await seed.user(store, "alice", ["sales_etl"])
+        for role in ("accountadmin", "sales_etl"):
+            await seed.on_database(store, database, role, "USAGE")
+        await seed.on_database(store, database, "accountadmin", "CREATE SCHEMA")
+        for privilege in ("SELECT", "INSERT"):
+            await seed.on_all(store, "table", privilege, "sales_etl", database, "public")
+        await seed.on_all(store, "stage", "READ", "sales_etl", database, "public")
+        await seed.on_all(store, "pipe", "OPERATE", "accountadmin", database, "public")
         config = {
             "listen": "127.0.0.1:0",
             "assertion_keys": {KEY.kid: base64.b64encode(
@@ -111,26 +143,11 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             "policy_store": {"db": env.role_config("nova_meta_engine").dsn,
                              "epoch": epoch, "reconcile_secs": 5},
             "databases": [{"name": database, "iceberg": iceberg}],
-            "users": [{"name": "cutover", "roles": ["accountadmin"]},
-                      {"name": "alice", "roles": ["sales_etl"]}],
-            "roles": [
-                {"name": "accountadmin", "grants": [{"table": table}], "privileges": [
-                    {"privilege": "create", "on": database},
-                    {"privilege": "create", "on": schema},
-                    {"privilege": "create stage", "on": schema},
-                    {"privilege": "create pipe", "on": schema},
-                    {"privilege": "ownership", "on": table},
-                    {"kind": "stage", "privilege": "ownership", "on": stage},
-                    {"kind": "pipe", "privilege": "operate", "on": f"{schema}.{pipe_name}"},
-                ]},
-                # The owner role: what its loads need, nothing to create.
-                {"name": "sales_etl", "grants": [{"table": table}], "privileges": [
-                    {"privilege": "ownership", "on": table},
-                    {"kind": "stage", "privilege": "read", "on": stage},
-                ]},
-            ],
+            # Identities only: users and their roles are in the store.
+            "users": [],
         }
         async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(cleanup_store)
             address = cleanup.enter_context(
                 running_gateway(config, tmp_path, tmp_path / "audit.log")
             )
@@ -145,10 +162,15 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
             # The lake as the import leaves it: the table and the stage on
             # the app stage's location (here an internal stage), with the
             # app's files in it.
-            await rows(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+            await seed.own_schema(run, schema)
+            for privilege in ("CREATE STAGE", "CREATE PIPE"):
+                await seed.until_accepted(
+                    run, f"GRANT {privilege} ON SCHEMA {schema} TO ROLE accountadmin")
+            await seed.until_accepted(run, f"GRANT USAGE ON SCHEMA {schema} TO ROLE sales_etl")
             await rows(f"CREATE TABLE {table} (id BIGINT NOT NULL, name VARCHAR)")
             cleanup.push_async_callback(rows, f"DROP TABLE {table}")
-            await rows(f"CREATE STAGE {stage}")
+            # The CREATE STAGE grant reaches the gateway at its next reconcile.
+            await seed.until_accepted(rows, f"CREATE STAGE {stage}")
             cleanup.push_async_callback(rows, f"DROP STAGE {stage}")
 
             async def put(row_id: int, name: str) -> str:
@@ -234,6 +256,8 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 await rows(f"ALTER PIPE {schema}.{pipe_name} REFRESH")
                 result = await _await_run(iceberg["engine_db"], database, pipe_name, last)
                 last = result["run_id"]
+                if result["state"] != "succeeded":
+                    result["refusal"] = await _load_as_owner(stage, table)
                 assert (result["state"], result["owner"], result["role"]) == (
                     "succeeded", "alice", "sales_etl"), result
                 count = await rows(f"SELECT count(*) AS n FROM {table}")

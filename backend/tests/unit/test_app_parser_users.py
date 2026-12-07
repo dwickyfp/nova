@@ -36,17 +36,17 @@ RECORDED: dict[str, str] = {
     "modules/agents/resources.py":
         "the TableName model only; columns come from the engine's catalog provider",
     "modules/agents/tools/table_query.py":
-        "open (R11): the bound-table check parses on both engines before the query runs "
-        "as the caller; moves to analyze with binding",
+        "check_on_engine reads column references and functions from analyze with bind where "
+        "analyzes_statements; validate_bound_select is " + _STARROCKS_PATH,
     "modules/assistant/chat_grants.py":
-        "open (R11): chat grant names are read with the grammar on both engines; "
-        "moves to analyze",
+        "scopes_as_caller asks analyze where analyzes_statements; call_scopes is "
+        + _STARROCKS_PATH,
     "modules/monitoring/audit_projection.py":
-        "open (R11): the audit statement display strips literals with the lexer on "
-        "both engines; moves to the gateway's redacted text",
+        "audit_statements asks AnalyzeAuditText as the syntax analysis service where "
+        "analyzes_statements; audit_statement is " + _STARROCKS_PATH,
     "modules/task_orchestration/router.py":
-        "open (R11): a task graph's table reads and writes come from statement_lineage "
-        "on both engines; moves to analyze",
+        "graph table uses from analyze on the caller's session where "
+        "analyzes_statements; statement_lineage is " + _STARROCKS_PATH,
     "modules/viz/calculated.py": "the backtick quoting helper only; parses nothing",
     "modules/agents/semantic/expressions.py":
         "AnalyzeExpressions where analyzes_statements; grammar on StarRocks only",

@@ -821,6 +821,38 @@ impl GatewayConfig {
                         .into(),
                 );
             }
+            // The store is the only source of roles' privileges and users'
+            // roles (W5 R2). The configuration keeps identities: service
+            // principals with their purposes and the names of the roles they
+            // activate, which hold privileges only in the store.
+            if self.governance.is_some() {
+                return Err(
+                    "policy_store and a governance script cannot both be set: roles, \
+                     privileges and policies are granted in the policy store"
+                        .into(),
+                );
+            }
+            if let Some(r) = self
+                .roles
+                .iter()
+                .find(|r| !r.grants.is_empty() || !r.privileges.is_empty())
+            {
+                return Err(format!(
+                    "role {} has grants or privileges; with policy_store they are granted in \
+                     the policy store, and a configured role only names a service's role",
+                    r.name
+                ));
+            }
+            if let Some(u) = self
+                .users
+                .iter()
+                .find(|u| u.kind == "user" && !u.roles.is_empty())
+            {
+                return Err(format!(
+                    "user {}'s roles are granted in the policy store; leave them empty",
+                    u.name
+                ));
+            }
         }
         let mut tables = BTreeSet::new();
         for t in &self.tables {
@@ -1285,15 +1317,19 @@ mod tests {
                 r#""policy_store": {{"db": "host=meta sslmode=verify-full", "epoch": "0190a0b1-0000-7000-8000-000000000001"{extra}}}"#
             )
         };
-        let file = |databases: &[String], store: &str| {
-            config(
-                "127.0.0.1:0",
-                &format!(
-                    r#", "coordinator": {{"db":"host=db","name":"gw"}}, "databases": [{}], {store}"#,
-                    databases.join(", ")
-                ),
+        // A service principal and the name of its role; no grants here.
+        let file_with = |databases: &[String], store: &str, principals: &str| {
+            format!(
+                r#"{{"listen": "127.0.0.1:0",
+                     "coordinator": {{"db":"host=db","name":"gw"}},
+                     "databases": [{}], {store}, {principals}}}"#,
+                databases.join(", ")
             )
         };
+        let service = r#""users": [{"name": "svc_ai_search", "kind": "service",
+                                     "purposes": ["ai_search"], "roles": ["ai_search"]}],
+                         "roles": [{"name": "ai_search", "grants": []}]"#;
+        let file = |databases: &[String], store: &str| file_with(databases, store, service);
         let one = [database("lake", "host=db"), database("sea", "host=db")];
         let c = GatewayConfig::parse(&file(&one, &store(""))).unwrap();
         assert_eq!(c.policy_store.unwrap().reconcile_secs, 60);
@@ -1306,6 +1342,66 @@ mod tests {
             store(r#", "enabled": false"#),
         ] {
             assert!(GatewayConfig::parse(&file(&one, &bad)).is_err(), "{bad}");
+        }
+    }
+
+    /// With the policy store, the store alone grants: a governance script,
+    /// a configured role's grants or privileges and a user's roles are
+    /// refused; a service keeps its purposes and the name of its role.
+    #[test]
+    fn the_policy_store_is_the_only_source_of_grants() {
+        let lake = r#"{"name": "lake", "iceberg": {
+                        "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                        "credential": "id:secret", "lake_root": "s3://b/w",
+                        "ddl_credential": "wid:wsecret", "engine_db": "host=db"}}"#;
+        let file = |rest: &str| {
+            format!(
+                r#"{{"listen": "127.0.0.1:0",
+                     "coordinator": {{"db":"host=db","name":"gw"}},
+                     "databases": [{lake}],
+                     "policy_store": {{"db": "host=meta sslmode=verify-full",
+                                       "epoch": "0190a0b1-0000-7000-8000-000000000001"}}
+                     {rest}}}"#
+            )
+        };
+        let service = r#""users": [{"name": "svc_syntax", "kind": "service",
+                                     "purposes": ["syntax_analysis"],
+                                     "roles": ["syntax_analysis"]}]"#;
+        GatewayConfig::parse(&file(r#", "users": []"#)).unwrap();
+        GatewayConfig::parse(&file(&format!(
+            r#", {service}, "roles": [{{"name": "syntax_analysis", "grants": []}}]"#
+        )))
+        .unwrap();
+        for (rest, why) in [
+            (
+                r#", "users": [], "governance": "/policy/script.sql""#.to_owned(),
+                "governance script cannot both be set",
+            ),
+            (
+                format!(
+                    r#", {service}, "roles": [{{"name": "syntax_analysis",
+                        "grants": [{{"table": "lake.public.t"}}]}}]"#
+                ),
+                "role syntax_analysis has grants or privileges",
+            ),
+            (
+                format!(
+                    r#", {service}, "roles": [{{"name": "syntax_analysis", "grants": [],
+                        "privileges": [{{"privilege": "create", "on": "lake"}}]}}]"#
+                ),
+                "role syntax_analysis has grants or privileges",
+            ),
+            (
+                r#", "users": [{"name": "alice", "roles": ["analyst"]}],
+                   "roles": [{"name": "analyst", "grants": []}]"#
+                    .to_owned(),
+                "user alice's roles are granted in the policy store",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&file(&rest))
+                .err()
+                .unwrap_or_else(|| panic!("{why}"));
+            assert!(e.contains(why), "{why}: {e}");
         }
     }
 

@@ -76,6 +76,13 @@ create schemas in the engine database. An administrator grants `ai_search`
 `SELECT` on each table an AI Search index reads. A `governance` script holds
 the roles itself and must create and grant those roles.
 
+With the policy store (`LAKESPACE_POLICY_STORE_DSN`, the production template),
+the store alone grants: the policy file may name service principals and their
+roles, and the bootstrap refuses a `governance` script, a role with grants or
+privileges and a user with roles. The service roles are written as names only;
+`ai_search`'s `USAGE` and `CREATE SCHEMA` on the engine database are granted in
+the store ([POLICY_STORE.md](../../docs/architecture/native-engine/POLICY_STORE.md#the-only-source-of-grants-w5-r2)).
+
 ## Run it
 
 ```sh

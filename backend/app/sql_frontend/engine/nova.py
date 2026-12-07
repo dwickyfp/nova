@@ -341,13 +341,14 @@ class NovaSession:
                                        expected=expected, supplied=supplied))
 
     async def analyze(
-        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None,
+        references: bool = False,
     ) -> StatementAnalysis:
         """The gateway's analysis of ``sql`` on this session (STATEMENT_ANALYSIS.md)."""
         try:
-            return await self._run(
-                partial(GatewaySession.analyze, sql=sql, bind=bind, names=names)
-            )
+            return await self._run(partial(
+                GatewaySession.analyze, sql=sql, bind=bind, names=names, references=references,
+            ))
         except AnalysisFormatError:
             raise StarRocksError("The engine's statement analysis could not be read") from None
 
@@ -368,6 +369,15 @@ class NovaSession:
             )
         except AnalysisFormatError:
             raise StarRocksError("The engine's join analysis could not be read") from None
+
+    async def analyze_audit_text(self, statements: Sequence[str]) -> tuple[str | None, ...]:
+        """The gateway's literal-free audit text (STATEMENT_ANALYSIS.md)."""
+        try:
+            return await self._run(
+                partial(GatewaySession.analyze_audit_text, statements=tuple(statements))
+            )
+        except AnalysisFormatError:
+            raise StarRocksError("The engine's audit text could not be read") from None
 
     async def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:
         await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
@@ -885,6 +895,7 @@ class NovaEngine:
     verifies_semantic_queries = True
     guards_worksheets = True
     analyzes_statements = True
+    serves_ai_functions = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
         self._client = client

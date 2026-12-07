@@ -170,7 +170,8 @@ class StarRocksSession:
         raise AnalysisUnavailable("Worksheet admission requires the LakeSpace gateway")
 
     async def analyze(
-        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None
+        self, sql: str, *, bind: bool = False, names: Mapping[str, str] | None = None,
+        references: bool = False,
     ) -> StatementAnalysis:
         raise AnalysisUnavailable("Statement analysis runs on the LakeSpace engine only")
 
@@ -179,6 +180,9 @@ class StarRocksSession:
 
     async def analyze_joins(self, statements: Sequence[tuple[str, str | None]]) -> AnalyzedJoins:
         raise AnalysisUnavailable("Join analysis runs on the LakeSpace engine only")
+
+    async def analyze_audit_text(self, statements: Sequence[str]) -> tuple[str | None, ...]:
+        raise AnalysisUnavailable("Audit text analysis runs on the LakeSpace engine only")
 
     @contextmanager
     def wire_values(self, enabled: bool) -> Iterator[bool]:
@@ -244,6 +248,7 @@ class StarRocksEngine:
     verifies_semantic_queries = False
     guards_worksheets = False
     analyzes_statements = False
+    serves_ai_functions = False
 
     @asynccontextmanager
     async def _connect(
