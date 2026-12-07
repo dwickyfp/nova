@@ -77,6 +77,10 @@ pub struct GatewayConfig {
     /// rest are cancelled (0 to 3600).
     #[serde(default = "default_drain_secs")]
     pub drain_secs: u64,
+    /// The largest stage file `GET @stage/path` returns, in bytes (1 to
+    /// 64 MiB; 2 MiB, the app's attachment limit, unless set).
+    #[serde(default = "default_stage_get_max_bytes")]
+    pub stage_get_max_bytes: u64,
     /// The AI functions (`AI_COMPLETE` and the others): the app's internal
     /// AI function API that answers them, and what one statement may
     /// spend. Without it, a call is an unknown function.
@@ -233,6 +237,13 @@ fn check_app_api(section: &str, endpoint: &str, token: &SecretSource) -> Result<
 fn default_drain_secs() -> u64 {
     30
 }
+
+fn default_stage_get_max_bytes() -> u64 {
+    lakespace_sql::plan::stages::STAGE_GET_MAX_BYTES
+}
+
+/// The largest `stage_get_max_bytes` accepted.
+pub const MAX_STAGE_GET_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Where and as what the gateway records its statements.
 #[derive(Deserialize)]
@@ -743,6 +754,11 @@ impl GatewayConfig {
                 ));
             }
         }
+        if self.stage_get_max_bytes == 0 || self.stage_get_max_bytes > MAX_STAGE_GET_BYTES {
+            return Err(format!(
+                "stage_get_max_bytes must be from 1 to {MAX_STAGE_GET_BYTES}"
+            ));
+        }
         if self.drain_secs > 3600 {
             return Err("drain_secs must be at most 3600".into());
         }
@@ -1168,6 +1184,24 @@ mod tests {
             r#", "ml_functions": {"endpoint": "http://app", "token": {"env": "T"}, "max_rows": 0}"#,
         ] {
             assert!(with(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn get_from_a_stage_is_capped_at_two_mebibytes_unless_set() {
+        let with = |extra: &str| GatewayConfig::parse(&config("127.0.0.1:0", extra));
+        assert_eq!(with("").unwrap().stage_get_max_bytes, 2 * 1024 * 1024);
+        assert_eq!(
+            with(r#", "stage_get_max_bytes": 1024"#)
+                .unwrap()
+                .stage_get_max_bytes,
+            1024
+        );
+        for bad in [0, super::MAX_STAGE_GET_BYTES + 1] {
+            assert!(
+                with(&format!(r#", "stage_get_max_bytes": {bad}"#)).is_err(),
+                "{bad}"
+            );
         }
     }
 

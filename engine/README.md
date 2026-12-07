@@ -361,6 +361,11 @@ in one JSON file, kept outside Git with the deployment's other files:
   the StarRocks frontend's global `time_zone`.
 - This static policy and principal list stand in for the LakeSpace policy store
   and user store (W3).
+- `GET @stage/path` returns one stage file to a role with `READ` on the
+  stage, up to `stage_get_max_bytes` (default 2 MiB, the app's attachment
+  limit; 1 byte to 64 MiB). The `Capabilities` Flight action answers, for the
+  caller's session, `{"format": "lakespace-capabilities/1", "stage_get":
+  true|false, "stage_get_max_bytes": <bytes>|null}`.
 - The process prints `lakespace-gateway listening on <address>` once it accepts
   connections and stops on SIGINT or SIGTERM. Stopping first drains:
   `/ready` turns `503`, new statements are refused with the retryable

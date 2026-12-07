@@ -240,6 +240,7 @@ impl Validator<'_> {
             | Statement::ExecuteTask(_)
             | Statement::List(_)
             | Statement::Remove(_)
+            | Statement::Get(_)
             | Statement::CancelQuery(_) => Ok(()),
         }
     }
