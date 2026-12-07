@@ -20,7 +20,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from app.core import security
 from app.core.config import settings
-from app.modules.functions.service import FunctionService
+from app.core.metadata_scope import actor_for
+from app.modules.functions import gateway as functions
 from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
@@ -89,17 +90,15 @@ def function(tmp_path, monkeypatch):
 
 
 async def test_a_role_with_usage_lists_the_function_and_one_without_does_not(function) -> None:
-    where = f"lake.{function}"
-    functions, databases = await FunctionService().list_udfs_with_databases(
-        user=_studio_user("alice", "analyst")
+    # A function's database and schema are listed apart; the databases are
+    # the ones holding a function the caller may call.
+    listed_functions, databases = await functions.list_functions(
+        actor_for(_studio_user("alice", "analyst")), None
     )
-    listed = [(f.name, f.database, f.args, f.return_type, f.function_type, f.body)
-              for f in functions if f.database == where]
-    assert listed == [("add_one", where, "x BIGINT", "BIGINT", "SQL", "x + 1")]
-    assert where in databases
+    listed = [(f.name, f.database, f.schema_name, f.args, f.return_type, f.function_type, f.body)
+              for f in listed_functions if f.schema_name == function]
+    assert listed == [("add_one", "lake", function, "x BIGINT", "BIGINT", "SQL", "x + 1")]
+    assert "lake" in databases
 
-    hidden, hidden_databases = await FunctionService().list_udfs_with_databases(
-        user=_studio_user("bob", "reader")
-    )
-    assert [f for f in hidden if f.database == where] == []
-    assert where not in hidden_databases
+    hidden, _ = await functions.list_functions(actor_for(_studio_user("bob", "reader")), None)
+    assert [f for f in hidden if f.schema_name == function] == []
