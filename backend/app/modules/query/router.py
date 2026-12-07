@@ -11,6 +11,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, SecretStr
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.common.sql_guard import (
@@ -145,7 +146,7 @@ def _requested_role(sql: str) -> str | None:
 def _history_subject(user: dict, requested_user: str | None) -> str:
     if not requested_user or requested_user == user["username"]:
         return user["username"]
-    if _resolve_active_role(user) != "ACCOUNTADMIN":
+    if not roles.is_account_admin(_resolve_active_role(user)):
         raise HTTPException(
             status_code=403,
             detail="ACCOUNTADMIN is required to view another user's history",

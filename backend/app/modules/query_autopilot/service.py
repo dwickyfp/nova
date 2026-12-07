@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
 from app.core.redis import session_store
@@ -1888,7 +1889,7 @@ class AutopilotService:
         authorized = bool(
             session
             and session.get("username") == job["actor"]
-            and session.get("active_role") == "ACCOUNTADMIN"
+            and roles.is_account_admin(session.get("active_role"))
             and session.get("security_context_version") == job["actor_version"]
         )
         automatic = job.get("automatic") is True
@@ -2132,7 +2133,7 @@ class AutopilotService:
                 if not action or not job.get("actor_session_id") or (
                     action.get("actor") != job.get("actor")
                     or action.get("actor_role") != job.get("actor_role")
-                    or job.get("actor_role") != "ACCOUNTADMIN"
+                    or not roles.is_account_admin(job.get("actor_role"))
                     or action.get("actor_version") != job.get("actor_version")
                 ):
                     raise AuthorizationUnavailable("verification_owner_identity_unavailable")

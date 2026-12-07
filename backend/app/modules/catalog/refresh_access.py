@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.common import roles
 from app.modules.access_control.security_context import SecurityContext
 
 from . import securables
@@ -23,9 +24,7 @@ REFRESH = "REFRESH"
 
 
 def is_security_admin(security: SecurityContext) -> bool:
-    from app.modules.access_control.service import AccessControlService
-
-    return security.active_role in AccessControlService.SECURITY_ADMIN_ROLES
+    return roles.is_security_admin(security.active_role)
 
 
 async def _owner_role(security: SecurityContext, catalog: str) -> str | None:

@@ -9,6 +9,7 @@ import asyncmy
 import asyncmy.cursors
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
+from app.common import roles
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.common.sql_guard import normalize_role_name
 from app.common.user_flags import set_must_change_password
@@ -294,7 +295,7 @@ class UserService:
             )
             if not row:
                 raise ValueError("User not found")
-            if row.get("is_protected") or any(r.upper() == "ACCOUNTADMIN" for r in row["roles"]):
+            if row.get("is_protected") or any(roles.is_account_admin(r) for r in row["roles"]):
                 raise PermissionError("Protected user")
             token = await session_store.begin_password_reset(username)
             if native:

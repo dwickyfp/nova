@@ -32,6 +32,11 @@ Paths below are repository-relative; local Python commands run from `backend/`.
   Ranger integration. Policy/filter/mask logic belongs there; do not create
   a parallel policy engine. Unsupported managed governance forms fail closed.
 - Preserve `ACCOUNTADMIN` guards in both generic SQL and managed operations.
+  A session folds its active role to lower case, so compare role names only
+  through `app/common/roles.py` (`is_account_admin`, `is_security_admin`,
+  `is_user_admin`, `is_any_role`), never with `==` or `in` on names as
+  written; `tests/unit/test_admin_roles_any_case.py` scans for direct
+  comparisons.
   Audit role switches, policy administration, and denied execution with redacted
   fields. Never expose control-plane credentials or raw provider secret payloads.
 - Ranger acceptance and FE propagation are different states. A successful write

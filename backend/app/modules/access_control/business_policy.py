@@ -8,6 +8,7 @@ from typing import Any, Literal, Protocol
 from fastapi import HTTPException
 from pydantic import Field
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.core.metadata_db import MetadataConflict
 from app.core.metadata_runtime import metadata_db
@@ -53,7 +54,7 @@ async def read_business_policy(user: dict | SecurityContext) -> BusinessPolicy:
 
 
 async def save_business_policy(value: BusinessPolicy, user: dict) -> BusinessPolicy:
-    if user.get("active_role") != "ACCOUNTADMIN":
+    if not roles.is_account_admin(user.get("active_role")):
         raise HTTPException(status_code=403, detail="ACCOUNTADMIN is required to configure policy")
     if value.automatic_cost_limit > value.maximum_cost:
         raise HTTPException(status_code=422, detail="Automatic limit exceeds the maximum cost")

@@ -16,6 +16,7 @@ from typing import Any, ParamSpec, TypeVar
 
 from fastapi import HTTPException
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.core.metadata_scope import MetadataScope, acting_as, actor_for, metadata_transaction
 from app.modules.ontology.contracts import Actor, Domain
@@ -32,7 +33,7 @@ def active_role(user: dict) -> str:
 
 
 def is_admin(user: dict) -> bool:
-    return active_role(user).upper() == ADMIN_ROLE
+    return roles.is_role(active_role(user), ADMIN_ROLE)
 
 
 def chain(domain: Domain, domains: dict[str, Domain]) -> list[Domain] | None:

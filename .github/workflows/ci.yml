@@ -189,6 +189,7 @@ jobs:
               "tests/integration/test_metadata_policy_grant_login.py",
               "tests/integration/test_metadata_policy_data_policies.py",
               "tests/integration/test_metadata_policy_replace_data_policy.py",
+              "tests/integration/test_metadata_admin_roles_any_case.py",
               "tests/integration/test_metadata_policy_engine_login.py",
               "tests/integration/test_metadata_workspace_objects.py",
               "tests/integration/test_metadata_workspace_files.py",

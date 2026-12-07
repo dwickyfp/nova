@@ -8,6 +8,7 @@ from contextlib import suppress
 from typing import Any
 
 from app.common.audit import write_audit_log
+from app.common.roles import is_user_admin
 from app.common.user_flags import set_must_change_password
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.access_control.service import access_control_service
@@ -15,7 +16,6 @@ from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 from app.modules.users.service import user_service
 
-ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin"})
 logger = logging.getLogger(__name__)
 
 
@@ -77,7 +77,7 @@ class ProvisionUserTool:
         try:
             username, role = account_request(invocation.arguments)
             security = SecurityContext.from_session(context.user or {})
-            if security.active_role not in ADMIN_ROLES:
+            if not is_user_admin(security.active_role):
                 return ToolOutcome(
                     ok=False,
                     summary="",

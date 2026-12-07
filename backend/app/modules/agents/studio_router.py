@@ -35,6 +35,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.crypto import EncryptionError, encrypt
 from app.common.responses import SanitizingJSONResponse
@@ -537,7 +538,7 @@ INTERNAL_CONNECTOR_OWNER = "__nova__"
 
 
 def _require_connector_admin(user: dict) -> None:
-    if user.get("active_role") != "ACCOUNTADMIN":
+    if not roles.is_account_admin(user.get("active_role")):
         raise HTTPException(403, "MCP connectors require the active ACCOUNTADMIN role.")
 
 
@@ -629,7 +630,7 @@ async def _signed_in_servers() -> set[str]:
 
 def _server_view(server: dict, user: dict, signed_in: set[str] | None = None) -> McpServerView:
     """The view of a server: administrators see its setup, everyone their own sign-in."""
-    admin = user.get("active_role") == "ACCOUNTADMIN"
+    admin = roles.is_account_admin(user.get("active_role"))
     shown = dict(server)
     if not admin:
         shown.update(endpoint=None, command=None, args=[], auth_header_names=[])
@@ -1210,7 +1211,8 @@ async def agent_thread_trace(agent_id: str, thread_id: str, user: dict = Depends
         owner_name=user["username"],
         agent_id=agent_id,
         thread_id=thread_id,
-        audit=audit if user.get("active_role") in observability.AUDITOR_ROLES else None,
+        # Security administrators read other people's conversations (decision B, 0094).
+        audit=audit if roles.is_security_admin(user.get("active_role")) else None,
     )
     if trace is None:
         raise HTTPException(status_code=404, detail="Thread not found")
@@ -1219,7 +1221,7 @@ async def agent_thread_trace(agent_id: str, thread_id: str, user: dict = Depends
 
 async def _require_observable_agent(agent_id: str, user: dict) -> None:
     """The agent's owner, or a security administrator auditing any agent (0094)."""
-    if user.get("active_role") in observability.AUDITOR_ROLES:
+    if roles.is_security_admin(user.get("active_role")):
         return
     await _require_agent(agent_id, user["username"])
 

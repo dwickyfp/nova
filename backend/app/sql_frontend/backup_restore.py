@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.common import roles
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.parser import ParsedStatement
 from app.sql_frontend.unload import decode_literal
@@ -135,7 +136,7 @@ def require_backup_admin(statement: Any, role: str | None) -> None:
     parsed = getattr(statement, "parsed", None)
     if parsed is None or not is_backup_statement(parsed):
         return
-    if role != ADMIN_ROLE:
+    if not roles.is_role(role, ADMIN_ROLE):
         raise ForbiddenSQLError(
             "Backup repositories, backups and restores need the ACCOUNTADMIN role: "
             "a repository keeps the stage's storage credential in the engine. "

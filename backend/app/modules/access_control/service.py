@@ -8,6 +8,7 @@ import json
 import re
 from typing import Any, Literal
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
 from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentials
@@ -83,14 +84,12 @@ def _ranger_canonical(value: Any) -> Any:
 class AccessControlService:
     """The only write path for marker roles and Ranger authorization state."""
 
-    SECURITY_ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "security_admin"})
-
     def __init__(self, ranger: RangerClient | None = None) -> None:
         self._ranger = ranger or ranger_client
 
     @staticmethod
     def require_security_admin(security: SecurityContext) -> None:
-        if security.active_role not in AccessControlService.SECURITY_ADMIN_ROLES:
+        if not roles.is_security_admin(security.active_role):
             raise AccessControlError(
                 "The active role is not authorized to administer access control"
             )
@@ -162,7 +161,7 @@ class AccessControlService:
     ) -> RoleProjection:
         self.require_security_admin(security)
         safe_name = check_identifier(name, field="role")
-        if safe_name.upper() == "ACCOUNTADMIN":
+        if roles.is_account_admin(safe_name):
             raise AccessControlError("ACCOUNTADMIN is immutable")
         await self._record_projection(security, name, ProjectionState.PROVISIONING)
         ranger_created = False
@@ -201,7 +200,7 @@ class AccessControlService:
         check_identifier(source, field="source role")
         check_identifier(target, field="target role")
         if (
-            "ACCOUNTADMIN" in {source.upper(), target.upper()}
+            roles.is_account_admin(source) or roles.is_account_admin(target)
             or source.casefold() == target.casefold()
         ):
             raise AccessControlError("Choose different, unprotected roles")
@@ -221,7 +220,7 @@ class AccessControlService:
 
     async def drop_role(self, security: SecurityContext, name: str) -> None:
         self.require_security_admin(security)
-        if name.upper() == "ACCOUNTADMIN":
+        if roles.is_account_admin(name):
             raise AccessControlError("ACCOUNTADMIN is immutable")
         safe_name = check_identifier(name, field="role")
         await self._record_projection(security, name, ProjectionState.DELETING)
@@ -277,7 +276,7 @@ class AccessControlService:
         self, security: SecurityContext, *, role: str, username: str, host: str = "%"
     ) -> None:
         self.require_security_admin(security)
-        if role.upper() == "ACCOUNTADMIN":
+        if roles.is_account_admin(role):
             raise AccessControlError("ACCOUNTADMIN membership cannot be revoked here")
         safe_role = check_identifier(role, field="role")
         safe_user = username.replace("'", "''")
@@ -305,7 +304,7 @@ class AccessControlService:
         self, security: SecurityContext, *, parent_role: str, member_role: str
     ) -> None:
         self.require_security_admin(security)
-        if "ACCOUNTADMIN" in {parent_role.upper(), member_role.upper()}:
+        if roles.is_account_admin(parent_role) or roles.is_account_admin(member_role):
             raise AccessControlError("ACCOUNTADMIN hierarchy is immutable")
         safe_parent = check_identifier(parent_role, field="parent role")
         safe_member = check_identifier(member_role, field="member role")
@@ -334,7 +333,7 @@ class AccessControlService:
         self, security: SecurityContext, *, parent_role: str, member_role: str
     ) -> None:
         self.require_security_admin(security)
-        if "ACCOUNTADMIN" in {parent_role.upper(), member_role.upper()}:
+        if roles.is_account_admin(parent_role) or roles.is_account_admin(member_role):
             raise AccessControlError("ACCOUNTADMIN hierarchy is immutable")
         safe_parent = check_identifier(parent_role, field="parent role")
         safe_member = check_identifier(member_role, field="member role")
@@ -371,7 +370,7 @@ class AccessControlService:
         ) = None,
     ) -> dict:
         self.require_security_admin(security)
-        if role.upper() == "ACCOUNTADMIN":
+        if roles.is_account_admin(role):
             raise AccessControlError("ACCOUNTADMIN privileges are protected")
         policy = compile_access_policy(
             role=role,
@@ -421,7 +420,7 @@ class AccessControlService:
         ) = None,
     ) -> None:
         self.require_security_admin(security)
-        if role.upper() == "ACCOUNTADMIN":
+        if roles.is_account_admin(role):
             raise AccessControlError("ACCOUNTADMIN privileges are protected")
         desired = compile_access_policy(
             role=role,
@@ -746,7 +745,7 @@ class AccessControlService:
 
     async def save_named_mask(self, security: SecurityContext, body: NamedMaskRequest) -> dict:
         self.require_security_admin(security)
-        if any(role.upper() == "ACCOUNTADMIN" for role in body.roles):
+        if any(roles.is_account_admin(role) for role in body.roles):
             raise AccessControlError("ACCOUNTADMIN privileges are protected")
         definition = body.model_dump(exclude={"expected_revision"})
         policy = compile_named_mask(**definition)

@@ -18,6 +18,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.common import roles
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_scope import actor_for, metadata_transaction
 
@@ -32,14 +33,13 @@ from .schemas import (
 
 #: The most statements one usage answer reads.
 MAX_EVENTS = 10_000
-_ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin"})
 _WRITE = re.compile(r"^\s*(INSERT|UPDATE|DELETE|MERGE|LOAD|UPSERT|REPLACE)\b", re.IGNORECASE)
 _LITERAL = re.compile(r"'(?:[^']|'')*'|\b\d+(?:\.\d+)?\b")
 _SPACE = re.compile(r"\s+")
 
 
 def scope_of(user: dict) -> str:
-    return "all" if user.get("active_role") in _ADMIN_ROLES else "own"
+    return "all" if roles.is_user_admin(user.get("active_role")) else "own"
 
 
 def names_relation(sql: str, database: str, name: str, event_database: str | None) -> bool:
