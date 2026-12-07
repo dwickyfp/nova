@@ -5,11 +5,18 @@ set -eu
 cd "$(dirname "$0")"
 r() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1"; }
 umask 077
+# .env files written for the MinIO-based stack name the object store's root
+# login MINIO_ROOT_*; rename them in place (values stay).
+if [ -f .env ] && grep -q '^MINIO_ROOT_' .env; then
+  sed -i.bak 's/^MINIO_ROOT_USER=/LAKESPACE_OBJECT_STORE_ROOT_USER=/; s/^MINIO_ROOT_PASSWORD=/LAKESPACE_OBJECT_STORE_ROOT_PASSWORD=/' .env
+  rm -f .env.bak
+  echo ".env: renamed the object store root login settings"
+fi
 if [ -f .env ]; then
   # Settings added since the file was written; existing values stay.
   if ! grep -q '^LAKESPACE_STAGE_VENDOR_SECRET_KEY=' .env; then
     printf 'LAKESPACE_STAGE_VENDOR_ACCESS_KEY=lakespace_stage_vendor\nLAKESPACE_STAGE_VENDOR_SECRET_KEY=%s\n' "$(r 40)" >> .env
-    echo ".env exists; added the stage vendor key (run docker compose up -d minio-init)"
+    echo ".env exists; added the stage vendor key (run docker compose up -d object-store-init)"
   else
     echo ".env exists; keeping it"
   fi
@@ -25,8 +32,8 @@ POLARIS_OWNER_PASSWORD=$(r 32)
 POLARIS_APP_PASSWORD=$(r 32)
 POLARIS_ROOT_SECRET=$(r 40)
 POLARIS_TOKEN_KEY=$(r 64)
-MINIO_ROOT_USER=catalog-root
-MINIO_ROOT_PASSWORD=$(r 32)
+LAKESPACE_OBJECT_STORE_ROOT_USER=catalog-root
+LAKESPACE_OBJECT_STORE_ROOT_PASSWORD=$(r 32)
 POLARIS_S3_ACCESS_KEY=polaris-$(r 8)
 POLARIS_S3_SECRET_KEY=$(r 40)
 LAKESPACE_STAGE_VENDOR_ACCESS_KEY=lakespace_stage_vendor

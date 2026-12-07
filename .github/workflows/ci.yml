@@ -401,11 +401,11 @@ jobs:
 
   engine-stack:
     # The engine's #[ignore]d gates: Iceberg Java fixtures (reference reader),
-    # the Polaris + MinIO test stack (engine/test-stack) and, for vended
+    # the Polaris + object store (RustFS) test stack (engine/test-stack) and, for vended
     # credentials, the catalog stack (engine/catalog-stack); each its own
     # Compose project on 127.0.0.1. Secrets are generated per run and never
     # printed.
-    name: Engine stack gates (Iceberg Java oracle, Polaris + MinIO)
+    name: Engine stack gates (Iceberg Java oracle, Polaris + object store)
     needs: [changes]
     if: needs.changes.outputs.engine_stack == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
@@ -549,7 +549,7 @@ jobs:
 
   engine-tpch:
     # W5 R14: TPC-H SF1 on a release gateway over the catalog stack (Polaris
-    # + MinIO, single host), loaded into Iceberg and checked against DuckDB.
+    # + RustFS object store, single host), loaded into Iceberg and checked against DuckDB.
     # The report is the run's artifact; numbers are recorded in BASELINE.md.
     name: Engine TPC-H SF1 benchmark (gateway, Iceberg)
     needs: [changes]
@@ -674,7 +674,7 @@ jobs:
 
   engine-catalog:
     # The production-shaped catalog (engine/catalog-stack): Polaris on
-    # PostgreSQL 17, engine principals and credential vending through MinIO
+    # PostgreSQL 17, engine principals and credential vending through the object store's
     # STS, checked by its acceptance script. Its own Compose project on
     # 127.0.0.1; secrets are generated per run and never printed.
     name: Engine catalog acceptance (Polaris + PostgreSQL + STS)

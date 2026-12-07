@@ -347,7 +347,7 @@ def main() -> int:
         "queries_sha256": fixtures,
         "query_text": "dbgen's 22 queries; EXTRACT and SUBSTRING FROM/FOR in LakeSpace's form",
         "warm_passes": args.warm,
-        "catalog": "Polaris + MinIO (engine/catalog-stack), single host",
+        "catalog": "Polaris + RustFS object store (engine/catalog-stack), single host",
         "client": "Flight SQL, one session, one statement at a time",
         "sign_off": "pending: coordinator under owner delegation",
     }

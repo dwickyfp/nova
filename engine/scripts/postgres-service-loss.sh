@@ -104,7 +104,7 @@ SQL
 [[ $commits == 2 ]]
 echo "Independent PG17 cluster restored both dumps. The offline catalog held verification. SCRAM rejected the incorrect app password and the authenticated engine app read both committed intents."
 
-# The new server uses the original listener and MinIO endpoint. Its only
+# The new server uses the original listener and object store endpoint. Its only
 # metadata connection points to the catalog just restored on the new PG.
 dst_polaris=$("${compose[@]}" run --rm -d --no-deps --service-ports \
     -e "QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://$db_name:5432/lakespace_dr_offline_polaris?currentSchema=polaris_schema" polaris)

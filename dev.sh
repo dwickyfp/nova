@@ -8,7 +8,7 @@
 #   worker     task, ingestion, ML, notebook, automation, autopilot, maintenance, outbox
 #   frontend   Vite dev server (port 5173)
 #
-# Docker infrastructure (the LakeSpace engine, MinIO, Redis) is NOT managed
+# Docker infrastructure (the LakeSpace engine, the object store, Redis) is NOT managed
 # here. The script verifies Redis is reachable and fails fast with the exact
 # startup command when it is not.
 #

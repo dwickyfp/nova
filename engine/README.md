@@ -21,7 +21,7 @@ ADR approves a cutover.
 | `lakespace-policy` | The LakeSpace policy engine (ADR-003 D1) as the planner's `PolicyProvider`: loads roles, role grants, privileges, and row access and masking policies from LakeSpace governance statements (such as the Ranger migration plan), compiles each policy branch through the LakeSpace planner, and answers table policies, role activation and the store revision. It also answers DDL privileges (`may`) from grants and object ownership, and serves `lakespace-gateway` when its configuration names a `governance` script. Not yet: the PostgreSQL policy store |
 | `lakespace-dr` | Recovery drills on the single-host catalog stack (M6-005): the `lakespace-dr` operator tool takes a quiesced, snapshot-consistent checkpoint (engine and catalog database dumps, table file inventory checked against storage, unfinished writes and stream offsets), restores it into scratch databases only and verifies it, or holds it in `SAFE_HOLD` with reasons. See "Run a recovery drill" below |
 | `lakespace-migrate` | Table migration from StarRocks to LakeSpace Iceberg v3 tables (ADR-003 D4), without running StarRocks: the `lakespace-migrate` operator tool reads an export (each table's `SHOW CREATE TABLE` text and its rows as Parquet), maps every column to a LakeSpace type exactly or reports a decision, loads each table into its empty Iceberg v3 target once and repeatably, and verifies each migrated table: Iceberg format 3, the mapped columns, the export's row count and an order-independent content digest equal to the target's, read with LakeSpace's scan. See "Migrate a table" below |
-| `lakespace-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + MinIO test stack access |
+| `lakespace-testkit` | Dev-only test support: Iceberg Java fixture manifests, the canonical row form shared with the Java reference reader, in-process Ballista clusters, distribution and secret-leak checks, Polaris + object store test stack access |
 
 The workspace keeps a few modular crates and adds one only when it owns a
 distinct contract.
@@ -231,7 +231,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   `secret_key` is `{"env": NAME}` or `{"file": "/absolute/path"}`; the
   secret is never written in this file, and an inline value is refused
   without being repeated. `role_arn` is required by AWS STS and unused by
-  MinIO. Keys live `duration_secs` (default 900, 900 to 3600). See the
+  the bundled object store (RustFS). Keys live `duration_secs` (default 900, 900 to 3600). See the
   [stage grammar](../docs/architecture/native-engine/grammar/pipelines.md#1-stage-and-files).
 - `policy_store` (optional) is the LakeSpace policy store's object ownership
   ([POLICY_STORE.md](../docs/architecture/native-engine/POLICY_STORE.md)):
@@ -494,7 +494,7 @@ A timed restore at production size, in the rehearsal window, has yet to
 confirm the RTO targets.
 
 The CI step **Recover a checkpoint from an off-host copy (W5 R13)** starts
-a separate MinIO server with its own generated credentials as the copy
+a separate object store server (RustFS) with its own generated credentials as the copy
 store. It copies a verified one-table checkpoint, deletes the local
 checkpoint and the table's objects, fetches the copy, reloads the objects,
 restores to `VERIFIED` and reads all 80 orders natively. A damaged object in
@@ -504,13 +504,13 @@ store's credentials. The step writes the measured times to the job summary.
 The Linux catalog-stack test `independent_copy::restores_checkpoint_and_warehouse_objects_from_an_independent_copy`
 copies both dumps, the manifest and its digest, the inventory, and every
 inventoried object for one table. It removes the original checkpoint from
-tmpfs and deletes those objects from MinIO. A fresh restore process checks
+tmpfs and deletes those objects from the object store. A fresh restore process checks
 the copy on a separate runner filesystem. A damaged Parquet transfer must
 produce `SAFE_HOLD`. After repair from the copy, restore must return
 `VERIFIED` and a native SQL scan must return all 80 expected orders.
 
 This exercises loss of the checkpoint directory and the fixture table’s
-objects on one runner. PostgreSQL, Polaris, MinIO and the reader credentials
+objects on one runner. PostgreSQL, Polaris, the object store and the reader credentials
 remain available.
 
 The CI step **Recover native metadata after PostgreSQL service loss** stops
@@ -527,12 +527,12 @@ source containers still stopped, a second scratch restore must return
 `VERIFIED`. A fresh native reader resolves the table by name through the
 replacement server, checks its UUID, metadata location and snapshot, and
 reads all 80 expected orders. The fixture retains the runner, checkpoint,
-MinIO data, service configuration and credentials.
+object store data, service configuration and credentials.
 
 The CI step **Recover the Iceberg warehouse after object store loss** takes
 an unscoped checkpoint of the two-table fixture and copies the entire warehouse
 prefix to the runner. It checks the inventoried files against the checkpoint
-digests before stopping the source MinIO. A different MinIO process starts
+digests before stopping the source object store. A different object store process starts
 on empty tmpfs at the same endpoint. The drill confirms it has no buckets,
 provisions its bucket and storage identity, and requires `SAFE_HOLD` before
 uploading any objects.
@@ -544,7 +544,7 @@ Polaris and binds the requested snapshot. The test checks the binding’s table
 UUID, metadata location and snapshot ID, then registers it as `recovered_orders`
 in DataFusion. A `SELECT * FROM recovered_orders` must return all 40 expected
 historical rows or all 80 expected current rows for that table.
-The source MinIO stays stopped through those reads. PostgreSQL,
+The source object store stays stopped through those reads. PostgreSQL,
 the checkpoint, runner disk, images, configuration and credentials survive.
 Polaris restarts against its existing catalog. A timed host-loss restore at
 production size and historical key recovery remain open.
@@ -586,7 +586,7 @@ cargo test --workspace --locked
 cargo deny check            # licenses, sources, bans and RustSec advisories
 ```
 
-Tests that need the Iceberg Java fixtures or the Polaris + MinIO test stack
+Tests that need the Iceberg Java fixtures or the Polaris + object store test stack
 are `#[ignore]`d, so CI runs the rest. `engine/fixtures/` holds the Iceberg
 Java 1.12 programs that write the test tables and act as the reference reader
 (test-only, never used at runtime). They need a JDK 17:
@@ -598,8 +598,8 @@ cargo test --workspace --locked -- --ignored --skip postgres_service_loss:: --sk
 
 The stack tests (`write_append`, `write_distributed`, `write_gate`,
 `write_partitioned`) run
-against `engine/test-stack/`: Polaris and MinIO as their own Compose project
-(`nova-engine-test`, ports 29110/29111 and 28191/28192 on 127.0.0.1). It never
+against `engine/test-stack/`: Polaris and the RustFS object store as their own Compose project
+(`nova-engine-test`, ports 29110 and 28191/28192 on 127.0.0.1). It never
 touches the LakeSpace `docker` project:
 
 ```sh
@@ -619,7 +619,7 @@ principal.
 
 `engine/catalog-stack/` is the production-shaped catalog (M1): Polaris with
 PostgreSQL 17 persistence, one Polaris principal per engine function and
-credential vending through MinIO STS, with its own acceptance script. See
+credential vending through the object store's STS (RustFS), with its own acceptance script. See
 its [README](catalog-stack/README.md). Engine processes use it through
 vended storage profiles and hold no storage key; its gate is
 `cargo test -p lakespace-iceberg-write --test it -- --ignored vended::` (directory

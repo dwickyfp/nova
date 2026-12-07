@@ -110,7 +110,7 @@ start another stack next to them.
 - Match the stack to the work. The `docker/docker-compose-engine.yml` project is
   the governed development stack and holds development data: use it for live
   Studio, policy and UI checks, never for suites that drop or reseed
-  data. The `backend/docker-compose.test.yml` project (MinIO and Redis) is the
+  data. The `backend/docker-compose.test.yml` project (the RustFS object store and Redis) is the
   test stack: reuse it when already running, with its host ports set through the
   `LAKESPACE_TEST_*` and endpoint variables in [HOW_TO_RUN.md](../HOW_TO_RUN.md).
   If only the governed stack is running, use it for compatible, non-destructive
@@ -154,8 +154,8 @@ start another stack next to them.
 
 Read [CI](../.github/workflows/ci.yml) and the
 [backend guide](../backend/AGENTS.md) when changing test infrastructure.
-`backend/docker-compose.test.yml` is a separate integration stack with MinIO
-and Redis; use its endpoint overrides and test-report guards. It does not
+`backend/docker-compose.test.yml` is a separate integration stack with the
+RustFS object store and Redis; use its endpoint overrides and test-report guards. It does not
 prove governed behavior, which the gateway stack tests cover.
 
 For Compose changes, validate interpolation without printing secret-bearing

@@ -29,7 +29,7 @@ if [ "$code" != 200 ]; then
         "storageType": "S3",
         "allowedLocations": ["s3://'"$BUCKET"'/warehouse"],
         "endpoint": "'"$LAKESPACE_TEST_S3_ENDPOINT"'",
-        "endpointInternal": "http://minio:9000",
+        "endpointInternal": "http://object-store:9000",
         "pathStyleAccess": true,
         "stsUnavailable": true,
         "region": "us-east-1"

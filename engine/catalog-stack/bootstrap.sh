@@ -108,16 +108,17 @@ if status == 404:
         "storageConfigInfo": {
             "storageType": "S3",
             "allowedLocations": [warehouse],
-            # What engines use; Polaris itself reaches MinIO on the network.
+            # What engines use; Polaris itself reaches the object store on the network.
             "endpoint": os.environ["LAKESPACE_CATALOG_S3_ENDPOINT"],
-            "endpointInternal": "http://minio:9000",
-            "stsEndpoint": "http://minio:9000",
+            "endpointInternal": "http://object-store:9000",
+            "stsEndpoint": "http://object-store:9000",
             "stsUnavailable": False,
             "pathStyleAccess": True,
-            # MinIO's AssumeRole narrows Polaris's own user by the session
-            # policy Polaris sends; the role ARN is required by the API only.
+            # The object store's AssumeRole narrows Polaris's own user by the
+            # session policy Polaris sends; the role ARN is required by the API only.
             "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
-            # MinIO's STS rejects the KMS statements Polaris adds for AWS.
+            # Lake objects are not KMS-encrypted, so session policies carry no
+            # AWS KMS statements.
             "kmsUnavailable": True,
             "region": "us-east-1"}}})
 

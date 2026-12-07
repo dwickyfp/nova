@@ -1,11 +1,11 @@
 # ═══════════════════════════════════════════════════════════════════
 # LakeSpace Engine — Docker Compose (development)
-# LakeSpace gateway + Polaris catalog + MinIO + Redis
+# LakeSpace gateway + Polaris catalog + RustFS object store + Redis
 # ═══════════════════════════════════════════════════════════════════
 #
 # Services:
-#   - minio:          S3-compatible object storage (port 9000/9001)
-#   - minio-init:     Auto-creates buckets + service account
+#   - object-store:   S3-compatible object storage, RustFS (port 9000/9001)
+#   - object-store-init: Auto-creates buckets + service account
 #   - redis:          Session store + cache (port 6379)
 #   - lakespace-gateway, lakespace-polaris, lakespace-catalog-db, lakespace-lake and their
 #     one-shot setup: the LakeSpace engine, profile `lakespace-engine`
@@ -16,8 +16,8 @@
 #   docker compose -f docker-compose-engine.yml --profile lakespace-engine up -d
 #
 # Access:
-#   MinIO Console:   http://localhost:9001  (see MINIO_ROOT_USER / MINIO_ROOT_PASSWORD)
-#   MinIO API:       http://localhost:9000
+#   Object store console: http://localhost:9001  (see LAKESPACE_OBJECT_STORE_ROOT_USER / _PASSWORD)
+#   Object store S3 API:  http://localhost:9000
 #   MySQL proxy:     mysql -h localhost -P 4406 -u <user> -p
 #   Redis:           redis-cli -h localhost -p 6379 -a novaredis
 #
@@ -48,13 +48,13 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      minio:
+      object-store:
         condition: service_healthy
     environment:
       REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
-      S3_ENDPOINT: http://minio:9000
-      S3_ACCESS_KEY: ${MINIO_ACCESS_KEY:-nova}
-      S3_SECRET_KEY: ${MINIO_SECRET_KEY:-novasecret}
+      S3_ENDPOINT: http://object-store:9000
+      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-nova}
+      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-novasecret}
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml
@@ -97,13 +97,13 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      minio:
+      object-store:
         condition: service_healthy
     environment:
       REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
-      S3_ENDPOINT: http://minio:9000
-      S3_ACCESS_KEY: ${MINIO_ACCESS_KEY:-nova}
-      S3_SECRET_KEY: ${MINIO_SECRET_KEY:-novasecret}
+      S3_ENDPOINT: http://object-store:9000
+      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-nova}
+      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-novasecret}
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml
@@ -212,66 +212,64 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 
-  # ── MinIO (S3-compatible object storage) ──────────────────────────
-  minio:
+  # ── Object store (S3-compatible, RustFS) ─────────────────────────
+  object-store:
     logging: *default-logging
-    image: ghcr.io/teableio/minio:RELEASE.2025-04-22T22-12-26Z
-    container_name: lakespace-minio
-    command: server /data --console-address ":9001"
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    container_name: lakespace-object-store
     ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${LAKESPACE_OBJECT_STORE_API_PORT:-9000}:9000"
+      - "${LAKESPACE_OBJECT_STORE_CONSOLE_PORT:-9001}:9001"
     environment:
       TZ: ${TZ:-Asia/Jakarta}
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-miniopassword}
-      # Override ALL built-in _FILE env vars from MinIO image
-      # Use space character to effectively blank them (empty string removes the var)
-      MINIO_ROOT_USER_FILE: " "
-      MINIO_ROOT_PASSWORD_FILE: " "
-      MINIO_ACCESS_KEY_FILE: " "
-      MINIO_SECRET_KEY_FILE: " "
-      MINIO_KMS_SECRET_KEY_FILE: " "
+      RUSTFS_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ROOT_USER:-lakespace-root}
+      RUSTFS_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD:-lakespace-root-password}
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_REGION: us-east-1
+      RUSTFS_OBS_LOG_DIRECTORY: ""
+    # The image carries tzdata; TZ alone sets the zone.
     volumes:
-      - minio_data:/data
-      - /usr/share/zoneinfo/Asia/Jakarta:/usr/share/zoneinfo/Asia/Jakarta:ro
+      - object_store_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     networks:
-      - lakespace
+      lakespace:
+        # backend/app/core/config.py (to_docker_endpoint, used by the
+        # migration service) still names the in-network storage host
+        # `minio`; drop this alias when that code moves to `object-store`.
+        aliases: [minio]
 
-  # ── MinIO Init (auto-create buckets + service account) ────────────
-  minio-init:
+  # ── Object store init (auto-create buckets + service account) ─────
+  object-store-init:
     logging: *default-logging
-    image: ghcr.io/teableio/minio-mc:RELEASE.2025-04-16T18-13-26Z
-    container_name: lakespace-minio-init
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    container_name: lakespace-object-store-init
     depends_on:
-      minio:
+      object-store:
         condition: service_healthy
     entrypoint: >
-      /bin/sh -c "
-      mc alias set nova http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD};
+      /bin/sh -ec "
+      export RC_CONFIG_DIR=$$(mktemp -d);
+      rc alias set lake http://object-store:9000 \"$${LAKESPACE_OBJECT_STORE_ROOT_USER}\" \"$${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD}\" >/dev/null;
 
-      mc mb --ignore-existing nova/stages;
-      mc mb --ignore-existing nova/exports;
-      mc mb --ignore-existing nova/temp;
+      rc bucket create lake/stages --ignore-existing;
+      rc bucket create lake/exports --ignore-existing;
+      rc bucket create lake/temp --ignore-existing;
 
-      mc admin user add nova $${MINIO_ACCESS_KEY} $${MINIO_SECRET_KEY};
-      mc admin policy attach nova readwrite --user $${MINIO_ACCESS_KEY};
+      rc admin user add lake/ \"$${LAKESPACE_OBJECT_STORE_ACCESS_KEY}\" \"$${LAKESPACE_OBJECT_STORE_SECRET_KEY}\";
+      rc admin policy attach lake/ readwrite --user \"$${LAKESPACE_OBJECT_STORE_ACCESS_KEY}\";
 
-      echo 'MinIO init complete!';
+      echo 'object-store-init: complete';
       "
     environment:
       TZ: ${TZ:-Asia/Jakarta}
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-miniopassword}
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-nova}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-novasecret}
-    volumes:
-      - /usr/share/zoneinfo/Asia/Jakarta:/usr/share/zoneinfo/Asia/Jakarta:ro
+      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_OBJECT_STORE_ROOT_USER:-lakespace-root}
+      LAKESPACE_OBJECT_STORE_ROOT_PASSWORD: ${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD:-lakespace-root-password}
+      LAKESPACE_OBJECT_STORE_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-nova}
+      LAKESPACE_OBJECT_STORE_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-novasecret}
     networks:
       - lakespace
 
@@ -348,7 +346,7 @@ services:
 
   # ── LakeSpace engine (profile `lakespace-engine`, pre-cutover) ──────────────
   # The Rust gateway with its catalog (Polaris on PostgreSQL 17) and lake
-  # (MinIO with STS), from the tested template in engine/catalog-stack.
+  # (the RustFS object store with STS), from the tested template in engine/catalog-stack.
   # Nothing here is published on a host port: the
   # backend reaches the gateway on the Compose network over TLS. Secrets come
   # from the environment; the bootstrap fails without them. See
@@ -380,15 +378,17 @@ services:
   lakespace-lake:
     logging: *default-logging
     profiles: ["lakespace-engine"]
-    image: ghcr.io/teableio/minio@sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e
-    command: ["server", "/data"]
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     environment:
-      MINIO_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
-      MINIO_ROOT_PASSWORD: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
+      RUSTFS_ACCESS_KEY: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
+      RUSTFS_SECRET_KEY: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_REGION: us-east-1
+      RUSTFS_OBS_LOG_DIRECTORY: ""
     volumes:
-      - nova_lake:/data
+      - lakespace_lake_object_store:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -402,19 +402,19 @@ services:
   lakespace-lake-init:
     logging: *default-logging
     profiles: ["lakespace-engine"]
-    image: ghcr.io/teableio/minio-mc@sha256:aead63c77f9db9107f1696fb08ecb0faeda23729cde94b0f663edf4fe09728e3
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     depends_on:
       lakespace-lake: { condition: service_healthy }
     environment:
-      MINIO_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
-      MINIO_ROOT_PASSWORD: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
+      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
+      LAKESPACE_OBJECT_STORE_ROOT_PASSWORD: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
       LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}
       POLARIS_S3_ACCESS_KEY: ${LAKESPACE_POLARIS_S3_ACCESS_KEY:-}
       POLARIS_S3_SECRET_KEY: ${LAKESPACE_POLARIS_S3_SECRET_KEY:-}
     volumes:
-      # The template script talks to `minio`; here the lake is `lakespace-lake`.
-      - ../engine/catalog-stack/minio-init.sh:/minio-init.sh:ro
-    entrypoint: ["/bin/sh", "-c", "sed 's#http://minio:9000#http://lakespace-lake:9000#' /minio-init.sh | sh"]
+      # The template script talks to `object-store`; here the lake is `lakespace-lake`.
+      - ../engine/catalog-stack/object-store-init.sh:/object-store-init.sh:ro
+    entrypoint: ["/bin/sh", "-c", "sed 's#http://object-store:9000#http://lakespace-lake:9000#' /object-store-init.sh | sh"]
     networks:
       - lakespace
 
@@ -529,15 +529,18 @@ services:
 networks:
   lakespace:
 volumes:
-  minio_data:
-    name: docker_minio_data
+  # The MinIO-era volumes docker_minio_data and docker_nova_lake are not
+  # mounted any more and are left in place; scripts/object-store-migrate.sh
+  # copies their buckets into these.
+  object_store_data:
+    name: docker_object_store_data
   redis_data:
     name: docker_redis_data
   opensandbox_data:
     name: docker_opensandbox_data
   nova_catalog_db:
     name: docker_nova_catalog_db
-  nova_lake:
-    name: docker_nova_lake
+  lakespace_lake_object_store:
+    name: docker_lakespace_lake_object_store
   nova_engine_state:
     name: docker_nova_engine_state

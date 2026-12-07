@@ -1,44 +1,34 @@
 services:
-  minio:
-    # Pinned release, not `latest`: MinIO withdrew its Docker Hub images, so
-    # `minio/minio:*` no longer pulls ("requested access to the resource is
-    # denied") and the whole stack failed to start. Bump deliberately, not
-    # implicitly.
-    image: ghcr.io/teableio/minio:RELEASE.2025-04-22T22-12-26Z
-    # MinIO serves the S3 API on the SAME number inside and outside the
-    # network. The port NUMBER must be identical on both sides, not just
-    # mapped.
-    #
-    # The app derives the FILES() endpoint StarRocks uses by rewriting the
-    # hostname of the configured endpoint (`to_docker_endpoint`), keeping the
-    # port. Config load also rewrites `minio` back to the host endpoint
-    # (`_resolve_endpoint`). Those two are only inverses when the port is the
-    # same on both sides. With the usual "29000:9000" mapping, StarRocks was
-    # handed `http://minio:29000` — nothing listening — and every @stage query
-    # failed with "Access storage error. Connection refused".
-    #
-    # `LAKESPACE_TEST_MINIO_PORT` therefore moves BOTH sides together (the container
-    # `--address` and the published host port) so a concurrent checkout can
-    # shift off the default without breaking the host→docker rewrite. Only the
-    # console port may differ between sides; nothing routes to it internally.
-    command: server /data --address ":${LAKESPACE_TEST_MINIO_PORT:-29000}" --console-address ":29001"
-    ports:
-      - "${LAKESPACE_TEST_MINIO_PORT:-29000}:${LAKESPACE_TEST_MINIO_PORT:-29000}"  # S3 API, same number both sides
-      - "${LAKESPACE_TEST_MINIO_CONSOLE_PORT:-29001}:29001"  # Web console
+  object-store:
+    # RustFS, pinned by version and digest. Bump deliberately, not implicitly.
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    # The S3 API listens on the SAME number inside and outside the network.
+    # The app derives the endpoint the engine uses by rewriting the hostname
+    # of the configured endpoint (`to_docker_endpoint`), keeping the port, so
+    # the two sides only agree when the number matches.
+    # `LAKESPACE_TEST_OBJECT_STORE_PORT` therefore moves BOTH sides together
+    # (the server address and the published host port).
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_ADDRESS: ":${LAKESPACE_TEST_OBJECT_STORE_PORT:-29000}"
+      RUSTFS_ACCESS_KEY: lakespace-test
+      RUSTFS_SECRET_KEY: lakespace-test-secret
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_REGION: us-east-1
+      RUSTFS_OBS_LOG_DIRECTORY: ""
+    ports:
+      - "${LAKESPACE_TEST_OBJECT_STORE_PORT:-29000}:${LAKESPACE_TEST_OBJECT_STORE_PORT:-29000}"  # S3 API, same number both sides
     healthcheck:
-      # Not `mc ready local`: that alias targets the default :9000, and the API
-      # is on the overridable port here, so the probe hangs instead of
-      # reporting. Ask the live server for its health endpoint on the port it
-      # actually serves.
       test:
         - CMD-SHELL
-        - "curl -fsS http://127.0.0.1:${LAKESPACE_TEST_MINIO_PORT:-29000}/minio/health/live || exit 1"
+        - "curl -fsS http://127.0.0.1:${LAKESPACE_TEST_OBJECT_STORE_PORT:-29000}/health/ready || exit 1"
       interval: 5s
       timeout: 3s
       retries: 10
+    networks:
+      default:
+        # backend/app/core/config.py (to_docker_endpoint) still names the
+        # in-network storage host `minio`; drop this alias when it moves.
+        aliases: [minio]
 
   redis:
     image: redis:7-alpine
