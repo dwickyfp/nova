@@ -33,32 +33,32 @@ const alerts: AlertsResponse = {
   },
   alerts: [
     {
-      id: "fe-heap",
-      title: "Frontend heap pressure",
-      category: "memory",
+      id: "lakespace_query_latency_high",
+      title: "P95 query latency high",
+      category: "query",
       severity: "warning",
       status: "firing",
-      value: 91,
-      threshold: "> 85%",
-      description: "Frontend heap usage is high.",
-      detail: "heap 91%",
+      value: 6200,
+      threshold: "p95 <= 5000 ms",
+      description: "The 95th-percentile time until a result is ready exceeds 5 seconds.",
+      detail: "query_latency_p95_ms=6200",
     },
   ],
 };
 
 const readiness: ReadinessResponse = {
   metadata: {
-    cluster_id: "c1",
-    version: "3.4",
+    cluster_id: null,
+    version: null,
     generated_at: "2026-11-09T00:00:00Z",
     engine_reachable: true,
   },
   findings: [
     {
-      category: "replication",
-      name: "Replica count",
+      category: "membership",
+      name: "Gateway serving",
       status: "PASS",
-      detail: "Three replicas configured.",
+      detail: "The LakeSpace gateway answers its readiness check.",
     },
   ],
   counts: { PASS: 1 },
@@ -105,14 +105,14 @@ it("shows alert rules while the slower readiness audit is still loading", async 
     }),
   );
   const view = await mount();
-  await expect.element(view.getByText("Frontend heap pressure")).toBeVisible();
+  await expect.element(view.getByText("P95 query latency high")).toBeVisible();
   await expect
     .element(view.getByRole("status", { name: "Loading readiness audit" }))
     .toBeInTheDocument();
   expect(view.container.textContent).not.toContain("Refreshing");
   finish(readiness);
   await expect
-    .element(view.getByText("Three replicas configured."))
+    .element(view.getByText("The LakeSpace gateway answers its readiness check."))
     .toBeVisible();
   await expect
     .element(view.getByRole("status", { name: "Loading readiness audit" }))
@@ -127,11 +127,11 @@ it("keeps the readiness audit when alert rules fail to load", async () => {
     .element(view.getByText("Could not load alert rules"))
     .toBeVisible();
   await expect
-    .element(view.getByText("Three replicas configured."))
+    .element(view.getByText("The LakeSpace gateway answers its readiness check."))
     .toBeVisible();
   vi.mocked(fetchAlerts).mockResolvedValue(alerts);
   await view.getByRole("button", { name: "Retry" }).click();
-  await expect.element(view.getByText("Frontend heap pressure")).toBeVisible();
+  await expect.element(view.getByText("P95 query latency high")).toBeVisible();
 });
 
 it("shows the compact Monitor tab with the over-threshold rules on a phone (P10)", async () => {
@@ -145,9 +145,9 @@ it("shows the compact Monitor tab with the over-threshold rules on a phone (P10)
   await expect
     .element(view.getByRole("link", { name: "Health" }))
     .toHaveAttribute("aria-current", "page");
-  await expect.element(view.getByText("Frontend heap pressure")).toBeVisible();
+  await expect.element(view.getByText("P95 query latency high")).toBeVisible();
   await expect
-    .element(view.getByText("Three replicas configured."))
+    .element(view.getByText("The LakeSpace gateway answers its readiness check."))
     .toBeVisible();
   expect(view.container.querySelector("table")).toBeNull();
 });

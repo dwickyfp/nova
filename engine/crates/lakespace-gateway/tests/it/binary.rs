@@ -1043,6 +1043,132 @@ mod asserted {
         );
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    /// The monitoring service, whose role holds no privilege, may read the
+    /// `Metrics` action and close its session. Every other request, including
+    /// the syntax analysis actions, is refused and audited.
+    #[test]
+    fn the_monitoring_service_may_only_read_metrics() {
+        let dir = dir();
+        let key = Ed25519KeyPair::generate().unwrap();
+        let path = config(&dir, "127.0.0.1:0", "dept = 'eng'");
+        let mut text: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        text["assertion_keys"] =
+            serde_json::json!({"k1": STANDARD.encode(key.public_key().as_ref())});
+        text["roles"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name": "monitoring", "grants": []}));
+        text["users"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "svc_monitoring", "kind": "service",
+                "purposes": [lakespace_gateway::assertion::MONITORING],
+                "roles": ["monitoring"],
+            }));
+        std::fs::write(&path, text.to_string()).unwrap();
+
+        let (mut child, address) = start(&path);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let channel = Channel::from_shared(format!("http://{address}"))
+                .unwrap()
+                .connect()
+                .await
+                .unwrap();
+            let mut claims = claims("svc_monitoring", "service", "monitoring", "j-m1");
+            claims["purpose"] = lakespace_gateway::assertion::MONITORING.into();
+            let mut svc = sign_in(&channel, &sign(&key, "k1", &claims)).await.unwrap();
+
+            let answered: Vec<_> = svc
+                .do_action(Action::new("Metrics", Vec::new()))
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+            let exposition = String::from_utf8(answered[0].body.to_vec()).unwrap();
+            assert!(
+                exposition.contains("lakespace_gateway_sign_ins_total"),
+                "{exposition}"
+            );
+
+            // Anything else is refused: a query, a catalog listing, syntax
+            // analysis and statement analysis.
+            assert_eq!(
+                query(&mut svc, "select count(*) from emp").await,
+                Err(Code::PermissionDenied)
+            );
+            assert_eq!(catalogs(&mut svc).await.err(), Some(Code::PermissionDenied));
+            for (kind, body) in [
+                (
+                    lakespace_gateway::analyze::ANALYZE_EXPRESSIONS,
+                    serde_json::json!({
+                        "format": lakespace_gateway::analyze::EXPRESSIONS_REQUEST_FORMAT,
+                        "expressions": ["sum(salary)"]})
+                    .to_string(),
+                ),
+                (
+                    lakespace_gateway::analyze::ANALYZE_STATEMENTS,
+                    serde_json::json!({"format": lakespace_gateway::analyze::REQUEST_FORMAT,
+                        "sql": "select 1"})
+                    .to_string(),
+                ),
+                ("CheckAutopilotSandbox", String::new()),
+            ] {
+                let refused = svc
+                    .do_action(Action::new(kind, body.into_bytes()))
+                    .await
+                    .map_err(code);
+                assert_eq!(refused.err(), Some(Code::PermissionDenied), "{kind}");
+            }
+
+            // It closes its own session.
+            let closed: Vec<_> = svc
+                .do_action(Action::new("CloseSession", Vec::new()))
+                .await
+                .unwrap()
+                .try_collect()
+                .await
+                .unwrap();
+            assert_eq!(closed.len(), 1);
+        });
+
+        drop(rt);
+        let pid = child.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &pid])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(exited(&mut child).success());
+        let audit = child.take_stderr();
+        let records: Vec<serde_json::Value> = audit
+            .lines()
+            .filter_map(|l| l.strip_prefix("lakespace-gateway audit: "))
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|r| r["principal"] == "svc_monitoring")
+            .collect();
+        let denied = records
+            .iter()
+            .filter(|r| r["outcome"] == "denied" && r["reason"] == "monitoring_only")
+            .count();
+        assert!(denied >= 5, "{audit}");
+        assert!(
+            records
+                .iter()
+                .all(|r| r["purpose"] == "monitoring" || r["event"] == "sign_in"),
+            "{audit}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// Iceberg tables through the catalog stack (Polaris, PostgreSQL, MinIO with

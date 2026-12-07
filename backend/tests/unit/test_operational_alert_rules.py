@@ -7,8 +7,8 @@ from app.modules.monitoring import operational_rules
 from app.modules.monitoring.alerts import AlertMetrics
 from tests.unit.test_monitoring_rbac import ADMIN_USER, PREFIX, _as, app  # noqa: F401
 
-DEFINITION = {"name": "Backend disk usage", "signal": "be.disk_used_pct", "direction": "above",
-              "threshold": 85, "severity": "warning"}
+DEFINITION = {"name": "Query latency", "signal": "query.latency_p95_ms", "direction": "above",
+              "threshold": 5000, "severity": "warning"}
 
 
 @pytest.mark.parametrize(("method", "suffix", "revision", "action"), [
@@ -33,7 +33,11 @@ def test_ops_admin_manages_operational_rules(app, monkeypatch, method, suffix, r
     write.assert_awaited_once()
 
 
-@pytest.mark.parametrize("signal", ["security.failed_logins", "access.role_changes"])
+@pytest.mark.parametrize("signal", [
+    "security.failed_logins", "access.role_changes",
+    # The gateway has no backend disks or compaction jobs.
+    "be.disk_used_pct", "job.compaction_failures",
+])
 def test_ops_admin_cannot_create_or_reclassify_security_rules(app, monkeypatch, signal):  # noqa: F811
     write = AsyncMock()
     monkeypatch.setattr(operational_rules, "change_rule", write)
@@ -47,11 +51,17 @@ def test_ops_admin_cannot_create_or_reclassify_security_rules(app, monkeypatch, 
     write.assert_not_awaited()
 
 
-def test_disk_rule_evaluates_observations_and_unknown_values():
+def test_latency_rule_evaluates_observations_and_unknown_values():
     row = {"rule_id": uuid4(), "definition": DEFINITION}
-    for actual, expected in [(85, "ok"), (87, "firing"), (None, "unknown")]:
-        metrics = AlertMetrics(be_disk_used_pct_max=actual)
+    for actual, expected in [(5000, "ok"), (6200, "firing"), (None, "unknown")]:
+        metrics = AlertMetrics(query_latency_p95_ms=actual)
         assert operational_rules.evaluate_rule(row, metrics).status == expected
+
+
+def test_error_ratio_rule_refuses_a_threshold_above_one():
+    with pytest.raises(ValueError, match="between zero and one"):
+        operational_rules.OperationalRule.model_validate(
+            {**DEFINITION, "signal": "query.error_ratio", "threshold": 2})
 
 
 def test_feed_uses_sustained_observations_and_separates_incidents_after_gaps():
@@ -60,11 +70,12 @@ def test_feed_uses_sustained_observations_and_separates_incidents_after_gaps():
     from app.modules.monitoring.health_samples import history
 
     start = datetime(2026, 11, 30, tzinfo=UTC)
-    rows = [{"minute": start + timedelta(minutes=i), "disk_used_pct": value}
-            for i, value in [(0, 87), (1, 87), (2, 87), (3, None), (5, 87), (6, 87), (7, 87)]]
+    rows = [{"minute": start + timedelta(minutes=i), "query_latency_ms": value}
+            for i, value in [(0, 6200), (1, 6200), (2, 6200), (3, None), (5, 6200), (6, 6200),
+                             (7, 6200)]]
     definition = {**DEFINITION, "duration_minutes": 2}
     assert history(definition, rows, now=rows[-1]["minute"]) == {
-        "samples": 7, "warnings": 2, "longest_minutes": 2, "value": 87,
+        "samples": 7, "warnings": 2, "longest_minutes": 2, "value": 6200,
         "firing_since": rows[-1]["minute"],
     }
     stale = history(definition, rows, now=start + timedelta(minutes=10))
@@ -96,3 +107,27 @@ async def test_rule_write_rolls_back_when_insert_returns_no_revision(monkeypatch
     with pytest.raises(RuntimeError, match="did not return a revision") as error:
         await operational_rules.change_rule(actor, uuid4(), 1, "delete")
     assert errors == [error.value]
+
+
+async def test_the_sampler_records_the_gateways_readiness_error_ratio_and_latency(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from app.modules.monitoring import gateway, health_samples
+
+    async def sampled():
+        return AlertMetrics(gateway_serving=True, query_err_rate=0.25, query_latency_p95_ms=40.0)
+
+    connection = SimpleNamespace(execute=AsyncMock())
+
+    @asynccontextmanager
+    async def transaction(caller):
+        assert caller == health_samples.SAMPLER
+        yield SimpleNamespace(connection=connection)
+
+    monkeypatch.setattr(gateway, "sampled_metrics", sampled)
+    monkeypatch.setattr(health_samples, "metadata_transaction", transaction)
+    await health_samples.sample()
+    insert = connection.execute.await_args_list[0].args
+    assert "(gateway_ready,query_latency_ms,query_error_ratio)" in insert[0]
+    assert insert[1] == (True, 40.0, 0.25)

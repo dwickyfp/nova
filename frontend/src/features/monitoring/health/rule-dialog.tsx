@@ -21,17 +21,15 @@ import {
 
 const initial: RuleDefinition = {
   name: "",
-  signal: "be.disk_used_pct",
+  signal: "query.latency_p95_ms",
   direction: "above",
-  threshold: 85,
+  threshold: 5000,
   duration_minutes: 10,
   severity: "warning",
 };
 const signals: Record<RuleDefinition["signal"], string> = {
-  "be.disk_used_pct": "Backend disk usage",
-  "query.latency_p95_ms": "Query latency (p95)",
+  "query.latency_p95_ms": "Query latency (p95, ms)",
   "query.error_ratio": "Query error ratio",
-  "job.compaction_failures": "Compaction job failures",
 };
 export function RuleDialog({
   rule,
@@ -158,13 +156,7 @@ export function RuleDialog({
                     type="number"
                     required
                     min="0"
-                    max={
-                      definition.signal === "be.disk_used_pct"
-                        ? 100
-                        : definition.signal === "query.error_ratio"
-                          ? 1
-                          : 1e9
-                    }
+                    max={definition.signal === "query.error_ratio" ? 1 : 1e9}
                     step="any"
                     value={
                       Number.isNaN(definition.threshold)
@@ -247,7 +239,7 @@ export function RuleDialog({
                   {preview.data?.value != null && (
                     <span>
                       Now {preview.data.value}
-                      {definition.signal === "be.disk_used_pct" ? "%" : ""}
+                      {definition.signal === "query.latency_p95_ms" ? " ms" : ""}
                     </span>
                   )}
                 </div>

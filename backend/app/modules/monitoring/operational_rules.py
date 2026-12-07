@@ -13,14 +13,11 @@ from app.modules.monitoring import health_samples
 from app.modules.monitoring.alerts import AlertMetrics, AlertResult
 
 MANAGERS = ("OPS_ADMIN", "ACCOUNTADMIN", "SECURITYADMIN")
-Signal = Literal[
-    "be.disk_used_pct", "query.latency_p95_ms", "query.error_ratio", "job.compaction_failures"
-]
+#: The gateway's signals a rule may watch: its p95 latency and error ratio.
+Signal = Literal["query.latency_p95_ms", "query.error_ratio"]
 SIGNALS = {
-    "be.disk_used_pct": ("storage", "be_disk_used_pct_max"),
     "query.latency_p95_ms": ("query", "query_latency_p95_ms"),
     "query.error_ratio": ("query", "query_err_rate"),
-    "job.compaction_failures": ("jobs", "be_compaction_failures"),
 }
 
 
@@ -35,8 +32,6 @@ class OperationalRule(BaseModel):
 
     @model_validator(mode="after")
     def validate_threshold(self):
-        if self.signal == "be.disk_used_pct" and self.threshold > 100:
-            raise ValueError("Disk usage must be between zero and 100 percent")
         if self.signal == "query.error_ratio" and self.threshold > 1:
             raise ValueError("Query error ratio must be between zero and one")
         return self

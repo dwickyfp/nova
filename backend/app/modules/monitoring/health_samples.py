@@ -1,4 +1,9 @@
-"""Minute observations used by operational alert previews and the role notification feed."""
+"""Minute observations used by operational alert previews and the role notification feed.
+
+Each minute the sampler records whether the gateway was ready and, when it
+was, its statement error ratio and p95 latency, read as the monitoring
+service (``gateway.sampled_metrics``).
+"""
 
 import asyncio
 import logging
@@ -7,29 +12,26 @@ from datetime import UTC, datetime, timedelta
 
 from app.core.metadata_scope import metadata_transaction
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.monitoring.repository import monitoring_repo
+from app.modules.monitoring import gateway
 
 SAMPLER = SecurityContext("operational-health-sampler", "OPS_ADMIN", principal_type="SERVICE")
 COLUMNS = {
-    "be.disk_used_pct": "disk_used_pct",
     "query.latency_p95_ms": "query_latency_ms",
     "query.error_ratio": "query_error_ratio",
-    "job.compaction_failures": "compaction_failures",
 }
 
 
 async def sample() -> None:
-    metrics = await monitoring_repo.collect_alert_metrics()
+    metrics = await gateway.sampled_metrics()
     async with metadata_transaction(SAMPLER) as scope:
         await scope.connection.execute(
             "INSERT INTO lakespace_meta.operational_health_samples"
-            "(disk_used_pct,query_latency_ms,query_error_ratio,compaction_failures) "
-            "VALUES (%s,%s,%s,%s) ON CONFLICT(minute) DO NOTHING",
+            "(gateway_ready,query_latency_ms,query_error_ratio) "
+            "VALUES (%s,%s,%s) ON CONFLICT(minute) DO NOTHING",
             (
-                metrics.be_disk_used_pct_max,
+                metrics.gateway_serving,
                 metrics.query_latency_p95_ms,
                 metrics.query_err_rate,
-                metrics.be_compaction_failures,
             ),
         )
         await scope.connection.execute(
@@ -52,7 +54,7 @@ async def run(stop: asyncio.Event) -> None:
 
 async def observations(connection):
     cursor = await connection.execute(
-        "SELECT minute,disk_used_pct,query_latency_ms,query_error_ratio,compaction_failures "
+        "SELECT minute,gateway_ready,query_latency_ms,query_error_ratio "
         "FROM lakespace_meta.operational_health_samples WHERE minute>=now()-interval '7 days' "
         "ORDER BY minute"
     )

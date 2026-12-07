@@ -121,11 +121,7 @@ export const FINDING_TONE: Record<
 
 export type RuleDefinition = {
   name: string;
-  signal:
-    | "be.disk_used_pct"
-    | "query.latency_p95_ms"
-    | "query.error_ratio"
-    | "job.compaction_failures";
+  signal: "query.latency_p95_ms" | "query.error_ratio";
   direction: "above" | "below";
   duration_minutes?: number;
   threshold: number;

@@ -70,6 +70,8 @@ the gateway refuses every identity assertion. With a policy file, the bootstrap 
 service principals the file does not name: the syntax analysis service
 `svc_syntax` with its role `syntax_analysis`, which holds no privilege
 ([STATEMENT_ANALYSIS.md](../../docs/architecture/native-engine/STATEMENT_ANALYSIS.md#the-syntax-analysis-service)),
+the monitoring service `svc_monitoring` with its role `monitoring`, which
+holds no privilege and may read only the gateway's `Metrics` action,
 and the AI Search service `svc_ai_search` with its role `ai_search`, which may
 create schemas in the engine database. An administrator grants `ai_search`
 `SELECT` on each table an AI Search index reads. A `governance` script holds

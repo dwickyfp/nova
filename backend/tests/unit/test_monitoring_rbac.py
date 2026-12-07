@@ -65,7 +65,7 @@ class _SpyService:
     """Records calls so we can prove a denied request never reached KILL QUERY."""
 
     def __init__(self) -> None:
-        self.kill_calls: list[int] = []
+        self.kill_calls: list[str] = []
         self.read_calls: list[str] = []
 
     async def kill_query(self, connection_id: int | str, *, actor: Any) -> bool:
@@ -211,7 +211,7 @@ class TestKillRequiresPrivilegedRole:
 
     def test_analyst_gets_403(self, app, spy):
         with _as(app, ANALYST_USER) as client:
-            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": 42})
+            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": "42"})
 
         assert resp.status_code == 403, resp.text
         # The load-bearing assertion: the root ``KILL QUERY`` was never issued.
@@ -219,7 +219,7 @@ class TestKillRequiresPrivilegedRole:
 
     def test_roleless_user_gets_403(self, app, spy):
         with _as(app, ROLELESS_USER) as client:
-            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": 42})
+            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": "42"})
 
         assert resp.status_code == 403, resp.text
         assert spy.kill_calls == []
@@ -228,15 +228,15 @@ class TestKillRequiresPrivilegedRole:
     def test_admin_role_succeeds(self, app, spy, role):
         admin = {**ADMIN_USER, "roles": [role], "active_role": role}
         with _as(app, admin) as client:
-            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": 7})
+            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": "7"})
 
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"success": True}
-        assert spy.kill_calls == [7]
+        assert spy.kill_calls == ["7"]
 
     def test_unauthenticated_cannot_kill(self, app, spy):
         with _as(app, None) as client:
-            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": 42})
+            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": "42"})
 
         assert resp.status_code == 401, resp.text
         assert spy.kill_calls == []
@@ -248,7 +248,7 @@ class TestKillRequiresPrivilegedRole:
             "active_role": "test_analyst",
         }
         with _as(app, user) as client:
-            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": 42})
+            resp = client.post(f"{PREFIX}/queries/kill", json={"connection_id": "42"})
 
         assert resp.status_code == 403, resp.text
         assert spy.kill_calls == []
@@ -308,7 +308,7 @@ def test_ops_admin_activity_excludes_security_audit_and_user_administration(app,
 def test_an_inactive_ops_role_cannot_terminate_another_query(app, spy):
     user = {**ANALYST_USER, "roles": ["test_analyst", "OPS_ADMIN"]}
     with _as(app, user) as client:
-        assert client.post(f"{PREFIX}/queries/kill", json={"connection_id": 7}).status_code == 403
+        assert client.post(f"{PREFIX}/queries/kill", json={"connection_id": "7"}).status_code == 403
     assert not spy.kill_calls
 
 

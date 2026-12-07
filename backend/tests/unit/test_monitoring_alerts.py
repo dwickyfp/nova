@@ -4,9 +4,9 @@ No engine: the rule engine is a pure function over an ``AlertMetrics``
 snapshot, so these tests pin the semantics that matter operationally:
 
 * a threshold crossing fires the right rule at the right severity;
-* ``None`` (unproven metric) yields ``unknown``, never a silent ``ok`` — the
-  same "no data is not zero" contract the cluster view uses;
-* an unreachable engine marks every rule unknown instead of pretending health;
+* ``None`` (unproven metric) yields ``unknown``, never a silent ``ok``;
+* an unreachable gateway fires its own rule and marks the others unknown
+  instead of pretending health;
 * the summary verdict escalates critical > warning > degraded > healthy.
 """
 
@@ -43,125 +43,54 @@ class TestUnknownIsNotHealthy:
         results = evaluate_rules(AlertMetrics())
         assert all(r.status == "unknown" for r in results)
 
-    def test_unreachable_engine_forces_unknown_even_with_values(self):
-        metrics = AlertMetrics(engine_reachable=False, fe_alive=0, be_alive=0)
-        results = evaluate_rules(metrics)
-        assert all(r.status == "unknown" for r in results)
+    def test_an_unreachable_gateway_fires_and_the_rest_are_unknown(self):
+        metrics = AlertMetrics(
+            gateway_serving=False, engine_reachable=False,
+            query_err_rate=0.5, query_latency_p95_ms=9000,
+        )
+        results = _by_id(evaluate_rules(metrics))
+        assert results["lakespace_gateway_unreachable"].status == "firing"
+        assert results["lakespace_gateway_unreachable"].severity == "critical"
+        assert results["lakespace_query_error_rate_high"].status == "unknown"
+        assert results["lakespace_query_latency_high"].status == "unknown"
 
     def test_absent_metric_does_not_fire(self):
-        # be_alive unset => unknown, not a spurious "BE down" critical.
-        results = _by_id(evaluate_rules(AlertMetrics(fe_alive=3)))
-        assert results["starrocks_be_down"].status == "unknown"
+        results = _by_id(evaluate_rules(AlertMetrics(gateway_serving=True)))
+        assert results["lakespace_query_latency_high"].status == "unknown"
 
 
-class TestMembershipRules:
-    def test_zero_alive_fe_is_critical(self):
-        results = _by_id(evaluate_rules(AlertMetrics(fe_alive=0)))
-        assert results["starrocks_fe_down"].status == "firing"
-        assert results["starrocks_fe_down"].severity == "critical"
-
-    def test_one_alive_fe_fires_quorum_risk(self):
-        results = _by_id(evaluate_rules(AlertMetrics(fe_alive=1)))
-        assert results["starrocks_fe_quorum_lost"].status == "firing"
-
-    def test_three_alive_fe_quorum_ok(self):
-        results = _by_id(evaluate_rules(AlertMetrics(fe_alive=3)))
-        assert results["starrocks_fe_quorum_lost"].status == "ok"
-
-    def test_no_leader_fires(self):
-        results = _by_id(evaluate_rules(AlertMetrics(fe_leader_count=0)))
-        assert results["starrocks_fe_leader_missing"].status == "firing"
-
-    def test_two_bes_fires_replica_risk_warning(self):
-        results = _by_id(evaluate_rules(AlertMetrics(be_alive=2)))
-        assert results["starrocks_be_replica_risk"].status == "firing"
-        assert results["starrocks_be_replica_risk"].severity == "warning"
-
-    def test_three_bes_clears_replica_risk(self):
-        results = _by_id(evaluate_rules(AlertMetrics(be_alive=3)))
-        assert results["starrocks_be_replica_risk"].status == "ok"
-
-
-class TestThresholdRules:
-    def test_journal_lag_above_1000_fires(self):
-        results = _by_id(evaluate_rules(AlertMetrics(fe_max_journal_lag=1001)))
-        assert results["starrocks_fe_journal_lag_high"].status == "firing"
-
-    def test_journal_lag_at_1000_is_ok(self):
-        results = _by_id(evaluate_rules(AlertMetrics(fe_max_journal_lag=1000)))
-        assert results["starrocks_fe_journal_lag_high"].status == "ok"
-
-    def test_query_error_rate_above_10pct_fires(self):
+class TestQueryRules:
+    def test_error_rate_above_ten_percent_fires(self):
         results = _by_id(evaluate_rules(AlertMetrics(query_err_rate=0.11)))
-        assert results["starrocks_query_error_rate_high"].status == "firing"
+        assert results["lakespace_query_error_rate_high"].status == "firing"
 
-    def test_query_latency_p95_over_5s_fires(self):
+    def test_error_rate_at_ten_percent_is_ok(self):
+        results = _by_id(evaluate_rules(AlertMetrics(query_err_rate=0.10)))
+        assert results["lakespace_query_error_rate_high"].status == "ok"
+
+    def test_p95_latency_above_five_seconds_fires(self):
         results = _by_id(evaluate_rules(AlertMetrics(query_latency_p95_ms=5001)))
-        assert results["starrocks_query_latency_high"].status == "firing"
-
-    def test_heap_ratio_over_90pct_fires(self):
-        results = _by_id(evaluate_rules(AlertMetrics(fe_heap_used_ratio=0.95)))
-        assert results["starrocks_fe_heap_high"].status == "firing"
-
-    def test_compaction_score_over_100_fires(self):
-        results = _by_id(evaluate_rules(AlertMetrics(max_compaction_score=101)))
-        assert results["starrocks_compaction_pressure"].status == "firing"
-
-    def test_repeated_compaction_failures_fire(self):
-        results = _by_id(evaluate_rules(AlertMetrics(be_compaction_failures=4)))
-        assert results["starrocks_compaction_failure"].status == "firing"
-
-
-class TestDiskRules:
-    def test_disk_at_95_is_critical(self):
-        results = _by_id(evaluate_rules(AlertMetrics(be_disk_used_pct_max=95.0)))
-        assert results["starrocks_be_disk_high"].status == "firing"
-        assert results["starrocks_be_disk_high"].severity == "critical"
-
-    def test_disk_90_to_95_is_elevated_warning_only(self):
-        results = _by_id(evaluate_rules(AlertMetrics(be_disk_used_pct_max=92.0)))
-        assert results["starrocks_be_disk_soft"].status == "firing"
-        assert results["starrocks_be_disk_high"].status == "ok"
-
-    def test_disk_under_90_is_ok(self):
-        results = _by_id(evaluate_rules(AlertMetrics(be_disk_used_pct_max=80.0)))
-        assert results["starrocks_be_disk_soft"].status == "ok"
-        assert results["starrocks_be_disk_high"].status == "ok"
+        assert results["lakespace_query_latency_high"].status == "firing"
 
 
 class TestSummary:
     def test_healthy_when_all_ok(self):
         metrics = AlertMetrics(
-            fe_alive=3,
-            fe_leader_count=1,
-            be_alive=3,
-            fe_max_journal_lag=0,
-            fe_meta_log_count=10,
-            query_err_rate=0.0,
-            query_latency_p95_ms=100,
-            fe_heap_used_ratio=0.1,
-            max_compaction_score=1,
-            be_compaction_failures=0,
-            be_disk_used_pct_max=10.0,
+            gateway_serving=True, query_err_rate=0.0, query_latency_p95_ms=100,
         )
-        results = evaluate_rules(metrics)
-        summary = summarize(results)
+        summary = summarize(evaluate_rules(metrics))
         assert summary["overall"] == "healthy"
         assert summary["firing"] == 0
 
     def test_critical_beats_warning(self):
-        metrics = AlertMetrics(
-            fe_alive=3,
-            be_alive=0,  # critical be_down
-            be_disk_used_pct_max=91.0,  # warning disk soft
-        )
+        metrics = AlertMetrics(gateway_serving=False, query_err_rate=0.5)
         summary = summarize(evaluate_rules(metrics))
         assert summary["overall"] == "critical"
-        assert summary["counts"]["critical"] >= 1
-        assert summary["counts"]["warning"] >= 1
+        assert summary["counts"]["critical"] == 1
+        assert summary["counts"]["warning"] == 1
 
     def test_warning_when_no_critical(self):
-        metrics = AlertMetrics(be_alive=3, fe_alive=3, be_disk_used_pct_max=91.0)
+        metrics = AlertMetrics(gateway_serving=True, query_latency_p95_ms=6000)
         summary = summarize(evaluate_rules(metrics))
         assert summary["overall"] == "warning"
 

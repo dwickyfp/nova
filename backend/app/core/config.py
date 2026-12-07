@@ -276,6 +276,11 @@ class Settings(BaseSettings):
     #: uses the caller's session instead.
     LAKESPACE_SYNTAX_ANALYSIS_PRINCIPAL: str = "svc_syntax"
     LAKESPACE_SYNTAX_ANALYSIS_ROLE: str = "syntax_analysis"
+    #: The monitoring service and its role, which holds no privilege: the
+    #: gateway lets it read its metrics and nothing else. The operational
+    #: health sampler reads the gateway's error ratio and latency through it.
+    LAKESPACE_MONITORING_PRINCIPAL: str = "svc_monitoring"
+    LAKESPACE_MONITORING_ROLE: str = "monitoring"
     #: The AI Search service and its role (W5 R1): on the gateway it builds
     #: the search projections and reads them for ranking. Its role owns the
     #: projection schema and needs ``SELECT`` on each index's source; every

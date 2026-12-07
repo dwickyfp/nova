@@ -587,11 +587,7 @@ async def test_a_gateway_that_is_not_serving_fires_and_opens_no_session(
 
 @pytest.fixture
 def readiness(engine, monkeypatch):
-    from app.modules.monitoring import repository as monitoring_repository
     from app.sql_frontend.engine import lakespace as lakespace_module
-
-    async def starrocks(*_args, **_kwargs):  # pragma: no cover - must never be reached
-        raise AssertionError("the StarRocks readiness audit on LakeSpace")
 
     state = {"serving": True}
 
@@ -600,7 +596,6 @@ def readiness(engine, monkeypatch):
 
     monkeypatch.setattr(lakespace_module, "LakeSpaceEngine", Engine)
     monkeypatch.setattr(engine, "serving", serving, raising=False)
-    monkeypatch.setattr(monitoring_repository.monitoring_repo, "collect_audit_input", starrocks)
     return state
 
 

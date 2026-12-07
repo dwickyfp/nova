@@ -34,7 +34,7 @@ VERSION = len(load_migrations())
 ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec", "SECURITYADMIN", session_id="login-sec")
 #: The app's service roles, built in by 0118.
-BUILT_IN_SERVICES = ("ai_search", "syntax_analysis")
+BUILT_IN_SERVICES = ("ai_search", "monitoring", "syntax_analysis")
 READER = SecurityContext("nova-policy", "NOVA_WORKER", principal_type="SERVICE")
 
 
@@ -134,7 +134,7 @@ async def store(environment):  # noqa: F811
 
 async def test_accountadmin_is_built_in_and_roles_fold_to_lowercase(store):
     roles = await store.roles()
-    assert set(roles) == {"accountadmin", *BUILT_IN_SERVICES}  # the services' (0118)
+    assert set(roles) == {"accountadmin", *BUILT_IN_SERVICES}  # the services' (0118, 0125)
     assert roles["accountadmin"]["built_in"] and roles["accountadmin"]["inherits"] == []
 
     start = await store.revision()
@@ -202,7 +202,8 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
         with pytest.raises(MetadataPermissionDenied):
             await store.graph(actor, workload)
     assert [r["role_name"] for r in await store.graph(READER, "engine")] == [
-        "accountadmin", "ai_search", "analyst", "builder", "ops", "syntax_analysis"]
+        "accountadmin", "ai_search", "analyst", "builder", "monitoring", "ops",
+        "syntax_analysis"]
     # The reader also reads the store revision, and nothing else of the store.
     async with store.transaction(READER, "engine") as conn:
         cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.nova_policy_revision")

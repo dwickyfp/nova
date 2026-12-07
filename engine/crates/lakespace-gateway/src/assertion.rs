@@ -68,6 +68,10 @@ pub const TASK_WORKER: &str = "task_worker";
 /// ask for analysis that reads no catalog and no data (`AnalyzeExpressions`)
 /// and close themselves; the gateway refuses and audits anything else.
 pub const SYNTAX_ANALYSIS: &str = "syntax_analysis";
+/// The purpose of the monitoring service: its sessions may only read the
+/// `Metrics` action and close themselves; the gateway refuses and audits
+/// anything else.
+pub const MONITORING: &str = "monitoring";
 /// The prefix of the only work reference `act.task` may name.
 pub const TASK_WORK: &str = "task:";
 /// `act.check` of the scheduler's stream trigger check for a task (W5 R7):
