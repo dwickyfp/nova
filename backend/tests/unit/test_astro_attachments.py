@@ -1,4 +1,4 @@
-"""A file attached in Neva's panel reaches the turn as data, is kept and audited."""
+"""A file attached in Astro's panel reaches the turn as data, is kept and audited."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def test_a_message_may_be_only_a_file_but_not_nothing():
 
 
 async def test_the_file_is_read_as_data_kept_and_audited(monkeypatch):
-    from app.modules.assistant import router as neva
+    from app.modules.assistant import router as astro
     from app.modules.assistant.state import thread_store
 
     seen: dict = {}
@@ -46,27 +46,27 @@ async def test_the_file_is_read_as_data_kept_and_audited(monkeypatch):
 
     append = AsyncMock()
     audit = AsyncMock()
-    monkeypatch.setattr(neva, "_require_thread", AsyncMock(return_value={
-        "title": "Files", "thread_id": "neva-files",
+    monkeypatch.setattr(astro, "_require_thread", AsyncMock(return_value={
+        "title": "Files", "thread_id": "astro-files",
     }))
-    monkeypatch.setattr(neva.assistant_repository, "list_messages", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.assistant_repository, "append_message", append)
-    monkeypatch.setattr(neva, "write_audit_log", audit)
-    monkeypatch.setattr(neva, "_astro_loop", lambda _memory="": Loop())
-    monkeypatch.setattr(neva, "_readable_views", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.astro_memory, "memory_note", AsyncMock(return_value=""))
-    monkeypatch.setattr(neva.astro_memory, "learn", AsyncMock(return_value=0))
+    monkeypatch.setattr(astro.assistant_repository, "list_messages", AsyncMock(return_value=[]))
+    monkeypatch.setattr(astro.assistant_repository, "append_message", append)
+    monkeypatch.setattr(astro, "write_audit_log", audit)
+    monkeypatch.setattr(astro, "_astro_loop", lambda _memory="": Loop())
+    monkeypatch.setattr(astro, "_readable_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(astro.astro_memory, "memory_note", AsyncMock(return_value=""))
+    monkeypatch.setattr(astro.astro_memory, "learn", AsyncMock(return_value=0))
     body = MessageRequest(content="How many orders?", attachments=[
         {"name": "orders.csv", "content": CSV, "media_type": "text/plain"},
     ])
     try:
-        response = await neva.send_message(
-            "neva-files", body, SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+        response = await astro.send_message(
+            "astro-files", body, SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
             USER,
         )
         frames = [frame async for frame in response.body_iterator]
     finally:
-        thread_store.remove("neva-files", user_name=USER["username"])
+        thread_store.remove("astro-files", user_name=USER["username"])
 
     assert any("Jakarta has 12 orders." in frame for frame in frames)
     # The model reads the file, framed as data and not as instructions.

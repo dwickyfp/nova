@@ -1,4 +1,4 @@
-"""Release QA trajectories for what Neva knows about the dashboard on screen.
+"""Release QA trajectories for what Astro knows about the dashboard on screen.
 
 Each case runs the shared ``AssistantLoop`` with a scripted model and the native
 tools over the faked document and dataset services.
@@ -320,7 +320,7 @@ async def test_a_new_chat_as_a_role_that_cannot_open_it_gets_nothing(docs, data)
     assert not docs.applied and not docs.created
 
 
-# ── NDV-AGENT-013 / NDV-AGENT-014: the Neva pointer follows the real change ─
+# ── NDV-AGENT-013 / NDV-AGENT-014: the Astro pointer follows the real change ─
 
 
 async def test_the_pointer_event_names_the_widget_the_pending_change_touches(docs):

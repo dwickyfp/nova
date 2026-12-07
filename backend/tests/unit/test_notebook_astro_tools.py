@@ -1,4 +1,4 @@
-"""Neva in a notebook: page proposals are checked, tools act only on the open notebook."""
+"""Astro in a notebook: page proposals are checked, tools act only on the open notebook."""
 
 from __future__ import annotations
 

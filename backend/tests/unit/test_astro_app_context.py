@@ -300,7 +300,7 @@ def test_application_event_acknowledges_only_matching_owner_surface_and_capabili
 
 
 def test_surface_switch_replaces_old_objective_and_evidence() -> None:
-    loop = AssistantLoop(provider=object(), registry=ToolRegistry(), system_prompt="Neva")
+    loop = AssistantLoop(provider=object(), registry=ToolRegistry(), system_prompt="Astro")
     thread = AssistantThread(thread_id="t", user_name="alice", title="T")
     thread.messages.append(
         AssistantMessage(
@@ -335,7 +335,7 @@ def test_surface_switch_replaces_old_objective_and_evidence() -> None:
 
 
 def test_client_domain_role_cannot_override_authenticated_role_in_prompt() -> None:
-    loop = AssistantLoop(provider=object(), registry=ToolRegistry(), system_prompt="Neva")
+    loop = AssistantLoop(provider=object(), registry=ToolRegistry(), system_prompt="Astro")
     app = _app(domain={"role": "ACCOUNTADMIN", "database": "sales"})
     messages = loop._build_messages(
         AssistantThread(thread_id="t", user_name="alice", title="T"),
@@ -389,7 +389,7 @@ async def test_fast_filter_emits_pending_action_without_planner_or_consent() -> 
 
     registry = ToolRegistry()
     registry.register(invoke_client_capability_tool)
-    loop = AssistantLoop(provider=ProviderMustNotRun(), registry=registry, system_prompt="Neva")
+    loop = AssistantLoop(provider=ProviderMustNotRun(), registry=registry, system_prompt="Astro")
     context = LoopContext(
         user_name="alice",
         app_context=_app(

@@ -198,7 +198,7 @@ class MessageRequest(BaseModel):
 
 
 class NativeViewFilterInput(BaseModel):
-    """One filter or chart selection applied on screen: a hint for Neva's answers."""
+    """One filter or chart selection applied on screen: a hint for Astro's answers."""
 
     model_config = ConfigDict(extra="forbid")
 

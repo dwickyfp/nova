@@ -1027,7 +1027,7 @@ class SemanticQueryTool:
             )
             if chosen is not None:
                 return chosen
-        # A Studio agent's first view is its own business. Neva reads every view
+        # A Studio agent's first view is its own business. Astro reads every view
         # the role can open, so the first one is not an answer to anything.
         return models[0] if models and guess else None
 

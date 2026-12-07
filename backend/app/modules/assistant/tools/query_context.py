@@ -150,7 +150,7 @@ class InspectQueryErrorTool:
 class VerifyQueryRepairTool:
     name = "verify_query_repair"
     description = (
-        "Verify an applied Neva SQL editor patch from current Workspace events. "
+        "Verify an applied Astro SQL editor patch from current Workspace events. "
         "Requires a correlated successful rerun; an applied patch alone is not success."
     )
     parameters = {
@@ -209,7 +209,7 @@ class VerifyQueryRepairTool:
             return ToolOutcome(
                 ok=False,
                 summary="",
-                error="The current successful query is not linked to a Neva patch.",
+                error="The current successful query is not linked to a Astro patch.",
                 error_class="POSTCONDITION_UNVERIFIED",
             )
         completion_index = events.index(completion)

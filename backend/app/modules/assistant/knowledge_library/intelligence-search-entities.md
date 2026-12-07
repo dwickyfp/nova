@@ -1,4 +1,4 @@
-# Entities and AI Search in Nova
+# Entities and AI Search in LakeSpace
 
 Keywords: entity, entities, entitas, AI Search, pencarian AI, vector search, hybrid search, lexical search, semantic search, embedding, search index.
 
@@ -8,5 +8,5 @@ AI Search finds source records using text. A lexical index matches words; a sema
 
 The search projection is versioned. A new build does not replace the active version until activation; unchanged content can reuse existing vectors during reconciliation. Search evaluation records ranking measures such as Precision@K and MRR. Sources are rechecked on a schedule, so very large, fast-changing sources can lag behind.
 
-For Neva: explain these concepts with `search_knowledge`. To actually search an index, use the consent-gated `ai_search` tool with an index name and query; do not turn a question such as “AI Search itu untuk apa?” into a search operation. The `semantic_search` tool used by Agent Studio for semantic models is a different capability from searching an AI Search Index.
+For Astro: explain these concepts with `search_knowledge`. To actually search an index, use the consent-gated `ai_search` tool with an index name and query; do not turn a question such as “AI Search itu untuk apa?” into a search operation. The `semantic_search` tool used by Agent Studio for semantic models is a different capability from searching an AI Search Index.
 

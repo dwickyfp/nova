@@ -1,4 +1,4 @@
-"""What Neva reads never teaches it to talk about LakeSpace's insides.
+"""What Astro reads never teaches it to talk about LakeSpace's insides.
 
 The persona, skills, knowledge guides and tool descriptions are the model's
 vocabulary. If they mention endpoints, APIs, routes, status codes or code
@@ -30,7 +30,7 @@ def _leaks(text: str) -> list[str]:
 
 
 def test_the_persona_is_astro_and_plain():
-    assert "You are Neva" in _DEFAULT_SYSTEM_PROMPT
+    assert "You are Astro" in _DEFAULT_SYSTEM_PROMPT
     assert not re.search(r"\bNove\b", _DEFAULT_SYSTEM_PROMPT)
     assert _leaks(_DEFAULT_SYSTEM_PROMPT) == []
 
@@ -63,8 +63,8 @@ QUERY_TABS = FRONTEND / "features/monitoring/queries/index.tsx"
 
 
 def test_the_navigation_guide_names_every_menu_and_tab():
-    # Neva tells people where to click; a menu renamed in the app must be
-    # renamed in the guide too, or Neva sends people to a page that is gone.
+    # Astro tells people where to click; a menu renamed in the app must be
+    # renamed in the guide too, or Astro sends people to a page that is gone.
     guide = (KNOWLEDGE[0].parent / "nova-navigation.md").read_text()
     titles = re.findall(r"title: ['\"]([^'\"]+)['\"]", SIDEBAR.read_text())
     tabs = re.findall(r"label: '([^']+)'", QUERY_TABS.read_text())

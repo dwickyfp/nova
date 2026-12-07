@@ -1,14 +1,14 @@
 ---
 name: sql-reference
-title: Nova SQL reference and compatibility
-summary: Select the implemented Nova or StarRocks 4.1 SQL family; search_knowledge provides exact syntax, examples and unsupported forms.
+title: LakeSpace SQL reference and compatibility
+summary: Select the implemented LakeSpace or StarRocks 4.1 SQL family; search_knowledge provides exact syntax, examples and unsupported forms.
 triggers: sql, query, syntax, sintaks, select, join, cte, window, insert, update, delete, create, alter, drop, materialized, show, explain, database, catalog, function, grant
 source: app/sql_dialect/grammar/StarRocks.g4, app/modules/query/service.py, knowledge_library/sql-*.md
 ---
 
-# Nova SQL reference
+# LakeSpace SQL reference
 
-Nova speaks StarRocks 4.1 SQL plus explicitly implemented Nova extensions.
+LakeSpace speaks StarRocks 4.1 SQL plus explicitly implemented LakeSpace extensions.
 Snowflake examples are workflow inspiration, not a compatible SQL grammar.
 Use search_knowledge for the relevant SQL topic before drafting an unfamiliar
 statement. Do not guess syntax from its name.
@@ -16,7 +16,7 @@ statement. Do not guess syntax from its name.
 For any native statement or clause beyond the examples, search_knowledge accepts
 `syntax:CREATE TABLE`, `syntax:SHOW RESOURCE GROUP`, or an exact grammar rule
 such as `syntax:createTableStatement`. On StarRocks this reads the StarRocks
-4.1.4 grammar packaged with Nova; on the LakeSpace engine it reads the LakeSpace
+4.1.4 grammar packaged with LakeSpace; on the LakeSpace engine it reads the LakeSpace
 SQL grammar, whose rules are named like `create_table`. Follow referenced rule
 names when needed. It covers
 the entire packaged grammar, but does not prove runtime support, installed
@@ -26,7 +26,7 @@ if invalid, repair it and check again before answering.
 Topics: sql-select (joins, CTEs, windows, dates, JSON, arrays), sql-tables
 (table models, CTAS, DDL, DML), sql-views-catalog (databases, external catalogs,
 views, materialized views), sql-operations (SHOW, EXPLAIN, statistics, sessions,
-tasks, load jobs), sql-extensions (Nova interceptions and unsupported forms).
+tasks, load jobs), sql-extensions (LakeSpace interceptions and unsupported forms).
 Accounts use create-user; stage loading uses copy-into; ML uses create-ml-model
 or native-ml; AI uses ai-functions.
 
@@ -38,7 +38,7 @@ fabricate a table, column, privilege, count or successful result.
 Use query_execute for approved reads and standalone role switches, query_mutate
 for explicitly requested writes with per-call approval, and typed internal
 functions for non-SQL operations. provision_user collects protected input.
-Never present Nova's internal web addresses as the user's solution.
+Never present LakeSpace's internal web addresses as the user's solution.
 Tool availability does not confer database privileges.
 
 Give complete SQL and a short explanation of prerequisites and effect. Keep

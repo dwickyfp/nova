@@ -2,9 +2,9 @@
 
 Keywords: sql-select, select, join, cte, with, window, ranking, row_number, tanggal, date, agregasi, json, array, subquery, union, pivot.
 
-Nova uses StarRocks SQL. SELECT clauses follow FROM, WHERE, GROUP BY, HAVING,
+LakeSpace uses StarRocks SQL. SELECT clauses follow FROM, WHERE, GROUP BY, HAVING,
 ORDER BY, LIMIT. Use single quotes for strings and backticks for identifiers.
-Two-part names are database.table; Nova normalizes database.default.table to
+Two-part names are database.table; LakeSpace normalizes database.default.table to
 database.table. Three-part native names are catalog.database.table. Confirm
 names and types with DESCRIBE and SHOW CREATE TABLE when executing real queries.
 

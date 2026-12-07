@@ -18,7 +18,7 @@ engine's own frontend decides instead, through :func:`classify_analysis`,
 and the app's grammar and keyword rules are not consulted.
 
 Deny wins: a payload containing one denied statement is refused as a whole —
-the tool never executes the allowed prefix of a mixed payload. The two Nova
+the tool never executes the allowed prefix of a mixed payload. The two LakeSpace
 DDL interceptions (``CREATE ML_MODEL``, ``CREATE TASK``) are denied explicitly
 as well.
 """
@@ -86,7 +86,7 @@ _DENIED_PREFIXES = (
 #: ``ALTER … DROP <object>`` is destructive regardless of the object.
 _ALTER_DROP_RE = re.compile(r"^ALTER\b.*\bDROP\b", re.IGNORECASE | re.DOTALL)
 
-#: Nova's own DDL interceptions, denied before they reach the pipeline.
+#: LakeSpace's own DDL interceptions, denied before they reach the pipeline.
 _NOVA_DDL_RE = re.compile(r"^CREATE\s+(?:ML_MODEL|TASK)\b", re.IGNORECASE)
 
 #: ``COPY`` is only dangerous in the ``COPY INTO`` (load) form; ``COPY`` is not
@@ -170,7 +170,7 @@ def _blank_string_literals(sql: str) -> str:
 
 
 def is_nova_ddl(sql: str) -> bool:
-    """True for Nova's own DDL surface (``CREATE ML_MODEL`` / ``CREATE TASK``)."""
+    """True for LakeSpace's own DDL surface (``CREATE ML_MODEL`` / ``CREATE TASK``)."""
     return bool(_NOVA_DDL_RE.match(sql.lstrip()))
 
 
@@ -183,7 +183,7 @@ def has_write_clause(sql: str) -> bool:
     outfile?``, and ``SELECT … INTO OUTFILE 's3://…'`` is a valid ``SELECT``
     whose ``outfile`` clause egresses the result to object storage. The same
     class covers ``INSERT INTO FILES('path'=…)`` (an engine-side write to a file
-    path) and the Nova ``INTO @stage`` spelling.
+    path) and the LakeSpace ``INTO @stage`` spelling.
 
     Comments are stripped before matching, so a clause cannot be hidden behind
     one — the guard module's own normalisation applies the same rule — and
@@ -405,7 +405,7 @@ def denial_reason(sql: str) -> str:
     """
     stripped = sql.strip()
     if is_nova_ddl(stripped):
-        return "Nova DDL (CREATE ML_MODEL / CREATE TASK) is not available to the assistant."
+        return "LakeSpace DDL (CREATE ML_MODEL / CREATE TASK) is not available to the assistant."
     if _COPY_INTO_RE.match(stripped):
         return "COPY INTO is not a read-only statement."
     if _SET_RE.match(stripped):

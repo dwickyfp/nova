@@ -3,7 +3,7 @@
 Q1  ACCOUNTADMIN-registered connectors may reach loopback and private networks;
     link-local (cloud metadata), multicast and reserved addresses stay blocked.
 Q2  Superseded the same day: Studio agents run every tool without asking and
-    Neva has no MCP tools, so there is no per-tool read-only switch. Discover
+    Astro has no MCP tools, so there is no per-tool read-only switch. Discover
     records each tool's annotations; unattended runs may call a tool its
     server declares read-only and not destructive, and nothing else.
 Q3  Write-only auth headers: encrypted at rest, only their names are returned,

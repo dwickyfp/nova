@@ -34,7 +34,7 @@ Part types are ``reasoning``, ``text``, ``tool``, ``guard``, ``hitl_request``
 and the authored content blocks ``table``, ``chart``, ``component``,
 ``citation``, ``dashboard`` and ``ui``.
 
-A ``reasoning`` part has a ``source``: ``nova`` for Nova's own phase labels,
+A ``reasoning`` part has a ``source``: ``nova`` for LakeSpace's own phase labels,
 ``model`` for the provider's reasoning summary (opened with empty text, grown
 by ``part.delta`` while the model call runs, sealed when it ends; none for a
 provider that sends no reasoning) and ``narration`` for what the model said

@@ -672,7 +672,7 @@ class _Checker:
             return await self.image(node)
         spec = _spec(node.name)
         if spec["author"] == "server":
-            raise LayoutError(f"{node.name} is written by Nova, not by the answer")
+            raise LayoutError(f"{node.name} is written by LakeSpace, not by the answer")
         schema = spec["props"]
         names = list(schema["properties"])
         if len(node.args) > len(names):

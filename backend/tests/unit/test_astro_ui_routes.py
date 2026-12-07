@@ -1,11 +1,11 @@
-"""Neva threads: stored replies, history search, titles and stalled turns."""
+"""Astro threads: stored replies, history search, titles and stalled turns."""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from app.modules.assistant import router as neva
+from app.modules.assistant import router as astro
 from app.modules.assistant.schemas import MessageRequest
 
 USER = {"username": "alice", "active_role": "analyst", "assigned_roles": ["analyst"],
@@ -25,15 +25,15 @@ async def test_the_reply_is_stored_under_the_done_id_before_done_is_sent(monkeyp
     async def append(*_args, **kwargs):
         order.append(f"stored:{kwargs.get('role')}:{kwargs.get('message_id')}")
 
-    monkeypatch.setattr(neva, "_require_thread", AsyncMock(return_value={"title": "T"}))
-    monkeypatch.setattr(neva.assistant_repository, "list_messages", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.assistant_repository, "append_message", append)
-    monkeypatch.setattr(neva, "_astro_loop", lambda _memory="": Loop())
-    monkeypatch.setattr(neva, "_readable_views", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.astro_memory, "memory_note", AsyncMock(return_value=""))
-    monkeypatch.setattr(neva.astro_memory, "learn", AsyncMock(return_value=0))
+    monkeypatch.setattr(astro, "_require_thread", AsyncMock(return_value={"title": "T"}))
+    monkeypatch.setattr(astro.assistant_repository, "list_messages", AsyncMock(return_value=[]))
+    monkeypatch.setattr(astro.assistant_repository, "append_message", append)
+    monkeypatch.setattr(astro, "_astro_loop", lambda _memory="": Loop())
+    monkeypatch.setattr(astro, "_readable_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(astro.astro_memory, "memory_note", AsyncMock(return_value=""))
+    monkeypatch.setattr(astro.astro_memory, "learn", AsyncMock(return_value=0))
     try:
-        response = await neva.send_message(
+        response = await astro.send_message(
             "t-done", MessageRequest(content="Show it"),
             SimpleNamespace(is_disconnected=AsyncMock(return_value=False)), USER,
         )
@@ -52,17 +52,17 @@ async def test_history_search_finds_only_the_caller_s_titles(monkeypatch):
         {"thread_id": "t2", "title": "Stage upload", "created_at": "2026-11-09T00:00:00",
          "updated_at": "2026-11-09T00:00:00", "message_count": 4},
     ])
-    monkeypatch.setattr(neva.assistant_repository, "list_threads", listing)
-    found = await neva.list_threads(USER, None, None, "  SALES ")
+    monkeypatch.setattr(astro.assistant_repository, "list_threads", listing)
+    found = await astro.list_threads(USER, None, None, "  SALES ")
     assert [thread.thread_id for thread in found.threads] == ["t1"]
     assert listing.await_args.kwargs == {"user_name": "alice"}
 
 
 def test_the_first_question_names_the_conversation():
-    assert neva._title_from("  Berapa total\nnet revenue   per kota? ") == (
+    assert astro._title_from("  Berapa total\nnet revenue   per kota? ") == (
         "Berapa total net revenue per kota?"
     )
-    long = neva._title_from("x " * 100)
+    long = astro._title_from("x " * 100)
     assert len(long) == 80 and long.endswith("…")
 
 
@@ -77,7 +77,7 @@ async def test_a_stalled_turn_ends_plainly_but_waiting_for_approval_does_not_cou
         yield events.done("late")
 
     context = SimpleNamespace(intent_frame=SimpleNamespace(language="en"))
-    frames = [frame async for frame in neva._within_turn_budget(stalled(), context, 0.3)]
+    frames = [frame async for frame in astro._within_turn_budget(stalled(), context, 0.3)]
     assert frames[-1].startswith("event: done") and '"timeout"' in frames[-1]
     assert "stopped without guessing" in frames[-2]
 
@@ -88,6 +88,6 @@ async def test_a_stalled_turn_ends_plainly_but_waiting_for_approval_does_not_cou
         yield events.tool_status("c1", "done")
         yield events.done("m1")
 
-    frames = [frame async for frame in neva._within_turn_budget(
+    frames = [frame async for frame in astro._within_turn_budget(
         waits_for_the_person(), context, 0.3)]
     assert frames[-1].startswith("event: done") and '"timeout"' not in frames[-1]

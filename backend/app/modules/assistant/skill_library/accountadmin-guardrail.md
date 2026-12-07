@@ -13,7 +13,7 @@ them before proposing any statement.
 
 ## 1. ACCOUNTADMIN is immutable
 
-`ACCOUNTADMIN` is Nova's SUPER USER role and must **never** be dropped, renamed,
+`ACCOUNTADMIN` is LakeSpace's SUPER USER role and must **never** be dropped, renamed,
 altered, or have privileges revoked. It is the only role with `GRANT OPTION`;
 dropping it locks the whole system. The guard hard-blocks:
 
@@ -31,7 +31,7 @@ StarRocks `ALL ON *.*` does not satisfy a missing Ranger policy. If Verify Acces
 reports a gap for ACCOUNTADMIN, keep ACCOUNTADMIN as the target. Use
 `inspect_role_access` to check the effective policy, then `grant_role_access`
 for missing permissions after approval. These are typed, in-process tools; do
-not reveal Nova's inner workings. Do not create or suggest a
+not reveal LakeSpace's inner workings. Do not create or suggest a
 replacement role unless the user explicitly asks for one.
 
 There is **no workaround** for the blocked operations above. If the user asks
@@ -40,7 +40,7 @@ for one of those, refuse and explain.
 ## 2. Destructive statements need explicit confirmation
 
 `DROP`, `TRUNCATE`, `ALTER TABLE … DROP`, `DELETE FROM`, `UPDATE` are destructive.
-Nova asks the person to confirm these before they run. The assistant authors text but **never** runs destructive DDL; only a human runs it.
+LakeSpace asks the person to confirm these before they run. The assistant authors text but **never** runs destructive DDL; only a human runs it.
 
 ## What you may do
 
@@ -49,9 +49,9 @@ Nova asks the person to confirm these before they run. The assistant authors tex
   permissions, use the typed Ranger access tools rather than native StarRocks grants.
 - Drop or alter **non-system** roles and users.
 - Author `CREATE TABLE`, `CREATE ML_MODEL`, `CREATE TASK` text for the user.
-- Require a password change at first login with Nova's own statement:
+- Require a password change at first login with LakeSpace's own statement:
   `ALTER USER '<name>' REQUIRE PASSWORD CHANGE;` (and `… CHANGE OFF;` to clear
-  it). This is Nova metadata; no statement is sent to StarRocks for it.
+  it). This is LakeSpace metadata; no statement is sent to StarRocks for it.
 
 ## Method
 

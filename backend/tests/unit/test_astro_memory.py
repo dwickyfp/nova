@@ -1,4 +1,4 @@
-"""Neva remembers what a person said, per user and role, and only that."""
+"""Astro remembers what a person said, per user and role, and only that."""
 
 from __future__ import annotations
 

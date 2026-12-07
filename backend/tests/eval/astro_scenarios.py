@@ -1,4 +1,4 @@
-"""Neva regressions for authoring, reference retrieval, and multi-step queries."""
+"""Astro regressions for authoring, reference retrieval, and multi-step queries."""
 
 from app.modules.assistant.context import ContextManager
 from app.modules.assistant.tools.search_knowledge import search_knowledge_tool
@@ -40,7 +40,7 @@ def _notebook_tools() -> tuple[EvalTool, EvalTool]:
 
 
 def notebook_scenarios() -> list[Scenario]:
-    """Neva in a notebook: reads first, runs a cell only with approval."""
+    """Astro in a notebook: reads first, runs a cell only with approval."""
     context, run = _notebook_tools()
     denied_context, denied_run = _notebook_tools()
     explain_context, explain_run = _notebook_tools()
