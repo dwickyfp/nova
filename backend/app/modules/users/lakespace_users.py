@@ -12,8 +12,8 @@ read, so a concurrent change is a conflict (409), never an overwrite.
 
 A LakeSpace user has exactly one default role and no host, connection limit
 or StarRocks session properties: a request that sets those is refused rather
-than ignored. A new user and a reset password must be changed at the next
-sign-in.
+than ignored. A new user must change their password at the next sign-in when
+the administrator asks for it; a reset password always must be changed.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from typing import Any
 
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_runtime import metadata_db
-from app.core.metadata_scope import scoped_transaction
+from app.core.metadata_scope import metadata_transaction, scoped_transaction
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users.schemas import UserCreate, UserUpdate
@@ -151,9 +151,12 @@ class LakeSpaceUserAdmin:
         _protect(body.username)
         default = body.default_roles[0]
         roles = {fold_role(r.strip()) for r in body.granted_roles} | {fold_role(default.strip())}
-        async with metadata_db().transaction(actor) as connection:
-            row = await LakeSpaceUserRepository(connection, actor).create_user(
+        # Joins the caller's transaction, so the router's settings for the new
+        # account (display name, News) commit or roll back with it.
+        async with metadata_transaction(actor) as scope:
+            row = await LakeSpaceUserRepository(scope.connection, actor).create_user(
                 body.username, roles=roles, default_role=default, password=body.password,
+                must_change_password=body.require_password_change,
             )
         return _response(row)
 

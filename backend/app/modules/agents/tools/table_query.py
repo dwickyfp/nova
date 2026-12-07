@@ -27,7 +27,6 @@ from dataclasses import fields
 from typing import Any
 
 from app.common.audit import write_audit_log
-from app.core.security import session_can_connect
 from app.modules.agents.resources import table_bindings, table_columns
 from app.modules.assistant.data_evidence import sql_evidence_kind
 from app.modules.assistant.schemas import ToolClassification
@@ -42,7 +41,7 @@ from app.modules.assistant.tools.query_execute import (
     _table_from_results,
 )
 from app.sql_frontend.binding.models import TableName
-from app.sql_frontend.bound_select import SYSTEM_SCHEMAS, BoundSelect, validate_bound_select
+from app.sql_frontend.bound_select import SYSTEM_SCHEMAS, BoundSelect
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.read_queries import engine_functions_refused
 
@@ -79,7 +78,7 @@ class TableQueryTool:
         encrypted = str(user.get("encrypted_password") or "")
         if not sql:
             return ToolOutcome(ok=False, summary="", error="No SQL was provided.", recoverable=True)
-        if not username or not session_can_connect(encrypted):
+        if not username:
             return ToolOutcome(ok=False, summary="",
                                error="No user connection is available for this tool call.")
         safe_sql = _safe_redact(sql)
@@ -160,9 +159,7 @@ async def _check(sql: str, bindings: dict, user: dict) -> BoundSelect:
     from app.sql_frontend.engine import current_engine
 
     engine = current_engine()
-    if engine.analyzes_statements:
-        return await check_on_engine(sql, bindings, user, engine)
-    return await validate_bound_select(sql, bindings, lambda name: _columns(user, name))
+    return await check_on_engine(sql, bindings, user, engine)
 
 
 #: Effects a bound read may have; anything else is refused.

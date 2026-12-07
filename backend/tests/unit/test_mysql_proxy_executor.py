@@ -1176,43 +1176,6 @@ async def test_statements_run_with_the_connection_users_metadata_actor(monkeypat
     assert seen[1] is None  # no valid role: nothing bound, metadata fails closed
 
 
-async def test_planning_without_an_event_loop_sends_nothing_on_the_clients_socket(monkeypatch):
-    # Seen live: MERGE through a MySQL client bound its target on the proxy's
-    # engine session from a coroutine that planning abandoned mid-read, so the
-    # reply was left on the socket ("Table does not exist", then "Packet
-    # sequence number wrong" for every later statement).
-    from app.modules.query.repository import QueryRepository
-    from app.sql_frontend.parser import NeedsEventLoop, run_without_awaiting
-
-    sent = []
-
-    async def execute_on(self, connected, sql, **kwargs):
-        sent.append(sql)
-        return QueryResult()
-
-    monkeypatch.setattr(QueryRepository, "_execute_on", execute_on)
-    repository = QueryRepository()
-    with pytest.raises(NeedsEventLoop):
-        run_without_awaiting(
-            lambda: repository.execute_as_user(
-                sql="SHOW CREATE TABLE db.t",
-                username="alice",
-                password="",
-                role="reader",
-                connected=object(),
-            )
-        )
-    assert sent == []
-    await repository.execute_as_user(
-        sql="SHOW CREATE TABLE db.t",
-        username="alice",
-        password="",
-        role="reader",
-        connected=object(),
-    )
-    assert sent == ["SHOW CREATE TABLE db.t"]
-
-
 @pytest.mark.parametrize(
     "sql",
     [

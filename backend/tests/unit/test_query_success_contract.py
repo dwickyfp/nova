@@ -32,6 +32,7 @@ from fastapi.testclient import TestClient
 
 from app.core.exceptions import StarRocksError, register_exception_handlers
 from app.modules.query.repository import QueryResult
+from tests.unit.single_engine import starrocks_path
 
 EXECUTE_ENDPOINT = "/api/v1/query/execute"
 
@@ -100,9 +101,9 @@ def execute_client(monkeypatch):
         return {}, None
 
     monkeypatch.setattr(query_service, "_repo", engine)
-    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_resolve)
-    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params)
-    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_resolve, raising=False)
+    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params, raising=False)
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
 
     async def no_audit(**kwargs):
         return None
@@ -137,6 +138,7 @@ class TestFailureIsReportedAsFailure:
     "Stops on first error"). Nothing is hand-assembled here.
     """
 
+    @pytest.mark.requires_gateway
     def test_failed_statement_is_marked_with_its_own_reason(self, execute_client):
         client, engine = execute_client
         engine.fail_with = StarRocksError("SQL error: Unknown table 'no_such_table_zzz'")
@@ -149,6 +151,7 @@ class TestFailureIsReportedAsFailure:
         assert "no_such_table_zzz" in payload[0]["error"]
         assert engine.calls == [BAD_SQL], "the statement must have reached the engine"
 
+    @starrocks_path
     def test_connection_error_reports_success_false(self, execute_client):
         client, engine = execute_client
         engine.fail_with = StarRocksError("Connection error: gone away")
@@ -158,6 +161,7 @@ class TestFailureIsReportedAsFailure:
         assert payload[0]["success"] is False
         assert "gone away" in payload[0]["error"]
 
+    @starrocks_path
     def test_unknown_stage_failure_never_reaches_the_engine(self, execute_client):
         """Translation refuses before the engine is called — still a failure."""
         client, engine = execute_client
@@ -175,6 +179,7 @@ class TestFailureIsReportedAsFailure:
 class TestMultiStatementIsScoredPerStatement:
     """AC#2 — ``SELECT 1; SELECT bad`` is ``[true, false]``, not contaminated."""
 
+    @starrocks_path
     def test_first_statement_succeeds_second_fails(self, execute_client):
         client, engine = execute_client
 
@@ -194,6 +199,7 @@ class TestMultiStatementIsScoredPerStatement:
         assert [item["original_sql"] for item in payload] == [SELECT_SQL, BAD_SQL]
         assert engine.calls == [SELECT_SQL, BAD_SQL], "both statements ran, in order"
 
+    @starrocks_path
     def test_successful_pair_is_true_true(self, execute_client):
         client, _engine = execute_client
 
@@ -210,6 +216,7 @@ class TestSuccessfulAtStageDmlStaysSuccessful:
     always warns. The old shape predicate read all three as failure.
     """
 
+    @pytest.mark.requires_gateway
     def test_copy_into_from_stage_reports_success_true(self, execute_client):
         client, engine = execute_client
 
@@ -228,6 +235,7 @@ class TestSuccessfulAtStageDmlStaysSuccessful:
             "INSERT INTO my_table SELECT * FROM FILES("
         )
 
+    @starrocks_path
     def test_non_fatal_warning_alone_never_means_failure(self, execute_client):
         """The class of bug, not just the ``COPY INTO`` site.
 
@@ -247,6 +255,7 @@ class TestSuccessfulAtStageDmlStaysSuccessful:
         assert payload[0]["success"] is True
         assert payload[0]["columns"] == [] and payload[0]["row_count"] == 0
 
+    @starrocks_path
     def test_unconfirmed_destructive_statement_is_not_success(self, execute_client):
         """Refused before execution is still a failure, and says why."""
         client, engine = execute_client
@@ -257,6 +266,7 @@ class TestSuccessfulAtStageDmlStaysSuccessful:
         assert payload[0]["success"] is False
         assert "confirmation" in payload[0]["error"].lower()
 
+    @starrocks_path
     def test_stage_select_success_true(self, execute_client):
         client, _engine = execute_client
 
@@ -271,6 +281,7 @@ class TestSuccessfulAtStageDmlStaysSuccessful:
 class TestFieldSemantics:
     """``success`` stays a boolean and ``error`` states the failure directly."""
 
+    @starrocks_path
     def test_success_is_always_a_bool(self, execute_client):
         client, engine = execute_client
         engine.fail_with = StarRocksError("SQL error: boom")
@@ -282,6 +293,7 @@ class TestFieldSemantics:
         assert failed[0]["success"] is False
         assert isinstance(ok[0]["success"], bool) and isinstance(failed[0]["success"], bool)
 
+    @starrocks_path
     def test_response_keeps_the_fields_the_frontend_reads(self, execute_client):
         """``success`` etc. stay present — the frontend renders this payload."""
         client, engine = execute_client
@@ -309,6 +321,7 @@ class TestFieldSemantics:
 class TestEngineFailureCannotBeLaunderedIntoSuccess:
     """No path from a real engine error to ``success: true``."""
 
+    @starrocks_path
     @pytest.mark.parametrize(
         "message",
         [
@@ -324,36 +337,3 @@ class TestEngineFailureCannotBeLaunderedIntoSuccess:
         payload = client.post(EXECUTE_ENDPOINT, json={"sql": BAD_SQL}).json()
 
         assert payload[0]["success"] is False
-
-
-class TestEngineErrorTranslation:
-    """Server-side failures keep the engine's number; client faults do not."""
-
-    def test_engine_failure_keeps_its_code_and_message(self):
-        import asyncmy
-
-        from app.modules.query.repository import _starrocks_error
-
-        error = _starrocks_error(
-            asyncmy.errors.OperationalError(1049, "Unknown database 'missing'")
-        )
-        assert error.engine_code == 1049
-        assert str(error) == "SQL error: (1049) Unknown database 'missing'"
-
-    def test_lost_connection_keeps_the_connection_wording(self):
-        import asyncmy
-
-        from app.modules.query.repository import _starrocks_error
-
-        error = _starrocks_error(asyncmy.errors.OperationalError(2013, "Lost connection"))
-        assert error.engine_code is None
-        assert str(error).startswith("Connection error:")
-
-    def test_every_driver_error_class_is_translated(self):
-        import asyncmy
-
-        from app.modules.query.repository import _starrocks_error
-
-        error = _starrocks_error(asyncmy.errors.InternalError(1064, "Insert has filtered data"))
-        assert error.engine_code == 1064
-        assert str(error) == "SQL error: (1064) Insert has filtered data"

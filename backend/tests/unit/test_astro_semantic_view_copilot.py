@@ -74,6 +74,7 @@ def test_astro_registers_typed_creation_without_api_actions():
     assert not {"list_ui_operations", "call_ui_operation"} & names
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_create_semantic_view_validates_and_publishes(monkeypatch, _metric_explain):
     designer = SimpleNamespace(
@@ -116,6 +117,7 @@ async def test_create_semantic_view_validates_and_publishes(monkeypatch, _metric
     assert _metric_explain.await_args.kwargs["sql"].startswith("EXPLAIN SELECT")
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_unreadable_table_or_invented_column_never_creates(monkeypatch):
     create = AsyncMock()
@@ -154,6 +156,7 @@ async def test_unreadable_table_or_invented_column_never_creates(monkeypatch):
     create.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_unknown_metric_column_is_rejected_before_create(monkeypatch, _metric_explain):
     invalid = _spec()
@@ -178,6 +181,7 @@ async def test_unknown_metric_column_is_rejected_before_create(monkeypatch, _met
     create.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.asyncio
 async def test_invalid_validation_keeps_reviewable_draft(monkeypatch):
     designer = SimpleNamespace(

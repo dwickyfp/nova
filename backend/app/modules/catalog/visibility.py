@@ -1,7 +1,7 @@
 """What one caller can see, asked of the engine as that caller, briefly cached.
 
 The engine decides visibility on the caller's own session under their active
-role (:func:`app.modules.explorer.repository.caller_metadata`), so Ranger
+role (:func:`app.modules.explorer.repository.caller_metadata`), so the gateway
 filters every listing. This module only reuses an answer for a short time.
 
 The cache is partitioned by :meth:`SecurityContext.cache_partition`, which

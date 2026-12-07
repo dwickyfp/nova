@@ -1,16 +1,12 @@
 """Which engine this process runs governed SQL on (``current_engine()``).
 
-``LAKESPACE_ENGINE`` names it. ``starrocks`` is the default until the W5 cutover.
-``nova`` builds ``LakeSpaceEngine`` over the Rust gateway and fails closed when its
-configuration is incomplete. The first call, which every process makes at
+LakeSpace is the only engine: ``LakeSpaceEngine`` over the Rust gateway, which
+fails closed when its configuration is incomplete. The first call, which every process makes at
 startup, raises ``EngineConfigurationError`` for a missing gateway location,
 plain ``grpc://`` to a host that is not loopback or an unreadable CA file,
 and ``MissingSecretError`` for a missing or invalid assertion key. Nothing
-falls back to StarRocks. A process that still sets a ``NOVA_GATEWAY_*``
+falls back to another engine. A process that still sets a ``NOVA_GATEWAY_*``
 variable, renamed ``LAKESPACE_GATEWAY_*`` in rebrand R1, refuses to start.
-
-LakeSpace's own control metadata (``admin`` purposes) stays on StarRocks under
-either setting until each domain's verified cutover.
 """
 
 from __future__ import annotations
@@ -52,7 +48,7 @@ def gateway_location(location: str) -> str:
     """``location`` checked: ``grpc+tls`` anywhere, plain ``grpc`` on loopback only."""
     if not location:
         raise EngineConfigurationError(
-            "LAKESPACE_GATEWAY_LOCATION is required for the LakeSpace engine"
+            "LAKESPACE_GATEWAY_LOCATION is required"
         )
     try:
         parts = urlsplit(location)
@@ -91,12 +87,8 @@ def refuse_renamed_settings(environ: Mapping[str, str]) -> None:
 
 
 def build_engine(settings: Settings) -> Engine:
-    """The engine ``settings`` name, with its configuration checked."""
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
-
+    """The LakeSpace engine ``settings`` configure, with its configuration checked."""
     refuse_renamed_settings(os.environ)
-    if settings.LAKESPACE_ENGINE == "starrocks":
-        return StarRocksEngine()
     from app.sql_frontend.engine.assertion import load_assertion_key
     from app.sql_frontend.engine.gateway import GatewayClient
     from app.sql_frontend.engine.lakespace import LakeSpaceEngine
@@ -112,7 +104,7 @@ def build_engine(settings: Settings) -> Engine:
         tls_root_certs=_tls_root_certs(settings.LAKESPACE_GATEWAY_TLS_ROOT_CERTS),
         timeout_seconds=settings.LAKESPACE_GATEWAY_TIMEOUT_SECONDS,
     )
-    return LakeSpaceEngine(client, key, system=StarRocksEngine())
+    return LakeSpaceEngine(client, key)
 
 
 def current_engine() -> Engine:

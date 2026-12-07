@@ -24,7 +24,7 @@ from fastapi import HTTPException
 from app.core import security
 from app.core.config import settings
 from app.modules.streams import router
-from app.sql_frontend.engine import selection, starrocks
+from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
@@ -94,8 +94,7 @@ def streams(tmp_path, monkeypatch):
         client = GatewayClient("grpc://" + address)
         engine = LakeSpaceEngine(
             GatewayClient("grpc://" + address, timeout_seconds=30),
-            KEY,
-            system=starrocks.StarRocksEngine(),
+            KEY
         )
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         monkeypatch.setattr(settings, "LAKESPACE_ENGINE_DATABASE", database)

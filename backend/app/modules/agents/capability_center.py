@@ -26,6 +26,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+from app.common import roles
 from app.modules.agents.memory import ALL_CHATS_AGENT, MANUAL_SOURCE
 
 logger = logging.getLogger(__name__)
@@ -221,7 +222,7 @@ async def connector_catalog(user: dict) -> ConnectorCatalog:
     return ConnectorCatalog(
         connectors=views,
         count=len(views),
-        can_manage=session_security(user).active_role == "ACCOUNTADMIN",
+        can_manage=roles.is_account_admin(session_security(user).active_role),
     )
 
 

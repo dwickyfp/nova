@@ -39,13 +39,6 @@ class GatewayStoreError(ValueError):
     """A name or value cannot be written as gateway SQL."""
 
 
-def on_gateway() -> bool:
-    """Whether this process runs governed SQL on the LakeSpace gateway."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().name == "nova"
-
-
 def identifier(name: str) -> str:
     """One name part as the gateway reads an unquoted name: folded to lower case.
 
@@ -193,30 +186,18 @@ def search_role() -> str:
 
 def engine_identifier(name: str) -> str:
     """A column name for the caller's query on the selected engine."""
-    if on_gateway():
-        return identifier(name)
-    from app.modules.agents.semantic.expressions import quote_identifier
-
-    return quote_identifier(name)
+    return identifier(name)
 
 
 def engine_relation(name: str) -> str:
     """A relation name for the caller's query on the selected engine."""
-    if on_gateway():
-        return relation(name)
-    from app.modules.agents.semantic.expressions import quote_source
-
-    return quote_source(name)
+    return relation(name)
 
 
 def engine_literal(value: Any) -> str:
     """A string value for the caller's query on the selected engine. StarRocks
     reads it from base64, so no value is ever spliced into SQL text there."""
-    if on_gateway():
-        return string(value)
-    import base64
-
-    return f"FROM_BASE64('{base64.b64encode(str(value).encode()).decode()}')"
+    return string(value)
 
 
 def engine_database(name: str) -> str | None:
@@ -224,6 +205,4 @@ def engine_database(name: str) -> str | None:
     ``database.table``; a gateway name is fully qualified as
     ``database.schema.table``, and a shorter one uses the session's default."""
     parts = name.split(".")
-    if on_gateway():
-        return parts[0] if len(parts) == 3 else None
-    return parts[-2] if len(parts) >= 2 else None
+    return parts[0] if len(parts) == 3 else None

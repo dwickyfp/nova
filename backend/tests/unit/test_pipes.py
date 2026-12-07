@@ -10,10 +10,6 @@ from app.core.exceptions import register_exception_handlers
 from app.modules.pipes import service as service_module
 from app.modules.pipes.router import router
 from app.modules.pipes.service import PipeError, PipeService
-from app.sql_frontend.ast.builder import ast_builders
-from app.sql_frontend.context import PlanningContext
-from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.planner import SQLPlanner
 
 CALLER = {
     "username": "alice",
@@ -53,6 +49,7 @@ def calls(monkeypatch):
     return recorded
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "operation",
     [
@@ -96,6 +93,7 @@ async def test_invalid_identifiers_never_reach_pipeline(name, database, calls):
     assert calls == []
 
 
+@pytest.mark.requires_gateway
 async def test_invisible_pipe_does_not_query_file_metadata(monkeypatch):
     queries = []
 
@@ -108,6 +106,7 @@ async def test_invisible_pipe_does_not_query_file_metadata(monkeypatch):
     assert queries == ["SHOW PIPES FROM `db` WHERE NAME = 'p'"]
 
 
+@pytest.mark.requires_gateway
 async def test_engine_failure_is_redacted_before_exposure(monkeypatch):
     async def execute(**kwargs):
         return SimpleNamespace(error="Invalid aws.s3.secret_key='PIPE_SECRET_SENTINEL'")
@@ -124,34 +123,6 @@ async def test_poll_interval_above_engine_limit_rejected_before_execution(calls)
             {"name": "p", "database": "db", "sql": SOURCE, "poll_interval": 7200}, **CALLER
         )
     assert calls == []
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "CREATE PIPE db.p AS INSERT INTO db.t SELECT * FROM @incoming/*.parquet",
-        "ALTER PIPE db.p RESUME",
-        "ALTER PIPE db.p RETRY ALL",
-        "ALTER PIPE db.p RETRY FILE 'x'",
-        "ALTER PIPE db.p SET ('AUTO_INGEST'='true')",
-        "SHOW PIPES FROM db",
-        "DESCRIBE PIPE db.p",
-        "ALTER PIPE db.p SUSPEND",
-        "DROP PIPE db.p",
-    ],
-)
-async def test_pipe_statements_run_as_nova_pipes_never_as_engine_sql(sql):
-    """Pipes run as their owner role in LakeSpace; the engine never stores or runs one."""
-    plan = await SQLPlanner().plan(ast_builders.build(parse_statement(sql)), PlanningContext())
-    assert plan.action == "pipe" and not hasattr(plan, "engine_sql")
-
-
-async def test_a_pipe_over_a_storage_url_with_keys_is_refused():
-    statement = ast_builders.build(parse_statement("CREATE PIPE db.p AS " + SOURCE))
-    from app.modules.pipes.definition import PipeDefinitionError
-
-    with pytest.raises(PipeDefinitionError, match="A pipe reads files from a stage"):
-        await SQLPlanner().plan(statement, PlanningContext())
 
 
 @pytest.fixture
@@ -171,6 +142,7 @@ def http_client(monkeypatch):
     return TestClient(app), user
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "method,url",
     [
@@ -211,12 +183,3 @@ def test_unsafe_pipe_properties_rejected(field, value, http_client, calls):
     )
     assert response.status_code == 422
     assert calls == []
-
-
-async def test_listing_without_a_database_reads_every_visible_pipe(calls):
-    """``SHOW PIPES`` needs a current database; the caller-scoped catalog does not."""
-    result = await PipeService().list_pipes(**CALLER)
-    assert "FROM information_schema.pipes" in calls[0]["sql"]
-    assert calls[0]["database"] is None and calls[0]["role"] == "ANALYST"
-    assert result[0]["name"] == "p" and result[0]["database"] == "db"
-    parse_statement(calls[0]["sql"])

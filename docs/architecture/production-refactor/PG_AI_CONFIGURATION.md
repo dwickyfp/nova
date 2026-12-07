@@ -1,5 +1,15 @@
 # Atomic AI configuration and registration intent
 
+> **Current state (migration 0124, W5 single engine).** The LakeSpace gateway
+> serves the `AI_*` functions and reads the selected alias for every batch, so
+> no engine function is installed. A configuration command records no
+> definition, head, `ai.function.reconcile` job or outbox event, and 0124
+> drops the deferred `ai_*_configuration_complete` triggers that required one
+> (its reversal restores them). Alias parameters are range-checked when the
+> alias is defined (temperature 0–2, top-p 0–1, positive integer maximum
+> tokens and timeout). The definition tables and their runtime guards remain
+> as history. The rest of this page describes the StarRocks-era contract.
+
 Revision `0008_ai_function_definitions.sql` joins the prepared AI registry and
 alias stores to the durable queue. `ai_ml.metadata_service.AIConfigurationService`
 owns each configuration command within the caller's PG unit of work. It has no

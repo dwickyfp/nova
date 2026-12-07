@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.common import roles
 from app.core.security import session_password
 from app.sql_frontend.engine import current_engine
 
@@ -11,7 +12,7 @@ ADMIN_ROLES = frozenset({"ACCOUNTADMIN", "user_admin", "security_admin"})
 
 
 def is_task_admin(user: dict[str, Any]) -> bool:
-    return user.get("active_role") in ADMIN_ROLES
+    return roles.is_any_role(user.get("active_role"), ADMIN_ROLES)
 
 
 def owns_task(task: dict[str, Any], user: dict[str, Any]) -> bool:

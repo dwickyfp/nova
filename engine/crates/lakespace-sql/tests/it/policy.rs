@@ -11,7 +11,7 @@ use datafusion::datasource::MemTable;
 use datafusion::prelude::{col, lit};
 use lakespace_sql::plan::LakeSpaceSession;
 use lakespace_sql::plan::policy::{
-    GrantLookup, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
+    Actor, GrantLookup, Inspection, OwnerLookup, PolicyProvider, Privilege, Securable, TablePolicy,
 };
 use lakespace_sql::{ErrorCode, LakeSpaceError};
 
@@ -1271,4 +1271,177 @@ fn a_policy_store_that_cannot_answer_lets_no_grant_read() {
     let e = execute_with(provider.clone(), "analyst", "select name from emp").unwrap_err();
     assert_eq!(e.code, ErrorCode::StorageUnavailable, "{e}");
     execute_with(provider, "reader", "select name from emp").unwrap();
+}
+
+/// `analyst` is refused `emp` by the provider but holds `SELECT` and
+/// `INSERT` on it in the policy store, and reads it filtered and masked.
+/// `securityadmin` sees any role's access with the policies' expressions; a
+/// role sees its own without them.
+#[derive(Debug)]
+struct Inspected;
+
+impl PolicyProvider for Inspected {
+    fn table_policy(
+        &self,
+        table: &TableReference,
+        role: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        Err(LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            format!("role {role} may not read {table}"),
+        ))
+    }
+
+    fn granted_table_policy(
+        &self,
+        _: &TableReference,
+        _: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        Ok(TablePolicy {
+            row_filter: Some(col("dept").eq(lit("eng"))),
+            column_masks: vec![("salary".into(), lit(0))],
+            bound: vec![],
+        })
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> lakespace_sql::error::Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> lakespace_sql::error::Result<String> {
+        Ok("r".into())
+    }
+
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        Some(Arc::new(InspectedGrants))
+    }
+}
+
+#[derive(Debug)]
+struct InspectedGrants;
+
+#[async_trait::async_trait]
+impl GrantLookup for InspectedGrants {
+    async fn may(
+        &self,
+        role: &str,
+        privilege: Privilege,
+        object: &Securable,
+    ) -> lakespace_sql::error::Result<bool> {
+        let emp = Securable::Table(TableReference::full("nova", "public", "emp"));
+        Ok(role == "analyst"
+            && *object == emp
+            && matches!(privilege, Privilege::Select | Privilege::Insert))
+    }
+
+    async fn inspection(
+        &self,
+        role: &str,
+        actor: &Actor,
+    ) -> lakespace_sql::error::Result<Inspection> {
+        Ok(match actor.role.as_str() {
+            "securityadmin" => Inspection::Expressions,
+            own if own == role => Inspection::Effects,
+            _ => Inspection::Refused,
+        })
+    }
+}
+
+/// [`execute_with`] for a signed-in user, as `role`.
+fn inspect_as(role: &str, sql: &str) -> lakespace_sql::error::Result<Vec<String>> {
+    let (role, sql) = (role.to_owned(), sql.to_owned());
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let mut s = session(None);
+            s.set_policy_provider(Arc::new(Inspected));
+            s.set_user("ana");
+            s.set_role(&role);
+            let batches = rt.block_on(s.execute(&sql))?;
+            let options = FormatOptions::default().with_null("NULL");
+            let mut rows = Vec::new();
+            for b in &batches {
+                for r in 0..b.num_rows() {
+                    rows.push(
+                        b.columns()
+                            .iter()
+                            .map(|c| {
+                                ArrayFormatter::try_new(c.as_ref(), &options)
+                                    .unwrap()
+                                    .value(r)
+                                    .to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("|"),
+                    );
+                }
+            }
+            Ok(rows)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// `SHOW EFFECTIVE ACCESS` answers with the checks that authorize a
+/// statement and govern a scan: the privileges the role holds, how a scan
+/// reads the table, and its filter and masks, with their expressions for an
+/// administrator role only. Anyone else is refused, and so is a table that
+/// does not exist.
+#[test]
+fn show_effective_access_reports_what_a_scan_and_a_statement_would_decide() {
+    let sql = "show effective access to role Analyst on table emp";
+    let admin = inspect_as("securityadmin", sql).unwrap();
+    assert_eq!(
+        admin[..3],
+        [
+            "privilege|SELECT|NULL",
+            "privilege|INSERT|NULL",
+            "read|grant|NULL",
+        ]
+    );
+    assert_eq!(admin.len(), 5, "{admin:?}");
+    assert!(
+        admin[3].starts_with("row_filter|NULL|") && admin[3].contains("dept"),
+        "{admin:?}"
+    );
+    assert!(
+        admin[4].starts_with("mask|salary|") && admin[4] != "mask|salary|NULL",
+        "{admin:?}"
+    );
+
+    // The role itself: the same findings without the expressions.
+    assert_eq!(
+        inspect_as("analyst", sql).unwrap(),
+        [
+            "privilege|SELECT|NULL",
+            "privilege|INSERT|NULL",
+            "read|grant|NULL",
+            "row_filter|NULL|NULL",
+            "mask|salary|NULL",
+        ]
+    );
+    // A role nothing is granted to reads nothing.
+    assert_eq!(
+        inspect_as(
+            "securityadmin",
+            "show effective access to role stranger on table emp"
+        )
+        .unwrap(),
+        ["read|refused|NULL"]
+    );
+
+    let e = inspect_as("reader", sql).unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
+    let e = inspect_as(
+        "securityadmin",
+        "show effective access to role analyst on table nothing",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e}");
+    let e = inspect_as("securityadmin", "show effective access to role analyst").unwrap_err();
+    assert_eq!(e.code, ErrorCode::SyntaxError, "{e}");
 }

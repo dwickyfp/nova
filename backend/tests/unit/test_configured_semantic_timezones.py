@@ -46,6 +46,7 @@ BOUNDARIES = {
 }
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("zone", ZONES)
 @pytest.mark.parametrize("period", ("today", "this_week", "this_month", "previous_month"))
 async def test_configured_tool_calendar_crosses_year_boundary(monkeypatch, zone, period):
@@ -73,6 +74,7 @@ async def test_configured_tool_calendar_crosses_year_boundary(monkeypatch, zone,
     assert execute.await_args.kwargs["username"] == USER["username"]
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("override", ("America/New_York", ""))
 async def test_explicit_tool_timezone_is_preserved_or_rejected(monkeypatch, override):
     monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "UTC")
@@ -94,6 +96,7 @@ async def test_explicit_tool_timezone_is_preserved_or_rejected(monkeypatch, over
         assert fixed["current"]["start"] == BOUNDARIES[override]["today"]
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("zone", ZONES)
 @pytest.mark.parametrize("period,comparison,start,baseline_start,baseline_end", [
     ("this_month", "month_over_month", "2026-05-01", "2026-04-01", "2026-04-15T10:30:00"),

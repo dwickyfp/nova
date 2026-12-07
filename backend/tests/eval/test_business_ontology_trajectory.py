@@ -118,6 +118,7 @@ async def test_an_unbound_concept_is_not_answered_with_a_similar_metric(world, m
     execute.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_a_grounded_question_is_answered_with_the_official_metric(world, monkeypatch):
     await bind(world, world.finance, "NetRevenue", "total_revenue", None, aliases=["omzet"])
     release = await world.release()
@@ -136,6 +137,7 @@ async def test_a_grounded_question_is_answered_with_the_official_metric(world, m
     assert context.quality_facts["semantic_selection"]["metrics"] == ["total_revenue"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_word_describing_the_asked_metric_does_not_block_the_answer(world, monkeypatch):
     # "completed order" names OrderCount, but here it only describes the revenue asked for.
     await bind(world, world.finance, "NetRevenue", "total_revenue", None, aliases=["omzet"])
@@ -159,6 +161,7 @@ async def test_a_word_describing_the_asked_metric_does_not_block_the_answer(worl
     assert context.quality_facts["semantic_selection"]["metrics"] == ["total_revenue"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_second_metric_the_question_asks_for_is_still_required(world, monkeypatch):
     await bind(world, world.finance, "NetRevenue", "total_revenue", None, aliases=["omzet"])
     await bind(world, world.finance, "OrderCount", "order_count", None, aliases=["jumlah order"])

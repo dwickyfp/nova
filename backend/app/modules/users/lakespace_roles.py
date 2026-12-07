@@ -3,7 +3,7 @@
 On LakeSpace (``signs_in_by_identity``) roles, the role hierarchy, privileges
 and users' roles live in ``nova_meta`` (ADR-003 D1.1, D3; POLICY_STORE.md),
 and the gateway reads them from there. The users router sends its role
-endpoints here instead of to StarRocks and Ranger, and answers in the same
+endpoints here instead of to StarRocks, and answers in the same
 shapes, so the Access pages work on either engine.
 
 Every call runs in the caller's actor-bound metadata transaction. The store
@@ -16,7 +16,7 @@ Privileges are keyed by the engine object ID in the store, which only the
 engine names, so they are listed and changed through the caller's own engine
 session: ``SHOW GRANTS TO ROLE`` lists them with live names, and ``GRANT`` and
 ``REVOKE`` change them; the store checks the caller again. The request and
-response shapes are the Ranger ones, read with the LakeSpace meaning: the
+response shapes are the Access Control ones, read with the LakeSpace meaning: the
 catalog is the LakeSpace database, the database is the schema, and the object
 name is the object.
 """
@@ -79,7 +79,7 @@ def _ident(name: str | None, what: str) -> str:
 
 def _privilege(row: dict[str, Any]) -> dict[str, Any]:
     """A ``SHOW GRANTS TO ROLE`` row in the shape the Access pages read for a
-    Ranger grant: catalog = database, database = schema, name = object."""
+    policy store grant: catalog = database, database = schema, name = object."""
     granted_on = str(row["granted_on"])
     scope, _, kind = granted_on.partition(" ")
     if granted_on == "account":
@@ -176,10 +176,13 @@ class LakeSpaceRoleAdmin:
         return [{"name": role.name, **_flags(role.name, role.built_in)}
                 for role in snapshot.roles]
 
-    async def create_role(self, actor: SecurityContext, role: str) -> str:
+    async def create_role(
+        self, actor: SecurityContext, role: str, *, comment: str | None = None
+    ) -> str:
         name = _name(role)
         async with metadata_db().transaction(actor) as connection:
-            created = await LakeSpacePolicyRepository(connection, actor).create_role(name)
+            created = await LakeSpacePolicyRepository(connection, actor).create_role(
+                name, comment)
         if not created:
             raise RoleAdminError(f"Role '{name}' already exists")
         return name

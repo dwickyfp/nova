@@ -29,7 +29,7 @@ Intent before effect
 Sharing
     Grants name a principal or a role with ``view`` or ``edit``. A grant only
     decides who may open or change the artifact; data inside it is always read
-    as the viewer, under the viewer's active role and Ranger. Sharing never
+    as the viewer, under the viewer's active role and the gateway. Sharing never
     widens data access.
 
 Storage

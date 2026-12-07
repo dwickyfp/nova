@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 
 from app.core.exceptions import StarRocksError, register_exception_handlers
 from app.modules.query.repository import QueryResult
+from tests.unit.single_engine import starrocks_path
 
 EXPLAIN_ENDPOINT = "/api/v1/query/explain"
 
@@ -92,9 +93,9 @@ def explain_client(monkeypatch):
         return {}, None
 
     monkeypatch.setattr(query_service, "_repo", engine)
-    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_configs)
-    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params)
-    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_configs, raising=False)
+    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params, raising=False)
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
 
     async def fake_current_user():
         return {
@@ -119,6 +120,7 @@ def explain_client(monkeypatch):
 class TestFailedTranslationIsReportedAsFailure:
     """AC#1 — a stage that cannot be translated is never ``success: true``."""
 
+    @starrocks_path
     def test_unknown_stage_reports_success_false(self, explain_client):
         client, engine = explain_client
         engine.calls.clear()
@@ -130,6 +132,7 @@ class TestFailedTranslationIsReportedAsFailure:
         assert "nope" in payload["error"]
         assert engine.calls == [], "a statement that cannot be translated must not be executed"
 
+    @starrocks_path
     def test_error_and_warning_agree_on_the_same_message(self, explain_client):
         """AC#3 — the ``❌ ...`` warning survives; ``error`` states the same reason."""
         client, _engine = explain_client
@@ -144,6 +147,7 @@ class TestFailedTranslationIsReportedAsFailure:
 class TestSuccessfulExplainStaysSuccessful:
     """AC#2 — the fix must not over-block a plan that was produced."""
 
+    @starrocks_path
     def test_plain_select_reports_success_true(self, explain_client):
         client, engine = explain_client
 
@@ -153,12 +157,14 @@ class TestSuccessfulExplainStaysSuccessful:
         assert payload["error"] is None
         assert engine.calls == [f"EXPLAIN {SELECT_SQL}"]
 
+    @starrocks_path
     def test_existing_explain_is_not_prefixed_twice(self, explain_client):
         client, engine = explain_client
         payload = client.post(EXPLAIN_ENDPOINT, json={"sql": f"EXPLAIN {SELECT_SQL}"}).json()
         assert payload["success"] is True
         assert engine.calls == [f"EXPLAIN {SELECT_SQL}"]
 
+    @starrocks_path
     def test_at_stage_explain_reports_success_true(self, explain_client):
         """A translated ``@stage`` plan succeeds — the translation did not fail."""
         client, engine = explain_client
@@ -169,6 +175,7 @@ class TestSuccessfulExplainStaysSuccessful:
         assert payload["error"] is None
         assert engine.calls and engine.calls[0].startswith("EXPLAIN SELECT * FROM FILES(")
 
+    @starrocks_path
     def test_warning_alone_never_means_failure(self, explain_client):
         """The class of bug: a non-empty ``warnings`` must not decide ``success``.
 
@@ -190,6 +197,7 @@ class TestSuccessfulExplainStaysSuccessful:
 class TestFieldSemantics:
     """``success`` stays a boolean and ``error`` states the failure directly."""
 
+    @starrocks_path
     def test_success_is_always_a_bool(self, explain_client):
         client, _engine = explain_client
 
@@ -200,6 +208,7 @@ class TestFieldSemantics:
         assert failed["success"] is False
         assert isinstance(ok["success"], bool) and isinstance(failed["success"], bool)
 
+    @pytest.mark.requires_gateway
     def test_response_keeps_the_fields_the_frontend_reads(self, explain_client):
         client, _engine = explain_client
 
@@ -228,6 +237,7 @@ class TestExecuteContractIsUntouched:
     ``test_query_success_contract.py``. Neither fix can silently cover the other.
     """
 
+    @starrocks_path
     def test_translation_failure_site_is_shared_by_both_paths(self, explain_client):
         """Both paths mark the same ValueError the same way — no drift."""
         client, engine = explain_client

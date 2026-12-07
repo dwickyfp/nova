@@ -553,11 +553,14 @@ pub(crate) fn clear(ctx: &datafusion::prelude::SessionContext) {
 }
 
 /// The rows of `SHOW`, and whether the server limit cut them. `current` is
-/// the current database and schema; `tables` the role's readable tables.
+/// the current database and schema; `tables` the role's readable tables;
+/// `usable` the databases the role holds `USAGE` on, which `SHOW DATABASES`
+/// lists even when the role reads no table in them (a new, empty database).
 pub(crate) fn show(
     show: &Show,
     current: (&str, &str),
     tables: &[ListedTable],
+    usable: &[String],
     server_limit: usize,
 ) -> Result<RecordBatch> {
     let kind = show.kind.join(" ");
@@ -572,6 +575,23 @@ pub(crate) fn show(
         .into_iter()
         .filter(|r| view == View::Databases || within.holds(r))
         .collect();
+    if view == View::Databases {
+        for database in usable {
+            if !rows.iter().any(|r| &r.name == database) {
+                rows.push(Row {
+                    database: database.clone(),
+                    schema: None,
+                    table: None,
+                    name: database.clone(),
+                    column: None,
+                    owner_role: None,
+                    created_at: None,
+                    comment: None,
+                });
+            }
+        }
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+    }
     if let Some(pattern) = &show.like {
         let names = StringArray::from(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
         let matched = arrow::compute::kernels::comparison::ilike(

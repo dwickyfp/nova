@@ -13,6 +13,7 @@ from tests.unit.test_semantic_guidance_fallback import USER
 from tests.unit.test_semantic_llm_planner import _plan, answer_queries, setup_tool
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("failure", [None, "result", "exception"])
 async def test_current_thread_opt_out_suppresses_all_execution_telemetry(monkeypatch, failure):
     tool, provider, execute = setup_tool(monkeypatch, _plan())
@@ -33,6 +34,7 @@ async def test_current_thread_opt_out_suppresses_all_execution_telemetry(monkeyp
     agent_repository.record_semantic_usage.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_explicit_turn_opt_out_does_not_read_or_record_learning(monkeypatch):
     tool, _, _ = setup_tool(monkeypatch, _plan())
     learning = AsyncMock(return_value=True)
@@ -47,6 +49,7 @@ async def test_explicit_turn_opt_out_does_not_read_or_record_learning(monkeypatc
     agent_repository.record_semantic_usage.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("enabled", [True, RuntimeError("metadata unavailable")])
 async def test_opt_in_records_redacted_shape_and_unavailable_setting_fails_closed(
     monkeypatch,

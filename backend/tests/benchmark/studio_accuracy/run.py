@@ -504,12 +504,12 @@ async def ensure_bench_user(execute) -> tuple[str, str]:
         f"SET DEFAULT ROLE {BENCH_ROLE} TO '{BENCH_USER}'@'%'",
     ):
         await execute(statement)
-    await _grant_ranger_read()
+    await _grant_policy_read()
     return BENCH_USER, password
 
 
-async def _grant_ranger_read() -> None:
-    """Column-level Ranger authorization needs a policy, not only a SQL GRANT."""
+async def _grant_policy_read() -> None:
+    """Column-level authorization needs a policy, not only a SQL GRANT."""
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.access_control.service import access_control_service
 
@@ -519,8 +519,8 @@ async def _grant_ranger_read() -> None:
             admin, role=BENCH_ROLE, catalog="default_catalog", database="LAKESPACE_BENCH",
             table="*", accesses=["select"],
         )
-    except Exception as exc:  # noqa: BLE001 - a stack without Ranger needs only the GRANT
-        print(f"Ranger grant skipped: {type(exc).__name__}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - a stack without the policy service needs only the GRANT
+        print(f"policy store grant skipped: {type(exc).__name__}", file=sys.stderr)
 
 
 def filter_answered(expect: dict[str, Any], table: dict[str, Any], want: Any) -> bool:

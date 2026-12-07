@@ -12,11 +12,14 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app.modules.agents.semantic.runtime import semantic_ir_to_definition
 from app.modules.agents.tools.semantic_query import SemanticQueryTool
 from app.modules.assistant.intent import IntentFrame, Threshold
 from app.modules.assistant.service import LoopContext
 from app.modules.assistant.tools import ToolInvocation
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_semantic_guidance_fallback import USER
 from tests.unit.test_semantic_intelligence import sales_model
 
@@ -76,6 +79,7 @@ async def _run(tool, question, *, active_state=None):
     )
 
 
+@pytest.mark.requires_gateway
 async def test_every_question_is_planned_by_the_model(monkeypatch):
     tool, provider, execute = setup_tool(
         monkeypatch, _plan(dimensions=["city"], time={
@@ -94,6 +98,7 @@ async def test_every_question_is_planned_by_the_model(monkeypatch):
     assert {item["name"] for item in payload["catalog"]["metrics"]} >= {"total_revenue"}
 
 
+@pytest.mark.requires_gateway
 async def test_follow_up_without_keyword_receives_the_previous_plan(monkeypatch):
     prior = _plan(time={
         "dimension": "order_date", "grain": None, "range": "current_year", "compare": None,
@@ -106,6 +111,7 @@ async def test_follow_up_without_keyword_receives_the_previous_plan(monkeypatch)
     assert payload["previous_plan"]["time"]["range"] == "current_year"
 
 
+@pytest.mark.requires_gateway
 async def test_invalid_previous_plan_is_ignored(monkeypatch):
     tool, provider, _execute = setup_tool(monkeypatch, _plan(dimensions=["city"]))
     await _run(tool, "breakdown per kota dong",
@@ -137,6 +143,7 @@ async def test_a_plan_that_names_nothing_asks_instead_of_failing(monkeypatch):
     execute.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_invalid_model_plan_gets_one_internal_repair(monkeypatch):
     tool, provider, execute = setup_tool(
         monkeypatch, _plan(metrics=["gross_merchandise"]), _plan(dimensions=["city"]),
@@ -174,6 +181,7 @@ async def _ask(tool, context, question="the model's rewrite of the question"):
     return await tool.run(ToolInvocation("s1", "semantic_query", {"question": question}), context)
 
 
+@pytest.mark.requires_gateway
 async def test_the_turn_planners_plan_runs_without_another_model_call(monkeypatch):
     tool, provider, execute = setup_tool(monkeypatch)
     context = _context(primary={"plan": _plan(dimensions=["city"]), "view": None})
@@ -184,6 +192,7 @@ async def test_the_turn_planners_plan_runs_without_another_model_call(monkeypatc
     assert outcome.metadata["plan_source"] == "turn_planner"
 
 
+@pytest.mark.requires_gateway
 async def test_the_turn_planners_filter_values_are_checked_like_any_plan(monkeypatch):
     # Seen live: the turn planner's plan carried region IN ('Jawa Barat', 'DKI') and
     # skipped the value check that a plan made by semantic_query gets.
@@ -208,6 +217,7 @@ async def test_the_turn_planners_filter_values_are_checked_like_any_plan(monkeyp
     provider.complete.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_an_invalid_turn_plan_is_planned_again(monkeypatch):
     tool, provider, execute = setup_tool(monkeypatch, _plan(dimensions=["city"]))
     context = _context(primary={"plan": _plan(metrics=["gross_merchandise"]), "view": None})
@@ -217,6 +227,7 @@ async def test_an_invalid_turn_plan_is_planned_again(monkeypatch):
     assert outcome.metadata["plan_source"] == "model_planner"
 
 
+@pytest.mark.requires_gateway
 async def test_later_queries_plan_for_themselves(monkeypatch):
     tool, provider, _execute = setup_tool(monkeypatch, _plan(dimensions=["city"]))
     context = _context(primary={"plan": _plan(), "view": None})
@@ -228,6 +239,7 @@ async def test_later_queries_plan_for_themselves(monkeypatch):
 
 # ── the user's constraints, from the intent frame ────────────────────────────
 
+@pytest.mark.requires_gateway
 async def test_the_users_period_wins_over_the_models_rewrite(monkeypatch):
     monkeypatch.setattr("app.core.config.settings.LAKESPACE_TIMEZONE", "UTC")
     tool, _provider, execute = setup_tool(monkeypatch, _plan(time={
@@ -245,6 +257,7 @@ async def test_the_users_period_wins_over_the_models_rewrite(monkeypatch):
     assert outcome.metadata["period_from_user"].startswith("Used the period the user asked for")
 
 
+@pytest.mark.requires_gateway
 async def test_later_analysis_queries_keep_their_own_period(monkeypatch):
     plan = _plan(time={
         "dimension": "order_date", "grain": None, "range": "previous_month", "compare": None,
@@ -259,6 +272,7 @@ async def test_later_analysis_queries_keep_their_own_period(monkeypatch):
     assert "< '2026-10-01 00:00:00.000000'" in answer_queries(execute)[-1].kwargs["sql"]
 
 
+@pytest.mark.requires_gateway
 async def test_the_users_top_n_survives_a_rewrite_that_drops_it(monkeypatch):
     tool, _provider, execute = setup_tool(monkeypatch, _plan(dimensions=["city"]))
     outcome = await _ask(tool, _context(IntentFrame(top_n=2, order="desc")))
@@ -268,6 +282,7 @@ async def test_the_users_top_n_survives_a_rewrite_that_drops_it(monkeypatch):
     assert "top 2" in outcome.metadata["period_from_user"]
 
 
+@pytest.mark.requires_gateway
 async def test_the_users_threshold_survives_a_rewrite_that_drops_it(monkeypatch):
     tool, _provider, execute = setup_tool(monkeypatch, _plan(dimensions=["city"]))
     frame = IntentFrame(threshold=Threshold(">", 1_000_000_000.0, "total_revenue"))
@@ -276,6 +291,7 @@ async def test_the_users_threshold_survives_a_rewrite_that_drops_it(monkeypatch)
     assert "`total_revenue` > 1000000000" in answer_queries(execute)[-1].kwargs["sql"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_period_total_is_not_split_by_month_unless_asked(monkeypatch):
     by_month = _plan(time={
         "dimension": "order_date", "grain": "month", "range": "last_3_months", "compare": None,
@@ -291,6 +307,7 @@ async def test_a_period_total_is_not_split_by_month_unless_asked(monkeypatch):
     assert "DATE_TRUNC('month'" in answer_queries(execute)[-1].kwargs["sql"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_failed_first_query_leaves_the_users_wording_for_the_retry(monkeypatch):
     by_day = _plan(time={
         "dimension": "order_date", "grain": "day", "range": "current_month",
@@ -356,6 +373,7 @@ def test_a_superlative_ranks_every_group_without_a_limit():
     assert notes == ["Ranked by the user's superlative"]
 
 
+@pytest.mark.requires_gateway
 def test_a_limit_without_an_order_ranks_by_the_first_metric():
     from app.modules.agents.semantic.compiler import SemanticCompiler
     from app.modules.agents.semantic.planning import SemanticPlan
@@ -378,6 +396,7 @@ def test_a_malformed_frame_keeps_only_valid_fields():
     assert frame.top_n is None and frame.order is None and frame.threshold is None
 
 
+@starrocks_path
 def test_a_plan_that_would_multiply_its_metric_is_sent_back_for_repair():
     import pytest
 
@@ -403,6 +422,7 @@ def test_the_catalog_tells_the_planner_where_a_metric_can_be_grouped():
     assert revenue["groupable_by_datasets"] == ["orders", "regions"]
 
 
+@pytest.mark.requires_gateway
 async def test_a_multi_step_turn_runs_the_resolved_data_and_names_the_rest(monkeypatch):
     with_steps = _plan(dimensions=["city"], unresolved_concepts=[
         {"text": "optimise the visit order and show the route map", "type_hint": "route",

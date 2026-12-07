@@ -2043,17 +2043,81 @@ fn policy_statements_reach_the_policy_store() {
             },
         ]
     );
-    // The store's refusal is the statement's; OR REPLACE is refused here.
+    // The store's refusal is the statement's.
     let refused = grant_as(with(recorder.clone()), "refused", statements[0]).unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
-    let replace = grant_as(
-        with(recorder),
+}
+
+/// `CREATE OR REPLACE` of a policy reaches the store as one replacement,
+/// stored as a plain `CREATE` with its full name and carrying the number of
+/// parameters every attachment must still bind; never as a drop and a create.
+#[test]
+fn a_policy_replacement_reaches_the_store_in_one_change() {
+    let recorder = Arc::new(ChangeRecorder::default());
+    let policy: Arc<dyn PolicyProvider> = Arc::new(Recording(recorder.clone()));
+    grant_as(
+        policy.clone(),
+        "securityadmin",
+        "create or replace row access policy sales.s.Rap_T on (region varchar, team varchar) \
+         as case when current_role() in (analyst) then region = team else true end",
+    )
+    .unwrap();
+    grant_as(
+        policy.clone(),
         "securityadmin",
         "create or replace masking policy m on (v varchar) as case when current_role() = r \
          then null else v end",
     )
+    .unwrap();
+    let changes: Vec<PolicyChange> = recorder
+        .policies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(c, _, _)| c.clone())
+        .collect();
+    let [
+        PolicyChange::Replace {
+            name,
+            masking: false,
+            definition,
+            arity: 2,
+        },
+        PolicyChange::Replace {
+            name: mask,
+            masking: true,
+            definition: mask_definition,
+            arity: 1,
+        },
+    ] = changes.as_slice()
+    else {
+        panic!("{changes:?}");
+    };
+    assert_eq!(
+        (name.as_str(), mask.as_str()),
+        ("sales.s.rap_t", "nova.public.m")
+    );
+    for stored in [definition, mask_definition] {
+        assert!(
+            stored.starts_with("CREATE ") && !stored.contains("REPLACE"),
+            "{stored}"
+        );
+        assert_eq!(lakespace_sql::parse(stored).unwrap().len(), 1);
+    }
+    assert!(
+        definition.starts_with("CREATE ROW ACCESS POLICY \"sales\".\"s\".\"rap_t\""),
+        "{definition}"
+    );
+    // OR REPLACE with IF NOT EXISTS is refused before the store.
+    let both = grant_as(
+        policy,
+        "securityadmin",
+        "create or replace masking policy if not exists m on (v varchar) as case \
+         when current_role() = r then null else v end",
+    )
     .unwrap_err();
-    assert_eq!(replace.code, ErrorCode::FeatureUnsupported);
+    assert_eq!(both.code, ErrorCode::PropertyConflict);
+    assert_eq!(recorder.policies.lock().unwrap().len(), 2);
 }
 
 /// Without the policy store, policy statements are refused.

@@ -242,19 +242,6 @@ class TestConfirmedEscalationPayload:
             await alter_table(req, user={"username": "analyst"}, conn=conn)
         assert conn.calls == [], "the payload reached the engine"
 
-    async def test_udf_return_type_payload_is_refused(self):
-        from app.modules.functions.schemas import UDFCreate
-        from app.modules.functions.service import function_service
-
-        data = UDFCreate(
-            name="f1",
-            database="db1",
-            args=[{"name": "x", "type": "INT"}],
-            return_type=CONFIRMED_ESCALATION_PAYLOAD,
-        )
-        with pytest.raises(DDLError):
-            await function_service.create_udf(data, RecordingConnection())
-
 
 # ── AC3: types and clauses are mapped, not passed through ───────────────────
 
@@ -411,65 +398,6 @@ class TestDelegateFirst:
             conn=conn,
         )
         assert conn.calls == ["DROP TABLE `db1`.`t1`"]
-
-    async def test_udf_create_runs_on_the_caller_connection(self):
-        from app.modules.functions.schemas import UDFCreate
-        from app.modules.functions.service import function_service
-
-        conn = RecordingConnection()
-        sql = await function_service.create_udf(
-            UDFCreate(
-                name="f1",
-                database="db1",
-                args=[{"name": "x", "type": "INT"}],
-                return_type="INT",
-                body="x + 1",
-            ),
-            conn,
-        )
-        assert conn.calls == [sql]
-        assert sql.startswith("CREATE FUNCTION db1.f1(x INT)")
-
-    async def test_udf_drop_runs_on_the_caller_connection(self):
-        """The pinned engine drops by signature, so each overload is named in full."""
-        from app.modules.functions.service import function_service
-
-        conn = RecordingConnection(rows=[
-            ("f1(INT)", "INT", "SQL", "NULL", "x"),
-            ("f1(INT,DECIMAL(10,2))", "INT", "SQL", "NULL", "x"),
-            ("other(INT)", "INT", "SQL", "NULL", "x"),
-        ])
-        sql = await function_service.drop_udf("db1", "f1", conn)
-        assert conn.calls == [
-            "SHOW FULL FUNCTIONS FROM `db1`",
-            "DROP FUNCTION db1.f1(INT)",
-            "DROP FUNCTION db1.f1(INT, DECIMAL(10,2))",
-        ]
-        assert sql == "DROP FUNCTION db1.f1(INT); DROP FUNCTION db1.f1(INT, DECIMAL(10,2))"
-
-    async def test_udf_drop_of_a_missing_function_is_not_found(self):
-        from app.modules.functions.service import function_service
-
-        conn = RecordingConnection(rows=[("other(INT)", "INT", "SQL", "NULL", "x")])
-        with pytest.raises(LookupError):
-            await function_service.drop_udf("db1", "f1", conn)
-        assert conn.calls == ["SHOW FULL FUNCTIONS FROM `db1`"]
-
-    async def test_udf_drop_refuses_a_global_function(self):
-        from app.modules.functions.service import function_service
-
-        conn = RecordingConnection()
-        with pytest.raises(ValueError, match="Global"):
-            await function_service.drop_udf("", "f1", conn)
-        assert conn.calls == []
-
-    async def test_udf_drop_refuses_bad_name_before_the_engine(self):
-        from app.modules.functions.service import function_service
-
-        conn = RecordingConnection()
-        with pytest.raises(InvalidIdentifierError):
-            await function_service.drop_udf("db1", "f1`; DROP USER root", conn)
-        assert conn.calls == []
 
 
 # ── Over-blocking controls ──────────────────────────────────────────────────

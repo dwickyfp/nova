@@ -25,16 +25,16 @@ merges with its checks.
 ## Runtime and Compose
 
 Source: `docker/docker-compose-engine.yml` (development topology),
-`docker/docker-compose.split.yml`, `docker/docker-compose.dev.yml`,
+`docker/docker-compose.split.yml`,
 `docker/lakespace.yaml`.
 
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
-| `starrocks-fe`, `starrocks-be`, `starrocks-init` services; `fe_meta`, `fe_log`, `be_storage`, `be_log` volumes | `docker-compose-engine.yml`; `starrocks-dev` in `docker-compose.dev.yml` | W5 | No |
-| Patched FE image and BE image | `docker/ranger/starrocks-fe.Dockerfile`, `docker/starrocks-be.Dockerfile`, `patches/starrocks/` (six 4.1.4 patches, `verify.sh`) | W5 | No |
-| FE and BE configuration, bootstrap SQL | `docker/fe.conf`, `docker/be.conf`, `docker/init-nova.sql`, `docker/init-entrypoint.sh` | W5 | No |
-| Ranger services: `ranger-solr`, `ranger-db`, `ranger-admin`, `ranger-policy-proxy`, `ranger-bootstrap` | `docker-compose-engine.yml`, `docker/ranger/` (`bootstrap.py`, `ranger-starrocks-security.xml`) | W5, after the policy store holds roles and privileges (Lane C) | No |
-| App services wait for `starrocks-init` and `ranger-bootstrap` and get `STARROCKS_*` and `RANGER_*` settings | `lakespace-backend`, `lakespace-query`, workers in `docker-compose-engine.yml` and `docker-compose.split.yml` | W5 | No: the default engine needs them |
+| `starrocks-fe`, `starrocks-be`, `starrocks-init` services; `fe_meta`, `fe_log`, `be_storage`, `be_log` volumes | `docker-compose-engine.yml`, `docker-compose.dev.yml` | W5 | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
+| Patched FE image and BE image | `docker/ranger/starrocks-fe.Dockerfile`, `docker/starrocks-be.Dockerfile`, `patches/starrocks/` (six 4.1.4 patches, `verify.sh`) | W5 | Dockerfiles and `patches/starrocks/` removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
+| FE and BE configuration, bootstrap SQL | `docker/fe.conf`, `docker/be.conf`, `docker/init-nova.sql`, `docker/init-entrypoint.sh` | W5 | `fe.conf`, `be.conf` and `init-entrypoint.sh` removed 2026-12-07 (owner decision: LakeSpace is the only engine); `init-nova.sql` stays while app code reads it |
+| Ranger services: `ranger-solr`, `ranger-db`, `ranger-admin`, `ranger-policy-proxy`, `ranger-bootstrap` | `docker-compose-engine.yml`, `docker/ranger/` (`bootstrap.py`, `ranger-starrocks-security.xml`) | Lane C | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
+| App services wait for `starrocks-init` and `ranger-bootstrap` and get `STARROCKS_*` and `RANGER_*` settings | `lakespace-backend`, `lakespace-query`, workers in `docker-compose-engine.yml` and `docker-compose.split.yml` | W5 | Removed 2026-12-07 (owner decision: LakeSpace is the only engine) |
 | `starrocks:` block (root user for system work) | `docker/lakespace.yaml` | W5 with Lane C (System rows of the cutover audit) | No |
 | StarRocks compat fixtures: `kafka`, `iceberg-rest`, `iceberg-minio-init` (profile `starrocks-compat`) | `docker-compose-engine.yml`, [starrocks-compat/INFRA.md](../starrocks-compat/INFRA.md) | W5 | Only by profile; they never start by default |
 | Gateway side already present: `lakespace-gateway`, `lakespace-polaris`, `lakespace-lake`, `lakespace-catalog-db`, `lakespace-engine-bootstrap` | `docker-compose-engine.yml` | Lane A / Lane C | Stays |
@@ -44,9 +44,8 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
 | Users sign in as StarRocks users; `SHOW GRANTS` role discovery | `modules/auth`, `modules/users`, `access_control/role_activation.py`, proxy `StarRocksLogin` | Lane C (PG user store, ADR-003 D3; cutover audit) | Behind `LAKESPACE_ENGINE=nova`, path by path (Lane C) |
-| Ranger decides filters, masks and privileges; Ranger REST client and policy sync | `backend/app/integrations/ranger/`, `modules/access_control/service.py` | Lane C (policy store roles and privileges, D1.1) | No until the policy store governs; equivalence (D1.7) must pass first |
+| Ranger decides filters, masks and privileges; Ranger REST client and policy sync | `backend/app/integrations/ranger/`, `modules/access_control/service.py` | Lane C (policy store roles and privileges, D1.1) | Removed (owner decision, 2026-12-07): the policy store is the only source of roles, privileges and policies, and no deployment carries Ranger policies over |
 | ML training needs no model privilege: any role that can read the training data trains a model | `modules/ml_engine/service.py` on the StarRocks path | Lane C: on the gateway, `CREATE MODEL` on the schema, checked by the policy engine ([CREATE MODEL grants](#create-model-grants-at-cutover)) | Yes, behind `LAKESPACE_ENGINE=nova` |
-| Ranger policy equivalence oracle | `engine/fixtures/ranger-java/`, `engine/fixtures/ranger-oracle.sh`, CI "Policy equivalence" step | W5 | No: it is the D1.7 cutover evidence |
 | `NOVA_SYSTEM` control metadata | See [METADATA_OWNERSHIP.csv](../production-refactor/METADATA_OWNERSHIP.csv) for each source table’s runtime disposition, owner and import evidence | Production refactor (metadata owners) | Each domain at its verified PG cutover; `admin("system_metadata")` reads stay until then |
 | Existing analytical tables and other objects only in `default_catalog` | StarRocks storage ([by kind](#objects-only-in-starrocks-default_catalog)) | Lane A (`lakespace-migrate`, [TABLE_MIGRATION.md](TABLE_MIGRATION.md)): plan, load, verify | Tooling ready for tables; data moves in the migration window |
 
@@ -54,24 +53,10 @@ Source: `docker/docker-compose-engine.yml` (development topology),
 
 On the gateway engine, training asks the policy engine for `CREATE MODEL`
 on the model's schema in the caller's own session, before any data is read,
-and the gateway audits the answer (`authorize_create_model`). StarRocks and
-Ranger have no such privilege, so the Ranger policy migration maps it
-(decided 2026-12-05,
-[RANGER_POLICY_MIGRATION.md](RANGER_POLICY_MIGRATION.md#create-model-follows-create-table)):
-
-| Ranger access on a database | Grants in `nova_grants.sql` |
-|---|---|
-| `create table` | `GRANT CREATE TABLE, CREATE MODEL ON SCHEMA <database>.<schema> TO ROLE <role>;` |
-| `create table` and `create view` | `GRANT CREATE TABLE, CREATE MODEL, CREATE VIEW ON SCHEMA <database>.<schema> TO ROLE <role>;` |
-| `create view` only, or table access only (`select`, `insert`, …) | No `CREATE MODEL` |
-
-The resulting grant list is every `CREATE MODEL` line of the plan the tool
-writes from the deployment's Ranger snapshot at cutover; it is exactly the
-roles and schemas holding `CREATE TABLE`. The development Ranger bootstrap
-(`docker/ranger/bootstrap.py`) grants only `select`, so its plan grants no
-`CREATE MODEL`. A role that trains today with only read access must be
-granted `CREATE MODEL` explicitly after cutover; that is a decision per role
-for the owner of each schema.
+and the gateway audits the answer (`authorize_create_model`). LakeSpace
+starts with an empty policy store (owner decision, 2026-12-07), so no grant
+is carried over from Ranger: an administrator grants `CREATE MODEL` on a
+schema to each role that trains models there.
 
 ## SQL and app engine calls
 
@@ -120,13 +105,13 @@ catalogs.
 | StarRocks Grafana dashboard and panels in other dashboards | `docker/observability/grafana/dashboards/nova-starrocks.json`, `nova-dependencies.json`, `nova-overview.json`, `nova-api-sql.json`, `nova-jobs-agents.json`, `nova-host-system.json`; `build_dashboards.py`, `check_stack.py` | W5 | No |
 | StarRocks backup and restore | User docs `administration/04-backup-and-restore.md`, `docs/21-backup-recovery.md`, `backend/scripts/starrocks_compat/backup_restore_live.py` | W5; engine DR is `lakespace-dr` (M6-005, Lane A) | No: today's data lives in StarRocks |
 | StarRocks compat lane scripts | `backend/scripts/starrocks_compat/`, `docs/architecture/starrocks-compat/` | W5 | No |
-| Seed and verification scripts that write through StarRocks or Ranger | `backend/scripts/seed_*.py`, `verify_ranger_e2e.py`, `verify_autopilot_ranger.py`, `_ranger_fixture.py` | W5 | No |
+| Seed and verification scripts that write through StarRocks or Ranger | `backend/scripts/seed_*.py` | W5 | No. The Ranger scripts (`verify_ranger_e2e.py`, `verify_autopilot_ranger.py`, `_ranger_fixture.py` and the scripts built on them) were removed 2026-12-07 |
 
 ## Tests and CI
 
 | Dependency | Where | Owner | Before cutover |
 |---|---|---|---|
-| "Backend integration (L3, real engine)": StarRocks FE/BE, MinIO, Redis and Ranger in CI | `.github/workflows/ci.yml` (`docker compose up ... starrocks-fe starrocks-be ... ranger-admin`) | W5 | No: it is the default engine's gate |
+| "Backend integration (L3, real engine)": StarRocks FE/BE, MinIO, Redis and Ranger in CI | `.github/workflows/ci.yml` (`docker compose up ... starrocks-fe starrocks-be ... ranger-admin`) | W5 | Removed 2026-12-07 with the test-stack StarRocks and Ranger services; the gateway stack jobs cover the engine |
 | Backend tests naming StarRocks | 215 files under `backend/tests/` (unit, integration, benchmark, policy equivalence) | Per owning domain at its cutover | No |
 
 ## Documentation and UI

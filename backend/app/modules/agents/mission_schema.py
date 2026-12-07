@@ -381,37 +381,3 @@ class MissionDeliverable(Contract):
     sources: list[DeliverableSource] = Field(default_factory=list, max_length=201)
 
 
-MISSIONS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_MISSIONS (
-    mission_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    thread_id VARCHAR(64) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    session_id VARCHAR(128) NOT NULL,
-    security_version INT NOT NULL,
-    revision BIGINT NOT NULL,
-    payload JSON NOT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
-) PRIMARY KEY(mission_id)
-DISTRIBUTED BY HASH(mission_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-DELIVERABLES_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_DELIVERABLES (
-    deliverable_id VARCHAR(64) NOT NULL,
-    mission_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    session_id VARCHAR(128) NOT NULL,
-    security_version INT NOT NULL,
-    request_digest VARCHAR(64) NOT NULL,
-    payload JSON NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(deliverable_id)
-DISTRIBUTED BY HASH(deliverable_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-MISSION_DDLS = (MISSIONS_DDL, DELIVERABLES_DDL)

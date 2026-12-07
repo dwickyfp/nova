@@ -8,7 +8,6 @@ from dataclasses import dataclass
 import asyncmy
 
 from app.common.identifiers import check_identifier
-from app.integrations.ranger.client import RangerClient, ranger_client
 
 
 class RoleActivationError(PermissionError):
@@ -22,9 +21,6 @@ class RoleAssignments:
 
 
 class RoleActivationService:
-    def __init__(self, ranger: RangerClient | None = None) -> None:
-        self._ranger = ranger or ranger_client
-
     async def assignments(
         self,
         connection: asyncmy.Connection,
@@ -75,11 +71,6 @@ class RoleActivationService:
             raise RoleActivationError("Exactly one named role must be activated")
         if target not in assignments.assigned_roles:
             raise RoleActivationError(f"Requested role '{target}' is not assigned to '{principal}'")
-        if await self._ranger.get_role(target) is None:
-            raise RoleActivationError(
-                f"Role '{target}' is not healthy in the authorization provider"
-            )
-
         safe_role = check_identifier(target, field="role")
         async with connection.cursor() as cur:
             await cur.execute(f"SET ROLE {safe_role}")

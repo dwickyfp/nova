@@ -12,7 +12,6 @@ Access is granted to the StarRocks administrative roles only. Users holding
 none of them get 403 from ``require_role`` before any SQL is built.
 """
 
-from collections import Counter
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -24,14 +23,13 @@ from app.common.news_entitlement import (
     set_news_enabled,
 )
 from app.common.preference_store import write_values
-from app.common.user_flags import set_must_change_password
 from app.core.config import settings
 from app.core.exceptions import ForbiddenSQLError, LakeSpaceException
 from app.core.metadata_db import MetadataOutcomeUnknown
 from app.core.metadata_scope import actor_for, metadata_transaction
 from app.core.role_gates import require_active_role
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.access_control.service import AccessControlError, access_control_service
+from app.modules.access_control.service import AccessControlError
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users.lakespace_roles import lakespace_role_admin
 from app.modules.users.lakespace_users import lakespace_user_admin
@@ -52,7 +50,6 @@ from app.modules.users.schemas import (
     UserUpdate,
 )
 from app.modules.users.service import PROTECTED_USERS, user_service
-from app.sql_frontend.engine import current_engine
 
 router = APIRouter()
 
@@ -67,14 +64,12 @@ _admin = require_active_role(*ADMIN_ROLES)
 require_admin = Depends(_admin)
 
 
+#: The name LakeStudio greets a person by (the workspaces' preference key).
+PREFERRED_NAME = "studio.preferred_name"
+
+
 def _security(user: dict) -> SecurityContext:
     return SecurityContext.from_session(user)
-
-
-def _on_lakespace() -> bool:
-    """Roles live in the PG policy store on the LakeSpace engine
-    (``lakespace_roles``), in StarRocks and Ranger otherwise."""
-    return current_engine().signs_in_by_identity
 
 
 def _has_engine_update(body: UserUpdate) -> bool:
@@ -98,9 +93,7 @@ def _refusal(error: Exception) -> Exception:
     store keeps its own status (403, 409, 503); on StarRocks it stays 400."""
     if isinstance(error, PermissionError):
         return ForbiddenSQLError(str(error))
-    if _on_lakespace():
-        return error
-    return HTTPException(status_code=400, detail=str(error))
+    return error
 
 
 def _grant_scope(
@@ -157,8 +150,6 @@ def _stored_identity(row: dict) -> dict:
 
 @router.put("/{username}/account-lock")
 async def set_account_lock(username: str, body: UserLockChange, user: dict = require_admin):
-    if current_engine().name != "nova":
-        raise HTTPException(409, "Account locking becomes available at the W5 cutover")
     actor = actor_for(user)
     async with metadata_transaction(actor) as scope:
         repo = LakeSpaceUserRepository(scope.connection, actor)
@@ -181,8 +172,8 @@ async def _directory_fields(users: list[dict], actor: SecurityContext) -> None:
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
             "SELECT user_name,pref_value FROM nova_meta.config_user_preferences "
-            "WHERE pref_key='studio.preferred_name' AND NOT is_deleted AND user_name=ANY(%s)",
-            ([entry["username"] for entry in users],),
+            "WHERE pref_key=%s AND NOT is_deleted AND user_name=ANY(%s)",
+            (PREFERRED_NAME, [entry["username"] for entry in users]),
         )
         names = {row["user_name"]: row["pref_value"] for row in await cursor.fetchall()}
     services = {settings.WORKER_IMPERSONATION_USER, settings.STREAM_WRITER_USER} - {""}
@@ -211,10 +202,7 @@ async def _audit_fields(detail: dict, username: str, host: str, actor: SecurityC
 
 @router.get("", response_model=UserListResponse)
 async def list_users(user: dict = require_admin):
-    if _on_lakespace():
-        users = await lakespace_user_admin.list_users(_security(user))
-    else:
-        users = await user_service.list_users()
+    users = await lakespace_user_admin.list_users(_security(user))
     await _directory_fields(users, actor_for(user))
     return UserListResponse(
         users=[UserResponse(**entry) for entry in users],
@@ -224,88 +212,25 @@ async def list_users(user: dict = require_admin):
 
 @router.post("", response_model=UserResponse, status_code=201)
 async def create_user(body: UserCreate, user: dict = require_admin):
-    if _on_lakespace():
-        try:
-            return UserResponse(**await lakespace_user_admin.create(_security(user), body))
-        except (LakeSpaceException, PermissionError) as e:
-            raise _refusal(e) from e
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
+    security = _security(user)
     try:
-        await user_service.create_user(
-            username=body.username,
-            password=body.password,
-            host=body.host,
-            max_user_connections=body.max_user_connections,
-            catalog=body.catalog,
-            database=body.database,
-            session_properties=body.session_properties,
-        )
-        assigned: list[str] = []
-        try:
-            for role in body.granted_roles:
-                await access_control_service.assign_role(
-                    _security(user), role=role, username=body.username, host=body.host
-                )
-                assigned.append(role)
-            await user_service.set_default_roles(
-                body.username, body.host, body.default_role_mode, body.default_roles
-            )
-            if body.display_name.strip() or body.require_password_change or body.news_enabled:
-                actor = actor_for(user)
-                async with metadata_transaction(actor):
-                    if body.display_name.strip():
-                        await write_values(
-                            actor,
-                            body.username,
-                            {"studio.preferred_name": body.display_name.strip()},
-                        )
-                    if body.require_password_change:
-                        await set_must_change_password(body.username, required=True, actor=actor)
-                    if body.news_enabled:
-                        await set_news_enabled(body.username, enabled=True, actor=user)
-        except MetadataOutcomeUnknown:
-            # The flag transaction may already have committed. Keep the account for reconciliation.
-            raise
-        except Exception:
-            for role in reversed(assigned):
-                await access_control_service.revoke_role(
-                    _security(user), role=role, username=body.username, host=body.host
-                )
-            await user_service.drop_user(body.username, host=body.host)
-            raise
-        created = next(
-            (
-                entry
-                for entry in await user_service.list_users()
-                if entry["username"] == body.username and entry["host"] == body.host
-            ),
-            None,
-        )
-        if not created:
-            created = {
-                "username": body.username,
-                "host": body.host,
-                "identity": f"'{body.username}'@'{body.host}'",
-                "is_protected": False,
-                "roles": body.granted_roles,
-                "default_roles": body.default_roles,
-                "default_role_mode": body.default_role_mode,
-                "auth_plugin": None,
-                "auth_mode": "native_password",
-                "password_enabled": True,
-                "properties": {
-                    "max_user_connections": (
-                        "" if body.max_user_connections is None else str(body.max_user_connections)
-                    ),
-                    "catalog": body.catalog or "",
-                    "database": body.database or "",
-                },
-            }
+        # The account and its first settings commit together or not at all.
+        async with metadata_transaction(security):
+            created = await lakespace_user_admin.create(security, body)
+            if body.display_name.strip():
+                await write_values(security, body.username,
+                                   {PREFERRED_NAME: body.display_name.strip()})
+            if body.news_enabled:
+                await set_news_enabled(body.username, enabled=True, actor=user)
         return UserResponse(**created)
+    except (LakeSpaceException, PermissionError) as e:
+        raise _refusal(e) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except MetadataOutcomeUnknown:
         raise
     except Exception as exc:
+        # An unexpected failure may carry the statement and its password.
         raise HTTPException(status_code=400, detail="Unable to create user") from exc
 
 
@@ -318,54 +243,12 @@ async def update_user(
 ):
     try:
         executed: list[str] = []
-        if _on_lakespace() and (body.news_enabled is None or _has_engine_update(body)):
+        if body.news_enabled is None or _has_engine_update(body):
             executed = await lakespace_user_admin.update(_security(user), username, body, host)
             if not executed:
                 raise ValueError("No update fields provided")
-        elif body.news_enabled is None or _has_engine_update(body):
-            for role in body.granted_roles_add:
-                await access_control_service.assign_role(
-                    _security(user), role=role, username=username, host=host
-                )
-                executed.append(f"GRANT ROLE {role}")
-            for role in body.granted_roles_remove:
-                await access_control_service.revoke_role(
-                    _security(user), role=role, username=username, host=host
-                )
-                executed.append(f"REVOKE ROLE {role}")
-            has_marker_update = any(
-                (
-                    body.password is not None,
-                    body.default_role_mode is not None,
-                    body.max_user_connections is not None,
-                    body.catalog is not None,
-                    body.database is not None,
-                    bool(body.session_properties),
-                    bool(body.clear_properties),
-                )
-            )
-            if has_marker_update:
-                executed.extend(
-                    await user_service.update_user(
-                        username=username,
-                        host=host,
-                        password=body.password,
-                        default_role_mode=body.default_role_mode,
-                        default_roles=body.default_roles,
-                        max_user_connections=body.max_user_connections,
-                        catalog=body.catalog,
-                        database=body.database,
-                        session_properties=body.session_properties,
-                        clear_properties=body.clear_properties,
-                    )
-                )
-            if not executed:
-                raise ValueError("No update fields provided")
         if body.news_enabled is not None:
-            if _on_lakespace():
-                await lakespace_user_admin.detail(_security(user), username, host)
-            else:
-                await user_service.get_user_detail(username, host=host)
+            await lakespace_user_admin.detail(_security(user), username, host)
             await set_news_enabled(username, enabled=body.news_enabled, actor=user)
             executed.append(f"SET NEWS {'ON' if body.news_enabled else 'OFF'}")
         return {"username": username, "host": host, "updated": executed}
@@ -385,40 +268,13 @@ async def drop_user(
     host: str = Query("%"),
     user: dict = require_admin,
 ):
-    if _on_lakespace():
-        try:
-            await lakespace_user_admin.drop(_security(user), username, host)
-        except (LakeSpaceException, PermissionError) as e:
-            raise _refusal(e) from e
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-        return
     try:
-        detail = await user_service.get_user_detail(username, host=host)
-        roles = list(detail.get("roles", []))
-        revoked: list[str] = []
-        # The person's MCP sign-ins (0093) go first: a removed person keeps no
-        # token, and a failure here stops the removal rather than leaving one.
-        from app.modules.agents.repository import agent_repository
-
-        await agent_repository.mcp_oauth_forget_user(username)
-        try:
-            for role in roles:
-                await access_control_service.revoke_role(
-                    _security(user), role=role, username=username, host=host
-                )
-                revoked.append(role)
-            await user_service.drop_user(username, host=host)
-        except Exception:
-            for role in revoked:
-                await access_control_service.assign_role(
-                    _security(user), role=role, username=username, host=host
-                )
-            raise
-    except PermissionError as e:
-        raise ForbiddenSQLError(str(e)) from e
-    except Exception as e:
+        await lakespace_user_admin.drop(_security(user), username, host)
+    except (LakeSpaceException, PermissionError) as e:
+        raise _refusal(e) from e
+    except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    return
 
 
 @router.get("/{username}/grants")
@@ -428,10 +284,7 @@ async def get_user_grants(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            grants = await lakespace_user_admin.grants(_security(user), username, host)
-        else:
-            grants = await user_service.get_user_grants(username, host=host)
+        grants = await lakespace_user_admin.grants(_security(user), username, host)
         return {"username": username, "host": host, "grants": grants, "count": len(grants)}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -444,10 +297,7 @@ async def get_user_detail(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            detail = await lakespace_user_admin.detail(_security(user), username, host)
-        else:
-            detail = await user_service.get_user_detail(username, host=host)
+        detail = await lakespace_user_admin.detail(_security(user), username, host)
         await _directory_fields([detail], actor_for(user))
         await _audit_fields(detail, username, host, actor_for(user))
         news_enabled = await is_news_enabled(username, actor_for(user))
@@ -465,12 +315,8 @@ async def get_user_properties(
     username: str,
     user: dict = require_admin,
 ):
-    try:
-        # LakeSpace users have no StarRocks session properties.
-        properties = {} if _on_lakespace() else await user_service.get_user_properties(username)
-        return {"username": username, "properties": properties}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    # LakeSpace users carry no engine session properties.
+    return {"username": username, "properties": {}}
 
 
 @router.get("/{username}/authentication", response_model=UserAuthenticationResponse)
@@ -480,12 +326,8 @@ async def get_user_authentication(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            return UserAuthenticationResponse(
-                **await lakespace_user_admin.authentication(_security(user), username, host)
-            )
         return UserAuthenticationResponse(
-            **await user_service.get_user_authentication(username, host=host)
+            **await lakespace_user_admin.authentication(_security(user), username, host)
         )
     except LakeSpaceException as e:
         raise _refusal(e) from e
@@ -500,12 +342,8 @@ async def get_user_default_roles(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            return UserDefaultRolesResponse(
-                **await lakespace_user_admin.default_roles(_security(user), username, host)
-            )
         return UserDefaultRolesResponse(
-            **await user_service.get_user_default_roles(username, host=host)
+            **await lakespace_user_admin.default_roles(_security(user), username, host)
         )
     except LakeSpaceException as e:
         raise _refusal(e) from e
@@ -520,14 +358,9 @@ async def assign_role(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            await lakespace_role_admin.add_member(
-                _security(user), body.role, member_type="user", member=username
-            )
-        else:
-            await access_control_service.assign_role(
-                _security(user), role=body.role, username=username, host=body.host
-            )
+        await lakespace_role_admin.add_member(
+            _security(user), body.role, member_type="user", member=username
+        )
         return {"message": f"Role '{body.role}' assigned to '{username}@{body.host}'"}
     except LakeSpaceException as e:
         raise _refusal(e) from e
@@ -548,19 +381,12 @@ async def reset_user_password(
 ):
     try:
         password: str | None
-        if _on_lakespace():
-            # LakeSpace generates the new password; choosing one is refused.
-            if body is not None:
-                raise ValueError("A chosen password is unavailable on LakeSpace")
-            password = await lakespace_user_admin.reset_password(
-                _security(user), username, host
-            )
-        else:
-            password = await user_service.reset_password(
-                username, host=host, actor=actor_for(user),
-                password=body.password.get_secret_value() if body else None,
-                require_change=body.require_password_change if body else None,
-            )
+        # LakeSpace generates the new password; choosing one is refused.
+        if body is not None:
+            raise ValueError("A chosen password is unavailable on LakeSpace")
+        password = await lakespace_user_admin.reset_password(
+            _security(user), username, host
+        )
         return UserResetPasswordResponse(
             username=username,
             host=host,
@@ -590,14 +416,9 @@ async def revoke_role(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            await lakespace_role_admin.remove_member(
-                _security(user), role, member_type="user", member=username
-            )
-        else:
-            await access_control_service.revoke_role(
-                _security(user), role=role, username=username, host=host
-            )
+        await lakespace_role_admin.remove_member(
+            _security(user), role, member_type="user", member=username
+        )
     except LakeSpaceException as e:
         raise _refusal(e) from e
     except Exception as e:
@@ -606,41 +427,17 @@ async def revoke_role(
 
 @router.get("/roles")
 async def list_roles(user: dict = require_admin):
-    if _on_lakespace():
-        roles = await lakespace_role_admin.list_roles(_security(user))
-        return {"roles": roles, "count": len(roles)}
-    roles = await user_service.list_roles()
-    managed = {r["name"]: r for r in await access_control_service.list_roles()}
-    for role in roles:
-        authority = managed.get(role["name"], {})
-        role["description"] = authority.get("description")
-        members = authority.get("users")
-        role["member_count"] = len(members) if isinstance(members, list) else None
+    roles = await lakespace_role_admin.list_roles(_security(user))
     return {"roles": roles, "count": len(roles)}
 
 
 @router.post("/roles", status_code=201)
 async def create_role(body: RoleCreate, user: dict = require_admin):
     try:
-        if _on_lakespace():
-            if body.copy_from is not None:
-                raise ValueError("Copying a role is not available on LakeSpace")
-            name = await lakespace_role_admin.create_role(_security(user), body.role_name)
-            return {"message": f"Role '{name}' created", "role": name}
         if body.copy_from is not None:
-            await access_control_service.copy_role(
-                _security(user),
-                source=body.copy_from,
-                target=body.role_name,
-                description=body.description,
-            )
-        else:
-            await access_control_service.create_role(
-                _security(user),
-                body.role_name,
-                body.description,
-            )
-        return {"message": f"Role '{body.role_name}' created", "role": body.role_name}
+            raise ValueError("Copying a role is not available on LakeSpace")
+        name = await lakespace_role_admin.create_role(_security(user), body.role_name)
+        return {"message": f"Role '{name}' created", "role": name}
     except LakeSpaceException as e:
         raise _refusal(e) from e
     except Exception as e:
@@ -650,43 +447,10 @@ async def create_role(body: RoleCreate, user: dict = require_admin):
 @router.get("/roles/{name}")
 async def get_role_detail(name: str, user: dict = require_admin):
     try:
-        if _on_lakespace():
-            # The Access pages offer LakeSpace's object kinds and ALL/FUTURE
-            # scopes only where the engine itself grants them.
-            return {**await lakespace_role_admin.detail(_security(user), name),
-                    "authorization_provider": "LakeSpace"}
-        detail = await user_service.get_role_detail(name)
-        members = detail["members"]
-        login_counts = Counter(account["username"] for account in await user_service.list_users())
-        edges = [f"{role}:{name}" for role in members["nested_roles"]]
-        edges.extend(f"{name}:{role}" for role in members["parent_roles"])
-        async with metadata_transaction(_security(user), read_only=True) as scope:
-            reader = AuditReader(scope.connection)
-            members["nesting_grants"] = await reader.role_nesting_grants(edges)
-            creation = await reader.current_creation("role", name)
-            detail["created_by"] = creation["user_name"] if creation else None
-            hosts = {member["host"] for member in members["users"]}
-            for host in hosts:
-                cohort = [member for member in members["users"] if member["host"] == host]
-                membership = await reader.membership_grants(
-                    [f"{name}:{member['username']}" for member in cohort], host,
-                )
-                for member in cohort:
-                    member.update(membership.get(f"{name}:{member['username']}", {}))
-            principals = [member["username"] for member in members["users"]]
-            uses = await reader.role_use(name, principals)
-            for member in members["users"]:
-                last = uses.get(member["username"])
-                if (login_counts[member["username"]] == 1 and last and member.get("granted_at")
-                        and last >= member["granted_at"]):
-                    member["last_used"] = last
-        detail["privileges"] = await access_control_service.role_privileges(name)
-        detail["grants"] = [
-            f"RANGER POLICY {item['POLICY_NAME']}"
-            for item in detail["privileges"]
-        ]
-        detail["authorization_provider"] = "Ranger"
-        return detail
+        # The Access pages offer LakeSpace's object kinds and ALL/FUTURE
+        # scopes only where the engine itself grants them.
+        return {**await lakespace_role_admin.detail(_security(user), name),
+                "authorization_provider": "LakeSpace"}
     except LakeSpaceException as e:
         raise _refusal(e) from e
     except Exception as e:
@@ -696,10 +460,7 @@ async def get_role_detail(name: str, user: dict = require_admin):
 @router.delete("/roles/{name}", status_code=204)
 async def drop_role(name: str, user: dict = require_admin):
     try:
-        if _on_lakespace():
-            await lakespace_role_admin.drop_role(_security(user), name)
-        else:
-            await access_control_service.drop_role(_security(user), name)
+        await lakespace_role_admin.drop_role(_security(user), name)
     except (LakeSpaceException, PermissionError) as e:
         raise _refusal(e) from e
     except Exception as e:
@@ -709,10 +470,7 @@ async def drop_role(name: str, user: dict = require_admin):
 @router.get("/roles/{name}/privileges")
 async def get_role_privileges(name: str, user: dict = require_admin):
     try:
-        if _on_lakespace():
-            privileges = await lakespace_role_admin.privileges(_security(user), name)
-        else:
-            privileges = await access_control_service.role_privileges(name)
+        privileges = await lakespace_role_admin.privileges(_security(user), name)
         return {"role": name, "privileges": privileges, "count": len(privileges)}
     except LakeSpaceException as e:
         raise _refusal(e) from e
@@ -726,35 +484,17 @@ async def grant_privilege(
     body: RolePrivilegeChange,
     user: dict = require_admin,
 ):
-    if _on_lakespace():
-        try:
-            sql = await lakespace_role_admin.change_privilege(
-                _security(user), name, body, grant=True
-            )
-        except PermissionError as e:
-            raise ForbiddenSQLError(str(e)) from e
-        except LakeSpaceException as e:
-            raise _refusal(e) from e
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-        return {"message": f"Privilege granted to role '{name}'", "sql": sql}
     try:
-        database, table, resource_type = _grant_scope(body)
-        await access_control_service.grant_access(
-            _security(user),
-            role=name,
-            catalog=body.catalog or "default_catalog",
-            database=database,
-            table=table,
-            accesses=[body.privilege],
-            resource_type=resource_type,
+        sql = await lakespace_role_admin.change_privilege(
+            _security(user), name, body, grant=True
         )
-        sql = "RANGER POLICY UPDATE"
-        return {"message": f"Privilege granted to role '{name}'", "sql": sql}
     except PermissionError as e:
         raise ForbiddenSQLError(str(e)) from e
-    except Exception as e:
+    except LakeSpaceException as e:
+        raise _refusal(e) from e
+    except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"message": f"Privilege granted to role '{name}'", "sql": sql}
 
 
 @router.delete("/roles/{name}/privileges")
@@ -763,44 +503,23 @@ async def revoke_privilege(
     body: RolePrivilegeChange,
     user: dict = require_admin,
 ):
-    if _on_lakespace():
-        try:
-            sql = await lakespace_role_admin.change_privilege(
-                _security(user), name, body, grant=False
-            )
-        except PermissionError as e:
-            raise ForbiddenSQLError(str(e)) from e
-        except LakeSpaceException as e:
-            raise _refusal(e) from e
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-        return {"message": f"Privilege revoked from role '{name}'", "sql": sql}
     try:
-        database, table, resource_type = _grant_scope(body)
-        await access_control_service.revoke_access(
-            _security(user),
-            role=name,
-            catalog=body.catalog or "default_catalog",
-            database=database,
-            table=table,
-            accesses=[body.privilege],
-            resource_type=resource_type,
+        sql = await lakespace_role_admin.change_privilege(
+            _security(user), name, body, grant=False
         )
-        sql = "RANGER POLICY UPDATE"
-        return {"message": f"Privilege revoked from role '{name}'", "sql": sql}
     except PermissionError as e:
         raise ForbiddenSQLError(str(e)) from e
-    except Exception as e:
+    except LakeSpaceException as e:
+        raise _refusal(e) from e
+    except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"message": f"Privilege revoked from role '{name}'", "sql": sql}
 
 
 @router.get("/roles/{name}/members")
 async def get_role_members(name: str, user: dict = require_admin):
     try:
-        if _on_lakespace():
-            members = await lakespace_role_admin.members(_security(user), name)
-        else:
-            members = await user_service.get_role_members(name)
+        members = await lakespace_role_admin.members(_security(user), name)
         return {"role": name, "members": members}
     except LakeSpaceException as e:
         raise _refusal(e) from e
@@ -815,18 +534,9 @@ async def grant_role_member(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            await lakespace_role_admin.add_member(
-                _security(user), name, member_type=body.member_type, member=body.member_name
-            )
-        elif body.member_type == "user":
-            await access_control_service.assign_role(
-                _security(user), role=name, username=body.member_name, host=body.host
-            )
-        else:
-            await access_control_service.grant_role_to_role(
-                _security(user), parent_role=name, member_role=body.member_name
-            )
+        await lakespace_role_admin.add_member(
+            _security(user), name, member_type=body.member_type, member=body.member_name
+        )
         return {"message": f"Member granted to role '{name}'"}
     except (LakeSpaceException, PermissionError) as e:
         raise _refusal(e) from e
@@ -841,18 +551,9 @@ async def revoke_role_member(
     user: dict = require_admin,
 ):
     try:
-        if _on_lakespace():
-            await lakespace_role_admin.remove_member(
-                _security(user), name, member_type=body.member_type, member=body.member_name
-            )
-        elif body.member_type == "user":
-            await access_control_service.revoke_role(
-                _security(user), role=name, username=body.member_name, host=body.host
-            )
-        else:
-            await access_control_service.revoke_role_from_role(
-                _security(user), parent_role=name, member_role=body.member_name
-            )
+        await lakespace_role_admin.remove_member(
+            _security(user), name, member_type=body.member_type, member=body.member_name
+        )
         return {"message": f"Member revoked from role '{name}'"}
     except (LakeSpaceException, PermissionError) as e:
         raise _refusal(e) from e

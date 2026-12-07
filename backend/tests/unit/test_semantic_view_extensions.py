@@ -20,6 +20,7 @@ def definition() -> dict:
     ).as_dict()
 
 
+@pytest.mark.requires_gateway
 def test_derived_metric_compiles_base_metrics_without_an_llm():
     source = definition()
     source["metrics"].append(
@@ -39,6 +40,7 @@ def test_derived_metric_compiles_base_metrics_without_an_llm():
     assert "AS `revenue_per_order`" in sql
 
 
+@pytest.mark.requires_gateway
 def test_hierarchy_references_existing_dimensions_in_order():
     source = definition()
     customers = next(dataset for dataset in source["datasets"] if dataset["name"] == "customers")
@@ -54,6 +56,7 @@ def test_hierarchy_references_existing_dimensions_in_order():
     assert not validate_semantic_model_ir(SemanticModelIR.from_ossie(changed)).valid
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize(
     "expression,dependencies",
     [
@@ -77,6 +80,7 @@ def test_derived_metric_validation_rejects_cycle_unknown_and_unused(
     assert not validate_semantic_model_ir(SemanticModelIR.from_ossie(source)).valid
 
 
+@pytest.mark.requires_gateway
 def test_derived_metric_rejects_non_numeric_dependency():
     source = definition()
     source["metrics"].append({

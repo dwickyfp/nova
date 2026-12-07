@@ -19,6 +19,7 @@ from app.core.exceptions import ForbiddenSQLError
 from app.modules.ml_engine.service import MLEngineService
 from app.modules.ml_engine.spec import InvalidMLSpec, MLSecurityContext
 from app.sql_frontend.engine.analysis import parse_analysis
+from tests.unit.single_engine import starrocks_path
 
 GOLDEN = (
     Path(__file__).resolve().parents[3]
@@ -78,7 +79,7 @@ def no_app_grammar(monkeypatch):
 
     from app.sql_frontend import preparation
 
-    monkeypatch.setattr(preparation, "parse_statement", refuse)
+    monkeypatch.setattr(preparation, "parse_statement", refuse, raising=False)
     monkeypatch.setattr(preparation, "prepare_stream_sql", refuse)
     monkeypatch.setattr("app.sql_frontend.planning.planner.SQLPlanner.preflight", refuse)
 
@@ -89,6 +90,7 @@ def _engine(monkeypatch, answer: object) -> _Engine:
     return engine
 
 
+@starrocks_path
 async def test_one_read_is_checked_as_the_caller_and_kept_as_written(
     monkeypatch, no_app_grammar,
 ) -> None:
@@ -102,6 +104,7 @@ async def test_one_read_is_checked_as_the_caller_and_kept_as_written(
     assert (identity.session_id, identity.security_context_version) == ("s-1", 4)
 
 
+@starrocks_path
 @pytest.mark.parametrize(
     "answer",
     [
@@ -117,6 +120,7 @@ async def test_anything_but_one_read_is_refused(monkeypatch, no_app_grammar, ans
         await service._prepare_user_sql("delete from t", CALLER)
 
 
+@starrocks_path
 async def test_the_gateways_refusal_and_an_unanswered_check_refuse(
     monkeypatch, no_app_grammar,
 ) -> None:
@@ -134,6 +138,7 @@ async def test_the_gateways_refusal_and_an_unanswered_check_refuse(
         await service._prepare_user_sql("SELECT * FROM customers", CALLER)
 
 
+@starrocks_path
 async def test_the_guard_and_the_caller_come_first(monkeypatch, no_app_grammar) -> None:
     engine = _engine(monkeypatch, _analysis(SELECT, sql="x"))
     service = MLEngineService.__new__(MLEngineService)

@@ -18,7 +18,7 @@ from app.common.audit_origin import CLIENT_LABELS
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_scope import metadata_transaction
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.monitoring.audit_projection import audit_statement, audit_statements
+from app.modules.monitoring.audit_projection import audit_statements
 
 if TYPE_CHECKING:
     from app.modules.monitoring.alerts import AlertMetrics
@@ -131,24 +131,6 @@ class MonitoringRepository:
                 "AND m.created_at>=%s AND m.created_at<%s "
                 "ORDER BY m.created_at DESC,m.message_id DESC LIMIT %s",
                 (start, end, limit),
-            )
-            return list(await cursor.fetchall())
-
-    async def ai_query_usage(
-        self, actor: SecurityContext, start: datetime, end: datetime,
-        *, patterns: tuple[str, ...], limit: int,
-    ) -> list[dict]:
-        """Candidate AI calls from PG audit history, still subject to its RLS."""
-        if not patterns:
-            return []
-        async with metadata_transaction(actor, read_only=True) as scope:
-            cursor = await scope.connection.execute(
-                "SELECT log_id,event_time,user_name,sql_text,status,duration_ms,active_role "
-                "FROM nova_meta.audit_log WHERE event_type='query' "
-                "AND event_time>=%s AND event_time<%s "
-                f"AND ({' OR '.join(['UPPER(sql_text) LIKE %s'] * len(patterns))}) "
-                "ORDER BY event_time DESC,log_id DESC LIMIT %s",
-                (start, end, *patterns, limit),
             )
             return list(await cursor.fetchall())
 
@@ -291,23 +273,15 @@ class MonitoringRepository:
             rows = await reader.audit_page(selection, limit=limit, offset=offset)
             people = await reader.audit_people(replace(selection, user_name=None, users=()))
 
-        from app.sql_frontend.engine import current_engine
 
-        # On LakeSpace the gateway writes the literal-free text; elsewhere the
-        # StarRocks lexer does (audit_projection).
-        shown = (
-            await audit_statements(row["sql_text"] for row in rows)
-            if current_engine().analyzes_statements else None
-        )
+        # The gateway writes the literal-free text (audit_projection).
+        shown = await audit_statements(row["sql_text"] for row in rows)
 
         def project() -> list[dict]:
             items = []
             for row in rows:
                 item = dict(row)
-                item["sql_text"] = (
-                    audit_statement(row["sql_text"]) if shown is None
-                    else shown.get(row["sql_text"]) if row["sql_text"] else None
-                )
+                item["sql_text"] = shown.get(row["sql_text"]) if row["sql_text"] else None
                 item["client_label"] = CLIENT_LABELS.get(item.pop("client_category"))
                 filename = item.pop("file_name", None)
                 if row["file_id"]:

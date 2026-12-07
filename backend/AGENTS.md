@@ -21,8 +21,8 @@ commands run from `backend/` unless marked otherwise.
 - System connections may serve control-plane/bootstrap/health operations.
   Caller-visible data uses the existing delegated execution path and security
   context. Preserve cancellation, sanitized errors, and redacted audit logging.
-- Before changing durable metadata, inspect `docker/init-nova.sql`,
-  `backend/app/common/nova_system.py`, and the owner's schema initialization.
+- Before changing durable metadata, inspect the owner's PostgreSQL migrations
+  in `backend/metadata_migrations/` and its metadata repository.
   CRUD configuration uses existing primary-key conventions. Audit/analytics
   table models must follow their actual schema, not a generic table template.
 - Follow the [metadata guide](metadata_migrations/AGENTS.md) for PG transactions,

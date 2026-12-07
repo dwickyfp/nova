@@ -291,13 +291,6 @@ class TestRecycleBin:
         assert "rename" in resp.json()["detail"]
         assert pipeline.calls == []
 
-    def test_every_issued_statement_parses_with_the_pinned_grammar(self):
-        """The fake pipeline skips the parser; check the real one here."""
-        from app.sql_frontend.parser import parse_statement
-
-        for sql in ("RECOVER DATABASE `DATALAKE`", "RECOVER TABLE `d`.`t`"):
-            parse_statement(sql)
-
     def test_http_recover(self, client, pipeline):
         resp = client.post(
             "/api/v1/backup/recover",

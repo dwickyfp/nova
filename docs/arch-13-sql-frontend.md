@@ -1,6 +1,14 @@
 # Architecture 13: SQL Frontend and Planner
 
-> LakeSpace owns SQL syntax, meaning, policy and execution routing; StarRocks owns physical planning and distributed execution.
+> **Historical (removed in W5 R11, 7 December 2026).** The app's ANTLR grammar,
+> typed AST, binder, planner and executor described below are deleted. The
+> LakeSpace engine parses, binds, plans and runs every statement
+> (`engine/crates/lakespace-sql`, [grammar](architecture/native-engine/grammar/README.md));
+> the app asks it through the Engine Port
+> ([statement analysis](architecture/native-engine/STATEMENT_ANALYSIS.md)).
+> What remains under `backend/app/sql_frontend/` is described in its
+> [guide](../backend/app/sql_frontend/AGENTS.md). The rest of this page records
+> the StarRocks-era design.
 
 ## Architecture
 

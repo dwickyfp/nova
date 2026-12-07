@@ -5,11 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app.common import sql_guard
-from app.common.sql_guard import (
-    CredentialsRedactionError,
-    redact_sql_credentials,
-    redaction_scope,
-)
+from app.common.sql_guard import CredentialsRedactionError, redact_sql_credentials, redaction_scope
 
 PADDING = "-- " + "x" * 3000 + "\n"
 SECRET_SQL = PADDING + "CREATE CATALOG c PROPERTIES('aws.s3.secret_key'='hunter2-secret')"
@@ -90,13 +86,3 @@ def test_different_statements_do_not_share_a_result():
         first, second = redact_sql_credentials(SECRET_SQL), redact_sql_credentials(other)
 
     assert "hunter2-secret" not in first and "another-secret" not in second
-
-
-def test_the_sql_request_scope_opens_a_redaction_scope(passes):
-    from app.sql_frontend.parser import parsing_scope
-
-    with parsing_scope():
-        redact_sql_credentials(SECRET_SQL)
-        redact_sql_credentials(SECRET_SQL)
-
-    assert len(passes) == 1

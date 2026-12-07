@@ -457,43 +457,6 @@ async def test_cost_history_without_engine_statements_opens_no_session(
     assert result["items"][0]["cpu_time_ms"] is None and engine.opened == []
 
 
-# ── the default engine ────────────────────────────────────────────────
-
-
-async def test_starrocks_keeps_its_process_list_kill_and_frontend_metrics(monkeypatch) -> None:
-    from app.modules.monitoring import service as service_module
-    from app.sql_frontend import engine as engine_package
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
-
-    monkeypatch.setattr(engine_package, "current_engine", lambda: StarRocksEngine())
-    calls: list[tuple] = []
-
-    async def active(*, actor) -> list:
-        assert actor == ADMIN
-        calls.append(("active",))
-        return []
-
-    async def kill(connection_id: int, *, actor) -> bool:
-        assert actor == ADMIN
-        calls.append(("kill", connection_id))
-        return True
-
-    async def metrics() -> dict:
-        calls.append(("fe",))
-        return {}
-
-    repo = service_module.monitoring_repo
-    monkeypatch.setattr(repo, "get_active_queries", active)
-    monkeypatch.setattr(repo, "kill_query", kill)
-    monkeypatch.setattr(repo, "get_fe_metrics_summary", metrics)
-    await monitoring_service.get_active_queries(actor=ADMIN)
-    assert await monitoring_service.kill_query(17, actor=ADMIN) is True
-    assert await monitoring_service.kill_query("17", actor=ADMIN) is True
-    assert await monitoring_service.kill_query(QUERY_ID, actor=ADMIN) is False
-    await monitoring_service.get_fe_metrics_summary(actor=ADMIN)
-    assert calls == [("active",), ("kill", 17), ("kill", 17), ("fe",)]
-
-
 # ── the gateway client ────────────────────────────────────────────────
 
 

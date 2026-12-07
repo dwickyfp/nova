@@ -2,7 +2,7 @@
 
 Stage registrations live in ``nova_meta.config_stages`` and are read and
 changed through :class:`~app.modules.stages.metadata_service.StageMetadataService`
-in the caller's actor-bound metadata transaction. Ranger authorizes a stage's
+in the caller's actor-bound metadata transaction. The gateway authorizes a stage's
 schema before its storage connection or prefix is read; files are listed,
 uploaded, downloaded and deleted through the boto3 S3 client afterwards,
 outside the metadata transaction.
@@ -122,7 +122,7 @@ class StageService:
     async def get_stage(
         self, stage_id: str, actor: SecurityContext, *, action: str = "read",
     ) -> dict | None:
-        """One registration after Ranger allows ``action`` on its schema.
+        """One registration after the gateway allows ``action`` on its schema.
 
         ``None`` when it does not exist; ``StageAccessDenied`` when it is not allowed.
         """

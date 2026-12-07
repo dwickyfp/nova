@@ -3,7 +3,7 @@
 When a statement writes a table that has Streams (a *source*), LakeSpace does not
 send it to the engine as written. The coordinator:
 
-1. authorizes the write for the caller's active role in Ranger (the same check
+1. authorizes the write for the caller's active role in the policy store (the same check
    notebook write-back uses), because the commit itself runs as the stream
    writer account;
 2. under the source's lock, verifies the source against the engine version
@@ -59,7 +59,7 @@ from app.modules.streams.sources import (
     writer_query,
 )
 
-#: Ranger accesses a write needs, by statement kind.
+#: The accesses a write needs, by statement kind.
 _KIND_ACCESS = {
     "insert": ("insert",),
     "update": ("update",),

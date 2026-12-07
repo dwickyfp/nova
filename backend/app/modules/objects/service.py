@@ -7,14 +7,10 @@ Orchestrates metadata queries for the Snowsight-style sidebar:
 from typing import Any
 
 from app.core.exceptions import InsufficientRoleError, StarRocksError
-from app.core.metadata_actor import actor_for
-from app.core.metadata_db import MetadataPermissionDenied
-from app.core.security import session_password
-from app.modules.explorer.repository import caller_metadata, on_gateway
+from app.modules.explorer.repository import caller_metadata
 from app.modules.objects.repository import ObjectRepository
-from app.modules.stages.access import StageAccessDenied, check_stage_access
+from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.service import caller_actor, discover_stages
-from app.modules.task_orchestration.repository import TaskOrchestrationRepository
 
 
 async def _stage_identities(
@@ -26,11 +22,6 @@ async def _stage_identities(
     except StageAccessDenied:
         return []
     return await discover_stages(actor, database=database, schema=schema)
-
-
-async def _stage_schemas(database: str, username: str, role: str | None) -> list[str]:
-    rows = await _stage_identities(database, username, role)
-    return sorted({row["schema_name"] for row in rows if row["schema_name"]})
 
 #: The schema a gateway table is in when the request names none.
 DEFAULT_GATEWAY_SCHEMA = "public"
@@ -149,37 +140,7 @@ class ObjectService:
         Used for the sidebar root expansion. On the gateway engine the tree
         comes from the caller's gateway session (``user`` is required there).
         """
-        if on_gateway():
-            return await _gateway_tree(user, role)
-        databases = await self._repo.list_databases(
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-        )
-        result = []
-        by_database = await self._repo.table_types_by_database(
-            [database["name"] for database in databases],
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-        )
-
-        for database in databases:
-            name = database["name"]
-            types = by_database[name]
-            result.append({
-                "name": name,
-                "table_count": len(types["tables"]),
-                "view_count": len(types["views"]),
-                "mv_count": len(types["materialized_views"]),
-                "total_objects": (
-                    len(types["tables"])
-                    + len(types["views"])
-                    + len(types["materialized_views"])
-                ),
-            })
-
-        return result
+        return await _gateway_tree(user, role)
 
     async def list_databases(
         self,
@@ -210,31 +171,11 @@ class ObjectService:
         a database it lists nothing in is not found, as in the Explorer, and
         there is no database DDL.
         """
-        if on_gateway():
-            found = await _gateway_objects(name, None, user, role)
-            if not found["tables"] and not found["views"]:
-                return None
-            return {"name": name, "ddl": None, "table_count": len(found["tables"]),
-                    "view_count": len(found["views"]), "mv_count": 0}
-        db_info = await self._repo.get_database(
-            name,
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-        )
-        if not db_info:
+        found = await _gateway_objects(name, None, user, role)
+        if not found["tables"] and not found["views"]:
             return None
-
-        types = await self._repo.list_table_types(
-            name,
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-        )
-        db_info["table_count"] = len(types["tables"])
-        db_info["view_count"] = len(types["views"])
-        db_info["mv_count"] = len(types["materialized_views"])
-        return db_info
+        return {"name": name, "ddl": None, "table_count": len(found["tables"]),
+                "view_count": len(found["views"]), "mv_count": 0}
 
     async def list_objects(
         self,
@@ -257,43 +198,11 @@ class ObjectService:
         Returns:
             {"tables": [...], "views": [...], "materialized_views": [...]}
         """
-        if on_gateway():
-            found = await _gateway_objects(database, schema, user, role)
-            keep = {"table": "tables", "view": "views",
-                    "materialized_view": "materialized_views"}.get(object_type)
-            return {key: (rows if keep in (None, key) else [])
-                    for key, rows in found.items()}
-        if object_type == "table":
-            tables = await self._repo.list_tables(
-                database,
-                username=username,
-                encrypted_password=encrypted_password,
-                role=role,
-            )
-            return {"tables": tables, "views": [], "materialized_views": []}
-        elif object_type == "view":
-            views = await self._repo.list_views(
-                database,
-                username=username,
-                encrypted_password=encrypted_password,
-                role=role,
-            )
-            return {"tables": [], "views": views, "materialized_views": []}
-        elif object_type == "materialized_view":
-            mvs = await self._repo.list_materialized_views(
-                database,
-                username=username,
-                encrypted_password=encrypted_password,
-                role=role,
-            )
-            return {"tables": [], "views": [], "materialized_views": mvs}
-        else:
-            return await self._repo.list_table_types(
-                database,
-                username=username,
-                encrypted_password=encrypted_password,
-                role=role,
-            )
+        found = await _gateway_objects(database, schema, user, role)
+        keep = {"table": "tables", "view": "views",
+                "materialized_view": "materialized_views"}.get(object_type)
+        return {key: (rows if keep in (None, key) else [])
+                for key, rows in found.items()}
 
     async def get_table_detail(
         self,
@@ -348,43 +257,24 @@ class ObjectService:
         under the caller's policy, from the caller's own session; ``schema``
         names the table's schema there (``public`` when empty).
         """
-        if on_gateway():
-            from app.sql_frontend.engine.lakespace import column_type
+        from app.sql_frontend.engine.lakespace import column_type
 
-            for table_ in await _gateway_tables(user, role):
-                if (table_.database, table_.schema, table_.name) == (
-                    database, schema or DEFAULT_GATEWAY_SCHEMA, table,
-                ):
-                    return [
-                        {
-                            "name": field.name,
-                            "type": column_type(field),
-                            "null": "YES" if field.nullable else "NO",
-                            "key": "",
-                            "default": None,
-                            "extra": "",
-                        }
-                        for field in table_.columns
-                    ]
-            return []
-        result = await self._repo._execute_user(
-            f"DESC `{database}`.`{table}`",
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-            database=database,
-        )
-        columns = []
-        for row in result["rows"]:
-            columns.append({
-                "name": row[0],
-                "type": row[1],
-                "null": row[2],
-                "key": row[3],
-                "default": row[4],
-                "extra": row[5] if len(row) > 5 else "",
-            })
-        return columns
+        for table_ in await _gateway_tables(user, role):
+            if (table_.database, table_.schema, table_.name) == (
+                database, schema or DEFAULT_GATEWAY_SCHEMA, table,
+            ):
+                return [
+                    {
+                        "name": field.name,
+                        "type": column_type(field),
+                        "null": "YES" if field.nullable else "NO",
+                        "key": "",
+                        "default": None,
+                        "extra": "",
+                    }
+                    for field in table_.columns
+                ]
+        return []
 
     async def list_schemas(
         self,
@@ -395,38 +285,14 @@ class ObjectService:
         role: str | None = None,
         user: dict | None = None,
     ) -> list[dict]:
-        if on_gateway():
-            # The schemas holding a relation the caller's role may read.
-            return [
-                {"name": name}
-                for name in sorted({
-                    t.schema for t in await _gateway_tables(user, role)
-                    if t.database == database and t.schema
-                })
-            ]
-        database_info = await self._repo.get_database(
-            database,
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-        )
-        if not database_info:
-            return []
-
-        password = session_password(encrypted_password)
-        schemas = []
-        for schema_name in await _stage_schemas(database, username, role):
-            try:
-                await check_stage_access(
-                    {"database_name": database, "schema_name": schema_name},
-                    action="read", username=username, password=password, active_role=role,
-                )
-            except StageAccessDenied:
-                continue
-            schemas.append({"name": schema_name})
-        if not schemas:
-            schemas.append({"name": "default"})
-        return schemas
+        # The schemas holding a relation the caller's role may read.
+        return [
+            {"name": name}
+            for name in sorted({
+                t.schema for t in await _gateway_tables(user, role)
+                if t.database == database and t.schema
+            })
+        ]
 
     async def get_schema_tree(
         self,
@@ -438,87 +304,7 @@ class ObjectService:
         role: str | None = None,
         user: dict | None = None,
     ) -> dict:
-        if on_gateway():
-            return await _gateway_schema_tree(database, schema, user, role)
-        # StarRocks objects are database-scoped in LakeSpace today, while stages are
-        # schema-scoped. To avoid rendering the same table/view list under every
-        # schema node, only surface database objects under the default schema.
-        objects: dict[str, list[dict]] = {"tables": [], "views": [], "materialized_views": []}
-        if schema == "default":
-            objects = await self.list_objects(
-                database,
-                username=username,
-                encrypted_password=encrypted_password,
-                role=role,
-            )
-        stage_rows = sorted(
-            await _stage_identities(database, username, role, schema=schema),
-            key=lambda row: (row["name"], row["id"]),
-        )
-        if stage_rows:
-            try:
-                await check_stage_access(
-                    {"database_name": database, "schema_name": schema},
-                    action="read", username=username,
-                    password=session_password(encrypted_password), active_role=role,
-                )
-            except StageAccessDenied:
-                stage_rows = []
-        tasks = await self._schema_tasks(
-            database,
-            schema,
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-        )
-        return {
-            "database": database,
-            "schema": schema,
-            "tables": objects["tables"],
-            "views": objects["views"],
-            "materialized_views": objects["materialized_views"],
-            "stages": [
-                {"id": row["id"], "name": row["name"], "type": "STAGE"}
-                for row in stage_rows
-            ],
-            "tasks": tasks,
-        }
-
-    async def _schema_tasks(
-        self,
-        database: str,
-        schema: str,
-        *,
-        username: str,
-        encrypted_password: str,
-        role: str | None = None,
-    ) -> list[dict]:
-        """Tasks scoped to ``database.schema``, filtered by the caller's access.
-
-        Tasks are LakeSpace metadata, not engine objects, so StarRocks' own privilege
-        filter does not apply. Authorization is enforced by asking the engine what
-        databases the **caller** can see (``SHOW DATABASES`` runs as the caller);
-        a database the caller cannot access yields no tasks, the same fail-closed
-        behaviour as a table they cannot read. Only ids/names/states are returned
-        — never the task body or any credential.
-        """
-        visible = await self._repo.list_databases(
-            username=username,
-            encrypted_password=encrypted_password,
-            role=role,
-        )
-        if database not in {row["name"] for row in visible}:
-            return []
-        actor = actor_for(username)
-        if actor.active_role != role:
-            raise MetadataPermissionDenied()
-        tasks = await TaskOrchestrationRepository(actor).list_tasks()
-        columns = ("id", "name", "schedule_kind", "schedule_expr", "timezone", "overlap_policy")
-        return [
-            {**{column: task.get(column) for column in columns}, "type": "TASK"}
-            for task in sorted(tasks, key=lambda task: task["name"])
-            if task["database_name"] == database and task["schema_name"] == schema
-        ]
+        return await _gateway_schema_tree(database, schema, user, role)
 
 
 object_service = ObjectService()

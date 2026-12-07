@@ -6,7 +6,7 @@ from datetime import date
 
 from app.core.timezones import zone_name_or_utc
 from app.modules.pipes.insights import error_row, per_day, source_summary
-from app.modules.task_orchestration.router import _grammar_table_uses, _sql_statements
+from app.modules.task_orchestration.router import _sql_statements
 
 
 def test_zone_name_falls_back_to_utc() -> None:
@@ -44,23 +44,6 @@ def test_source_summary_names_path_format_and_header() -> None:
     }
     row["source"]["options"] = []
     assert source_summary(row)["header_row"] is False
-
-
-def test_graph_table_uses_come_from_each_statement() -> None:
-    tasks = [
-        {"handler": "sql", "database_name": "sales_db",
-         "definition": "INSERT INTO finance_db.daily_revenue "
-                       "SELECT o.order_date, SUM(o.amount) FROM orders o "
-                       "JOIN sales_db.returns r ON r.order_id = o.order_id GROUP BY 1"},
-        {"handler": "python", "definition": "print('hi')"},
-        {"handler": "sql_script", "database_name": "sales_db",
-         "handler_config": {
-             "statements": ["INSERT INTO sales_db.audit SELECT * FROM sales_db.orders"]
-         }},
-    ]
-    reads, writes = _grammar_table_uses(tasks)
-    assert [item.name for item in reads] == ["sales_db.orders", "sales_db.returns"]
-    assert [item.name for item in writes] == ["finance_db.daily_revenue", "sales_db.audit"]
 
 
 def test_python_nodes_have_no_sql_statements() -> None:

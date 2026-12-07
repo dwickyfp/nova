@@ -10,10 +10,12 @@ from app.modules.task_orchestration.credentials import StaticCredentialProvider
 from app.modules.task_orchestration.dag import GraphState
 from app.modules.task_orchestration.execution import DelegateExecutor, ExecutionResult
 from app.modules.task_orchestration.worker import GraphRunJob, GraphRunWorker
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_task_orchestration_worker import FakeRepository
 from tests.unit.test_task_worker_impersonation import _Conn, _Cursor
 
 
+@starrocks_path
 @pytest.mark.parametrize(
     "fault",
     [

@@ -1,10 +1,11 @@
 """An Agent Studio semantic turn uses one published View catalog."""
-
 from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
+import pytest
 
 from app.modules.agents.repository import agent_repository
 from app.modules.agents.semantic.ir import SemanticModelIR
@@ -18,6 +19,7 @@ from app.modules.query.service import query_service
 from tests.benchmark.harness import ScriptedProvider, text_frame
 
 
+@pytest.mark.requires_gateway
 async def test_bound_published_view_trajectory_uses_consent_and_finishes(monkeypatch):
     definition = parse_ossie(
         Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()

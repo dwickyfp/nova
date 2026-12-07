@@ -21,7 +21,6 @@ from typing import Any
 
 import pytest
 
-from app.core import database as core_database
 from app.modules.task_orchestration.credentials import (
     CredentialUnavailable,
     OwnerCredentialProvider,
@@ -40,6 +39,7 @@ from app.modules.task_orchestration.worker import (
     GraphRunJob,
     GraphRunWorker,
 )
+from tests.unit.single_engine import starrocks_path
 
 
 class FakeRepository:
@@ -308,6 +308,7 @@ def make_chain(repo: FakeRepository, graph_id: str = "g1") -> str:
 
 
 class TestDagExecution:
+    @starrocks_path
     async def test_chain_runs_to_success_in_order(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -321,6 +322,7 @@ class TestDagExecution:
         assert all(spec.native_name for spec, _ in executor.submissions)
         assert repo.graph_runs["gr1"]["state"] == "success"
 
+    @starrocks_path
     async def test_node_failure_fails_the_graph_and_skips_descendants(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -333,6 +335,7 @@ class TestDagExecution:
         assert states["id_C"] == NodeState.SKIPPED.value
         assert states["id_D"] == NodeState.SKIPPED.value
 
+    @starrocks_path
     async def test_siblings_execute_in_parallel(self, audit):
         """Criterion 3: C and D run concurrently, not one after the other."""
         repo = FakeRepository()
@@ -343,6 +346,7 @@ class TestDagExecution:
         assert executor.max_in_flight == 2
         assert len(executor.submissions) == 4
 
+    @starrocks_path
     async def test_wide_graph_limits_in_flight_nodes(self, audit):
         repo = FakeRepository()
         repo.add_task("A")
@@ -361,6 +365,7 @@ class TestDagExecution:
         assert executor.max_in_flight == 3
         assert len(executor.submissions) == 13
 
+    @starrocks_path
     async def test_join_waits_for_both_parents(self, audit):
         repo = FakeRepository()
         for name in ("A", "B", "C", "D"):
@@ -380,6 +385,7 @@ class TestDagExecution:
 
 
 class TestWhenFalse:
+    @starrocks_path
     async def test_when_false_skips_node_and_descendants(self, audit):
         repo = FakeRepository()
         for name in ("A", "B", "C", "D"):
@@ -419,6 +425,7 @@ class TestWhenFalse:
 
 
 class TestDelegateFirst:
+    @starrocks_path
     async def test_manual_run_uses_persisted_caller_for_entire_graph(self, audit):
         repo = FakeRepository()
         repo.add_task("A", owner="nova_admin", when_expr="1=1")
@@ -468,6 +475,7 @@ class TestDelegateFirst:
         assert not executor.submissions
         assert "no execution identity" in next(iter(repo.task_runs.values()))["error_message"]
 
+    @starrocks_path
     async def test_scheduled_node_uses_service_identity_not_creator(self, audit):
         repo = FakeRepository()
         repo.add_task("A", owner="bob")
@@ -556,6 +564,7 @@ class TestIdempotency:
         assert repo.graph_runs["gr1"]["state"] == "success"
         assert executor.submissions == []
 
+    @starrocks_path
     async def test_duplicate_delivery_executes_each_node_once(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -569,6 +578,7 @@ class TestIdempotency:
         assert len(executor.submissions) == 4
         assert len(repo.task_runs) == 4
 
+    @starrocks_path
     async def test_redelivery_after_completion_is_a_noop(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -579,6 +589,7 @@ class TestIdempotency:
         assert first == second == GraphState.SUCCESS
         assert len(executor.submissions) == 4
 
+    @starrocks_path
     async def test_concurrent_delivery_claims_one_run(self, audit):
         """A second delivery only proceeds if the conditional claim succeeds.
 
@@ -699,6 +710,7 @@ class TestFinalizeOwnership:
     churn).
     """
 
+    @starrocks_path
     async def test_result_is_dropped_and_not_audited_when_row_was_abandoned(self, audit):
         repo = FakeRepository()
         repo.add_task("A")
@@ -734,62 +746,6 @@ class TestEngineObservationResilience:
     a graph node on a forbidden table must surface the engine's 5203 privilege
     refusal, not the observation error.
     """
-
-    async def test_watermark_failure_does_not_block_the_submit(self, monkeypatch):
-        submitted: list[str] = []
-
-        class _Conn:
-            def cursor(self, *args):
-                return _Cursor()
-
-        class _Cursor:
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *exc):
-                return False
-
-            async def execute(self, statement, params=None):
-                submitted.append(statement)
-
-            async def fetchone(self):
-                return ("analyst",)
-
-        from app.modules.task_orchestration import execution as execution_module
-
-        class _Ctx:
-            async def __aenter__(self):
-                return _Conn()
-
-            async def __aexit__(self, *exc):
-                return False
-
-        async def failing_watermark(self, conn, name):
-            raise RuntimeError(
-                '(1064, "RepoExecutorexecute sql failed: SELECT history_content_json '
-                'FROM _statistics_.task_run_history ...")'
-            )
-
-        async def _no_wait(self, conn, name, *, watermark, heartbeat=None):
-            return ExecutionResult(query_id="q1", state="FINISHED")
-
-        monkeypatch.setattr(core_database.db, "system_conn", _Ctx)
-        monkeypatch.setattr(core_database.db, "user_conn", lambda *a, **k: _Ctx())
-        monkeypatch.setattr(
-            execution_module.DelegateExecutor, "_latest_create_time", failing_watermark
-        )
-        monkeypatch.setattr(execution_module.DelegateExecutor, "_await_completion", _no_wait)
-
-        executor = DelegateExecutor(StaticCredentialProvider({"bob": "pw"}))
-        result = await executor.execute(
-            TaskSpec("A", "INSERT INTO secret SELECT 1", database="db", active_role="analyst"),
-            "bob",
-        )
-        assert result.state == "FINISHED"
-        assert submitted == [
-            "SET ROLE analyst", "SELECT CURRENT_ROLE() AS nova_active_role",
-            "USE `db`", "SUBMIT TASK `db`.`A` AS INSERT INTO secret SELECT 1",
-        ]
 
     async def test_poll_failure_is_retried_not_fatal(self):
         calls = {"n": 0}

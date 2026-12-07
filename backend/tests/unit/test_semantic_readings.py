@@ -85,6 +85,7 @@ def test_a_reading_must_name_a_selected_metric_and_real_alternatives():
     assert validate_plan(model, SemanticPlan.from_dict(_plan(readings=[SALES_READING]))) == []
 
 
+@pytest.mark.requires_gateway
 async def test_an_ambiguous_measure_is_answered_and_the_reading_is_stated(monkeypatch):
     tool, provider, execute = setup_tool(monkeypatch, _plan(readings=[SALES_READING]))
     use_model(monkeypatch, tool, two_revenues())
@@ -102,6 +103,7 @@ async def test_an_ambiguous_measure_is_answered_and_the_reading_is_stated(monkey
     assert execute.await_count >= 1
 
 
+@pytest.mark.requires_gateway
 async def test_a_wrong_reading_is_repaired_not_answered(monkeypatch):
     bad = _plan(readings=[{"text": "sales", "metric": "gross_revenue", "alternatives": []}])
     tool, provider, execute = setup_tool(monkeypatch, bad, _plan(readings=[SALES_READING]))
@@ -114,6 +116,7 @@ async def test_a_wrong_reading_is_repaired_not_answered(monkeypatch):
     ]
 
 
+@pytest.mark.requires_gateway
 async def test_a_presentation_request_never_blocks_the_data(monkeypatch):
     extra = {"text": "the date range the data covers", "type_hint": "presentation",
              "material": False}
@@ -182,6 +185,7 @@ async def test_the_dates_are_not_read_when_not_needed(plan):
     assert calls == []
 
 
+@pytest.mark.requires_gateway
 async def test_the_answer_says_which_dates_the_data_covers_when_asked(monkeypatch):
     from app.modules.query.service import query_service
 
@@ -210,6 +214,7 @@ async def test_the_answer_says_which_dates_the_data_covers_when_asked(monkeypatc
     assert execute.await_count == 3
 
 
+@pytest.mark.requires_gateway
 async def test_dates_that_cannot_be_read_are_said_plainly(monkeypatch):
     tool, _provider, _execute = setup_tool(
         monkeypatch, _plan(dimensions=["city"], unresolved_concepts=[ASKS_PERIOD]),
@@ -226,6 +231,7 @@ def test_a_plan_with_only_unresolved_presentation_requests_is_not_a_plan():
         ]))
 
 
+@pytest.mark.requires_gateway
 async def test_the_result_carries_the_units_the_view_declares(monkeypatch):
     model = sales_model()
     money = replace(model.metrics[0], unit="IDR")

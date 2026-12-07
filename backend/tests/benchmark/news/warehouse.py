@@ -1,7 +1,7 @@
 """An in-memory governed warehouse for News tests and the offline benchmark.
 
 It stands in for the Semantic View service and the engine underneath it. Row
-scopes play the part of Ranger row filters: they are attached to the caller, and
+scopes play the part of row access policies: they are attached to the caller, and
 every plan is evaluated only over the rows that caller may read. The newsroom
 code under test receives no hint about scopes; it can only compare results.
 """

@@ -1,13 +1,13 @@
 """HTTP sign-in on the LakeSpace engine, end to end (ADR-003 D3, Lane C).
 
 LakeSpace's user store on a disposable PostgreSQL 17 deployment (migration 0065)
-checks the password; the ``lakespace-gateway`` binary on loopback, selected through
-``LAKESPACE_ENGINE=nova``, confirms the identity by assertion and then serves the
-caller's queries under its policy. ``AuthService`` drives the same calls the
-sign-in, role switch and password change endpoints make.
+checks the password; the ``lakespace-gateway`` binary on loopback confirms the
+identity by assertion and then serves the caller's queries under its policy.
+``AuthService`` drives the same calls the sign-in, role switch and password
+change endpoints make.
 
-Only the Redis session store is held in memory here; it stores what the real
-one stores, and its own contract is tested elsewhere. No StarRocks.
+Only the Redis session store is held in memory here; it stores what the real one
+stores, and its own contract is tested elsewhere. No StarRocks.
 """
 
 from __future__ import annotations

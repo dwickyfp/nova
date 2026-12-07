@@ -7,7 +7,7 @@ never starts, stops or recreates containers::
     uv run python -m tests.benchmark.engine.run_baseline --out <directory>
 
 The user signs in exactly as the browser does (``/auth/login``) and every
-statement runs through ``POST /query/execute``: the LakeSpace SQL frontend, Ranger
+statement runs through ``POST /query/execute``: the LakeSpace SQL frontend, the gateway
 and audit apply. ``root`` is refused. Without ``LAKESPACE_BENCH_USER`` the
 ``docker/.env`` test principals are used (``--principal steward|admin``). The
 password is never printed or written.

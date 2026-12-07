@@ -29,13 +29,6 @@ class GatewayFunctionError(LakeSpaceException):
         super().__init__(message, status_code=status_code)
 
 
-def on_gateway() -> bool:
-    """Whether functions are the gateway's: the process runs on the LakeSpace engine."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().name == "nova"
-
-
 def _quote(part: str, field: str) -> str:
     return '"' + check_identifier(part, field=field).replace('"', '""') + '"'
 

@@ -23,6 +23,7 @@ from app.modules.viz.contracts.authoring import SqlInspect, SqlSelection
 from app.modules.viz.contracts.datasets import DatasetDefinition
 from app.modules.viz.contracts.queries import DatasetQueryRequest
 from app.sql_frontend.binding.models import BoundColumn
+from tests.unit.single_engine import starrocks_dataset_path, starrocks_path_in_part
 from tests.unit.test_native_viz_datasets import (  # noqa: F401 - pytest fixtures
     inspection_request,
     schema_result,
@@ -70,6 +71,7 @@ async def query_setup(setup, inspection_request, monkeypatch):  # noqa: F811
                            aggregates=aggregates, request=request)
 
 
+@starrocks_dataset_path
 async def test_an_unchanged_source_answers_the_pinned_revision(query_setup):
     case = query_setup
     result = await case.service.query(case.user, case.document.dataset_id, case.request)
@@ -82,6 +84,7 @@ async def test_an_unchanged_source_answers_the_pinned_revision(query_setup):
 # ── NDV-CACHE-007: a source schema revision change blocks stale results ──
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("change", ["schema_version", "physical_id"])
 async def test_a_source_changed_before_the_query_is_refused_without_running_it(
     query_setup, source, change,  # noqa: F811
@@ -94,6 +97,7 @@ async def test_a_source_changed_before_the_query_is_refused_without_running_it(
     assert case.aggregates == []
 
 
+@starrocks_dataset_path
 async def test_a_column_type_change_on_the_same_source_is_stale(query_setup, source):  # noqa: F811
     case = query_setup
     widened = replace(source.columns[1], data_type="decimal(38,4)")
@@ -108,6 +112,7 @@ async def test_a_column_type_change_on_the_same_source_is_stale(query_setup, sou
     assert error.value.status_code == 409
 
 
+@starrocks_dataset_path
 async def test_a_source_changed_while_the_query_ran_discards_its_rows(
     query_setup, source,  # noqa: F811
 ):
@@ -121,6 +126,7 @@ async def test_a_source_changed_while_the_query_ran_discards_its_rows(
     assert len(case.aggregates) == 1  # it ran, but no row reached the caller
 
 
+@starrocks_dataset_path
 async def test_a_query_for_another_revision_never_reaches_the_engine(query_setup):
     case = query_setup
     with pytest.raises(LakeSpaceException) as error:
@@ -134,6 +140,7 @@ async def test_a_query_for_another_revision_never_reaches_the_engine(query_setup
 # ── NDV-CACHE-011: admission on the query endpoint ───────────────────────
 
 
+@starrocks_dataset_path
 async def test_query_capacity_refusal_precedes_metadata_and_engine_io(query_setup, monkeypatch):
     case = query_setup
     admission = QueryAdmission()
@@ -188,6 +195,7 @@ def _clean(*texts: str) -> None:
             assert secret not in text
 
 
+@starrocks_path_in_part
 @pytest.mark.parametrize("failure", [
     StarRocksError(f"Access denied near: {SECRET_SQL}"),
     RuntimeError(f"engine crashed while running {SECRET_SQL}"),
@@ -224,6 +232,7 @@ async def test_invalid_secret_sql_is_refused_without_echo(setup, caplog, sql):  
     setup.execute.assert_not_awaited()
 
 
+@starrocks_dataset_path
 async def test_a_successful_inspection_returns_no_source_text_in_its_diagnostics(setup):  # noqa: F811
     request = _sql_request(setup)
     result = await setup.service.inspect(setup.user, request)
@@ -235,6 +244,7 @@ async def test_a_successful_inspection_returns_no_source_text_in_its_diagnostics
 # ── NDV-DATA-011: a saved column renamed in the source ───────────────────
 
 
+@starrocks_dataset_path
 async def test_a_renamed_saved_column_is_stale_not_a_bad_request(
     setup, source,  # noqa: F811
 ):
@@ -266,9 +276,10 @@ async def test_a_renamed_saved_column_is_stale_not_a_bad_request(
 # ── NDV-INTER-009: a drill into detail the role cannot read ──
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("partial", [False, True])
 async def test_a_denied_drill_detail_is_refused_without_rows(query_setup, partial):
-    """Ranger denies the drilled column: the caller gets a refusal and no rows.
+    """The gateway denies the drilled column: the caller gets a refusal and no rows.
 
     ``partial`` covers an engine that streams some rows before refusing.
     """

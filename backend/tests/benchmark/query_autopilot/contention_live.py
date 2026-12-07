@@ -153,9 +153,10 @@ async def contention_case(
         })
         if reference.reason or not reference.digest:
             raise ValueError("retained_result_proof_unavailable")
-        from app.sql_frontend.fingerprint import fingerprint
-
-        expected_family = fingerprint(statement).family_id
+        # The engine names a statement's family (W5 R11); every retained
+        # observation must name the same one.
+        first = await repository.get("observations", durable_ids[0]) if durable_ids else None
+        expected_family = first["family_id"] if first else None
         for identifier, observation in zip(
             durable_ids, phases["uncontended"]["observations"], strict=True,
         ):

@@ -5,8 +5,10 @@ from fastapi.testclient import TestClient
 
 from app.core import deps
 from app.modules.stages import router as stage_router
+from tests.unit.single_engine import starrocks_path
 
 
+@starrocks_path
 def test_root_listing_authorizes_and_lists_the_stage_prefix(monkeypatch):
     async def caller():
         return {"username": "analyst", "active_role": "reader"}

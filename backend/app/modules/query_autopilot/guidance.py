@@ -129,7 +129,7 @@ def next_steps(detectors: set[str]) -> list[str]:
             "materialized_view",
             (
                 "Test the aggregate MV in the enrolled snapshot; require real "
-                "rewrite, freshness, equivalence, Ranger masking/filter proof "
+                "rewrite, freshness, equivalence, masking and row access proof "
                 "and administrative approval."
             ),
         ),

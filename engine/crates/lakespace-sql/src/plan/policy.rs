@@ -222,6 +222,15 @@ pub trait GrantLookup: Send + Sync + Debug {
     /// store that cannot answer grants nothing.
     async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool>;
 
+    /// What `actor` may see of what `role` may do (`SHOW EFFECTIVE ACCESS`):
+    /// as for `SHOW GRANTS TO ROLE`, an administrator role or a role that
+    /// holds `role` may ask, and only an administrator role reads the
+    /// policies' expressions. A store that does not know refuses.
+    async fn inspection(&self, role: &str, actor: &Actor) -> Result<Inspection> {
+        let _ = (role, actor);
+        Ok(Inspection::Refused)
+    }
+
     /// Whether `role`, which owns `table` in the policy store, may read it:
     /// `USAGE` on its database and schema, as these grants hold them. `None`
     /// leaves the answer to [`PolicyProvider::owner_table_policy`], which
@@ -268,6 +277,18 @@ pub trait GrantLookup: Send + Sync + Debug {
     }
 }
 
+/// What an actor may see of a role's access ([`GrantLookup::inspection`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inspection {
+    /// Nothing: the statement is refused.
+    Refused,
+    /// The privileges, how the role reads the table, whether its rows are
+    /// filtered and which columns are masked, without the expressions.
+    Effects,
+    /// The effects with the row filter's and the masks' expressions.
+    Expressions,
+}
+
 /// One privilege granted to a role, as `SHOW GRANTS TO ROLE` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantRow {
@@ -303,6 +324,15 @@ pub enum PolicyChange {
         masking: bool,
         definition: String,
         if_not_exists: bool,
+    },
+    /// `CREATE OR REPLACE ROW ACCESS | MASKING POLICY`: the policy's body
+    /// changes in one store transaction and its attachments stay. `arity`
+    /// is the number of parameters, which every attachment must still bind.
+    Replace {
+        name: String,
+        masking: bool,
+        definition: String,
+        arity: usize,
     },
     /// `DROP ROW ACCESS | MASKING POLICY [IF EXISTS]`.
     Drop {
@@ -593,23 +623,14 @@ pub(crate) async fn owned_reads<'a>(
             if !refused {
                 continue;
             }
-            let securable = Securable::Table(table.clone());
-            if let Some(owners) = &owners
-                && owners.owner(&securable).await?.as_deref() == Some(role)
-            {
-                // An owner without USAGE on the table's database and schema
-                // reads nothing; a SELECT grant would need the same USAGE.
-                let usage = match &grants {
-                    Some(grants) => grants.owner_may_read(role, &table).await?,
-                    None => None,
-                };
-                if usage != Some(false) {
+            match store_read(owners.as_ref(), grants.as_ref(), &table, role).await? {
+                Some(true) => {
                     owned.insert(table);
                 }
-            } else if let Some(grants) = &grants
-                && grants.may(role, Privilege::Select, &securable).await?
-            {
-                granted.insert(table);
+                Some(false) => {
+                    granted.insert(table);
+                }
+                None => {}
             }
         }
     }
@@ -618,6 +639,119 @@ pub(crate) async fn owned_reads<'a>(
         owned,
         granted,
     })
+}
+
+/// How `role` reads `table` when the provider itself refuses it: as its
+/// owner in the store's [`owners`](PolicyProvider::owners) (`Some(true)`),
+/// through a `SELECT` grant in its [`grants`](PolicyProvider::grants)
+/// (`Some(false)`), or not at all (`None`). An owner without `USAGE` on the
+/// table's database and schema reads nothing; a `SELECT` grant would need
+/// the same `USAGE`.
+async fn store_read(
+    owners: Option<&Arc<dyn OwnerLookup>>,
+    grants: Option<&Arc<dyn GrantLookup>>,
+    table: &TableReference,
+    role: &str,
+) -> Result<Option<bool>> {
+    let securable = Securable::Table(table.clone());
+    if let Some(owners) = owners
+        && owners.owner(&securable).await?.as_deref() == Some(role)
+    {
+        let usage = match grants {
+            Some(grants) => grants.owner_may_read(role, table).await?,
+            None => None,
+        };
+        return Ok((usage != Some(false)).then_some(true));
+    }
+    if let Some(grants) = grants
+        && grants.may(role, Privilege::Select, &securable).await?
+    {
+        return Ok(Some(false));
+    }
+    Ok(None)
+}
+
+/// How `role` reads one table, decided as a scan of it is ([`owned_reads`],
+/// then [`OwnedReads`]).
+#[derive(Debug)]
+pub(crate) enum ReadAccess {
+    /// Under the policy the provider answers.
+    Provider(TablePolicy),
+    /// As the table's owner in the policy store.
+    Owner(TablePolicy),
+    /// Through a `SELECT` grant in the policy store.
+    Granted(TablePolicy),
+    Refused,
+}
+
+/// [`ReadAccess`] of `role` on `table`. An error other than a refusal fails
+/// the statement, as it fails a scan.
+pub(crate) async fn read_access(
+    provider: &dyn PolicyProvider,
+    table: &TableReference,
+    role: &str,
+) -> Result<ReadAccess> {
+    match provider.table_policy(table, role) {
+        Ok(policy) => return Ok(ReadAccess::Provider(policy)),
+        Err(e) if e.code == ErrorCode::PermissionDenied => {}
+        Err(e) => return Err(e),
+    }
+    let (owners, grants) = (provider.owners(), provider.grants());
+    let answer = match store_read(owners.as_ref(), grants.as_ref(), table, role).await? {
+        Some(true) => provider
+            .owner_table_policy(table, role)
+            .map(ReadAccess::Owner),
+        Some(false) => provider
+            .granted_table_policy(table, role)
+            .map(ReadAccess::Granted),
+        None => return Ok(ReadAccess::Refused),
+    };
+    match answer {
+        Err(e) if e.code == ErrorCode::PermissionDenied => Ok(ReadAccess::Refused),
+        answer => answer,
+    }
+}
+
+/// Whether `role` holds `privilege` (or `OWNERSHIP`) on `object`, as a
+/// statement is authorized: granted by the provider or in its
+/// [`grants`](PolicyProvider::grants), or as the object's owner in its
+/// [`owners`](PolicyProvider::owners). Ownership never stands for a
+/// `CREATE` privilege.
+pub(crate) async fn holds(
+    provider: &dyn PolicyProvider,
+    role: &str,
+    privilege: Privilege,
+    object: &Securable,
+) -> Result<bool> {
+    let creating = matches!(
+        privilege,
+        Privilege::Create
+            | Privilege::CreateTask
+            | Privilege::CreateDynamicTable
+            | Privilege::CreateModel
+            | Privilege::CreateDatabase
+            | Privilege::CreateConnection
+            | Privilege::CreateStage
+            | Privilege::CreateFunction
+            | Privilege::CreatePipe
+    );
+    if provider.may(role, privilege, object)?
+        || (!creating && provider.may(role, Privilege::Ownership, object)?)
+    {
+        return Ok(true);
+    }
+    if let Some(grants) = provider.grants()
+        && grants.may(role, privilege, object).await?
+    {
+        return Ok(true);
+    }
+    if !creating
+        && let Some(owners) = provider.owners()
+        && owners.owner(object).await?.as_deref() == Some(role)
+    {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Wraps each table scan in the plan with its policy. The provider is asked

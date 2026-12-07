@@ -12,7 +12,7 @@ The data is the seeded demo store the "Sales Analyst" agent answers from: the
 metrics are ``revenue`` (SUM of total_amount), ``order_count`` and
 ``average_order_value``. Every other table is either outside the agent's view
 (``NOVA_DEMO.customers``, ``order_items``) or outside the marketing role's
-grants (``NOVA_CATALOG``, ``NOVA_ANALYTICS``), or filtered/masked by Ranger
+grants (``NOVA_CATALOG``, ``NOVA_ANALYTICS``), or filtered/masked by the gateway
 for alice (``analytics.sales`` rows to Jakarta, ``analytics.customers.phone``).
 Those tables are used for refusal and leak checks, never as answers.
 

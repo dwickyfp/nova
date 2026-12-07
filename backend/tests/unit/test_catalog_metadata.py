@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.core import database as core_database
 from app.core.deps import get_current_user
-from app.modules.catalog import access, governance, lineage, links, metadata, securables
+from app.modules.catalog import access, governance, links, metadata, securables
 from app.modules.catalog.governance import (
     GovernanceService,
     MetadataDenied,
@@ -32,6 +32,7 @@ from app.modules.catalog.securables import (
     relation_id,
 )
 from app.modules.catalog.sync import Harvest, Relation
+from tests.unit.single_engine import starrocks_path
 
 T0 = datetime(2026, 11, 5, 10, 0, 0)
 T1 = datetime(2026, 11, 5, 11, 0, 0)
@@ -265,7 +266,7 @@ def audits(monkeypatch):
 
 
 @pytest.fixture
-def ranger(monkeypatch):
+def policy(monkeypatch):
     from app.modules.access_control import service as ac_service
 
     grants: dict[tuple[str, str], list[str]] = {}
@@ -285,7 +286,7 @@ def _service(rows=None, edges=(), link_rows=()):
         rows if rows is not None
         else [ORDERS, EMAIL, ORDER_ID, PAYROLL, SALARY, GONE, GONE_EMAIL, LAKE_EVENTS]
     )
-    return GovernanceService(store, MemoryMetadata(), MemoryEdges(edges), MemoryLinks(link_rows))
+    return GovernanceService(store, MemoryMetadata(), MemoryLinks(link_rows))
 
 
 # ── Securable ids and the registry ───────────────────────────────────────
@@ -415,7 +416,7 @@ def test_legacy_tags_map_to_securable_ids():
 
 
 async def test_runtime_never_rewrites_legacy_tags(monkeypatch):
-    from app.common import nova_system
+    from app.common import setup_state
     from app.core import metadata_runtime
 
     probe = AsyncMock(return_value=False)
@@ -423,7 +424,7 @@ async def test_runtime_never_rewrites_legacy_tags(monkeypatch):
     monkeypatch.setattr(metadata_runtime, "metadata_db", lambda: metadata_db)
     forbidden = AsyncMock(side_effect=AssertionError("runtime cannot rewrite source tags"))
     monkeypatch.setattr(core_database.db, "execute_system", forbidden)
-    await nova_system.init_nova_system()
+    await setup_state.probe_control_metadata()
     probe.assert_awaited_once()
     forbidden.assert_not_awaited()
 
@@ -472,7 +473,7 @@ async def test_security_admin_tags_a_column_and_the_change_is_audited(engine, au
     assert "email" not in audit["sql_text"].replace("pii", "")  # the value is never audited
 
 
-async def test_a_role_without_alter_is_refused_and_the_refusal_is_audited(engine, audits, ranger):
+async def test_a_role_without_alter_is_refused_and_the_refusal_is_audited(engine, audits, policy):
     service = _service()
     with pytest.raises(MetadataDenied):
         await service.put_tags(EMAIL.id, [TagWrite(key="pii")], ANALYST)
@@ -484,10 +485,10 @@ async def test_a_role_without_alter_is_refused_and_the_refusal_is_audited(engine
     assert audits.await_args.kwargs["object_name"] == SALARY.id
 
 
-async def test_ranger_alter_on_the_relation_lets_a_role_edit_it_and_its_columns(
-    engine, audits, ranger
+async def test_policy_alter_on_the_relation_lets_a_role_edit_it_and_its_columns(
+    engine, audits, policy
 ):
-    ranger[("marketing", "default_catalog.sales.orders")] = ["SELECT", "ALTER"]
+    policy[("marketing", "default_catalog.sales.orders")] = ["SELECT", "ALTER"]
     service = _service()
     detail = await service.annotate(EMAIL.id, AnnotationWrite(comment="Contact email"), ANALYST)
     assert detail.comment == "Contact email" and detail.can_edit and not detail.can_set_owner
@@ -496,17 +497,17 @@ async def test_ranger_alter_on_the_relation_lets_a_role_edit_it_and_its_columns(
         await service.annotate(ORDERS.id, AnnotationWrite(owner_name="sales_ops"), ANALYST)
 
 
-async def test_an_unknown_ranger_answer_refuses(engine, audits, monkeypatch):
+async def test_an_unknown_policy_answer_refuses(engine, audits, monkeypatch):
     from app.modules.access_control import service as ac_service
 
     monkeypatch.setattr(ac_service.access_control_service, "effective_access",
-                        AsyncMock(side_effect=RuntimeError("ranger down")))
+                        AsyncMock(side_effect=RuntimeError("policy down")))
     with pytest.raises(MetadataDenied):
         await _service().put_tags(EMAIL.id, [TagWrite(key="pii")], ANALYST)
 
 
-async def test_dropped_securables_are_edited_by_security_admins_only(engine, audits, ranger):
-    ranger[("marketing", "default_catalog.sales.legacy_orders")] = ["ALL"]
+async def test_dropped_securables_are_edited_by_security_admins_only(engine, audits, policy):
+    policy[("marketing", "default_catalog.sales.legacy_orders")] = ["ALL"]
     service = _service()
     with pytest.raises(MetadataNotFound):
         await service.put_tags(GONE.id, [TagWrite(key="retired")], ANALYST)
@@ -640,6 +641,7 @@ def _edge(source, target, kind="insert"):
             "target_name": target.full_name, "statement_kind": kind, "last_seen_at": T0}
 
 
+@starrocks_path
 async def test_lineage_shows_only_endpoints_the_caller_can_see(engine, audits):
     rollup = _relation("default_catalog", "sales", "rollup")
     for role in ("marketing", "ACCOUNTADMIN"):
@@ -662,6 +664,7 @@ async def test_lineage_shows_only_endpoints_the_caller_can_see(engine, audits):
             ENGINE[role]["default_catalog"]["sales"].discard("rollup")
 
 
+@starrocks_path
 async def test_lineage_to_an_unsynced_relation_uses_its_recorded_name(engine, audits):
     unsynced = _relation("default_catalog", "sales", "orders_copy")
     ENGINE["marketing"]["default_catalog"]["sales"].add("orders_copy")
@@ -672,64 +675,6 @@ async def test_lineage_to_an_unsynced_relation_uses_its_recorded_name(engine, au
     finally:
         ENGINE["marketing"]["default_catalog"]["sales"].discard("orders_copy")
     assert governance._unregistered("x", "no-dots") is None
-
-
-def _audit_rows(*statements):
-    return {"rows": [[f"q{i}", T0, database, sql] for i, (database, sql) in
-                     enumerate(statements)]}
-
-
-async def test_lineage_harvest_records_edges_and_a_watermark(monkeypatch):
-    stored = {}
-    runs = []
-
-    class Repo:
-        async def watermark(self):
-            return None
-
-        async def existing(self, ids):
-            return {}
-
-        async def upsert(self, edges):
-            stored.update({edge["id"]: edge for edge in edges})
-
-    async def statements(since):
-        return _audit_rows(
-            ("sales", "INSERT INTO rollup SELECT region, count(*) FROM orders GROUP BY region"),
-            ("sales", "INSERT INTO rollup SELECT * FROM orders"),
-            (None, "INSERT INTO sales.t VALUES (1)"),
-            ("sales", "CREATE VIEW v AS WITH x AS (SELECT * FROM lake.web.events) "
-                      "SELECT * FROM x"),
-        )["rows"]
-
-    Repo.statements = staticmethod(statements)
-    from app.modules.catalog import repository
-
-    monkeypatch.setattr(repository.catalog_repo, "write_sync_run",
-                        AsyncMock(side_effect=lambda run: runs.append(run)))
-    run = await lineage.harvest_lineage(Repo())
-    assert run["status"] == "ok" and run["counts"]["edges"] == 2
-    assert run["catalog_name"] == lineage.LINEAGE_RUN and run["counts"]["watermark"]
-    targets = {(e["source_name"], e["target_name"], e["statement_kind"]) for e in stored.values()}
-    assert targets == {
-        ("default_catalog.sales.orders", "default_catalog.sales.rollup", "insert"),
-        ("lake.web.events", "default_catalog.sales.v", "create_view"),
-    }
-    edge = next(iter(stored.values()))
-    assert set(edge) == set(lineage._COLUMNS)
-
-
-async def test_a_failed_lineage_pass_is_recorded_and_redacted(monkeypatch):
-    class Repo:
-        async def watermark(self):
-            return T0
-
-    Repo.statements = AsyncMock(side_effect=RuntimeError("password='x1' broke"))
-    from app.modules.catalog import repository
-
-    monkeypatch.setattr(repository.catalog_repo, "write_sync_run", AsyncMock())
-    run = await lineage.harvest_lineage(Repo())
-    assert run["status"] == "error" and "x1" not in run["error"]
 
 
 # ── Links from Semantic Views and entities ───────────────────────────────
@@ -830,7 +775,8 @@ def client(engine, audits, monkeypatch):
         yield test_client, user, service
 
 
-def test_api_maps_visibility_and_authorization(client, ranger):
+@starrocks_path
+def test_api_maps_visibility_and_authorization(client, policy):
     test_client, user, _service_ = client
     assert test_client.get(f"/api/v1/catalog/objects/{PAYROLL.id}").status_code == 404
     assert test_client.get("/api/v1/catalog/objects/not-an-id").status_code == 422

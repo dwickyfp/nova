@@ -3,7 +3,7 @@
 Every statement runs through ``QueryService.execute_statements`` as the seeded
 non-root ``testanalyst`` with its single role ``test_analyst``, the same
 pipeline the worksheet, the MySQL proxy, Studio and Dataviz use (guard, LakeSpace
-parser, Ranger, audit). One test per area collects every deviation, so a
+parser, the gateway, audit). One test per area collects every deviation, so a
 failing run lists all of them with value and type.
 """
 
@@ -60,7 +60,7 @@ def _check(contract: Contract, result) -> str | None:
 
 @pytest.mark.parametrize("area", sorted(AREAS))
 async def test_value_contract(app, analyst_token, area: str) -> None:
-    del app, analyst_token  # the app lifespan and the analyst's Ranger membership
+    del app, analyst_token  # the app lifespan and the analyst's role membership
     deviations = []
     for contract in AREAS[area]:
         deviation = _check(contract, await _run(contract.sql))

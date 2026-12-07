@@ -11,30 +11,11 @@ from app.core.exceptions import register_exception_handlers
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.monitoring import ai_usage
 from app.modules.monitoring import repository as repository_module
-from app.modules.monitoring.ai_usage import AIUsageService, _event, sql_actions
+from app.modules.monitoring.ai_usage import AIUsageService, _event
 from app.modules.monitoring.router import router
 
 ADMIN = SecurityContext("admin", "ACCOUNTADMIN")
 NOW = datetime(2026, 9, 25, 12, tzinfo=UTC)
-
-
-@pytest.mark.parametrize(
-    ("sql", "expected"),
-    [
-        ("SELECT AI_COMPLETE('hi'), AI_SENTIMENT(txt) FROM t", ["AI_COMPLETE", "AI_SENTIMENT"]),
-        ("SELECT 'AI_COMPLETE(secret)', 1 /* AI_SENTIMENT(x) */", []),
-        ("SELECT AI_COMPLETE('a'), AI_COMPLETE('b')", ["AI_COMPLETE"]),
-        ("SELECT `AI_COMPLETE`('hi')", ["AI_COMPLETE"]),
-        ("UPDATE t SET label = AI_CLASSIFY(txt, 'a,b')", ["AI_CLASSIFY"]),
-        ("DELETE FROM t WHERE AI_FILTER(txt, 'obsolete') = 'true'", ["AI_FILTER"]),
-        ("EXPLAIN SELECT AI_COMPLETE('hi')", []),
-        ("CREATE FUNCTION AI_COMPLETE(x STRING) RETURNS STRING AS x", []),
-        ("CREATE TABLE t AS SELECT AI_COMPLETE('hi') AS answer", ["AI_COMPLETE"]),
-        ("SELECT 'x\\' AI_COMPLETE(password)'", []),
-    ],
-)
-def test_detect_only_executable_functions(sql, expected):
-    assert sql_actions(sql) == expected
 
 
 def event(name="one", at="2026-09-25T10:00:00", **kwargs):
@@ -168,38 +149,6 @@ def test_null_and_zero_are_distinct():
     assert event(prompt=0, completion=0, total=None)["total_tokens"] == 0
     assert event(prompt=5, completion=None, total=None)["total_tokens"] is None
     assert event(prompt=-1, completion=True, total=None)["total_tokens"] is None
-
-
-async def test_sql_history_uses_pg_timestamps_and_never_returns_sql(connection):
-    conn, cursor = connection
-    cursor.fetchall.return_value = [
-        {
-            "log_id": "q1",
-            "event_time": NOW,
-            "user_name": "alice",
-            "sql_text": "SELECT AI_COMPLETE('private prompt')",
-            "status": "SUCCESS",
-            "duration_ms": 40,
-        },
-        {
-            "log_id": "q2",
-            "event_time": NOW,
-            "user_name": "alice",
-            "sql_text": "SELECT 'AI_COMPLETE(secret)'",
-            "status": "SUCCESS",
-            "duration_ms": 10,
-        },
-    ]
-    events, limited = await AIUsageService()._functions(NOW, NOW, actor=ADMIN)
-    sql, params = conn.execute.call_args.args
-    assert "nova_meta.audit_log" in sql and "CONVERT_TZ" not in sql
-    assert params[:2] == (NOW, NOW)
-    assert len(events) == 1 and events[0]["at"] == NOW.isoformat()
-    assert events[0]["total_tokens"] is None
-    assert "private prompt" not in str(events) and "sql_text" not in events[0]
-    assert not limited
-    assert sorted(params[2:-1]) == sorted(f"%{name}%" for name in ai_usage.FUNCTIONS)
-    assert sql.count("UPPER(sql_text) LIKE %s") == len(ai_usage.FUNCTIONS)
 
 
 @pytest.mark.parametrize(("role", "status"), [("analyst", 403), ("ACCOUNTADMIN", 200)])
@@ -337,7 +286,7 @@ async def test_lakespace_functions_come_from_the_gateways_audited_batches(
     def _no_lexer(sql):
         raise AssertionError("the StarRocks lexer is not used on the LakeSpace engine")
 
-    monkeypatch.setattr(ai_usage, "sql_actions", _no_lexer)
+    monkeypatch.setattr(ai_usage, "sql_actions", _no_lexer, raising=False)
     conn, cursor = connection
     later = NOW.replace(minute=5)
     cursor.fetchall.return_value = [

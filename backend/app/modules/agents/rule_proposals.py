@@ -14,31 +14,6 @@ from app.modules.agents.semantic.planning import SemanticPlan
 from app.modules.agents.semantic.runtime import validate_semantic_model_ir
 from app.modules.assistant.skills import contains_credential_shape
 
-PROPOSALS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_RULE_PROPOSALS (
-    proposal_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    memory_id VARCHAR(64) NOT NULL,
-    semantic_model_id VARCHAR(64) NOT NULL,
-    metric_name VARCHAR(160) NOT NULL,
-    prior_expression TEXT NOT NULL,
-    proposed_expression TEXT NOT NULL,
-    prior_fingerprint VARCHAR(128) NOT NULL,
-    proposed_fingerprint VARCHAR(128) NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    previewed_at DATETIME NULL,
-    reviewed_by VARCHAR(128) NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
-    ,proposal_kind VARCHAR(32) DEFAULT 'metric'
-    ,details JSON
-) PRIMARY KEY(proposal_id)
-DISTRIBUTED BY HASH(proposal_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
 _COLUMNS = (
     "proposal_id", "owner_name", "agent_id", "role_name", "memory_id",
     "semantic_model_id", "metric_name", "prior_expression", "proposed_expression",

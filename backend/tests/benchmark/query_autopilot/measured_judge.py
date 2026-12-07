@@ -144,7 +144,7 @@ def review_cases(
                 "facts": {
                     "rewrite_observed": experiment.get("native_rewrite_observed") is True,
                     "freshness_proven": experiment.get("sandbox_object_ready") is True,
-                    "ranger_acceptance_proven": experiment.get("ranger_acceptance") == "PASS",
+                    "policy_acceptance_proven": experiment.get("policy_acceptance") == "PASS",
                 },
                 "evidence_ids": trial["before"]["query_ids"] + trial["after"]["query_ids"],
             })
@@ -173,8 +173,8 @@ def review_cases(
                            for phase in ("before", "after"))):
                 continue
             proof = any(
-                value.get("kind") == "ranger_acceptance"
-                and value.get("source") == "patched_fe_acceptance"
+                value.get("kind") == "policy_acceptance"
+                and value.get("source") == "gateway_acceptance"
                 and value.get("availability") == "available"
                 and value.get("summary", {}).get("row_filter") == "PASS"
                 and value.get("summary", {}).get("masking") == "PASS"
@@ -184,7 +184,7 @@ def review_cases(
                 and value.get("cohort_id") == digest(candidate.get("scope", {}))
                 and value.get("summary", {}).get("scope") == candidate.get("scope")
                 and len(value.get("query_ids", [])) >= 60
-                for value in cycle.get("ranger_acceptance", [])
+                for value in cycle.get("policy_acceptance", [])
             )
             outcome = dict(cycle.get("outcome") or {})
             object_evidence = outcome.get("object_evidence") or {}
@@ -228,7 +228,7 @@ def review_cases(
                 "evaluation_scope": "isolated_fixture",
                 "diagnosis": [{"category": "UNKNOWN", "confidence": 0}],
                 "facts": {
-                    "ranger_acceptance_proven": proof,
+                    "policy_acceptance_proven": proof,
                     "rewrite_observed": object_evidence.get("rewrite_observed") is True,
                     "freshness_proven": object_evidence.get("state", {}).get("ready") is True,
                 },

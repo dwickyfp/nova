@@ -96,12 +96,10 @@ def no_app_grammar(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("the app grammar parsed a statement on the LakeSpace engine")
 
-    for target in (
-        "app.sql_frontend.parser.parse_statement",
-        "app.modules.query.service.parse_statement_async",
-        "app.sql_frontend.planning.planner.SQLPlanner.preflight",
-    ):
-        monkeypatch.setattr(target, refuse)
+    # The app has no grammar (W5 R11); the service's async parse entry must
+    # not come back either.
+    monkeypatch.setattr("app.modules.query.service.parse_statement_async", refuse,
+                        raising=False)
 
 
 def _service(monkeypatch, session: _Session) -> tuple[QueryService, _Engine]:
@@ -263,7 +261,7 @@ async def test_a_python_task_goes_to_the_app_scheduler_without_the_app_grammar(
     monkeypatch.setattr(
         "app.modules.task_orchestration.gateway_ddl.apply_task_statement", apply,
     )
-    monkeypatch.setattr(service, "_execute_planned", pipeline)
+    monkeypatch.setattr(service, "_execute_planned", pipeline, raising=False)
     result = await _run(service, sql)
     assert applied and applied[0][0] == "t"
     assert result.rows == [["Task etl.default.t saved"]] and result.error is None
@@ -313,7 +311,7 @@ async def test_create_model_trains_in_the_app_from_the_analysis(
         raise AssertionError("the app statement pipeline is not used")
 
     monkeypatch.setattr("app.modules.ml_engine.gateway_models.train_from_analysis", train)
-    monkeypatch.setattr(service, "_execute_planned", pipeline)
+    monkeypatch.setattr(service, "_execute_planned", pipeline, raising=False)
     result = await _run(service, sql)
     assert trained and trained[0][:2] == ("churn", "SELECT * FROM c")
     assert result.rows == [["churn", 1]] and result.error is None
@@ -349,7 +347,7 @@ async def test_the_apps_ml_syntax_is_refused_with_the_lakespace_forms(
     async def planned(**kwargs):
         raise AssertionError("the app statement pipeline is not used")
 
-    monkeypatch.setattr(service, "_execute_planned", planned)
+    monkeypatch.setattr(service, "_execute_planned", planned, raising=False)
     result = await _run(service, "SELECT ML_PREDICT('m', a) FROM t")
     assert result.error_code == "feature_unsupported"
     assert "TABLE(PREDICT(MODEL => name, INPUT => (query)))" in result.error

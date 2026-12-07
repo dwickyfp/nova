@@ -6,22 +6,18 @@ import contextlib
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.streams import capture as capture_module
 from app.modules.streams import service as service_module
-from app.modules.streams.capture import Caller, CaptureCoordinator
 from app.modules.streams.codec import Column
 from app.modules.streams.journal import ConsumptionJournal
 from app.modules.streams.metadata_repository import StreamMetadataRepository
 from app.modules.streams.namespace import StreamName
 from app.modules.streams.schemas import ChangeCursor, StreamError, StreamMode
-from app.modules.streams.sources import READY, REGISTERING, SourceHead, SourceRecord, journal_digest
-from app.sql_frontend.parser import parse_statement
+from app.modules.streams.sources import READY, SourceHead, SourceRecord, journal_digest
 from tests.unit.stream_metadata_fakes import metadata_scope
 
 SOURCE = SourceRecord(
@@ -31,192 +27,7 @@ SOURCE = SourceRecord(
 )
 
 
-class Cursor:
-    def __init__(self, conn):
-        self.conn = conn
-        self.description = None
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def execute(self, sql, params=None):
-        self.conn.statements.append(sql)
-        if self.conn.fail_on and self.conn.fail_on in sql:
-            raise RuntimeError("engine refused")
-
-
-class Writer:
-    def __init__(self, fail_on: str | None = None):
-        self.statements: list[str] = []
-        self.fail_on = fail_on
-
-    def cursor(self):
-        return Cursor(self)
-
-
-@pytest.fixture
-def capture_env(monkeypatch):
-    writer = Writer()
-    registry = SimpleNamespace(
-        get=AsyncMock(return_value=SOURCE),
-        verify=AsyncMock(return_value=SourceHead(4, 10)),
-        version=AsyncMock(return_value=11),
-        record_commit=AsyncMock(),
-        set_status=AsyncMock(),
-    )
-    existing: dict[str, list[tuple]] = {"current": [], "lineage": []}
-
-    async def writer_query(conn, sql, params=None):
-        if "__nova_stream_lineage" in sql:
-            return existing["lineage"]
-        return existing["current"]
-
-    @contextlib.asynccontextmanager
-    async def writer_conn():
-        yield writer
-
-    @contextlib.asynccontextmanager
-    async def lock(_source_id):
-        yield
-
-    monkeypatch.setattr(capture_module, "source_registry", registry)
-    monkeypatch.setattr(capture_module, "writer_conn", writer_conn)
-    monkeypatch.setattr(capture_module, "writer_query", writer_query)
-    monkeypatch.setattr(capture_module, "source_lock", lock)
-    monkeypatch.setattr(capture_module, "require_governance_supported", AsyncMock())
-    from app.modules.access_control.service import access_control_service
-
-    allow = AsyncMock(return_value=[True])
-    monkeypatch.setattr(access_control_service, "role_allows", allow)
-    return SimpleNamespace(writer=writer, registry=registry, existing=existing, allow=allow)
-
-
 QUERIES: list[str] = []
-
-
-def caller(rows: list[list[Any]], native=None) -> Caller:
-    QUERIES.clear()
-
-    async def query(sql):
-        QUERIES.append(sql)
-        return [], rows
-
-    return Caller("alice", "analyst", query, AsyncMock(return_value=native or "native"))
-
-
-def statement(sql: str):
-    parsed = parse_statement(sql)
-    return parsed.statement_context, parsed.normalized_sql
-
-
-async def test_insert_commits_source_journal_and_lineage_atomically(capture_env):
-    node, sql = statement("INSERT INTO shop.orders VALUES (1, 'a'), (2, 'b')")
-    who = caller([[1, "a"], [2, "b"]])
-    outcome = await CaptureCoordinator().write(SOURCE, node, sql, "insert", who)
-    assert outcome.affected_rows == 2 and outcome.commit_sequence == 5
-    statements = capture_env.writer.statements
-    assert statements[0] == "BEGIN" and statements[-1] == "COMMIT"
-    assert statements[1].startswith("INSERT INTO `shop`.`__nova_stream_changes_x` VALUES (5, 1")
-    assert statements[2].startswith("INSERT INTO `shop`.`__nova_stream_lineage_x`")
-    assert statements[3].startswith("INSERT INTO `shop`.`orders` (`id`, `v`) VALUES")
-    assert "CAST(__c0 AS bigint)" in QUERIES[0] and "(VALUES (1, 'a'), (2, 'b'))" in QUERIES[0]
-    capture_env.registry.record_commit.assert_awaited_once()
-    args = capture_env.registry.record_commit.await_args.args
-    assert args[1:2] == (5,) and args[3:5] == (10, 11)
-
-
-async def test_journal_rows_carry_a_verifiable_digest(capture_env):
-    node, sql = statement("DELETE FROM shop.orders WHERE id = 1")
-    capture_env.existing["lineage"] = [("k", "lineage-1", True)]
-    await CaptureCoordinator().write(SOURCE, node, sql, "delete", caller([[1, "a"]]))
-    journal = capture_env.writer.statements[1]
-    assert "'DELETE'" in journal and journal.count("(5, 1, ") == 1
-    assert capture_env.writer.statements[3].startswith(
-        "DELETE FROM `shop`.`orders` WHERE (`id` = CAST(1 AS bigint))"
-    )
-
-
-async def test_failure_rolls_back_and_records_nothing(capture_env):
-    capture_env.writer.fail_on = "INSERT INTO `shop`.`orders`"
-    node, sql = statement("INSERT INTO shop.orders VALUES (1, 'a')")
-    with pytest.raises(StreamError) as caught:
-        await CaptureCoordinator().write(SOURCE, node, sql, "insert", caller([[1, "a"]]))
-    assert caught.value.code == "STREAM_WRITE_FAILED"
-    assert capture_env.writer.statements[-1] == "ROLLBACK"
-    capture_env.registry.record_commit.assert_not_awaited()
-
-
-async def test_unexpected_engine_version_blocks_the_source(capture_env):
-    capture_env.registry.version.return_value = 13
-    node, sql = statement("INSERT INTO shop.orders VALUES (1, 'a')")
-    await CaptureCoordinator().write(SOURCE, node, sql, "insert", caller([[1, "a"]]))
-    status = capture_env.registry.set_status.await_args.args
-    assert status[1] == "BLOCKED"
-    capture_env.registry.record_commit.assert_not_awaited()
-
-
-async def test_a_no_op_write_does_not_touch_the_source(capture_env):
-    capture_env.existing["current"] = [(1, "a")]
-    node, sql = statement("INSERT INTO shop.orders VALUES (1, 'a')")
-    outcome = await CaptureCoordinator().write(SOURCE, node, sql, "insert", caller([[1, "a"]]))
-    assert outcome.commit_sequence is None and capture_env.writer.statements == []
-
-
-async def test_upsert_of_an_existing_key_is_an_update(capture_env):
-    capture_env.existing["current"] = [(1, "a")]
-    node, sql = statement("INSERT INTO shop.orders VALUES (1, 'b')")
-    await CaptureCoordinator().write(SOURCE, node, sql, "insert", caller([[1, "b"]]))
-    assert "'UPDATE'" in capture_env.writer.statements[1]
-
-
-@pytest.mark.parametrize("status", [REGISTERING, "BLOCKED", "SOURCE_INVALID"])
-async def test_sources_not_ready_write_natively(capture_env, status):
-    from dataclasses import replace
-
-    capture_env.registry.get.return_value = replace(SOURCE, status=status)
-    node, sql = statement("INSERT INTO shop.orders VALUES (1, 'a')")
-    outcome = await CaptureCoordinator().write(
-        SOURCE, node, sql, "insert", caller([], native="native result")
-    )
-    assert outcome.native == "native result" and capture_env.writer.statements == []
-
-
-async def test_unauthorized_writes_are_refused(capture_env):
-    capture_env.allow.return_value = [False]
-    node, sql = statement("DELETE FROM shop.orders WHERE id = 1")
-    with pytest.raises(StreamError) as caught:
-        await CaptureCoordinator().write(SOURCE, node, sql, "delete", caller([]))
-    assert caught.value.code == "STREAM_ACCESS_DENIED"
-
-
-@pytest.mark.parametrize(("sql", "kind"), [
-    ("INSERT OVERWRITE shop.orders SELECT * FROM shop.orders", "overwrite"),
-    ("INSERT INTO shop.orders (id) VALUES (1)", "insert"),
-    ("INSERT INTO shop.orders WITH LABEL x VALUES (1, 'a')", "insert"),
-    ("INSERT INTO shop.orders VALUES (1, DEFAULT)", "insert"),
-    ("UPDATE shop.orders SET id = 2 WHERE id = 1", "update"),
-    ("UPDATE shop.orders SET v = 'x' FROM shop.other WHERE orders.id = other.id", "update"),
-    ("DELETE FROM shop.orders USING shop.other WHERE orders.id = other.id", "delete"),
-])
-async def test_unsupported_writes_are_refused(capture_env, sql, kind):
-    node, normalized = statement(sql)
-    with pytest.raises(StreamError) as caught:
-        await CaptureCoordinator().write(SOURCE, node, normalized, kind, caller([]))
-    assert caught.value.code == "STREAM_SOURCE_WRITE_UNSUPPORTED"
-
-
-async def test_update_plans_the_new_values_with_the_engine(capture_env):
-    node, sql = statement("UPDATE shop.orders SET v = upper(v) WHERE id > 0")
-    who = caller([[1, "a", "A"]])
-    await CaptureCoordinator().write(SOURCE, node, sql, "update", who)
-    assert QUERIES[0] == (
-        "SELECT `id`, `v`, CAST((upper(v)) AS varchar(10)) AS __new0 FROM `shop`.`orders` "
-        "WHERE id > 0"
-    )
-    assert "'UPDATE'" in capture_env.writer.statements[1]
 
 
 # ── verified reads ──────────────────────────────────────────────────────

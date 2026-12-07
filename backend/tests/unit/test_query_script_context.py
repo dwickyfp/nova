@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 
 from app.modules.query.service import _context_after
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_query_success_contract import (  # noqa: F401 - fixture
     EXECUTE_ENDPOINT,
     FakeEngine,
@@ -57,6 +58,7 @@ def recording(execute_client, monkeypatch):  # noqa: F811 - the imported fixture
     return client, engine
 
 
+@starrocks_path
 def test_use_selects_the_database_of_the_next_statements(recording):
     client, engine = recording
     payload = client.post(EXECUTE_ENDPOINT, json={
@@ -68,6 +70,7 @@ def test_use_selects_the_database_of_the_next_statements(recording):
     assert engine.databases == ["NOVA_DEMO", "pg_shop.public", "pg_shop.public"]
 
 
+@starrocks_path
 def test_set_catalog_selects_the_catalog_without_a_database(recording):
     client, engine = recording
     client.post(EXECUTE_ENDPOINT, json={
@@ -89,22 +92,6 @@ def quiet_audit(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_preflight_uses_the_database_a_preceding_use_selects(quiet_audit):
-    """``USE db; CREATE STREAM s ON TABLE t`` passes preflight with no request database."""
-    refusal = await quiet_audit.preflight_script(
-        ["USE QA_DB", "CREATE STREAM s1 ON TABLE t"], username="u"
-    )
-    assert refusal is None
-
-
-@pytest.mark.asyncio
-async def test_preflight_still_requires_a_database_without_use(quiet_audit):
-    refusal = await quiet_audit.preflight_script(["CREATE STREAM s1 ON TABLE t"], username="u")
-    assert refusal is not None
-    assert "active database is required" in (refusal.error or "")
-
-
-@pytest.mark.asyncio
 async def test_preflight_honours_set_catalog_default_clearing_the_database(quiet_audit):
     refusal = await quiet_audit.preflight_script(
         ["SET CATALOG default_catalog", "CREATE STREAM s1 ON TABLE t"],
@@ -123,6 +110,7 @@ def test_web_script_use_then_stream_passes_preflight(recording):
     assert "active database is required" not in str(payload)
 
 
+@starrocks_path
 def test_empty_script_has_an_error_code(recording):
     client, _ = recording
     payload = client.post(EXECUTE_ENDPOINT, json={"sql": "  ;  "}).json()

@@ -54,6 +54,7 @@ def semantic(setup, monkeypatch):
                            columns=columns, request=request)
 
 
+@pytest.mark.requires_gateway
 async def test_semantic_inspection_uses_existing_compiler_and_analyzer(semantic):
     case = semantic
     result = await case.service.inspect(case.user, case.request)
@@ -87,6 +88,7 @@ async def test_denied_or_missing_pinned_model_never_queries_data(semantic, statu
     semantic.execute.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_model_revoked_during_inspection_discards_schema(semantic):
     semantic.owner.side_effect = [semantic.record, HTTPException(404, "revoked")]
     with pytest.raises(LakeSpaceException) as error:
@@ -122,6 +124,7 @@ async def test_invalid_semantic_metadata_does_not_expose_private_exception(seman
     semantic.execute.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_authoritative_projection_must_match_compiled_names(semantic):
     semantic.execute.return_value = schema_result((BoundColumn("wrong", "bigint", 1, False),))
     with pytest.raises(LakeSpaceException) as error:
@@ -129,6 +132,7 @@ async def test_authoritative_projection_must_match_compiled_names(semantic):
     assert error.value.status_code == 422
 
 
+@pytest.mark.requires_gateway
 async def test_rebound_physical_source_requires_new_field_identity(semantic):
     first = await semantic.service.inspect(semantic.user, semantic.request)
     semantic.provider.get_source_schema.return_value = replace(
@@ -139,6 +143,7 @@ async def test_rebound_physical_source_requires_new_field_identity(semantic):
     assert first.schema_fingerprint != second.schema_fingerprint
 
 
+@pytest.mark.requires_gateway
 async def test_create_keeps_semantic_io_outside_pg_and_persists_declared_grain(
     semantic, monkeypatch,
 ):
@@ -174,6 +179,7 @@ async def test_create_keeps_semantic_io_outside_pg_and_persists_declared_grain(
     assert result["new_revision"] == 1
 
 
+@pytest.mark.requires_gateway
 async def test_semantic_preview_revalidates_model_and_preserves_decimal(semantic, monkeypatch):
     case = semantic
     inspected = await case.service.inspect(case.user, case.request)

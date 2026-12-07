@@ -1,6 +1,6 @@
 """DuckDB's catalog queries on a notebook connection follow LakeSpace's catalog rule.
 
-The scanner reads ``information_schema`` before any LakeSpace query. A role Ranger
+The scanner reads ``information_schema`` before any LakeSpace query. A role the gateway
 refuses ``information_schema`` must still see the databases ``SHOW DATABASES``
 gives it, and the columns ``SHOW FULL COLUMNS`` lets it describe — no more.
 """
@@ -75,7 +75,7 @@ def test_show_full_columns_maps_to_the_scanner_row():
 
 
 class CatalogService:
-    """Ranger refuses ``information_schema``; ``SHOW`` lists what the role may see."""
+    """The gateway refuses ``information_schema``; ``SHOW`` lists what the role may see."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []

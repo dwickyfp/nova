@@ -76,10 +76,6 @@ def proxy_trust() -> str | None:
     sandbox gets ``PROXY_TLS_CA_FILE`` there, or the proxy's own self-signed
     certificate. ``None`` on StarRocks, where the sandbox connects as before.
     """
-    from app.sql_frontend.engine import current_engine
-
-    if current_engine().name != "nova":
-        return None
     path = (settings.PROXY_TLS_CA_FILE or settings.PROXY_TLS_CERT_FILE).strip()
     try:
         text = Path(path).read_text(encoding="ascii") if path else ""

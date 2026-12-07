@@ -23,6 +23,7 @@ from typing import Annotated
 
 from fastapi import Depends
 
+from app.common import roles
 from app.core.deps import get_current_user
 from app.core.exceptions import InsufficientRoleError
 
@@ -35,14 +36,15 @@ def require_active_role(*allowed_roles: str):
         async def backup(user=Depends(require_active_role("ACCOUNTADMIN"))):
             ...
 
-    Sessions are fail-closed: they must carry an explicit active role.
+    Sessions are fail-closed: they must carry an explicit active role. Role
+    names compare in any case, as the session folds them (``app.common.roles``).
     """
 
     async def _check(user: Annotated[dict, Depends(get_current_user)]) -> dict:
         active_role = user.get("active_role")
         if active_role is None:
             raise InsufficientRoleError("An active role is required")
-        if active_role not in allowed_roles:
+        if not roles.is_any_role(active_role, allowed_roles):
             raise InsufficientRoleError(
                 f"Requires active role to be one of: {', '.join(allowed_roles)} "
                 f"(currently {active_role})"

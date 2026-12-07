@@ -5,13 +5,13 @@ Design constraints (roadmap #7, ``docs/21-backup-recovery.md``):
 - **Privileged, enforced in the backend.** Every statement runs on the caller's
   connection through the shared ``QueryService`` pipeline, so the engine's
   ``REPOSITORY ON SYSTEM`` privilege is the real authority and each mutation
-  lands in ``NOVA_SYSTEM.AUDIT_LOG``. The router additionally gates the
+  lands in the audit log. The router additionally gates the
   mutating endpoints with ``require_role`` — the frontend is not a security
   boundary (AGENTS.md §6).
 - **No credential ever leaves the service.** A repository names a storage
   connection; the secret is resolved server-side from ``lakespace.yaml`` and is
   never accepted on a request or returned in a response, log, or
-  ``NOVA_SYSTEM`` row.
+  metadata row.
 - **Engine surface only.** Snapshot and recycle-bin listings are read with
   ``SHOW BACKUP`` / ``SHOW CATALOG RECYCLE BIN``; LakeSpace stores no snapshot
   inventory of its own.

@@ -84,7 +84,7 @@ def test_reference_results_have_bounded_content_and_revision():
         ("Stage upload storage", "data-movement-storage"),
         ("Migration backup", "data-movement-storage"),
         ("Tasks monitoring query history", "operations-monitoring"),
-        ("Ranger row access", "security-governance"),
+        ("the gateway row access", "security-governance"),
         ("Dashboard sharing", "dashboards-sharing"),
     ],
 )

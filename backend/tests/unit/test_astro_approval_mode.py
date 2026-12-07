@@ -19,6 +19,7 @@ from app.modules.assistant.state import AssistantThread
 from app.modules.assistant.tool_gate import needs_tool_consent
 from app.modules.assistant.tools import ToolInvocation
 from app.modules.assistant.tools.query_execute import QueryExecuteTool
+from tests.unit.single_engine import starrocks_path
 
 
 def _thread(mode: str | None = None) -> AssistantThread:
@@ -33,6 +34,7 @@ def _classify(sql: str) -> str:
     return tool.classification_for(ToolInvocation("c1", tool.name, {"sql": sql}))
 
 
+@starrocks_path
 def test_the_panel_asks_before_read_only_queries_by_default() -> None:
     request = MessageRequest(content="Why is Q3 higher?")
     assert request.approval_mode == "need_approval"
@@ -42,6 +44,7 @@ def test_the_panel_asks_before_read_only_queries_by_default() -> None:
     assert needs_tool_consent(tool, classification, _thread("ask")) is True
 
 
+@starrocks_path
 def test_always_allow_read_only_runs_a_select_but_still_asks_for_writes() -> None:
     tool = QueryExecuteTool()
     thread = _thread("allow")

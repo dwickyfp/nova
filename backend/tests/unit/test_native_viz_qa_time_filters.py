@@ -14,8 +14,6 @@ from app.modules.viz.aggregate import _shift_months, plan_aggregate, relative_bo
 from app.modules.viz.contracts.datasets import DatasetField
 from app.modules.viz.contracts.filters import FilterTree, RelativeWindow
 from app.modules.viz.contracts.queries import DatasetQueryRequest
-from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.read_queries import validate_read_query
 
 DATASET = UUID("aaaaaaaa-0000-4000-8000-000000000002")
 ZONE = "Asia/Jakarta"
@@ -79,17 +77,6 @@ def test_new_year_in_the_dashboard_time_zone_decides_the_previous_month():
     assert relative_bounds(utc, eve) == (date(2023, 11, 1), date(2023, 12, 1))
 
 
-def test_previous_month_on_a_timestamp_field_binds_local_midnights():
-    result = _plan(_predicate("f_at", "relative_date",
-                              relative={"unit": "month", "mode": "previous", "timezone": ZONE}),
-                   now=datetime(2024, 1, 15, tzinfo=UTC))
-    assert "(`sold_at` >= :nova_q0 AND `sold_at` < :nova_q1)" in result.sql
-    values = dict(result.values)
-    assert values["nova_q0"].isoformat() == "2023-12-01T00:00:00+07:00"
-    assert values["nova_q1"].isoformat() == "2024-01-01T00:00:00+07:00"
-    validate_read_query(parse_statement(result.sql))
-
-
 # ── NDV-METRIC-014: leap day boundaries ──────────────────────────────────
 
 
@@ -150,13 +137,6 @@ def test_sunday_weeks_at_the_year_boundary():
         date(2020, 12, 27), date(2021, 1, 3))
 
 
-def test_week_grain_groups_by_the_engine_week_start():
-    result = _plan(dimensions=[{"field_id": "f_day", "date_grain": "week"}])
-    assert "CAST(date_trunc('week', `sale_day`) AS DATE) AS `d0`" in result.sql
-    assert "GROUP BY CAST(date_trunc('week', `sale_day`) AS DATE)" in result.sql
-    validate_read_query(parse_statement(result.sql))
-
-
 # ── NDV-FILTER-005: the same relative filter at two different times ──────
 
 
@@ -201,28 +181,6 @@ def test_a_client_cannot_supply_the_evaluation_time(name):
 
 UNICODE = ["Café", "Café", "東京", "Zürich 🚀", "O'Brien \"quoted\"", "  padded  ",
            "tab\tand\\backslash"]
-
-
-def test_unicode_members_are_bound_exactly_and_never_enter_sql_text():
-    tree = {"type": "or", "children": [
-        _predicate("f_city", "eq", {"type": "string", "value": UNICODE[0]}),
-        _predicate("f_city", "in", *({"type": "string", "value": value} for value in UNICODE)),
-    ]}
-    result = _plan(tree)
-    values = dict(result.values)
-    assert values["nova_q0"] == "Café"
-    assert values["nova_q1"] == tuple(UNICODE)
-    # Composed and decomposed spellings stay distinct: matching is exact, not normalized.
-    assert values["nova_q1"][0] != values["nova_q1"][1]
-    assert values["nova_q1"][0].encode() == "Café".encode()
-    assert values["nova_q1"][1].encode() == "Café".encode()
-    assert "(`city` = :nova_q0)" in result.sql and "(`city` IN (:nova_q1))" in result.sql
-    for value in UNICODE:
-        assert value not in result.sql
-    assert result.sql.isascii()
-    assert [spec.type for spec in result.specs] == ["string", "string"]
-    assert result.specs[1].multiple
-    validate_read_query(parse_statement(result.sql))
 
 
 def test_unicode_text_entry_escapes_only_like_wildcards():

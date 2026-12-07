@@ -5,7 +5,7 @@ Threads and messages are **persisted** in the metadata store
 by row security. This module holds the current turn's consent policy:
 
 * **Consent.** Read-only tools run without asking: the caller's active role
-  (Ranger and the patched engine) already decides what they may read. Every
+  (the gateway) already decides what they may read. Every
   other class (a change to data or configuration, a role or session change)
   asks the user each time, and SQL that changes data is refused outright.
 
@@ -68,7 +68,7 @@ class ConsentPolicy:
     read_only_mode: Literal["ask", "allow"] = "allow"
 
     #: "Allow for this chat" grants (P9): scope keys from
-    #: :func:`app.modules.assistant.chat_grants.call_scopes`, each a source
+    #: :func:`app.modules.assistant.chat_grants.scopes_as_caller`, each a source
     #: read as one role. Read-only calls only.
     chat_grants: set[str] = field(default_factory=set)
 

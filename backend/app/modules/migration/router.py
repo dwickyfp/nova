@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.common import roles
 from app.common.responses import SanitizingJSONResponse
 from app.core.config import settings
 from app.core.deps import get_current_user
@@ -268,7 +269,7 @@ async def job_status(job_id: str, user: CurrentUser):
             status_code=503, detail="Migration job status is temporarily unavailable"
         ) from None
     if (job and job.get("operation") in {"execute", "execute_batch"}
-            and _actor(user).active_role == "ACCOUNTADMIN"):
+            and roles.is_account_admin(_actor(user).active_role)):
         return public_status(job)
     if job is None or job["actor"] != user["username"]:
         raise HTTPException(status_code=404, detail="Migration job not found")
@@ -278,8 +279,8 @@ async def job_status(job_id: str, user: CurrentUser):
     if original_session:
         if int(job["security_context_version"]) != int(user.get("security_context_version") or 1):
             raise HTTPException(status_code=404, detail="Migration job not found")
-    elif job["active_role"] and job["active_role"] not in (
-        user.get("assigned_roles") or user.get("roles") or []
+    elif job["active_role"] and not roles.is_any_role(
+        job["active_role"], user.get("assigned_roles") or user.get("roles") or []
     ):
         raise HTTPException(status_code=404, detail="Migration job not found")
     return public_status(job)
@@ -289,7 +290,7 @@ async def cancel_job(job_id: str, user: CurrentUser):
     actor = _actor(user)
     job = await migration_job_repo.cancel(actor, job_id)
     if (job is None or job.get("operation") not in {"execute", "execute_batch"}
-            or (actor.active_role != "ACCOUNTADMIN" and
+            or (not roles.is_account_admin(actor.active_role) and
                 (job["actor"], job["active_role"]) != (actor.principal, actor.active_role))):
         raise HTTPException(status_code=404, detail="Migration job not found")
     if not job.get("cancel_requested_at"):

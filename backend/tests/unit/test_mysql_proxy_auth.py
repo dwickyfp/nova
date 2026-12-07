@@ -32,6 +32,7 @@ from app.proxy.auth import (
     open_starrocks_login,
     parse_starrocks_handshake,
 )
+from tests.unit.single_engine import starrocks_path
 
 
 def _handshake(
@@ -259,6 +260,7 @@ class TestRelayAgainstAFakeEngine:
             server.close()
             await server.wait_closed()
 
+    @starrocks_path
     async def test_open_session_adopts_the_authenticated_socket(self, fake_engine):
         """The adopted connection must be usable and must not re-authenticate.
 

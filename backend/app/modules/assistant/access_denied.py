@@ -4,7 +4,7 @@ The engine names the object it refused (``... privilege(s) on TABLE orders
 for this operation``). This module turns that refusal into a small,
 credential-free record for the tool step: the table as the query named it,
 the active role, and which of the caller's *own* assigned roles can read it
-according to Ranger. Other users' roles are never listed, and nothing here
+according to the gateway. Other users' roles are never listed, and nothing here
 grants or switches anything; the card offers a switch the user confirms.
 """
 
@@ -21,7 +21,7 @@ _REFUSED_OBJECT = re.compile(
     r"privilege\(s\)\s+on\s+(TABLE|VIEW|MATERIALIZED VIEW)\s+`?([\w.]+?)`?\s+for this operation",
     re.IGNORECASE,
 )
-#: Bounded Ranger reads per refusal: a user rarely holds more roles than this.
+#: Bounded policy store reads per refusal: a user rarely holds more roles than this.
 _MAX_ROLES = 8
 _LOOKUP_TIMEOUT_SECONDS = 2.0
 
@@ -59,9 +59,9 @@ def refused_table(message: str | None, sql: str | None, database: str | None) ->
 
 
 async def roles_that_can_read(user: dict[str, Any], resource: str) -> list[str]:
-    """The caller's other assigned roles whose Ranger policies allow SELECT.
+    """The caller's other assigned roles whose policy store grants allow SELECT.
 
-    Best effort: a Ranger outage or a slow answer leaves the list empty, and
+    Best effort: a policy store outage or a slow answer leaves the list empty, and
     the card then offers only a request for access.
     """
     from app.modules.access_control.security_context import SecurityContext

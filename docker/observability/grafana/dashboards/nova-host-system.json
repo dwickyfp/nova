@@ -49,13 +49,6 @@
     },
     {
       "type": "link",
-      "title": "StarRocks",
-      "url": "/d/nova-starrocks/nova-7c-starrocks-engine",
-      "includeVars": false,
-      "keepTime": true
-    },
-    {
-      "type": "link",
       "title": "Dependencies",
       "url": "/d/nova-dependencies/nova-7c-dependencies",
       "includeVars": false,

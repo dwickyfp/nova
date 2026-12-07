@@ -375,41 +375,6 @@ class PipeRepository:
             (pipe_id, token, generation),
         )
 
-    async def set_state(
-        self, pipe_id: UUID | str, token: UUID, generation: int, *,
-        state: str, last_error: str | None,
-    ) -> dict[str, Any]:
-        """The worker's own state change, at the revision it holds under its lease."""
-        row = await self.fence(pipe_id, token, generation)
-        if row["state"] == state and row["last_error"] == last_error:
-            return row
-        updated = await self._one(
-            "UPDATE nova_meta.config_pipes SET state=%s,last_error=%s,revision=revision+1 "
-            "WHERE id=%s AND revision=%s RETURNING *",
-            (state, last_error, pipe_id, row["revision"]),
-        )
-        if updated is None:
-            raise MetadataConflict()
-        return updated
-
-    async def suspend_schedule(
-        self, pipe_id: UUID | str, token: UUID, generation: int, task_id: str,
-    ) -> None:
-        """Stop the pipe's schedule (the task login may only suspend a pipe's task)."""
-        await self.fence(pipe_id, token, generation)
-        await self.connection.execute(
-            "UPDATE nova_meta.config_tasks SET lifecycle_state='SUSPENDED' "
-            "WHERE id=%s AND handler='pipe.load'",
-            (task_id,),
-        )
-
-    async def mark_polled(self, pipe_id: UUID | str, token: UUID, generation: int) -> None:
-        await self.fence(pipe_id, token, generation)
-        await self.connection.execute(
-            "UPDATE nova_meta.config_pipes SET last_polled_at=clock_timestamp() WHERE id=%s",
-            (pipe_id,),
-        )
-
     # ── The ledger (worker) ─────────────────────────────────────────────
 
     async def stage_files(
@@ -443,76 +408,4 @@ class PipeRepository:
         return await self._one(
             "SELECT * FROM nova_meta.pipe_batches WHERE pipe_id=%s AND label=%s",
             (pipe_id, label),
-        )
-
-    async def begin_batch(
-        self, pipe_id: UUID | str, token: UUID, generation: int, label: str,
-        files: list[tuple[str, str]], total_bytes: int,
-    ) -> None:
-        """Record the intent: the batch and its files are LOADING under ``label``."""
-        await self.fence(pipe_id, token, generation)
-        existing = await self.batch(pipe_id, label)
-        if existing is None:
-            await self.connection.execute(
-                "INSERT INTO nova_meta.pipe_batches "
-                "(pipe_id,label,file_count,total_bytes,claim_generation) VALUES (%s,%s,%s,%s,%s)",
-                (pipe_id, label, len(files), total_bytes, generation),
-            )
-        elif existing["state"] == "FINISHED":
-            raise MetadataConflict()
-        else:
-            await self.connection.execute(
-                "UPDATE nova_meta.pipe_batches SET state='LOADING',claim_generation=%s "
-                "WHERE pipe_id=%s AND label=%s",
-                (generation, pipe_id, label),
-            )
-        async with self.connection.cursor() as cursor:
-            for name, version in files:
-                await cursor.execute(
-                    "UPDATE nova_meta.pipe_files SET load_state='LOADING',batch_label=%s "
-                    "WHERE pipe_id=%s AND file_name=%s AND file_version=%s "
-                    "AND load_state='UNLOADED'",
-                    (label, pipe_id, name, version),
-                )
-                if cursor.rowcount != 1:
-                    raise MetadataConflict()
-
-    async def finish_batch(
-        self, pipe_id: UUID | str, token: UUID, generation: int, label: str,
-        rows: dict[tuple[str, str], int | None],
-    ) -> None:
-        """The engine committed the batch: its files are FINISHED."""
-        await self.fence(pipe_id, token, generation)
-        total = sum(value or 0 for value in rows.values())
-        await self.connection.execute(
-            "UPDATE nova_meta.pipe_batches SET state='FINISHED',rows_loaded=%s,claim_generation=%s "
-            "WHERE pipe_id=%s AND label=%s AND state='LOADING'",
-            (total, generation, pipe_id, label),
-        )
-        async with self.connection.cursor() as cursor:
-            for (name, version), count in rows.items():
-                await cursor.execute(
-                    "UPDATE nova_meta.pipe_files SET load_state='FINISHED',rows_loaded=%s "
-                    "WHERE pipe_id=%s AND file_name=%s AND file_version=%s "
-                    "AND load_state='LOADING' AND batch_label=%s",
-                    (count, pipe_id, name, version, label),
-                )
-
-    async def fail_batch(
-        self, pipe_id: UUID | str, token: UUID, generation: int, label: str, *,
-        error: str, file_state: str,
-    ) -> None:
-        """The batch did not load: its files go to ERROR or back to the queue."""
-        if file_state not in {"ERROR", "UNLOADED"}:
-            raise ValueError("A failed batch's files are ERROR or UNLOADED")
-        await self.fence(pipe_id, token, generation)
-        await self.connection.execute(
-            "UPDATE nova_meta.pipe_batches SET state='FAILED',error_msg=%s,claim_generation=%s "
-            "WHERE pipe_id=%s AND label=%s AND state='LOADING'",
-            (error[:4096], generation, pipe_id, label),
-        )
-        await self.connection.execute(
-            "UPDATE nova_meta.pipe_files SET load_state=%s,error_msg=%s "
-            "WHERE pipe_id=%s AND batch_label=%s AND load_state='LOADING'",
-            (file_state, error[:4096] if file_state == "ERROR" else None, pipe_id, label),
         )

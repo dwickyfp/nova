@@ -151,6 +151,17 @@ class AutopilotRepository:
 
     # ── Reads ─────────────────────────────────────────────────────────────
 
+    async def policy_revision(self) -> int:
+        """The policy store revision (metadata 0122): any grant, role or data
+        policy change moves it."""
+        async with self._store(read_only=True) as store:
+            cursor = await store.connection.execute(
+                "SELECT nova_meta.policy_store_revision() AS revision")
+            row = await cursor.fetchone()
+        if not row or row["revision"] is None:
+            raise ValueError("policy_store_revision_unavailable")
+        return int(row["revision"])
+
     async def get(self, kind: str, identifier: str) -> dict | None:
         async with self._store(read_only=True) as store:
             row = await store.get(kind, identifier)

@@ -10,6 +10,7 @@ from jwt import InvalidTokenError
 from pydantic import BaseModel, Field
 
 from app.common.news_entitlement import is_news_enabled
+from app.common.roles import folded
 from app.common.user_flags import is_must_change_password
 from app.core.deps import get_current_user
 from app.core.metadata_scope import actor_for, metadata_transaction
@@ -30,7 +31,6 @@ from app.modules.auth.schemas import (
 )
 from app.modules.auth.service import auth_service
 from app.modules.auth.user_store import LakeSpaceUserRepository
-from app.sql_frontend.engine import current_engine
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -164,7 +164,7 @@ async def get_me(user: CurrentUser):
         actor = actor_for(user)
     except HTTPException:
         actor = None  # no valid active role: no flag can be read for this session
-    if actor is not None and current_engine().name == "nova":
+    if actor is not None:
         async with metadata_transaction(actor, read_only=True) as scope:
             row = await LakeSpaceUserRepository(scope.connection, actor).user(actor.principal)
         if row is None:
@@ -197,17 +197,19 @@ async def my_roles(user: CurrentUser):
     from app.modules.access_control.service import access_control_service
 
     try:
-        catalog = await access_control_service.list_roles()
+        from app.modules.access_control.security_context import SecurityContext
+
+        catalog = await access_control_service.list_roles(SecurityContext.from_session(user))
     except Exception:  # noqa: BLE001 - descriptions are optional decoration
         logger.warning("Role descriptions are unavailable", exc_info=True)
         catalog = []
     described = {
-        str(role.get("name")): str(role.get("description") or "").strip()
+        folded(role.get("name")): str(role.get("description") or "").strip()
         for role in catalog
     }
     return RoleList(
         roles=[
-            RoleSummary(name=role, description=described.get(role, ""))
+            RoleSummary(name=role, description=described.get(folded(role), ""))
             for role in user["roles"]
         ]
     )

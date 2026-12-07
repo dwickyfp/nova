@@ -24,6 +24,7 @@ from app.modules.task_orchestration.execution import (
     TaskSpec,
 )
 from app.sql_frontend.engine.lakespace import LakeSpaceCursor
+from tests.unit.single_engine import starrocks_path_in_part
 
 
 class GatewaySession:
@@ -111,9 +112,9 @@ async def test_a_manual_run_signs_the_starter_in_by_identity(monkeypatch) -> Non
     def no_password(_):  # pragma: no cover - must never be reached
         raise AssertionError("the gateway never needs the stored password")
 
-    monkeypatch.setattr(execution, "current_engine", Engine)
+    monkeypatch.setattr(execution, "current_engine", Engine, raising=False)
     monkeypatch.setattr(execution.session_store, "get", stored)
-    monkeypatch.setattr(execution, "session_password", no_password)
+    monkeypatch.setattr(execution, "session_password", no_password, raising=False)
     async with _executor()._owner_conn("alice", "sid-9") as conn:
         assert isinstance(conn, GatewaySession)
     assert opened == [(
@@ -132,13 +133,14 @@ async def test_a_manual_run_from_a_session_without_a_role_is_refused(monkeypatch
     async def stored(session_id):
         return {"username": "alice", "active_role": None, "assigned_roles": []}
 
-    monkeypatch.setattr(execution, "current_engine", Engine)
+    monkeypatch.setattr(execution, "current_engine", Engine, raising=False)
     monkeypatch.setattr(execution.session_store, "get", stored)
     with pytest.raises(CredentialUnavailable, match="no active role"):
         async with _executor()._owner_conn("alice", "sid-9"):
             pass
 
 
+@starrocks_path_in_part
 @pytest.mark.parametrize(("identity", "expected"), [(True, "sql_script"), (False, "submit")])
 async def test_a_single_statement_node_runs_on_the_gateway_not_submit_task(
     monkeypatch, identity, expected
@@ -147,8 +149,7 @@ async def test_a_single_statement_node_runs_on_the_gateway_not_submit_task(
 
     monkeypatch.setattr(
         engine_package, "current_engine",
-        lambda: SimpleNamespace(signs_in_by_identity=identity),
-    )
+        lambda: SimpleNamespace(signs_in_by_identity=identity), raising=False)
     ran: list[str] = []
 
     class Executor:

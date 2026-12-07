@@ -27,7 +27,6 @@ from app.common.identifiers import InvalidIdentifierError, check_identifier
 from app.core.deps import get_current_user, get_user_connection
 from app.modules.access_control.service import AccessControlError
 
-from .repository import on_gateway
 from .schemas import (
     CreateDatabaseRequest,
     DatabaseUsageResponse,
@@ -81,7 +80,7 @@ async def create_database(
     ``CREATE SCHEMA database.schema``, which needs ``CREATE SCHEMA`` on that
     database; a linked database refuses it.
     """
-    gateway = on_gateway()
+    gateway = True
     if catalog != INTERNAL_CATALOG and not gateway:
         raise HTTPException(
             status_code=400,

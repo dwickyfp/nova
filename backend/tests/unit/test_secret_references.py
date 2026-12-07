@@ -629,6 +629,7 @@ class TestStageQueryEndToEnd:
         )
         return svc, recorded, audits
 
+    @pytest.mark.requires_gateway
     async def test_engine_receives_resolved_secret(self, monkeypatch):
         from app.storage.secrets import SecretValue
 
@@ -649,6 +650,7 @@ class TestStageQueryEndToEnd:
         assert ACCESS_KEY not in result.original_sql
         assert SECRET_KEY not in result.executed_sql
 
+    @pytest.mark.requires_gateway
     async def test_provider_failure_is_reported_not_fallback(self, monkeypatch):
         provider = FakeProvider(error=RuntimeError("AccessDenied"))
         svc, recorded, audits = self._wire(monkeypatch, provider)
@@ -680,6 +682,7 @@ class TestStageQueryEndToEnd:
             assert ACCESS_KEY not in str(audit)
             assert SECRET_KEY not in str(audit)
 
+    @pytest.mark.requires_gateway
     async def test_reference_resolves_per_connection_not_workspace_default(
         self, monkeypatch
     ):

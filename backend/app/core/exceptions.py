@@ -127,17 +127,6 @@ class StorageUnavailableError(StorageError):
         super().__init__(message, status_code=503)
 
 
-class WorkspaceNotReadyError(StorageError):
-    """NOVA_SYSTEM (or the workspace table) is not initialised yet.
-
-    503 with an actionable message, so a user who hits the console before
-    bootstrap finishes sees "not ready yet" instead of a bare 500.
-    """
-
-    def __init__(self, message: str):
-        super().__init__(message, status_code=503)
-
-
 def register_exception_handlers(app: FastAPI) -> None:
     """Register all custom exception handlers on the FastAPI app."""
 

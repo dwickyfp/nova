@@ -17,7 +17,7 @@ PRINCIPAL_PATTERN = r"^[A-Za-z_][A-Za-z0-9_.@-]{0,127}$"
 
 
 class Classification(StrEnum):
-    """Sensitivity of a column's values. Advisory: Ranger masks still decide."""
+    """Sensitivity of a column's values. Advisory: masking policies still decide."""
 
     PUBLIC = "PUBLIC"
     INTERNAL = "INTERNAL"

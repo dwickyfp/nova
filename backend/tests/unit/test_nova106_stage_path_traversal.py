@@ -14,6 +14,7 @@ fail for the reported reason rather than merely on an exception.
 import pytest
 
 from app.modules.stages.service import StagePathError, StageService
+from tests.unit.single_engine import starrocks_path
 
 STAGE = {
     "id": "stage-1",
@@ -222,6 +223,7 @@ class TestRouterMapsEscapeToBadRequest:
     async def _service_get_stage(self, stage_id, actor, *, action="read"):
         return STAGE if stage_id == "stage-1" else None
 
+    @starrocks_path
     def test_download_traversal_is_400(self, client, monkeypatch):
         from app.modules.stages.service import StageService
 
@@ -232,6 +234,7 @@ class TestRouterMapsEscapeToBadRequest:
         assert resp.status_code == 400, resp.text
         assert "Invalid" in resp.text
 
+    @starrocks_path
     def test_delete_traversal_is_400(self, client, monkeypatch):
         from app.modules.stages.service import StageService
 
@@ -249,6 +252,7 @@ class TestRouterMapsEscapeToBadRequest:
         )
         assert resp.status_code == 400, resp.text
 
+    @starrocks_path
     def test_list_traversal_prefix_is_400(self, client, monkeypatch):
         from app.modules.stages.service import StageService
 
@@ -256,6 +260,7 @@ class TestRouterMapsEscapeToBadRequest:
         resp = client.get("/api/v1/stages/stage-1/files", params={"prefix": "../other"})
         assert resp.status_code == 400, resp.text
 
+    @starrocks_path
     def test_missing_stage_is_still_404(self, client, monkeypatch):
         from app.modules.stages.service import StageService
 

@@ -33,23 +33,6 @@ MAX_INVESTIGATIONS = 6
 CONCURRENCY = 3
 RUN_BUDGET = timedelta(minutes=30)
 
-RUNS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_DEEP_RESEARCH_RUNS (
-    run_id VARCHAR(64) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    thread_id VARCHAR(64) NOT NULL,
-    question VARCHAR(4000) NOT NULL,
-    status VARCHAR(16) NOT NULL,
-    plan_json JSON,
-    progress_json JSON,
-    report TEXT,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
-) PRIMARY KEY(run_id)
-DISTRIBUTED BY HASH(run_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 _COLUMNS = (
     "run_id, agent_id, owner_name, thread_id, question, status, plan_json, progress_json, "
     "report, created_at, updated_at"

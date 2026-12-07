@@ -1,15 +1,15 @@
 """Migration preflight — fail fast before any statement runs.
 
-Execute runs as the caller, so Ranger decides what the caller's active role may
+Execute runs as the caller, so the gateway decides what the caller's active role may
 create. Without a preflight, a missing privilege surfaces as a per-object
 failure halfway through a run: some objects exist, some do not, and the operator
-has to parse engine errors to find out why. This module names the Ranger
+has to parse engine errors to find out why. This module names the policy store
 accesses a plan needs and reports which ones the active role is missing.
 
-The analysis is **pure**: ``access_requests`` turns a plan into Ranger access
+The analysis is **pure**: ``access_requests`` turns a plan into policy store access
 requests and ``analyze_access`` folds the access-control service's answers into
 a result. Native StarRocks grants are never consulted; they do not authorize
-anything in strict Ranger mode.
+anything on the LakeSpace engine.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ TARGET_CATALOG = "default_catalog"
 
 @dataclass(frozen=True)
 class RequiredAccess:
-    """One privilege a plan needs and the Ranger requests that prove it."""
+    """One privilege a plan needs and the policy store requests that prove it."""
 
     privilege: str
     reason: str
@@ -69,7 +69,7 @@ def required_privileges(
 ) -> list[tuple[str, str, str]]:
     """The privileges a plan needs, as ``(privilege, reason, level)``.
 
-    ``level`` is the Ranger resource level the privilege lives on: ``catalog``,
+    ``level`` is the policy store resource level the privilege lives on: ``catalog``,
     ``database``, or ``table``. Only privileges relevant to what the plan
     actually contains are required, so an operator is never told to grant
     something the run will not use.
@@ -104,7 +104,7 @@ def access_requests(
     has_functions: bool,
     include_data: bool,
 ) -> list[RequiredAccess]:
-    """Turn a plan into the Ranger requests each required privilege needs.
+    """Turn a plan into the policy store requests each required privilege needs.
 
     Table-level privileges are checked on every target table, so a policy that
     covers only some of them is reported as missing.
@@ -145,9 +145,9 @@ def flatten_requests(required: list[RequiredAccess]) -> list[AccessRequest]:
 
 
 def analyze_access(required: list[RequiredAccess], allowed: list[bool]) -> PreflightResult:
-    """Fold per-request Ranger answers, in ``flatten_requests`` order, into checks."""
+    """Fold per-request access answers, in ``flatten_requests`` order, into checks."""
     if len(allowed) != len(flatten_requests(required)):
-        raise ValueError("Ranger answers do not match the requested accesses")
+        raise ValueError("the gateway answers do not match the requested accesses")
     answers = iter(allowed)
     checks = tuple(
         PreflightCheck(

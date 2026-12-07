@@ -9,6 +9,7 @@ import asyncmy
 import asyncmy.cursors
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
+from app.common import roles
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.common.sql_guard import normalize_role_name
 from app.common.user_flags import set_must_change_password
@@ -279,7 +280,7 @@ class UserService:
             )
             password += secrets.choice(string.digits)
         validate_new_password(password)
-        native = current_engine().name == "nova"
+        native = True
         if native and host != "%":
             raise ValueError("The account does not exist on this host")
         async with independent_transaction(actor) as scope:
@@ -294,7 +295,7 @@ class UserService:
             )
             if not row:
                 raise ValueError("User not found")
-            if row.get("is_protected") or any(r.upper() == "ACCOUNTADMIN" for r in row["roles"]):
+            if row.get("is_protected") or any(roles.is_account_admin(r) for r in row["roles"]):
                 raise PermissionError("Protected user")
             token = await session_store.begin_password_reset(username)
             if native:
@@ -321,8 +322,8 @@ class UserService:
     async def get_user_grants(self, username: str, host: str = "%") -> list[str]:
         """Return the user's role-marker assignments as GRANT statements.
 
-        Native object privileges authorize nothing in strict Ranger mode, so
-        they are not reported as the user's grants; role access lives in Ranger.
+        Native object privileges authorize nothing on the LakeSpace engine, so
+        they are not reported as the user's grants; role access lives in the policy store.
         """
         identity = self._user_identity(username, host)
         result = await _admin().execute(f"SHOW GRANTS FOR {identity}")
@@ -372,26 +373,6 @@ class UserService:
         safe_user = self._escape(username)
         result = await _admin().execute(f"SHOW PROPERTY FOR '{safe_user}'")
         return self._normalize_properties(result["rows"])
-
-    async def get_user_authentication(self, username: str, host: str = "%") -> dict:
-        safe_user = self._escape(username)
-        result = await _admin().execute(f"SHOW AUTHENTICATION FOR {safe_user}")
-
-        row = result["rows"][0] if result["rows"] else []
-        password_enabled = bool(row and str(row[1]).upper() == "YES")
-        auth_plugin = None if not row or row[2] in (None, "NULL") else str(row[2])
-        plugin_user = None if not row or row[3] in (None, "NULL") else str(row[3])
-        identity = str(row[0]) if row else self._user_identity(username, host)
-        parsed = self._parse_identity(identity)
-        return {
-            "username": parsed["username"],
-            "host": parsed["host"],
-            "identity": parsed["identity"],
-            "password_enabled": password_enabled,
-            "auth_plugin": auth_plugin,
-            "auth_mode": self._normalize_auth_mode(auth_plugin, password_enabled),
-            "plugin_user": plugin_user,
-        }
 
     async def get_user_default_roles(self, username: str, host: str = "%") -> dict:
         safe_user = self._escape(username)
@@ -572,16 +553,6 @@ class UserService:
             "parent_roles": sorted(set(parent_roles)),
         }
 
-    async def get_role_detail(self, name: str) -> dict:
-        flags = self._role_flags(name)
-        members = await self.get_role_members(name)
-
-        return {
-            "name": name,
-            **flags,
-            "members": members,
-        }
-
     async def list_databases(self) -> list[str]:
         result = await _admin().execute("SHOW DATABASES")
         return [str(row[0]) for row in result["rows"]]
@@ -597,9 +568,9 @@ class UserService:
         mode: str,
         roles: list[str],
     ) -> None:
-        from .schemas import validate_ranger_default
+        from .schemas import validate_explicit_default
 
-        validate_ranger_default(mode, roles)
+        validate_explicit_default(mode, roles)
         identity = self._user_identity(username, host)
         joined_roles = ", ".join(self._quote_ident(role) for role in roles)
         await _admin().change(

@@ -42,13 +42,6 @@
     },
     {
       "type": "link",
-      "title": "StarRocks",
-      "url": "/d/nova-starrocks/nova-7c-starrocks-engine",
-      "includeVars": false,
-      "keepTime": true
-    },
-    {
-      "type": "link",
       "title": "Host system",
       "url": "/d/nova-host-system/nova-7c-host-system",
       "includeVars": false,

@@ -99,7 +99,7 @@ consumer whether to use it. The LakeSpace engine's session calls the gateway
 and renews an expired session as for statements. A StarRocks session raises
 `AnalysisUnavailable`, and nothing falls back to the app's grammar. A consumer
 branches on that capability, never on the engine's name, and keeps its
-current path on StarRocks until the grammar is deleted (W5 step 11).
+current path on StarRocks until the grammar was deleted (W5 step 11, done).
 
 ## Tests
 
@@ -153,7 +153,7 @@ and query ID, as AI functions ask the app's AI API. The query an ML job
 reads (training, batch prediction) is analysed with binding on the caller's
 session and must be exactly one read; an unanswered check refuses, and the
 app grammar parses none of it (`MLEngineService._gateway_read`). The app's ML
-syntax stays on StarRocks until step 11.
+syntax stayed on StarRocks until step 11 (done).
 
 ## Autopilot structural analysis
 
@@ -345,7 +345,7 @@ Autopilot families, filtered to the caller's principal, active role and
 security-context version before anything is asked. On the LakeSpace engine it
 asks `syntax.analyze_joins`, which uses the syntax analysis service and a
 process-wide cache keyed by the dialect, the default database and the text. On
-StarRocks, `app/sql_frontend/analysis/joins.py` answers until W5 step 11.
+StarRocks, `app/sql_frontend/analysis/joins.py` answered until W5 step 11 (removed).
 `backend/tests/unit/test_gateway_joins.py` checks the format, batching, the
 service and its cache, and history read with the app grammar disabled.
 
@@ -397,45 +397,21 @@ aggregates with their terms, and whether it is one aggregate. Where the engine
 answer, and the app grammar is not used. Sync code that finds no answer asks
 with `syntax.require_expression`, which waits at most 30 seconds. A refused
 comment, another refusal and a syntax error read as the semantic layer's
-existing errors. On StarRocks the app grammar answers until W5 step 11.
+existing errors. The app grammar was removed at W5 step 11.
 `qualify_expression`, `referenced_datasets`, `ontology/derived.metric_components`
 and `ontology/lint.aggregate_columns` read that structure.
 `backend/tests/unit/test_semantic_expressions_on_gateway.py` checks them on the
 gateway path with the app grammar disabled.
 
-## Local parse paths kept until step 11
+## Local parse paths removed at step 11
 
-Checked against the source on 7 December 2026, after the LakeSpace redesign
-branch (#618): every consumer that runs on the LakeSpace engine asks
+W5 step 11 (R11) deleted the app grammar (`app/sql_dialect`), the ANTLR runtime
+and every local parse path on 7 December 2026. Every consumer asks
 `analyze`, `AnalyzeExpressions`, `AnalyzeAutopilotQuery`,
-`VerifySemanticQuery` or `AnalyzeAuditText`, and no LakeSpace path calls the
-app grammar. "Allow for this chat" scopes (`assistant/chat_grants.scopes_as_caller`)
-and a task graph's read and write tables (`task_orchestration/router._table_uses`)
-ask `analyze` on the caller's session; a statement the engine cannot analyse
-is never covered and adds no table. An agent's `table_query`
-(`agents/tools/table_query.check_on_engine`) asks `analyze` with `bind` and
-`references` on the caller's session and compares each table's database and
-table parts and its columns with the binding, and each function it calls
-with the approved read-only built-ins by canonical name; a query with no
-`references` or no `functions` (a view, a stage, a table function, a step the
-engine adds, a refusal, or more than one statement, a write, an external
-effect or a credential) is refused. The Audit screen's statement display
-(`monitoring/audit_projection.audit_statements`) asks `AnalyzeAuditText` as
-the syntax analysis service, hides text over 8,192 bytes or with a credential
-without sending it, and hides every statement when the gateway cannot answer.
-Each other local parse is kept until the grammar is deleted at W5 step 11 for
-one of these reasons.
+`VerifySemanticQuery` or `AnalyzeAuditText`; a statement the engine cannot
+analyse is refused, never parsed locally. The StarRocks-only consumers (the
+app's executor and planner, task and stream lowering, the catalog lineage
+harvester, pipe definitions and the StarRocks audit projection) were retired
+with it. `backend/tests/unit/test_app_parser_users.py` fails if an app module
+imports a SQL grammar again.
 
-| Reason | Consumers |
-|---|---|
-| Behind an engine capability; the LakeSpace branch asks the gateway | Worksheet `execute` and `execute_statements` (`query/service.py`, `analyzes_statements`); assistant SQL check (`validate_sql.py`) and tool policy (`classify_as_caller`); custom tools and agent routes; ML stream reads (`ml_engine/service.py`); join discovery (`ontology/evidence/discovery.py`); semantic expressions and verification (`verifies_semantic_queries`); Dataviz sources and binding (`viz/dataset_service.py`, `studio_publish.py`, `binds_dataset_queries`); MySQL proxy prepare, read checks and stage names (held gateway session); Autopilot shapes, samples and snapshot mapping (`native_structure()`, `analyzes_autopilot`; Lane C owns the rewrites) |
-| Only on the app's own StarRocks executor or planner | `streams/sql.py`, `task_orchestration/lowering.py`, `task_orchestration/ddl.py` and `stream_when.compile_when` (LakeSpace task DDL comes from the `task` and `task_alter` details), `query/dialect/`, the destructive-confirmation parse in `sql_pipeline.py` (LakeSpace callers turn the check off or confirm), held worksheet runs and remembered settings (`worksheet_session.py`; a LakeSpace script discards remembered state) |
-| StarRocks data or tools that retire with StarRocks | Ranger policy migration tokenizer, AI function UDF comparison (R9), the legacy catalog lineage harvester and drain (sealed before the switch), the Migration Connector's `FILES()` allowance, Autopilot patched-FE acceptance, the `ai_usage.py` lexer (LakeSpace counts `AI_FUNCTION` audit events) |
-| R8 | `pipes/definition.py`, `sql.py`, `storage.py`, `views.py`: pipes run on the gateway through `pipes/gateway.py` |
-| Only on engines that do not analyse statements | `assistant/chat_grants.call_scopes` (LakeSpace: `scopes_as_caller`), `task_orchestration/router._grammar_table_uses` (LakeSpace: `_gateway_table_uses`), `bound_select.validate_bound_select` for `table_query` (LakeSpace: `check_on_engine`), `monitoring/audit_projection.audit_statement` (LakeSpace: `audit_statements`) |
-| Imports a name model or helper only; parses nothing | `agents/resources.py` (the `TableName` model and system schema names; columns come from the engine's catalog provider), `viz/calculated.py` (the backtick quoting helper) |
-| Load, not call | The API and the MySQL proxy import the grammar at start through the StarRocks engine adapter and `sql_frontend/parameters.py`; `warm_parser` runs only on StarRocks |
-
-`backend/tests/unit/test_app_parser_users.py` lists every module outside
-the parser that imports a parsing entry point, with its gate or reason. A new
-importer fails that test until it is recorded there and here.

@@ -104,8 +104,9 @@ if __name__ == "__main__":
             file.write_text(moved)
     # The CI Ranger overlay extends the engine file's Ranger services, which
     # join the renamed network, so it names the same network.
+    # The overlay was removed with Ranger (2026-12-07); a branch that still has it is renamed.
     overlay = Path("backend/docker-compose.test-ranger.yml")
-    text = overlay.read_text()
+    text = overlay.read_text() if overlay.exists() else ""
     renamed = "".join(
         NETWORK_DEFINITION.sub(r"\1lakespace\2", NETWORK_ITEM.sub(r"\1lakespace\2", line))
         for line in text.splitlines(keepends=True)

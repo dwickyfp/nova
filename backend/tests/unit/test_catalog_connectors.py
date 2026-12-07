@@ -24,6 +24,7 @@ from app.modules.catalog import service as catalog_service_module
 from app.modules.catalog.connectors import CatalogError, connector_for
 from app.modules.catalog.schemas import ExternalCatalogAlter, is_secret_property
 from app.modules.catalog.service import CatalogService
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_catalog_store import MemoryRepo
 
 
@@ -299,6 +300,7 @@ def quiet_service(monkeypatch):
 
 
 class TestServiceReadPathRedacts:
+    @starrocks_path
     async def test_show_create_is_redacted(self, quiet_service, monkeypatch):
         async def fake_execute_system(sql, *args, **kwargs):
             return {

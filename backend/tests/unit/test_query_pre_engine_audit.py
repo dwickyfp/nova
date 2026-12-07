@@ -110,6 +110,7 @@ class TestGuardRejectionIsAudited:
         assert sink.entries[0]["rewritten_sql"] is None
         assert sink.entries[0]["active_role"] == "city_reader"
 
+    @pytest.mark.requires_gateway
     async def test_destructive_without_confirmation_is_audited(self, wired):
         """The confirmation gate is a refusal too, not only the role guard."""
         service, _, sink = wired
@@ -153,13 +154,14 @@ class TestGuardRejectionIsAudited:
 class TestTranslationFailureIsAudited:
     """A ``@stage`` reference that cannot be resolved never reaches the engine."""
 
+    @pytest.mark.requires_gateway
     async def test_unknown_stage_writes_one_error_row(self, wired, monkeypatch):
         service, repo, sink = wired
 
         async def no_stages(parsed, **kwargs):
             raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
 
         result = await service.execute(role="analyst",
             sql="SELECT * FROM @qa_audit_t1.file.csv",
@@ -176,6 +178,7 @@ class TestTranslationFailureIsAudited:
         assert entry["database_name"] == "NOVA_ANALYTICS"
         assert repo.calls == []
 
+    @pytest.mark.requires_gateway
     async def test_the_result_contract_is_unchanged(self, wired, monkeypatch):
         """Auditing is additive: the failure still reports itself the same way."""
         service, _, _ = wired
@@ -183,7 +186,7 @@ class TestTranslationFailureIsAudited:
         async def no_stages(parsed, **kwargs):
             raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
 
         result = await service.execute(role="analyst",
             sql="SELECT * FROM @missing.file.csv",
@@ -196,6 +199,7 @@ class TestTranslationFailureIsAudited:
         assert result.columns == []
         assert result.rows == []
 
+    @pytest.mark.requires_gateway
     async def test_audit_failure_does_not_swallow_the_translation_error(self, wired, monkeypatch):
         service, _, _ = wired
 
@@ -205,7 +209,7 @@ class TestTranslationFailureIsAudited:
         async def exploding_sink(**kwargs):
             raise RuntimeError("audit sink is down")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
         monkeypatch.setattr("app.modules.query.service.write_audit_log", exploding_sink)
 
         result = await service.execute(role="analyst",
@@ -220,6 +224,7 @@ class TestTranslationFailureIsAudited:
 class TestEnginePathsStillAuditExactlyOnce:
     """The new rows must not double-count the paths that already worked."""
 
+    @pytest.mark.requires_gateway
     async def test_success_writes_one_row_and_no_extra(self, wired):
         service, repo, sink = wired
 
@@ -235,6 +240,7 @@ class TestEnginePathsStillAuditExactlyOnce:
         assert sink.entries[0]["active_role"] == "city_reader"
         assert repo.calls == ["SELECT 1"]
 
+    @pytest.mark.requires_gateway
     async def test_engine_failure_writes_one_error_row(self, wired):
         service, repo, sink = wired
 
@@ -254,6 +260,7 @@ class TestEnginePathsStillAuditExactlyOnce:
         assert sink.statuses == ["ERROR"]
         assert sink.entries[0]["error_message"] == "engine is down"
 
+    @pytest.mark.requires_gateway
     async def test_execute_statements_audits_once_per_rejection(self, wired):
         """The proxy path goes through ``execute_statements``; no doubling."""
         service, _, sink = wired
@@ -267,6 +274,7 @@ class TestEnginePathsStillAuditExactlyOnce:
         assert results[0].error is not None
         assert sink.statuses == ["ERROR"]
 
+    @pytest.mark.requires_gateway
     async def test_multi_statement_script_audits_the_refused_statement(self, wired):
         """A refusal mid-script stops there and is recorded."""
         service, repo, sink = wired
@@ -318,6 +326,7 @@ class TestPreEngineRowShape:
 
         assert sink.entries[0]["object_name"] == "workspace"
 
+    @pytest.mark.requires_gateway
     async def test_no_credential_reaches_the_row(self, wired, monkeypatch):
         """A ``@stage`` statement carries injected credentials; the row must not.
 
@@ -331,7 +340,7 @@ class TestPreEngineRowShape:
         async def no_stages(parsed, **kwargs):
             raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
 
         await service.execute(role="analyst",
             sql="SELECT * FROM @stage1.data.csv",
@@ -375,6 +384,7 @@ class TestResolvedCredentialsNeverReachTheAuditRow:
             assert "ACCESSKEY_SENTINEL" not in (entry.get(field) or ""), field
             assert "SECRETKEY_SENTINEL" not in (entry.get(field) or ""), field
 
+    @pytest.mark.requires_gateway
     async def test_refused_files_read_row_carries_no_credential(self, wired):
         service, repo, sink = wired
 
@@ -390,6 +400,7 @@ class TestResolvedCredentialsNeverReachTheAuditRow:
         assert sink.statuses == ["ERROR"]
         self._assert_no_credential(sink.entries[0])
 
+    @pytest.mark.requires_gateway
     async def test_success_row_carries_no_credential(self, wired):
         service, repo, sink = wired
 
@@ -402,6 +413,7 @@ class TestResolvedCredentialsNeverReachTheAuditRow:
         assert repo.calls == [self.ENGINE_STATEMENT], "the engine still gets the real values"
         self._assert_no_credential(sink.entries[0])
 
+    @pytest.mark.requires_gateway
     async def test_error_row_carries_no_credential(self, wired, monkeypatch):
         service, repo, sink = wired
 
@@ -422,6 +434,7 @@ class TestResolvedCredentialsNeverReachTheAuditRow:
         assert entry["status"] == "ERROR"
         self._assert_no_credential(entry)
 
+    @pytest.mark.requires_gateway
     async def test_unredactable_error_message_does_not_mask_the_original(self, wired, monkeypatch):
         """A redactor refusal must not replace the client's real error.
 

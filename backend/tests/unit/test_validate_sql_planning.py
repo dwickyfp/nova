@@ -9,6 +9,7 @@ import pytest
 
 from app.modules.assistant.tools import ToolInvocation
 from app.modules.assistant.tools import validate_sql as module
+from tests.unit.single_engine import starrocks_path
 
 USER = {"username": "alice", "encrypted_password": "enc", "active_role": "analyst",
         "assigned_roles": ["analyst"], "session_id": "s", "security_context_version": 1}
@@ -30,6 +31,7 @@ async def _check(monkeypatch, sql, *, error=None, raises=None):
     return outcome, explain
 
 
+@starrocks_path
 async def test_a_planned_select_is_verified_as_the_caller_without_running(monkeypatch):
     outcome, explain = await _check(monkeypatch, "SELECT city FROM outlets")
     assert outcome.data["valid"] and outcome.data["objects_verified"]
@@ -39,6 +41,7 @@ async def test_a_planned_select_is_verified_as_the_caller_without_running(monkey
     assert kwargs["role"] == "analyst" and kwargs["username"] == "alice"
 
 
+@starrocks_path
 async def test_a_missing_column_fails_the_check_with_the_reason(monkeypatch):
     outcome, _ = await _check(
         monkeypatch, "SELECT town FROM outlets", error="Unknown column 'town' in 'outlets'"
@@ -48,6 +51,7 @@ async def test_a_missing_column_fails_the_check_with_the_reason(monkeypatch):
     assert "could not plan" in outcome.summary
 
 
+@starrocks_path
 async def test_a_refused_table_is_reported_plainly(monkeypatch):
     outcome, _ = await _check(
         monkeypatch, "SELECT * FROM payroll", error="Access denied; 5203 no SELECT privilege"
@@ -58,6 +62,7 @@ async def test_a_refused_table_is_reported_plainly(monkeypatch):
     ]
 
 
+@starrocks_path
 @pytest.mark.parametrize("sql", [
     "SELECT * FROM @sales_stage/orders.csv",
     "INSERT INTO t VALUES (1)",
@@ -73,11 +78,13 @@ async def test_stages_writes_and_several_statements_are_never_planned(monkeypatc
     assert outcome.data["objects_verified"] is False
 
 
+@starrocks_path
 async def test_a_slow_catalog_means_not_verified_rather_than_wrong(monkeypatch):
     outcome, _ = await _check(monkeypatch, "SELECT 1", raises=TimeoutError())
     assert outcome.data["valid"] and outcome.data["objects_verified"] is False
 
 
+@starrocks_path
 @pytest.mark.parametrize(("code", "message", "verified", "reason"), [
     (5204, "Access denied; you need the ANY privilege on DATABASE sales", True,
      "the active role may not read one of these tables."),
@@ -218,9 +225,11 @@ async def test_more_than_eight_statements_are_refused(monkeypatch):
     assert not outcome.ok
 
 
+@starrocks_path
 async def test_an_engine_without_analysis_refuses_explicitly():
-    from app.sql_frontend.engine.port import AnalysisUnavailable
     from app.sql_frontend.engine.starrocks import StarRocksEngine, StarRocksSession
+
+    from app.sql_frontend.engine.port import AnalysisUnavailable
 
     assert StarRocksEngine.analyzes_statements is False
     with pytest.raises(AnalysisUnavailable):

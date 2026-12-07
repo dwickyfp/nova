@@ -18,7 +18,6 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.sql_frontend.engine import lakespace
-from app.sql_frontend.engine.admin import StarRocksAdmin
 from app.sql_frontend.engine.assertion import AssertionKey
 from app.sql_frontend.engine.gateway import GatewayClient, GatewayFailure
 from app.sql_frontend.engine.lakespace import (
@@ -80,7 +79,9 @@ class SystemEngine:
 def _engine(client: GatewayClient) -> tuple[LakeSpaceEngine, SystemEngine]:
     system = SystemEngine()
     key = AssertionKey("k1", Ed25519PrivateKey.generate())
-    return LakeSpaceEngine(client, key, system=system), system  # type: ignore[arg-type]
+    engine = LakeSpaceEngine(client, key)
+    engine._system_admin = system.admin  # type: ignore[method-assign,assignment]
+    return engine, system
 
 
 @pytest.fixture
@@ -141,12 +142,6 @@ def test_only_the_lifecycle_purpose_asks_the_gateway(client) -> None:
     assert isinstance(engine.admin("engine_lifecycle"), LakeSpaceLifecycleAdmin)
     assert engine.admin("engine_lifecycle").purpose == "engine_lifecycle"
     assert engine.admin("system_metadata") is system.admins["system_metadata"]
-
-
-def test_starrocks_lifecycle_is_unchanged() -> None:
-    from app.sql_frontend.engine.starrocks import StarRocksEngine
-
-    assert type(StarRocksEngine().admin("engine_lifecycle")) is StarRocksAdmin
 
 
 async def test_scheduler_reads_the_gateway_session_timezone(client, jakarta, monkeypatch) -> None:

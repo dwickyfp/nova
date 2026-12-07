@@ -113,8 +113,18 @@ class LakeSpacePolicyRepository:
     # ── reading ──────────────────────────────────────────────────────
 
     async def roles(self) -> Snapshot:
-        """Every role and what it inherits directly."""
-        rows = await self._rows("SELECT * FROM nova_meta.policy_store_roles()")
+        """Every role and what it inherits directly (administrators and the
+        engine's policy reader)."""
+        return self._roles(await self._rows("SELECT * FROM nova_meta.policy_store_roles()"))
+
+    async def session_roles(self) -> Snapshot:
+        """The roles the signed-in person holds and their active role, with
+        everything those inherit (0122); any person may read their own."""
+        return self._roles(
+            await self._rows("SELECT * FROM nova_meta.policy_store_session_roles()"))
+
+    @staticmethod
+    def _roles(rows: list[dict[str, Any]]) -> Snapshot:
         return Snapshot(
             revision=int(rows[0]["store_revision"]) if rows else 0,
             roles=tuple(

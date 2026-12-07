@@ -1,1 +1,0 @@
-"""Ordered LakeSpace lowering rules."""

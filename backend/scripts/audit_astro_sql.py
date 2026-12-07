@@ -21,7 +21,7 @@ from app.modules.assistant.provider import AssistantProviderClient
 from app.modules.assistant.registry import build_registry
 from app.modules.assistant.service import AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantMessage, AssistantThread
-from app.modules.assistant.tools.validate_sql import check_sql
+from app.modules.assistant.tools.validate_sql import _check_on_engine
 from scripts.judge_astro_sql import assess
 
 # Facts are authored independently of the candidate's response.
@@ -482,7 +482,8 @@ async def main(args: argparse.Namespace) -> None:
         syntax = []
         for block in re.findall(r"```sql\s*\n(.*?)```", answer, flags=re.S | re.I):
             try:
-                syntax.extend(check_sql(block))
+                checked, _verified = await _check_on_engine(block, context)
+                syntax.extend(checked)
             except ValueError as exc:
                 syntax.append({"valid": False, "errors": [str(exc)]})
         assessment = await assess(

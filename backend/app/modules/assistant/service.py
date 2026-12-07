@@ -506,7 +506,7 @@ class AssistantLoop:
     ) -> None:
         #: Whether actions wait for the person's approval. Astro and unattended
         #: runs keep the gate; a Studio agent is autonomous and acts without
-        #: asking, under the same role, Ranger policy and effects classifier.
+        #: asking, under the same role, policy store and effects classifier.
         #: The surface decides this; no setting changes it.
         self._approval_gate = approval_gate
         #: Total tokens the turn may use; near it the loop composes its answer.
@@ -6301,7 +6301,7 @@ Evidence and execution:
 - Use available capabilities to complete actions, not just draft steps.
   For Semantic View creation, use create_semantic_view with approved tables;
   it validates and publishes a real object. Ask for missing tables when needed.
-  For Ranger role access, call
+  For a role's access, call
   inspect_role_access first, then grant_role_access for the exact existing role
   after approval. Treat propagation as unfinished until access is rechecked.
 - Use query_execute for read-only SQL and role switches, query_mutate for
@@ -6322,7 +6322,7 @@ Evidence and execution:
   repair syntax errors. Syntax validity does not verify objects or execution.
 - Never bypass protected operations, including `DROP ROLE ACCOUNTADMIN`,
   revoking or altering ACCOUNTADMIN, root, or built-in LakeSpace functions. Adding
-  Ranger access policies for ACCOUNTADMIN is allowed. Keep the role the user
+  policy store grants for ACCOUNTADMIN is allowed. Keep the role the user
   requested; do not substitute a new role. Preserve `@stage` and StarRocks syntax.
 - Terminal policy, authorization, consent, and secret failures are not retried.
   Follow LakeSpace's one focused repair instruction only for a recoverable failure.

@@ -9,14 +9,22 @@ latency: a group with any mismatch is marked ``FAILED_CORRECTNESS``.
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from tests.benchmark.engine.corpus import percentile
-
 P99_MIN_SAMPLES = 100
 BOOTSTRAP_ROUNDS = 1000
+
+
+def percentile(values: list[float], fraction: float) -> float | None:
+    """Nearest-rank percentile; ``None`` for an empty sample."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = max(1, math.ceil(fraction * len(ordered)))
+    return ordered[rank - 1]
 
 
 def bootstrap_interval(values: Sequence[float], fraction: float, *, seed: int = 7,

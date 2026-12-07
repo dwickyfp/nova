@@ -1,9 +1,9 @@
 """Privileges on the Access pages over the LakeSpace engine (W5 R2).
 
-The Ranger request shape is read with the LakeSpace meaning (catalog =
+The Access Control request shape is read with the LakeSpace meaning (catalog =
 database, database = schema, object_name = object) and written as one
 ``GRANT`` or ``REVOKE`` with every name quoted; ``SHOW GRANTS TO ROLE`` rows
-come back in the Ranger response shape, and a listed row sent back as a
+come back in the Access Control response shape, and a listed row sent back as a
 revoke names the same grant. Both run in the caller's own engine session.
 """
 

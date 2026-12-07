@@ -30,6 +30,10 @@ _PREFIX = "lakespace:news:proof:"
 _EPOCH = "lakespace:news:access-epoch"
 _READERS = "lakespace:news:readers"
 _SETTLING = "lakespace:news:access-settling"
+#: A gateway re-reads the policy store every 5 s and answers from a read at
+#: most 30 s old (engine store_grants REFRESH and MAX_AGE); twice that covers
+#: every gateway.
+_SETTLING_SECONDS = 60
 
 Digests = dict[tuple[str, str, str | None], tuple[str, int]]
 
@@ -59,12 +63,10 @@ class ProofCache:
         try:
             if self.client is not None:
                 await self.client.incr(_EPOCH)
-                # The engine applies a policy change a little after it is
-                # written. Until then a proof may reflect the old access, so
-                # none is kept or reused.
-                await self.client.set(
-                    _SETTLING, "1", ex=max(1, int(2 * settings.RANGER_POLICY_PROPAGATION_SECONDS))
-                )
+                # A gateway applies a policy store change once it reads the
+                # new store revision. Until then a proof may reflect the old
+                # access, so none is kept or reused.
+                await self.client.set(_SETTLING, "1", ex=_SETTLING_SECONDS)
         except Exception:
             # The change itself stands; entries then expire on their own.
             logger.warning("News proof cache could not be invalidated; entries will expire")

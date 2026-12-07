@@ -153,46 +153,6 @@ def test_resume_rejects_unverifiable_history(change):
         retained_history(value, "autopilot_fixture", now)
 
 
-async def test_persisted_workload_rejects_controlled_clock_before_sql(monkeypatch):
-    from unittest.mock import AsyncMock
-
-    import pytest
-
-    from tests.benchmark.query_autopilot.contention_live import contention_case
-
-    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
-    execute = AsyncMock()
-    monkeypatch.setattr("tests.benchmark.query_autopilot.contention_live.db.user_conn", execute)
-    with pytest.raises(ValueError, match="durable_workload_requires_natural_windows"):
-        await contention_case("autopilot_fixture", persist_workload=True)
-    execute.assert_not_called()
-
-
-@pytest.mark.parametrize("flag,sales,customers,reason", [
-    ("0", 50000, 200, "Explicit isolated patched-FE fixture required"),
-    ("1", 999, 200, "fixture_row_budget"),
-    ("1", 1000001, 200, "fixture_row_budget"),
-    ("1", 50000, 99, "fixture_row_budget"),
-    ("1", 50000, 1001, "fixture_row_budget"),
-])
-async def test_governed_cycle_requires_an_explicit_fixture_and_bounded_rows_before_database(
-    monkeypatch, tmp_path, flag, sales, customers, reason,
-):
-    from unittest.mock import AsyncMock
-
-    from app.core.database import db
-    from scripts import verify_autopilot_governed_cycle as cycle
-
-    monkeypatch.setattr(cycle, "_inherit_pid_one_environment", lambda: None)
-    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", flag)
-    connect = AsyncMock()
-    monkeypatch.setattr(db, "init_system_pool", connect)
-    with pytest.raises(ValueError, match=reason):
-        await cycle.run(tmp_path / "not-created", sales, customers)
-    connect.assert_not_awaited()
-    assert not (tmp_path / "not-created").exists()
-
-
 async def test_late_recent_batches_wait_for_populated_rolling_windows(monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -281,30 +241,6 @@ def test_rolling_comparison_waits_for_the_last_second_batch_completion():
     )
 
 
-@pytest.mark.parametrize("seconds", [0, 11, -1, True, 1.5, "1); DROP TABLE orders"])
-async def test_contention_budget_is_checked_before_any_database_operation(monkeypatch, seconds):
-    from unittest.mock import AsyncMock
-
-    from tests.benchmark.query_autopilot.contention_live import contention_case
-
-    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
-    connect = AsyncMock()
-    monkeypatch.setattr("tests.benchmark.query_autopilot.contention_live.db.user_conn", connect)
-    with pytest.raises(ValueError, match="fixture_blocker_budget"):
-        await contention_case("autopilot_fixture", blocker_seconds=seconds)
-    connect.assert_not_called()
-
-
-@pytest.mark.parametrize("seconds", [1, 5, 10])
-def test_bounded_blocker_preserves_the_fixture_query_shape(seconds):
-    from app.sql_frontend.fingerprint import fingerprint
-    from tests.benchmark.query_autopilot.contention_live import blocker_statement
-
-    assert fingerprint(blocker_statement(seconds)).family_id == fingerprint(
-        "SELECT sleep(1) FROM orders LIMIT 1"
-    ).family_id
-
-
 @pytest.mark.parametrize("bound", [False, True])
 def test_regression_diagnosis_requires_query_bound_queue_and_slot_evidence(bound):
     value = windows()
@@ -347,80 +283,3 @@ def test_resume_waits_for_a_window_with_ten_minutes_of_collection_headroom(
     anchor = recent_window_anchor(now)
     assert anchor == now.replace(hour=expected_hour, minute=expected_minute, second=0)
     assert anchor + timedelta(minutes=30) - max(now, anchor) >= timedelta(minutes=10)
-
-
-@pytest.mark.parametrize("repetitions,reuse,reason", [
-    (29, None, "fixture_repetition_budget"), (101, None, "fixture_repetition_budget"),
-    (30, "foreign-database", "registered_fixture_identity_invalid"),
-])
-async def test_governed_repetition_and_reuse_budgets_fail_before_database(
-    monkeypatch, tmp_path, repetitions, reuse, reason,
-):
-    from unittest.mock import AsyncMock
-
-    from app.core.database import db
-    from scripts import verify_autopilot_governed_cycle as cycle
-
-    monkeypatch.setattr(cycle, "_inherit_pid_one_environment", lambda: None)
-    monkeypatch.setenv("LAKESPACE_AUTOPILOT_FIXTURE_STACK", "1")
-    connect = AsyncMock()
-    monkeypatch.setattr(db, "init_system_pool", connect)
-    with pytest.raises(ValueError, match=reason):
-        await cycle.run(tmp_path, 1000, 100, repetitions=repetitions, reuse_fixture=reuse)
-    connect.assert_not_awaited()
-
-
-@pytest.mark.parametrize("changed", [
-    None, "unbound_failed_trial", "wrong_trial_id", "row_count", "cleanup", "state",
-    "trial_owner", "scope", "budget", "source",
-])
-def test_fixture_reuse_requires_authoritative_registration_and_verified_trial_cleanup(changed):
-    from scripts.verify_autopilot_governed_cycle import registered_fixture
-
-    identifier = "governed-cycle-012345abcdef"
-    database = "autopilot_gov_012345abcdef"
-    snapshot = database + "_snapshot"
-    group = "autopilot_gov_budget_012345abcdef"
-    candidate = {
-        "id": identifier, "state": "INCONCLUSIVE", "kind": "MATERIALIZED_VIEW",
-        "scope": {"database": database}, "parameters": {"name": "nova_ap_012345abcdef"},
-        "enrollment_id": identifier, "experiment_id": "trial",
-    }
-    enrollment = {
-        "id": identifier, "scope": candidate["scope"].copy(), "sandbox_database": snapshot,
-        "execution_principal": "nova_admin", "execution_role": "autopilot_gov_builder",
-        "budget": {"resource_group": group},
-    }
-    intent = {
-        "id": identifier + "-setup", "kind": "fixture_setup", "databases": [database, snapshot],
-        "fixture_rows": {"sales": 1000, "customers": 100},
-    }
-    trial = {
-        "id": "trial", "candidate_id": identifier, "state": "NO_IMPROVEMENT",
-        "cleanup": "verified_object_removed", "result": {"correctness": "EQUIVALENT"},
-    }
-    if changed == "unbound_failed_trial":
-        candidate["experiment_id"] = None
-    elif changed == "wrong_trial_id":
-        candidate["experiment_id"] = "different-trial"
-    elif changed == "row_count":
-        intent["fixture_rows"]["sales"] = 1001
-    elif changed == "cleanup":
-        trial["cleanup"] = "uncertain"
-    elif changed == "state":
-        candidate["state"] = "APPLIED"
-    elif changed == "trial_owner":
-        trial["candidate_id"] = "foreign"
-    elif changed == "scope":
-        enrollment["scope"]["database"] = "foreign"
-    elif changed == "budget":
-        enrollment["budget"]["resource_group"] = "unbounded"
-    elif changed == "source":
-        intent["databases"][0] = "production"
-    if changed in {None, "unbound_failed_trial"}:
-        assert registered_fixture(
-            candidate, enrollment, intent, trial, sales=1000, customers=100,
-        ) == (database, snapshot, group)
-    else:
-        with pytest.raises(ValueError, match="registered_fixture_provenance_or_cleanup"):
-            registered_fixture(candidate, enrollment, intent, trial, sales=1000, customers=100)

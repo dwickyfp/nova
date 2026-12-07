@@ -176,13 +176,6 @@ async def resolve_session(session_id: str) -> TokenSession:
     )
 
 
-def _grants_required() -> bool:
-    """On the gateway engine a delegated session holds only with a run grant."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().signs_in_by_identity
-
-
 def _grant_key():
     from app.common.secret_keys import MissingSecretError
     from app.sql_frontend.engine.assertion import configured_assertion_key
@@ -201,18 +194,17 @@ async def _delegated_session(session_id: str) -> TokenSession:
     fields = {_text(k): _text(v) for k, v in stored.items()}
     if not fields.get("username") or not fields.get("active_role"):
         raise DataTokenError("The delegated session has ended")
-    if _grants_required():
-        try:
-            verify_grant(
-                _grant_key(),
-                fields.get("grant", ""),
-                owner=fields["username"],
-                role=fields["active_role"],
-                session=session_id,
-                run=fields.get("run", ""),
-            )
-        except GrantRefused as exc:
-            raise DataTokenError(str(exc)) from None
+    try:
+        verify_grant(
+            _grant_key(),
+            fields.get("grant", ""),
+            owner=fields["username"],
+            role=fields["active_role"],
+            session=session_id,
+            run=fields.get("run", ""),
+        )
+    except GrantRefused as exc:
+        raise DataTokenError(str(exc)) from None
     return TokenSession(
         session_id=session_id,
         username=fields["username"],
@@ -242,14 +234,13 @@ async def create_delegated_session(
     mapping = {"username": username, "active_role": active_role, "version": "1"}
     if run:
         mapping["run"] = run
-    if _grants_required():
-        try:
-            mapping["grant"] = sign_grant(
-                _grant_key(), owner=username, role=active_role,
-                session=DELEGATED + delegated_id, run=run, lifetime=ttl,
-            )
-        except GrantRefused as exc:
-            raise DataTokenError(str(exc)) from None
+    try:
+        mapping["grant"] = sign_grant(
+            _grant_key(), owner=username, role=active_role,
+            session=DELEGATED + delegated_id, run=run, lifetime=ttl,
+        )
+    except GrantRefused as exc:
+        raise DataTokenError(str(exc)) from None
     await _redis().hset(key, mapping=mapping)
     await _redis().expire(key, ttl)
     return DELEGATED + delegated_id

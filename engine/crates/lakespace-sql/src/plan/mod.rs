@@ -28,6 +28,7 @@ pub mod discovery;
 pub mod distributed;
 pub mod dml;
 pub mod dynamic;
+mod effective_access;
 mod explain;
 pub mod feature_view;
 mod flatten;
@@ -1600,9 +1601,20 @@ impl LakeSpaceSession {
             }
             Statement::Show(show) => {
                 let tables = self.readable_tables().await?;
+                let usable = if show.kind == ["DATABASES"] {
+                    self.usable_databases().await?
+                } else {
+                    vec![]
+                };
                 let (database, schema) = self.current();
-                let batch = discovery::show(show, (&database, &schema), &tables, self.show_limit)
-                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                let batch = discovery::show(
+                    show,
+                    (&database, &schema),
+                    &tables,
+                    &usable,
+                    self.show_limit,
+                )
+                .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(rows_of(batch))
             }
             Statement::Describe(Describe::Object(kind, name)) => {
@@ -1702,6 +1714,12 @@ impl LakeSpaceSession {
                     .await
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
+            }
+            Statement::ShowGrants(crate::ast::ShowGrants::Effective { role, table }) => {
+                let batch = Box::pin(self.show_effective_access(role, table))
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(rows_of(batch))
             }
             Statement::ShowGrants(crate::ast::ShowGrants::ToRole(role)) => {
                 let batch = self
@@ -2110,32 +2128,7 @@ impl LakeSpaceSession {
             )
             .with_hint("USE ROLE <role> first")
         })?;
-        let creating = matches!(
-            privilege,
-            policy::Privilege::Create
-                | policy::Privilege::CreateTask
-                | policy::Privilege::CreateDynamicTable
-                | policy::Privilege::CreateModel
-                | policy::Privilege::CreateDatabase
-                | policy::Privilege::CreateConnection
-                | policy::Privilege::CreateStage
-                | policy::Privilege::CreateFunction
-                | policy::Privilege::CreatePipe
-        );
-        if provider.may(role, privilege, object)?
-            || (!creating && provider.may(role, policy::Privilege::Ownership, object)?)
-        {
-            return Ok(());
-        }
-        if let Some(grants) = provider.grants()
-            && grants.may(role, privilege, object).await?
-        {
-            return Ok(());
-        }
-        if !creating
-            && let Some(owners) = provider.owners()
-            && owners.owner(object).await?.as_deref() == Some(role)
-        {
+        if policy::holds(provider.as_ref(), role, privilege, object).await? {
             return Ok(());
         }
         Err(LakeSpaceError::new(
@@ -2146,6 +2139,27 @@ impl LakeSpaceSession {
             ),
         )
         .with_hint("use a role that is granted the privilege"))
+    }
+
+    /// The served databases the active role holds `USAGE` on, granted or
+    /// through ownership, in name order. A session without a policy
+    /// provider lists none here: `SHOW DATABASES` then shows the databases
+    /// of the tables it reads.
+    async fn usable_databases(&self) -> Result<Vec<String>> {
+        let (Some(provider), Some(role)) = (&self.policy, self.role.as_deref()) else {
+            return Ok(vec![]);
+        };
+        let mut names = self.ctx.catalog_names();
+        names.retain(|d| !d.starts_with("lakespace$"));
+        names.sort();
+        let mut usable = vec![];
+        for name in names {
+            let database = policy::Securable::Database(name.clone());
+            if policy::holds(provider.as_ref(), role, policy::Privilege::Usage, &database).await? {
+                usable.push(name);
+            }
+        }
+        Ok(usable)
     }
 
     /// Whether the active role may create an ML model in the current schema:

@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from app.core.exceptions import LakeSpaceException
 from app.modules.query.repository import QueryResult
 from app.modules.viz.contracts.queries import MAX_QUERY_OFFSET, DatasetQueryRequest
+from tests.unit.single_engine import starrocks_dataset_path
 from tests.unit.test_native_viz_datasets import (  # noqa: F401 - pytest fixtures
     inspection_request,
     schema_result,
@@ -73,6 +74,7 @@ def _values(result) -> list[tuple[int, int]]:
     return [(int(row[0].value), int(row[1].value)) for row in result.rows]
 
 
+@starrocks_dataset_path
 async def test_walking_pages_returns_every_row_once_in_a_stable_order(engine):
     case, request, statements = engine
     seen: list[tuple[int, int]] = []
@@ -96,6 +98,7 @@ async def test_walking_pages_returns_every_row_once_in_a_stable_order(engine):
     assert statements[1].endswith("LIMIT 11 OFFSET 10")
 
 
+@starrocks_dataset_path
 async def test_reading_the_same_page_twice_gives_the_same_rows(engine):
     case, request, _ = engine
     paged = request.model_copy(update={"offset": 20})
@@ -104,6 +107,7 @@ async def test_reading_the_same_page_twice_gives_the_same_rows(engine):
     assert _values(first) == _values(second) == _expected()[20:30]
 
 
+@starrocks_dataset_path
 async def test_an_offset_past_the_last_row_is_an_empty_final_page(engine):
     case, request, _ = engine
     page = await case.service.query(case.user, case.document.dataset_id,
@@ -111,6 +115,7 @@ async def test_an_offset_past_the_last_row_is_an_empty_final_page(engine):
     assert page.rows == () and not page.truncated and page.next_offset is None
 
 
+@starrocks_dataset_path
 async def test_no_next_page_is_offered_beyond_the_offset_cap(engine):
     case, request, _ = engine
     near_cap = request.model_copy(update={"offset": MAX_QUERY_OFFSET, "limit": 10})
@@ -119,6 +124,7 @@ async def test_no_next_page_is_offered_beyond_the_offset_cap(engine):
     assert page.next_offset is None
 
 
+@starrocks_dataset_path
 async def test_more_rows_beyond_the_cap_report_truncation_without_a_next_offset(query_setup):  # noqa: F811
     case = query_setup
     # The default fixture engine returns two rows for a one-row page.
@@ -142,6 +148,7 @@ def test_unknown_paging_fields_are_still_refused():
             "revision": 1, "measures": [{"aggregation": "count"}], "cursor": "abc"})
 
 
+@starrocks_dataset_path
 @pytest.mark.parametrize("change", ["schema_version", "physical_id"])
 async def test_a_page_of_a_changed_source_is_stale_and_never_runs(
     query_setup, source, change,  # noqa: F811
@@ -155,6 +162,7 @@ async def test_a_page_of_a_changed_source_is_stale_and_never_runs(
     assert case.aggregates == []
 
 
+@starrocks_dataset_path
 async def test_a_page_whose_source_changed_while_running_is_discarded(
     query_setup, source,  # noqa: F811
 ):
@@ -169,6 +177,7 @@ async def test_a_page_whose_source_changed_while_running_is_discarded(
     assert case.aggregates[0]["username"] == "alice" and case.aggregates[0]["role"] == "ANALYST"
 
 
+@starrocks_dataset_path
 async def test_a_page_for_another_revision_never_reaches_the_engine(query_setup):  # noqa: F811
     case = query_setup
     with pytest.raises(LakeSpaceException) as error:

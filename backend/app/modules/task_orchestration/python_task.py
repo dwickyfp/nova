@@ -223,24 +223,9 @@ async def _run_identity(
             )
         yield _Identity(session=session)
         return
-    from app.sql_frontend.engine import current_engine
-
-    if current_engine().signs_in_by_identity:
-        async with _granted_run(owner, role, run, ttl) as session:
-            yield _Identity(session=session)
-        return
-    # Scheduled: prove the worker may act as the bound account with the owner
-    # role before any token exists, and keep that connection for write requests.
-    async with executor._owner_conn(owner) as connection:
-        async with _dict_cursor(connection) as cur:
-            await executor._prepare_task_session(cur, spec)
-        session_id = await data_tokens.create_delegated_session(owner, role, ttl)
-        try:
-            session = await data_tokens.resolve_session(session_id)
-            yield _Identity(session=session, connection=connection)
-        finally:
-            with contextlib.suppress(Exception):
-                await data_tokens.end_delegated_session(session_id)
+    async with _granted_run(owner, role, run, ttl) as session:
+        yield _Identity(session=session)
+    return
 
 
 @asynccontextmanager

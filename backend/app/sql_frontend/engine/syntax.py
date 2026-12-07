@@ -114,11 +114,8 @@ async def analyze_expressions(texts: Iterable[str]) -> dict[str, ExpressionAnaly
     """
     from app.core.config import settings
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.engine.port import AnalysisUnavailable
 
     engine = current_engine()
-    if not engine.analyzes_statements:
-        raise AnalysisUnavailable("Expression analysis runs on the LakeSpace engine only")
     answers: dict[str, ExpressionAnalysis | None] = {
         text: CACHE.get(text) for text in dict.fromkeys(texts)
     }
@@ -165,11 +162,8 @@ async def analyze_joins(
     """
     from app.core.config import settings
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.engine.port import AnalysisUnavailable
 
     engine = current_engine()
-    if not engine.analyzes_statements:
-        raise AnalysisUnavailable("Join analysis runs on the LakeSpace engine only")
     answers: dict[tuple[str, str | None], StatementJoins | None] = {
         item: JOINS.get((item[1], item[0])) for item in dict.fromkeys(statements)
     }
@@ -198,11 +192,8 @@ async def analyze_audit_text(texts: Iterable[str]) -> dict[str, str | None]:
     """
     from app.core.config import settings
     from app.sql_frontend.engine import current_engine
-    from app.sql_frontend.engine.port import AnalysisUnavailable
 
     engine = current_engine()
-    if not engine.analyzes_statements:
-        raise AnalysisUnavailable("Audit text analysis runs on the LakeSpace engine only")
     answers: dict[str, tuple[str | None] | None] = {
         text: AUDIT_TEXTS.get(text) for text in dict.fromkeys(texts)
     }

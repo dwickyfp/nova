@@ -23,14 +23,12 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.common.nova_system import SYSTEM_DATABASE
 from app.common.sql_guard import split_sql_statements, strip_sql_comments
 from app.modules.access_control.role_activation import (
     RoleActivationError,
     RoleAssignments,
     role_activation_service,
 )
-from app.sql_frontend.session_functions import QueryCorrelationSession
 
 
 async def activate_client_role(
@@ -147,7 +145,6 @@ class SessionState:
     item, so this holds only what the current command set actually needs.
     """
 
-    correlation: QueryCorrelationSession = field(default_factory=QueryCorrelationSession)
     database: str | None = None
     principal: str | None = None
     assigned_roles: tuple[str, ...] = ()
@@ -380,18 +377,6 @@ def substitute_user_variables(
     substituted: list[str] = []
     unknown: list[str] = []
 
-    stage_ends: dict[int, int] = {}
-    if stage_names is None and "@" in statement:
-        from app.sql_frontend.parser import parse_statement
-        from app.sql_frontend.stages import stage_view
-
-        try:
-            parsed = parse_statement(statement)
-            stage_ends = {ref.start: ref.end for ref in stage_view(parsed).stage_refs}
-        except ValueError:
-            # Execution rejects invalid input; substitution cannot guess a stage span.
-            pass
-
     index = 0
     length = len(statement)
     while index < length:
@@ -434,22 +419,10 @@ def substitute_user_variables(
             if match:
                 name = match.group("name").lower()
                 if stage_names is not None and name in stage_names:
-                    # On the LakeSpace engine the gateway named the statement's
-                    # stages (:func:`gateway_stage_names`); the stage wins.
+                    # The gateway named the statement's stages
+                    # (:func:`gateway_stage_names`); the stage wins.
                     out.append(statement[index : match.end()])
                     index = match.end()
-                    continue
-                if index in stage_ends:
-                    # ``@stage1`` in ``FROM``/``LIST``/``JOIN``/``INTO`` position,
-                    # or any dotted/slashed ``@stage1.data.csv``: leave it for the
-                    # dialect engine, which is the only thing that can resolve it.
-                    # The stage wins even when a session variable has the same
-                    # name, because this is the same classification the engine is
-                    # about to apply and a substitution here would change what it
-                    # sees.
-                    end = stage_ends[index]
-                    out.append(statement[index:end])
-                    index = end
                     continue
                 if name in session.user_variables:
                     out.append(session.user_variables[name])
@@ -488,10 +461,6 @@ async def gateway_stage_names(
     """
     analyze = getattr(connection, "analyze", None)
     if analyze is None:
-        return None
-    from app.sql_frontend.engine import current_engine
-
-    if not current_engine().analyzes_statements:
         return None
     if not any(
         m.group("name").lower() in session.user_variables
@@ -703,7 +672,7 @@ def is_show_databases(statement: str) -> bool:
 #: Database names the client must never see. The system database holds the
 #: product's own configuration and audit tables; ``information_schema``,
 #: ``sys`` and ``_statistics_`` are engine internals the HTTP API already hides.
-HIDDEN_DATABASES = frozenset({SYSTEM_DATABASE, "information_schema", "sys", "_statistics_"})
+HIDDEN_DATABASES = frozenset({"NOVA_SYSTEM", "information_schema", "sys", "_statistics_"})
 
 
 # ── Prepared statements ────────────────────────────────────────────────────

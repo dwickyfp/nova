@@ -129,9 +129,9 @@ async def build_workload(role: str, client: aioredis.Redis) -> Workload:
 
         return MaintenanceWorker()
     if role == "task":
-        from app.common.nova_system import init_task_orchestration
+        from app.common.setup_state import probe_control_metadata
 
-        await init_task_orchestration()
+        await probe_control_metadata()
         return build_worker_service(client)
     if role == "ingestion":
         from app.modules.migration.job_worker import MigrationJobWorker

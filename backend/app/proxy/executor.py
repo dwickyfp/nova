@@ -34,12 +34,12 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from app.common.sql_cpu import run_sql_cpu
 from app.common.sql_guard import redact_sql_credentials, strip_sql_comments
 from app.core import metadata_scope
 from app.core.config import settings
 from app.modules.access_control.role_activation import RoleActivationError
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
-from app.modules.assistant.tools.policy import is_allowed_statement
 from app.modules.query.admission import (
     REFUSAL,
     QueryCapacityError,
@@ -98,8 +98,6 @@ from app.proxy.session import (
     transaction_control,
     unquote_literal,
 )
-from app.sql_frontend.parser import run_sql_cpu
-from app.sql_frontend.session_functions import CORRELATION_SESSION
 
 logger = logging.getLogger(__name__)
 
@@ -139,14 +137,10 @@ def _session_setting(sql: str) -> bool:
     return bool(_SESSION_SETTING.match(text)) and ";" not in text.rstrip(";")
 
 
-def _reads_only(sql: str) -> bool:
-    """True when a StarRocks statement reads or only shapes the connection."""
-    return _session_setting(sql) or is_allowed_statement(sql)
-
-
 async def _session_read(sql: str, connection) -> bool:
+    """True when the engine analyses ``sql`` as exactly one read."""
     if not _runs_its_own_statements(connection):
-        return is_allowed_statement(sql)
+        return False
     from app.modules.assistant.tools.policy import classify_analysis
 
     try:
@@ -477,15 +471,11 @@ class ProxyQueryExecutor:
         session_id: str | None = None,
     ) -> None:
         """Run one ``COM_QUERY`` payload, writing each response to ``sink``."""
-        from app.sql_frontend.parser import parsing_scope
-
         # Metadata-backed statements (tasks, streams) run as this connection's
         # user, as an HTTP request does; without one valid role nothing is bound
         # and they fail closed.
         actor = self._metadata_actor(username, session_id)
-        with parsing_scope(), (
-            metadata_scope.acting_as_sync(actor) if actor else contextlib.nullcontext()
-        ):
+        with metadata_scope.acting_as_sync(actor) if actor else contextlib.nullcontext():
             await self._execute(
                 sql, sink, username=username, connection=connection, session_id=session_id
             )
@@ -740,10 +730,7 @@ class ProxyQueryExecutor:
         catalog = external_catalog(self._session.database)
         if catalog is None:
             return None
-        if not _runs_its_own_statements(connection):
-            allowed = _reads_only(statement)
-        else:
-            allowed = _session_setting(statement) or await _session_read(statement, connection)
+        allowed = _session_setting(statement) or await _session_read(statement, connection)
         if allowed:
             return None
         await self._audit_notebook_refusal(username, session_id, catalog)
@@ -817,7 +804,7 @@ class ProxyQueryExecutor:
         A MySQL server announces a prepared query's columns before it runs;
         clients that bind results at prepare time depend on it. The statement is
         wrapped in ``SELECT * … LIMIT 0`` and run through the same governed path
-        (guard, role, Ranger, audit) as any other statement, so no rows are read
+        (guard, role, the gateway, audit) as any other statement, so no rows are read
         and no rows are read. Anything that is not a plain read, or that the
         wrapper cannot express, returns ``[]`` and the columns arrive with the
         execute response as before.
@@ -942,7 +929,6 @@ class ProxyQueryExecutor:
             row_limit=row_limit,
             row_filter=_visible_database if hide_databases else None,
         )
-        correlation_token = CORRELATION_SESSION.set(self._session.correlation)
         try:
             # A MySQL client has no confirmation exchange: the statement the user
             # sent is the explicit request, as with any MySQL server. The guard,
@@ -973,8 +959,6 @@ class ProxyQueryExecutor:
             # carry engine detail, so it is logged and the client gets 1064.
             logger.exception("Proxy query execution failed")
             results = [QueryResult(error=f"Query execution failed: {type(exc).__name__}")]
-        finally:
-            CORRELATION_SESSION.reset(correlation_token)
         part = self._to_wire(results[-1:], row_limit=row_limit or None)
         control = transaction_control(sql)
         if control == "end":
@@ -1075,7 +1059,6 @@ class ProxyQueryExecutor:
     ) -> WireResult:
         stage_names = await gateway_stage_names(expression, self._session, connection)
         expression = substitute_user_variables(expression, self._session, stage_names).sql
-        token = CORRELATION_SESSION.set(self._session.correlation)
         try:
             results = await query_service.execute_statements(
                 source="mysql_proxy",
@@ -1127,8 +1110,6 @@ class ProxyQueryExecutor:
             return WireResult()
         except Exception as exc:
             return WireResult(error=f"User-variable assignment failed: {type(exc).__name__}")
-        finally:
-            CORRELATION_SESSION.reset(token)
 
     async def _assign_engine_variable(
         self, name: str, expression: str, *, username: str, connection, session_id: str | None

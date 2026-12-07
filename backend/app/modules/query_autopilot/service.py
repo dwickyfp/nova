@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
 from app.core.redis import session_store
@@ -13,7 +14,6 @@ from app.modules.access_control.security_context import SecurityContext
 from app.modules.query_autopilot.actions import (
     GATEWAY_RECOMMENDATIONS,
     action_sql,
-    native_structure,
     require_native_action,
     require_native_apply,
 )
@@ -25,6 +25,7 @@ from app.modules.query_autopilot.engine_state import (
     compensation_sql,
     inspect_object,
     object_name,
+    quote_path,
     resource_group_state,
     wait_ready,
 )
@@ -61,12 +62,6 @@ from app.modules.query_autopilot.runtime import (
     current_policy_revision,
     validate_policy_revision,
     worker_sql,
-)
-from app.sql_frontend.autopilot import (
-    clone_materialized_view,
-    deterministic_order,
-    map_snapshot,
-    quote_path,
 )
 
 
@@ -191,9 +186,8 @@ class AutopilotService:
                 policy_revision=revision,
             )
             async with self.sql.connection(scope, session_id=user["session_id"]) as connection:
-                from app.sql_frontend.engine import current_engine
 
-                if value.enabled and current_engine().signs_in_by_identity:
+                if value.enabled:
                     await connection.check_autopilot_sandbox(
                         value.execution_principal, value.execution_role, value.sandbox_database,
                     )
@@ -228,14 +222,13 @@ class AutopilotService:
         caller_scope: Scope | None = None,
     ) -> tuple[str, ...]:
         statements = action_sql(candidate, targets=targets, sample_sql=sample_sql)
-        if native_structure():
-            async with self.sql.connection(caller_scope or candidate.scope,
-                                           session_id=session_id) as caller:
-                for statement in statements:
-                    result = await caller.analyze(statement)
-                    if (result.error or len(result.statements) != 1
-                            or result.statements[0].error):
-                        raise ValueError("action_unsupported_by_native_engine")
+        async with self.sql.connection(caller_scope or candidate.scope,
+                                       session_id=session_id) as caller:
+            for statement in statements:
+                result = await caller.analyze(statement)
+                if (result.error or len(result.statements) != 1
+                        or result.statements[0].error):
+                    raise ValueError("action_unsupported_by_native_engine")
         return statements
 
     async def save_candidate(self, candidate: Candidate, user: dict) -> Candidate:
@@ -282,21 +275,17 @@ class AutopilotService:
             "DESTRUCTIVE",
             "SECURITY_POLICY",
         }
-        if native_structure():
-            # A LakeSpace recommendation is a gateway statement; the caller's
-            # session analyzes it before it is saved.
-            unchecked -= GATEWAY_RECOMMENDATIONS
+        # A LakeSpace recommendation is a gateway statement; the caller's
+        # session analyzes it before it is saved.
+        unchecked -= GATEWAY_RECOMMENDATIONS
         if candidate.kind not in unchecked:
-            if native_structure():
-                caller = SecurityContext.from_session(user, database=candidate.scope.database)
-                scope = candidate.scope.model_copy(update={
-                    "principal": caller.principal, "active_role": caller.active_role,
-                    "security_context_version": caller.security_context_version,
-                })
-                await self.validated_actions(candidate, session_id=user["session_id"],
-                                             caller_scope=scope)
-            else:
-                action_sql(candidate)
+            caller = SecurityContext.from_session(user, database=candidate.scope.database)
+            scope = candidate.scope.model_copy(update={
+                "principal": caller.principal, "active_role": caller.active_role,
+                "security_context_version": caller.security_context_version,
+            })
+            await self.validated_actions(candidate, session_id=user["session_id"],
+                                         caller_scope=scope)
         elif candidate.kind in {"PLAN_BASELINE", "NATIVE_FEEDBACK"} and candidate.parameters:
             raise ValueError("unexpected_candidate_parameters")
         elif candidate.kind == "MATERIALIZED_VIEW":
@@ -467,7 +456,7 @@ class AutopilotService:
         identifiers = candidate.evidence_ids
         if candidate.kind in {"MATERIALIZED_VIEW", "REFRESH_POLICY"}:
             enrollment = await self.repo.get("enrollments", candidate.enrollment_id)
-            reference = (enrollment or {}).get("ranger_acceptance_ref")
+            reference = (enrollment or {}).get("policy_acceptance_ref")
             if reference and reference not in identifiers:
                 identifiers = (*identifiers, reference)
         return identifiers
@@ -670,7 +659,6 @@ class AutopilotService:
     async def enrich(self, bound: list[tuple[Enrollment, dict]] | None = None) -> None:
         # A bounded sweep lets the next scheduler tick make progress without
         # turning every user statement into a diagnostic replay.
-        from app.sql_frontend.engine import current_engine
 
         families = bound if bound is not None else await self.discovery_batch("enrich", limit=4)
         for enrollment, family in families:
@@ -680,7 +668,7 @@ class AutopilotService:
                 minutes=5
             ):
                 continue
-            if bound is None and current_engine().signs_in_by_identity:
+            if bound is None:
                 policy = await self.policy()
                 if policy.collection_enabled:
                     job_id = "enrich:" + digest([enrollment.id, enrollment.version,
@@ -752,16 +740,9 @@ class AutopilotService:
                             enrollment.production_resource_group,
                             connection,
                         )
-                    from app.sql_frontend.autopilot import materialized_view_shape
-
-                    if native_structure():
-                        structure = await connection.autopilot_structure(sample)
-                        from app.sql_frontend.autopilot import MVShape
-
-                        mv = MVShape(structure.aggregate, None if structure.aggregate
-                                     else "grouped_aggregate_required")
-                    else:
-                        mv = materialized_view_shape(sample)
+                    structure = await connection.autopilot_structure(sample)
+                    mv_eligible = bool(structure.aggregate)
+                    mv_reason = None if mv_eligible else "grouped_aggregate_required"
                     # Exact canonical shapes have compatible grouping and
                     # predicates. Different shapes require separate proof.
                     replay_records = await self.repo.page(
@@ -790,10 +771,10 @@ class AutopilotService:
                         expires_at=utcnow() + timedelta(hours=24),
                         summary={
                             "facts": {
-                                "mv_eligible": mv.eligible,
+                                "mv_eligible": mv_eligible,
                                 "compatible_aggregates": compatible,
                             },
-                            "reason": mv.reason,
+                            "reason": mv_reason,
                         },
                     )
                     await self.repo.put(
@@ -935,7 +916,7 @@ class AutopilotService:
         run is refused here, before anyone is shown it. A refused
         recommendation is blocked with the reason; nothing is executed.
         """
-        if candidate.kind not in GATEWAY_RECOMMENDATIONS or not native_structure():
+        if candidate.kind not in GATEWAY_RECOMMENDATIONS:
             return {"state": "BLOCKED", "reason": "unsupported_operation"}
         if candidate.state != State.PROPOSED:
             return {"state": "COMPLETED", "reason": "recommendation_already_decided"}
@@ -1002,22 +983,15 @@ class AutopilotService:
             )
             control_sql = await self.sample(control_candidate)
             structures = {}
-            if native_structure():
-                async with self.sql.connection(candidate.scope) as source:
-                    for is_control, statement in [(False, original), (True, control_sql)]:
-                        structures[is_control] = await source.autopilot_structure(
-                            statement, mapping=enrollment.table_mapping,
-                            sandbox=enrollment.sandbox_database,
-                        )
-                replay, control = structures[False].replay, structures[True].replay
-                if not replay or not control:
-                    raise ValueError("gateway_snapshot_mapping_unavailable")
-            else:
-                replay, control = (
-                    map_snapshot(statement, enrollment.table_mapping, candidate.scope.database,
-                                 enrollment.sandbox_database)
-                    for statement in (original, control_sql)
-                )
+            async with self.sql.connection(candidate.scope) as source:
+                for is_control, statement in [(False, original), (True, control_sql)]:
+                    structures[is_control] = await source.autopilot_structure(
+                        statement, mapping=enrollment.table_mapping,
+                        sandbox=enrollment.sandbox_database,
+                    )
+            replay, control = structures[False].replay, structures[True].replay
+            if not replay or not control:
+                raise ValueError("gateway_snapshot_mapping_unavailable")
             sandbox = Scope(
                 principal=enrollment.execution_principal,
                 active_role=enrollment.execution_role,
@@ -1026,7 +1000,7 @@ class AutopilotService:
                 policy_revision=candidate.scope.policy_revision,
             )
             targets = tuple(enrollment.table_mapping[t] for t in candidate.targets)
-            if native_structure() and candidate.kind == "MATERIALIZED_VIEW":
+            if candidate.kind == "MATERIALIZED_VIEW":
                 return await self.dynamic_table_experiment(
                     candidate, enrollment, policy, job, sandbox=sandbox, targets=targets,
                     original=original, replay=replay, control=control, structures=structures,
@@ -1103,85 +1077,10 @@ class AutopilotService:
                 plans = {}
                 trial_ownership: dict[str, Any] = {}
                 if candidate.kind == "REFRESH_POLICY":
-                    await self.sql.execute(
-                        "EXPLAIN " + original,
-                        candidate.scope,
-                        connection=source_conn,
-                        category="diagnostic",
-                    )
-                    refresh_source = await self.owned_refresh_object(
-                        candidate, candidate.scope, source_conn
-                    )
-                    definition = await self.sql.execute(
-                        f"SHOW CREATE MATERIALIZED VIEW {quote_path(candidate.scope.database)}."
-                        f"`{object_name(candidate)}`",
-                        candidate.scope,
-                        connection=source_conn,
-                        category="diagnostic",
-                    )
-                    if (
-                        definition.truncated
-                        or len(definition.rows) != 1
-                        or len(definition.rows[0]) < 2
-                    ):
-                        raise ValueError("materialized_view_definition_unavailable")
-                    create = clone_materialized_view(
-                        definition.rows[0][1],
-                        object_name(trial_candidate),
-                        enrollment.table_mapping,
-                        candidate.scope.database,
-                        enrollment.sandbox_database,
-                    )
-                    inspection = trial_candidate.model_copy(
-                        update={
-                            "kind": ActionKind.MATERIALIZED_VIEW,
-                            "targets": targets,
-                            "parameters": {"name": object_name(trial_candidate)},
-                        }
-                    )
-                    if (await inspect_object(self.sql, inspection, sandbox, connection)).exists:
-                        raise ValueError("sandbox_object_already_exists_requires_reconciliation")
-                    setup_intent = {
-                        "id": job["id"],
-                        "candidate_id": candidate.id,
-                        "state": "APPLYING",
-                        "target": "sandbox",
-                        "kind": candidate.kind,
-                        "enrollment_binding": digest(enrollment.model_dump(mode="json")),
-                        "refresh_source": asdict(refresh_source),
-                        "statement_digests": [digest(create)],
-                    }
-                    await self.repo.put(
-                        "experiments",
-                        job["id"],
-                        setup_intent,
-                        family_id=candidate.family_id,
-                        cohort_id=candidate.scope.cohort_id,
-                        state="APPLYING",
-                    )
-                    await self.sql.execute(
-                        create, sandbox, connection=connection, category="experiment"
-                    )
-                    await self.sql.execute(
-                        f"REFRESH MATERIALIZED VIEW `{object_name(inspection)}` WITH SYNC MODE",
-                        sandbox,
-                        connection=connection,
-                        category="experiment",
-                    )
-                    owned = await wait_ready(self.sql, inspection, sandbox, connection)
-                    trial_ownership.update(candidate=inspection, state=owned)
-                    await self.repo.put(
-                        "experiments",
-                        job["id"],
-                        {
-                            **setup_intent,
-                            "state": "APPLIED",
-                            "owned_object": asdict(owned),
-                            "trial_candidate": inspection.model_dump(mode="json"),
-                        },
-                        family_id=candidate.family_id,
-                        cohort_id=candidate.scope.cohort_id,
-                        state="APPLIED",
+                    # A refresh-policy trial clones the materialized view into the
+                    # sandbox, which the LakeSpace engine cannot do.
+                    raise ValueError(
+                        "LakeSpace does not support cloning a materialized view with SHOW CREATE"
                     )
 
                 async def revalidate():
@@ -1247,9 +1146,7 @@ class AutopilotService:
                     proof = prove_result(
                         result.rows,
                         result.column_types,
-                        ordered=(structures[is_control].ordered(result.columns, result.rows)
-                                 if structures else deterministic_order(
-                                     statement, result.columns, result.rows)),
+                        ordered=structures[is_control].ordered(result.columns, result.rows),
                         max_rows=enrollment.budget.max_result_rows,
                         max_bytes=enrollment.budget.max_result_bytes,
                         truncated=result.truncated,
@@ -1391,22 +1288,22 @@ class AutopilotService:
                 async def rewrite():
                     nonlocal candidate
                     from app.modules.query_autopilot.acceptance import (
-                        collect_ranger_acceptance,
-                        ranger_acceptance_reason,
+                        collect_policy_acceptance,
+                        policy_acceptance_reason,
                     )
 
                     acceptance = (
-                        await self.repo.get("evidence", enrollment.ranger_acceptance_ref)
-                        if enrollment.ranger_acceptance_ref else None
+                        await self.repo.get("evidence", enrollment.policy_acceptance_ref)
+                        if enrollment.policy_acceptance_ref else None
                     )
-                    if acceptance is None and not enrollment.ranger_acceptance_ref:
+                    if acceptance is None and not enrollment.policy_acceptance_ref:
                         for identifier in reversed(candidate.evidence_ids):
                             value = await self.repo.get("evidence", identifier)
-                            if value and value.get("kind") == "ranger_acceptance":
+                            if value and value.get("kind") == "policy_acceptance":
                                 acceptance = value
                                 break
-                    if acceptance is None and not enrollment.ranger_acceptance_ref:
-                        proof = await collect_ranger_acceptance(
+                    if acceptance is None and not enrollment.policy_acceptance_ref:
+                        proof = await collect_policy_acceptance(
                             self.sql, self.repo, trial_ownership["candidate"], enrollment,
                             replay, sandbox, connection, trial_ownership["state"],
                         )
@@ -1418,7 +1315,7 @@ class AutopilotService:
                             "evidence_digest": await self.evidence_digest(candidate),
                         })
                         await self._candidate(candidate)
-                    reason = ranger_acceptance_reason(
+                    reason = policy_acceptance_reason(
                         acceptance, candidate.scope, enrollment.snapshot_id, replay, utcnow(),
                         family_id=candidate.family_id, execution_scope=sandbox,
                         snapshot_state=await snapshot(),
@@ -1545,7 +1442,7 @@ class AutopilotService:
             reason = str(exc) if str(exc) in {
                 "sandbox_resource_baseline_differs_from_production",
                 "production_resource_group_unavailable",
-                "ranger_policy_revision_unavailable", "ranger_policy_revision_changed",
+                "policy_revision_unavailable", "policy_revision_changed",
             } else "experiment_identity_evidence_or_engine_unavailable"
             await self._candidate(
                 transition(
@@ -1888,7 +1785,7 @@ class AutopilotService:
         authorized = bool(
             session
             and session.get("username") == job["actor"]
-            and session.get("active_role") == "ACCOUNTADMIN"
+            and roles.is_account_admin(session.get("active_role"))
             and session.get("security_context_version") == job["actor_version"]
         )
         automatic = job.get("automatic") is True
@@ -2132,7 +2029,7 @@ class AutopilotService:
                 if not action or not job.get("actor_session_id") or (
                     action.get("actor") != job.get("actor")
                     or action.get("actor_role") != job.get("actor_role")
-                    or job.get("actor_role") != "ACCOUNTADMIN"
+                    or not roles.is_account_admin(job.get("actor_role"))
                     or action.get("actor_version") != job.get("actor_version")
                 ):
                     raise AuthorizationUnavailable("verification_owner_identity_unavailable")
@@ -2488,7 +2385,7 @@ class AutopilotService:
                 for key, item in value.items():
                     if key == "evidence_ids" and isinstance(item, (list, tuple)):
                         protected.update(x for x in item if isinstance(x, str))
-                    elif key in {"sample_id", "ranger_acceptance_ref"} and isinstance(item, str):
+                    elif key in {"sample_id", "policy_acceptance_ref"} and isinstance(item, str):
                         protected.add(item)
                     else:
                         references(item)

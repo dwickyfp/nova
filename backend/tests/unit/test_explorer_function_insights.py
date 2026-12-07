@@ -1,12 +1,14 @@
 """Frame 04p: a function's statements, Used in and Callable by, as the caller sees them."""
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 
 from app.modules.explorer import function_usage
 from app.modules.explorer.function_usage import calls_function, function_grants, popularity_level
 from app.modules.explorer.schemas import UsedInItem
+from tests.unit.policy_store_grants import grant
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 
@@ -38,51 +40,20 @@ def test_popularity_is_the_quartile_among_the_databases_functions():
     assert popularity_level(5, []) == 4
 
 
-def test_grants_come_from_function_policies_only():
-    policies = [
-        {
-            "policyType": 0,
-            "resources": {
-                "database": {"values": ["sales_db"]},
-                "function": {"values": ["net_revenue"]},
-            },
-            "policyItems": [{"roles": ["FINANCE"], "accesses": [{"type": "usage"}]}],
-            "createdBy": "sara",
-        },
-        {
-            "policyType": 0,
-            "resources": {"database": {"values": ["sales_*"]}, "function": {"values": ["*"]}},
-            "policyItems": [
-                {
-                    "roles": ["ANALYST"],
-                    "accesses": [{"type": "usage"}, {"type": "drop", "isAllowed": False}],
-                }
-            ],
-        },
-        # A table policy, a disabled one and another database do not cover it.
-        {
-            "policyType": 0,
-            "resources": {"database": {"values": ["sales_db"]}, "table": {"values": ["*"]}},
-            "policyItems": [{"roles": ["SALES_READ"], "accesses": [{"type": "select"}]}],
-        },
-        {
-            "policyType": 0,
-            "isEnabled": False,
-            "resources": {"database": {"values": ["sales_db"]}, "function": {"values": ["*"]}},
-            "policyItems": [{"roles": ["INTERN"], "accesses": [{"type": "usage"}]}],
-        },
-        {
-            "policyType": 0,
-            "resources": {"database": {"values": ["finance_db"]}, "function": {"values": ["*"]}},
-            "policyItems": [{"roles": ["AUDIT"], "accesses": [{"type": "usage"}]}],
-        },
+def test_grants_come_from_function_grants_only():
+    grants = [
+        grant("USAGE", "FUNCTION", "lake", "sales_db", "net_revenue", grantee="finance"),
+        grant("USAGE", "ALL FUNCTION", "lake", "sales_db", grantee="analyst"),
+        # A table grant, another function and another schema do not cover it.
+        grant("SELECT", "ALL TABLE", "lake", "sales_db", grantee="sales_read"),
+        grant("USAGE", "FUNCTION", "lake", "sales_db", "gross_margin", grantee="other"),
+        grant("USAGE", "ALL FUNCTION", "lake", "hr_db", grantee="hr"),
     ]
-    grants = function_grants(policies, "sales_db", "net_revenue")
-    assert [(g.role, g.privileges, g.how) for g in grants] == [
-        ("ANALYST", ["USAGE"], "Database rule"),
-        ("FINANCE", ["USAGE"], "Direct grant"),
+    found = function_grants(grants, "sales_db", "net_revenue")
+    assert [(g.role, g.privileges, g.how) for g in found] == [
+        ("analyst", ["USAGE"], "Database rule"),
+        ("finance", ["USAGE"], "Direct grant"),
     ]
-    assert grants[1].granted_by == "sara"
 
 
 async def test_insights_count_the_callers_statements_by_day(monkeypatch):
@@ -158,30 +129,23 @@ async def test_function_access_shows_others_roles_only_to_a_security_admin(monke
     from app.modules.access_control.service import access_control_service
     from app.modules.explorer import access
 
-    policies = [
-        {
-            "policyType": 0,
-            "resources": {"database": {"values": ["sales_db"]}, "function": {"values": ["*"]}},
-            "policyItems": [{"roles": ["ANALYST", "FINANCE"], "accesses": [{"type": "usage"}]}],
-        }
-    ]
-
-    async def listed():
-        return policies
-
-    monkeypatch.setattr(access_control_service, "list_managed_policies", listed)
+    listed = AsyncMock(return_value=[
+        grant("USAGE", "ALL FUNCTION", "lake", "sales_db", grantee=role)
+        for role in ("analyst", "finance")])
+    monkeypatch.setattr(access_control_service, "visible_grants", listed)
     monkeypatch.setattr(
         access, "_is_security_admin", lambda user: user["active_role"] == "SECURITYADMIN"
     )
-    own = await function_usage.function_access(
-        {"active_role": "ANALYST"}, "sales_db", "net_revenue"
-    )
-    assert (own.scope, [g.role for g in own.grants]) == ("own", ["ANALYST"])
-    every = await function_usage.function_access(
-        {"active_role": "SECURITYADMIN"}, "sales_db", "net_revenue"
-    )
-    assert (every.scope, [g.role for g in every.grants]) == ("all", ["ANALYST", "FINANCE"])
 
+    def user(role):
+        return {"username": "ana", "active_role": role, "assigned_roles": [role],
+                "session_id": "s1", "security_context_version": 1}
+
+    own = await function_usage.function_access(user("ANALYST"), "sales_db", "net_revenue")
+    assert (own.scope, [g.role for g in own.grants]) == ("own", ["analyst"])
+    every = await function_usage.function_access(user("SECURITYADMIN"), "sales_db",
+                                                 "net_revenue")
+    assert (every.scope, [g.role for g in every.grants]) == ("all", ["analyst", "finance"])
 
 def test_language_comes_from_the_function_properties():
     from app.modules.explorer.function_usage import function_language

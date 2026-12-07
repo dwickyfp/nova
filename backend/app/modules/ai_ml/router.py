@@ -24,6 +24,7 @@ per-request guard remains the authoritative check.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.metadata_actors import session_actor
 from app.common.ssrf_guard import BlockedEndpointError, resolve_and_validate_url
@@ -283,13 +284,16 @@ async def list_stage_embedding_roles(provider_id: str, user: dict = require_admi
 async def set_stage_embedding_role(
     provider_id: str, body: StageEmbeddingAllowance, user: dict = require_admin,
 ):
-    from app.integrations.ranger.client import ranger_client
+    from app.modules.access_control.service import access_control_service
 
     if body.role.upper() in {"DEFAULT", "NONE", "ALL"}:
         raise HTTPException(status_code=422, detail="Choose one named role")
-    if body.allowed and await ranger_client.get_role(body.role) is None:
-        raise HTTPException(status_code=404, detail="Role is unavailable")
     actor = actor_for(user)
+    if body.allowed and not any(
+        roles.is_role(role["name"], body.role)
+        for role in await access_control_service.list_roles(actor)
+    ):
+        raise HTTPException(status_code=404, detail="Role is unavailable")
     found = await stage_embedding.change_allowance(
         provider_id, body.role, actor, allow=body.allowed,
     )
@@ -319,7 +323,7 @@ async def test_connection(
         api_key=body.api_key,
         # Only administrators can save a provider, so only they may probe the
         # local network; everyone else keeps the public-only check.
-        allow_private_network=user.get("active_role") in ADMIN_ROLES,
+        allow_private_network=roles.is_any_role(user.get("active_role"), ADMIN_ROLES),
     )
     return TestConnectionResponse(**result)
 

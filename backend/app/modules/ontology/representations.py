@@ -72,7 +72,7 @@ class SemanticViewCatalog:
     async def visible(self, view_id: str, user: dict) -> bool:
         """Whether ``user`` may see the view, briefly reused for ontology reports.
 
-        Each check asks Ranger and plans a query on the caller's connection, so
+        Each check asks the gateway and plans a query on the caller's connection, so
         the Overview and meaning checks reuse an answer for the catalog
         visibility TTL. The key covers the caller's principal, active role and
         security-context version, every managed access change, and the view's

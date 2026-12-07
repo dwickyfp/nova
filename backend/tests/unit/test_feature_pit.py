@@ -8,6 +8,7 @@ from app.modules.intelligence.feature_pit import (
     TrainingRelation,
     compile_training_set,
 )
+from tests.unit.single_engine import starrocks_path
 
 LABELS = TrainingRelation(
     relation="commerce.labels",
@@ -158,6 +159,7 @@ def test_every_view_is_checked_and_gateway_names_must_be_plain():
         compile_training_query(LABELS, [spaced], gateway=True)
 
 
+@starrocks_path
 def test_the_database_to_select_follows_the_engine(monkeypatch):
     from types import SimpleNamespace
 

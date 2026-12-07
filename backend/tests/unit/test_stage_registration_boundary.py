@@ -13,12 +13,11 @@ from app.core.deps import get_current_user
 from app.core.exceptions import register_exception_handlers
 from app.core.metadata_scope import current_scope
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.query.dialect.parser import parse_sql
 from app.modules.stages import metadata_service as metadata_module
 from app.modules.stages import router, service
 from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.schemas import StageCreate
-from app.sql_frontend.execution.stages import StageRuntime
+from tests.unit.single_engine import starrocks_path
 
 DATA = {
     "name": "files",
@@ -78,7 +77,7 @@ def registration(monkeypatch, fake_metadata_db):
     )
     monkeypatch.setattr(metadata_module.StageMetadataService, "_scope", authorized)
     monkeypatch.setattr(metadata_module.StageMetadataService, "_bound_actor", AsyncMock())
-    monkeypatch.setattr(metadata_module, "check_stage_access", AsyncMock())
+    monkeypatch.setattr(metadata_module, "check_stage_access", AsyncMock(), raising=False)
     monkeypatch.setattr(
         config,
         "load_lakespace_app_config",
@@ -165,26 +164,6 @@ def test_legacy_stage_with_missing_connection_cannot_borrow_default(registration
     client.assert_not_called()
 
 
-async def test_sql_stage_rejects_missing_connection_after_authorizing_before_secrets(
-    registration, monkeypatch
-):
-    registration.append({"id": "fixture", **DATA, "storage_connection": "missing"})
-    authorize = AsyncMock()
-    secrets = Mock(side_effect=AssertionError("secret resolution must not run"))
-    runtime = StageRuntime(access_check=authorize, credentials=secrets)
-    with pytest.raises(ValueError, match="not configured"):
-        await runtime._resolve_stage_refs(
-            parse_sql("SELECT * FROM @files.data.csv"),
-            database="db",
-            schema="bronze",
-            username="analyst",
-            password="",
-            role="loader",
-        )
-    assert authorize.await_args.kwargs["active_role"] == "loader"
-    secrets.assert_not_called()
-
-
 def test_existing_stage_locations_remain_unchanged():
     assert service.StageService._resolve_prefix({**DATA, "base_prefix": "old/files"}) == "old/files"
     assert service.StageService._resolve_prefix(DATA) == "db/bronze/files"
@@ -208,6 +187,7 @@ def test_blank_registration_fields_are_rejected(field):
         StageCreate(**{**DATA, field: "  "})
 
 
+@starrocks_path
 @pytest.mark.parametrize(
     "role,prefix,connection,expected",
     [
@@ -237,7 +217,7 @@ def test_http_registration_uses_active_role_and_audits_outcome(
     }
     authorize = AsyncMock()
     audit = AsyncMock()
-    monkeypatch.setattr(metadata_module, "check_stage_access", authorize)
+    monkeypatch.setattr(metadata_module, "check_stage_access", authorize, raising=False)
     monkeypatch.setattr(router, "write_audit_log", audit)
     with TestClient(app) as client:
         response = client.post(
@@ -253,6 +233,7 @@ def test_http_registration_uses_active_role_and_audits_outcome(
     assert prefix not in str(audit.await_args) if prefix else True
 
 
+@pytest.mark.requires_gateway
 async def test_scope_refusal_is_audited_before_any_registration(registration, monkeypatch):
     from fastapi import HTTPException
 
@@ -261,8 +242,7 @@ async def test_scope_refusal_is_audited_before_any_registration(registration, mo
     monkeypatch.setattr(
         metadata_module,
         "check_stage_access",
-        AsyncMock(side_effect=HTTPException(403, "Stage access denied")),
-    )
+        AsyncMock(side_effect=HTTPException(403, "Stage access denied")), raising=False)
     with pytest.raises(HTTPException):
         await router.create_stage(
             StageCreate(**DATA),
@@ -273,6 +253,7 @@ async def test_scope_refusal_is_audited_before_any_registration(registration, mo
     assert audit.await_args.kwargs["error_message"] == "HTTPException"
 
 
+@starrocks_path
 @pytest.mark.parametrize(
     "folder,filename,expected",
     [

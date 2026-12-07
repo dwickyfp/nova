@@ -1,9 +1,9 @@
 """W2 exit: the first SELECT from Studio and Dataviz runs end to end on LakeSpace.
 
 Starts the ``lakespace-gateway`` binary (engine/crates/lakespace-gateway) on loopback
-with one Parquet table under a static policy, selects the LakeSpace engine the
-way a deployment does (``LAKESPACE_ENGINE=nova`` with the gateway location and the
-assertion key, read by ``current_engine()``), and drives:
+with one Parquet table under a static policy, configures the engine the way a
+deployment does (the gateway location and the assertion key, read by
+``current_engine()``), and drives:
 
 * Studio's query path: ``QueryService.execute`` (parse, bind through the
   engine's catalog, plan, execute on the caller's own engine session);
@@ -283,7 +283,6 @@ def nova(gateway: str, monkeypatch) -> Iterator[LakeSpaceEngine]:
     from app.core.config import settings
 
     raw = KEY.private_key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "nova")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", f"grpc://{gateway}")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_TIMEOUT_SECONDS", 10.0)
     monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", KEY.kid)
@@ -394,8 +393,8 @@ async def test_dataviz_reads_through_one_held_session_on_nova(nova, audited) -> 
         assert len(nova.opened) == opened_for_request  # both ran on the held session
     assert first.rows == [["eng", "ana"], ["eng", "bo"]]
     assert second.rows == [[2]]
-    schema = current_engine().output_schema(first)
-    assert [(column.name, column.data_type) for column in schema] == [
+    # The gateway names the output columns and their LakeSpace types.
+    assert list(zip(first.columns, first.column_types, strict=True)) == [
         ("dept", "VARCHAR"), ("name", "VARCHAR")
     ]
 
@@ -645,8 +644,7 @@ async def test_a_request_session_is_the_callers_own_gateway_session(nova) -> Non
     assert nova.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
     # Routes whose SQL is StarRocks syntax refuse before a session opens.
     with pytest.raises(LakeSpaceException) as unsupported:
-        async for _ in get_starrocks_user_connection(alice):
-            pass
+        await get_starrocks_user_connection(alice)
     assert unsupported.value.status_code == 501
 
 

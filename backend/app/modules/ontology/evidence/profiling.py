@@ -6,7 +6,7 @@ bottom-k of a 32-bit hash of the column's distinct values (KMV, Beyer et al.
 2007): enough to estimate how much of one column's values occur in another
 without moving or keeping any value.
 
-Profiles are read with the caller's own session, so Ranger row filters and
+Profiles are read with the caller's own session, so row access policies and
 masks shape them exactly as they shape the caller's queries. Sketches are
 derived from values, so they live only in memory while joins are discovered
 and are never stored.

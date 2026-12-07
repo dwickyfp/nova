@@ -2,7 +2,7 @@ groups:
   - name: lakespace-availability
     rules:
       - alert: LakeSpaceServiceScrapeDown
-        expr: up{job=~"lakespace-backend|lakespace-query|lakespace-scheduler|lakespace-worker|lakespace-proxy|starrocks-fe|starrocks-be|redis|dependency-probe|prometheus|node-exporter"} == 0
+        expr: up{job=~"lakespace-backend|lakespace-query|lakespace-scheduler|lakespace-worker|lakespace-proxy|redis|dependency-probe|prometheus|node-exporter"} == 0
         for: 2m
         labels:
           severity: critical
@@ -125,7 +125,7 @@ groups:
           severity: warning
         annotations:
           summary: "More than 10% of task deliveries are failing"
-          description: "Inspect task outcomes and the StarRocks engine panels."
+          description: "Inspect task outcomes and the task worker logs."
 
       - alert: LakeSpaceMigrationJobIncomplete
         expr: sum(increase(lakespace_migration_worker_jobs_total{job="lakespace-worker",status=~"partial|failed|interrupted|unfinished"}[5m])) > 0
@@ -172,15 +172,6 @@ groups:
           summary: "A search index build failed"
           description: "Inspect the build outcome and index version in LakeSpace. Polling can remain healthy while an individual build fails."
 
-      - alert: LakeSpaceStarRocksQueryLatencyHigh
-        expr: max(starrocks_fe_query_latency_ms{job="starrocks-fe",quantile="0.95"}) > 5000
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "StarRocks p95 query latency is above five seconds"
-          description: "Inspect pending queries, CPU, memory, and compaction pressure."
-
       - alert: LakeSpaceDatavizQueryLatencyHigh
         expr: histogram_quantile(0.95, sum by(le) (rate(lakespace_dataviz_read_duration_seconds_bucket{job=~"lakespace-backend|lakespace-query",operation="query"}[5m]))) > 3 and sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query",operation="query"}[5m])) > 0.1
         for: 10m
@@ -188,7 +179,7 @@ groups:
           severity: warning
         annotations:
           summary: "Dataviz chart queries are above the 3 second p95 target"
-          description: "Inspect StarRocks query latency and Dataviz reads by outcome."
+          description: "Inspect gateway query latency and Dataviz reads by outcome."
 
       - alert: LakeSpaceDatavizReadFailureRateHigh
         expr: sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query",outcome=~"error|timeout"}[5m])) / clamp_min(sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query"}[5m])), 0.001) > 0.05 and sum(rate(lakespace_dataviz_reads_total{job=~"lakespace-backend|lakespace-query"}[5m])) > 0.1
@@ -207,12 +198,3 @@ groups:
         annotations:
           summary: "A scheduled dashboard export failed"
           description: "Check the task run history; a run that lost Export access is counted as unavailable, not as a failure."
-
-      - alert: LakeSpaceBEDiskCapacityHigh
-        expr: 100 * (1 - starrocks_be_disks_avail_capacity{job="starrocks-be"} / starrocks_be_disks_total_capacity{job="starrocks-be"}) > 90
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "StarRocks backend disk usage is above 90%"
-          description: "Inspect disk paths and data growth before the backend runs out of space."

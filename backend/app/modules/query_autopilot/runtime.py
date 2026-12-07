@@ -28,17 +28,16 @@ class EvidenceUnsupported(ValueError):
 
 
 async def current_policy_revision() -> str | None:
-    from app.integrations.ranger.client import ranger_client
-
+    """The policy store revision, as the acting Autopilot principal reads it."""
     try:
-        return await ranger_client.policy_revision()
+        return str(await repository.policy_revision())
     except Exception:
-        raise AuthorizationUnavailable("ranger_policy_revision_unavailable") from None
+        raise AuthorizationUnavailable("policy_revision_unavailable") from None
 
 
 async def validate_policy_revision(scope: Scope) -> None:
     if scope.policy_revision != await current_policy_revision():
-        raise AuthorizationUnavailable("ranger_policy_revision_changed")
+        raise AuthorizationUnavailable("policy_revision_changed")
 
 
 class AuthorizedSQL:
@@ -113,13 +112,10 @@ class AuthorizedSQL:
                 yield engine_session
         elif self.executor is not None:
             try:
-                if current_engine().signs_in_by_identity:
-                    binding = await self.job_binding(scope, sandbox=sandbox)
-                    connection = self.executor.autopilot_connection(binding)
-                else:
-                    connection = self.executor.owner_connection(scope.principal)
+                binding = await self.job_binding(scope, sandbox=sandbox)
+                connection = self.executor.autopilot_connection(binding)
                 async with connection as conn:
-                    if current_engine().analyzes_autopilot and not sandbox:
+                    if not sandbox:
                         await conn.select_database(scope.database)
                     yield conn
             except CredentialUnavailable:
@@ -138,9 +134,8 @@ class AuthorizedSQL:
         confirm: bool = False,
     ):
         from app.modules.query.service import query_service
-        from app.sql_frontend.engine import current_engine
 
-        if current_lease() is not None and current_engine().signs_in_by_identity:
+        if current_lease() is not None:
             sandbox = bool(getattr(connection, "sandbox_database", None))
             await self.job_binding(scope, sandbox=sandbox)
         await validate_policy_revision(scope)

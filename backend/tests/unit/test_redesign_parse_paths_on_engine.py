@@ -83,13 +83,11 @@ class Engine:
 @pytest.fixture
 def no_grammar(monkeypatch):
     """The app's grammar must not be reached on this engine."""
-    from app.sql_frontend.analysis import lineage
 
     def refuse(*_a, **_k):
         raise AssertionError("the app grammar parsed on the LakeSpace engine")
 
-    monkeypatch.setattr(chat_grants, "parse_statement", refuse)
-    monkeypatch.setattr(lineage, "statement_lineage", refuse)
+    monkeypatch.setattr(chat_grants, "parse_statement", refuse, raising=False)
 
 
 def use(monkeypatch, engine) -> None:
@@ -148,17 +146,6 @@ async def test_chat_scopes_need_a_role(monkeypatch, no_grammar) -> None:
     assert await chat_grants.scopes_as_caller(
         "query_execute", {"sql": FINANCE}, database="finance", role="", user=USER
     ) == frozenset()
-
-
-async def test_off_the_engine_the_grammar_scopes_the_call(monkeypatch) -> None:
-    class StarRocks:
-        analyzes_statements = False
-
-    use(monkeypatch, StarRocks())
-    scopes = await chat_grants.scopes_as_caller(
-        "query_execute", {"sql": "SELECT 1 FROM finance_db.gl"}, database=None,
-        role="analyst", user=USER)
-    assert scopes == {"source:finance_db@ANALYST"}
 
 
 async def test_graph_table_uses_come_from_the_engine(monkeypatch, no_grammar) -> None:

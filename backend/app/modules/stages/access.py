@@ -18,7 +18,8 @@ async def check_stage_access(
     active_role: str | None = None,
     connection: asyncmy.Connection | None = None,
 ) -> None:
-    """Fail closed unless the active StarRocks principal can access the stage scope."""
+    """Fail closed unless the active role holds the access on the stage's schema
+    (or on all tables in it), as the engine grants it."""
     if action not in {"read", "write", "delete"}:
         raise ValueError("Unknown stage action")
     database = str(stage["database_name"])
@@ -29,7 +30,7 @@ async def check_stage_access(
     from app.modules.access_control.service import access_control_service
 
     effective = await access_control_service.effective_access(
-        principal=username, active_role=active_role, resource=f"{database}.{schema}"
+        principal=username, active_role=active_role, resource=f"{database}.{schema}.*"
     )
     allowed = {str(item).upper() for item in effective["object_access"]}
     required = {"read": {"SELECT", "INSERT", "ALL"},

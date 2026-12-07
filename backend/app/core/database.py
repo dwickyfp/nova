@@ -153,36 +153,6 @@ class StarRocksConnectionFactory:
                 async with pool.cond:
                     pool.cond.notify()
 
-    @asynccontextmanager
-    async def user_conn(
-        self,
-        username: str,
-        password: str,
-        database: str | None = None,
-    ) -> AsyncGenerator[asyncmy.Connection, None]:
-        """Create a per-request user connection (no pool, RBAC-respecting).
-
-        Usage:
-            async with db.user_conn("analyst", "pass123") as conn:
-                async with conn.cursor() as cur:
-                    await cur.execute("SELECT * FROM my_table")
-        """
-        conn = await asyncmy.connect(
-            host=settings.STARROCKS_HOST,
-            port=settings.STARROCKS_FE_MYSQL_PORT,
-            user=username,
-            password=password,
-            database=database,
-            autocommit=True,
-            connect_timeout=10,
-            read_timeout=300,
-            init_command=_timezone_init_command(),
-        )
-        try:
-            yield conn
-        finally:
-            conn.close()
-
     @metadata_reads_observed
     async def execute_system(
         self, sql: str, params: list | tuple | None = None

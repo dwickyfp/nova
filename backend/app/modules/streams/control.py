@@ -11,7 +11,7 @@ The actor is explicit at the service boundary: a Stream entry point that has a
 caller binds it with :func:`acting_as`, and everything it calls records that
 principal. Work without a caller (scheduler maintenance, trigger planning,
 the write-routing cache) acts as the ``streams`` SERVICE actor. Stream
-metadata authorization is the owning service's (and Ranger's, for the source
+metadata authorization is the owning service's (and the gateway's, for the source
 data); the database requires only a bound actor of the calling workload.
 """
 

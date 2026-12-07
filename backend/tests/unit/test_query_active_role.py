@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.exceptions import register_exception_handlers
+from tests.unit.single_engine import starrocks_path
 
 EXECUTE_ENDPOINT = "/api/v1/query/execute"
 SELECT_SQL = "SELECT 1 AS x"
@@ -46,7 +47,7 @@ def _client(monkeypatch, *, roles, active_role):
     engine = RecordingEngine()
 
     monkeypatch.setattr(query_service, "_repo", engine)
-    monkeypatch.setattr(service_module, "session_password", lambda value: "pw")
+    monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
 
     async def no_audit(**kwargs):
         return None
@@ -79,6 +80,7 @@ def make_client(monkeypatch):
     return _make
 
 
+@starrocks_path
 def test_engine_runs_under_session_active_role(make_client):
     client, engine = make_client(roles=["analyst", "ACCOUNTADMIN"], active_role="analyst")
 
@@ -87,6 +89,7 @@ def test_engine_runs_under_session_active_role(make_client):
     assert engine.roles == ["analyst"]
 
 
+@starrocks_path
 def test_body_role_cannot_override_session_role(make_client):
     """A request body claiming a stronger role must not reach the engine."""
     client, engine = make_client(roles=["analyst"], active_role="analyst")
@@ -96,6 +99,7 @@ def test_body_role_cannot_override_session_role(make_client):
     assert engine.roles == ["analyst"], "the body role overrode the session role"
 
 
+@starrocks_path
 def test_body_role_cannot_request_an_ungranted_role(make_client):
     """Even a bare-identifier body role that was never granted is ignored."""
     client, engine = make_client(roles=["analyst"], active_role="analyst")
@@ -105,6 +109,7 @@ def test_body_role_cannot_request_an_ungranted_role(make_client):
     assert engine.roles == ["analyst"]
 
 
+@starrocks_path
 def test_missing_active_role_fails_closed(make_client, monkeypatch):
 
     client, engine = make_client(roles=["analyst", "ACCOUNTADMIN"], active_role=None)
@@ -115,6 +120,7 @@ def test_missing_active_role_fails_closed(make_client, monkeypatch):
     assert engine.roles == []
 
 
+@starrocks_path
 def test_forged_active_role_not_in_grants_fails_closed(make_client, monkeypatch):
     """A corrupted session cannot choose another granted role by ordering."""
 
@@ -126,6 +132,7 @@ def test_forged_active_role_not_in_grants_fails_closed(make_client, monkeypatch)
     assert engine.roles == []
 
 
+@pytest.mark.requires_gateway
 def test_use_role_inside_a_script_is_refused_before_anything_runs(make_client):
     """``USE ROLE`` cannot ride in a script: it was read as one long role name."""
     client, engine = make_client(roles=["analyst", "finance"], active_role="analyst")
@@ -148,6 +155,7 @@ def test_set_role_later_in_a_script_is_refused_not_sent_to_the_engine(make_clien
     assert engine.roles == []
 
 
+@starrocks_path
 def test_a_refused_role_switch_is_forbidden_not_a_signed_out_session(make_client, monkeypatch):
     """A 401 makes the console sign the user out; an ungranted role is a 403."""
     from app.modules.auth.exceptions import InvalidCredentialsError
@@ -165,6 +173,7 @@ def test_a_refused_role_switch_is_forbidden_not_a_signed_out_session(make_client
     assert response.json()["detail"] == "Role is not granted to this user"
 
 
+@starrocks_path
 def test_a_single_use_role_statement_still_switches(make_client, monkeypatch):
     from app.modules.auth.service import auth_service
 

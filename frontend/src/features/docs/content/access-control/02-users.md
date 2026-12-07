@@ -67,7 +67,7 @@ SET DEFAULT ROLE DOCS_QA_ACL_ANALYST TO docs_qa_acl_user4;
 ```
 
 > **Note:** `CREATE USER ... DEFAULT ROLE ...` in one statement is refused with
-> *Assign roles through Ranger after creating the account*. Use the three
+> *Assign roles in Access Control after creating the account*. Use the three
 > statements above.
 
 ### Users with SQL on the LakeSpace engine

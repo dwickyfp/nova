@@ -142,7 +142,7 @@ class Enrollment(Model):
     replay_opt_in: bool = False
     statistics_auto: bool = False
     native_feedback_auto: bool = False
-    ranger_acceptance_ref: str | None = None
+    policy_acceptance_ref: str | None = None
     production_resource_group: str | None = None
     control_families: tuple[str, ...] = ()
     enabled: bool = True

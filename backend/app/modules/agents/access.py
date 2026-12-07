@@ -1,7 +1,7 @@
 """Agent access verification.
 
 Given an agent and a role, this resolves the agent's dependencies and inspects
-matching Ranger authorization policies, including bootstrap policies.
+matching policy store grants, including bootstrap policies.
 
 What is resolved:
 
@@ -10,7 +10,7 @@ What is resolved:
   and its sources;
 * **the agent's database** → ``USAGE`` on that database (needed to run queries).
 
-Only Ranger policy authorization establishes data access.
+Only policy store authorization establishes data access.
 """
 
 from __future__ import annotations
@@ -162,20 +162,16 @@ async def verify_access(
     security_context_version: int = 1,
     assigned_roles: tuple[str, ...] = (),
 ) -> list[AccessItem]:
-    """Check every agent dependency against Ranger policy state."""
-    from app.integrations.ranger.client import read_snapshot
-
-    # Every dependency reads the same policy set; fetch it once per check.
-    async with read_snapshot():
-        return await _verify_access(
-            agent=agent,
-            role_name=role_name,
-            username=username,
-            encrypted_password=encrypted_password,
-            session_id=session_id,
-            security_context_version=security_context_version,
-            assigned_roles=assigned_roles,
-        )
+    """Check every agent dependency against the policy store, as the caller."""
+    return await _verify_access(
+        agent=agent,
+        role_name=role_name,
+        username=username,
+        encrypted_password=encrypted_password,
+        session_id=session_id,
+        security_context_version=security_context_version,
+        assigned_roles=assigned_roles,
+    )
 
 
 async def _verify_access(
@@ -266,9 +262,9 @@ async def _verify_access(
         privileges = {str(value).upper() for value in effective.get("object_access", [])}
         granted = required in privileges or "ALL" in privileges
         detail = (
-            f"Ranger authorizes {role_name} for {name}."
+            f"The policy store authorizes {role_name} for {name}."
             if granted
-            else f"No Ranger permission authorizes {role_name} for {kind} {name}."
+            else f"No policy store grant authorizes {role_name} for {kind} {name}."
         )
         return AccessItem(kind=kind, name=name, granted=granted, detail=detail)
 
@@ -345,7 +341,7 @@ async def has_verified_access(agent: dict, *, role_name: str, user: dict) -> boo
     """A grant and a current successful permission check are both required.
 
     The grant and the agent's fingerprint are read on every call, so a removed
-    grant or a changed configuration takes effect at once. The Ranger check of
+    grant or a changed configuration takes effect at once. The policy store check of
     every dependency runs on every request; only identical checks running at the
     same time share one run (:mod:`app.modules.access_control.passed_checks`).
     """

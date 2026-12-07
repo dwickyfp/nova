@@ -43,20 +43,6 @@ _LAKESPACE_PREFACE = (
 )
 
 
-@lru_cache(maxsize=1)
-def grammar_rules() -> dict[str, str]:
-    """The StarRocks grammar's rules by name."""
-    source = _GRAMMAR.read_text(encoding="utf-8")
-    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
-    starts = list(re.finditer(r"(?m)^([a-z]\w*)(?:\s*\[[^\]]*\])?\s*:", source))
-    rules = {}
-    for index, match in enumerate(starts):
-        end = starts[index + 1].start() if index + 1 < len(starts) else len(source)
-        body = source[match.end():end].strip().removesuffix(";").strip()
-        rules[match[1]] = f"{match[1]}\n    : {body}\n    ;"
-    return rules
-
-
 def _anchor(heading: str) -> str:
     return re.sub(r"[^a-z0-9 -]", "", heading.lower()).strip().replace(" ", "-")
 
@@ -126,12 +112,7 @@ def _words(value: str) -> set[str]:
 
 
 def syntax_references(query: str) -> list[dict[str, str]]:
-    from app.sql_frontend.engine import current_engine
-
-    if current_engine().analyzes_statements:
-        rules, preface = lakespace_rules(), _LAKESPACE_PREFACE
-    else:
-        rules, preface = grammar_rules(), _STARROCKS_PREFACE
+    rules, preface = lakespace_rules(), _LAKESPACE_PREFACE
     terms = _words(query)
     ranked = []
     for name, body in rules.items():

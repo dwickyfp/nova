@@ -16,7 +16,7 @@ Inherit the root, backend, SQL frontend, and access-control guides. Read
 - Approvals bind an exact candidate version, experiment, evidence, enrollment
   and policy. Experiments increment the candidate version. Do not restore an
   approval after an experiment or material evidence change.
-- MV rewrite on the native fixture does not prove Ranger row-filter/mask safety.
+- MV rewrite on the native fixture does not prove row access and masking safety.
   Missing scoped patched-FE acceptance blocks MV success and production apply.
 - Keep fixture labels, live measurements, judge opinions and production outcomes
   separate in reports. Missing evidence is not a passing check. An LLM judge has

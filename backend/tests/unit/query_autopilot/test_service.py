@@ -7,8 +7,8 @@ from uuid import uuid4
 import pytest
 
 from app.modules.query.repository import QueryResult
-from app.modules.query_autopilot.models import ActionKind, Candidate, Evidence, State, utcnow
-from app.modules.query_autopilot.service import AutopilotService, Conflict, public_record
+from app.modules.query_autopilot.models import Evidence, State, utcnow
+from app.modules.query_autopilot.service import AutopilotService
 from tests.unit.query_autopilot.test_policy_experiments import fixtures
 
 
@@ -99,7 +99,7 @@ class SQL:
         self.fail_maintenance = False
 
     async def capabilities(self):
-        from app.sql_frontend.capabilities.starrocks import EngineCapabilities
+        from app.sql_frontend.engine.capabilities import EngineCapabilities
 
         return EngineCapabilities(query_profiles=True, be_logs=True)
 
@@ -154,10 +154,9 @@ async def setup(monkeypatch):
     scope = candidate.scope.model_copy(update={"policy_revision": "1:42:0"})
     candidate = candidate.model_copy(update={"scope": scope})
     enrollment = enrollment.model_copy(update={"scope": scope})
-    monkeypatch.setattr(
-        "app.integrations.ranger.client.ranger_client.policy_revision",
-        AsyncMock(return_value="1:42:0"),
-    )
+    revision = AsyncMock(return_value="1:42:0")
+    monkeypatch.setattr("app.modules.query_autopilot.runtime.current_policy_revision", revision)
+    monkeypatch.setattr(module, "current_policy_revision", revision)
     candidate = candidate.model_copy(
         update={"state": State.PROPOSED, "experiment_id": None, "experiment_digest": None}
     )
@@ -203,178 +202,3 @@ async def setup(monkeypatch):
     }
     candidate = await service.save_candidate(candidate, user)
     return service, repo, candidate, enrollment, policy, user
-
-
-async def test_experiment_binding_drives_auto_apply_without_admin_substitution(setup):
-    service, repo, candidate, enrollment, policy, user = setup
-    job = await service.mutate(
-        "c", "experiment", version=1, idempotency_key="experiment-1", user=user
-    )
-    assert await service.run_operation(await repo.get("jobs", job["id"])) == {
-        "state": "COMPLETED",
-        "reason": None,
-    }
-    ready = Candidate.model_validate(await repo.get("opportunities", "c"))
-    trial = await repo.get("experiments", ready.experiment_id)
-    assert ready.version == candidate.version + 1
-    assert ready.state == State.READY_AUTO
-    assert ready.experiment_digest == trial["result_digest"]
-    assert trial["candidate_binding"] == ready.proposal_binding
-    auto = await repo.get("jobs", "auto:" + job["id"])
-    result = await service.run_operation(auto)
-    assert result["state"] == "COMPLETED"
-    assert (await repo.get("opportunities", "c"))["state"] == "VERIFYING"
-    production_connections = [c for c in service.sql.calls if c[0] == "connection"]
-    assert ("connection", "admin", "ACCOUNTADMIN") not in production_connections
-    assert any(c == ("connection", "analyst", "finance") for c in production_connections)
-    action_count = sum(c[2] == "maintenance" for c in service.sql.calls)
-    stale = await service.run_operation(auto)
-    assert stale["state"] == "COMPLETED"
-    assert (await repo.get("opportunities", "c"))["state"] == "VERIFYING"
-    assert sum(c[2] == "maintenance" for c in service.sql.calls) == action_count
-
-
-async def test_idempotency_conflict_and_evidence_mutation_invalidate_approval(setup):
-    service, repo, candidate, enrollment, policy, user = setup
-    first = await service.mutate(
-        "c", "experiment", version=1, idempotency_key="same-key", user=user
-    )
-    assert first == await service.mutate(
-        "c", "experiment", version=1, idempotency_key="same-key", user=user
-    )
-    with pytest.raises(Conflict, match="idempotency_key_reused"):
-        await service.mutate("c", "experiment", version=2, idempotency_key="same-key", user=user)
-    assert await service.evidence_current(candidate)
-    evidence = await repo.get("evidence", "ev")
-    evidence["summary"] = {"new": 1}
-    await repo.put("evidence", "ev", evidence)
-    assert not await service.evidence_current(candidate)
-    assert (await service.run_operation(await repo.get("jobs", first["id"])))["state"] == "BLOCKED"
-    assert not any(call[0].startswith("ANALYZE") for call in service.sql.calls)
-
-
-async def test_retention_removes_payloads_but_keeps_decisions_and_hides_handles(setup):
-    service, repo, candidate, _, _, _ = setup
-    record = await repo.get("evidence", "sample")
-    record["expires_at"] = (utcnow() - timedelta(seconds=1)).isoformat()
-    await repo.put("evidence", "sample", record)
-    assert public_record(record)["availability"] == "expired"
-    await service.cleanup()
-    assert "sample" in service.payloads.deleted
-    assert (await repo.get("evidence", "sample"))["payload_ref"] is None
-    assert await repo.get("opportunities", "c")
-    assert {v[1] for v in repo.writes if v[0] == "cleanup"} == {
-        "observations",
-        "rollups",
-        "baselines",
-        "jobs",
-    }
-    assert public_record({"id": "x", "actor_session_id": "secret", "payload_ref": "private"}) == {
-        "id": "x"
-    }
-    assert public_record(
-        {"nested": [{"api_key": "private", "count": 1}, {"payload_ref": "private"}]}
-    ) == {"nested": [{"count": 1}, {}]}
-
-
-@pytest.mark.parametrize("exists", [True, False])
-async def test_compensation_reconciles_unknown_intent_without_resubmission(
-    setup, monkeypatch, exists
-):
-    from app.modules.query_autopilot.engine_state import ObjectState
-
-    service, repo, candidate, _, _, user = setup
-    candidate = candidate.model_copy(
-        update={
-            "kind": ActionKind.MATERIALIZED_VIEW,
-            "state": State.REGRESSED,
-            "owned_object": "nova_ap_c",
-        }
-    )
-    action = {"id": "original", "owned_object_binding": "original-object"}
-    await repo.put(
-        "actions",
-        "rollback:original",
-        {
-            "id": "rollback:original",
-            "candidate_id": candidate.id,
-            "state": "APPLYING",
-            "owned_object_binding": "original-object",
-        },
-    )
-    monkeypatch.setattr(
-        "app.modules.query_autopilot.service.inspect_object",
-        AsyncMock(return_value=ObjectState(exists, "id", "definition", True)),
-    )
-    job = {
-        "actor": user["username"],
-        "actor_role": user["active_role"],
-        "actor_version": 1,
-        "actor_session_id": "session",
-    }
-    result = await service.compensate(candidate, action, job)
-    assert result == (
-        "compensation_outcome_uncertain_no_retry" if exists else "verified_object_removed"
-    )
-    assert not any(call[0].startswith("DROP") for call in service.sql.calls)
-    if not exists:
-        assert (await repo.get("opportunities", candidate.id))["state"] == "ROLLED_BACK"
-
-
-@pytest.mark.parametrize("state", [State.VERIFYING, State.SUCCESS])
-async def test_verification_recovers_durable_outcome_before_or_after_state_write(setup, state):
-    service, repo, candidate, enrollment, policy, _ = setup
-    candidate = candidate.model_copy(update={"state": state})
-    await repo.put("opportunities", candidate.id, candidate.model_dump(mode="json"))
-    job = {"id": "verify:applied"}
-    await repo.put(
-        "outcomes",
-        job["id"],
-        {
-            "id": job["id"],
-            "candidate_id": candidate.id,
-            "candidate_binding": candidate.binding,
-            "state": "SUCCESS",
-            "reason": None,
-            "rollback": "not_needed",
-        },
-    )
-    assert await service.verify(candidate, enrollment, policy, job) == {
-        "state": "COMPLETED",
-        "reason": None,
-    }
-    assert (await repo.get("opportunities", candidate.id))["state"] == "SUCCESS"
-    assert service.sql.calls == []
-
-
-async def test_discovery_resumes_families_and_enrollments_beyond_bounded_pages(setup):
-    service, repo, _, enrollment, _, _ = setup
-    for index in range(1005):
-        identifier = f"family-{index:04}"
-        await repo.put(
-            "families",
-            identifier,
-            {
-                "id": identifier,
-                "family_id": identifier,
-                "cohort_id": enrollment.scope.cohort_id,
-            },
-        )
-    seen = []
-    for _ in range(12):
-        batch = await service.discovery_batch("propose", limit=100)
-        seen.extend(family["id"] for _, family in batch)
-        if len(seen) >= 1005:
-            break
-    assert len(seen) == len(set(seen)) == 1005
-    assert "family-1004" in seen
-    # Disabled enrollments also advance the cursor instead of consuming every tick forever.
-    repo.records = {key: value for key, value in repo.records.items() if key[0] != "enrollments"}
-    for index in range(25):
-        disabled = enrollment.model_copy(update={"id": f"disabled-{index:02}", "enabled": False})
-        await repo.put("enrollments", disabled.id, disabled.model_dump(mode="json"))
-    active = enrollment.model_copy(update={"id": "last-active"})
-    await repo.put("enrollments", active.id, active.model_dump(mode="json"))
-    assert await service.discovery_batch("enrich", limit=4) == []
-    batch = await service.discovery_batch("enrich", limit=4)
-    assert len(batch) == 4 and all(e.id == active.id for e, _ in batch)

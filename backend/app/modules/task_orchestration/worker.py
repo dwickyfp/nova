@@ -78,7 +78,6 @@ def task_scope(task: dict[str, Any]) -> tuple[str | None, str | None]:
     ``rewrite-bodies``); its stored names stay the StarRocks ones, which its
     graph is keyed by.
     """
-    from app.sql_frontend.engine import current_engine
 
     config = task.get("handler_config")
     if isinstance(config, str):
@@ -87,7 +86,7 @@ def task_scope(task: dict[str, Any]) -> tuple[str | None, str | None]:
         except ValueError:
             config = None
     scope = config.get(GATEWAY_SCOPE) if isinstance(config, dict) else None
-    if isinstance(scope, dict) and current_engine().signs_in_by_identity:
+    if isinstance(scope, dict):
         return scope.get("database"), scope.get("schema")
     return task.get("database_name"), task.get("schema_name")
 
@@ -519,9 +518,8 @@ class GraphRunWorker:
             return
 
         handler = task.get("handler") or "sql"
-        from app.sql_frontend.engine import current_engine
 
-        if handler == "sql" and current_engine().signs_in_by_identity:
+        if handler == "sql":
             # The gateway has no SUBMIT TASK: one statement of the app
             # scheduler's graph runs on the gateway like a script's statements,
             # in the owner's session under the task's role (W5 R7).
@@ -674,30 +672,13 @@ class GraphRunWorker:
         self, job: GraphRunJob, task: dict[str, Any], run_id: str, lease: int, owner: str,
     ) -> None:
         """Load a pipe's new files as the owner role's scheduled-task account."""
-        from app.modules.pipes.gateway import on_gateway
-        from app.modules.pipes.runner import run_pipe_task
-
-        if on_gateway():
-            # On LakeSpace a pipe is the gateway's: the gateway loads its files.
-            await self._finalize(
-                job, task, run_id, lease, owner, NodeState.FAILED,
-                error="This pipe was made for StarRocks; on LakeSpace the gateway runs "
-                      "pipes. Create it again with CREATE PIPE ... AS COPY INTO",
-            )
-            return
-
-        async def heartbeat() -> None:
-            await self._heartbeat(job, run_id, lease)
-
-        role = job.execution_role or task.get("owner_role") or ""
-        try:
-            output = await run_pipe_task(task, owner, role, self._executor, heartbeat=heartbeat)
-        except Exception as exc:  # noqa: BLE001 - any failure fails the node
-            await self._finalize(
-                job, task, run_id, lease, owner, NodeState.FAILED, error=_safe_message(exc)
-            )
-            return
-        await self._finalize(job, task, run_id, lease, owner, NodeState.SUCCESS, output=output)
+        # On LakeSpace a pipe is the gateway's: the gateway loads its files.
+        await self._finalize(
+            job, task, run_id, lease, owner, NodeState.FAILED,
+            error="This pipe was made for StarRocks; on LakeSpace the gateway runs "
+                  "pipes. Create it again with CREATE PIPE ... AS COPY INTO",
+        )
+        return
 
     async def _heartbeat(self, job: GraphRunJob, run_id: str, lease: int) -> None:
         """Renew both leases; a lost lease stops this delivery's execution."""

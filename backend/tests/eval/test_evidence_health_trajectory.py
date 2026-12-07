@@ -21,6 +21,7 @@ from tests.eval.semantic_execution import assert_answer_with_window_probes
 from tests.unit.test_semantic_intelligence import sales_model
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("truncated, label", [(False, "moderate"), (True, "limited")])
 async def test_governed_health_survives_loop_replay_without_extra_model_call(
     monkeypatch, truncated, label,

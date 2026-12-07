@@ -159,7 +159,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     report: dict[str, Any] = {
         "started_at": datetime.now(UTC).isoformat(),
         "resource_id": identity,
-        "scope": f"{selection['kind']} dataset API, real StarRocks/Ranger and PG17 metadata",
+        "scope": f"{selection['kind']} dataset API, real StarRocks and PG17 metadata",
         "result": "FAIL",
         "cleanup": "NOT_RUN",
     }

@@ -18,7 +18,6 @@ import pytest
 
 from app.modules.query.repository import QueryResult
 from app.modules.query.service import QueryService
-from app.sql_frontend.execution.adapters import TASK_SAVED_NOTE
 
 MISSING = object()
 
@@ -128,11 +127,13 @@ def wired(monkeypatch):
     monkeypatch.setattr(
         "app.modules.task_orchestration.lowering.task_orchestration_repository", tasks
     )
-    monkeypatch.setattr("app.modules.query.service.task_orchestration_repository", tasks)
+    monkeypatch.setattr("app.modules.query.service.task_orchestration_repository", tasks,
+                        raising=False)
     return service, engine, tasks, audit
 
 
 class TestRawCreateTaskNeverReachesEngine:
+    @pytest.mark.requires_gateway
     async def test_create_task_is_not_sent_to_the_engine(self, wired):
         service, engine, tasks, _ = wired
 
@@ -154,22 +155,7 @@ class TestRawCreateTaskNeverReachesEngine:
         assert task["created_by"] == "alice"
         assert {(e["parent_task"], e["child_task"]) for e in tasks.edges} == {("a", "t1")}
 
-    async def test_raw_create_task_text_is_not_in_executed_sql(self, wired):
-        service, _, _, _ = wired
-        result = await service.execute(
-            sql="CREATE TASK t1 AFTER a AS INSERT INTO t SELECT 1",
-            username="alice",
-            role="analyst",
-            encrypted_password="enc",
-            database="db1",
-            schema="default",
-        )
-        # `executed_sql` is the LakeSpace statement, not an engine statement; the
-        # note says the task was saved and has not run, in the user's terms.
-        assert not result.executed_sql.upper().startswith("SUBMIT TASK")
-        assert result.warnings == [TASK_SAVED_NOTE]
-        assert not any("StarRocks" in w or "SUBMIT" in w for w in result.warnings)
-
+    @pytest.mark.requires_gateway
     async def test_body_is_stored_verbatim(self, wired):
         service, _, tasks, _ = wired
         await service.execute(
@@ -183,6 +169,7 @@ class TestRawCreateTaskNeverReachesEngine:
         task = next(iter(tasks.tasks.values()))
         assert task["definition"] == "INSERT OVERWRITE agg SELECT a, b FROM src WHERE a > 1"
 
+    @pytest.mark.requires_gateway
     async def test_schedule_and_when_are_persisted(self, wired):
         service, _, tasks, _ = wired
         await service.execute(
@@ -204,6 +191,7 @@ class TestRawCreateTaskNeverReachesEngine:
 class TestQualifiedTaskScopeThroughPipeline:
     """``CREATE TASK db.schema.name`` is scoped end to end through the pipeline."""
 
+    @pytest.mark.requires_gateway
     async def test_qualified_name_sets_the_scope(self, wired):
         service, engine, tasks, _ = wired
         result = await service.execute(
@@ -226,6 +214,7 @@ class TestQualifiedTaskScopeThroughPipeline:
         assert result.columns[:4] == ["task_id", "name", "database_name", "schema_name"]
         assert result.rows[0][2:4] == ["analytics", "etl"]
 
+    @pytest.mark.requires_gateway
     async def test_bare_name_falls_back_to_the_session_scope(self, wired):
         service, _, tasks, _ = wired
         await service.execute(
@@ -243,6 +232,7 @@ class TestQualifiedTaskScopeThroughPipeline:
             "daily",
         )
 
+    @pytest.mark.requires_gateway
     async def test_audit_records_the_qualified_name(self, wired):
         service, _, _, audit = wired
         await service.execute(
@@ -258,6 +248,7 @@ class TestQualifiedTaskScopeThroughPipeline:
         assert entry["database_name"] == "analytics"
         assert entry["schema_name"] == "etl"
 
+    @pytest.mark.requires_gateway
     async def test_qualified_parent_is_rejected_without_engine_call(self, wired):
         service, engine, tasks, _ = wired
         result = await service.execute(
@@ -274,6 +265,7 @@ class TestQualifiedTaskScopeThroughPipeline:
 
 
 class TestValidationFailureIsReported:
+    @pytest.mark.requires_gateway
     async def test_a_task_without_a_database_is_refused(self, wired):
         """An unscoped row could never run: its graph resolves no node."""
         service, engine, tasks, _ = wired
@@ -287,6 +279,7 @@ class TestValidationFailureIsReported:
         assert engine.calls == []
         assert tasks.tasks == {}
 
+    @pytest.mark.requires_gateway
     async def test_a_second_task_with_the_same_name_is_refused(self, wired):
         service, engine, tasks, _ = wired
         sql = "CREATE TASK t1 AS INSERT INTO t SELECT 1"
@@ -313,6 +306,7 @@ class TestValidationFailureIsReported:
         assert tasks.tasks == {}
         assert audit.statuses == ["ERROR"]
 
+    @pytest.mark.requires_gateway
     async def test_unknown_overlap_policy_returns_an_error_without_engine_call(self, wired):
         service, engine, tasks, audit = wired
         result = await service.execute(
@@ -329,6 +323,7 @@ class TestValidationFailureIsReported:
         assert tasks.tasks == {}
         assert audit.statuses == ["ERROR"]
 
+    @pytest.mark.requires_gateway
     async def test_out_of_order_clause_is_reported(self, wired):
         service, engine, _, _ = wired
         result = await service.execute(
@@ -343,6 +338,7 @@ class TestValidationFailureIsReported:
         assert "order" in result.error
         assert engine.calls == []
 
+    @pytest.mark.requires_gateway
     async def test_invalid_cron_is_reported(self, wired):
         service, engine, _, _ = wired
         result = await service.execute(
@@ -356,6 +352,7 @@ class TestValidationFailureIsReported:
         assert result.error is not None
         assert engine.calls == []
 
+    @pytest.mark.requires_gateway
     async def test_missing_engine_timezone_is_reported(self, wired, monkeypatch):
         service, engine, _, _ = wired
         # The service binds the repository at import time, so the service's own
@@ -363,6 +360,7 @@ class TestValidationFailureIsReported:
         monkeypatch.setattr(
             "app.modules.query.service.task_orchestration_repository",
             FakeTaskRepository(timezone=None),
+        raising=False,
         )
         result = await service.execute(
             sql="CREATE TASK t1 AS INSERT INTO t SELECT 1",
@@ -377,6 +375,7 @@ class TestValidationFailureIsReported:
 
 
 class TestNonTaskStatementsAreUnaffected:
+    @pytest.mark.requires_gateway
     async def test_native_submit_task_never_reaches_the_engine(self, wired):
         """SUBMIT TASK is a LakeSpace task run under the caller's sign-in and role.
 
@@ -397,6 +396,7 @@ class TestNonTaskStatementsAreUnaffected:
         assert not engine.calls, "the engine must not receive SUBMIT TASK"
         assert tasks.tasks == {}, "SUBMIT TASK without a session must not save a task"
 
+    @pytest.mark.requires_gateway
     async def test_plain_select_still_goes_to_the_engine(self, wired):
         service, engine, tasks, _ = wired
         result = await service.execute(

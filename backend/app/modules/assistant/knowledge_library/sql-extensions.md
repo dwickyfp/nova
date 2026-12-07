@@ -16,7 +16,7 @@ Implemented interceptions in the shared QueryService:
 | EXECUTE TASK name | Queues a run of the task's graph now | create-task |
 | ALTER USER ... REQUIRE PASSWORD CHANGE [OFF or NONE] | LakeSpace login flag, administrative permission required | create-user |
 | USE ROLE/SET ROLE name | Change the authenticated LakeSpace session's active granted role | sql-operations |
-| Grants/role SQL with Ranger enabled | Supported forms route to the access-control service | security-governance |
+| Grants/role SQL | Supported forms route to the access-control service | security-governance |
 
 Ordinary native SQL passes through the shared guard and engine. Parser acceptance
 alone is not execution evidence: it does not prove a function exists, an object

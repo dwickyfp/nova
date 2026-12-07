@@ -170,14 +170,14 @@ async def session_user() -> dict:  # pragma: no cover - needs a deployment
 
     import httpx
 
-    from app.common.nova_system import init_nova_system
+    from app.common.setup_state import probe_control_metadata
     from app.core.database import db
     from app.core.redis import session_store
     from app.core.security import decode_token
 
     await db.init_system_pool()
     await session_store.init()
-    await init_nova_system()
+    await probe_control_metadata()
     base = os.environ.get("LAKESPACE_BENCH_URL", "http://localhost:8000").rstrip("/")
     async with httpx.AsyncClient(base_url=f"{base}/api/v1", timeout=60) as http:
         login = await http.post("/auth/login", json={

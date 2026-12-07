@@ -9,7 +9,7 @@ from app.modules.agents import access
 from app.modules.query.service import query_service
 
 
-async def test_ranger_outage_never_uses_native_grants(monkeypatch):
+async def test_policy_outage_never_uses_native_grants(monkeypatch):
     from app.modules.access_control.service import access_control_service
 
     monkeypatch.setattr(
@@ -145,7 +145,7 @@ async def test_semantic_source_cycle_expiry_discards_successful_probes(monkeypat
 
 
 @pytest.mark.parametrize("permission", [[], ["USAGE"], ["EXECUTE"]])
-async def test_ranger_semantic_metadata_requires_current_select_policy(monkeypatch, permission):
+async def test_policy_semantic_metadata_requires_current_select_policy(monkeypatch, permission):
     from app.modules.access_control.service import access_control_service
     from app.modules.intelligence.semantic_views import SemanticViewService
 
@@ -170,7 +170,7 @@ async def test_ranger_semantic_metadata_requires_current_select_policy(monkeypat
 
 
 @pytest.mark.parametrize("failure", ["no_failure", "policy_outage", "engine_denied"])
-async def test_ranger_semantic_probe_plans_select_under_current_identity(monkeypatch, failure):
+async def test_policy_semantic_probe_plans_select_under_current_identity(monkeypatch, failure):
     from app.modules.access_control.service import access_control_service
     from app.modules.intelligence.semantic_views import SemanticViewService
 

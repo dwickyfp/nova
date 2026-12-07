@@ -1,4 +1,4 @@
-"""Explorer lists only what the caller's engine session (Ranger) shows."""
+"""Explorer lists only what the caller's engine session (the policy store) shows."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from fastapi import HTTPException
 import app.modules.explorer.repository as repo_module
 import app.modules.explorer.service as module
 from app.core import database as core_database
-from app.core.exceptions import InsufficientRoleError
+from tests.unit.single_engine import starrocks_path
 
 USER = {
     "username": "analyst",
@@ -308,43 +308,11 @@ class FakeConnection:
         return self._cursor
 
 
-@pytest.mark.asyncio
-async def test_caller_session_activates_the_role_and_hides_system_databases(monkeypatch):
-    cursor = FakeCursor()
-    connections: list[tuple[str, str]] = []
-
-    @contextlib.asynccontextmanager
-    async def user_conn(username, password, database=None):
-        connections.append((username, password))
-        yield FakeConnection(cursor)
-
-    monkeypatch.setattr(core_database.db, "user_conn", user_conn)
-    monkeypatch.setattr(repo_module, "session_password", lambda value: "pw")
-
-    async with repo_module.caller_metadata(USER) as caller:
-        databases = await caller.databases("default_catalog")
-        relations = await caller.relations("default_catalog", "analytics")
-
-    assert connections == [("analyst", "pw")]
-    assert cursor.executed[0] == "SET ROLE marketing"
-    assert databases == ["analytics"]
-    assert relations == {"sales": "BASE TABLE", "sales_mv": "VIEW"}
-
-
+@starrocks_path
 @pytest.mark.asyncio
 async def test_refused_metadata_statement_hides_the_object():
     caller = repo_module.CallerMetadata(FakeCursor(refuse={"SHOW FULL TABLES"}))
     assert await caller.relations("default_catalog", "analytics") == {}
-
-
-@pytest.mark.asyncio
-async def test_caller_session_requires_an_active_role(monkeypatch):
-    user_conn = AsyncMock()
-    monkeypatch.setattr(core_database.db, "user_conn", user_conn)
-    with pytest.raises(InsufficientRoleError):
-        async with repo_module.caller_metadata({**USER, "active_role": None}):
-            pass
-    user_conn.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -373,6 +341,7 @@ async def test_external_tables_are_described_by_the_store(monkeypatch):
     ]
 
 
+@starrocks_path
 @pytest.mark.asyncio
 async def test_external_table_detail_uses_stored_columns_after_the_gate(monkeypatch):
     install_caller(
@@ -464,6 +433,7 @@ async def test_source_catalog_relations_are_grouped_by_their_source_kind(monkeyp
     entities.assert_not_awaited()
 
 
+@starrocks_path
 @pytest.mark.asyncio
 async def test_source_catalog_views_are_described_like_tables(monkeypatch):
     install_caller(

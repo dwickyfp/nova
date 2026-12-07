@@ -35,7 +35,7 @@ Also read the [Workspace guide](../workspaces/AGENTS.md) for file changes,
 - Writes the kernel cannot do through the proxy (stages, Postgres, Snowflake,
   large LakeSpace writes) are requests the worker does as the runtime's user
   (`runtime/rpc.py`). Add new request kinds there, through the owning service
-  and its authorization (stage access, Ranger write-back), never with a
+  and its authorization (stage access, governed write-back), never with a
   service account.
 - Process separation does not prove runtime isolation or safe replicas. Preserve
   per-person generations, claims, fencing, token revocation and reconnect state;

@@ -1,7 +1,7 @@
 """Which securables one caller may see, decided by the engine as that caller.
 
 A live securable is visible when the caller's own session lists it under their
-active role (:mod:`.visibility`, which Ranger filters):
+active role (:mod:`.visibility`, which the gateway filters):
 
 * a catalog when ``SHOW CATALOGS`` lists it;
 * a database when ``SHOW DATABASES FROM`` its catalog lists it;
@@ -10,7 +10,7 @@ active role (:mod:`.visibility`, which Ranger filters):
   every query; listing a column name follows the relation, as in the Explorer.
 
 A dropped securable has no engine object left to ask about, and LakeSpace must not
-evaluate Ranger policies itself, so dropped securables are shown only to an
+evaluate policy store grants itself, so dropped securables are shown only to an
 active security-admin role. This fails closed: nobody else learns that a
 dropped name existed.
 """

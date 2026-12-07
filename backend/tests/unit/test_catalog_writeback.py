@@ -1,4 +1,4 @@
-"""Notebook write-back to Postgres/Snowflake: Ranger first, write credential, bound values."""
+"""Notebook write-back to Postgres/Snowflake: The gateway first, write credential, bound values."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ async def test_an_allowed_append_writes_and_is_audited(env):
     assert env.audits[-1]["status"] == "SUCCESS" and env.audits[-1]["rows_affected"] == 2
 
 
-async def test_ranger_is_asked_before_the_credential_and_a_refusal_is_audited(env):
+async def test_policy_is_asked_before_the_credential_and_a_refusal_is_audited(env):
     env.allowed = {"insert"}
     with pytest.raises(writeback.WritebackDenied, match="UPDATE"):
         await _write(mode="merge", keys=("id",))

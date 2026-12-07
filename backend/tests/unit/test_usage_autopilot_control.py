@@ -87,6 +87,7 @@ async def test_summary_uses_live_scope_and_review_gate(monkeypatch):
     published.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_same_change_deduplicates_across_operations_and_never_autopublishes(monkeypatch):
     body, _, published, _ = setup(monkeypatch)
     first = await autopilot.propose("sales", body, USER)
@@ -100,6 +101,7 @@ async def test_same_change_deduplicates_across_operations_and_never_autopublishe
     published.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_new_observations_do_not_create_duplicate_semantic_change(monkeypatch):
     body, load, _, _ = setup(monkeypatch)
     first = await autopilot.propose("sales", body, USER)
@@ -112,6 +114,7 @@ async def test_new_observations_do_not_create_duplicate_semantic_change(monkeypa
     autopilot.rule_proposal_repository.create.assert_awaited_once()
 
 
+@pytest.mark.requires_gateway
 @pytest.mark.parametrize("summary, status", [
     ({"digest": "b" * 64, "patterns": [{"pattern_id": "other"}]}, 409),
     ({"digest": DIGEST, "patterns": []}, 422),
@@ -126,6 +129,7 @@ async def test_missing_or_changed_usage_cannot_support_candidate(monkeypatch, su
     published.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_approval_requires_exact_preview_and_live_security_scope(monkeypatch):
     body, _, published, saved = setup(monkeypatch)
     created = await autopilot.propose("sales", body, USER)
@@ -152,6 +156,7 @@ async def test_approval_requires_exact_preview_and_live_security_scope(monkeypat
     published.assert_not_awaited()
 
 
+@pytest.mark.requires_gateway
 async def test_reviewed_candidate_calls_existing_regression_publication_gate(monkeypatch):
     body, _, published, saved = setup(monkeypatch)
     created = await autopilot.propose("sales", body, USER)
@@ -182,6 +187,7 @@ async def test_reviewed_candidate_calls_existing_regression_publication_gate(mon
     set_status.assert_awaited_once()
 
 
+@pytest.mark.requires_gateway
 async def test_rejected_or_drifted_draft_never_publishes(monkeypatch):
     body, _, published, saved = setup(monkeypatch)
     created = await autopilot.propose("sales", body, USER)

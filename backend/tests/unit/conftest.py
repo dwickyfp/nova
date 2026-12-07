@@ -6,15 +6,87 @@ application lifespan, so it does not inherit the fixtures in ``tests/conftest``
 — this sets the two keys once per session so tests that exercise encryption use
 a real, fixed key instead of the removed per-process fallback.
 
+LakeSpace is the only engine, and some modules build it when imported. The
+suite points it at a loopback gateway nothing listens on, with a fixed test
+signing key, unless the environment names one. Tests marked
+``requires_gateway`` need a real gateway for SQL analysis: with
+``LAKESPACE_GATEWAY_BIN`` set they run against it (``gateway_syntax.py``), and
+without it they are deselected and reported, never skipped as passes.
+
 Only the unit suite is affected; integration tests configure their own keys via
 ``tests/conftest.py``.
 """
 
+
 import pytest
 from cryptography.fernet import Fernet
+from pydantic import SecretStr
 
 from app.core.config import settings
+from tests.unit.caller_session_xfail import (
+    CALLER_SESSION_TESTS,
+    caller_session_key,
+    caller_session_on_syntax_gateway,
+)
+from tests.unit.gateway_syntax import (
+    KEY_ID,
+    MARKER,
+    gateway_binary,
+    syntax_gateway,
+    use_loopback_defaults,
+)
 from tests.unit.metadata_fakes import fake_metadata_db  # noqa: F401
+
+use_loopback_defaults()
+
+
+def pytest_collection_modifyitems(config, items):
+    if gateway_binary() is not None:
+        for item in items:
+            if caller_session_key(item) in CALLER_SESSION_TESTS:
+                item.add_marker(caller_session_on_syntax_gateway)
+        return
+    kept, needs_gateway = [], []
+    for item in items:
+        (needs_gateway if item.get_closest_marker(MARKER) else kept).append(item)
+    if needs_gateway:
+        config.hook.pytest_deselected(items=needs_gateway)
+        items[:] = kept
+        config._lakespace_gateway_deselected = len(needs_gateway)
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    count = getattr(config, "_lakespace_gateway_deselected", 0)
+    if count:
+        terminalreporter.write_line(
+            f"{count} {MARKER} tests deselected: set LAKESPACE_GATEWAY_BIN to run them"
+        )
+
+
+@pytest.fixture(scope="session")
+def _syntax_gateway():
+    binary = gateway_binary()
+    assert binary is not None, "requires_gateway tests need LAKESPACE_GATEWAY_BIN"
+    with syntax_gateway(binary) as (address, signing_key):
+        yield address, signing_key
+
+
+@pytest.fixture(autouse=True)
+def _gateway_for_marked_tests(request, monkeypatch):
+    """Point the engine at the session gateway for a ``requires_gateway`` test."""
+    if request.node.get_closest_marker(MARKER) is None:
+        yield
+        return
+    from app.sql_frontend.engine import selection
+
+    address, signing_key = request.getfixturevalue("_syntax_gateway")
+    monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", f"grpc://{address}")
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", KEY_ID)
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(signing_key))
+    monkeypatch.setattr(selection, "_ENGINE", None)
+    yield
+    monkeypatch.setattr(selection, "_ENGINE", None)
+
 
 #: Fixed for the whole run so ciphertext written by one test is readable by the
 #: next (a per-test key would hide the cross-process bug this issue is about).

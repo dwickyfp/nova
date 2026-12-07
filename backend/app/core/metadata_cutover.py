@@ -7,6 +7,14 @@ Run outside application processes with the migrator login
     python -m app.core.metadata_cutover freeze  --app-version SHA --operator NAME --reason TEXT
     python -m app.core.metadata_cutover publish-epoch --manifest PATH ...
     python -m app.core.metadata_cutover unfreeze ...
+    python -m app.core.metadata_cutover initialize-epoch --epoch UUID --app-version SHA \
+        --operator NAME --reason TEXT
+
+`initialize-epoch` is the fresh install's path: on a store that has never
+been frozen, published or imported into, it publishes the deployment's
+configured epoch (`LAKESPACE_METADATA_EPOCH`) and opens writes in one step.
+LakeSpace starts fresh (owner decision 2026-12-07), so there is no import to
+verify first. On any other store it is refused and journalled.
 
 Every mutation takes the exclusive deployment lock, so it waits for admitted
 application transactions (which hold the shared lock) and is bounded by the
@@ -208,6 +216,16 @@ def decide_unfreeze(state: DeploymentState) -> Decision:
     return Decision(None, state.metadata_epoch, False)
 
 
+def decide_initialize(state: DeploymentState, epoch: UUID) -> Decision:
+    """A fresh install's first epoch; the journal check is in ``execute``."""
+    unchanged = (state.metadata_epoch, state.maintenance)
+    if state.metadata_epoch is not None:
+        return Decision("epoch_already_published", *unchanged)
+    if state.active_freeze_id is not None:
+        return Decision("store_not_fresh", *unchanged)
+    return Decision(None, epoch, False)
+
+
 def decide_publish(
     state: DeploymentState,
     manifest: bytes,
@@ -329,7 +347,7 @@ async def execute(
     operation_id: UUID | None = None,
 ) -> OperationResult:
     """Record and apply one operator decision under the exclusive deployment lock."""
-    if operation not in {"freeze", "publish_epoch", "unfreeze"}:
+    if operation not in {"freeze", "publish_epoch", "unfreeze", "initialize_epoch"}:
         raise CutoverConfigurationError()
     operation_id = operation_id or uuid4()
     try:
@@ -342,6 +360,18 @@ async def execute(
             )
             state = await _read_state(conn, lock=True)
             decision = decide(state)
+            if operation == "initialize_epoch" and decision.refusal is None:
+                # Fresh: no operation ever committed and nothing ever imported.
+                cursor = await conn.execute(
+                    "SELECT (SELECT count(*) FROM nova_meta.cutover_operations "
+                    "WHERE outcome='committed') + "
+                    "(SELECT count(*) FROM nova_meta.metadata_import_runs) AS n"
+                )
+                history = await cursor.fetchone()
+                if not history or history["n"] != 0:
+                    decision = Decision(
+                        "store_not_fresh", state.metadata_epoch, state.maintenance
+                    )
             if operation == "publish_epoch" and decision.refusal is None:
                 cursor = await conn.execute(
                     "SELECT count(*) AS n FROM nova_meta.metadata_import_runs "
@@ -499,13 +529,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "command",
-        choices=("status", "verify-published", "freeze", "publish-epoch", "unfreeze"),
+        choices=("status", "verify-published", "freeze", "publish-epoch", "unfreeze",
+                 "initialize-epoch"),
     )
     parser.add_argument("--app-version", required=True)
     parser.add_argument("--operator", required=True)
     parser.add_argument("--reason", default="status")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--manifest-sha256")
+    parser.add_argument("--epoch", help="initialize-epoch: the deployment's configured epoch")
     args = parser.parse_args(argv)
     try:
         request = OperatorRequest(args.operator, args.reason, args.app_version)
@@ -514,6 +546,10 @@ def main(argv: list[str] | None = None) -> int:
         has_digest = args.manifest_sha256 is not None
         if publish != (args.manifest is not None) or needs_digest != has_digest:
             raise CutoverConfigurationError()
+        initialize = args.command == "initialize-epoch"
+        if initialize != (args.epoch is not None):
+            raise CutoverConfigurationError()
+        epoch = UUID(args.epoch) if initialize else None
         if args.command == "verify-published" and not re.fullmatch(
             r"[0-9a-f]{64}", args.manifest_sha256,
         ):
@@ -545,6 +581,7 @@ def main(argv: list[str] | None = None) -> int:
             "freeze": decide_freeze,
             "unfreeze": decide_unfreeze,
             "publish_epoch": lambda state: decide_publish(state, manifest, args.manifest_sha256),
+            "initialize_epoch": lambda state: decide_initialize(state, epoch),  # type: ignore[arg-type]
         }[operation]
         # Printed before connecting so an unknown outcome can be verified by ID.
         _print({"status": "INTENT", "operation": operation, "operation_id": str(operation_id)})

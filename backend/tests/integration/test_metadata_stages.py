@@ -81,7 +81,7 @@ async def stages(environment, monkeypatch):  # noqa: F811
             return {"object_access": result}
         allowed = active_role == "ACCOUNTADMIN" or (
             principal in {ALICE.principal, BOB.principal}
-            and active_role in {"ANALYST", "COLLEAGUE"} and resource == "sales.public"
+            and active_role in {"ANALYST", "COLLEAGUE"} and resource == "sales.public.*"
         )
         return {"object_access": ["SELECT", "INSERT", "DELETE"] if allowed else []}
 
@@ -146,7 +146,7 @@ async def test_managed_identity_cross_user_schema_access_and_atomic_audit(stages
         "action": "CREATE", "user_name": ALICE.principal, "active_role": ALICE.active_role,
         "metadata_key": {"id": row["id"]}, "metadata_revision": 1,
     }]
-    assert (BOB.principal, BOB.active_role, "sales.public") in stages.decisions
+    assert (BOB.principal, BOB.active_role, "sales.public.*") in stages.decisions
 
 
 @pytest.mark.parametrize("workload", sorted(READERS))
@@ -263,7 +263,7 @@ async def test_supplied_actor_must_match_the_active_uow(stages, field, value):
 
 async def test_policy_failure_and_revocation_fail_closed_without_scope_leakage(stages):
     row = await create(stages)
-    key = (ALICE.principal, ALICE.active_role, "sales.public")
+    key = (ALICE.principal, ALICE.active_role, "sales.public.*")
     async with stages.transaction() as (service, connection):
         assert await service.get_stage(row["id"]) == row
         stages.policy[key] = []
@@ -277,7 +277,7 @@ async def test_policy_failure_and_revocation_fail_closed_without_scope_leakage(s
 
 async def test_scope_action_checks_cover_read_write_delete_and_creation(stages):
     row = await create(stages)
-    stages.policy[(ALICE.principal, ALICE.active_role, "sales.public")] = ["SELECT"]
+    stages.policy[(ALICE.principal, ALICE.active_role, "sales.public.*")] = ["SELECT"]
     async with stages.transaction() as (service, connection):
         assert await service.get_stage(row["id"], action="read") == row
         for action in ("write", "delete"):
