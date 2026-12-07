@@ -309,20 +309,11 @@ def test_lakespace_needs_no_import(shell):
     assert con.duckdb is shell.user_ns["db"].duckdb
 
 
-def test_saved_notebooks_keep_novaduck_for_one_release(shell, monkeypatch):  # rebrand-r3c: keep
-    import warnings
-
-    import lakespace
-    import novaduck  # rebrand-r3c: keep
-
-    monkeypatch.setattr(novaduck, "_warned", False)  # rebrand-r3c: keep
-    with pytest.warns(FutureWarning, match="import lakespace"):
-        con = shell.user_ns["novaduck"].connect()  # rebrand-r3c: keep
-    assert con is lakespace.connect()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert novaduck.NovaError is lakespace.LakeSpaceError  # rebrand-r3c: keep
-        assert novaduck.NovaConnection is lakespace.LakeSpaceConnection  # rebrand-r3c: keep
+def test_the_old_module_name_is_gone(shell):
+    old = "novaduck"  # rebrand-r3c: keep, rebrand-r3e: keep (checks it is gone)
+    assert old not in shell.user_ns
+    with pytest.raises(ImportError):
+        __import__(old)
 
 
 def test_timezone_timestamps_reach_python(shell):

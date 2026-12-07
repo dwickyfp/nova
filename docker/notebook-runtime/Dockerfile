@@ -40,8 +40,6 @@ PY
 
 COPY lakespace_runtime /opt/lakespace/lib/lakespace_runtime
 COPY lakespace /opt/lakespace/lib/lakespace
-# Old package names kept for one release so saved notebooks still run.
-COPY compat/ /opt/lakespace/lib/
 COPY tests /opt/lakespace/tests
 COPY entrypoint.sh /opt/lakespace/entrypoint.sh
 
