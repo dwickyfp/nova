@@ -396,10 +396,17 @@ impl fmt::Debug for StorageProfile {
     }
 }
 
+/// Profiles a process adds while it runs (a database made after it
+/// started), shared by every `StorageProfiles` it was installed in.
+pub type AddedProfiles = Arc<std::sync::RwLock<BTreeMap<String, StorageProfile>>>;
+
 /// The profiles one process may use, installed as a `SessionConfig` extension.
 #[derive(Debug, Clone, Default)]
 pub struct StorageProfiles {
     profiles: BTreeMap<String, StorageProfile>,
+    /// Profiles added after the process started; a configured profile of
+    /// the same name wins.
+    added: Option<AddedProfiles>,
 }
 
 impl StorageProfiles {
@@ -409,6 +416,12 @@ impl StorageProfiles {
 
     pub fn with_profile(mut self, name: impl Into<String>, profile: StorageProfile) -> Self {
         self.profiles.insert(name.into(), profile);
+        self
+    }
+
+    /// Also resolves the profiles added to `added` later.
+    pub fn with_added(mut self, added: AddedProfiles) -> Self {
+        self.added = Some(added);
         self
     }
 
@@ -549,12 +562,18 @@ impl StorageProfiles {
         Ok(self.profile(name)?.root_uri())
     }
 
-    fn profile(&self, name: &str) -> Result<&StorageProfile> {
-        self.profiles.get(name).ok_or_else(|| {
-            DataFusionError::Plan(format!(
-                "storage profile '{name}' is not configured in this process"
-            ))
-        })
+    fn profile(&self, name: &str) -> Result<StorageProfile> {
+        if let Some(profile) = self.profiles.get(name) {
+            return Ok(profile.clone());
+        }
+        self.added
+            .as_ref()
+            .and_then(|added| added.read().ok()?.get(name).cloned())
+            .ok_or_else(|| {
+                DataFusionError::Plan(format!(
+                    "storage profile '{name}' is not configured in this process"
+                ))
+            })
     }
 
     /// Reads the profiles a process installed in its session configuration.
@@ -625,6 +644,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn profiles_added_later_resolve_in_every_copy() {
+        let added = AddedProfiles::default();
+        let profiles = StorageProfiles::new()
+            .with_profile("wh", StorageProfile::local_fs("/data/wh"))
+            .with_added(added.clone());
+        let copy = profiles.clone();
+        assert!(copy.check_location("sales", "file:/data/sales/t").is_err());
+        added
+            .write()
+            .unwrap()
+            .insert("sales".into(), StorageProfile::local_fs("/data/sales"));
+        assert!(copy.check_location("sales", "file:/data/sales/t").is_ok());
+        assert!(copy.check_location("sales", "file:/data/wh/t").is_err());
+        assert!(profiles.check_location("wh", "file:/data/wh/t").is_ok());
+    }
 
     #[test]
     fn locations_outside_the_root_are_refused() {

@@ -35,6 +35,7 @@ mod flatten;
 pub mod function_calls;
 mod functions;
 mod grants;
+pub mod internal;
 mod joined_change;
 mod keyed_rows;
 pub mod linked;
@@ -182,6 +183,8 @@ pub struct LakeSpaceSession {
     /// Keeps the account's connections.
     connections: Option<Arc<dyn connections::ConnectionCatalog>>,
     linked_catalog: Option<Arc<dyn linked::LinkedCatalog>>,
+    /// Makes and serves the deployment catalog's databases.
+    internal_databases: Option<Arc<dyn internal::InternalDatabases>>,
     reader_session: Option<(String, u64)>,
     /// Keeps the databases' stages, and reads their files.
     stages: Option<Arc<dyn stages::StageCatalog>>,
@@ -287,6 +290,7 @@ impl LakeSpaceSession {
             table_maintenance: None,
             connections: None,
             linked_catalog: None,
+            internal_databases: None,
             reader_session: None,
             stages: None,
             stage_storage: None,
@@ -1283,6 +1287,7 @@ impl LakeSpaceSession {
         if let Ok(mut n) = self.notice.lock() {
             *n = None;
         }
+        self.attach_internal_databases();
         id
     }
 
@@ -1606,12 +1611,18 @@ impl LakeSpaceSession {
                 } else {
                     vec![]
                 };
+                let schemas = if show.kind == ["SCHEMAS"] {
+                    self.usable_schemas(show.scope.as_ref()).await?
+                } else {
+                    vec![]
+                };
                 let (database, schema) = self.current();
                 let batch = discovery::show(
                     show,
                     (&database, &schema),
                     &tables,
                     &usable,
+                    &schemas,
                     self.show_limit,
                 )
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
@@ -2149,6 +2160,7 @@ impl LakeSpaceSession {
         let (Some(provider), Some(role)) = (&self.policy, self.role.as_deref()) else {
             return Ok(vec![]);
         };
+        self.attach_internal_databases();
         let mut names = self.ctx.catalog_names();
         names.retain(|d| !d.starts_with("lakespace$"));
         names.sort();
@@ -2157,6 +2169,60 @@ impl LakeSpaceSession {
             let database = policy::Securable::Database(name.clone());
             if policy::holds(provider.as_ref(), role, policy::Privilege::Usage, &database).await? {
                 usable.push(name);
+            }
+        }
+        Ok(usable)
+    }
+
+    /// The recorded schemas of the databases `SHOW SCHEMAS` reads (`scope`)
+    /// that the active role holds `USAGE` on or owns, by database: a new,
+    /// empty schema is listed to the role that may use it. A database that
+    /// takes no DDL records none.
+    async fn usable_schemas(
+        &self,
+        scope: Option<&crate::ast::Scope>,
+    ) -> Result<Vec<(String, ddl::ObjectInfo)>> {
+        let (Some(provider), Some(role), Some(hook)) =
+            (&self.policy, self.role.as_deref(), &self.table_ddl)
+        else {
+            return Ok(vec![]);
+        };
+        let databases = match scope {
+            None => vec![self.current().0],
+            Some(crate::ast::Scope::Database(name)) => match parts(name).as_slice() {
+                [d] => vec![d.clone()],
+                _ => return Ok(vec![]),
+            },
+            Some(crate::ast::Scope::Account) => self.usable_databases().await?,
+            Some(_) => return Ok(vec![]),
+        };
+        let mut usable = vec![];
+        for database in databases {
+            if self.ctx.catalog(&database).is_none() {
+                continue;
+            }
+            let Ok(objects) = hook.objects(&database).await else {
+                continue;
+            };
+            for o in objects
+                .into_iter()
+                .filter(|o| o.kind == ddl::RecordKind::Schema)
+            {
+                let securable = policy::Securable::Schema {
+                    database: database.clone(),
+                    schema: o.name.clone(),
+                };
+                if o.owner_role.as_deref() == Some(role)
+                    || policy::holds(
+                        provider.as_ref(),
+                        role,
+                        policy::Privilege::Usage,
+                        &securable,
+                    )
+                    .await?
+                {
+                    usable.push((database.clone(), o));
+                }
             }
         }
         Ok(usable)

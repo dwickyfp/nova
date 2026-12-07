@@ -1,4 +1,4 @@
-import { Box, ChevronRight, Cloud, Code, Copy, Eye, MessageSquare, Pencil, Terminal, Trash2, X } from 'lucide-react'
+import { Box, ChevronRight, Cloud, Code, Copy, Eye, FolderPlus, MessageSquare, Pencil, Terminal, Trash2, X } from 'lucide-react'
 import {
   Collapsible,
   CollapsibleContent,
@@ -36,6 +36,9 @@ export type TreeNodeRowProps = {
   depth?: number
   /** Text on the right of a catalog row, e.g. the source it reads. */
   catalogLabels?: Map<string, string>
+  /** Catalogs that take Create database: LakeSpace (internal) ones. */
+  databaseCatalogs?: Set<string>
+  onCreateDatabase?: (catalog: string) => void
 }
 
 // Highlights the slice of a label that matches the active search, so the eye
@@ -103,6 +106,8 @@ export function TreeNodeRow({
   searchQuery,
   depth = 0,
   catalogLabels,
+  databaseCatalogs,
+  onCreateDatabase,
 }: TreeNodeRowProps) {
   const hasChildren = Boolean(node.children?.length)
   const isExpanded = expandedIds.has(node.id)
@@ -139,6 +144,23 @@ export function TreeNodeRow({
   const figure = right ? (
     <span className='shrink-0 type-caption text-muted-foreground tabular-nums'>{right}</span>
   ) : null
+
+  // A LakeSpace (internal) catalog's menu creates a database in it, whether
+  // or not it has any yet.
+  const catalogMenu = (row: React.ReactElement) =>
+    node.type === 'catalog' && onCreateDatabase && databaseCatalogs?.has(node.label) ? (
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={() => onCreateDatabase(node.label)}>
+            <FolderPlus />
+            Create database…
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    ) : (
+      row
+    )
 
   if (hasChildren) {
     const isStagesGroup = node.label === 'Stages' && node.type === 'group'
@@ -191,6 +213,8 @@ export function TreeNodeRow({
                   searchQuery={searchQuery}
                   depth={depth + 1}
                   catalogLabels={catalogLabels}
+                  databaseCatalogs={databaseCatalogs}
+                  onCreateDatabase={onCreateDatabase}
                 />
               ))}
             </ul>
@@ -213,7 +237,7 @@ export function TreeNodeRow({
       )
     }
 
-    return collapsibleContent
+    return catalogMenu(collapsibleContent)
   }
 
   const leaf = (
@@ -295,5 +319,5 @@ export function TreeNodeRow({
     )
   }
 
-  return <li className='min-w-0'>{leaf}</li>
+  return catalogMenu(<li className='min-w-0'>{leaf}</li>)
 }

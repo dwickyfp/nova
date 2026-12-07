@@ -70,12 +70,30 @@ class GatewayCallerMetadata:
                 self._listing = []
         return self._listing
 
+    async def _names(self, sql: str) -> list[str]:
+        """The first column of a ``SHOW``, as the caller's role sees it; nothing
+        when the gateway refuses it."""
+        try:
+            async with self._session.cursor() as cur:
+                await cur.execute(sql)
+                return [str(row[0]) for row in await cur.fetchall() if row and row[0]]
+        except Exception as exc:  # noqa: BLE001 - a listing hides, never fails the tree
+            log.info("Gateway listing failed: %s", exc)
+            return []
+
     async def catalogs(self) -> list[dict]:
-        names = sorted({t.database for t in await self.tables() if t.database})
-        return [{"name": name, "type": "Internal", "comment": None} for name in names]
+        # A new catalog holds no table yet: SHOW DATABASES lists the ones the
+        # role may use.
+        names = {t.database for t in await self.tables() if t.database}
+        names.update(await self._names("SHOW DATABASES"))
+        return [{"name": name, "type": "Internal", "comment": None} for name in sorted(names)]
 
     async def databases(self, catalog: str) -> list[str]:
-        return sorted({t.schema for t in await self.tables() if t.database == catalog})
+        names = {t.schema for t in await self.tables() if t.database == catalog}
+        # Its schemas without tables (a new one), as SHOW SCHEMAS lists them.
+        quoted = '"' + catalog.replace('"', '""') + '"'
+        names.update(await self._names(f"SHOW SCHEMAS IN DATABASE {quoted}"))
+        return sorted(names - SYSTEM_DBS)
 
     async def relations(self, catalog: str, database: str) -> dict[str, str]:
         return {

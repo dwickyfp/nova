@@ -74,6 +74,7 @@ import { ExplorerLayoutContext } from './layout-context'
 import { PhoneTablePage } from './phone-table'
 import { useTableStanding } from './table-standing'
 import { TreeNodeRow, type ObjectAction } from './tree-node-row'
+import { CreateDatabaseDialog } from './create-database-dialog'
 import { TableActionDialog, type TableActionTarget } from './table-actions'
 import type { TableTab } from './table-detail'
 import type {
@@ -121,6 +122,8 @@ interface ResizableSidebarProps {
   onAddCatalog: () => void
   onSearchSelect: (hit: SearchHit) => void
   catalogLabels: Map<string, string>
+  databaseCatalogs: Set<string>
+  onCreateDatabase: (catalog: string) => void
   activeRole: string | null
 }
 
@@ -146,6 +149,8 @@ function ResizableExplorerSidebar({
   onAddCatalog,
   onSearchSelect,
   catalogLabels,
+  databaseCatalogs,
+  onCreateDatabase,
   activeRole,
 }: ResizableSidebarProps) {
   const [catalogSearchOpen, setCatalogSearchOpen] = useState(false)
@@ -344,6 +349,8 @@ function ResizableExplorerSidebar({
                     onObjectAction={onObjectAction}
                     searchQuery={searchQuery}
                     catalogLabels={catalogLabels}
+                    databaseCatalogs={databaseCatalogs}
+                    onCreateDatabase={onCreateDatabase}
                   />
                 ))}
               </ul>
@@ -468,6 +475,15 @@ export function DatabaseExplorerPage() {
     retry: false,
   })
   const [dropCatalogTarget, setDropCatalogTarget] = useState<{ name: string } | null>(null)
+  // LakeSpace (internal) catalogs: the only ones a database is created in.
+  const databaseCatalogs = useMemo(
+    () =>
+      new Set(
+        (catalogsData?.catalogs ?? []).filter((c) => c.source_type === 'internal').map((c) => c.name),
+      ),
+    [catalogsData],
+  )
+  const [createDatabaseIn, setCreateDatabaseIn] = useState<string | null>(null)
 
   const handleCatalogChanged = useCallback(() => {
     void refetchCatalogs()
@@ -921,6 +937,8 @@ export function DatabaseExplorerPage() {
       dbCache={dbCache}
       managedCatalogNames={managedCatalogNames}
       onCreateCatalog={() => setAddCatalogOpen(true)}
+      onCreateDatabase={setCreateDatabaseIn}
+      databaseCatalogs={databaseCatalogs}
       onDropCatalog={(name) => setDropCatalogTarget({ name })}
       onOpenNode={(id, expand) => {
         setExpandedIds((current) => new Set([...current, ...expand]))
@@ -1023,6 +1041,8 @@ export function DatabaseExplorerPage() {
               onAddCatalog={() => setAddCatalogOpen(true)}
               onSearchSelect={handleSearchSelect}
               catalogLabels={catalogLabels}
+              databaseCatalogs={databaseCatalogs}
+              onCreateDatabase={setCreateDatabaseIn}
               activeRole={activeRole}
             />
 
@@ -1040,6 +1060,23 @@ export function DatabaseExplorerPage() {
         connections={connectionsData?.connections ?? []}
         onCreated={handleCatalogChanged}
         onConnectionCreated={() => void refetchConnections()}
+      />
+
+      <CreateDatabaseDialog
+        catalog={createDatabaseIn ?? ''}
+        open={createDatabaseIn !== null}
+        onOpenChange={(open) => {
+          if (!open) setCreateDatabaseIn(null)
+        }}
+        onCreated={(database) => {
+          const catalog = createDatabaseIn
+          void refetchCatalogs().then(() => {
+            if (!catalog) return
+            const id = `db-${catalog}-${database}`
+            setExpandedIds((current) => new Set([...current, `catalog-${catalog}`]))
+            setSelectedId(id)
+          })
+        }}
       />
 
       <DropCatalogDialog

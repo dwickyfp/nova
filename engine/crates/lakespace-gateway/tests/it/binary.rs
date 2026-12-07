@@ -24,6 +24,7 @@ use tonic::transport::Channel;
 mod changes;
 mod ctas;
 mod dynamic_incremental_policy;
+mod internal_databases;
 mod joined_change;
 mod merge_authorization;
 mod merge_recovery;

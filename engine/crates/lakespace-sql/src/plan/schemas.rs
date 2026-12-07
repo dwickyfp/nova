@@ -3,9 +3,10 @@
 //! through the session's table DDL hook. `DROP` is `RESTRICT` unless
 //! `CASCADE` is written. Schema `public` is dropped only with its database.
 //!
-//! `CREATE DATABASE` and `DROP DATABASE` are refused: a database is a
-//! catalog the deployment configures, and the engine holds no credential
-//! that could create one.
+//! `CREATE DATABASE d` makes an internal database ([`super::internal`]);
+//! `CREATE DATABASE d FROM CONNECTION c` links one ([`super::linked`]).
+//! `DROP DATABASE` drops only a linked database: a configured or internal
+//! database stays.
 
 use crate::ast::{Create, CreateBody, Drop, DropBehavior, ObjectKind};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
@@ -56,7 +57,15 @@ impl LakeSpaceSession {
                 }
                 return self.create_link(c, connection).await;
             }
-            CreateBody::Database { .. } => return Err(not_a_database_statement("CREATE DATABASE")),
+            CreateBody::Database { properties, .. } => {
+                if !properties.is_empty() {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::FeatureUnsupported,
+                        "CREATE DATABASE takes no properties yet",
+                    ));
+                }
+                return self.create_internal(c).await;
+            }
             CreateBody::Schema { clone: Some(_), .. } => {
                 return Err(LakeSpaceError::new(
                     ErrorCode::FeatureUnsupported,
@@ -117,6 +126,15 @@ impl LakeSpaceSession {
                     ));
                 }
                 return catalog.drop_link(database, &link.connection.id, role).await;
+            }
+            if let ([database], Some(internal)) = (name.as_slice(), &self.internal_databases)
+                && internal.is_internal(database)
+            {
+                return Err(LakeSpaceError::new(
+                    ErrorCode::FeatureUnsupported,
+                    format!("DROP DATABASE {database} is not served yet"),
+                )
+                .with_hint("drop its schemas instead"));
             }
             return Err(not_a_database_statement("DROP DATABASE"));
         }

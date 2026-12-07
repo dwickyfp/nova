@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { Cloud, Database, Folder, Loader2, Pencil, Plus, RefreshCw, Table, Terminal, Trash2, UserCog } from 'lucide-react'
+import { Cloud, Database, Folder, FolderPlus, Loader2, Pencil, Plus, RefreshCw, Table, Terminal, Trash2, UserCog } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
@@ -46,9 +46,11 @@ function duration(run: SyncRun): string | null {
 }
 
 /**
- * Frame 04i: an external catalog (Snowflake, PostgreSQL, another StarRocks).
- * Its schemas only hold tables, views and materialized views, counted from the
- * Catalog store's last sync; the sync card and history read its sync runs.
+ * Frame 04i: a catalog of the engine. An external one (PostgreSQL, Snowflake,
+ * Iceberg) has schemas that only hold tables, views and materialized views,
+ * counted from the Catalog store's last sync; the sync card and history read
+ * its sync runs. A LakeSpace (internal) one has databases instead, and takes
+ * Create database (`onCreateDatabase`).
  */
 export function ExternalCatalog({
   node,
@@ -58,6 +60,7 @@ export function ExternalCatalog({
   onRefreshMetadata,
   canRefresh = false,
   onCreateCatalog,
+  onCreateDatabase,
   onDropCatalog,
   onOpenNode,
   onQuery,
@@ -70,6 +73,8 @@ export function ExternalCatalog({
   /** A security administration role; otherwise the insights answer decides. */
   canRefresh?: boolean
   onCreateCatalog?: () => void
+  /** Present for a LakeSpace (internal) catalog the page may create a database in. */
+  onCreateDatabase?: () => void
   onDropCatalog?: (name: string) => void
   onOpenNode?: (id: string, expand: string[]) => void
   onQuery?: (sql: string) => void
@@ -78,6 +83,12 @@ export function ExternalCatalog({
   const epoch = useAuthStore((state) => state.securityEpoch)
   const name = catalog?.name ?? node.label
   const databases = catalog?.databases ?? []
+  // Catalog > database > table in a LakeSpace (internal) catalog; an
+  // external catalog keeps its own system's word, schema.
+  const internal = catalog?.source_type === 'internal'
+  const one = internal ? 'database' : 'schema'
+  const many = internal ? 'databases' : 'schemas'
+  const One = internal ? 'Database' : 'Schema'
   const objects = useQueries({
     queries: databases.map((database) => ({
       queryKey: ['explorer', 'catalog-objects', epoch, name, database, catalog?.last_sync_at ?? null],
@@ -140,7 +151,7 @@ export function ExternalCatalog({
         ? [catalogSourceLabel(catalog), catalog.sign_in_method].filter(Boolean).join(' · ')
         : 'External catalog',
     },
-    { icon: Folder, label: `${databases.length} ${databases.length === 1 ? 'schema' : 'schemas'}` },
+    { icon: Folder, label: `${databases.length} ${databases.length === 1 ? one : many}` },
     ...(tableTotal != null ? [{ icon: Table, label: `${tableTotal} ${tableTotal === 1 ? 'table' : 'tables'}` }] : []),
     {
       dot: failed ? ('danger' as const) : synced ? ('success' as const) : ('neutral' as const),
@@ -153,14 +164,14 @@ export function ExternalCatalog({
     const id = `db-${name}-${database}`
     onOpenNode?.(id, [`catalog-${name}`, id])
   }
-  const firstTable = schemaRows.find((row) => (row.tables ?? 0) > 0)?.database ?? databases[0] ?? '<schema>'
+  const firstTable = schemaRows.find((row) => (row.tables ?? 0) > 0)?.database ?? databases[0] ?? `<${one}>`
 
   const schemasTable = (
     <div className='overflow-hidden rounded-xl border border-border bg-surface'>
-      <DataTable aria-label='Schemas'>
+      <DataTable aria-label={internal ? 'Databases' : 'Schemas'}>
         <TableHeader>
           <TableRow className='hover:bg-transparent'>
-            <TableHead>Schema</TableHead>
+            <TableHead>{One}</TableHead>
             <TableHead className='w-[90px] text-right'>Tables</TableHead>
             <TableHead className='w-[90px] text-right'>Views</TableHead>
             <TableHead className='w-[140px] text-right'>Materialized views</TableHead>
@@ -175,7 +186,9 @@ export function ExternalCatalog({
           {schemaRows.length === 0 ? (
             <TableRow className='hover:bg-transparent'>
               <TableCell colSpan={7} className='h-[34px] text-muted-foreground'>
-                No schemas recorded yet. Refresh metadata to read them.
+                {internal
+                  ? 'No databases yet. Create one to add tables.'
+                  : 'No schemas recorded yet. Refresh metadata to read them.'}
               </TableCell>
             </TableRow>
           ) : (
@@ -204,7 +217,7 @@ export function ExternalCatalog({
                   <RowMenu label={`Actions for ${row.database}`}>
                     <DropdownMenuItem onSelect={() => openSchema(row.database)}>
                       <Folder />
-                      Open schema
+                      Open {one}
                     </DropdownMenuItem>
                     {onQuery ? (
                       <DropdownMenuItem onSelect={() => onQuery(`SELECT *\nFROM ${name}.${row.database}.<table>\nLIMIT 100;`)}>
@@ -240,6 +253,12 @@ export function ExternalCatalog({
         facts={facts}
         menuItems={
           <>
+            {onCreateDatabase ? (
+              <DropdownMenuItem onSelect={onCreateDatabase}>
+                <FolderPlus />
+                Create database…
+              </DropdownMenuItem>
+            ) : null}
             {onCreateCatalog ? (
               <DropdownMenuItem onSelect={onCreateCatalog}>
                 <Plus />
@@ -265,6 +284,12 @@ export function ExternalCatalog({
                 Refresh metadata
               </Button>
             ) : null}
+            {onCreateDatabase ? (
+              <Button variant='outline' size='sm' onClick={onCreateDatabase}>
+                <FolderPlus />
+                Create database
+              </Button>
+            ) : null}
             {onQuery ? (
               <Button size='sm' onClick={() => onQuery(`SELECT *\nFROM ${name}.${firstTable}.<table>\nLIMIT 100;`)}>
                 <Terminal />
@@ -278,7 +303,7 @@ export function ExternalCatalog({
         <TabsList aria-label='Catalog views' className='w-full px-5'>
           <TabsTrigger value='overview'>Overview</TabsTrigger>
           <TabsTrigger value='schemas'>
-            Schemas
+            {internal ? 'Databases' : 'Schemas'}
             <span className='type-caption text-muted-foreground tabular-nums'>{databases.length}</span>
           </TabsTrigger>
           <TabsTrigger value='access'>Access</TabsTrigger>
@@ -287,9 +312,11 @@ export function ExternalCatalog({
         <TabsContent value='overview'>
           <ObjectBody>
             {catalog?.comment ? <p className='type-body text-ink-secondary'>{catalog.comment}</p> : null}
-            <Callout tone='info' className='items-center py-2'>
-              External catalogs show tables, views and materialized views. Streams, pipes, stages and tasks live in LakeSpace schemas.
-            </Callout>
+            {internal ? null : (
+              <Callout tone='info' className='items-center py-2'>
+                External catalogs show tables, views and materialized views. Streams, pipes, stages and tasks live in LakeSpace schemas.
+              </Callout>
+            )}
             {schemasTable}
             <InsightsHeading period='Last 30 days' note='Counted from queries run through LakeSpace' />
             <div className='grid items-start gap-3 xl:grid-cols-2'>

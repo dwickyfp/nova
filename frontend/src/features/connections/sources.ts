@@ -175,8 +175,22 @@ function kafkaUsesSasl(values: Record<string, string>) {
   return trimmed(values, 'security_protocol').startsWith('SASL')
 }
 
-/** Sources a catalog can be built from. */
-export const CATALOG_SOURCES = (): SourceDescriptor[] => SOURCES.filter((s) => s.catalog)
+/**
+ * The platform's own catalog: LakeSpace keeps its data in its own lake
+ * storage, so adding one takes a name and nothing else.
+ */
+export const INTERNAL_CATALOG = {
+  type: 'internal',
+  label: 'LakeSpace (internal)',
+  summary: 'Stored by LakeSpace. Name it, then create databases and tables in it.',
+} as const
+
+/**
+ * Sources an external catalog can be built from. StarRocks is not one:
+ * LakeSpace runs on its own engine.
+ */
+export const CATALOG_SOURCES = (): SourceDescriptor[] =>
+  SOURCES.filter((s) => s.catalog && s.type !== 'starrocks')
 
 /** Whether a connection with these address values needs a credential. */
 export function needsCredentials(source: SourceDescriptor, values: Record<string, string>) {

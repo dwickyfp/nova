@@ -14,9 +14,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-// StarRocks identifiers are ASCII letters/digits/_/$ and may not start with a
-// digit. Kept in lockstep with the backend's `is_identifier` allow-list so the
-// dialog refuses an invalid name before it ever reaches the API.
+// ASCII letters, digits, _ and $, not starting with a digit. Kept in lockstep
+// with the backend's `is_identifier` allow-list so the dialog refuses an
+// invalid name before it ever reaches the API.
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]*$/
 
 const emptyForm = { name: '' }
@@ -27,7 +27,7 @@ export function CreateDatabaseDialog({
   onOpenChange,
   onCreated,
 }: {
-  /** Internal catalog the database is created in, e.g. `default_catalog`. */
+  /** The LakeSpace (internal) catalog the database is created in. */
   catalog: string
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -51,13 +51,13 @@ export function CreateDatabaseDialog({
     if (createDisabled) return
     setSubmitting(true)
     try {
-      await api.post(`/explorer/catalogs/${catalog}/databases`, { name })
+      await api.post(`/explorer/catalogs/${encodeURIComponent(catalog)}/databases`, { name })
       toast.success(`Database "${name}" created`)
       onOpenChange(false)
       onCreated?.(name)
     } catch (err) {
       toast.error(
-        err instanceof ApiError ? err.message : 'Failed to create database'
+        err instanceof ApiError ? err.message : 'Could not create the database'
       )
     } finally {
       setSubmitting(false)
@@ -68,18 +68,18 @@ export function CreateDatabaseDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='sm:max-w-md'>
         <DialogHeader>
-          <DialogTitle>Create Database</DialogTitle>
+          <DialogTitle>Create database</DialogTitle>
           <DialogDescription>
-            Create a new database in <span className='font-medium'>{catalog}</span>.
-            In StarRocks a schema is a database, so this creates both.
+            A database in <span className='font-mono'>{catalog}</span> holds tables, queried as{' '}
+            <span className='font-mono'>{catalog}.database.table</span>.
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-4 py-2'>
           <div className='space-y-2'>
-            <Label htmlFor='database-name'>Database Name</Label>
+            <Label htmlFor='database-name'>Database name</Label>
             <Input
               id='database-name'
-              placeholder='e.g. analytics, raw_data'
+              placeholder='analytics'
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               onKeyDown={(e) => {
@@ -88,26 +88,20 @@ export function CreateDatabaseDialog({
               aria-invalid={nameInvalid}
               autoFocus
             />
-            <p className='text-xs text-muted-foreground'>
+            <p className={nameInvalid ? 'type-caption text-status-danger' : 'type-caption text-muted-foreground'}>
               {nameInvalid
-                ? 'Only letters, digits, underscores and $. Must not start with a digit.'
-                : 'Only lowercase letters, numbers, and underscores are recommended.'}
+                ? 'Use letters, digits, and underscores, starting with a letter.'
+                : 'Lower-case letters, digits, and underscores read best in SQL.'}
             </p>
           </div>
         </div>
         <DialogFooter>
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
+          <Button variant='ghost' onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={handleCreate} disabled={createDisabled}>
-            {submitting ? (
-              <>
-                <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                Creating...
-              </>
-            ) : (
-              'Create Database'
-            )}
+            {submitting ? <Loader2 className='animate-spin' /> : null}
+            Create database
           </Button>
         </DialogFooter>
       </DialogContent>
