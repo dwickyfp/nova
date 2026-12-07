@@ -1,4 +1,4 @@
-"""Live health probes for LakeSpace's local runtime services."""
+"""Live health probes for the query engine and LakeSpace's runtime services."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ class RuntimeServiceHealth(BaseModel):
 
 class RuntimeHealthResponse(BaseModel):
     checked_at: datetime
+    gateway: RuntimeServiceHealth
     redis: RuntimeServiceHealth
     scheduler: RuntimeServiceHealth
     worker: RuntimeServiceHealth
@@ -42,8 +43,17 @@ async def scheduler_lease_active(actor: SecurityContext) -> bool:
     return bool(row and row["active"])
 
 
+async def gateway_serving() -> bool:
+    """Whether the LakeSpace gateway answers its readiness action now."""
+    from app.sql_frontend.engine.lakespace import LakeSpaceEngine
+    from app.sql_frontend.engine.selection import current_engine
+
+    engine = current_engine()
+    return isinstance(engine, LakeSpaceEngine) and await engine.serving()
+
+
 class RuntimeHealthProbe:
-    """Probe Redis plus the liveness markers owned by scheduler and workers."""
+    """Probe the gateway, Redis and the liveness markers of scheduler and workers."""
 
     def __init__(
         self,
@@ -51,15 +61,18 @@ class RuntimeHealthProbe:
         client_factory: Callable[..., Any] = aioredis.from_url,
         clock: Callable[[], float] = time.time,
         scheduler_probe: Callable[[SecurityContext], Awaitable[bool]] = scheduler_lease_active,
+        gateway_probe: Callable[[], Awaitable[bool]] = gateway_serving,
         timeout_seconds: float = 2.0,
     ) -> None:
         self._client_factory = client_factory
         self._clock = clock
         self._scheduler_probe = scheduler_probe
+        self._gateway_probe = gateway_probe
         self._timeout_seconds = timeout_seconds
 
     async def collect(self, actor: SecurityContext) -> RuntimeHealthResponse:
         checked_at = datetime.fromtimestamp(self._clock(), tz=UTC)
+        gateway = await self._gateway_health()
         scheduler = await self._scheduler_health(actor)
         client = self._client_factory(settings.REDIS_URL, decode_responses=True)
         try:
@@ -72,6 +85,7 @@ class RuntimeHealthProbe:
             if not redis_ok:
                 return RuntimeHealthResponse(
                     checked_at=checked_at,
+                    gateway=gateway,
                     redis=RuntimeServiceHealth(
                         status="unhealthy", message="Redis did not respond to PING."
                     ),
@@ -85,6 +99,7 @@ class RuntimeHealthProbe:
             worker = await self._worker_health(client)
             return RuntimeHealthResponse(
                 checked_at=checked_at,
+                gateway=gateway,
                 redis=RuntimeServiceHealth(
                     status="healthy", message="Redis responded to PING."
                 ),
@@ -93,6 +108,24 @@ class RuntimeHealthProbe:
             )
         finally:
             await client.aclose()
+
+    async def _gateway_health(self) -> RuntimeServiceHealth:
+        # The gateway's own Ready action bounds its wait; the timeout guards a
+        # probe that never returns.
+        try:
+            async with asyncio.timeout(self._timeout_seconds):
+                serving = await self._gateway_probe()
+        except Exception:
+            return RuntimeServiceHealth(
+                status="unknown", message="The query engine's readiness could not be read."
+            )
+        if serving:
+            return RuntimeServiceHealth(
+                status="healthy", message="The query engine is ready to serve queries."
+            )
+        return RuntimeServiceHealth(
+            status="unhealthy", message="The query engine is not ready to serve queries."
+        )
 
     async def _scheduler_health(self, actor: SecurityContext) -> RuntimeServiceHealth:
         try:

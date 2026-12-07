@@ -50,11 +50,14 @@ class FakeRedis:
 ACTOR = SecurityContext(principal="admin", active_role="ACCOUNTADMIN")
 
 
-def _probe(client: FakeRedis, *, leader=True, error=None) -> RuntimeHealthProbe:
+def _probe(
+    client: FakeRedis, *, leader=True, error=None, serving=True, gateway_error=None,
+) -> RuntimeHealthProbe:
     return RuntimeHealthProbe(
         client_factory=lambda *_args, **_kwargs: client,
         clock=lambda: 1_800_000_000.0,
         scheduler_probe=AsyncMock(return_value=leader, side_effect=error),
+        gateway_probe=AsyncMock(return_value=serving, side_effect=gateway_error),
     )
 
 
@@ -64,6 +67,7 @@ class TestRuntimeHealthProbe:
 
         result = await _probe(client).collect(ACTOR)
 
+        assert result.gateway.status == "healthy"
         assert result.redis.status == "healthy"
         assert result.scheduler.status == "healthy"
         assert result.worker.status == "healthy"
@@ -90,6 +94,38 @@ class TestRuntimeHealthProbe:
         assert result.scheduler.status == "unknown"
         assert result.redis.status == "healthy"
         assert result.worker.status == "healthy"
+
+    async def test_a_gateway_that_is_not_ready_is_unhealthy(self):
+        result = await _probe(FakeRedis(), serving=False).collect(ACTOR)
+        assert result.gateway.status == "unhealthy"
+        assert result.gateway.message == "The query engine is not ready to serve queries."
+        assert result.redis.status == "healthy"
+
+    async def test_an_unreadable_gateway_is_unknown_not_unhealthy(self):
+        result = await _probe(FakeRedis(), gateway_error=ConnectionError()).collect(ACTOR)
+        assert result.gateway.status == "unknown"
+
+    async def test_redis_failure_still_reports_the_gateway(self):
+        result = await _probe(FakeRedis(ping=False), serving=False).collect(ACTOR)
+        assert result.gateway.status == "unhealthy"
+        assert result.redis.status == "unhealthy"
+
+    async def test_the_gateway_is_probed_without_a_session(self, monkeypatch):
+        from app.modules.monitoring import runtime_health
+        from app.sql_frontend.engine import selection
+        from app.sql_frontend.engine.lakespace import LakeSpaceEngine
+
+        class Ready(LakeSpaceEngine):
+            def __init__(self) -> None:  # no client: only serving() is called
+                pass
+
+            async def serving(self) -> bool:
+                return True
+
+        monkeypatch.setattr(selection, "_ENGINE", Ready())
+        assert await runtime_health.gateway_serving() is True
+        monkeypatch.setattr(selection, "_ENGINE", object())
+        assert await runtime_health.gateway_serving() is False
 
     async def test_scheduler_probe_receives_the_caller_context(self):
         probe = _probe(FakeRedis())

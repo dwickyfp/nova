@@ -6,6 +6,10 @@ import type { RuntimeHealthResponse } from './api'
 
 const healthy: RuntimeHealthResponse = {
   checked_at: '2026-09-21T00:00:00Z',
+  gateway: {
+    status: 'healthy',
+    message: 'The query engine is ready to serve queries.',
+  },
   redis: { status: 'healthy', message: 'Redis responded to PING.' },
   scheduler: {
     status: 'healthy',
@@ -33,6 +37,7 @@ describe('RuntimeHealthPanel', () => {
       />,
     )
 
+    await expect.element(getByText('Query engine', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('Session store', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('Scheduler', { exact: true })).toBeInTheDocument()
     await expect.element(getByText('Workers', { exact: true })).toBeInTheDocument()
@@ -60,6 +65,29 @@ describe('RuntimeHealthPanel', () => {
       .element(getByText('1 service needs attention'))
       .toBeInTheDocument()
     await expect.element(getByText('Unhealthy')).toBeInTheDocument()
+  })
+
+  it('counts a query engine that is not ready as a service that needs attention', async () => {
+    const data: RuntimeHealthResponse = {
+      ...healthy,
+      gateway: {
+        status: 'unhealthy',
+        message: 'The query engine is not ready to serve queries.',
+      },
+    }
+    const { getByText } = await render(
+      <RuntimeHealthPanel
+        data={data}
+        isLoading={false}
+        isError={false}
+        onRetry={() => {}}
+      />,
+    )
+
+    await expect.element(getByText('1 service needs attention')).toBeInTheDocument()
+    await expect
+      .element(getByText('The query engine is not ready to serve queries.'))
+      .toBeInTheDocument()
   })
 
   it('shows a working retry action when the endpoint fails', async () => {
