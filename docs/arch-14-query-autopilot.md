@@ -114,7 +114,21 @@ queues a `recommend` job in which the gateway analyzes the statement in the
 owner-acting service session; a refusal blocks the candidate with its reason.
 A saved candidate is analyzed in the caller's session. StarRocks-only kinds
 (statistics, histograms, indexes, resource groups, plan baselines, plan
-advisor, materialized views) are refused before any SQL is written. Local log fixtures require an operator configuration keyed by the
+advisor, refresh-policy changes) are refused before any SQL is written.
+
+A `MATERIALIZED_VIEW` candidate becomes a dynamic table on the gateway
+(`dynamic_tables.py`). Its owner recommendation is
+`CREATE DYNAMIC TABLE <schema>.nova_ap_* TARGET_LAG = 1 HOUR AS <query>`,
+analyzed in the owner-acting session before the experiment, which binds its
+digest. The experiment creates a `nova_ap_*` dynamic table over the mapped
+replay in the sandbox session of the enrollment's execution principal and role,
+refreshes it, waits for its first publication in `SHOW DYNAMIC TABLES`, and
+compares the base replay with a read of the dynamic table (rows as a set,
+since a stored table has no order). The sandbox tables' `SHOW TABLE HEALTH`
+rows are the snapshot check. The table is dropped through the verified sandbox
+cleanup. Production apply is refused, because the gateway has no transparent
+rewrite onto a dynamic table; the owner runs the recommendation and points the
+queries at it. A transparent rewrite is a post-cutover item. Local log fixtures require an operator configuration keyed by the
 exact cohort; paths do not enter responses. Log diagnoses require an explicit
 engine error on a line naming the exact query UUID. Nearby timestamps alone do
 not prove a cause.

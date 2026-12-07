@@ -118,14 +118,23 @@ run:
   frequent query reads it: `ALTER TABLE orders OPTIMIZE`.
 - **Cluster a table** on columns an administrator chooses when adding a
   suggestion: `ALTER TABLE orders CLUSTER BY (region)`.
+- **Precompute a query as a dynamic table** when a frequent aggregate query
+  would be faster read from stored results. Autopilot first tries it in the
+  enrolled sandbox: it builds a temporary dynamic table there under the
+  sandbox role, checks that reading it returns the same rows as the query,
+  measures both, and removes it. The suggestion is a `CREATE DYNAMIC TABLE`
+  statement over your query, with a one-hour target lag you can change.
 
 Autopilot checks each suggestion under the owner's role before it lists it,
 and it never runs one itself. A suggestion the role cannot run is marked
 **Blocked** with the reason.
 
-Autopilot refuses StarRocks materialized-view creation, asynchronous refresh
-changes, cloning from a saved view definition, statistics collection,
-histograms, indexes, plan baselines and resource-group changes on LakeSpace.
-Table maintenance refreshes statistics there when a table's health asks for
-it. Dynamic-table recommendations and sandbox refresh are planned for the
-cutover.
+Autopilot never creates the dynamic table in production. Queries keep
+reading the original tables until the table's owner runs the suggestion and
+changes them to read the dynamic table, so **Apply validated change** is
+refused for this suggestion with that reason.
+
+Autopilot refuses asynchronous refresh changes, cloning from a saved view
+definition, statistics collection, histograms, indexes, plan baselines and
+resource-group changes on LakeSpace. Table maintenance refreshes statistics
+there when a table's health asks for it.

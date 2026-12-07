@@ -145,6 +145,11 @@ pub trait LiveObjects: Send + Sync {
         Ok(false)
     }
 
+    /// Whether the live object `id` is a stream.
+    async fn is_stream(&self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
+
     /// The live object with `id`, by name; `None` when there is none (a
     /// dropped or unknown object).
     async fn named(&self, _id: &str) -> Result<Option<Named>> {
@@ -174,6 +179,13 @@ impl LiveObjects for ObjectCatalog {
             .by_id(id)
             .await?
             .is_some_and(|object| object.kind == crate::objects::Kind::View))
+    }
+
+    async fn is_stream(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .by_id(id)
+            .await?
+            .is_some_and(|object| object.kind == crate::objects::Kind::Stream))
     }
 
     async fn named(&self, id: &str) -> Result<Option<Named>> {

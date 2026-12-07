@@ -346,7 +346,7 @@ async def test_detected_compaction_is_proposed_and_queued_for_analysis(gateway, 
         "tables": ["public.orders"],
         "findings": [
             {"detector": "table_compaction", "evidence_ids": ["table"]},
-            # The gateway has no materialized views: nothing is proposed for it.
+            # Trialled as a sandbox dynamic table: an experiment is queued.
             {"detector": "materialized_view", "evidence_ids": ["table"]},
         ],
     }, cohort_id=enrollment.scope.cohort_id)
@@ -355,8 +355,9 @@ async def test_detected_compaction_is_proposed_and_queued_for_analysis(gateway, 
     await service.propose_detected()
 
     proposed = [v for (kind, _), v in repo.records.items() if kind == "opportunities"]
-    assert [row["kind"] for row in proposed] == ["TABLE_OPTIMIZE"]
-    assert proposed[0]["targets"] == ["public.orders"]
+    assert [row["kind"] for row in proposed] == ["TABLE_OPTIMIZE", "MATERIALIZED_VIEW"]
+    assert all(row["targets"] == ["public.orders"] for row in proposed)
     jobs = [v for (kind, _), v in repo.records.items() if kind == "jobs"]
-    assert [job.get("kind") for job in jobs if job.get("kind") in {"recommend", "experiment"}] == [
-        "recommend"]
+    assert [(job["kind"], job["candidate_id"]) for job in jobs
+            if job.get("kind") in {"recommend", "experiment"}] == [
+        ("recommend", proposed[0]["id"]), ("experiment", proposed[1]["id"])]
