@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
-import { Check, ChevronDown, ChevronRight, PanelLeft, PanelLeftOpen } from 'lucide-react'
+import { Check, ChevronRight, PanelLeft, PanelLeftOpen } from 'lucide-react'
 import { Logo } from '@/assets/logo'
 import { Wordmark } from '@/assets/wordmark'
 import { cn } from '@/lib/utils'
@@ -95,16 +95,24 @@ function NavSectionGroup({
         )}
       >
         <span className='min-w-0 flex-1 truncate'>{section.title}</span>
-        {open ? (
-          <ChevronDown aria-hidden='true' className='size-[11px] text-disabled' />
-        ) : (
-          <ChevronRight aria-hidden='true' className='size-[11px] text-disabled rtl:rotate-180' />
-        )}
+        {/* One chevron that turns with the group instead of swapping icons. */}
+        <ChevronRight
+          aria-hidden='true'
+          data-slot='nav-group-chevron'
+          className={cn('lakespace-nav-group-chevron size-[11px] text-disabled', open ? 'rotate-90' : 'rtl:rotate-180')}
+        />
       </CollapsibleTrigger>
-      <CollapsibleContent className='flex flex-col gap-px'>
-        {section.items.map((item) => (
-          <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
-        ))}
+      {/* The content clips while it animates; -my-1 py-1 keeps the focus ring visible. */}
+      <CollapsibleContent className='lakespace-nav-group pointer-events-none -my-1 py-1'>
+        {/* A tree guide under the group label, spanning the child list. */}
+        <div
+          data-slot='nav-group-items'
+          className='pointer-events-auto relative ms-2 flex flex-col gap-px ps-2.5 before:absolute before:inset-y-0 before:start-0 before:w-px before:bg-input'
+        >
+          {section.items.map((item) => (
+            <NavItem key={String(item.url)} item={item} active={String(item.url) === activeUrl} />
+          ))}
+        </div>
       </CollapsibleContent>
     </Collapsible>
   )
