@@ -3,7 +3,9 @@
 The gateway runs on the CI catalog stack with the policy store on the
 disposable PG17 metadata fixture. A table created through SQL is listed by
 ``SHOW SCHEMAS``, ``SHOW TABLES`` and Flight SQL ``GetTables`` for a role
-that may read it, and by none of them for a role that may not. Before the
+that may read it, and by none of them for a role that may not. A role with
+no ``USAGE`` on the database sees neither the database (``SHOW DATABASES``,
+``GetCatalogs``) nor its schema (``GetDbSchemas``). Before the
 fix, a listing kept only tables the gateway configuration granted, and with
 the policy store the configuration grants nothing, so every listing was
 empty while reads by name worked.
@@ -16,13 +18,14 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pyarrow.flight as flight
 import pytest
 
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.pipes import migration as m
 from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.assertion import sign_assertion
-from app.sql_frontend.engine.gateway import GatewayClient
+from app.sql_frontend.engine.gateway import GatewayClient, _any, _bytes_field
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
@@ -47,11 +50,13 @@ async def test_show_and_get_tables_list_a_table_created_through_sql(
     database, space, orders = f"lst_{suffix}", f"s_{suffix}", f"orders_{suffix}"
     table = f"{database}.{space}.{orders}"
     reader_role, outsider_role = f"reader_{suffix[:8]}", f"outsider_{suffix[:8]}"
-    reader, outsider = f"rea_{suffix[:8]}", f"out_{suffix[:8]}"
+    stranger_role = f"stranger_{suffix[:8]}"
+    reader, outsider, stranger = f"rea_{suffix[:8]}", f"out_{suffix[:8]}", f"str_{suffix[:8]}"
 
-    await seed.roles(store, reader_role, outsider_role)
+    await seed.roles(store, reader_role, outsider_role, stranger_role)
     await seed.user(store, reader, [reader_role])
     await seed.user(store, outsider, [outsider_role])
+    await seed.user(store, stranger, [stranger_role])  # no grant at all
     config = await _config(store, database)
     await seed.on_database(store, database, reader_role, "USAGE")
     await seed.on_database(store, database, outsider_role, "USAGE")
@@ -75,12 +80,33 @@ async def test_show_and_get_tables_list_a_table_created_through_sql(
                                          f"TO ROLE {reader_role}")
         await seed.until_accepted(admin, f"GRANT SELECT ON TABLE {table} TO ROLE {reader_role}")
 
+        def assertion(principal: str, role: str) -> str:
+            return sign_assertion(KEY, principal=principal, role=role,
+                                  security_context_version=1, session=uuid4().hex)
+
         def listed_by_flight(principal: str, role: str) -> set[str]:
-            assertion = sign_assertion(KEY, principal=principal, role=role,
-                                       security_context_version=1, session=uuid4().hex)
-            with client.open_session(assertion) as session:
+            with client.open_session(assertion(principal, role)) as session:
                 return {f"{t.database}.{t.schema}.{t.name}"
                         for t in session.tables(database=database)}
+
+        def flight_rows(principal: str, role: str, command: bytes) -> list[dict[str, Any]]:
+            """The rows of a Flight SQL metadata command (GetCatalogs, GetDbSchemas)."""
+            with client.open_session(assertion(principal, role)) as session:
+                options = session._options()
+                descriptor = flight.FlightDescriptor.for_command(command)
+                info = client._flight.get_flight_info(descriptor, options)
+                return [row for endpoint in info.endpoints
+                        for row in client._flight.do_get(endpoint.ticket, options)
+                        .read_all().to_pylist()]
+
+        def catalogs(principal: str, role: str) -> set[str]:
+            return {str(r["catalog_name"]) for r in
+                    flight_rows(principal, role, _any("CommandGetCatalogs", b""))}
+
+        def db_schemas(principal: str, role: str) -> set[str]:
+            command = _any("CommandGetDbSchemas", _bytes_field(1, database.encode("utf-8")))
+            return {f'{r["catalog_name"]}.{r["db_schema_name"]}'
+                    for r in flight_rows(principal, role, command)}
 
         async def lists(run: Any, principal: str, role: str) -> bool:
             schemas = _names(await run(f"SHOW SCHEMAS IN DATABASE {database}"))
@@ -103,3 +129,20 @@ async def test_show_and_get_tables_list_a_table_created_through_sql(
         shown = _names(await as_outsider(f"SHOW TABLES IN DATABASE {database}"))
         assert orders not in shown
         assert table not in listed_by_flight(outsider, outsider_role)
+        assert space not in _names(
+            await as_outsider(f"SHOW SCHEMAS IN DATABASE {database}"))
+        assert f"{database}.{space}" not in db_schemas(outsider, outsider_role)
+
+        # The reader holds USAGE on the database, so it is listed for them.
+        assert database in _names(await as_reader("SHOW DATABASES"))
+        assert database in catalogs(reader, reader_role)
+        assert f"{database}.{space}" in db_schemas(reader, reader_role)
+
+        # A role with no USAGE on the database sees neither it nor its schema.
+        as_stranger = m._gateway(
+            SecurityContext(stranger, stranger_role, session_id="login-" + stranger))
+        assert database not in _names(await as_stranger("SHOW DATABASES"))
+        assert database not in catalogs(stranger, stranger_role)
+        assert not {s for s in db_schemas(stranger, stranger_role)
+                    if s.startswith(database + ".")}
+        assert table not in listed_by_flight(stranger, stranger_role)
