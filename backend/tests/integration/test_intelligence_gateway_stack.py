@@ -86,7 +86,10 @@ def stores(tmp_path, monkeypatch):
                 {"privilege": "ownership", "on": source_schema},
                 {"privilege": "ownership", "on": source},
             ]},
-            {"name": "analyst", "grants": [{"table": source, "row_filter": "region = 'eu'"}],
+            # Without a policy store, owning a table grants DDL on it, not
+            # reads: the creating role reads back what it builds by a grant.
+            {"name": "analyst", "grants": [{"table": source, "row_filter": "region = 'eu'"},
+                                           {"table": feature_table}],
              "privileges": [
                 {"privilege": "create", "on": database},
                 {"privilege": "create", "on": features},
@@ -94,7 +97,8 @@ def stores(tmp_path, monkeypatch):
                 {"privilege": "ownership", "on": feature_table},
             ]},
             {"name": "reader", "grants": []},
-            {"name": settings.LAKESPACE_AI_SEARCH_ROLE, "grants": [{"table": source}],
+            {"name": settings.LAKESPACE_AI_SEARCH_ROLE,
+             "grants": [{"table": source}, {"table": projection_table}],
              "privileges": [
                 {"privilege": "create", "on": database},
                 {"privilege": "create", "on": search},
