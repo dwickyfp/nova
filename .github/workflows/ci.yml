@@ -100,11 +100,89 @@ jobs:
           python3 scripts/w5_readiness.py --format markdown >> "$GITHUB_STEP_SUMMARY"
 
   metadata-pg:
-    name: PostgreSQL 17 metadata boundaries
+    # Two shards balanced by measured run time, each under the 45-minute limit.
+    # A new PG test file goes in the shard with less time.
+    name: PostgreSQL 17 metadata boundaries (${{ matrix.shard }})
     needs: [changes]
     if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            tests: >-
+              tests/integration/test_agent_rule_proposal_live.py
+              tests/integration/test_metadata_admin_roles_any_case.py
+              tests/integration/test_metadata_ai_configuration.py
+              tests/integration/test_metadata_audit.py
+              tests/integration/test_metadata_autopilot_acceptance_names.py
+              tests/integration/test_metadata_catalog.py
+              tests/integration/test_metadata_catalog_classified_at.py
+              tests/integration/test_metadata_fresh_install.py
+              tests/integration/test_metadata_home_preferences.py
+              tests/integration/test_metadata_importer.py
+              tests/integration/test_metadata_intelligence.py
+              tests/integration/test_metadata_jobs.py
+              tests/integration/test_metadata_lakespace_roles_admin.py
+              tests/integration/test_metadata_mcp_oauth.py
+              tests/integration/test_metadata_ml_engine.py
+              tests/integration/test_metadata_notebooks.py
+              tests/integration/test_metadata_ontology.py
+              tests/integration/test_metadata_pipes.py
+              tests/integration/test_metadata_policy_ownership.py
+              tests/integration/test_metadata_policy_privileges.py
+              tests/integration/test_metadata_policy_service_roles.py
+              tests/integration/test_metadata_policy_session_reads.py
+              tests/integration/test_metadata_policy_user_roles.py
+              tests/integration/test_metadata_process.py
+              tests/integration/test_metadata_query_autopilot.py
+              tests/integration/test_metadata_retained_legacy.py
+              tests/integration/test_metadata_routine_loads.py
+              tests/integration/test_metadata_task_failure_notifications.py
+              tests/integration/test_metadata_user_import.py
+              tests/integration/test_metadata_viz.py
+              tests/integration/test_metadata_viz_widget_count.py
+              tests/integration/test_metadata_workspace_files.py
+              tests/integration/test_metadata_workspace_objects.py
+              tests/integration/test_metadata_workspace_service.py
+          - shard: 2
+            tests: >-
+              tests/integration/test_metadata_pg_foundation.py
+              tests/integration/test_metadata_bootstrap.py
+              tests/integration/test_metadata_pgbouncer.py
+              tests/integration/test_metadata_migrator.py
+              tests/integration/test_metadata_agent_conversation_audit.py
+              tests/integration/test_metadata_agent_pause_and_usage.py
+              tests/integration/test_metadata_agent_usage_tool_policy.py
+              tests/integration/test_metadata_agents.py
+              tests/integration/test_metadata_ai_registry.py
+              tests/integration/test_metadata_assistant_policy_bi.py
+              tests/integration/test_metadata_astro_memory.py
+              tests/integration/test_metadata_audit_relation_filter.py
+              tests/integration/test_metadata_first_admin.py
+              tests/integration/test_metadata_intelligence_views_port.py
+              tests/integration/test_metadata_lakespace_users_admin.py
+              tests/integration/test_metadata_model_aliases.py
+              tests/integration/test_metadata_nova_users.py
+              tests/integration/test_metadata_operations_monitoring.py
+              tests/integration/test_metadata_policy_data_policies.py
+              tests/integration/test_metadata_policy_engine_login.py
+              tests/integration/test_metadata_policy_grant_login.py
+              tests/integration/test_metadata_policy_impersonation.py
+              tests/integration/test_metadata_policy_replace_data_policy.py
+              tests/integration/test_metadata_policy_roles.py
+              tests/integration/test_metadata_policy_store_api.py
+              tests/integration/test_metadata_preferences.py
+              tests/integration/test_metadata_retired_agents.py
+              tests/integration/test_metadata_scheduler.py
+              tests/integration/test_metadata_semantic_usage_asked_through.py
+              tests/integration/test_metadata_skill_sharing.py
+              tests/integration/test_metadata_stages.py
+              tests/integration/test_metadata_tasks.py
+              tests/integration/test_metadata_viz_assets.py
+              tests/integration/test_metadata_workspaces.py
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -125,11 +203,13 @@ jobs:
           docker ps --format '{{.Names}}'
           docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" up -d --wait
       - name: Verify metadata transactions and security boundaries
+        env:
+          SHARD_TESTS: ${{ matrix.tests }}
         run: |
           mkdir -m 700 "$RUNNER_TEMP/nova-metadata-report"
           docker run --rm -i --network host --user "$(id -u):$(id -g)" \
             --cap-drop ALL --security-opt no-new-privileges \
-            -e RUNNER_TEMP \
+            -e RUNNER_TEMP -e SHARD_TESTS \
             -v "$RUNNER_TEMP/lakespace-metadata-pg:$RUNNER_TEMP/lakespace-metadata-pg:ro" \
             -v "$RUNNER_TEMP/nova-metadata-report:/reports" \
             lakespace-metadata-test:ci - <<'PY'
@@ -143,74 +223,7 @@ jobs:
           os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"] = configuration["admin_dsn"]
           os.environ["LAKESPACE_TEST_METADATA_DISPOSABLE"] = "acknowledged"
           raise SystemExit(pytest.main([
-              "tests/integration/test_metadata_pg_foundation.py",
-              "tests/integration/test_metadata_bootstrap.py",
-              "tests/integration/test_metadata_importer.py",
-              "tests/integration/test_metadata_pgbouncer.py",
-              "tests/integration/test_metadata_process.py",
-              "tests/integration/test_metadata_preferences.py",
-              "tests/integration/test_metadata_ai_registry.py",
-              "tests/integration/test_metadata_model_aliases.py",
-              "tests/integration/test_metadata_ai_configuration.py",
-              "tests/integration/test_metadata_audit.py",
-              "tests/integration/test_metadata_operations_monitoring.py",
-              "tests/integration/test_metadata_retained_legacy.py",
-              "tests/integration/test_metadata_retired_agents.py",
-              "tests/integration/test_metadata_stages.py",
-              "tests/integration/test_metadata_workspaces.py",
-              "tests/integration/test_metadata_viz.py",
-              "tests/integration/test_metadata_viz_assets.py",
-              "tests/integration/test_metadata_home_preferences.py",
-              "tests/integration/test_metadata_catalog_classified_at.py",
-              "tests/integration/test_metadata_task_failure_notifications.py",
-              "tests/integration/test_metadata_semantic_usage_asked_through.py",
-              "tests/integration/test_metadata_agent_pause_and_usage.py",
-              "tests/integration/test_metadata_skill_sharing.py",
-              "tests/integration/test_metadata_agent_usage_tool_policy.py",
-              "tests/integration/test_metadata_mcp_oauth.py",
-              "tests/integration/test_metadata_agent_conversation_audit.py",
-              "tests/integration/test_metadata_audit_relation_filter.py",
-              "tests/integration/test_metadata_viz_widget_count.py",
-              "tests/integration/test_metadata_nova_users.py",
-              "tests/integration/test_metadata_astro_memory.py",
-              "tests/integration/test_metadata_user_import.py",
-              "tests/integration/test_metadata_first_admin.py",
-              "tests/integration/test_metadata_fresh_install.py",
-              "tests/integration/test_metadata_policy_ownership.py",
-              "tests/integration/test_metadata_policy_roles.py",
-              "tests/integration/test_metadata_policy_service_roles.py",
-              "tests/integration/test_metadata_policy_privileges.py",
-              "tests/integration/test_metadata_policy_impersonation.py",
-              "tests/integration/test_metadata_policy_store_api.py",
-              "tests/integration/test_metadata_lakespace_roles_admin.py",
-              "tests/integration/test_metadata_lakespace_users_admin.py",
-              "tests/integration/test_metadata_policy_user_roles.py",
-              "tests/integration/test_metadata_policy_grant_login.py",
-              "tests/integration/test_metadata_policy_data_policies.py",
-              "tests/integration/test_metadata_policy_replace_data_policy.py",
-              "tests/integration/test_metadata_admin_roles_any_case.py",
-              "tests/integration/test_metadata_policy_session_reads.py",
-              "tests/integration/test_metadata_autopilot_acceptance_names.py",
-              "tests/integration/test_metadata_policy_engine_login.py",
-              "tests/integration/test_metadata_workspace_objects.py",
-              "tests/integration/test_metadata_workspace_files.py",
-              "tests/integration/test_metadata_workspace_service.py",
-              "tests/integration/test_metadata_notebooks.py",
-              "tests/integration/test_metadata_tasks.py",
-              "tests/integration/test_metadata_pipes.py",
-              "tests/integration/test_metadata_ml_engine.py",
-              "tests/integration/test_metadata_catalog.py",
-              "tests/integration/test_metadata_routine_loads.py",
-              "tests/integration/test_metadata_ontology.py",
-              "tests/integration/test_metadata_agents.py",
-              "tests/integration/test_agent_rule_proposal_live.py",
-              "tests/integration/test_metadata_intelligence.py",
-              "tests/integration/test_metadata_intelligence_views_port.py",
-              "tests/integration/test_metadata_query_autopilot.py",
-              "tests/integration/test_metadata_assistant_policy_bi.py",
-              "tests/integration/test_metadata_jobs.py",
-              "tests/integration/test_metadata_scheduler.py",
-              "tests/integration/test_metadata_migrator.py", "-v",
+              *os.environ["SHARD_TESTS"].split(), "-v",
               "-p", "no:cacheprovider", "--junit-xml=/reports/metadata-pg.xml",
           ]))
           PY
@@ -239,7 +252,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metadata-pg-report
+          name: metadata-pg-report-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/nova-metadata-report/metadata-pg.xml
             ${{ runner.temp }}/nova-metadata-report/log-scan.json
