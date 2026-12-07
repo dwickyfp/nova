@@ -113,7 +113,7 @@ done
 dsn() {  # user password
   printf 'host=lakespace-metadata-db port=5432 dbname=nova_control user=%s password=%s sslmode=verify-full sslrootcert=/run/secrets/metadata_tls_ca' "$1" "$2"
 }
-dsn nova_control_admin "$(value metadata_admin_password)" | put metadata_bootstrap_dsn "$APP" 600
+dsn lakespace_control_admin "$(value metadata_admin_password)" | put metadata_bootstrap_dsn "$APP" 600
 dsn nova_meta_migrator "$(login nova_meta_migrator)" | put metadata_migrator_dsn "$APP" 600
 # The engine gateway's policy-store login; lakespace-engine-bootstrap (root)
 # writes it into the gateway's configuration.

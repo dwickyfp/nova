@@ -1,0 +1,66 @@
+name: Release images
+
+# Builds the four LakeSpace images the production Compose runs
+# (deploy/production/compose.yaml) for amd64 and arm64 and keeps each as a
+# workflow artifact: `docker save` output, gzip-compressed. Nothing is pushed
+# to a registry. scripts/prod-local-up.sh loads the images for the host's
+# architecture from a run of this workflow (resumable artifact download), so a laptop
+# never compiles the engine. Every image is tagged with the short commit.
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - frontend/**
+      - engine/**
+      - docker/backend.Dockerfile
+      - docker/backend-entrypoint.sh
+      - docker/frontend.Dockerfile
+      - docker/frontend/**
+      - docker/lakespace-gateway.Dockerfile
+      - docker/lakespace-engine/**
+      - docker/notebook-runtime/**
+      - .dockerignore
+      - .github/workflows/images.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        image: [backend, frontend, gateway, notebook-runtime]
+        include:
+          - { image: backend, dockerfile: docker/backend.Dockerfile, context: . }
+          - { image: frontend, dockerfile: docker/frontend.Dockerfile, context: . }
+          - { image: gateway, dockerfile: docker/lakespace-gateway.Dockerfile, context: . }
+          - { image: notebook-runtime, dockerfile: docker/notebook-runtime/Dockerfile, context: docker/notebook-runtime }
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          tag="lakespace-${{ matrix.image }}:${GITHUB_SHA::12}"
+          docker build -f "${{ matrix.dockerfile }}" -t "$tag" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" "${{ matrix.context }}"
+          docker save "$tag" | gzip -1 > "$RUNNER_TEMP/lakespace-${{ matrix.image }}.tar.gz"
+          ls -l "$RUNNER_TEMP/lakespace-${{ matrix.image }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lakespace-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/lakespace-${{ matrix.image }}.tar.gz
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error

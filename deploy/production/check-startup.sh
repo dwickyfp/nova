@@ -107,14 +107,14 @@ fi
 # A client container on the app network verifies the server against the CA.
 if compose run --rm --no-deps -T --entrypoint sh \
     -v "$work/secrets/metadata_tls_ca:/ca.crt:ro" lakespace-metadata-db -c \
-    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=lakespace-metadata-db dbname=nova_control user=nova_control_admin sslmode=verify-full sslrootcert=/ca.crt" -tAc "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"' \
+    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=lakespace-metadata-db dbname=nova_control user=lakespace_control_admin sslmode=verify-full sslrootcert=/ca.crt" -tAc "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"' \
     2>/dev/null | grep -q '^t$'; then
   pass "nova_control serves verified TLS"
 else
   fail "nova_control TLS login"
 fi
 if compose exec -T lakespace-metadata-db sh -c \
-    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=127.0.0.1 dbname=nova_control user=nova_control_admin sslmode=disable" -c "SELECT 1"' \
+    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=127.0.0.1 dbname=nova_control user=lakespace_control_admin sslmode=disable" -c "SELECT 1"' \
     >/dev/null 2>&1; then
   fail "nova_control accepted a login without TLS"
 else

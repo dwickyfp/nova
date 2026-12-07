@@ -21,15 +21,17 @@ cleanup() {
 }
 trap cleanup EXIT
 epoch=$(cat /proc/sys/kernel/random/uuid)
+gateway_ip=$(docker run --rm --add-host h:host-gateway alpine:3.21 sh -c "getent hosts h | cut -d' ' -f1")
 schema=$(docker run --rm --network none --entrypoint python lakespace-backend:ci -c \
   'from app.core.metadata_schema import load_migrations; print(len(load_migrations()))')
 sed -e 's/:__REQUIRED__/:ci/g' \
     -e 's/&public-host __REQUIRED__/\&public-host localhost/' \
-    -e 's/LAKESPACE_PROXY_TLS_NAMES: __REQUIRED__,/LAKESPACE_PROXY_TLS_NAMES: localhost,/' \
+    -e "s/LAKESPACE_PROXY_TLS_NAMES: __REQUIRED__,/LAKESPACE_PROXY_TLS_NAMES: localhost,$gateway_ip,/" \
     -e "s/&schema-version __REQUIRED__/\&schema-version '$schema'/" \
     -e "s/LAKESPACE_METADATA_EPOCH: __REQUIRED__/LAKESPACE_METADATA_EPOCH: $epoch/g" \
     -e "s/LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__/LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: $epoch/" \
     -e "s/LAKESPACE_RELEASE: __REQUIRED__/LAKESPACE_RELEASE: $GITHUB_SHA/" \
+    -e "s/NOTEBOOK_PROXY_ADDRESS: __REQUIRED__/NOTEBOOK_PROXY_ADDRESS: $gateway_ip/" \
     -e 's/WORKER_IMPERSONATION_USER: __REQUIRED__/WORKER_IMPERSONATION_USER: compose_check/' \
     -e 's/WORKER_IMPERSONATION_ROLE: __REQUIRED__/WORKER_IMPERSONATION_ROLE: checker/' \
     -e 's/{"users": \[\], "roles": \[\]}/{"users":[{"name":"compose_check"}],"roles":[]}/' \
@@ -44,7 +46,7 @@ compose up lakespace-config --exit-code-from lakespace-config
 compose up -d --wait lakespace-metadata-db
 compose run --rm lakespace-metadata-migrate
 compose exec -T lakespace-metadata-db sh -ec \
-  'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U nova_control_admin -d nova_control -v ON_ERROR_STOP=1' <<SQL
+  'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U lakespace_control_admin -d nova_control -v ON_ERROR_STOP=1' <<SQL
 UPDATE nova_meta.deployment_state SET metadata_epoch='$epoch', maintenance=false;
 -- The policy store alone grants roles (W5 R2): the policy file names the
 -- check's identity and the store holds its role, written before the gateway
