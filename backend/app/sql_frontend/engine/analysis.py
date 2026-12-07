@@ -209,6 +209,12 @@ class AnalyzedStatement:
     #: ``references_error`` (a view or a stage) or ``error`` says why.
     references: tuple[TableReferences, ...] | None = None
     references_error: AnalysisError | None = None
+    #: With ``bind`` and ``references``: every function the query calls, by
+    #: the engine's canonical name, sorted (STATEMENT_ANALYSIS.md). ``None``
+    #: when not asked or not reportable, then ``functions_error`` says why (a
+    #: table function in ``FROM`` or a step the engine adds).
+    functions: tuple[str, ...] | None = None
+    functions_error: AnalysisError | None = None
 
     def objects_with(self, *access: str) -> tuple[AnalyzedObject, ...]:
         """The objects used with one of ``access``."""
@@ -334,6 +340,8 @@ def _statement(value: Any) -> AnalyzedStatement:
         error=_error(s.get("error")),
         references=_references(s.get("references")),
         references_error=_error(s.get("references_error")),
+        functions=None if s.get("functions") is None else _strings(s["functions"], "functions"),
+        functions_error=_error(s.get("functions_error")),
         **_detail(s.get("detail")),
     )
 

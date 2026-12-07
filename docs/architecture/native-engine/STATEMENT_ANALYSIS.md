@@ -266,8 +266,15 @@ the engine adds to the plan, such as an `ASOF JOIN`'s. `table_query` keeps
 its approved-function list on LakeSpace (decided by the coordinator, 7
 December 2026): role authorization alone would allow AI or external-effect
 functions. It checks `functions` against that list and refuses a query with
-`functions_error`.
-Tests: the gateway's `analyze.rs` `reference_tests`.
+`functions_error` or without `functions`. The list keeps the StarRocks
+spellings of `read_queries._READ_FUNCTIONS`; `read_queries.ENGINE_READ_FUNCTIONS`
+holds each one by the name the engine reports (`length` and `char_length` as
+`character_length`, `substring` as `substr`, `trim` as `btrim`, `year` and
+the other date parts as `date_part`, `date_add` as `lakespace$date_add`), and
+a spelling LakeSpace has no function for (`date_sub`, `monthname`,
+`concat_ws`) approves nothing.
+Tests: the gateway's `analyze.rs` `reference_tests`; the app's
+`test_gateway_references_and_audit_text.py`.
 
 ## Literal-free audit text
 
@@ -394,8 +401,10 @@ ask `analyze` on the caller's session; a statement the engine cannot analyse
 is never covered and adds no table. An agent's `table_query`
 (`agents/tools/table_query.check_on_engine`) asks `analyze` with `bind` and
 `references` on the caller's session and compares each table's database and
-table parts and its columns with the binding; a query with no `references`
-(a view, a stage, a refusal, or more than one statement, a write, an external
+table parts and its columns with the binding, and each function it calls
+with the approved read-only built-ins by canonical name; a query with no
+`references` or no `functions` (a view, a stage, a table function, a step the
+engine adds, a refusal, or more than one statement, a write, an external
 effect or a credential) is refused. The Audit screen's statement display
 (`monitoring/audit_projection.audit_statements`) asks `AnalyzeAuditText` as
 the syntax analysis service, hides text over 8,192 bytes or with a credential

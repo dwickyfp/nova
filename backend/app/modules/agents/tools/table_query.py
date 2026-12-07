@@ -14,8 +14,10 @@ On an engine that analyses statements the gateway checks the query instead
 of the app's grammar (W5 R11): it binds the query on the asking person's own
 session under the active role and reports, per table read, the columns the
 query uses in any clause (``references``; STATEMENT_ANALYSIS.md, "Column
-references"). A query it cannot report, over a view or a stage or one the
-role may not run, is refused.
+references"), and every function it calls by its canonical name
+(``functions``), checked against the approved read-only built-ins. A query it
+cannot report, over a view or a stage, with a table function or one the role
+may not run, is refused.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from app.modules.assistant.tools.query_execute import (
 from app.sql_frontend.binding.models import TableName
 from app.sql_frontend.bound_select import SYSTEM_SCHEMAS, BoundSelect, validate_bound_select
 from app.sql_frontend.errors import SemanticError
+from app.sql_frontend.read_queries import ENGINE_READ_FUNCTIONS
 
 logger = logging.getLogger(__name__)
 
@@ -171,9 +174,11 @@ async def check_on_engine(sql: str, bindings: dict, user: dict, engine: Any) -> 
 
     The gateway binds the query on ``user``'s session under its active role and
     reports each table it reads with the columns it uses in any clause, ``*``
-    expanded and output aliases not counted. Tables compare on their database
-    and table parts. Anything the gateway cannot report is refused; nothing
-    falls back to the app's grammar. Raises ``SemanticError``.
+    expanded and output aliases not counted, and every function it calls by
+    its canonical name, which must be an approved read-only built-in. Tables
+    compare on their database and table parts. Anything the gateway cannot
+    report is refused; nothing falls back to the app's grammar. Raises
+    ``SemanticError``.
     """
     from app.modules.access_control.security_context import SecurityContext
 
@@ -200,6 +205,14 @@ async def check_on_engine(sql: str, bindings: dict, user: dict, engine: Any) -> 
         why = statement.references_error.message if statement.references_error else (
             "its columns could not be checked")
         raise SemanticError(f"Only the agent's tables can be queried: {why}")
+    if statement.functions is None:
+        why = statement.functions_error.message if statement.functions_error else (
+            "its functions could not be checked")
+        raise SemanticError(f"Only approved read-only built-in functions can run: {why}")
+    refused = sorted(set(statement.functions) - ENGINE_READ_FUNCTIONS)
+    if refused:
+        raise SemanticError(
+            f"Query function is not an approved read-only built-in: {', '.join(refused)}")
     tables: list[str] = []
     used: set[str] = set()
     for reference in statement.references:

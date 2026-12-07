@@ -1,7 +1,8 @@
 """Column references and literal-free audit text from the gateway (W5 R11).
 
 An agent's ``table_query`` binding check reads the columns a query uses per
-table from ``AnalyzeStatements`` with ``bind`` and ``references``, and the
+table, and the functions it calls by their canonical names, from
+``AnalyzeStatements`` with ``bind`` and ``references``, and the
 Audit screen's statement display reads ``AnalyzeAuditText`` as the syntax
 analysis service. On the LakeSpace engine neither reaches the app's grammar.
 """
@@ -42,6 +43,7 @@ from app.sql_frontend.engine.audit_text import (
 )
 from app.sql_frontend.engine.gateway import GatewaySession
 from app.sql_frontend.errors import SemanticError
+from app.sql_frontend.read_queries import _ENGINE_NAMES, _READ_FUNCTIONS, ENGINE_READ_FUNCTIONS
 
 USER = {
     "username": "alice",
@@ -94,6 +96,44 @@ def test_references_and_their_refusal_are_read() -> None:
     assert second.references_error.message == "column references over a view"
     with pytest.raises(AnalysisFormatError):
         parse_analysis({**payload, "statements": [_statement_json(references=[{"table": 1}])]})
+
+
+def test_functions_and_their_refusal_are_read() -> None:
+    payload = {"format": FORMAT, "database": "sales", "schema": "public", "statements": [
+        _statement_json(references=[], functions=["character_length", "sum"]),
+        _statement_json(references=[], functions_error={
+            "code": "LAKESPACE_FEATURE_UNSUPPORTED", "sqlstate": "0A000",
+            "message": "the functions are not reported for a query with a table function"}),
+        _statement_json(references=[]),
+    ]}
+    first, second, third = parse_analysis(payload).statements
+    assert first.functions == ("character_length", "sum")
+    assert first.functions_error is None
+    assert second.functions is None
+    assert second.functions_error.message.endswith("with a table function")
+    assert third.functions is None and third.functions_error is None
+    with pytest.raises(AnalysisFormatError):
+        parse_analysis({**payload, "statements": [_statement_json(functions=["sum", 1])]})
+    with pytest.raises(AnalysisFormatError):
+        parse_analysis({**payload, "statements": [_statement_json(functions="sum")]})
+
+
+def test_the_approved_functions_are_mapped_to_the_engines_canonical_names() -> None:
+    # Every renamed spelling is one the approved list holds.
+    assert set(_ENGINE_NAMES) <= _READ_FUNCTIONS
+    # An alias names the function it stands for; the alias itself is not reported.
+    for written, canonical in [("length", "character_length"), ("char_length", "character_length"),
+                               ("substring", "substr"), ("trim", "btrim"), ("ifnull", "coalesce"),
+                               ("year", "date_part"), ("date_add", "lakespace$date_add"),
+                               ("truncate", "trunc"), ("sign", "signum")]:
+        assert canonical in ENGINE_READ_FUNCTIONS, written
+    for alias in ("length", "char_length", "substring", "trim", "ifnull", "year", "truncate"):
+        assert alias not in ENGINE_READ_FUNCTIONS
+    # Names LakeSpace has no function for, and CAST syntax, approve nothing.
+    for absent in ("cast", "date_sub", "monthname", "concat_ws"):
+        assert absent not in ENGINE_READ_FUNCTIONS
+    # Spellings the engine keeps approve themselves.
+    assert {"abs", "sum", "count", "upper", "concat", "round"} <= ENGINE_READ_FUNCTIONS
 
 
 def test_audit_text_request_and_answer() -> None:
@@ -151,8 +191,12 @@ def test_the_session_batches_audit_text_by_count_and_size() -> None:
 READ = PlanEffects(reads_data=True)
 
 
+SUM = ("sum",)
+
+
 def _analysis(*, references=None, references_error=None, error=None, kind="query",
-              effects=READ, count=1, carries_secret=False):
+              effects=READ, count=1, carries_secret=False, functions=SUM,
+              functions_error=None):
     statement = AnalyzedStatement(
         index=0, start=0, end=1, line=1, column=1, kind=kind, effects=effects,
         read_only=not effects.mutates, transaction_control=False, session_state=False,
@@ -161,6 +205,7 @@ def _analysis(*, references=None, references_error=None, error=None, kind="query
         references=None if references is None else tuple(
             TableReferences(t, tuple(c)) for t, c in references),
         references_error=references_error,
+        functions=functions, functions_error=functions_error,
     )
     return StatementAnalysis("sales", "public", (statement,) * count, None)
 
@@ -252,6 +297,31 @@ async def test_a_query_inside_the_binding_passes_on_the_callers_session(
     (_analysis(count=2, references=[("sales.public.orders", ["id"])]),
      "not one valid SELECT"),
     (RuntimeError("engine unavailable"), "could not be checked"),
+    # A table function in FROM, or a step the engine adds: no list, so no check.
+    (_analysis(references=[("sales.public.orders", ["id"])], functions=None,
+               functions_error=AnalysisError(
+                   "LAKESPACE_FEATURE_UNSUPPORTED", "0A000",
+                   "the functions are not reported for a query with a table function")),
+     "the functions are not reported for a query with a table function"),
+    (_analysis(references=[("sales.public.orders", ["id"])], functions=None,
+               functions_error=AnalysisError(
+                   "LAKESPACE_FEATURE_UNSUPPORTED", "0A000",
+                   "the functions are not reported for a query with the engine's AsOf step")),
+     "AsOf step"),
+    # An answer without the functions field is never taken as "none called".
+    (_analysis(references=[("sales.public.orders", ["id"])], functions=None),
+     "its functions could not be checked"),
+    # A function outside the approved list, in any clause.
+    (_analysis(references=[("sales.public.orders", ["id"])],
+               functions=("ai_complete", "sum")),
+     "not an approved read-only built-in: ai_complete"),
+    (_analysis(references=[("sales.public.orders", ["id"])], functions=("unnest",)),
+     "not an approved read-only built-in: unnest"),
+    (_analysis(references=[("sales.public.orders", ["id"])], functions=("sales.fn",)),
+     "not an approved read-only built-in: sales.fn"),
+    # The written alias is not what the engine reports, so it approves nothing.
+    (_analysis(references=[("sales.public.orders", ["id"])], functions=("length",)),
+     "not an approved read-only built-in: length"),
 ])
 async def test_anything_outside_the_binding_or_unreportable_is_refused(
     monkeypatch, no_grammar, answer, reason
@@ -262,6 +332,23 @@ async def test_anything_outside_the_binding_or_unreportable_is_refused(
         await table_query._check(SQL, BINDINGS, USER)
 
     assert reason in str(refused.value)
+
+
+async def test_approved_functions_pass_by_their_canonical_names(
+    monkeypatch, no_grammar
+) -> None:
+    called = ("btrim", "character_length", "coalesce", "date_part", "lakespace$date_add",
+              "substr", "sum")
+    _use(monkeypatch, _Engine(_analysis(
+        references=[("sales.public.orders", ["region", "amount"])], functions=called)))
+
+    checked = await table_query._check(SQL, BINDINGS, USER)
+
+    assert checked.tables == ("sales.orders",)
+    # A query that calls nothing has nothing to refuse.
+    _use(monkeypatch, _Engine(_analysis(
+        references=[("sales.public.orders", ["region"])], functions=())))
+    assert (await table_query._check(SQL, BINDINGS, USER)).columns == ("region",)
 
 
 async def test_off_the_engine_the_grammar_checks_the_query(monkeypatch) -> None:

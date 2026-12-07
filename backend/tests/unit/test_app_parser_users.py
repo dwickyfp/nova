@@ -36,7 +36,7 @@ RECORDED: dict[str, str] = {
     "modules/agents/resources.py":
         "the TableName model only; columns come from the engine's catalog provider",
     "modules/agents/tools/table_query.py":
-        "check_on_engine reads column references from analyze with bind where "
+        "check_on_engine reads column references and functions from analyze with bind where "
         "analyzes_statements; validate_bound_select is " + _STARROCKS_PATH,
     "modules/assistant/chat_grants.py":
         "scopes_as_caller asks analyze where analyzes_statements; call_scopes is "

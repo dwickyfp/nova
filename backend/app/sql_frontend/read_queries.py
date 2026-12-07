@@ -67,6 +67,44 @@ _READ_FUNCTIONS = REPLAY_SAFE_FUNCTIONS | {
     "greatest",
     "least",
 }
+#: Each approved spelling and the name the LakeSpace engine reports for it in a
+#: bound query's ``functions`` (engine ``functions.rs`` synonyms and
+#: ``plan/functions.rs`` provisions). ``None``: LakeSpace has no such function,
+#: so nothing it reports can match. ``cast`` is syntax, never a reported call.
+_ENGINE_NAMES: dict[str, str | None] = {
+    "ifnull": "coalesce",
+    "date_format": "to_char",
+    "year": "date_part",
+    "month": "date_part",
+    "day": "date_part",
+    "hour": "date_part",
+    "dayofweek": "date_part",
+    "dayofyear": "date_part",
+    "week": "date_part",
+    "weekofyear": "date_part",
+    "length": "character_length",
+    "char_length": "character_length",
+    "substring": "substr",
+    "cast": None,
+    "date_add": "lakespace$date_add",
+    "date_sub": None,
+    "datediff": "lakespace$date_diff",
+    "convert_tz": "lakespace$convert_timezone",
+    "last_day": "lakespace$last_day",
+    "monthname": None,
+    "str_to_date": "lakespace$to_date",
+    "trim": "btrim",
+    "concat_ws": None,
+    "log10": "log",
+    "sign": "signum",
+    "truncate": "trunc",
+}
+#: The approved read-only built-ins by the LakeSpace engine's canonical names.
+ENGINE_READ_FUNCTIONS = frozenset(
+    engine_name
+    for name in _READ_FUNCTIONS
+    if (engine_name := _ENGINE_NAMES.get(name, name)) is not None
+)
 _FORBIDDEN = {
     "ExplainDescContext",
     "OptimizerTraceContext",
