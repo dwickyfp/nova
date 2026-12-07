@@ -23,7 +23,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.common.nova_system import SYSTEM_DATABASE
 from app.common.sql_guard import split_sql_statements, strip_sql_comments
 from app.modules.access_control.role_activation import (
     RoleActivationError,
@@ -703,7 +702,7 @@ def is_show_databases(statement: str) -> bool:
 #: Database names the client must never see. The system database holds the
 #: product's own configuration and audit tables; ``information_schema``,
 #: ``sys`` and ``_statistics_`` are engine internals the HTTP API already hides.
-HIDDEN_DATABASES = frozenset({SYSTEM_DATABASE, "information_schema", "sys", "_statistics_"})
+HIDDEN_DATABASES = frozenset({"NOVA_SYSTEM", "information_schema", "sys", "_statistics_"})
 
 
 # ── Prepared statements ────────────────────────────────────────────────────

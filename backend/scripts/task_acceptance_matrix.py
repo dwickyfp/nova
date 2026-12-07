@@ -23,7 +23,7 @@ from uuid import uuid4
 import redis.asyncio as aioredis
 from fastapi import HTTPException
 
-from app.common.nova_system import init_task_orchestration
+from app.common.setup_state import probe_control_metadata
 from app.common.sql_guard import redact_sql_credentials
 from app.core.config import settings
 from app.core.database import db
@@ -227,7 +227,7 @@ class Matrix:
         self.version = (await self.sql("SELECT current_version()", sample=False))["rows"][0][0]
         await self.sql("CREATE DATABASE IF NOT EXISTS NOVA_SYSTEM", sample=False)
         await self.sql(AUDIT_LOG_DDL, sample=False)
-        await init_task_orchestration()
+        await probe_control_metadata()
         await self.sql(f"CREATE DATABASE {self.database}")
         for account in (self.owner, self.worker_user, self.limited, self.schedule_user):
             password = secrets.token_hex(20)

@@ -415,7 +415,7 @@ def test_legacy_tags_map_to_securable_ids():
 
 
 async def test_runtime_never_rewrites_legacy_tags(monkeypatch):
-    from app.common import nova_system
+    from app.common import setup_state
     from app.core import metadata_runtime
 
     probe = AsyncMock(return_value=False)
@@ -423,7 +423,7 @@ async def test_runtime_never_rewrites_legacy_tags(monkeypatch):
     monkeypatch.setattr(metadata_runtime, "metadata_db", lambda: metadata_db)
     forbidden = AsyncMock(side_effect=AssertionError("runtime cannot rewrite source tags"))
     monkeypatch.setattr(core_database.db, "execute_system", forbidden)
-    await nova_system.init_nova_system()
+    await setup_state.probe_control_metadata()
     probe.assert_awaited_once()
     forbidden.assert_not_awaited()
 

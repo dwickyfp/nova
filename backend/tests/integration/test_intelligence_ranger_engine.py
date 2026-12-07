@@ -51,7 +51,7 @@ async def browser_checkpoint(stage, **resources):
 async def test_lifecycle_rechecks_same_role_principals_masks_and_revocation(
     monkeypatch, enable_news
 ):
-    from app.common.nova_system import init_task_orchestration
+    from app.common.setup_state import probe_control_metadata
     from app.modules.intelligence import decisions, engine
     from app.modules.intelligence.engine_schema import ensure_engine_schema
     from app.modules.intelligence.semantic_view_schema import ensure_semantic_view_schema
@@ -60,7 +60,7 @@ async def test_lifecycle_rechecks_same_role_principals_masks_and_revocation(
     await session_store.init()
     await ensure_engine_schema()
     await ensure_semantic_view_schema()
-    await init_task_orchestration()
+    await probe_control_metadata()
     suffix = uuid4().hex[:12]
     table = "intelligence_" + suffix
     ranger, policies = RangerClient(), []

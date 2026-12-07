@@ -9,7 +9,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core import database as core_database
 from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.ontology import representations
@@ -25,7 +24,7 @@ from app.modules.ontology.metadata_repository import (
 from app.modules.ontology.releases import ReleaseService
 from app.modules.ontology.repository import OntologyRepository
 from app.modules.ontology.representations import PublishedView, SemanticViewCatalog
-from app.modules.ontology.schema import ONTOLOGY_TABLES, ensure_ontology_schema
+from app.modules.ontology.schema import ONTOLOGY_TABLES
 from app.modules.ontology.service import OntologyService
 from app.modules.ontology.stewardship import StewardshipService
 from tests.unit._ontology import ADMIN, ANALYST, FakeCatalog, FakeRepository, definition
@@ -64,11 +63,7 @@ def row(record, branches=1):
     return {"payload": record.model_dump(mode="json"), "branches": branches}
 
 
-async def test_runtime_does_not_create_ontology_tables(monkeypatch):
-    forbidden = AsyncMock(side_effect=AssertionError("runtime DDL"))
-    monkeypatch.setattr(core_database.db, "execute_system", forbidden)
-    await ensure_ontology_schema()
-    forbidden.assert_not_awaited()
+def test_the_migrator_installs_the_ontology_tables():
     from app.core.metadata_schema import load_migrations
 
     migration = next(item for item in load_migrations() if item.version == 20)

@@ -39,24 +39,6 @@ QUALITY_TABLES = {
     #: The agent's harness lesson library, written by harness experiments.
     "lessons": "CONFIG_AGENT_HARNESS_LESSONS",
 }
-QUALITY_DDL = tuple(
-    f"""
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.{table} (
-    id VARCHAR(64) NOT NULL,
-    revision BIGINT NOT NULL,
-    operation_id VARCHAR(32) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    principal VARCHAR(128) NOT NULL,
-    active_role VARCHAR(128) NOT NULL,
-    security_context_version BIGINT NOT NULL,
-    payload JSON NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(id, revision, operation_id)
-DISTRIBUTED BY HASH(id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-    for table in QUALITY_TABLES.values()
-)
 
 
 class CaseRequest(Contract):

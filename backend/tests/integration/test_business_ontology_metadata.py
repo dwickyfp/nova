@@ -15,7 +15,6 @@ from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.ontology.contracts import Actor, Alias, Domain, Release
 from app.modules.ontology.repository import OntologyRepository
-from app.modules.ontology.schema import ensure_ontology_schema
 from tests.conftest import redis_url, root_password
 from tests.integration._stack import require_shared_stack, shared_stack_host_port
 
@@ -41,7 +40,6 @@ async def ontology_db(request, monkeypatch, docker_services):
     await db.init_system_pool()
     await session_store.init()
     await db.execute_system("CREATE DATABASE IF NOT EXISTS NOVA_SYSTEM")
-    await ensure_ontology_schema()
     prefix = "it_" + uuid4().hex[:16]
     try:
         async with acting_as(SecurityContext(**ACTOR.model_dump())):
@@ -52,7 +50,6 @@ async def ontology_db(request, monkeypatch, docker_services):
 
 
 async def test_bootstrap_ddl_matches_the_migration_and_is_idempotent(ontology_db, engine_metadata):
-    await ensure_ontology_schema()
     migration = Path("migrations/20261106_business_ontology.sql").read_text()
     for _ in range(2):
         await migrate(engine_metadata.role_config("nova_meta_migrator"), app_version="e" * 40)

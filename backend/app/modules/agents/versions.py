@@ -17,19 +17,6 @@ from app.modules.assistant.tools.redaction import redact_row
 #: The consent policy retired when read-only queries stopped asking.
 RETIRED_POLICY = "ask_every_tool"
 
-VERSIONS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_VERSIONS (
-    version_id VARCHAR(64) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    configuration JSON NOT NULL,
-    label VARCHAR(256) NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(version_id)
-DISTRIBUTED BY HASH(version_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
 
 class AgentDraftRequest(BaseModel):
     configuration: AgentUpdateRequest

@@ -9,8 +9,8 @@ import signal
 
 import redis.asyncio as aioredis
 
-from app.common.nova_system import init_task_orchestration
 from app.common.secret_keys import require_configured_secrets
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.metadata_db import MetadataDatabase
 from app.core.metadata_process import (
@@ -95,7 +95,7 @@ async def _run_admitted(metadata: MetadataDatabase, readiness_interval: float) -
     await _engine_lifecycle().start()
     try:
         await _assert_engine_timezone()
-        await init_task_orchestration()
+        await probe_control_metadata()
     except Exception:
         await _engine_lifecycle().stop()
         raise

@@ -22,7 +22,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from app.common.nova_system import init_nova_system, init_task_orchestration
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.database import db
 from app.core.redis import session_store
@@ -144,8 +144,7 @@ async def _publish(client: StudioClient, view_id: str, version: int):
 async def governed(monkeypatch):
     await db.init_system_pool()
     await session_store.init()
-    await init_nova_system()
-    await init_task_orchestration()
+    await probe_control_metadata()
     await ensure_engine_schema()
     await ensure_semantic_view_schema()
     await agent_repository.ensure_schema()

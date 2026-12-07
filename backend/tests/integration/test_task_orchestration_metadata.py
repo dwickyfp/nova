@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 
 from app.common.metadata_actors import metadata_scope
-from app.common.nova_system import init_task_orchestration
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.database import db
 from app.core.metadata_db import MetadataPermissionDenied
@@ -101,7 +101,7 @@ async def orchestration_db(request):
 
 
 async def _ensure_ddl() -> None:
-    await init_task_orchestration()
+    await probe_control_metadata()
 
 
 class TestDdlIdempotency:

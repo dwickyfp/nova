@@ -1039,13 +1039,6 @@ uv run pytest tests/unit/test_task_schedule.py \
               tests/unit/test_task_scheduler_leader_lock.py
 ```
 
-Test integrasi scheduler (butuh StarRocks + Redis; skip otomatis bila tidak ada):
-
-```bash
-cd backend
-uv run pytest tests/integration/test_task_scheduler.py -v
-```
-
 Test khusus `lakespace-worker` (unit, tanpa engine/Redis):
 
 ```bash

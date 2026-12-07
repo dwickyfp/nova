@@ -18,7 +18,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.common.nova_system import init_nova_system
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.database import db
 from app.core.redis import session_store
@@ -51,7 +51,7 @@ async def _check(user: dict, database: str, sql: str):
 async def test_planning_verifies_only_what_ranger_lets_the_role_read():
     await db.init_system_pool()
     await session_store.init()
-    await init_nova_system()
+    await probe_control_metadata()
     suffix = uuid4().hex[:10]
     database, role = "nvp_data_" + suffix, "nvp_read_" + suffix
     username, password = "nvp_u_" + suffix, secrets.token_urlsafe(24)

@@ -15,8 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.common.nova_system import init_nova_system
 from app.common.secret_keys import require_configured_secrets
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
 from app.core.metadata_process import (
@@ -102,11 +102,8 @@ logger = logging.getLogger(__name__)
 # from app.modules.system.router import router as sys_router
 
 
-#: Held while one process re-registers the global LLM functions. Registration
-#: drops and recreates each function, so two processes doing it at once would
-#: leave a window in which a function a query needs does not exist.
-
-#: Held by the one process that is creating or migrating ``NOVA_SYSTEM``.
+#: Held by the one process that checks the control metadata and prepares the
+#: managed payload bucket at startup.
 _BOOTSTRAP_LOCK = "lakespace:control-plane:bootstrap"
 BOOTSTRAP_LOCK_TTL_SECONDS = 600
 BOOTSTRAP_LOCK_POLL_SECONDS = 1.0
@@ -126,12 +123,11 @@ def _service_label(role: str) -> str:
 
 
 async def _bootstrap_exclusively() -> None:
-    """Run the schema bootstrap in one process at a time.
+    """Run the startup bootstrap in one process at a time.
 
-    Most of it is ``CREATE TABLE IF NOT EXISTS``, but a few steps migrate or
-    backfill data and are not safe when two processes interleave. A process
-    that finds the lock held waits, then runs the bootstrap itself, by which
-    time every step is a no-op.
+    It checks the published metadata epoch and creates the managed payload
+    bucket when missing. A process that finds the lock held waits, then runs
+    the bootstrap itself, by which time the bucket exists.
     """
     from app.modules.task_orchestration.transport import LeaderLock
 
@@ -155,7 +151,7 @@ async def _bootstrap_exclusively() -> None:
 
 async def _bootstrap_control_plane() -> None:
     """Check the published metadata epoch and prepare the managed payload bucket."""
-    await init_nova_system()
+    await probe_control_metadata()
     from app.modules.workspaces.storage_bootstrap import ensure_workspace_bucket
 
     await asyncio.to_thread(ensure_workspace_bucket)
@@ -173,8 +169,7 @@ async def lifespan(app: FastAPI):
     service = _service_label(role)
 
     # Control metadata lives in nova_control. Admit this process only at the
-    # published schema and epoch, with its own workload login; there is no
-    # fallback to NOVA_SYSTEM metadata.
+    # published schema and epoch, with its own workload login.
     metadata = await open_process_metadata(role)
     app.state.metadata = metadata
     try:

@@ -18,19 +18,6 @@ from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.metadata_repository import AgentMetadataRepository, agent_metadata
 
-SHARES_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_SHARES (
-    share_id VARCHAR(64) NOT NULL,
-    object_type VARCHAR(16) NOT NULL,
-    object_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    target_type VARCHAR(8) NOT NULL,
-    target_name VARCHAR(128) NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(share_id)
-DISTRIBUTED BY HASH(share_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 _COLUMNS = "share_id, object_type, object_id, owner_name, target_type, target_name, created_at"
 MAX_SHARES_PER_OBJECT = 50
 

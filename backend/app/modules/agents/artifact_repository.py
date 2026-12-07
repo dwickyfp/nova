@@ -27,27 +27,6 @@ from app.modules.agents.metadata_repository import agent_metadata
 from app.modules.agents.tools.data_to_chart import sanitize_chart_spec
 from app.modules.assistant.tools.policy import single_read_as_caller
 
-ARTIFACTS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_ARTIFACTS (
-    artifact_id  VARCHAR(64) NOT NULL,
-    owner_name   VARCHAR(128) NOT NULL,
-    agent_id     VARCHAR(64),
-    thread_id    VARCHAR(64),
-    title        VARCHAR(256) NOT NULL,
-    artifact_type VARCHAR(16) NOT NULL,
-    sql_text     TEXT NOT NULL,
-    database_name VARCHAR(128),
-    schema_name  VARCHAR(128),
-    bi_kind      VARCHAR(16),
-    bi_object_id BIGINT,
-    bi_dataset_id BIGINT,
-    created_at   DATETIME NOT NULL,
-    updated_at   DATETIME NOT NULL
-) PRIMARY KEY(artifact_id)
-DISTRIBUTED BY HASH(artifact_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
 _BASE_COLUMNS = (
     "artifact_id, owner_name, agent_id, thread_id, title, artifact_type, "
     "sql_text, database_name, schema_name, created_at, updated_at, "

@@ -19,7 +19,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.common.nova_system import init_nova_system
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.database import db
 from app.core.redis import session_store
@@ -63,7 +63,7 @@ async def _session_user(client: StudioClient) -> dict:
 async def test_profiles_and_sketches_see_only_the_callers_rows():
     await db.init_system_pool()
     await session_store.init()
-    await init_nova_system()
+    await probe_control_metadata()
     suffix = uuid4().hex[:10]
     database, role = "evd_data_" + suffix, "evd_read_" + suffix
     principals = ("evd_a_" + suffix, "evd_b_" + suffix)

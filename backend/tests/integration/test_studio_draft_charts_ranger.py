@@ -24,7 +24,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.common.nova_system import init_nova_system
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.database import db
 from app.core.metadata_actor import acting_as
@@ -129,7 +129,7 @@ async def test_draft_charts_read_as_the_viewer_under_ranger():
     metadata = await open_process_metadata("web")
     await db.init_system_pool()
     await session_store.init()
-    await init_nova_system()
+    await probe_control_metadata()
     suffix = uuid4().hex[:10]
     database = "nvd_data_" + suffix
     analyst, other_role, admin_role, blind = (f"nvd_{name}_{suffix}"

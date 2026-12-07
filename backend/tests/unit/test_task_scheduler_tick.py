@@ -803,56 +803,6 @@ class TestEngineTimezoneSettingIsNotLeaked:
         assert len(transport.published) == 1
 
 
-def test_integration_scheduler_fixture_restores_scheduler_timezone() -> None:
-    """The integration fixture must write ``SCHEDULER_ENGINE_TIMEZONE`` safely.
-
-    A behavioural test cannot observe the leak: ``monkeypatch`` restores on
-    teardown, so by the time any unit test runs the setting looks untouched
-    whether the integration file used ``monkeypatch`` or a bare assignment.
-    Assert the source contract directly — the fixture may only reach the global
-    through a restoring mechanism (``monkeypatch``), never ``settings.X = ...``
-    or ``setattr(settings, ...)``.
-    """
-    import ast
-    from pathlib import Path
-
-    source_path = (
-        Path(__file__).resolve().parent.parent
-        / "integration"
-        / "test_task_scheduler.py"
-    )
-    tree = ast.parse(source_path.read_text())
-
-    offender: ast.Assign | ast.Call | None = None
-    for node in ast.walk(tree):
-        # `settings.SCHEDULER_ENGINE_TIMEZONE = ...` (bare assignment)
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if (
-                    isinstance(target, ast.Attribute)
-                    and target.attr == "SCHEDULER_ENGINE_TIMEZONE"
-                ):
-                    offender = node
-        # `setattr(settings, "SCHEDULER_ENGINE_TIMEZONE", ...)` — also a leak
-        # unless it goes through monkeypatch, which is a method call on a
-        # `monkeypatch` object, not the builtin `setattr`.
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "setattr"
-            and len(node.args) >= 2
-            and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value == "SCHEDULER_ENGINE_TIMEZONE"
-        ):
-            offender = node
-
-    assert offender is None, (
-        "tests/integration/test_task_scheduler.py mutates the global "
-        "settings.SCHEDULER_ENGINE_TIMEZONE without restoration at line "
-        f"{offender.lineno}; use monkeypatch.setattr so the value is restored."
-    )
-
-
 class TestTransferFence:
     """W5 R7: the gateway's graphs are not planned; a rolled-back graph
     resumes strictly after its floor and records the coalesced time once."""

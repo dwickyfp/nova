@@ -51,7 +51,7 @@ async def test_custom_sql_tools_insert_select_update_delete_on_scoped_engine_use
     sr_root, minio_client, monkeypatch,
 ) -> None:
     import app.core.config as cfg
-    from app.common.nova_system import init_nova_system
+    from app.common.setup_state import probe_control_metadata
     from app.core.config import get_storage_connection
     from app.core.database import db
     from app.core.security import encrypt_password
@@ -71,7 +71,7 @@ async def test_custom_sql_tools_insert_select_update_delete_on_scoped_engine_use
     monkeypatch.setenv("MINIO_SECRET_KEY", s3_credentials()[1])
     cfg.load_lakespace_app_config.cache_clear()
     await db.init_system_pool()
-    await init_nova_system()
+    await probe_control_metadata()
     await agent_repository.ensure_schema()
 
     suffix = uuid4().hex[:10]

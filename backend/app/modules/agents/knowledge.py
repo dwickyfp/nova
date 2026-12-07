@@ -9,47 +9,6 @@ from pydantic import Field
 
 from app.modules.intelligence.contracts import Confidence, Contract, KnowledgeState, SemanticRef
 
-KNOWLEDGE_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_MEMORY_REVISIONS (
-    memory_id VARCHAR(64) NOT NULL,
-    revision BIGINT NOT NULL,
-    operation_id VARCHAR(32) NOT NULL,
-    user_name VARCHAR(128) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    payload JSON NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(memory_id, revision, operation_id)
-DISTRIBUTED BY HASH(memory_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-EVIDENCE_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_MEMORY_EVIDENCE (
-    memory_id VARCHAR(64) NOT NULL,
-    evidence_id VARCHAR(32) NOT NULL,
-    user_name VARCHAR(128) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    payload JSON NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(memory_id, evidence_id)
-DISTRIBUTED BY HASH(memory_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-KNOWLEDGE_BACKFILL = """
-INSERT INTO NOVA_SYSTEM.CONFIG_AGENT_MEMORY_REVISIONS
-(memory_id,revision,operation_id,user_name,agent_id,role_name,payload,created_at)
-SELECT m.memory_id,1,'legacy-private-statement-v1',m.user_name,m.agent_id,m.role_name,
-       JSON_OBJECT('memory_id',m.memory_id,'revision',1,'fact',m.fact,
-                   'state','HYPOTHESIS','visibility','PRIVATE','authority','user_statement'),
-       m.created_at
-FROM NOVA_SYSTEM.CONFIG_AGENT_MEMORIES m
-LEFT JOIN NOVA_SYSTEM.CONFIG_AGENT_MEMORY_REVISIONS r ON m.memory_id=r.memory_id
-WHERE r.memory_id IS NULL
-"""
-
 
 class KnowledgeRevision(Contract):
     memory_id: str

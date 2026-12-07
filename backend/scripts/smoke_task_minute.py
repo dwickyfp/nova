@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import redis.asyncio as aioredis
 
-from app.common.nova_system import init_task_orchestration
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.database import db
 from app.modules.query.service import QueryService
@@ -122,7 +122,7 @@ async def main() -> None:
     try:
         await db.execute_system("CREATE DATABASE IF NOT EXISTS NOVA_SYSTEM")
         await db.execute_system(AUDIT_LOG_DDL)
-        await init_task_orchestration()
+        await probe_control_metadata()
         print(json.dumps({"phase": "metadata_ready"}), flush=True)
         await client.ping()
         print(json.dumps({"phase": "redis_connected"}), flush=True)

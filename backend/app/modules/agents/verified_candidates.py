@@ -18,28 +18,6 @@ from typing import Any
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.agents.metadata_repository import agent_metadata
 
-CANDIDATES_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_VERIFIED_QUERY_CANDIDATES (
-    candidate_id VARCHAR(64) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    proposed_by VARCHAR(128) NOT NULL,
-    view_id VARCHAR(128) NOT NULL,
-    view_version INT,
-    question VARCHAR(2000) NOT NULL,
-    semantic_plan JSON NOT NULL,
-    plan_sha256 VARCHAR(64) NOT NULL,
-    source_thread_id VARCHAR(64) NOT NULL,
-    source_message_id VARCHAR(64) NOT NULL,
-    status VARCHAR(16) NOT NULL,
-    decided_by VARCHAR(128),
-    created_at DATETIME NOT NULL,
-    decided_at DATETIME
-) PRIMARY KEY(candidate_id)
-DISTRIBUTED BY HASH(candidate_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
 _COLUMNS = (
     "candidate_id, agent_id, owner_name, proposed_by, view_id, view_version, question, "
     "semantic_plan, plan_sha256, source_thread_id, source_message_id, status, decided_by, "

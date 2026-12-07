@@ -13,7 +13,6 @@ from app.core.config import settings
 from app.core.database import db
 from app.core.security import encrypt_password
 from app.modules.intelligence.entities import EntityCreate, entity_registry
-from app.modules.intelligence.feature_schema import ensure_feature_schema
 from app.modules.intelligence.feature_store import (
     FeatureGroupDefinition,
     FeatureGroupMember,
@@ -61,7 +60,6 @@ async def test_restricted_user_cannot_read_managed_intelligence_objects():
     await db.init_system_pool()
     try:
         await ensure_search_schema()
-        await ensure_feature_schema()
         await ensure_semantic_view_schema()
         await db.execute_system(
             f"CREATE TABLE {source} (id BIGINT NOT NULL, event_ts DATETIME NOT NULL, "

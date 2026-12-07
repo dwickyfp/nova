@@ -9,7 +9,6 @@ from app.core.config import settings
 from app.core.database import db
 from app.core.security import encrypt_password
 from app.modules.intelligence.entities import EntityCreate, entity_registry
-from app.modules.intelligence.feature_schema import ensure_feature_schema
 from app.modules.intelligence.feature_store import (
     FeatureGroupDefinition,
     FeatureGroupMember,
@@ -43,7 +42,6 @@ async def test_feature_group_trains_model_with_pinned_lineage():
     training_id = None
     await db.init_system_pool()
     try:
-        await ensure_feature_schema()
         await db.execute_system(
             f"CREATE TABLE {source} (customer_id BIGINT NOT NULL,event_ts DATETIME NOT NULL,"
             "orders_7d INT NOT NULL) DUPLICATE KEY(customer_id,event_ts) "

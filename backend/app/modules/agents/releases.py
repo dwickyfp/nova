@@ -16,18 +16,6 @@ from app.modules.assistant.skills import contains_credential_shape
 from app.modules.intelligence.contracts import fingerprint
 
 SCORER_SET_VERSION = "nova-agent-scorers:3"
-RELEASES_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_RELEASE_MANIFESTS (
-    manifest_id VARCHAR(64) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    version_id VARCHAR(64) NOT NULL,
-    payload JSON NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(manifest_id)
-DISTRIBUTED BY HASH(manifest_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 
 RUNTIME_FIELDS = frozenset(
     {

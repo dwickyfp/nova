@@ -10,7 +10,7 @@ import secrets
 
 from app.common.audit import write_audit_log
 from app.common.identifiers import check_identifier
-from app.common.nova_system import init_task_orchestration
+from app.common.setup_state import probe_control_metadata
 from app.core.database import db
 from app.core.metadata_process import close_process_metadata, open_process_metadata
 from app.integrations.ranger.client import ranger_client
@@ -26,7 +26,7 @@ async def bind(role_name: str, account: str, actor: str) -> None:
         raise ValueError("Use a dedicated nova_task_service_ account")
     if role_name.lower() in {"root", "public"}:
         raise ValueError("An explicit task owner role is required")
-    await init_task_orchestration()
+    await probe_control_metadata()
     existing = await repo.get_role_execution_user(role_name)
     if existing and existing != account:
         raise ValueError("Role already has a different scheduled execution account")

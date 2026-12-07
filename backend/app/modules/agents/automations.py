@@ -65,30 +65,6 @@ MAX_TEXT_DELIVERED = 3000
 #: they are switched off once instead of failing on every tick.
 RETIRED_AGENT_IDS = ("__smart__", "__auto__")
 
-AUTOMATIONS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_AGENT_AUTOMATIONS (
-    automation_id VARCHAR(64) NOT NULL,
-    agent_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    title VARCHAR(256) NOT NULL,
-    prompt VARCHAR(4000) NOT NULL,
-    schedule_kind VARCHAR(16) NOT NULL,
-    schedule_expr VARCHAR(128) NOT NULL,
-    timezone VARCHAR(64) NOT NULL,
-    condition_json JSON,
-    delivery_json JSON,
-    enabled BOOLEAN NOT NULL,
-    next_run_at DATETIME,
-    last_run_at DATETIME,
-    last_status VARCHAR(64),
-    last_thread_id VARCHAR(64),
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
-) PRIMARY KEY(automation_id)
-DISTRIBUTED BY HASH(automation_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
 
 _COLUMNS = (
     "automation_id, agent_id, owner_name, role_name, title, prompt, schedule_kind, "
@@ -353,7 +329,6 @@ class AutomationRepository:
     async def due(self, now: datetime, *, limit: int = 20) -> builtins.list[dict[str, Any]]:
         async with _worker_store(read_only=True) as repo:
             return [_row(row) for row in await repo.due_automations(now, limit=limit)]
-
 
 
 automation_repository = AutomationRepository()

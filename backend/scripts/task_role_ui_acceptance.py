@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 
 from app.common.audit import write_audit_log
-from app.common.nova_system import init_task_orchestration
+from app.common.setup_state import probe_control_metadata
 from app.core.config import settings
 from app.core.database import db
 from app.integrations.ranger.client import ranger_client
@@ -53,7 +53,7 @@ async def main() -> None:
     )
     await db.init_system_pool()
     try:
-        await init_task_orchestration()
+        await probe_control_metadata()
         await db.execute_system(f"CREATE ROLE IF NOT EXISTS {ROLE}")
         if not await ranger_client.get_role(ROLE):
             await ranger_client.put_role(RangerRole(name=ROLE))

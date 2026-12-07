@@ -18,42 +18,6 @@ from app.modules.assistant.repository import assistant_repository
 from app.modules.assistant.security import observation_context, session_security
 from app.modules.intelligence.contracts import Contract, Scope
 
-RESOURCES_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_RESOURCES (
-    resource_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    session_id VARCHAR(128) NOT NULL,
-    security_version INT NOT NULL,
-    thread_id VARCHAR(64) NOT NULL,
-    root_run_id VARCHAR(64) NOT NULL,
-    message_id VARCHAR(64) NOT NULL,
-    attachment_index INT NOT NULL,
-    payload JSON NOT NULL
-) PRIMARY KEY(resource_id)
-DISTRIBUTED BY HASH(resource_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-GRANTS_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STUDIO_RESOURCE_GRANTS (
-    resource_id VARCHAR(64) NOT NULL,
-    participant_id VARCHAR(64) NOT NULL,
-    owner_name VARCHAR(128) NOT NULL,
-    role_name VARCHAR(128) NOT NULL,
-    session_id VARCHAR(128) NOT NULL,
-    security_version INT NOT NULL,
-    thread_id VARCHAR(64) NOT NULL,
-    root_run_id VARCHAR(64) NOT NULL,
-    grantor_participant_id VARCHAR(64) NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(resource_id,participant_id)
-DISTRIBUTED BY HASH(resource_id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
-RESOURCE_DDLS = (RESOURCES_DDL, GRANTS_DDL)
-
 
 class ResourceMetadata(Contract):
     resource_id: str

@@ -15,20 +15,6 @@ from app.modules.access_control.metadata_repository import AccessControlMetadata
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.intelligence.contracts import Contract, PolicyResult, fingerprint
 
-#: Legacy StarRocks DDL. Runtime reads and writes PostgreSQL only; this text is
-#: kept solely because ``intelligence.engine_schema.ensure_engine_schema`` still
-#: imports it, and goes when that bootstrap drops the table.
-BUSINESS_POLICY_DDL = """
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_BUSINESS_POLICIES (
-    id VARCHAR(64) NOT NULL,
-    revision BIGINT NOT NULL,
-    definition JSON NOT NULL,
-    created_at DATETIME NOT NULL
-) PRIMARY KEY(id, revision)
-DISTRIBUTED BY HASH(id) BUCKETS 1
-PROPERTIES("replication_num"="1", "enable_persistent_index"="true")
-"""
-
 
 class BusinessPolicy(Contract):
     id: Literal["default"] = "default"
