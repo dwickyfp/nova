@@ -111,6 +111,14 @@ async def test_a_role_is_granted_listed_and_revoked_through_the_gateway(
         cleanup.push_async_callback(run, f"DROP TABLE {table}")
 
         admin = LakeSpaceRoleAdmin()
+        # The grant pickers (and the Users page) list databases and tables on
+        # the administrator's own gateway session.
+        assert database in await admin.databases(ADMIN)
+
+        async def picked() -> bool:
+            return orders in await admin.tables(ADMIN, database)
+
+        await _until(picked, "SHOW TABLES IN DATABASE listed the table")
         assert await admin.create_role(ADMIN, role) == role
         select = RolePrivilegeChange(scope="TABLE", catalog=database, database=space,
                                      object_name=orders, privilege="SELECT",
