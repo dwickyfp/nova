@@ -7,7 +7,9 @@ database and Polaris are up. It:
    logins and applies the engine's schema migrations as the owner, as
    `engine/catalog-stack/bootstrap.sh` does for the catalog stack;
 2. creates the Polaris lake catalog with credential vending and one principal
-   per engine function, keeping their secrets in the state volume;
+   per engine function, plus the catalog administrator the gateway makes
+   internal databases with (`CREATE DATABASE`), keeping their secrets in the
+   state volume;
 3. issues a throwaway CA and TLS certificates for the gateway and the MySQL
    proxy, once per state volume (the CA key is deleted after signing);
 4. writes the gateway configuration, with the policy store when the
@@ -153,6 +155,19 @@ PRINCIPALS = {
 }
 
 
+#: The principal the gateway creates internal databases' catalogs as: it holds
+#: Polaris's `service_admin` role, and the gateway uses it for nothing else.
+CATALOG_ADMIN = "lakespace_catalog_admin"
+
+
+def storage_config(lake_endpoint: str) -> dict[str, Any]:
+    """A lake catalog's `storageConfigInfo`, without its allowed locations."""
+    return {"storageType": "S3", "endpoint": lake_endpoint, "endpointInternal": lake_endpoint,
+            "stsEndpoint": lake_endpoint, "stsUnavailable": False, "pathStyleAccess": True,
+            "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
+            "kmsUnavailable": True, "region": "us-east-1"}
+
+
 OLD_LAKE_ENDPOINT = "http://nova-lake:9000"  # rebrand-r5b: keep
 LAKE_ENDPOINT = "http://lakespace-lake:9000"
 
@@ -205,19 +220,28 @@ def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[
         call("POST", f"{management}/catalogs", token=bearer, body={"catalog": {
             "name": catalog, "type": "INTERNAL",
             "properties": {"default-base-location": warehouse},
-            "storageConfigInfo": {
-                "storageType": "S3", "allowedLocations": [warehouse],
-                "endpoint": lake_endpoint, "endpointInternal": lake_endpoint,
-                "stsEndpoint": lake_endpoint, "stsUnavailable": False,
-                "pathStyleAccess": True,
-                "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
-                "kmsUnavailable": True, "region": "us-east-1"}}})
+            "storageConfigInfo": {**storage_config(lake_endpoint),
+                                  "allowedLocations": [warehouse]}}})
 
     else:
         update_lake_endpoints(existing, lambda body: call("PUT", catalog_path, body, token=bearer))
 
     saved_path = STATE / "principals.json"
     saved: dict[str, str] = json.loads(saved_path.read_text()) if saved_path.exists() else {}
+
+    def credentials(principal: str) -> None:
+        if principal in saved:
+            return
+        status, body = call("POST", f"{management}/principals", token=bearer, ok=(409,),
+                            body={"principal": {"name": principal},
+                                  "credentialRotationRequired": False})
+        if status == 409:  # exists, but its secret was lost: issue a new one
+            _, body = call("POST", f"{management}/principals/{principal}/rotate",
+                           token=bearer)
+        issued = body["credentials"]
+        saved[principal] = f"{issued['clientId']}:{issued['clientSecret']}"
+        write_private(saved_path, json.dumps(saved).encode())
+
     for principal, (catalog_role, privileges) in PRINCIPALS.items():
         call("POST", f"{management}/catalogs/{catalog}/catalog-roles", token=bearer,
              body={"catalogRole": {"name": catalog_role}}, ok=(409,))
@@ -228,18 +252,13 @@ def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[
              body={"principalRole": {"name": principal}}, ok=(409,))
         call("PUT", f"{management}/principal-roles/{principal}/catalog-roles/{catalog}",
              token=bearer, body={"catalogRole": {"name": catalog_role}})
-        if principal not in saved:
-            status, body = call("POST", f"{management}/principals", token=bearer, ok=(409,),
-                                body={"principal": {"name": principal},
-                                      "credentialRotationRequired": False})
-            if status == 409:  # exists, but its secret was lost: issue a new one
-                _, body = call("POST", f"{management}/principals/{principal}/rotate",
-                               token=bearer)
-            credentials = body["credentials"]
-            saved[principal] = f"{credentials['clientId']}:{credentials['clientSecret']}"
-            write_private(saved_path, json.dumps(saved).encode())
+        credentials(principal)
         call("PUT", f"{management}/principals/{principal}/principal-roles", token=bearer,
              body={"principalRole": {"name": principal}})
+    # Internal databases: each is a catalog of its own, made by the gateway.
+    credentials(CATALOG_ADMIN)
+    call("PUT", f"{management}/principals/{CATALOG_ADMIN}/principal-roles", token=bearer,
+         body={"principalRole": {"name": "service_admin"}})
     print(f"polaris: catalog {catalog} ready with {len(PRINCIPALS)} engine principals")
     return saved
 
@@ -541,10 +560,31 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
                 **stage_vendor(lake_endpoint),
             },
         }],
+        # Without the catalog administrator, CREATE DATABASE is refused.
+        **({"internal_catalog": internal_catalog(principals, lake_endpoint)}
+           if CATALOG_ADMIN in principals else {}),
         "assertion_keys": assertion_keys(),
         "coordinator": {"db": engine_db, "name": "gateway-1"},
         **policy_store(),
         **policy(),
+    }
+
+
+def internal_catalog(principals: dict[str, str], lake_endpoint: str) -> dict[str, Any]:
+    """How the gateway makes internal databases: a Polaris catalog each, under
+    `s3://<lake bucket>/databases/`, used by the same engine principals."""
+    management = os.environ.get("LAKESPACE_POLARIS_MANAGEMENT_URI", "http://lakespace-polaris:8181")
+    return {
+        "template": os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake"),
+        "management_uri": f"{management}/api/management/v1",
+        "admin_credential": principals[CATALOG_ADMIN],
+        "realm": "nova",
+        "lake_root": f"s3://{env('LAKE_BUCKET')}/databases",
+        "storage_config": storage_config(lake_endpoint),
+        "catalog_roles": [
+            {"catalog_role": catalog_role, "principal_role": principal, "privileges": privileges}
+            for principal, (catalog_role, privileges) in PRINCIPALS.items()
+        ],
     }
 
 

@@ -25,4 +25,4 @@ pub use codec::{LakeSpaceLogicalCodec, LakeSpacePhysicalCodec, PayloadObserver};
 pub use exec::{LakeSpaceDistributedIcebergScanExec, LakeSpaceSliceableResolver};
 pub use planner::{BindOptions, ReadSchema};
 pub use provider::LakeSpaceIcebergTableProvider;
-pub use storage::{ObjectInfo, StorageProfile, StorageProfiles};
+pub use storage::{AddedProfiles, ObjectInfo, StorageProfile, StorageProfiles};

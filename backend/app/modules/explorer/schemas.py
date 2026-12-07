@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ---------------------------------------------------------------------------
 # Catalog
@@ -36,6 +36,19 @@ class CatalogsResponse(BaseModel):
     """Response for GET /explorer/catalogs."""
 
     catalogs: list[CatalogInfo]
+
+
+class CreateCatalogRequest(BaseModel):
+    """Request body for POST /explorer/catalogs: a LakeSpace (internal) catalog.
+
+    Only a name: the deployment's own catalog service and lake storage serve
+    it, so nothing about an address, storage or credential is accepted.
+    The router checks ``name`` against the engine's database names.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
 
 
 class CreateDatabaseRequest(BaseModel):

@@ -43,7 +43,7 @@ use crate::auth::{Authenticator, Principal};
 use crate::config::{GatewayConfig, PrivilegeKind, hex};
 use crate::iceberg_source::{
     IcebergDatabase, IcebergDdl, IcebergHistory, IcebergMaintenance, IcebergSource, Readable,
-    profile_name, read_profile,
+    Sources, profile_name, read_profile,
 };
 use crate::sessions::SessionFactory;
 
@@ -372,7 +372,7 @@ pub struct Built {
 /// The live schema of a configured table or of an Iceberg table, for the
 /// policy store's policies.
 struct GatewaySchemas {
-    sources: BTreeMap<String, Arc<IcebergSource>>,
+    sources: Sources,
     tables: BTreeMap<String, datafusion::arrow::datatypes::SchemaRef>,
 }
 
@@ -502,7 +502,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         tables.insert(t.name.clone(), table);
     }
 
-    let mut profiles = StorageProfiles::new();
+    // Internal databases made while the process runs add their profiles here.
+    let added = lakespace_iceberg::AddedProfiles::default();
+    let mut profiles = StorageProfiles::new().with_added(added.clone());
     for d in &config.databases {
         profiles = profiles.with_profile(profile_name(&d.name), read_profile(d));
     }
@@ -546,6 +548,22 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
     }
 
+    // The served databases, and the internal databases `CREATE DATABASE`
+    // adds to them.
+    let sources = Sources::new(sources);
+    let internal = crate::internal_databases::InternalCatalog::open(
+        config,
+        sources.clone(),
+        added,
+        profiles.clone(),
+        readable.clone(),
+        ownership.clone(),
+    )
+    .await?;
+    if let Some(internal) = &internal {
+        // Serves what other gateways make; it runs until the process ends.
+        drop(internal.spawn_refresh());
+    }
     // What the policy store's row access and masking policies compile
     // against: each table's live schema.
     let store_schemas: Arc<dyn crate::store_grants::PolicySchemas> = Arc::new(GatewaySchemas {
@@ -618,7 +636,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         })
         .collect();
 
-    let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::new(sources.clone())));
+    let ddl = (!sources.is_empty()).then(|| Arc::new(IcebergDdl::serving(sources.clone())));
     let refresh = ddl.clone();
     let task_catalogs = ddl.as_ref().map(|d| d.task_catalogs()).unwrap_or_default();
     let maintenance = IcebergMaintenance::new(&sources).map(Arc::new);
@@ -693,8 +711,8 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
             });
             let _ = schema.register_table(parts[2].to_owned(), table.clone());
         }
-        for (name, source) in &sources {
-            ctx.register_catalog(name, Arc::new(IcebergDatabase(source.clone())));
+        for (name, source) in sources.iter() {
+            ctx.register_catalog(name, Arc::new(IcebergDatabase(Arc::clone(source))));
         }
         if !sources.is_empty() {
             // Iceberg scans find their storage profile in the session config.
@@ -730,6 +748,9 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         }
         if let Some(storage) = &stage_storage {
             session.set_stage_storage(storage.clone());
+        }
+        if let Some(internal) = &internal {
+            session.set_internal_databases(internal.clone());
         }
         session.set_stage_get_max_bytes(stage_get_max_bytes);
         session

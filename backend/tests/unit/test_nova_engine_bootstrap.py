@@ -246,6 +246,35 @@ def _production_bootstrap_environment() -> dict[str, str]:
     return {key: str(value) for key, value in service["environment"].items()}
 
 
+def test_the_gateway_makes_internal_databases_as_the_catalog_administrator(
+    bootstrap, monkeypatch
+) -> None:
+    private, _ = _signing_key()
+    monkeypatch.setenv("LAKESPACE_ASSERTION_SIGNING_KEY", private)
+    monkeypatch.setenv("LAKESPACE_ASSERTION_KEY_ID", "compose-1")
+    monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
+    monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
+    monkeypatch.delenv("LAKESPACE_POLARIS_MANAGEMENT_URI", raising=False)
+    principals = {name: f"{name}-id:{name}-secret"
+                  for name in (*bootstrap.PRINCIPALS, bootstrap.CATALOG_ADMIN)}
+    config = bootstrap.gateway_config(principals, "host=lakespace-catalog-db dbname=nova_engine")
+    internal = config["internal_catalog"]
+    assert internal["template"] == config["databases"][0]["name"]
+    assert internal["admin_credential"] == (
+        "lakespace_catalog_admin-id:lakespace_catalog_admin-secret")
+    assert internal["management_uri"] == "http://lakespace-polaris:8181/api/management/v1"
+    # Outside the lake catalog's folder: Polaris refuses overlapping catalogs.
+    assert internal["lake_root"] == "s3://nova-lake/databases"
+    assert "allowedLocations" not in internal["storage_config"]
+    assert {r["principal_role"] for r in internal["catalog_roles"]} == set(bootstrap.PRINCIPALS)
+    writer = next(r for r in internal["catalog_roles"] if r["principal_role"] == "nova_writer")
+    assert "TABLE_CREATE" in writer["privileges"] and "NAMESPACE_CREATE" in writer["privileges"]
+
+    del principals[bootstrap.CATALOG_ADMIN]
+    assert "internal_catalog" not in bootstrap.gateway_config(
+        principals, "host=lakespace-catalog-db dbname=nova_engine")
+
+
 def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict:
     private, _ = _signing_key()
     for name in (*(n for n, _ in bootstrap.AI_LIMITS.values()),

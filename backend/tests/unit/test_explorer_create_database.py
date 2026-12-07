@@ -216,3 +216,73 @@ class TestCreateOnTheGateway:
 
         assert response.status_code == 400
         assert [c["status"] for c in audit.calls] == ["ERROR"]
+
+
+class TestCreateInternalCatalog:
+    """``POST /explorer/catalogs`` makes a LakeSpace (internal) catalog: one
+    ``CREATE DATABASE`` on the caller's session, from a name only."""
+
+    def test_creates_an_engine_database_from_a_name(self, monkeypatch) -> None:
+        client, cursor, audit = make_client(monkeypatch=monkeypatch)
+        bumps: list[bool] = []
+
+        async def bump() -> None:
+            bumps.append(True)
+
+        monkeypatch.setattr(explorer_router.catalog_visibility, "bump", bump)
+
+        response = client.post("/api/v1/explorer/catalogs", json={"name": "sales_2026"})
+
+        assert response.status_code == 201
+        assert response.json() == {"success": True, "name": "sales_2026"}
+        assert cursor.executed == ['CREATE DATABASE "sales_2026"']
+        [entry] = audit.calls
+        assert (entry["status"], entry["object_type"], entry["object_name"]) == (
+            "SUCCESS", "CATALOG", "sales_2026")
+        # The tree's cached listings are retired, so the catalog shows at once.
+        assert bumps == [True]
+
+    @pytest.mark.parametrize(
+        "bad_name", ["Sales", "1abc", "has space", 'quo"te', "a-b", "x" * 64])
+    def test_refuses_a_name_the_engine_would_not_keep_as_written(
+        self, monkeypatch, bad_name
+    ) -> None:
+        client, cursor, audit = make_client(monkeypatch=monkeypatch)
+
+        response = client.post("/api/v1/explorer/catalogs", json={"name": bad_name})
+
+        assert response.status_code == 400
+        assert "lower-case letters" in response.json()["detail"]
+        assert cursor.executed == [] and audit.calls == []
+
+    @pytest.mark.parametrize("field", ["uri", "endpoint", "credentials", "warehouse"])
+    def test_takes_no_address_storage_or_credential(self, monkeypatch, field) -> None:
+        client, cursor, _ = make_client(monkeypatch=monkeypatch)
+
+        response = client.post(
+            "/api/v1/explorer/catalogs", json={"name": "sales", field: "x"})
+
+        assert response.status_code == 422
+        assert cursor.executed == []
+
+    def test_without_an_internal_catalog_says_so(self, monkeypatch) -> None:
+        cursor = FakeCursor(error=RuntimeError(
+            "LAKESPACE_FEATURE_UNSUPPORTED: CREATE DATABASE is not served: this "
+            "deployment has no internal catalog configured"))
+        client, _, audit = make_client(cursor=cursor, monkeypatch=monkeypatch)
+
+        response = client.post("/api/v1/explorer/catalogs", json={"name": "sales"})
+
+        assert response.status_code == 400
+        assert "no internal catalog set up" in response.json()["detail"]
+        assert [c["status"] for c in audit.calls] == ["ERROR"]
+
+    def test_a_refusal_by_the_engine_is_passed_on(self, monkeypatch) -> None:
+        cursor = FakeCursor(error=RuntimeError(
+            "role analyst does not hold CREATE DATABASE on the account"))
+        client, _, _ = make_client(cursor=cursor, monkeypatch=monkeypatch)
+
+        response = client.post("/api/v1/explorer/catalogs", json={"name": "sales"})
+
+        assert response.status_code == 400
+        assert "does not hold CREATE DATABASE" in response.json()["detail"]

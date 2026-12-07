@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils'
 import {
   createConnection,
   createForeignCatalog,
+  createInternalCatalog,
   deleteConnection,
   setConnectionRoles,
   setConnectionCredentials,
@@ -35,6 +36,7 @@ import {
 import { SourceTile } from './source-tile'
 import {
   CATALOG_SOURCES,
+  INTERNAL_CATALOG,
   SOURCES,
   addressComplete,
   needsCredentials,
@@ -45,6 +47,10 @@ import {
 
 const NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 const NAME_HINT = 'Use letters, digits, and underscores, starting with a letter.'
+/** An internal catalog's name is also its storage folder: lower case only. */
+const INTERNAL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/
+const INTERNAL_NAME_HINT =
+  'Use lower-case letters, digits, and underscores, starting with a letter (at most 63 characters).'
 
 function errorMessage(err: unknown, fallback: string) {
   return err instanceof Error ? err.message : fallback
@@ -52,21 +58,23 @@ function errorMessage(err: unknown, fallback: string) {
 
 // ── Shared fields ─────────────────────────────────────────────
 
-function SourcePicker({
+type SourceChoice<T extends string> = { type: T; label: string; summary: string }
+
+function SourcePicker<T extends string = SourceType>({
   value,
   onChange,
   idPrefix,
-  sources = SOURCES,
+  sources = SOURCES as unknown as SourceChoice<T>[],
 }: {
-  value: SourceType
-  onChange: (value: SourceType) => void
+  value: T
+  onChange: (value: T) => void
   idPrefix: string
-  sources?: SourceDescriptor[]
+  sources?: readonly SourceChoice<T>[]
 }) {
   return (
     <RadioGroup
       value={value}
-      onValueChange={(next) => onChange(next as SourceType)}
+      onValueChange={(next) => onChange(next as T)}
       aria-label='Source'
       className='flex flex-col gap-2'
     >
@@ -572,9 +580,13 @@ export function CredentialsDialog({
 
 const NEW_CONNECTION = '__new__'
 
+type CatalogChoice = SourceType | typeof INTERNAL_CATALOG.type
+
 /**
- * Add a catalog over a StarRocks, PostgreSQL, or Snowflake source: reuse a
- * connection of that type, or register one in the same step.
+ * Add a catalog. LakeSpace (internal), the default, takes a name only: the
+ * platform's own catalog and storage hold its data. A StarRocks, PostgreSQL,
+ * Snowflake, or Iceberg catalog reads another system: reuse a connection of that type,
+ * or register one in the same step.
  */
 export function AddCatalogDialog({
   open,
@@ -593,7 +605,7 @@ export function AddCatalogDialog({
   /** A connection was registered, even if the catalog then failed. */
   onConnectionCreated?: () => void
 }) {
-  const [type, setType] = useState<SourceType>('postgres')
+  const [type, setType] = useState<CatalogChoice>(INTERNAL_CATALOG.type)
   const [name, setName] = useState('')
   const [connection, setConnection] = useState(NEW_CONNECTION)
   const [connectionName, setConnectionName] = useState('')
@@ -605,7 +617,11 @@ export function AddCatalogDialog({
 
   const usable = useMemo(
     () =>
-      connections.filter((c) => c.has_credentials && sourceFor(c.connector_type)?.catalog),
+      connections.filter(
+        (c) =>
+          c.has_credentials &&
+          CATALOG_SOURCES().some((s) => s.type === sourceFor(c.connector_type)?.type),
+      ),
     [connections],
   )
   const ofType = usable.filter((c) => sourceFor(c.connector_type)?.type === type)
@@ -624,7 +640,7 @@ export function AddCatalogDialog({
     const preset = usable.find((c) => c.name === initialConnection)
     const presetType = sourceFor(preset?.connector_type)?.type
     picked.current = false
-    setType(presetType ?? 'postgres')
+    setType(presetType ?? INTERNAL_CATALOG.type)
     setConnection(preset ? preset.name : NEW_CONNECTION)
     setName('')
     setConnectionName('')
@@ -635,9 +651,10 @@ export function AddCatalogDialog({
     // Reset only when the dialog opens; the connection list may refresh while open.
   }, [open, initialConnection])
 
-  const source = sourceFor(type) ?? SOURCES[0]
-  const creatingConnection = connection === NEW_CONNECTION
-  const nameValid = NAME_PATTERN.test(name.trim())
+  const internal = type === INTERNAL_CATALOG.type
+  const source = sourceFor(type) ?? CATALOG_SOURCES()[0]
+  const creatingConnection = !internal && connection === NEW_CONNECTION
+  const nameValid = (internal ? INTERNAL_NAME_PATTERN : NAME_PATTERN).test(name.trim())
   const connectionNameValue = connectionName.trim() || (nameValid ? `${name.trim()}_conn` : '')
   const connectionNameValid = NAME_PATTERN.test(connectionNameValue)
   const ready =
@@ -648,22 +665,41 @@ export function AddCatalogDialog({
         username.trim() !== '' &&
         password !== ''))
 
-  const chooseType = (next: SourceType) => {
+  const chooseType = (next: CatalogChoice) => {
     setType(next)
     setAddress({})
     const first = usable.find((c) => sourceFor(c.connector_type)?.type === next)
     setConnection(first ? first.name : NEW_CONNECTION)
   }
 
+  const handleCreateInternal = async () => {
+    const catalog = name.trim()
+    setSubmitting(true)
+    try {
+      await createInternalCatalog({ name: catalog })
+      toast.success(`Catalog "${catalog}" added`)
+      onOpenChange(false)
+      onCreated?.(catalog)
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not create the catalog'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const handleCreate = async () => {
-    if (!ready) return
+    if (!ready || submitting) return
+    if (internal) {
+      await handleCreateInternal()
+      return
+    }
     setSubmitting(true)
     let connectionUsed = connection
     try {
       if (creatingConnection) {
         const created = await createConnection({
           name: connectionNameValue,
-          connector_type: type,
+          connector_type: source.type,
           endpoint: source.toEndpoint(address),
           credentials: { username: username.trim(), password },
         })
@@ -704,16 +740,17 @@ export function AddCatalogDialog({
         <DialogHeader>
           <DialogTitle>Add catalog</DialogTitle>
           <DialogDescription>
-            Its schemas and tables become queryable as catalog.schema.table.
-            Nobody can read them until an access policy grants it.
+            {internal
+              ? 'LakeSpace stores its data for you. Create databases in it, then tables, queried as catalog.database.table.'
+              : 'Its schemas and tables become queryable as catalog.schema.table. Nobody can read them until an access policy grants it.'}
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-4 py-2'>
-          <SourcePicker
+          <SourcePicker<CatalogChoice>
             value={type}
             onChange={chooseType}
             idPrefix='catalog-source'
-            sources={CATALOG_SOURCES()}
+            sources={[INTERNAL_CATALOG, ...CATALOG_SOURCES()]}
           />
           <div className='space-y-1.5'>
             <Label htmlFor='catalog-name'>Catalog name</Label>
@@ -721,13 +758,17 @@ export function AddCatalogDialog({
               id='catalog-name'
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={`sales_${{ postgres: 'pg', snowflake: 'sf', iceberg: 'ice' }[type as string] ?? 'sr'}`}
+              placeholder={internal ? 'sales' : `sales_${{ postgres: 'pg', snowflake: 'sf', iceberg: 'ice' }[type as string] ?? 'sr'}`}
               aria-invalid={name !== '' && !nameValid}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && internal) void handleCreate()
+              }}
             />
             {name !== '' && !nameValid ? (
-              <p className='type-caption text-status-danger'>{NAME_HINT}</p>
+              <p className='type-caption text-status-danger'>{internal ? INTERNAL_NAME_HINT : NAME_HINT}</p>
             ) : null}
           </div>
+          {internal ? null : (
           <div className='space-y-1.5'>
             <Label htmlFor='catalog-connection'>Connection</Label>
             <Select
@@ -750,6 +791,7 @@ export function AddCatalogDialog({
               </SelectContent>
             </Select>
           </div>
+          )}
           {creatingConnection ? (
             <div className='space-y-3.5 rounded-xl border border-border p-3.5'>
               <div className='space-y-1.5'>
@@ -784,6 +826,7 @@ export function AddCatalogDialog({
               </p>
             </div>
           ) : null}
+          {internal ? null : (
           <div className='space-y-1.5'>
             <Label htmlFor='catalog-comment'>
               Description <span className='text-muted-foreground'>(optional)</span>
@@ -794,6 +837,7 @@ export function AddCatalogDialog({
               onChange={(e) => setComment(e.target.value)}
             />
           </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant='ghost' onClick={() => onOpenChange(false)}>
