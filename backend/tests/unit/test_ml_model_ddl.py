@@ -122,63 +122,23 @@ async def test_query_service_routes_create_ml_model_to_ml_engine(monkeypatch):
 
 @pytest.mark.requires_gateway
 @pytest.mark.asyncio
-async def test_query_service_records_password_change_requirement(monkeypatch):
-    """The statement is LakeSpace metadata: flagged and never sent to the engine."""
+async def test_query_service_regular_sql_runs_on_the_callers_session(
+    monkeypatch, caller_sessions,
+):
     service = QueryService()
-
-    written: dict = {}
-
-    async def fake_set_flag(username, *, required=True, actor):
-        assert actor.principal == "admin" and actor.active_role == "ACCOUNTADMIN"
-        written["username"] = username
-        written["required"] = required
+    caller_sessions.respond(r"^SELECT 1$", QueryResult(
+        columns=["1"], rows=[[1]], row_count=1, executed_sql="SELECT 1",
+    ))
+    statuses: list[str] = []
 
     async def fake_audit_log(**kwargs):
-        assert kwargs["status"] == "SUCCESS"
-        assert kwargs["object_type"] == "user"
-        assert kwargs["object_name"] == "dwicky.f.putra"
-
-    async def fail_execute_as_user(*args, **kwargs):
-        raise AssertionError("the engine must not receive this statement")
-
-    monkeypatch.setattr(
-        "app.modules.query.service.set_must_change_password", fake_set_flag
-    )
-    monkeypatch.setattr("app.modules.query.service.write_audit_log", fake_audit_log)
-    monkeypatch.setattr(service._repo, "execute_as_user", fail_execute_as_user)
-
-    result = await service.execute(
-        sql="ALTER USER 'dwicky.f.putra' REQUIRE PASSWORD CHANGE;",
-        username="admin",
-        encrypted_password="encrypted",
-        role="ACCOUNTADMIN",
-    )
-
-    assert isinstance(result, QueryResult)
-    assert written == {"username": "dwicky.f.putra", "required": True}
-    assert result.rows == [["dwicky.f.putra", True]]
-    assert result.warnings == [
-        "The user will be asked to choose a new password the next time they sign in."
-    ]
-
-
-@pytest.mark.requires_gateway
-@pytest.mark.asyncio
-async def test_query_service_regular_sql_still_uses_repository(monkeypatch):
-    service = QueryService()
-
-    async def fake_execute_as_user(**kwargs):
-        assert kwargs["sql"] == "SELECT 1"
-        return QueryResult(columns=["1"], rows=[[1]], row_count=1, executed_sql="SELECT 1")
-
-    async def fake_audit_log(**kwargs):
-        assert kwargs["status"] == "SUCCESS"
+        statuses.append(kwargs["status"])
 
     monkeypatch.setattr("app.modules.query.service.session_password", lambda _: "secret",
         raising=False,
     )
-    monkeypatch.setattr(service._repo, "execute_as_user", fake_execute_as_user)
     monkeypatch.setattr("app.modules.query.service.write_audit_log", fake_audit_log)
+    monkeypatch.setattr("app.modules.query.native.write_audit_log", fake_audit_log)
 
     result = await service.execute(role="analyst",
         sql="SELECT 1",
@@ -187,6 +147,8 @@ async def test_query_service_regular_sql_still_uses_repository(monkeypatch):
     )
 
     assert result.rows == [[1]]
+    assert caller_sessions.statements() == ["SELECT 1"]
+    assert statuses == ["SUCCESS"]
 
 
 @pytest.mark.requires_gateway

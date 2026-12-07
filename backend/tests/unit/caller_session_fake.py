@@ -66,8 +66,11 @@ class CallerSessions:
     refuse_model_creation: str | None = None
 
     def respond(self, pattern: str, answer: Answer, *, once: bool = False) -> None:
-        """Answer statements matching ``pattern`` (a regex, case-insensitive)."""
-        self._answers.append((re.compile(pattern, re.IGNORECASE | re.DOTALL), answer, once))
+        """Answer statements matching ``pattern`` (a regex, case-insensitive).
+
+        The latest matching answer wins, so a test can override a fixture's.
+        """
+        self._answers.insert(0, (re.compile(pattern, re.IGNORECASE | re.DOTALL), answer, once))
 
     def statements(self) -> list[str]:
         return [e.sql for e in self.executed]

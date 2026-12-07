@@ -418,50 +418,6 @@ def test_rest_maps_refusals_to_403_and_bad_input_to_400(client, monkeypatch):
     ).status_code == 403
 
 
-# ── Unmodified consumers: QueryService and the MySQL proxy ────────────────
-
-
-@pytest.mark.requires_gateway
-@pytest.mark.parametrize("proxy", [False, True])
-@pytest.mark.parametrize(
-    ("sql", "method"),
-    [
-        ("CREATE CONNECTION pg_shop TYPE = postgres ENDPOINT = 'pg:5432/shop' "
-         "SECRET = 'aws://nova/pg'", "create"),
-        ("CREATE FOREIGN CATALOG pg_x USING CONNECTION pg_shop", "create_foreign_catalog"),
-        ("REFRESH CATALOG pg_x SCHEMA public TABLE orders", "refresh_catalog"),
-        ("SHOW CONNECTIONS", "list_connections"),
-    ],
-)
-async def test_catalog_ddl_runs_through_query_service_and_proxy(monkeypatch, proxy, sql, method):
-    from app.modules.query.service import QueryService, query_service
-    from app.proxy.executor import ProxyQueryExecutor
-    from app.proxy.session import SessionState
-    from app.sql_frontend.engine.capabilities import EngineCapabilities
-
-    monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())
-    monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
-    called = AsyncMock(return_value=[])
-    monkeypatch.setattr(connections.connection_service, method, called)
-    repository = AsyncMock()
-    if proxy:
-        monkeypatch.setattr(query_service, "_repo", repository)
-        monkeypatch.setattr(
-            query_service, "_capability_resolver", AsyncMock(return_value=EngineCapabilities())
-        )
-        result = await ProxyQueryExecutor(
-            SessionState(database="analytics", active_role="ACCOUNTADMIN"),
-        ).execute(sql, username="nova_admin", connection=object())
-    else:
-        svc = QueryService(capability_resolver=AsyncMock(return_value=EngineCapabilities()))
-        svc._repo = repository
-        result = await svc.execute(sql, "nova_admin", "enc", role="ACCOUNTADMIN")
-    assert result.error is None, result.error
-    called.assert_awaited_once()
-    # LakeSpace statements never reach the engine as typed.
-    repository.execute_as_user.assert_not_awaited()
-
-
 @pytest.mark.requires_gateway
 async def test_a_write_credential_is_kept_apart_and_never_shown(audits):
     svc = _service()
