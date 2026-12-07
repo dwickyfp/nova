@@ -16,12 +16,8 @@ Flow:
 import contextlib
 import json
 import logging
-from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
-
-import asyncmy
-import asyncmy.cursors
 
 from app import mysql_driver_guard  # noqa: F401 - refuse mapping parameters
 from app.common.metadata_actors import metadata_scope
@@ -30,9 +26,6 @@ from app.modules.ai_ml.metadata_service import AIConfigurationService
 from app.modules.ai_ml.repository import AIRegistryRepository
 from app.modules.ai_ml.service import REGISTRY_READER
 from app.modules.llm_functions.gateway import (
-    FORWARDED_PARAMETERS,
-    alias_token,
-    gateway_endpoint,
     llm_gateway,
 )
 from app.modules.llm_functions.registrations import FunctionRegistrationRepository
@@ -134,135 +127,6 @@ UDF_TEMPLATES: dict[str, dict] = {
 }
 
 
-@dataclass(frozen=True)
-class RenderedFunction:
-    """The engine statements for one function definition. Never logged."""
-
-    function_type: str
-    function_name: str
-    drop_sql: str = field(repr=False)
-    create_sql: str = field(repr=False)
-    body: str = field(repr=False)
-
-
-def _placeholder_body(function_name: str, params: list[str]) -> str:
-    param_names = [p.split()[0] for p in params]
-    if not param_names:
-        return f"'ERROR: {function_name} not configured.'"
-    pairs: list[str] = []
-    for name in param_names:
-        pairs.extend((f"'{name}='", name, "', '"))
-    return (
-        f"CONCAT('ERROR: {function_name} not configured. "
-        "Set up an alias in AI Providers > Functions tab. Input was: ', "
-        f"{', '.join(pairs[:-1])})"
-    )
-
-
-def _body_with_prompt(function_type: str, system_prompt: str, config_str: str) -> str:
-    """The ``ai_query`` body for an alias with its own system prompt."""
-    escaped = system_prompt.replace("'", "''")
-    if function_type in {"complete"}:
-        return f"ai_query(CONCAT('{escaped}', prompt), '{config_str}')"
-    if function_type in {"sentiment", "summarize"}:
-        return f"ai_query(CONCAT('{escaped}', txt), '{config_str}')"
-    if function_type == "classify":
-        return f"ai_query(CONCAT('{escaped}', categories, ']: ', txt), '{config_str}')"
-    if function_type == "extract":
-        return (
-            f"ai_query(CONCAT('{escaped}', json_schema, "
-            f"'. Reply with ONLY the JSON.\\n\\nText: ', txt), '{config_str}')"
-        )
-    if function_type == "translate":
-        return (
-            f"ai_query(CONCAT('{escaped}', target_lang, "
-            f"'. Reply with ONLY the translation.\\n\\nText: ', txt), '{config_str}')"
-        )
-    if function_type == "filter":
-        return f"ai_query(CONCAT('{escaped}', criteria, '\\n\\nText: ', txt), '{config_str}')"
-    params = [p.split()[0] for p in UDF_TEMPLATES[function_type]["params"]]
-    return f"ai_query(CONCAT('{escaped}', {', '.join(params)}), '{config_str}')"
-
-
-def render_function(snapshot: dict[str, Any]) -> RenderedFunction | None:
-    """Render one immutable definition snapshot (contract version 1).
-
-    ``None`` means LakeSpace has no engine function for the type (``embed``, R33).
-    A disabled or unconfigured definition renders the placeholder that fails
-    with a clear message instead of reaching another provider.
-    """
-    if snapshot.get("contract_version") != 1:
-        raise ValueError("Unsupported function definition contract")
-    function_type = snapshot["function_type"]
-    template = UDF_TEMPLATES.get(function_type)
-    if template is None:
-        return None
-    name = template["function_name"]
-    params_sql = ", ".join(template["params"])
-    argument_types = ", ".join("STRING" for _ in template["params"])
-    drop_sql = f"DROP GLOBAL FUNCTION IF EXISTS {name}({argument_types})"
-    alias = snapshot.get("alias") or {}
-    if snapshot.get("mode") != "configured":
-        body = _placeholder_body(name, template["params"])
-    else:
-        model = snapshot.get("model") or {}
-        model_name = model.get("name") or "gpt-4o-mini"
-        # The body names only LakeSpace's gateway and an alias token; the provider
-        # key never enters engine function metadata (see ``gateway.py``).
-        config = {
-            key: value
-            for key, value in (snapshot.get("parameters") or {}).items()
-            if key in FORWARDED_PARAMETERS or key == "timeout_ms"
-        }
-        config.update(
-            model=model_name, api_key=alias_token(alias["id"]), endpoint=gateway_endpoint()
-        )
-        config_escaped = json.dumps(config, separators=(",", ": ")).replace("'", "''")
-        if alias.get("system_prompt"):
-            body = _body_with_prompt(function_type, alias["system_prompt"], config_escaped)
-        else:
-            body = template["body"].replace("{config}", config_escaped)
-    create_sql = f"CREATE GLOBAL FUNCTION {name}({params_sql})\n        RETURNS {body}"
-    return RenderedFunction(function_type, name, drop_sql, create_sql, body)
-
-
-def function_body_matches(rendered: RenderedFunction, body: str) -> bool:
-    """Compare complete expressions, including prompts and every provider parameter.
-
-    Use LakeSpace's parser to ignore identifier quoting, keyword case and layout.
-    String contents remain exact except for the JSON gateway configuration,
-    whose property order and formatting have no effect on its meaning.
-    An unsupported engine rendering is unverifiable and never proves success.
-    """
-    from app.sql_frontend.errors import SQLSyntaxError
-    from app.sql_frontend.parser import parse_statement
-
-    def tokens(expression: str) -> list[tuple[str, str]]:
-        result = []
-        for token in parse_statement("SELECT " + expression).visible_tokens:
-            text = token.text
-            if text.startswith(("'", '"')):
-                quote = text[0]
-                value = text[1:-1].replace(quote * 2, quote)
-                try:
-                    config = json.loads(value)
-                except (ValueError, TypeError):
-                    config = None
-                if isinstance(config, dict) and {"endpoint", "api_key", "model"} <= config.keys():
-                    value = json.dumps(config, sort_keys=True, separators=(",", ":"))
-                result.append(("literal", value))
-            else:
-                result.append(("syntax", text.strip("`").lower()))
-        return result
-
-    if len(body) > 262144:
-        return False
-    try:
-        return tokens(body) == tokens(rendered.body)
-    except (SQLSyntaxError, ValueError, TypeError):
-        return False
-
-
 def _status_item(function_type: str, alias: dict | None, registered: bool) -> dict:
     return {
         "function_name": UDF_TEMPLATES[function_type]["function_name"],
@@ -277,15 +141,6 @@ def _status_item(function_type: str, alias: dict | None, registered: bool) -> di
 
 class LLMFunctionService:
     """Alias configuration and the engine status of the ``AI_*`` functions."""
-
-    @staticmethod
-    async def _connect() -> asyncmy.Connection:
-        """Engine connection used only to observe or apply ``AI_*`` functions."""
-        from app.sql_frontend.engine import current_engine
-
-        return await current_engine().admin("ai_functions").open_root_connection(
-            autocommit=True, connect_timeout=10
-        )
 
     # ── Alias reads ─────────────────────────────────────────────
 

@@ -23,6 +23,11 @@ from cryptography.fernet import Fernet
 from pydantic import SecretStr
 
 from app.core.config import settings
+from tests.unit.caller_session_xfail import (
+    CALLER_SESSION_TESTS,
+    caller_session_key,
+    caller_session_on_syntax_gateway,
+)
 from tests.unit.gateway_syntax import (
     KEY_ID,
     MARKER,
@@ -37,6 +42,9 @@ use_loopback_defaults()
 
 def pytest_collection_modifyitems(config, items):
     if gateway_binary() is not None:
+        for item in items:
+            if caller_session_key(item) in CALLER_SESSION_TESTS:
+                item.add_marker(caller_session_on_syntax_gateway)
         return
     kept, needs_gateway = [], []
     for item in items:

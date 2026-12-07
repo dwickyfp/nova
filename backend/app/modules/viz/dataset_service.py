@@ -16,6 +16,7 @@ from uuid import UUID, uuid5
 import asyncmy.errors
 from fastapi import HTTPException
 
+from app.common.sql_cpu import run_sql_cpu
 from app.core.database import configured_timezone
 from app.core.exceptions import LakeSpaceException, SessionExpiredError, StarRocksError
 from app.core.security import session_password
@@ -29,19 +30,14 @@ from app.modules.query.provenance import DatasetQuery, dataset_query
 from app.modules.query.service import query_service
 from app.observability.metrics import dataviz_read
 from app.sql_frontend.binding.models import BoundColumn, BoundTable, TableName
-from app.sql_frontend.binding.starrocks import (
-    StarRocksCatalogProvider,
-    _identifier,
-)
 from app.sql_frontend.context import ExecutionContext
 from app.sql_frontend.engine import current_engine
-from app.sql_frontend.engine.lakespace import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused, LakeSpaceCatalogProvider
 from app.sql_frontend.engine.port import EngineSession
 from app.sql_frontend.errors import SemanticError, SQLFrontendError
 from app.sql_frontend.parameters import BoundParameters, ParameterSpec
-from app.sql_frontend.parser import run_sql_cpu
 
-from .aggregate import plan_aggregate
+from .aggregate import _identifier, plan_aggregate
 from .calc import CalcError
 from .calculated import Calculations, dataset_calculations
 from .canvas import upcast_dashboard
@@ -213,7 +209,7 @@ async def _query_inner(user: Mapping[str, Any], execution: SqlInspect) -> str:
     return (await _native_dataset(user, sql, execution.source.database, specs)).inner
 
 
-async def _source(provider: StarRocksCatalogProvider, name: TableName) -> BoundTable:
+async def _source(provider: LakeSpaceCatalogProvider, name: TableName) -> BoundTable:
     try:
         return await provider.get_source_schema(name)
     except SemanticError:
@@ -882,7 +878,7 @@ class NativeDatasetService:
         self,
         user: Mapping[str, Any],
         request: SqlInspect,
-        provider: StarRocksCatalogProvider,
+        provider: LakeSpaceCatalogProvider,
         context: ExecutionContext,
         encrypted: str,
         *,

@@ -18,7 +18,6 @@ import pytest
 
 from app.modules.query.repository import QueryResult
 from app.modules.query.service import QueryService
-from app.sql_frontend.execution.adapters import TASK_SAVED_NOTE
 
 MISSING = object()
 
@@ -128,7 +127,8 @@ def wired(monkeypatch):
     monkeypatch.setattr(
         "app.modules.task_orchestration.lowering.task_orchestration_repository", tasks
     )
-    monkeypatch.setattr("app.modules.query.service.task_orchestration_repository", tasks)
+    monkeypatch.setattr("app.modules.query.service.task_orchestration_repository", tasks,
+                        raising=False)
     return service, engine, tasks, audit
 
 
@@ -154,23 +154,6 @@ class TestRawCreateTaskNeverReachesEngine:
         assert task["definition"] == "INSERT INTO t SELECT 1"
         assert task["created_by"] == "alice"
         assert {(e["parent_task"], e["child_task"]) for e in tasks.edges} == {("a", "t1")}
-
-    @pytest.mark.requires_gateway
-    async def test_raw_create_task_text_is_not_in_executed_sql(self, wired):
-        service, _, _, _ = wired
-        result = await service.execute(
-            sql="CREATE TASK t1 AFTER a AS INSERT INTO t SELECT 1",
-            username="alice",
-            role="analyst",
-            encrypted_password="enc",
-            database="db1",
-            schema="default",
-        )
-        # `executed_sql` is the LakeSpace statement, not an engine statement; the
-        # note says the task was saved and has not run, in the user's terms.
-        assert not result.executed_sql.upper().startswith("SUBMIT TASK")
-        assert result.warnings == [TASK_SAVED_NOTE]
-        assert not any("StarRocks" in w or "SUBMIT" in w for w in result.warnings)
 
     @pytest.mark.requires_gateway
     async def test_body_is_stored_verbatim(self, wired):
@@ -377,6 +360,7 @@ class TestValidationFailureIsReported:
         monkeypatch.setattr(
             "app.modules.query.service.task_orchestration_repository",
             FakeTaskRepository(timezone=None),
+        raising=False,
         )
         result = await service.execute(
             sql="CREATE TASK t1 AS INSERT INTO t SELECT 1",

@@ -96,7 +96,7 @@ REGISTERING, READY, BLOCKED, SOURCE_INVALID, DROPPED = (
 )
 _LOCK_PREFIX = "lakespace:stream:source-lock:"
 _LOCK_TTL_MS = 120_000
-#: Prefix of every journal and lineage table (see ``app.sql_frontend.internal_names``).
+#: Prefix of every journal and lineage table.
 JOURNAL_PREFIX = "__nova_stream_"
 
 

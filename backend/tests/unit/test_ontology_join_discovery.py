@@ -538,30 +538,6 @@ async def test_query_history_counts_only_the_callers_own_families(monkeypatch):
     assert results["LAB.sales_orders.salesman_id"].detail["history_families"] == 0
 
 
-@starrocks_path
-def test_join_pairs_come_from_on_and_where_equalities_between_named_tables():
-    from app.sql_frontend.analysis.joins import join_pairs
-
-    explicit = join_pairs(
-        "SELECT 1 FROM db.orders o JOIN db.customer AS c ON o.o_custkey = c.c_custkey AND c.x > 1"
-    )
-    assert [pair.ordered() for pair in explicit] == [
-        ("db.customer.c_custkey", "db.orders.o_custkey")
-    ]
-    implicit = join_pairs(
-        "select 1 from orders o, customer c where o.o_custkey = c.c_custkey", database="tp"
-    )
-    assert [pair.left_table for pair in implicit] == ["tp.orders"]
-    # A subquery side is not a table column; a statement that does not parse has none.
-    assert (
-        join_pairs(
-            "select 1 from (select a v from db.x) s join (select b v from db.y) t on s.v = t.v"
-        )
-        == []
-    )
-    assert join_pairs("not sql at all") == []
-
-
 async def test_semantic_discovery_proposes_the_joins_the_data_verified(monkeypatch):
     from types import SimpleNamespace
 

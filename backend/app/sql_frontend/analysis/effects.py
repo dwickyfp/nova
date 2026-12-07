@@ -50,3 +50,12 @@ def confirmation_policy(effects: PlanEffects) -> bool:
         or effects.drops_objects
         or effects.exports_data
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Analysis:
+    """What the engine's analysis says about one statement before it runs."""
+
+    effects: PlanEffects
+    requires_confirmation: bool = False
+    statement_kind: str = "statement"

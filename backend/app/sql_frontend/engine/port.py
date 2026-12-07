@@ -41,7 +41,6 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.dataset import DatasetQuery
     from app.sql_frontend.engine.expressions import AnalyzedExpressions
     from app.sql_frontend.engine.joins import AnalyzedJoins
-    from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 
@@ -354,10 +353,3 @@ class Engine(Protocol):
     async def describe_table_projection(
         self, table: BoundTable, columns: tuple[str, ...], context: ExecutionContext
     ) -> tuple[BoundColumn, ...]: ...
-
-    def transaction_runner(
-        self,
-        open_session: Callable[[ExecutionContext], AbstractAsyncContextManager[Any]],
-        audit: AuditCallback,
-    ) -> TransactionRunner: ...
-

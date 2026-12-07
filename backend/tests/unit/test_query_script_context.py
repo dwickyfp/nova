@@ -92,22 +92,6 @@ def quiet_audit(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_preflight_uses_the_database_a_preceding_use_selects(quiet_audit):
-    """``USE db; CREATE STREAM s ON TABLE t`` passes preflight with no request database."""
-    refusal = await quiet_audit.preflight_script(
-        ["USE QA_DB", "CREATE STREAM s1 ON TABLE t"], username="u"
-    )
-    assert refusal is None
-
-
-@pytest.mark.asyncio
-async def test_preflight_still_requires_a_database_without_use(quiet_audit):
-    refusal = await quiet_audit.preflight_script(["CREATE STREAM s1 ON TABLE t"], username="u")
-    assert refusal is not None
-    assert "active database is required" in (refusal.error or "")
-
-
-@pytest.mark.asyncio
 async def test_preflight_honours_set_catalog_default_clearing_the_database(quiet_audit):
     refusal = await quiet_audit.preflight_script(
         ["SET CATALOG default_catalog", "CREATE STREAM s1 ON TABLE t"],

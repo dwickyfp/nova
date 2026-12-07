@@ -12,7 +12,6 @@ from app.modules.streams.codec import Column
 from app.modules.streams.reducer import ChangeEvent, reduce_changes
 from app.modules.streams.schemas import StreamError, StreamMode
 from app.modules.task_orchestration import stream_when
-from app.sql_frontend.parser import parse_statement
 
 A = {"id": 1, "v": "a"}
 B = {"id": 1, "v": "b"}
@@ -132,57 +131,6 @@ def test_key_hash_depends_only_on_the_key():
 def test_non_finite_floats_are_refused():
     with pytest.raises(StreamError):
         codec.encode(Column("x", "double"), float("nan"))
-
-
-# ── stream WHEN ─────────────────────────────────────────────────────────
-
-
-def when(text: str):
-    parsed = parse_statement(f"CREATE TASK t WHEN {text} AS INSERT INTO z SELECT 1")
-    node = parsed.statement_context
-    for child in (node.getChild(i) for i in range(node.getChildCount())):
-        inner = getattr(child, "taskWhenClause", None)
-        if inner and inner():
-            return inner().expression()
-    raise AssertionError("no WHEN")
-
-
-def test_compiles_the_boolean_subset():
-    tree = stream_when.compile_when(
-        when("NOT (SYSTEM$STREAM_HAS_DATA('a.s') AND SYSTEM$STREAM_HAS_DATA('b')) OR "
-             "SYSTEM$STREAM_HAS_DATA('c.default.s')"),
-        "db",
-    )
-    assert tree == {"op": "or", "args": [
-        {"op": "not", "args": [{"op": "and", "args": [
-            {"op": "has_data", "stream": "a.s"}, {"op": "has_data", "stream": "db.b"}]}]},
-        {"op": "has_data", "stream": "c.s"},
-    ]}
-    assert stream_when.streams_in(tree) == ["a.s", "db.b", "c.s"]
-    assert stream_when.triggers_on_data(tree)
-    assert not stream_when.triggers_on_data(
-        stream_when.compile_when(when("NOT SYSTEM$STREAM_HAS_DATA('a.s')"), "db")
-    )
-    old = "NOVA_STREAM_HAS_DATA('a.s')"  # rebrand-r1: keep
-    assert not stream_when.mentions_streams(when(old))
-
-
-@pytest.mark.parametrize("text", [
-    "SYSTEM$STREAM_HAS_DATA('a.s') AND x > 1",
-    "SYSTEM$STREAM_HAS_DATA(name)",
-    "SYSTEM$STREAM_HAS_DATA('a.s', 'b.s')",
-    "SYSTEM$STREAM_HAS_DATA('a.b.c.d')",
-    # The NOVA_ spelling was removed without an alias (rebrand R1).
-    "SYSTEM$STREAM_HAS_DATA('a.s') AND NOVA_STREAM_HAS_DATA('b')",  # rebrand-r1: keep
-])
-def test_refuses_anything_else(text):
-    with pytest.raises(stream_when.WhenError):
-        stream_when.compile_when(when(text), "db")
-
-
-def test_only_stream_calls_change_evaluation():
-    assert not stream_when.mentions_streams(when("load_count > 0"))
-    assert stream_when.mentions_streams(when("NOT SYSTEM$STREAM_HAS_DATA('a.s')"))
 
 
 async def test_evaluation_short_circuits_and_errors_are_not_false():

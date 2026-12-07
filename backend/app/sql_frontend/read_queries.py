@@ -1,12 +1,8 @@
-"""Composable read queries used by governed dataset and parameter execution."""
+"""The read-only built-in functions an agent's ``table_query`` may call (by engine name)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-
-from app.sql_frontend.antlr_utils import walk_nodes
-from app.sql_frontend.errors import SemanticError
-from app.sql_frontend.parser import ParsedStatement, parse_statement
 
 REPLAY_SAFE_FUNCTIONS = frozenset(
     {
@@ -105,7 +101,7 @@ ENGINE_READ_FUNCTIONS = frozenset(
     for name in _READ_FUNCTIONS
     if (engine_name := _ENGINE_NAMES.get(name, name)) is not None
 )
-#: Read-only window functions, which the StarRocks grammar lets through as
+#: Read-only window functions, which a bound query reports as
 #: window calls, by the engine's names. The approved aggregates are approved
 #: as windows too, under the same names. ``unnest`` is never approved.
 ENGINE_WINDOW_FUNCTIONS = frozenset({
@@ -130,64 +126,3 @@ def engine_functions_refused(functions: Iterable[str]) -> tuple[str, ...]:
     if called & ENGINE_DATE_FUNCTIONS:
         approved |= ENGINE_ZONE_HELPERS
     return tuple(sorted(called - approved))
-
-_FORBIDDEN = {
-    "ExplainDescContext",
-    "OptimizerTraceContext",
-    "OutfileContext",
-    "StageReferenceContext",
-    "FileTableFunctionContext",
-    "TableFunctionContext",
-    "NormalizedTableFunctionContext",
-    "UserVariableContext",
-    "SystemVariableContext",
-    "InformationFunctionContext",
-    "QueryPeriodContext",
-    "SampleClauseContext",
-    "ParameterContext",
-    "LimitConstExprContext",
-}
-
-
-def validate_read_query(parsed: ParsedStatement) -> None:
-    if len(parsed.normalized_sql.encode("utf-8")) > 200_000:
-        raise SemanticError("Read query exceeds the byte limit")
-    if type(parsed.statement_context).__name__ != "QueryStatementContext":
-        raise SemanticError("Expected one composable SELECT or WITH SELECT query")
-    if any(token.text and token.text.startswith("/*+") for token in parsed.tokens.tokens):
-        raise SemanticError("Query hints are not supported in dataset queries")
-    for node in walk_nodes(parsed.statement_context):
-        kind = type(node).__name__
-        if kind == "LimitConstExprContext":
-            if node.INTEGER_VALUE() is None:
-                raise SemanticError("Dataset limits must be fixed integers")
-        elif kind in _FORBIDDEN:
-            raise SemanticError("Query contains an unsupported read construct")
-        if kind == "WithClauseContext" and node.RECURSIVE() is not None:
-            raise SemanticError("Recursive dataset queries are not supported")
-        if kind == "SimpleFunctionCallContext":
-            name = node.qualifiedName()
-            source = parsed.normalized_sql[name.start.start : name.stop.stop + 1]
-            if source.lower() not in _READ_FUNCTIONS:
-                raise SemanticError("Query function is not an approved read-only built-in")
-        if kind == "SpecialFunctionExpressionContext" and node.PASSWORD() is not None:
-            raise SemanticError("Credential functions are not supported in dataset queries")
-
-
-def validate_parameter_query(statement, context):
-    from app.sql_frontend.parameters import parameter_slots
-
-    validate_read_query(statement.parsed)
-    return parameter_slots(statement.parsed, context.parameter_specs)
-
-
-def validate_query_schema(statement, context):
-    parsed = statement.parsed
-    query = parsed.statement_context.queryRelation()
-    if context.parameter_specs or any(
-        type(node).__name__ == "NamedParameterContext" for node in walk_nodes(query)
-    ):
-        raise SemanticError("Schema inspection requires explicit typed SQL expressions")
-    inner = parse_statement(parsed.normalized_sql[query.start.start : query.stop.stop + 1])
-    validate_read_query(inner)
-    return inner

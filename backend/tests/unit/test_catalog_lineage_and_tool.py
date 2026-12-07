@@ -22,59 +22,6 @@ from app.modules.catalog.metadata_schemas import (
     SecurableSummary,
     Tag,
 )
-from app.sql_frontend.analysis.lineage import RelationRef, statement_lineage
-
-# ── Statement lineage ────────────────────────────────────────────────────
-
-
-def _names(lineage):
-    return (lineage.kind, lineage.target.full_name,
-            [source.full_name for source in lineage.sources])
-
-
-@pytest.mark.parametrize(
-    "sql,database,expected",
-    [
-        ("INSERT INTO f SELECT * FROM o JOIN c ON o.id = c.id", "sales",
-         ("insert", "default_catalog.sales.f",
-          ["default_catalog.sales.o", "default_catalog.sales.c"])),
-        ("INSERT OVERWRITE a.b SELECT * FROM lake.web.events", None,
-         ("insert", "default_catalog.a.b", ["lake.web.events"])),
-        ("CREATE TABLE a.b AS WITH t AS (SELECT 1 x FROM q.r) SELECT * FROM t JOIN z.y", None,
-         ("create_table_as_select", "default_catalog.a.b",
-          ["default_catalog.q.r", "default_catalog.z.y"])),
-        ("CREATE OR REPLACE VIEW v AS SELECT * FROM `s`.`t`", "d",
-         ("create_view", "default_catalog.d.v", ["default_catalog.s.t"])),
-        ("CREATE MATERIALIZED VIEW m.mv REFRESH ASYNC AS SELECT * FROM m.t", None,
-         ("create_materialized_view", "default_catalog.m.mv", ["default_catalog.m.t"])),
-        ("INSERT INTO a.b SELECT * FROM (SELECT * FROM c.d) x WHERE x.id IN "
-         "(SELECT id FROM e.f)", None,
-         ("insert", "default_catalog.a.b", ["default_catalog.c.d", "default_catalog.e.f"])),
-    ],
-)
-def test_statements_that_write_from_a_query_have_lineage(sql, database, expected):
-    assert _names(statement_lineage(sql, database=database)) == expected
-
-
-@pytest.mark.parametrize(
-    "sql,database",
-    [
-        ("INSERT INTO a.b VALUES (1)", None),
-        ("EXPLAIN INSERT INTO a.b SELECT * FROM c.d", None),
-        ("SELECT * FROM a.b", None),
-        ("INSERT INTO b SELECT * FROM c", None),  # unqualified, no session database
-        ("INSERT INTO a.b SELECT * FROM a.b", None),  # only itself
-        ("not sql at all (((", None),
-        ("SELECT 1; SELECT 2", None),
-    ],
-)
-def test_other_statements_have_none(sql, database):
-    assert statement_lineage(sql, database=database) is None
-
-
-def test_relation_ref_full_name():
-    assert RelationRef("c", "d", "t").full_name == "c.d.t"
-
 
 # ── catalog_search tool ──────────────────────────────────────────────────
 

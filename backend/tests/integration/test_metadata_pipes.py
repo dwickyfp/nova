@@ -167,10 +167,6 @@ async def test_two_workers_on_one_pipe_have_one_winner(pipes):
         newer = uuid4()
         taken = await repo.claim(row["id"], newer, seconds=60)
         assert taken["claim_generation"] == 2
-    with pytest.raises(LeaseLost):
-        async with pipes.transaction(WORKER, workload="task") as (repo, _):
-            await repo.begin_batch(row["id"], token, generation, "nova_pipe_x",
-                                   [("x/a.csv", "e1")], 10)
     # A batch row is refused below the pipe's current lease even without the fence.
     with pytest.raises(MetadataConflict):
         async with pipes.transaction(WORKER, workload="task") as (_, conn):
@@ -182,65 +178,6 @@ async def test_two_workers_on_one_pipe_have_one_winner(pipes):
     assert await pipes.inspect(
         "SELECT count(*) AS n FROM nova_meta.pipe_files WHERE pipe_id=%s", (row["id"],),
     ) == [{"n": 2}]
-
-
-async def test_files_follow_the_load_lifecycle(pipes):
-    row = await create(pipes)
-    async with pipes.transaction(WORKER, workload="task") as (repo, _):
-        token = uuid4()
-        generation = (await repo.claim(row["id"], token, seconds=60))["claim_generation"]
-        await repo.stage_files(row["id"], token, generation, [
-            ("x/a.csv", "e1", 10, None), ("x/b.csv", "e2", 20, None), ("x/c.csv", "e3", 5, None),
-        ])
-        await repo.begin_batch(row["id"], token, generation, "nova_pipe_ab",
-                               [("x/a.csv", "e1"), ("x/b.csv", "e2")], 30)
-        await repo.begin_batch(row["id"], token, generation, "nova_pipe_c",
-                               [("x/c.csv", "e3")], 5)
-        assert [f["load_state"] for f in await repo.files_in(row["id"], "LOADING")] == [
-            "LOADING"] * 3
-        await repo.finish_batch(row["id"], token, generation, "nova_pipe_ab",
-                                {("x/a.csv", "e1"): 3, ("x/b.csv", "e2"): 4})
-        await repo.fail_batch(row["id"], token, generation, "nova_pipe_c",
-                              error="Bad value in row 2", file_state="ERROR")
-        # A finished batch is never loaded again under its label.
-        with pytest.raises(MetadataConflict):
-            await repo.begin_batch(row["id"], token, generation, "nova_pipe_ab", [], 0)
-    files = {f["file_name"]: f for f in await pipes.inspect(
-        "SELECT * FROM nova_meta.pipe_files WHERE pipe_id=%s", (row["id"],))}
-    assert files["x/a.csv"]["load_state"] == "FINISHED" and files["x/a.csv"]["rows_loaded"] == 3
-    assert files["x/a.csv"]["finish_load_time"] >= files["x/a.csv"]["start_load_time"]
-    assert files["x/c.csv"]["load_state"] == "ERROR"
-    assert files["x/c.csv"]["error_msg"] == "Bad value in row 2"
-    # A finished file stays finished, whoever asks.
-    with pytest.raises(MetadataIntegrityViolation):
-        async with pipes.transaction(WORKER, workload="task") as (_, conn):
-            await conn.execute("UPDATE nova_meta.pipe_files SET load_state='UNLOADED' "
-                               "WHERE file_name='x/a.csv'")
-    # The owner retries the failed file; it is counted and queued again.
-    async with pipes.transaction() as (repo, _):
-        assert await repo.retry_files(row["id"], "x/c.csv") == 1
-        assert await repo.retry_files(row["id"]) == 0
-        status = await repo.load_status([row["id"]])
-    assert status[str(row["id"])]["FINISHED"] == 2
-    assert status[str(row["id"])]["UNLOADED"] == 1
-    assert status[str(row["id"])]["loaded_rows"] == 7
-    retried = await pipes.inspect(
-        "SELECT load_state,retry_count,error_msg FROM nova_meta.pipe_files "
-        "WHERE file_name='x/c.csv'")
-    assert retried == [{"load_state": "UNLOADED", "retry_count": 1, "error_msg": None}]
-    # A person cannot mark a file loaded, nor stage one; another role cannot retry.
-    with pytest.raises(MetadataIntegrityViolation):
-        async with pipes.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.pipe_files SET load_state='FINISHED' "
-                               "WHERE file_name='x/c.csv'")
-    with pytest.raises(MetadataPermissionDenied):
-        async with pipes.transaction() as (_, conn):
-            await conn.execute(
-                "INSERT INTO nova_meta.pipe_files (pipe_id,file_name,file_version,file_size) "
-                "VALUES (%s,'x/d.csv','e4',1)", (row["id"],))
-    async with pipes.transaction(pipes.person("other", "MARKETING")) as (repo, _):
-        assert await repo.list_files([row["id"]]) == []
-        assert await repo.retry_files(row["id"]) == 0
 
 
 async def test_only_the_worker_actor_reaches_the_ledger(pipes):
@@ -270,8 +207,6 @@ async def test_drop_removes_the_ledger_and_keeps_other_pipes(pipes):
             token = uuid4()
             generation = (await repo.claim(row["id"], token, seconds=60))["claim_generation"]
             await repo.stage_files(row["id"], token, generation, [("x/a.csv", "e1", 1, None)])
-            await repo.begin_batch(row["id"], token, generation, "nova_pipe_a",
-                                   [("x/a.csv", "e1")], 1)
     async with pipes.transaction() as (repo, _):
         assert await repo.delete_pipe(first["id"])
     remaining = await pipes.inspect(

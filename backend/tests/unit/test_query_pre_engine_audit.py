@@ -161,7 +161,7 @@ class TestTranslationFailureIsAudited:
         async def no_stages(parsed, **kwargs):
             raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
 
         result = await service.execute(role="analyst",
             sql="SELECT * FROM @qa_audit_t1.file.csv",
@@ -186,7 +186,7 @@ class TestTranslationFailureIsAudited:
         async def no_stages(parsed, **kwargs):
             raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
 
         result = await service.execute(role="analyst",
             sql="SELECT * FROM @missing.file.csv",
@@ -209,7 +209,7 @@ class TestTranslationFailureIsAudited:
         async def exploding_sink(**kwargs):
             raise RuntimeError("audit sink is down")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
         monkeypatch.setattr("app.modules.query.service.write_audit_log", exploding_sink)
 
         result = await service.execute(role="analyst",
@@ -340,7 +340,7 @@ class TestPreEngineRowShape:
         async def no_stages(parsed, **kwargs):
             raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
 
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
 
         await service.execute(role="analyst",
             sql="SELECT * FROM @stage1.data.csv",

@@ -26,7 +26,6 @@ from app.modules.catalog.governance import GovernanceService
 from app.modules.catalog.securables import Securable, column_id, relation_id
 from tests.benchmark.harness import ScriptedProvider, allow, text_frame, tool_call_frame
 from tests.unit.test_catalog_metadata import (
-    MemoryEdges,
     MemoryLinks,
     MemoryMetadata,
     MemorySecurables,
@@ -80,7 +79,7 @@ def catalog(monkeypatch):
                                          "updated_at": None}}
     metadata.annotations[EMAIL.id] = {"comment": INJECTION}
     service = GovernanceService(
-        MemorySecurables([EMAIL, SALARY]), metadata, MemoryEdges(), MemoryLinks()
+        MemorySecurables([EMAIL, SALARY]), metadata, MemoryLinks()
     )
     monkeypatch.setattr(governance, "governance_service", service)
     return asked

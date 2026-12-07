@@ -20,22 +20,12 @@ from typing import Any
 import pytest
 
 from app.modules.task_orchestration.dag import GraphState
-from app.modules.task_orchestration.scheduler import (
-    SchedulerTick,
-    plan_tick,
-    should_enqueue,
-)
+from app.modules.task_orchestration.scheduler import SchedulerTick, plan_tick, should_enqueue
 from app.modules.task_orchestration.worker import GraphRunJob, GraphRunWorker
 from tests.unit.single_engine import starrocks_path
 from tests.unit.test_task_orchestration_worker import FakeRepository, RecordingExecutor
-from tests.unit.test_task_scheduler_tick import (
-    FakeRepository as SchedulerFakeRepository,
-)
-from tests.unit.test_task_scheduler_tick import (
-    RecordingTransport,
-    leader,
-    make_task,
-)
+from tests.unit.test_task_scheduler_tick import FakeRepository as SchedulerFakeRepository
+from tests.unit.test_task_scheduler_tick import RecordingTransport, leader, make_task
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -136,45 +126,6 @@ class TestSchedulerEnqueue:
 
         run = next(iter(repo.graph_runs.values()))
         assert run["overlap_policy"] == "allow"
-
-    async def test_cron_root_created_by_create_task_fires_a_graph_run(self) -> None:
-        """End-to-end: stage-2 metadata drives a stage-3b scheduled graph run."""
-        from app.modules.task_orchestration.ddl import parse_create_task
-
-        lowered = parse_create_task(
-            "CREATE TASK db1.etl.nightly SCHEDULE = '0 12 * * * UTC' "
-            "AS INSERT INTO t SELECT 1",
-            timezone="UTC",
-        )
-        # The task is schema-scoped: the graph id is the qualified name.
-        assert (lowered.database_name, lowered.schema_name, lowered.name) == (
-            "db1",
-            "etl",
-            "nightly",
-        )
-        root = {
-            "id": "id_nightly",
-            "name": lowered.name,
-            "database_name": lowered.database_name,
-            "schema_name": lowered.schema_name,
-            "definition": lowered.body,
-            "created_by": "alice",
-            "schedule_kind": lowered.schedule_kind,
-            "schedule_expr": lowered.schedule_expr,
-            "when_expr": lowered.when_expr,
-            "overlap_policy": lowered.overlap_policy,
-            "timezone": lowered.timezone,
-            # Created before the 12:00 fire, so the 12:00 occurrence is due.
-            "created_at": datetime(2026, 1, 1, 0, 0, tzinfo=UTC),
-        }
-        repo = SchedulerFakeRepository([root], [])
-        transport = RecordingTransport()
-
-        plan = await SchedulerTick(repo, transport, leader=leader()).tick(NOW)
-
-        assert len(plan.due) == 1
-        assert plan.due[0].graph_id == "db1.etl.nightly"
-        assert len(transport.published) == 1
 
     async def test_catch_up_respects_skip(self) -> None:
         """A late `skip` task catches up to one run, not the whole backlog.

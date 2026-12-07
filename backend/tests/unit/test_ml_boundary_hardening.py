@@ -13,11 +13,6 @@ import pytest
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 
-from app.common.ml_intercept import (
-    detect_ml_forecast,
-    detect_ml_predict,
-    rewrite_ml_predict_projection,
-)
 from app.modules.agents.tools.ml_execute import MLExecuteTool
 from app.modules.assistant.tools import ToolInvocation
 from app.modules.ml_engine.artifacts.serializer import serialize_bundle
@@ -32,12 +27,7 @@ from app.modules.ml_engine.execution.job_runner import MLJobRunner
 from app.modules.ml_engine.execution.worker import MLWorkerJob, MLWorkerResult
 from app.modules.ml_engine.runtime.model_runtime import ModelRuntime
 from app.modules.ml_engine.service import MLEngineService
-from app.modules.ml_engine.spec import (
-    ExecutionBudget,
-    MLExecutionSpec,
-    MLSecurityContext,
-    MLTask,
-)
+from app.modules.ml_engine.spec import ExecutionBudget, MLExecutionSpec, MLSecurityContext, MLTask
 from tests.unit.ml_fakes import MemoryEphemeralRepository
 from tests.unit.single_engine import starrocks_path
 
@@ -228,43 +218,6 @@ async def test_ml_execute_classification_is_invocation_scoped_under_concurrency(
     assert values[0::2] == ["read_only"] * 50
     assert values[1::2] == ["destructive"] * 50
     assert tool.classification == "read_only"
-
-
-def test_ml_predict_balanced_parser_preserves_projection_and_nested_expressions():
-    sql = """SELECT customer_id,
-        ML_PREDICT('production', COALESCE(total_spend, 0),
-                   LOG(CASE WHEN order_count > 0 THEN order_count ELSE 1 END)) AS churn
-        FROM customers WHERE CAST(active AS BOOLEAN)"""
-    call = detect_ml_predict(sql)
-    assert call is not None
-    rewrite = rewrite_ml_predict_projection(sql, call)
-    assert rewrite.alias == "production"
-    assert rewrite.prediction_index == 1
-    assert rewrite.prediction_name == "churn"
-    assert rewrite.feature_columns == ("__ml_feature_0", "__ml_feature_1")
-    assert rewrite.feature_sql.startswith("SELECT customer_id,")
-    assert "COALESCE(total_spend, 0)" in rewrite.feature_sql
-    assert "CASE WHEN order_count > 0" in rewrite.feature_sql
-    assert "ML_PREDICT" not in rewrite.feature_sql
-
-
-def test_ml_forecast_parser_supports_alias_version_series_and_confidence():
-    alias = detect_ml_forecast(
-        "SELECT * FROM ML_FORECAST(MODEL => 'sales', HORIZON => 30, "
-        "SERIES => 'west', CONFIDENCE => 90)"
-    )
-    assert alias is not None
-    assert (alias.model_alias, alias.horizon, alias.series, alias.confidence_level) == (
-        "sales",
-        30,
-        "west",
-        90,
-    )
-    version = detect_ml_forecast(
-        "SELECT * FROM ML_FORECAST(MODEL_ID => 'model-1', VERSION => 7, HORIZON => 5)"
-    )
-    assert version is not None
-    assert (version.model_id, version.version, version.horizon) == ("model-1", 7, 5)
 
 
 @starrocks_path

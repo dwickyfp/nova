@@ -94,6 +94,7 @@ def service(monkeypatch):
             "aws.s3.access_key": ACCESS_KEY,
             "aws.s3.secret_key": SECRET_KEY,
         },
+    raising=False,
     )
 
     return MLEngineService()
@@ -148,10 +149,6 @@ class TestTrainingSqlStageTranslation:
                 ref.start: _stage_configs()[ref.stage_name] for ref in parsed.stage_refs
             }
 
-        monkeypatch.setattr(
-            "app.sql_frontend.execution.stages.StageRuntime._resolve_stage_refs",
-            staticmethod(stage_configs),
-        )
 
         engine_sql = await service._prepare_user_sql(
             sql="SELECT * FROM @stage1.data.csv", database_name=None, what="training"
@@ -188,10 +185,6 @@ class TestNoCredentialMaterialEscapes:
                 ref.start: _stage_configs()[ref.stage_name] for ref in parsed.stage_refs
             }
 
-        monkeypatch.setattr(
-            "app.sql_frontend.execution.stages.StageRuntime._resolve_stage_refs",
-            staticmethod(stage_configs),
-        )
 
         engine_sql = await service._prepare_user_sql(
             sql="SELECT * FROM @stage1.data.csv", database_name=None, what="training"
@@ -251,6 +244,7 @@ class TestNoCredentialMaterialEscapes:
                 "aws.s3.access_key": ACCESS_KEY,
                 "aws.s3.secret_key": SECRET_KEY,
             },
+        raising=False,
         )
 
         async def stage_configs(parsed, **kwargs):
@@ -258,10 +252,6 @@ class TestNoCredentialMaterialEscapes:
                 ref.start: _stage_configs()[ref.stage_name] for ref in parsed.stage_refs
             }
 
-        monkeypatch.setattr(
-            "app.sql_frontend.execution.stages.StageRuntime._resolve_stage_refs",
-            staticmethod(stage_configs),
-        )
 
         await svc.train_model(
             model_name="m",

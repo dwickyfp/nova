@@ -91,6 +91,7 @@ def wired(monkeypatch):
         monkeypatch.setattr(
             "app.modules.query.sql_pipeline.get_credential_params",
             lambda *args, **kwargs: dict(CREDENTIAL_PARAMS),
+        raising=False,
         )
         return svc, repo, sink
 
@@ -292,6 +293,7 @@ class TestStagePipelineEndToEnd:
                 "aws.s3.access_key": ACCESS_KEY,
                 "aws.s3.secret_key": SECRET_KEY,
             },
+        raising=False,
         )
         result = await svc.execute(role="analyst",
             sql="SELECT * FROM @stage1.data.csv",

@@ -25,6 +25,7 @@ from app.modules.query_autopilot.engine_state import (
     compensation_sql,
     inspect_object,
     object_name,
+    quote_path,
     resource_group_state,
     wait_ready,
 )
@@ -61,11 +62,6 @@ from app.modules.query_autopilot.runtime import (
     current_policy_revision,
     validate_policy_revision,
     worker_sql,
-)
-from app.sql_frontend.autopilot import (
-    clone_materialized_view,
-    deterministic_order,
-    quote_path,
 )
 
 
@@ -745,10 +741,8 @@ class AutopilotService:
                             connection,
                         )
                     structure = await connection.autopilot_structure(sample)
-                    from app.sql_frontend.autopilot import MVShape
-
-                    mv = MVShape(structure.aggregate, None if structure.aggregate
-                                 else "grouped_aggregate_required")
+                    mv_eligible = bool(structure.aggregate)
+                    mv_reason = None if mv_eligible else "grouped_aggregate_required"
                     # Exact canonical shapes have compatible grouping and
                     # predicates. Different shapes require separate proof.
                     replay_records = await self.repo.page(
@@ -777,10 +771,10 @@ class AutopilotService:
                         expires_at=utcnow() + timedelta(hours=24),
                         summary={
                             "facts": {
-                                "mv_eligible": mv.eligible,
+                                "mv_eligible": mv_eligible,
                                 "compatible_aggregates": compatible,
                             },
-                            "reason": mv.reason,
+                            "reason": mv_reason,
                         },
                     )
                     await self.repo.put(
@@ -1083,85 +1077,10 @@ class AutopilotService:
                 plans = {}
                 trial_ownership: dict[str, Any] = {}
                 if candidate.kind == "REFRESH_POLICY":
-                    await self.sql.execute(
-                        "EXPLAIN " + original,
-                        candidate.scope,
-                        connection=source_conn,
-                        category="diagnostic",
-                    )
-                    refresh_source = await self.owned_refresh_object(
-                        candidate, candidate.scope, source_conn
-                    )
-                    definition = await self.sql.execute(
-                        f"SHOW CREATE MATERIALIZED VIEW {quote_path(candidate.scope.database)}."
-                        f"`{object_name(candidate)}`",
-                        candidate.scope,
-                        connection=source_conn,
-                        category="diagnostic",
-                    )
-                    if (
-                        definition.truncated
-                        or len(definition.rows) != 1
-                        or len(definition.rows[0]) < 2
-                    ):
-                        raise ValueError("materialized_view_definition_unavailable")
-                    create = clone_materialized_view(
-                        definition.rows[0][1],
-                        object_name(trial_candidate),
-                        enrollment.table_mapping,
-                        candidate.scope.database,
-                        enrollment.sandbox_database,
-                    )
-                    inspection = trial_candidate.model_copy(
-                        update={
-                            "kind": ActionKind.MATERIALIZED_VIEW,
-                            "targets": targets,
-                            "parameters": {"name": object_name(trial_candidate)},
-                        }
-                    )
-                    if (await inspect_object(self.sql, inspection, sandbox, connection)).exists:
-                        raise ValueError("sandbox_object_already_exists_requires_reconciliation")
-                    setup_intent = {
-                        "id": job["id"],
-                        "candidate_id": candidate.id,
-                        "state": "APPLYING",
-                        "target": "sandbox",
-                        "kind": candidate.kind,
-                        "enrollment_binding": digest(enrollment.model_dump(mode="json")),
-                        "refresh_source": asdict(refresh_source),
-                        "statement_digests": [digest(create)],
-                    }
-                    await self.repo.put(
-                        "experiments",
-                        job["id"],
-                        setup_intent,
-                        family_id=candidate.family_id,
-                        cohort_id=candidate.scope.cohort_id,
-                        state="APPLYING",
-                    )
-                    await self.sql.execute(
-                        create, sandbox, connection=connection, category="experiment"
-                    )
-                    await self.sql.execute(
-                        f"REFRESH MATERIALIZED VIEW `{object_name(inspection)}` WITH SYNC MODE",
-                        sandbox,
-                        connection=connection,
-                        category="experiment",
-                    )
-                    owned = await wait_ready(self.sql, inspection, sandbox, connection)
-                    trial_ownership.update(candidate=inspection, state=owned)
-                    await self.repo.put(
-                        "experiments",
-                        job["id"],
-                        {
-                            **setup_intent,
-                            "state": "APPLIED",
-                            "owned_object": asdict(owned),
-                            "trial_candidate": inspection.model_dump(mode="json"),
-                        },
-                        family_id=candidate.family_id,
-                        cohort_id=candidate.scope.cohort_id,
-                        state="APPLIED",
+                    # A refresh-policy trial clones the materialized view into the
+                    # sandbox, which the LakeSpace engine cannot do.
+                    raise ValueError(
+                        "LakeSpace does not support cloning a materialized view with SHOW CREATE"
                     )
 
                 async def revalidate():
@@ -1227,9 +1146,7 @@ class AutopilotService:
                     proof = prove_result(
                         result.rows,
                         result.column_types,
-                        ordered=(structures[is_control].ordered(result.columns, result.rows)
-                                 if structures else deterministic_order(
-                                     statement, result.columns, result.rows)),
+                        ordered=structures[is_control].ordered(result.columns, result.rows),
                         max_rows=enrollment.budget.max_result_rows,
                         max_bytes=enrollment.budget.max_result_bytes,
                         truncated=result.truncated,

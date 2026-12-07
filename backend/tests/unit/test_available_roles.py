@@ -15,7 +15,6 @@ import pytest
 from app.modules.access_control import service as service_module
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.access_control.service import AccessControlService
-from app.sql_frontend.security import SecurityOperation, execute_security_operation
 
 STORE_ROLES = ("accountadmin", "finance", "marketing", "analyst")
 
@@ -97,16 +96,3 @@ async def test_a_role_administrator_reads_the_whole_store(sessions, store):
     roles = await AccessControlService().available_roles(_security(role="ACCOUNTADMIN"))
     assert roles == ["ACCOUNTADMIN", "analyst", "finance"]
     assert store == ["roles"]
-
-
-async def test_show_available_roles_executes_the_session_list(sessions, store):
-    result = await execute_security_operation(
-        SecurityOperation("available_roles"), _security(), "SHOW AVAILABLE ROLES"
-    )
-    assert result.columns == ["Role", "Authorization"]
-    assert result.rows == [["analyst", "LakeSpace"], ["finance", "LakeSpace"]]
-    listed = await execute_security_operation(
-        SecurityOperation("list_roles"), _security(), "SHOW ROLES"
-    )
-    # Someone who is not a role administrator lists only the roles they reach.
-    assert [row[0] for row in listed.rows] == ["accountadmin", "finance", "analyst"]

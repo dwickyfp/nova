@@ -165,9 +165,6 @@ class _Engine:
 def engine(monkeypatch):
     held = _Engine()
     monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: held)
-    monkeypatch.setattr("app.sql_frontend.analysis.joins.join_pairs", _no_app_grammar,
-        raising=False,
-    )
     syntax.JOINS.clear()
     yield held
     syntax.JOINS.clear()

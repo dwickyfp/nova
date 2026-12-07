@@ -1,10 +1,8 @@
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
 
 from app.modules.query_autopilot.telemetry import EXECUTION, Collector, ExecutionIdentity, purpose
-from app.sql_frontend.session_functions import QueryCorrelationSession, preserve_last_query_id
 from tests.unit.single_engine import starrocks_path
 
 
@@ -30,27 +28,6 @@ async def test_queue_is_bounded_and_failure_does_not_retry_user_work():
     await c.flush(repo)
     assert repo.observations.call_count == 1
     assert c.dropped == 2 and c.queue.empty()
-
-
-def test_session_function_rewrite_is_structural_and_preserves_labels():
-    identity = str(uuid4())
-    session = QueryCorrelationSession(identity, True)
-    sql, labels = preserve_last_query_id(
-        "select last_query_id(), 'last_query_id()' as label", session
-    )
-    assert sql == f"select '{identity}', 'last_query_id()' as label"
-    assert labels == {0: "last_query_id()"}
-    assert preserve_last_query_id("select last_query_id()", None) == ("select last_query_id()", {})
-
-
-@pytest.fixture
-def running_collector(monkeypatch):
-    """The process's collector with its flush loop running, as in web and proxy."""
-    from app.modules.query_autopilot.telemetry import collector
-
-    monkeypatch.setattr(collector, "running", True)
-    monkeypatch.setattr(collector, "enabled", True)
-    return collector
 
 
 def test_native_role_unavailable_is_observed_but_cannot_be_enrolled():
@@ -91,35 +68,6 @@ async def test_audit_metadata_failure_does_not_fallback_or_claim_durable_telemet
         assert identity.audit_ids == []
     finally:
         EXECUTION.reset(token)
-
-
-@pytest.mark.parametrize("catalog", ["external_catalog", None])
-def test_observed_engine_scope_overrides_request_defaults_and_blocks_native_replay(catalog):
-    from app.modules.query_autopilot.payloads import eligible_sample
-    from tests.unit.query_autopilot.test_policy_experiments import fixtures
-
-    _, enrollment, _ = fixtures()
-    c = Collector()
-    c.enrollments = [enrollment]
-    identity = ExecutionIdentity(
-        scope_checked=True, catalog=catalog, database="external_database",
-        query_ids=[str(uuid4())],
-    )
-    c.observe(
-        identity=identity, sql="SELECT id FROM orders", source="mysql_proxy",
-        status="success", elapsed_ms=1,
-        kwargs={
-            "username": enrollment.scope.principal,
-            "role": enrollment.scope.active_role,
-            "database": enrollment.scope.database,
-        },
-    )
-    observed = c.queue.get_nowait()
-    assert observed.scope.catalog == (catalog or "")
-    assert observed.scope.database == "external_database"
-    assert observed.scope.cohort_id != enrollment.scope.cohort_id
-    assert not eligible_sample("SELECT id FROM orders", observed.scope, enrollment)
-    assert not c.samples
 
 
 @starrocks_path
@@ -195,33 +143,6 @@ _CORRELATION_SQL = (
     "SELECT LAST_QUERY_ID() AS nova_engine_query_id, "
     "CATALOG() AS nova_catalog, DATABASE() AS nova_database"
 )
-
-
-def _recording_connection(events: list[str], qid: str):
-    class Cursor:
-        description = [("id", 3, None, None, None, None, True)]
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_):
-            return None
-
-        async def execute(self, sql):
-            events.append(sql)
-
-        async def fetchall(self):
-            return [(1,)]
-
-        async def fetchone(self):
-            return {"nova_engine_query_id": qid, "nova_catalog": "default_catalog",
-                    "nova_database": "db"}
-
-    class Connection:
-        def cursor(self, *_):
-            return Cursor()
-
-    return Connection()
 
 
 @pytest.mark.asyncio

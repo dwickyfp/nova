@@ -22,13 +22,6 @@ from app.modules.routine_load.service import (
     RoutineLoadError,
     routine_load_service,
 )
-from app.sql_frontend.ast.builder import ast_builders
-from app.sql_frontend.context import PlanningContext
-from app.sql_frontend.errors import CapabilityUnsupportedError, SemanticError
-from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import ActionKind
-from app.sql_frontend.planning.planner import SQLPlanner
-from app.sql_frontend.routine_load import RoutineLoadPayload
 from tests.unit.single_engine import starrocks_path
 
 SASL_SECRET = "k@fka-S3cret"
@@ -38,95 +31,6 @@ CREATE = (
     'FROM KAFKA ("kafka_connection" = "events", "kafka_topic" = "orders", '
     '"property.kafka_default_offsets" = "OFFSET_BEGINNING")'
 )
-
-
-async def plan(sql: str, database: str | None = "shop"):
-    statement = ast_builders.build(parse_statement(sql))
-    return await SQLPlanner().plan(statement, PlanningContext(database=database))
-
-
-# ── Planning ──────────────────────────────────────────────────────────────
-
-
-async def test_create_is_planned_as_a_credential_free_nova_action():
-    planned = await plan(CREATE)
-    payload = planned.payload
-    assert planned.action == ActionKind.ROUTINE_LOAD and isinstance(payload, RoutineLoadPayload)
-    assert (payload.database, payload.name, payload.table) == ("shop", "orders_job", "orders")
-    assert (payload.connection, payload.topic, payload.data_format) == ("events", "orders", "csv")
-    assert payload.sql_before.endswith("FROM KAFKA ")
-    assert payload.source_properties == (
-        '"kafka_topic" = "orders"', '"property.kafka_default_offsets" = "OFFSET_BEGINNING"'
-    )
-    assert "kafka_connection" not in "".join(payload.source_properties)
-    assert not planned.requires_confirmation
-
-
-@pytest.mark.parametrize(
-    ("sql", "message"),
-    [
-        (CREATE.replace('"kafka_connection" = "events"', '"kafka_broker_list" = "b:9092"'),
-         "comes from the Kafka connection"),
-        (CREATE.replace('"kafka_topic" = "orders"',
-                        '"kafka_topic" = "orders", "kafka_broker_list" = "b:9092"'),
-         "kafka_broker_list"),
-        (CREATE.replace('"kafka_topic" = "orders"',
-                        '"kafka_topic" = "orders", "property.sasl.password" = "x"'),
-         "property.sasl.password"),
-        (CREATE.replace('"kafka_topic" = "orders"',
-                        '"kafka_topic" = "orders", "property.security.protocol" = "SSL"'),
-         "property.security.protocol"),
-        (CREATE.replace('"kafka_topic" = "orders"',
-                        '"kafka_topic" = "orders", "property.ssl.key.password" = "x"'),
-         "property.ssl.key.password"),
-        (CREATE.replace(', "kafka_topic" = "orders"', ""), "kafka_topic"),
-        (
-            CREATE.replace('"kafka_connection" = "events", ', ""),
-            "names a LakeSpace Kafka connection",
-        ),
-        (CREATE.replace('"format" = "csv"', '"format" = "parquet"'), "csv, json or avro"),
-        (CREATE.replace("ON orders", "ON other.orders"), "ON names a table"),
-        (CREATE.replace('"events"', '"bad name"'), "letters, digits and underscores"),
-        ("ALTER ROUTINE LOAD FOR shop.j FROM KAFKA (\"kafka_broker_list\" = \"x:1\")",
-         "comes from the Kafka connection"),
-        ("ALTER ROUTINE LOAD FOR shop.j FROM KAFKA (\"kafka_topic\" = \"x\")",
-         "cannot change 'kafka_topic'"),
-        ("ALTER ROUTINE LOAD FOR shop.j FROM KAFKA (\"kafka_connection\" = \"x\")",
-         "cannot change 'kafka_connection'"),
-    ],
-)
-async def test_broker_secrets_never_reach_sql_text(sql, message):
-    with pytest.raises(SemanticError, match=message):
-        await plan(sql)
-
-
-async def test_only_kafka_and_a_named_database():
-    with pytest.raises(CapabilityUnsupportedError, match="Kafka"):
-        await plan(CREATE.replace("FROM KAFKA", "FROM PULSAR"))
-    with pytest.raises(SemanticError, match="database"):
-        await plan("PAUSE ROUTINE LOAD FOR j", database=None)
-
-
-@pytest.mark.parametrize(
-    ("sql", "operation", "confirm"),
-    [("PAUSE ROUTINE LOAD FOR j", "pause", False),
-     ("RESUME ROUTINE LOAD FOR shop.j", "resume", False),
-     ("STOP ROUTINE LOAD FOR shop.j", "stop", True),
-     ('ALTER ROUTINE LOAD FOR shop.j PROPERTIES ("desired_concurrent_number" = "2")',
-      "alter", False)],
-)
-async def test_lifecycle_statements_are_nova_actions(sql, operation, confirm):
-    planned = await plan(sql)
-    assert planned.payload.operation == operation and planned.payload.database == "shop"
-    assert planned.payload.sql == parse_statement(sql).normalized_sql
-    # STOP cannot be undone: it is confirmed like a drop.
-    assert planned.requires_confirmation is confirm
-
-
-async def test_showing_jobs_stays_native():
-    for sql in ("SHOW ROUTINE LOAD FROM shop", "SHOW ROUTINE LOAD TASK FROM shop",
-                "SHOW ALL ROUTINE LOAD FOR shop.j"):
-        assert type(await plan(sql)).__name__ == "EngineSqlPlan"
 
 
 # ── Service ───────────────────────────────────────────────────────────────
@@ -302,11 +206,6 @@ async def test_an_unobserved_outcome_is_recorded_unknown_not_replayed(store):
     assert len([s for s in engine.statements if s.startswith("CREATE")]) == 1
 
 
-async def active_job(store):
-    await routine_load_service.create(request(), ALICE, Engine())
-    return next(iter(store.jobs.values()))
-
-
 @starrocks_path
 async def test_resume_and_alter_need_a_job_created_through_nova(store):
     for operation in ("resume", "alter"):
@@ -328,93 +227,6 @@ async def test_a_fresh_create_is_left_to_its_statement(store):
     assert await reconciler.reconcile_job(job, run=Engine(jobs=[])) == "creating"
     store.jobs["x"]["created_at"] = datetime.now(UTC) - timedelta(minutes=5)
     assert await reconciler.reconcile_job(dict(store.jobs["x"]), run=Engine(jobs=[])) == "failed"
-
-
-async def test_json_paths_with_escaped_quotes_reach_the_engine_as_written():
-    sql = (
-        'CREATE ROUTINE LOAD shop.json_job ON orders COLUMNS (id, amount) '
-        'PROPERTIES ("format" = "json", "jsonpaths" = "[\\"$.id\\",\\"$.amount\\"]") '
-        'FROM KAFKA ("kafka_connection" = "events", "kafka_topic" = "orders_json")'
-    )
-    payload = (await plan(sql)).payload
-    assert payload.data_format == "json"
-    assert '"jsonpaths" = "[\\"$.id\\",\\"$.amount\\"]"' in payload.sql_before
-
-
-# ── SHOW output names the connection, never the broker addresses ─────────
-
-
-def test_show_values_name_the_connection_instead_of_brokers():
-    from app.sql_frontend.routine_load import logical_routine_load_text
-
-    brokers = [("kafka:9092", "events_kafka")]
-    shown = logical_routine_load_text(
-        '{"topic":"t","currentKafkaPartitions":"0","brokerList":"kafka:9092"}', brokers
-    )
-    assert shown == '{"topic":"t","currentKafkaPartitions":"0","kafkaConnection":"events_kafka"}'
-    create = (
-        'FROM KAFKA\n(\n"kafka_topic"="t",\n"kafka_broker_list" = "kafka:9092",\n'
-        '"property.sasl.username"="svc-loader",\n"property.sasl.password"="******"\n)'
-    )
-    shown = logical_routine_load_text(create, brokers)
-    assert "kafka:9092" not in shown
-    assert '"kafka_connection" = "events_kafka"' in shown
-    # The sign-in user stays visible (documented); the password is masked.
-    assert '"property.sasl.username"="svc-loader"' in shown
-    assert '"property.sasl.password"="***"' in shown
-
-
-def test_unknown_brokers_and_passwords_are_hidden():
-    from app.sql_frontend.routine_load import logical_routine_load_text
-
-    shown = logical_routine_load_text(
-        '{"brokerList":"10.0.0.5:9093,10.0.0.6:9093"} {"sasl.password":"x","ssl.key.password":"p"}',
-        [],
-    )
-    assert "10.0.0" not in shown and '"x"' not in shown and '"p"' not in shown
-    assert '"kafkaConnection":"hidden"' in shown
-
-
-def test_unrelated_values_are_unchanged():
-    from app.sql_frontend.routine_load import logical_routine_load_text
-
-    assert logical_routine_load_text("RUNNING", [("kafka:9092", "k")]) == "RUNNING"
-
-
-@pytest.mark.parametrize(
-    ("sql", "database", "expected"),
-    [
-        ("SHOW ROUTINE LOAD FOR db.job", None, True),
-        ("SHOW ALL ROUTINE LOAD FROM db", None, True),
-        ("SHOW CREATE ROUTINE LOAD db.job", None, True),
-        ('SHOW ROUTINE LOAD TASK FROM db WHERE JobName = "job"', None, True),
-        ("SELECT * FROM information_schema.routine_load_jobs", None, True),
-        ("SELECT * FROM routine_load_jobs", "information_schema", True),
-        ("SELECT * FROM routine_load_jobs", "sales", False),
-        ("SELECT 1", None, False),
-    ],
-)
-def test_routine_load_rows_are_detected(sql, database, expected):
-    from types import SimpleNamespace
-
-    from app.sql_frontend.execution.adapters import _shows_routine_loads
-
-    statement = SimpleNamespace(parsed=parse_statement(sql))
-    assert _shows_routine_loads(statement, database) is expected
-
-
-async def test_broker_map_fails_closed_to_hidden(monkeypatch):
-    from app.sql_frontend import routine_load as frontend
-
-    @asynccontextmanager
-    async def broken(*_args, **_kwargs):
-        raise RuntimeError("metadata unavailable")
-        yield
-
-    monkeypatch.setattr(
-        "app.modules.routine_load.repository.routine_load_transaction", broken
-    )
-    assert await frontend.broker_connection_map("alice", "marketing") == []
 
 
 async def test_on_lakespace_routine_load_is_retired_and_audited(store, monkeypatch):

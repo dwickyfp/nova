@@ -17,7 +17,6 @@ APP = Path(__file__).resolve().parents[2] / "app"
 MIGRATED = (
     "modules/query/repository.py",
     "modules/query/worksheet_session.py",
-    "sql_frontend/execution/adapters.py",
     "proxy/auth.py",
     "modules/viz/dataset_service.py",
     "core/deps.py",
@@ -298,8 +297,6 @@ HANDLE_FREE = (
     "core/deps.py",
     "modules/tasks/service.py",
     "modules/indexes/repository.py",
-    "sql_frontend/execution/adapters.py",
-    "sql_frontend/execution/transactions.py",
     "modules/query/worksheet_session.py",
     "modules/viz/dataset_service.py",
     "modules/task_orchestration/execution.py",

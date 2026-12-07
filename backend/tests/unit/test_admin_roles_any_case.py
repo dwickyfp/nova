@@ -145,16 +145,6 @@ def test_operational_rule_managers():
         authorize(actor("analyst"))
 
 
-def test_backup_statements_need_account_admin():
-    from app.sql_frontend.ast.builder import ast_builders
-    from app.sql_frontend.backup_restore import require_backup_admin
-    from app.sql_frontend.parser import parse_statement
-
-    statement = ast_builders.build(parse_statement("SHOW REPOSITORIES"))
-    for role in ACCOUNT:
-        require_backup_admin(statement, role)
-
-
 #: A role name compared as written: ``== "ACCOUNTADMIN"``, ``"ACCOUNTADMIN" in``,
 #: or an active role tested against a set with ``in``.
 _DIRECT = re.compile(

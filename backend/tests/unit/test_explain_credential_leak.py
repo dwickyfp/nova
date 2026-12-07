@@ -96,8 +96,8 @@ def explain_client(monkeypatch):
         return {}, None
 
     monkeypatch.setattr(query_service, "_repo", repo)
-    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_configs)
-    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params)
+    monkeypatch.setattr(query_service, "_resolve_stage_refs", fake_configs, raising=False)
+    monkeypatch.setattr(query_service, "_detect_csv_params", fake_csv_params, raising=False)
     # The service decrypts the session password before calling the engine.
     monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
 
@@ -224,7 +224,7 @@ class TestRedactionCannotBeForgotten:
         async def no_stages(parsed, **kwargs):
             raise ValueError("Stage not found")
 
-        monkeypatch.setattr(query_service, "_resolve_stage_refs", no_stages)
+        monkeypatch.setattr(query_service, "_resolve_stage_refs", no_stages, raising=False)
         payload = client.post(EXPLAIN_ENDPOINT, json={"sql": STAGE_SQL}).json()
 
         assert payload["warnings"], "the failure must be reported to the caller"

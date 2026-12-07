@@ -842,11 +842,8 @@ async def test_query_history_caller_preserves_filters_stats_and_principal(meta):
         assert (await query.get_history(username="bob"))["total"] == 2
 
 
-async def test_task_browser_callers_read_pg_and_keep_bodies_private(meta, monkeypatch):
-    from unittest.mock import AsyncMock
-
+async def test_task_browser_callers_read_pg(meta):
     from app.modules.explorer.repository import ExplorerRepository
-    from app.modules.objects.service import ObjectService
     from app.modules.task_orchestration.metadata_repository import TaskMetadataRepository
     from tests.integration.test_metadata_tasks import task
 
@@ -855,21 +852,9 @@ async def test_task_browser_callers_read_pg_and_keep_bodies_private(meta, monkey
         await store.create_task(task(name="visible", schema_name="public"))
         await store.create_task(task(name="another_schema", schema_name="private"))
         await store.create_task(task(name="another_database", database_name="other"))
-    objects = ObjectService()
-    monkeypatch.setattr(objects._repo, "list_databases",
-                        AsyncMock(return_value=[{"name": "sales"}]))
     async with caller_runtime(meta):
         explorer = await ExplorerRepository().list_tasks("sales")
         assert {row["name"] for row in explorer} == {"visible", "another_schema"}
-        rows = await objects._schema_tasks("sales", "public", username="alice",
-                                           encrypted_password="unused", role="ANALYST")
-        assert [row["name"] for row in rows] == ["visible"]
-        assert all("definition" not in row and "handler_config" not in row for row in rows)
-        with pytest.raises(MetadataPermissionDenied):
-            await objects._schema_tasks("sales", "public", username="bob",
-                                         encrypted_password="unused", role="ANALYST")
-        assert await objects._schema_tasks("hidden", "public", username="alice",
-                                           encrypted_password="unused", role="ANALYST") == []
 
 
 async def test_user_inventory_reads_last_login_from_pg(meta, monkeypatch):

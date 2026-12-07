@@ -68,7 +68,7 @@ class ConsentPolicy:
     read_only_mode: Literal["ask", "allow"] = "allow"
 
     #: "Allow for this chat" grants (P9): scope keys from
-    #: :func:`app.modules.assistant.chat_grants.call_scopes`, each a source
+    #: :func:`app.modules.assistant.chat_grants.scopes_as_caller`, each a source
     #: read as one role. Read-only calls only.
     chat_grants: set[str] = field(default_factory=set)
 

@@ -12,7 +12,6 @@ import pyarrow as pa
 import pytest
 from scipy.sparse import csr_matrix
 
-from app.common.ml_intercept import detect_ml_predict, rewrite_ml_predict_projection
 from app.modules.ml_engine.artifacts.store import MemoryArtifactStore
 from app.modules.ml_engine.automl.metrics import higher_is_better
 from app.modules.ml_engine.data.datasource import collect_bounded
@@ -34,7 +33,6 @@ from app.modules.ml_engine.spec import (
     MLMemoryBudgetExceeded,
     MLSecurityContext,
     MLTask,
-    UnsupportedMLSQLExpression,
 )
 from tests.unit.ml_fakes import MemoryEphemeralRepository
 
@@ -61,52 +59,6 @@ async def test_abort_removes_an_artifact_only_after_confirmed_unpublished_reserv
     )
     registry.abort_version.assert_awaited_once_with("uncertain", 1, actor=actor)
     assert (uri in store.objects) is (outcome is not True)
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT ML_PREDICT('m', x) FROM t",
-        "WITH x AS (SELECT * FROM t) SELECT id, ML_PREDICT('m', x) p FROM x",
-        "SELECT /* x,y */ ML_PREDICT('m', COALESCE(x, 0), LOG(y+1)) p FROM t",
-        "SELECT id, ML_PREDICT('m', CASE WHEN x>0 THEN x ELSE 0 END) p FROM (SELECT * FROM t) q",
-        "SELECT ML_PREDICT('m', CAST(x AS DECIMAL(10,2))) p FROM t",
-    ],
-)
-def test_ast_feature_queries(sql):
-    plan = rewrite_ml_predict_projection(sql, detect_ml_predict(sql))
-    assert "ML_PREDICT" not in plan.feature_sql
-    assert plan.predictions
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT ROUND(ML_PREDICT('m', x), 2) FROM t",
-        "SELECT ML_PREDICT('m', x)+1 FROM t",
-        "SELECT CAST(ML_PREDICT('m', x) AS DECIMAL(10,2)) FROM t",
-        "SELECT CASE WHEN ML_PREDICT('m',x)>0.5 THEN 'yes' ELSE 'no' END FROM t",
-        "SELECT id FROM t WHERE ML_PREDICT('m',x)>0",
-        "SELECT DISTINCT ML_PREDICT('m',x) FROM t",
-        "SELECT ML_PREDICT('m',x) FROM t ORDER BY 1",
-        "SELECT * FROM (SELECT ML_PREDICT('m',x) FROM t) q",
-        "SELECT ML_PREDICT('m',x) FROM t UNION SELECT x FROM q",
-        "SELECT *, ML_PREDICT('m', x) FROM t",
-    ],
-)
-def test_unsupported_semantics_fail_explicitly(sql):
-    with pytest.raises(UnsupportedMLSQLExpression):
-        rewrite_ml_predict_projection(sql, detect_ml_predict(sql))
-
-
-def test_multiple_predictions_reuse_features_and_preserve_positions():
-    sql = "SELECT id, ML_PREDICT('a', x) p1, ML_PREDICT('b', x,y) p2 FROM t"
-    plan = rewrite_ml_predict_projection(sql, detect_ml_predict(sql))
-    assert [(p.alias, p.prediction_index, p.prediction_name) for p in plan.predictions] == [
-        ("a", 1, "p1"),
-        ("b", 2, "p2"),
-    ]
-    assert plan.feature_sql.count("(x)") == 1
 
 
 @pytest.mark.parametrize(
@@ -353,31 +305,6 @@ async def test_promotion_reconstructs_spec_on_another_replica_and_cleanup_is_off
     assert threads and threads[0] != threading.get_ident()
 
 
-@pytest.mark.parametrize("prefix", ["SELECT", "select", "SELECT /* comment */"])
-def test_table_prediction_ast(prefix):
-    from app.common.ml_intercept import detect_ml_predict_table
-
-    assert detect_ml_predict_table(
-        f"{prefix} * FROM ML_PREDICT_TABLE('model', 'SELECT x FROM t')"
-    ) == ("model", "SELECT x FROM t")
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SELECT * FROM ML_PREDICT_TABLE('a'+'b', 'SELECT x FROM t')",
-        "SELECT * FROM ML_PREDICT_TABLE('m', 'SELECT x FROM t') LIMIT 10",
-        "INSERT INTO t SELECT * FROM ML_PREDICT_TABLE('m', 'SELECT x FROM t')",
-        "SELECT * FROM ML_PREDICT_TABLE('m', 'SELECT x FROM t'); SELECT 1",
-    ],
-)
-def test_table_prediction_rejects_outer_semantics(sql):
-    from app.common.ml_intercept import detect_ml_predict_table
-
-    with pytest.raises(UnsupportedMLSQLExpression):
-        detect_ml_predict_table(sql)
-
-
 def test_scope_delimiters_cannot_alias_another_identity():
     assert (
         replace(SECURITY, tenant="one:two", username="three").scope_key
@@ -447,19 +374,6 @@ async def test_result_cleanup_retries_after_manifest_deletion():
     assert await service.cleanup_ephemeral() == 0
     assert not store.objects
     assert await service.cleanup_ephemeral() == 1
-
-
-def test_migration_sql_parses_and_keeps_legacy_models():
-    from pathlib import Path
-
-    from app.modules.query.dialect.parser import _parse_tree
-
-    sql = (Path(__file__).parents[2] / "migrations/20260922_ml_ephemeral_runs.sql").read_text()
-    _, _, errors = _parse_tree(sql)
-    assert not errors
-    assert "DROP " not in sql.upper()
-    assert 'DEFAULT "default"' in sql
-    assert "PRIMARY KEY(run_id)" in sql
 
 
 def test_retired_registry_helpers_have_no_separate_import_destination():
@@ -557,62 +471,3 @@ def test_forecast_budget_precedes_model_allocation():
         ModelRuntime.forecast_bundle_table(
             {"task": "forecast", "model": Model()}, settings.ML_RESULT_INLINE_MAX_ROWS
         )
-
-
-async def test_multiple_predictions_execute_in_exact_projection_order():
-    from app.modules.ml_engine.execution.executor import BoundedMLExecutor
-    from app.modules.ml_engine.runtime.model_runtime import ModelRuntime
-
-    class Source:
-        async def stream(self, sql, security):
-            yield pa.record_batch({"id": [1, 2], "__ml_feature_0": [10.0, 20.0]})
-
-    class Model:
-        def __init__(self, offset):
-            self.offset = offset
-
-        def predict(self, matrix):
-            return matrix[:, 0] + self.offset
-
-    class Runtime:
-        executor = BoundedMLExecutor(max_workers=1)
-        predict_bundle_table = staticmethod(ModelRuntime.predict_bundle_table)
-
-        async def resolve_alias(self, alias, **kwargs):
-            assert kwargs["tenant"] == "tenant-A"
-            return {"alias": alias}
-
-        async def load(self, metadata):
-            return {"model": Model(1 if metadata["alias"] == "a" else 2), "feature_columns": ["x"]}
-
-    class Service(MLEngineService):
-        async def _prepare_user_sql(self, sql, security, **kwargs):
-            assert security.tenant == "tenant-A"
-            assert security.security_context_version == 7
-            return sql
-
-    sql = "SELECT ML_PREDICT('a', x) p1, id, ML_PREDICT('b', x) p2 FROM t"
-    plan = rewrite_ml_predict_projection(sql, detect_ml_predict(sql))
-    runtime = Runtime()
-    service = Service(data_source=Source(), runtime=runtime)
-    try:
-        _, result = await service.batch_predict_projected(
-            "a",
-            plan.feature_sql,
-            feature_source_columns=plan.feature_columns,
-            prediction_index=plan.prediction_index,
-            prediction_name=plan.prediction_name,
-            predictions=plan.predictions,
-            database_name="analytics",
-            username="alice",
-            password="password",
-            tenant="tenant-A",
-            security_context_version=7,
-        )
-    finally:
-        runtime.executor.close()
-    assert result.column_names == ["p1", "id", "p2"]
-    assert result.to_pylist() == [
-        {"p1": 11.0, "id": 1, "p2": 12.0},
-        {"p1": 21.0, "id": 2, "p2": 22.0},
-    ]

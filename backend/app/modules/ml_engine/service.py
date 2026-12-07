@@ -1308,7 +1308,7 @@ class MLEngineService:
         from app.sql_frontend.engine import current_engine
         from app.sql_frontend.engine.analysis import StatementAnalysis
 
-        guard_user_statement(sql, check_confirmation=False)
+        guard_user_statement(sql)
         if not security.username or not security.role:
             raise InvalidMLSpec("ML data access requires caller credentials")
         identity = SecurityContext(

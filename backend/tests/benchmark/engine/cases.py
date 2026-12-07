@@ -1,14 +1,13 @@
 """BI benchmark cases over the TPC-H lab dataset (BENCHMARK_PROTOCOL B6.1, LakeSpace BI corpus).
 
-Each case belongs to one workload class from ``corpus.WORKLOAD_CLASSES`` and
+Each case belongs to one workload class from ``WORKLOAD_CLASSES`` and
 has deterministic parameter variants (B8 ``REPEATED_FILTER_VARIANTS``), so
 repeated runs exercise filter pushdown rather than an exact-text cache.
 Every ordered case orders by a unique key, so the oracle can compare order.
 
 The dataset is ``tests.benchmark.tpch_lab.seed`` (about scale factor 0.01).
 It is a deterministic fixture, not a production-sized dataset; reports state
-that. The case set is replaced by the redacted LakeSpace corpus once S2's
-extraction has run (see ``WORKLOAD_INVENTORY.md``).
+that. The classes are the workload inventory's (``WORKLOAD_INVENTORY.md``).
 """
 
 from __future__ import annotations
@@ -16,8 +15,22 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from tests.benchmark.engine.corpus import WORKLOAD_CLASSES
 from tests.benchmark.tpch_lab.seed import DATABASE, PRIORITIES, REGIONS, SEGMENTS
+
+#: The workload inventory's classes (``WORKLOAD_INVENTORY.md``).
+QUERY_CLASSES = (
+    "kpi",
+    "top_k",
+    "time_intelligence",
+    "crossfilter",
+    "grouped_aggregate",
+    "drill",
+    "scan_preview",
+    "catalog_metadata",
+    "session_probe",
+)
+OTHER_CLASSES = ("etl", "dml", "ddl", "metadata_session", "transaction", "other")
+WORKLOAD_CLASSES = QUERY_CLASSES + OTHER_CLASSES
 
 
 @dataclass(frozen=True)

@@ -24,7 +24,7 @@ import importlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import NAMESPACE_URL, uuid5
@@ -310,19 +310,7 @@ class DelegateExecutor:
             ) as conn:
                 async with _dict_cursor(conn) as cur:
                     await self._prepare_task_session(cur, spec)
-                body = spec.body
-                if "@" in body:
-                    from app.modules.query.dialect.parser import parse_sql
-
-                    parsed = parse_sql(body)
-                    if parsed.errors:
-                        raise NodeExecutionError("task body contains invalid stage SQL")
-                    if parsed.stage_refs:
-                        raise NodeExecutionError(
-                            "scheduled @stage execution is unavailable because native task "
-                            "definitions would persist storage credentials"
-                        )
-                statement = build_submit_task(replace(spec, body=body))
+                statement = build_submit_task(spec)
                 submission_started = True
                 await self._submit(conn, statement)
         except NodeExecutionError:

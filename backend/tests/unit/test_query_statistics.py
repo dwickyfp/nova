@@ -116,8 +116,8 @@ def run(monkeypatch):
 
         _use_gateway(monkeypatch, engine)
         monkeypatch.setattr(query_service, "_repo", Repo())
-        monkeypatch.setattr(query_service, "_resolve_stage_refs", stage_refs)
-        monkeypatch.setattr(query_service, "_detect_csv_params", csv_params)
+        monkeypatch.setattr(query_service, "_resolve_stage_refs", stage_refs, raising=False)
+        monkeypatch.setattr(query_service, "_detect_csv_params", csv_params, raising=False)
         monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
         monkeypatch.setattr(service_module, "write_audit_log", no_audit)
         app = FastAPI()

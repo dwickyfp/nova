@@ -283,7 +283,7 @@ async def _create(
     ) is not None:
         return f"Task {task.qualified_name} already exists"
     await persist_lowered_task(
-        task, created_by=user["username"], owner_role=role, route_stream_body=False,
+        task, created_by=user["username"], owner_role=role,
         bind_streams=_gateway_stream_binder(user),
     )
     return (

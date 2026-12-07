@@ -11,8 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.sql_frontend.analysis.effects import PlanEffects
-from app.sql_frontend.analysis.semantics import confirmation_policy
+from app.sql_frontend.analysis.effects import PlanEffects, confirmation_policy
 from app.sql_frontend.engine.analysis import (
     FORMAT,
     REQUEST_FORMAT,

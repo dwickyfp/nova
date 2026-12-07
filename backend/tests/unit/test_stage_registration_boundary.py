@@ -13,12 +13,10 @@ from app.core.deps import get_current_user
 from app.core.exceptions import register_exception_handlers
 from app.core.metadata_scope import current_scope
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.query.dialect.parser import parse_sql
 from app.modules.stages import metadata_service as metadata_module
 from app.modules.stages import router, service
 from app.modules.stages.access import StageAccessDenied
 from app.modules.stages.schemas import StageCreate
-from app.sql_frontend.execution.stages import StageRuntime
 from tests.unit.single_engine import starrocks_path
 
 DATA = {
@@ -164,26 +162,6 @@ def test_legacy_stage_with_missing_connection_cannot_borrow_default(registration
         service.StageService._s3_client_for_stage({**DATA, "storage_connection": "missing"})
     secrets.assert_not_called()
     client.assert_not_called()
-
-
-async def test_sql_stage_rejects_missing_connection_after_authorizing_before_secrets(
-    registration, monkeypatch
-):
-    registration.append({"id": "fixture", **DATA, "storage_connection": "missing"})
-    authorize = AsyncMock()
-    secrets = Mock(side_effect=AssertionError("secret resolution must not run"))
-    runtime = StageRuntime(access_check=authorize, credentials=secrets)
-    with pytest.raises(ValueError, match="not configured"):
-        await runtime._resolve_stage_refs(
-            parse_sql("SELECT * FROM @files.data.csv"),
-            database="db",
-            schema="bronze",
-            username="analyst",
-            password="",
-            role="loader",
-        )
-    assert authorize.await_args.kwargs["active_role"] == "loader"
-    secrets.assert_not_called()
 
 
 def test_existing_stage_locations_remain_unchanged():

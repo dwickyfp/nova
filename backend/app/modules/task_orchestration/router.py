@@ -1033,28 +1033,6 @@ async def _gateway_table_uses(
     return list(reads.values()), list(writes.values())
 
 
-def _grammar_table_uses(
-    tasks: list[dict[str, Any]],
-) -> tuple[list[schemas.TableUse], list[schemas.TableUse]]:
-    """The StarRocks path: the statements' own lineage from the app's grammar."""
-    from app.sql_frontend.analysis.lineage import statement_lineage
-
-    reads: dict[tuple[str, str], schemas.TableUse] = {}
-    writes: dict[tuple[str, str], schemas.TableUse] = {}
-    for task in tasks:
-        for sql in _sql_statements(task):
-            found = statement_lineage(sql, database=task.get("database_name"))
-            if found is None:
-                continue
-            uses = [(found.target, writes), *((source, reads) for source in found.sources)]
-            for ref, into in uses:
-                name = f"{ref.database}.{ref.name}"
-                into.setdefault(
-                    (ref.catalog, name), schemas.TableUse(name=name, catalog=ref.catalog)
-                )
-    return list(reads.values()), list(writes.values())
-
-
 @router.get("/graphs/{graph_id}/insights", response_model=schemas.GraphInsightsResponse)
 async def graph_insights(graph_id: str, user: dict = current_user) -> schemas.GraphInsightsResponse:
     """The next scheduled run and the tables the graph reads and writes (Explorer 04o).

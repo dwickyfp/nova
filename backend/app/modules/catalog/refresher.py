@@ -30,16 +30,14 @@ def _interval() -> int:
 
 
 async def metadata_pass(actor: SecurityContext) -> None:
-    """Harvest lineage and re-link Semantic Views and entities to securables."""
-    from .lineage import harvest_lineage
+    """Re-link Semantic Views and entities to securables."""
     from .links import reconcile_links
 
-    for step in (harvest_lineage, reconcile_links):
-        try:
-            async with acting_as(actor):
-                await step()
-        except Exception:  # noqa: BLE001 - one step never stops the other
-            logger.warning("Catalog %s pass failed", step.__name__, exc_info=True)
+    try:
+        async with acting_as(actor):
+            await reconcile_links()
+    except Exception:  # noqa: BLE001 - the next pass retries
+        logger.warning("Catalog reconcile_links pass failed", exc_info=True)
 
 
 async def refresh_once() -> bool:

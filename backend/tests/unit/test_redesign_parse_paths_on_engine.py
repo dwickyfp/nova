@@ -83,13 +83,11 @@ class Engine:
 @pytest.fixture
 def no_grammar(monkeypatch):
     """The app's grammar must not be reached on this engine."""
-    from app.sql_frontend.analysis import lineage
 
     def refuse(*_a, **_k):
         raise AssertionError("the app grammar parsed on the LakeSpace engine")
 
-    monkeypatch.setattr(chat_grants, "parse_statement", refuse)
-    monkeypatch.setattr(lineage, "statement_lineage", refuse)
+    monkeypatch.setattr(chat_grants, "parse_statement", refuse, raising=False)
 
 
 def use(monkeypatch, engine) -> None:

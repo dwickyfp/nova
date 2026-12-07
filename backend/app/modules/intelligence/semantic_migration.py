@@ -19,16 +19,11 @@ from datetime import datetime
 from typing import Any
 
 from app.common.audit import write_audit_log
-from app.common.sql_guard import split_sql_statements
 from app.core.metadata_db import MetadataConflict, MetadataIntegrityViolation
-from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import SemanticModelIR
 from app.modules.agents.semantic.ossie import SUPPORTED_VERSIONS
-from app.modules.agents.semantic.planning import SemanticPlan
 from app.modules.agents.semantic.runtime import validate_semantic_model_ir
-from app.modules.agents.semantic.verification import verify_sql_compatibility
 from app.modules.assistant.skills import contains_credential_shape
-from app.modules.assistant.tools import policy
 from app.modules.intelligence.metadata_repository import (
     IntelligenceMetadataRepository,
     intelligence_metadata,
@@ -138,18 +133,10 @@ def _validate(
         if len(parts) not in (2, 3) or not all(_IDENT.fullmatch(part) for part in parts):
             errors.append("A legacy dataset has an invalid source reference")
             break
-    for item in verified:
-        try:
-            statements = split_sql_statements(item["verified_sql"])
-            classification, decisions = policy.classify_statements(statements)
-            if classification != "read_only" or len(statements) != 1 or len(decisions) != 1:
-                raise ValueError("verified SQL is not read-only")
-            plan = SemanticPlan.from_dict(item["semantic_plan"])
-            compiled = SemanticCompiler().compile(ir, plan)
-            verify_sql_compatibility(compiled.sql, item["verified_sql"])
-        except (KeyError, TypeError, ValueError):
-            errors.append("A legacy verified query is incompatible with this definition")
-            break
+    if verified:
+        # A verified query is checked as its owner under their role; the
+        # offline import defers such models to a caller-bound import.
+        errors.append("A legacy verified query needs a caller-bound import")
     return errors, list(validation.warnings), ir.fingerprint
 
 

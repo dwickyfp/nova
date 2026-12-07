@@ -14,7 +14,6 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from app.sql_frontend.binding.starrocks import _identifier
 from app.sql_frontend.errors import SemanticError
 from app.sql_frontend.parameters import ParameterSpec, ParameterValue
 
@@ -47,6 +46,13 @@ class AggregatePlan:
     output_fields: tuple[DatasetField, ...]
     specs: list[ParameterSpec] = field(default_factory=list)
     values: list[tuple[str, ParameterValue]] = field(default_factory=list)
+
+
+def _identifier(value: str) -> str:
+    """Backtick-quote one identifier; refuse one that cannot be quoted."""
+    if not value or "\x00" in value:
+        raise SemanticError("Invalid catalog identifier")
+    return "`" + value.replace("`", "``") + "`"
 
 
 def _decimal_type(field_: DatasetField) -> tuple[int, int]:

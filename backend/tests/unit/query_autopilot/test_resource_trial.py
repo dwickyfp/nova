@@ -9,7 +9,6 @@ from app.modules.query_autopilot.resource_trial import (
     trial_group_statement,
     validate_resource_baseline,
 )
-from app.sql_frontend.parser import parse_statement
 from tests.unit.query_autopilot import test_service
 from tests.unit.query_autopilot.test_policy_experiments import fixtures
 
@@ -33,20 +32,6 @@ def inventory(name="sandbox", identity="12", **overrides):
         **overrides,
     }
     return QueryResult(columns=list(row), rows=[list(row.values())])
-
-
-def test_trial_preserves_limits_and_cannot_classify_other_clients():
-    statement = trial_group_statement(
-        inventory(), "sandbox", "nova_ap_trial", {"concurrency_limit": 1}
-    )
-    parse_statement(statement)
-    assert statement.startswith(
-        "CREATE RESOURCE GROUP `nova_ap_trial` TO (source_ip = '0.0.0.0/32') WITH"
-    )
-    assert '"mem_limit" = "0.1"' in statement
-    assert '"big_query_scan_rows_limit" = "100000"' in statement
-    assert '"concurrency_limit" = "1"' in statement
-    assert "classifiers" not in statement
 
 
 @pytest.mark.parametrize(

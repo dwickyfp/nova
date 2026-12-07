@@ -83,12 +83,11 @@ LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autop
   --scale local --directory /tmp/nova-autopilot-retail
 LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.protocol \
   --database autopilot_retail_trial --output artifacts/query-autopilot
-LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.experiment_live \
-  --manifest /tmp/nova-autopilot-retail/manifest.json --output artifacts/query-autopilot
-LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.scenarios_live \
-  --database autopilot_retail_trial --contention-database autopilot_snapshot_trial \
-  --wall-clock-history --output artifacts/query-autopilot
 ```
+
+The StarRocks sandbox trial, scenario and contention runners
+(`experiment_live`, `scenarios_live`, `contention_live`) were removed with the
+StarRocks engine (W5 R11); LakeSpace trials run as sandbox dynamic tables.
 
 Supply the isolated application endpoint variables and throwaway fixture signing
 and Fernet keys documented in CI. The loader refuses existing database names
@@ -160,26 +159,9 @@ regression can also cross the unchanged absolute-slow threshold; that additional
 finding is retained rather than suppressed.
 This does not alter the baseline or detector thresholds.
 
-For a complete governed fixture cycle, run the following inside the isolated
-patched-FE backend with its documented fixture credentials already in the
-environment:
-
-```bash
-LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 python scripts/verify_autopilot_governed_cycle.py \
-  --sales 50000 --customers 200 --output /tmp/autopilot-governed-cycle
-```
-
-This command creates owned source/snapshot tables, a bounded builder role and
-matching Ranger fixture policies. It uses the existing services for setup,
-then requires a measured trial and bound approval before application. It waits
-for a real 30-minute verification window. Add `--post-apply-contention` for the
-negative trajectory: the fixture fills its admission queue only for target
-executions after application. It restores its queue and resource-group settings;
-passing requires REGRESSED and verified removal of the owned MV. Run these
-fixtures sequentially on a memory-limited Docker host. The runner retains failed
-verdicts and does not seed a successful experiment or alter timestamps. Keep
-other acceptance workloads off this fixture cluster and retain its durable
-progress record if interrupted.
+The governed fixture cycle (`verify_autopilot_governed_cycle.py`) ran on the
+patched StarRocks FE and grouped statements with the app's StarRocks grammar.
+It was removed with that grammar (W5 R11).
 
 The patched-FE Ranger fixture (`verify_autopilot_ranger.py`) was removed with
 Ranger in W5. Autopilot's proofs now record the policy store revision

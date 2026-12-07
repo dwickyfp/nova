@@ -1,96 +1,88 @@
 ---
 name: create-table
-title: Create a StarRocks table
-summary: Author valid CREATE TABLE DDL for a StarRocks 4.1.4 table, including keys, distribution and properties.
-triggers: create table, buat tabel, new table, add table, ddl table, primary key table, duplicate key, aggregate table
-source: docs/sql_docs/08-native-starrocks-sql.md
+title: Create a LakeSpace table
+summary: Author CREATE TABLE DDL the LakeSpace engine accepts, with columns, partitioning, CTAS and replacement.
+triggers: create table, buat tabel, new table, add table, ddl table, partition table, ctas, create table as select, replace table
+source: docs/architecture/native-engine/grammar/ddl.md
 ---
 
 # Skill: create-table
 
-Author `CREATE TABLE` DDL that StarRocks 4.1.4 accepts. LakeSpace passes table DDL
-through to the engine unchanged (no interception), so the statement must already
-be valid StarRocks SQL. Draft when asked for SQL; use query_mutate with approval
-only when the user asks to execute it.
+Author `CREATE TABLE` DDL for the LakeSpace engine. Every table is a managed
+Iceberg table. Draft when asked for SQL; use query_mutate with approval only
+when the user asks to execute it.
 
 ## Rules
 
-- The statement is **not** intercepted by LakeSpace. It goes to StarRocks as written
-  (after the guard and any `@stage` translation). Do not invent LakeSpace-only clauses.
-- Always qualify the table with its database: `db_name.table_name`.
-- Prefer `IF NOT EXISTS` unless the user asked for a strict create.
-- Every table needs a key model and a distribution strategy. Choose deliberately:
-  - **Primary Key** (`PRIMARY KEY(col)`) — row-level updates/deletes; use for
-    dimension/CRUD tables and low-volume config.
-  - **Duplicate Key** (`DUPLICATE KEY(col)`) — append-only facts; use for
-    immutable event/analytics data.
-  - **Aggregate** (`AGGREGATE KEY(...)`) — pre-aggregated rollups.
-  - **Unique Key** (`UNIQUE KEY(...)`) — replacement by key; a separate table
-    model from Primary Key, with different storage/update behavior.
-- `DISTRIBUTED BY HASH(key) BUCKETS n` — pick a high-cardinality key; 4–16
-  buckets is a reasonable default for dev.
-- Set `PROPERTIES("replication_num" = "1")` for a single-node/dev cluster; omit
-  on production clusters with >1 BE.
-- Column types must be StarRocks types (`BIGINT`, `VARCHAR(n)`, `DATETIME`,
-  `DECIMAL(p,s)`, `BOOLEAN`, …). Mark `NOT NULL` where the key requires it.
+- Name the table `database.schema.table`, or `schema.table` when a database is
+  selected.
+- Columns take LakeSpace types: `BIGINT`, `INT`, `SMALLINT`, `DOUBLE`,
+  `DECIMAL(p, s)`, `BOOLEAN`, `VARCHAR`, `VARCHAR(n)`, `DATE`, `TIMESTAMP`,
+  `TIMESTAMPTZ`, `ARRAY(t)`, `MAP(k, v)`, `STRUCT(name t, ...)` and `VARIANT`.
+- Column options are `NOT NULL` and `COMMENT = '...'`. `DEFAULT` in
+  `CREATE TABLE` is refused; add the column afterwards with
+  `ALTER TABLE ... ADD COLUMN c t DEFAULT <constant>` when a default is needed.
+- Partition with Iceberg transforms: `PARTITION BY (col, YEAR(ts), MONTH(ts),
+  DAY(ts), HOUR(ts), BUCKET(16, id), TRUNCATE(4, name))`.
+- Table properties are `COMMENT = '...'` and `RETENTION = <days> DAYS`.
+- There is no key model, `DISTRIBUTED BY`, `BUCKETS`, `PROPERTIES (...)`,
+  `ENGINE` or `USING` clause. `PRIMARY KEY` and `CLUSTER BY` in `CREATE TABLE`
+  are refused. Never write them.
+- `IF NOT EXISTS` on an existing table creates nothing and returns a notice.
 
 ## Minimal template
 
 ```sql
-CREATE TABLE IF NOT EXISTS <db>.<table> (
+CREATE TABLE IF NOT EXISTS <db>.<schema>.<table> (
   <id_col>   BIGINT NOT NULL,
-  <time_col> DATETIME NOT NULL,
-  <payload>  VARCHAR(512)
-) PRIMARY KEY(<id_col>)
-DISTRIBUTED BY HASH(<id_col>) BUCKETS 4
-PROPERTIES("replication_num" = "1");
+  <time_col> TIMESTAMPTZ,
+  <payload>  VARCHAR
+);
 ```
 
 ## Variants
 
-Append-only facts (Duplicate Key):
+Partitioned events:
 
 ```sql
-CREATE TABLE IF NOT EXISTS analytics.events (
+CREATE TABLE analytics.public.events (
   event_id   BIGINT NOT NULL,
-  event_time DATETIME NOT NULL,
-  payload    VARCHAR(512)
-) DUPLICATE KEY(event_id)
-DISTRIBUTED BY HASH(event_id) BUCKETS 8
-PROPERTIES("replication_num" = "1");
+  event_time TIMESTAMPTZ,
+  kind       VARCHAR COMMENT = 'what happened'
+) PARTITION BY (DAY(event_time), BUCKET(16, event_id));
 ```
 
-Database first if needed:
+Create and fill in one step. Without a column list the table takes the query's
+names and types; with one, the query's columns are cast by position:
+
+```sql
+CREATE TABLE analytics.public.daily_totals AS
+SELECT order_date, SUM(amount) AS total
+FROM sales.public.orders
+GROUP BY order_date;
+```
+
+Replace a table with a new, empty one (needs ownership of the old table; the old
+one stays restorable with `UNDROP TABLE ... RENAME TO` within its retention):
+
+```sql
+CREATE OR REPLACE TABLE analytics.public.staging (id BIGINT, note VARCHAR);
+```
+
+Create the database or schema first when needed:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS analytics;
+CREATE SCHEMA IF NOT EXISTS analytics.public;
 ```
-
-Daily expression partitioning automatically creates partitions while loading:
-
-```sql
-CREATE TABLE analytics.daily_events (
-  event_date DATE NOT NULL,
-  event_id BIGINT,
-  quantity BIGINT
-) DUPLICATE KEY(event_date, event_id)
-PARTITION BY date_trunc('day', event_date)
-DISTRIBUTED BY HASH(event_id) BUCKETS 8;
-```
-
-Expression partitioning uses `PARTITION BY date_trunc('day', column)` (or
-another supported granularity). `PARTITION BY RANGE(column)` with
-`START ... END ... EVERY ...` pre-creates a fixed range; it is not a substitute
-for the requested expression form. Key and partition columns must satisfy the
-selected table model. Do not invent date boundaries the user did not request.
-See https://docs.starrocks.io/docs/table_design/data_distribution/expression_partitioning/.
 
 ## Notes and caveats
 
-- For additional clauses, use `search_knowledge` with `syntax:CREATE TABLE`
-  and the referenced grammar rule, then `validate_sql`. Ask for missing design
-  requirements only when they affect the requested result.
-- If the request needs a table type or clause you are not certain of, say so and
-  offer the closest valid form instead of guessing.
-- Cap the reply to the DDL plus a one-line rationale for the key/distribution
+- Changing a column type in place accepts only widening promotions such as
+  `INT` to `BIGINT`. Otherwise rebuild with `CREATE TABLE ... AS SELECT`.
+- `CREATE OR REPLACE TABLE ... AS SELECT` is refused; drop or rename first.
+- `CREATE TABLE` needs `CREATE` on the schema, and the creating role owns the table.
+- When unsure of a clause, use `search_knowledge` and `validate_sql` rather than
+  guessing, and say which part is uncertain.
+- Cap the reply to the DDL plus a one-line rationale for the partitioning
   choice. Do not execute a drafting request.

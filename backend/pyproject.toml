@@ -27,7 +27,6 @@ dependencies = [
     "statsforecast>=2.0.1",
     "pyod>=2.0.5",
     "pandas>=2.2.3",
-    "antlr4-python3-runtime==4.13.2",
     "pypdf>=6.21.4,<7.0",
     "pillow>=13.0,<14.0",
     "prometheus-client>=0.21,<1",
@@ -109,32 +108,12 @@ exclude_also = [
 
 [tool.mypy]
 plugins = ["pydantic.mypy"]
-# The vendored ANTLR parser is machine-generated from the pinned grammar and
-# cannot satisfy mypy: `from antlr4 import *` has no stubs, so hundreds of names
-# are unresolved, and its annotations are ANTLR's, not ours. Exclude both file
-# discovery and imports so application checks remain blocking. Parser artifacts
-# are verified by regeneration and tests/unit/test_sql_dialect_grammar.py.
-exclude = [
-    "^app/sql_dialect/grammar/StarRocks(Lexer|Parser|Visitor)\\.py$",
-]
-
-[[tool.mypy.overrides]]
-module = ["antlr4", "antlr4.*"]
-ignore_missing_imports = true
 
 # These pinned third-party packages do not ship type information. Keep this
 # exception at their import boundary; application modules remain checked.
 [[tool.mypy.overrides]]
 module = ["asyncmy", "asyncmy.*", "sklearn", "sklearn.*", "statsforecast", "statsforecast.*", "pyod", "pyod.*", "joblib", "joblib.*", "tavily", "tavily.*"]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = [
-    "app.sql_dialect.grammar.StarRocksLexer",
-    "app.sql_dialect.grammar.StarRocksParser",
-    "app.sql_dialect.grammar.StarRocksVisitor",
-]
-follow_imports = "skip"
 
 [tool.pydantic-mypy]
 init_typed = true
@@ -143,16 +122,6 @@ init_forbid_extra = true
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-
-# Same reasoning as [tool.mypy]: generated ANTLR output is not held to the
-# hand-written style rules. It is verified by regeneration + diff in CI
-# (.github/workflows/ci.yml, `grammar-drift`), which is a stronger check than
-# linting it. The `__init__.py` next to it stays linted.
-exclude = [
-    "app/sql_dialect/grammar/StarRocksLexer.py",
-    "app/sql_dialect/grammar/StarRocksParser.py",
-    "app/sql_dialect/grammar/StarRocksVisitor.py",
-]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

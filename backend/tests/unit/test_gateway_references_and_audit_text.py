@@ -418,8 +418,6 @@ class _SyntaxEngine:
 def audit_engine(monkeypatch):
     held = _SyntaxEngine()
     _use(monkeypatch, held)
-    monkeypatch.setattr(audit_projection, "audit_statement",
-                        lambda *_: pytest.fail("the app lexer read audit text on LakeSpace"))
     syntax.AUDIT_TEXTS.clear()
     yield held
     syntax.AUDIT_TEXTS.clear()

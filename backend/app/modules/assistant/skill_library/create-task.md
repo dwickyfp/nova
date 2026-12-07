@@ -1,138 +1,120 @@
 ---
 name: create-task
 title: Schedule work with CREATE TASK
-summary: Author a LakeSpace CREATE TASK statement stored by LakeSpace and run by the task worker.
-triggers: create task, execute task, run task, resume task, suspend task, show tasks, describe task, stream task, jalankan task, schedule, jadwal, terjadwal, buat task, cron, pipeline, dag, finalize, orchestration, python task, multi statement
-source: docs/sql_docs/08-native-starrocks-sql.md, docs/08-task-manager.md
+summary: Author a LakeSpace CREATE TASK statement with a schedule, stream trigger, graph or Python body, and start or run it.
+triggers: create task, execute task, run task, resume task, suspend task, show tasks, describe task, stream task, jalankan task, schedule, jadwal, terjadwal, buat task, cron, pipeline, dag, finalize, finalizer, orchestration, python task, multi statement
+source: docs/architecture/native-engine/grammar/pipelines.md, docs/08-task-manager.md
 ---
 
 # Skill: create-task
 
-Author a `CREATE TASK` statement. It is **not** sent to StarRocks; LakeSpace parses and
-validates it, stores it as a LakeSpace task, and returns the task's details. The worker builds the engine's `SUBMIT TASK` per node at run time.
+Author a `CREATE TASK` statement. LakeSpace records the task and runs it on its
+schedule, its stream trigger or on request.
 
 ## Shape
 
 ```sql
-CREATE TASK <name>
-  [AFTER <parent_task>[, <parent_task>...]]
-  [FINALIZE = <finalizer_task>]
-  [WHEN <condition>]
-  [OVERLAP_POLICY = skip | queue | allow]
-  [SCHEDULE = 'USING CRON <five-field-expr> [IANA-timezone]']
-  [LANGUAGE SQL | PYTHON]
-  [RUNTIME_VERSION = '3.12']            -- Python only
-  [PACKAGES = ('name', 'name==1.2.3')]  -- Python only
+CREATE [OR REPLACE] TASK [IF NOT EXISTS] <db>.<schema>.<name>
+  [AFTER <parent>[, <parent>...]]
+  [WHEN STREAM <stream> HAS DATA [AND | OR STREAM <stream> HAS DATA ...]]
+  [SCHEDULE = EVERY <n> MINUTE[S] | HOUR[S] | DAY[S]]
+  [SCHEDULE = CRON '<five-field cron>' [TIMEZONE '<IANA zone>']]
+  [OVERLAP = SKIP | QUEUE | ALLOW]
+  [FINALIZER_OF = <root task>]
+  [LANGUAGE = SQL | PYTHON]
+  [RUNTIME_VERSION = '3.12']               -- Python only
+  [PACKAGES = ('name', 'name==1.2.3')]     -- Python only
   AS <body>;
 ```
 
 The body is one of:
 
-- one INSERT, CTAS or CACHE SELECT statement;
-- a block of statements run in order, each ending with `;`:
-  `AS BEGIN UPDATE ...; INSERT ...; END` (or the same statements between `$$` and `$$`);
-- Python between `$$` and `$$` with `LANGUAGE PYTHON`.
+- one statement, such as `INSERT ... SELECT`, `MERGE INTO` or `CREATE TABLE ... AS`;
+- a block run in order: `AS BEGIN INSERT ...; DELETE ...; END`;
+- Python between `$$` and `$$` with `LANGUAGE = PYTHON`.
 
-Clause order is AFTER, FINALIZE, WHEN, OVERLAP_POLICY, SCHEDULE, LANGUAGE,
-RUNTIME_VERSION, PACKAGES. Duplicate or out-of-order clauses are rejected. Cron strings may also be five bare fields;
-a lone `CRON` prefix is invalid. Interval form is `SCHEDULE EVERY (INTERVAL 1 HOUR)`,
-not `SCHEDULE = 'INTERVAL 1 HOUR'`. START is not supported. A bare AS SELECT is
-not a task body; use INSERT SELECT, CTAS, or the supported CACHE SELECT form.
+## Rules
 
-## Runtime semantics
+- A root task has `SCHEDULE`, `WHEN`, or both. A child task has `AFTER` and no
+  `SCHEDULE`. The graph must be acyclic and stay in one database and owner role.
+- `EVERY` takes at least 10 seconds. `CRON` uses five fields in the given IANA
+  zone, or UTC.
+- `OVERLAP = SKIP` (default) skips a run while one is active; `QUEUE` waits;
+  `ALLOW` runs alongside.
+- `FINALIZER_OF = <root>` runs once after the whole graph succeeds. It is
+  skipped when a member fails or the root is skipped.
+- A block is not a transaction: each statement commits on its own and the block
+  stops at the first error. `BEGIN`, `COMMIT` and `ROLLBACK` are refused inside
+  it; use one `MERGE` for an atomic change.
+- `WHEN STREAM s HAS DATA` is checked before each run; a false check skips the
+  run. The body should consume the stream, for example
+  `INSERT ... SELECT ... FROM <stream>`. Load `nova-streams` for stream rules.
+- A Python task runs in its own runtime, like a notebook:
+  `con = lakespace.connect()` reads what the role can read, and `con.write`,
+  `con.merge_into` and `con.put` write back. Packages must be on the approved
+  list; pandas, numpy, pyarrow, polars and DuckDB are already installed.
 
-- `AFTER` — normal dependency; a join waits for **all** parents.
-- `FINALIZE` — not a dependency. Runs only after the whole graph succeeds, and is
-  **skipped when the graph fails** (it is a task, not a callback).
-- `WHEN` — false skips the node **and its descendants**; an evaluation error
-  fails the node rather than silently skipping it.
-- `OVERLAP_POLICY` — `skip` (default) rejects a new run while one is active;
-  `queue` defers it; `allow` runs concurrently. Unknown values are rejected.
+## Start, stop and run
 
-- A statement block runs as the run's user under the task's role, statement by
-  statement; it stops at the first failure and keeps what already ran (no
-  rollback). Blocks may read stages and use MERGE INTO. They may not create,
-  drop or run tasks, switch roles, or control transactions. A block that
-  updates, deletes or drops asks for confirmation once, when the task is created.
-- A Python task runs in its own runtime with lakespace, like a notebook:
-  `con = lakespace.connect()` reads every catalog the role sees, and
-  `con.write`, `con.merge_into`, `con.put` write back. Packages must be on the
-  approved package list; pandas, numpy, pyarrow, polars and DuckDB are already
-  installed. What it prints is kept with the run.
-
-## Start it
-
-A new task is created **suspended**. Its schedule or stream trigger does not
-run it until `ALTER TASK <root> RESUME`. `ALTER TASK <root> SUSPEND` stops it
-again. Only the root task (or a standalone task) can be resumed or suspended.
-After creating a scheduled or stream task, tell the user to resume it, or
-resume it with approval. `SHOW TASKS [IN db.schema]` lists tasks with their
-state, and `DESCRIBE TASK <name>` shows one task's details.
-
-## Triggered by a Stream
-
-`WHEN SYSTEM$STREAM_HAS_DATA('db.stream')` with no `SCHEDULE` runs the task
-when the stream has data. Stream calls can only be combined with
-AND/OR/NOT. The stream must already exist and be readable by the role. The
-body should consume the stream with `INSERT … SELECT … FROM stream`.
-Otherwise the task does not run again until new data arrives, and
-DESCRIBE TASK warns `STREAM_NOT_CONSUMED`. Load `nova-streams` for Stream
-rules.
-
-## Run now
-
-`EXECUTE TASK <name>` queues one run of the task's graph now, as the person who
-runs it, under the task's owner role (which must be active). It returns once the
-run is queued; the result shows in Tasks. Only a root or standalone task can be
-executed; a task that runs after another is run through its root.
+- A new task is created **suspended**. `ALTER TASK <root> RESUME` starts its
+  schedule or trigger, and `ALTER TASK <root> SUSPEND` stops it.
+- `EXECUTE TASK <root>` queues one run of the graph now, even when suspended.
+  It runs as the person who asks, under their active role, which needs
+  `OPERATE` on the task.
+- `ALTER TASK t SET SCHEDULE = EVERY 1 HOUR`, `ALTER TASK t ADD AFTER p` and
+  `ALTER TASK t REMOVE AFTER p` change a task. `DROP TASK t` removes it once no
+  other task runs after it.
+- `SHOW TASKS [IN SCHEMA db.schema]`, `DESCRIBE TASK t` and `SHOW TASK RUNS`
+  show tasks, their state and their runs.
 
 ## Templates
 
 ```sql
-CREATE TASK refresh_orders
-  SCHEDULE = 'USING CRON 0 3 * * * Asia/Jakarta'
-  AS INSERT INTO analytics.order_facts SELECT * FROM NOVA_DEMO.orders;
+CREATE TASK sales.etl.refresh_orders
+  SCHEDULE = CRON '0 3 * * *' TIMEZONE 'Asia/Jakarta'
+  AS INSERT INTO sales.etl.order_facts SELECT * FROM sales.public.orders;
 
-CREATE TASK sales.etl.close_day AS BEGIN
-  UPDATE sales.etl.orders SET status = 'closed' WHERE order_date < CURRENT_DATE();
-  INSERT INTO sales.etl.daily_totals
-    SELECT order_date, SUM(amount) FROM sales.etl.orders GROUP BY order_date;
-END;
+CREATE TASK sales.etl.close_day
+  SCHEDULE = EVERY 1 DAY
+  AS BEGIN
+    DELETE FROM sales.etl.daily_totals WHERE order_date = CURRENT_DATE;
+    INSERT INTO sales.etl.daily_totals
+      SELECT order_date, SUM(amount) FROM sales.public.orders
+      WHERE order_date = CURRENT_DATE GROUP BY order_date;
+  END;
+
+CREATE TASK sales.etl.publish AFTER sales.etl.close_day
+  AS INSERT INTO sales.etl.published SELECT * FROM sales.etl.daily_totals;
+
+CREATE TASK sales.etl.orders_cdc
+  WHEN STREAM sales.public.orders_stream HAS DATA
+  AS INSERT INTO sales.etl.order_events
+     SELECT order_id, amount, "lakespace$action" FROM sales.public.orders_stream;
 
 CREATE TASK sales.etl.score_customers
-  SCHEDULE = 'USING CRON 0 2 * * * Asia/Jakarta'
-  LANGUAGE PYTHON
+  SCHEDULE = CRON '0 2 * * *' TIMEZONE 'Asia/Jakarta'
+  LANGUAGE = PYTHON
   PACKAGES = ('scikit-learn')
 AS $$
 import lakespace
 con = lakespace.connect()
-df = con.sql("SELECT * FROM nova.sales.customers").df()
+df = con.sql("SELECT * FROM sales.public.customers").df()
 df["score"] = df["orders"] / df["orders"].max()
-con.write(df, "nova.sales.customer_scores", mode="overwrite")
+con.write(df, "sales.public.customer_scores", mode="overwrite")
 print(f"scored {len(df)} customers")
 $$;
 
-CREATE TASK sales.etl.orders_cdc
-  WHEN SYSTEM$STREAM_HAS_DATA('sales.orders_stream')
-  AS INSERT INTO sales.etl.order_events
-     SELECT order_id, amount, METADATA$ACTION FROM sales.orders_stream;
-
-ALTER TASK sales.etl.orders_cdc RESUME;
-
+ALTER TASK sales.etl.close_day RESUME;
 EXECUTE TASK sales.etl.close_day;
 ```
 
 ## Caveats
 
-- A task needs a database: select one, or name it `database.schema.task`. A
-  name is unique within its schema; `DROP TASK <name>` removes it (refused while
-  other tasks run after it or while it is running) before creating it again.
-
-- LakeSpace notes that the task was saved and has not run yet. Say so rather than
-  implying a run happened.
-- A manual run (Run, or EXECUTE TASK) uses the session of the person who
-  started it and fails if they sign out or switch roles first. Scheduled runs
-  use the service account bound to the task's role.
-- Draft without execution when requested. For explicit execution use query_mutate
-  with approval. Inspect Tasks for the saved schedule and authorized run history;
-  a successful DDL response proves metadata creation, not a completed task run.
+- `CREATE TASK` needs `CREATE TASK` on the schema; the creating role owns the task.
+- A task name is unique in its schema. Name it `database.schema.task`, or
+  select a database first.
+- Creating a task does not run it. Say that it was saved and is suspended rather
+  than implying a run happened.
+- Draft without execution when requested. For explicit execution use
+  query_mutate with approval. A successful `CREATE TASK` proves the task was
+  recorded, not that a run completed; check Tasks or `SHOW TASK RUNS`.

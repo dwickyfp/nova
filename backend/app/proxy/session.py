@@ -29,7 +29,6 @@ from app.modules.access_control.role_activation import (
     RoleAssignments,
     role_activation_service,
 )
-from app.sql_frontend.session_functions import QueryCorrelationSession
 
 
 async def activate_client_role(
@@ -146,7 +145,6 @@ class SessionState:
     item, so this holds only what the current command set actually needs.
     """
 
-    correlation: QueryCorrelationSession = field(default_factory=QueryCorrelationSession)
     database: str | None = None
     principal: str | None = None
     assigned_roles: tuple[str, ...] = ()
@@ -379,18 +377,6 @@ def substitute_user_variables(
     substituted: list[str] = []
     unknown: list[str] = []
 
-    stage_ends: dict[int, int] = {}
-    if stage_names is None and "@" in statement:
-        from app.sql_frontend.parser import parse_statement
-        from app.sql_frontend.stages import stage_view
-
-        try:
-            parsed = parse_statement(statement)
-            stage_ends = {ref.start: ref.end for ref in stage_view(parsed).stage_refs}
-        except ValueError:
-            # Execution rejects invalid input; substitution cannot guess a stage span.
-            pass
-
     index = 0
     length = len(statement)
     while index < length:
@@ -433,22 +419,10 @@ def substitute_user_variables(
             if match:
                 name = match.group("name").lower()
                 if stage_names is not None and name in stage_names:
-                    # On the LakeSpace engine the gateway named the statement's
-                    # stages (:func:`gateway_stage_names`); the stage wins.
+                    # The gateway named the statement's stages
+                    # (:func:`gateway_stage_names`); the stage wins.
                     out.append(statement[index : match.end()])
                     index = match.end()
-                    continue
-                if index in stage_ends:
-                    # ``@stage1`` in ``FROM``/``LIST``/``JOIN``/``INTO`` position,
-                    # or any dotted/slashed ``@stage1.data.csv``: leave it for the
-                    # dialect engine, which is the only thing that can resolve it.
-                    # The stage wins even when a session variable has the same
-                    # name, because this is the same classification the engine is
-                    # about to apply and a substitution here would change what it
-                    # sees.
-                    end = stage_ends[index]
-                    out.append(statement[index:end])
-                    index = end
                     continue
                 if name in session.user_variables:
                     out.append(session.user_variables[name])

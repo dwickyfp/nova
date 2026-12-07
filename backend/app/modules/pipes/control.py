@@ -25,12 +25,8 @@ from app.common.metadata_actors import metadata_scope
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.pipes.definition import (
-    PipeDefinition,
-    PipeFile,
     PipeProperties,
-    batch_label,
     parse_properties,
-    render_batch,
     split_name,
 )
 from app.modules.pipes.repository import PipeRepository
@@ -99,123 +95,6 @@ def logical_file(row: dict[str, Any], file_name: str) -> str:
 
 class PipeControl:
     # ── create ────────────────────────────────────────────────────────
-
-    async def create(
-        self, definition: PipeDefinition, caller: PipeCaller, *,
-        database: str | None, schema: str | None, engine_check: EngineCheck,
-    ) -> tuple[dict[str, Any], list[str]]:
-        from app.modules.pipes import storage
-        from app.modules.pipes.runner import table_access
-        from app.modules.stages.access import StageAccessDenied
-        from app.modules.task_orchestration.repository import TaskOrchestrationRepository
-
-        actor = caller.actor()
-        role = str(caller.role)
-        pipe_db, pipe_name = split_name(definition.name, database, "pipe")
-        target_db, target_table = split_name(definition.target, database or pipe_db, "table")
-        bound = await TaskOrchestrationRepository(actor).get_role_execution_user(role)
-        if not bound:
-            raise PipeError(
-                f"The role {role} has no scheduled-task account yet, so a pipe cannot run as "
-                "it. Ask an administrator to set one up for the role."
-            )
-        async with metadata_scope(actor, read_only=True) as connection:
-            existing = await PipeRepository(connection, actor).get_pipe(pipe_db, pipe_name)
-        if existing is not None and not definition.or_replace:
-            if definition.if_not_exists:
-                return existing, [f"Pipe {pipe_db}.{pipe_name} already exists; nothing changed"]
-            raise PipeError(f"Pipe {pipe_db}.{pipe_name} already exists")
-        if existing is not None and existing["owner_role"] != role:
-            raise PipeError(
-                f"Pipe {pipe_db}.{pipe_name} belongs to the role {existing['owner_role']}; "
-                "activate that role to replace it"
-            )
-        reason = await table_access(caller.username, role, target_db, target_table)
-        if reason is not None:
-            raise PipeError(reason.replace("can no longer insert", "cannot insert"))
-        try:
-            location = await storage.resolve_stage(
-                caller.username, role, definition.source, database, schema,
-            )
-        except StageAccessDenied:
-            raise PipeError(
-                f"The role {role} cannot read the stage @{definition.source.stage_name}"
-            ) from None
-        await self._check_engine(definition, location, target_db, target_table, engine_check)
-
-        pipe_id = uuid4()
-        source = {
-            **definition.source.as_json(),
-            "stage_id": str(location.stage["id"]),
-            "stage_label": location.label,
-            "segments": list(location.segments),
-            "session_database": database or pipe_db,
-        }
-        properties = definition.properties
-        task = {
-            "id": str(uuid4()), "name": task_name(pipe_id), "database_name": pipe_db,
-            "schema_name": TASK_SCHEMA, "definition": "", "timezone": "UTC",
-            "owner_role": role, "overlap_policy": "skip", "handler": HANDLER,
-            "handler_config": {"pipe_id": str(pipe_id)},
-            **_schedule(properties, "RUNNING"),
-        }
-        warnings: list[str] = []
-        async with metadata_scope(actor) as connection:
-            from app.modules.task_orchestration.metadata_repository import TaskMetadataRepository
-
-            pipes = PipeRepository(connection, actor)
-            tasks = TaskMetadataRepository(connection, actor)
-            if existing is not None:
-                await self._remove(pipes, tasks, existing)
-                warnings.append(
-                    "The pipe was replaced: its file history starts again, so files "
-                    "already loaded by the old pipe load again"
-                )
-            created_task = await tasks.create_task(task)
-            row = await pipes.create_pipe({
-                "id": pipe_id, "database_name": pipe_db, "name": pipe_name,
-                "target_table": f"{target_db}.{target_table}",
-                "definition": definition.insert_sql, "source": source,
-                "auto_ingest": properties.auto_ingest,
-                "poll_interval": properties.poll_interval,
-                "batch_size": properties.batch_size, "batch_files": properties.batch_files,
-                "state": "RUNNING", "owner_role": role, "created_by": caller.username,
-                "task_id": created_task["id"],
-            })
-            await self._kick(connection, actor, row, created_task, bound, "create")
-        await self._audit(caller, "CREATE_PIPE", row, "SUCCESS")
-        return row, warnings
-
-    async def _check_engine(
-        self, definition: PipeDefinition, location: Any, target_db: str, target_table: str,
-        engine_check: EngineCheck,
-    ) -> None:
-        """EXPLAIN the first batch as the creator; without files, the table must exist."""
-        from app.modules.pipes import storage
-
-        config = storage.storage_config(location.stage)
-        listed = await storage.list_files(config, location.segments)
-        if not listed:
-            name = f"`{target_db.replace('`', '``')}`.`{target_table.replace('`', '``')}`"
-            error = await engine_check(f"DESC {name}")
-        else:
-            first = listed[0]
-            csv_params = columns = None
-            if definition.source.form == "stage" and definition.source.format == "csv":
-                csv_params, columns = await storage.csv_layout(config, first[0])
-            read = storage.file_read(config, first[0], definition.source, 0,
-                                     csv_params=csv_params, columns=columns)
-            label = batch_label(uuid4(), [PipeFile(first[0], first[1], first[2])])
-            sql = render_batch(definition.insert_sql, label, [read])
-            error = await engine_check("EXPLAIN " + sql)
-        if error:
-            from app.modules.pipes.runner import safe_message
-
-            physical = f"s3://{config.bucket}/{config.base_prefix}/"
-            raise PipeError(
-                "The pipe's INSERT does not run: "
-                + safe_message(error, {physical: location.label + "/"})
-            )
 
     async def _kick(
         self, connection: Any, actor: SecurityContext, pipe: dict[str, Any],

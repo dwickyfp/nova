@@ -42,6 +42,7 @@ def service(monkeypatch):
     monkeypatch.setattr(
         "app.modules.query.sql_pipeline.get_credential_params",
         lambda *a, **kw: {"aws.s3.access_key": "PIPE_A", "aws.s3.secret_key": "PIPE_S"},
+    raising=False,
     )
 
     async def stage_configs(parsed, **kwargs):
@@ -50,10 +51,6 @@ def service(monkeypatch):
             raise ValueError("Stage not found")
         return parsed, {ref.start: configs[ref.stage_name] for ref in parsed.stage_refs}
 
-    monkeypatch.setattr(
-        "app.sql_frontend.execution.stages.StageRuntime._resolve_stage_refs",
-        staticmethod(stage_configs),
-    )
     return MLEngineService()
 
 

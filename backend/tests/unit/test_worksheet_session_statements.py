@@ -26,109 +26,6 @@ from app.modules.query.worksheet_session import (
     WorksheetState,
     is_worksheet_connection,
 )
-from app.sql_frontend.analysis.validation import (
-    SESSION_SETTINGS_UNAVAILABLE,
-    TRANSACTIONS_UNAVAILABLE,
-)
-from app.sql_frontend.ast.builder import ast_builders
-from app.sql_frontend.errors import CapabilityUnsupportedError
-from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.session import (
-    GLOBAL_AND_SESSION_MIXED,
-    redact_user_variable_text,
-    redact_user_variable_values,
-    session_statement,
-)
-
-
-def _statement(sql):
-    return ast_builders.build(parse_statement(sql))
-
-
-# --- Classification -----------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("sql", "kind"),
-    [
-        ("BEGIN", "begin"),
-        ("BEGIN WORK", "begin"),
-        ("START TRANSACTION", "begin"),
-        ("START TRANSACTION WITH CONSISTENT SNAPSHOT", "begin"),
-        ("COMMIT", "end"),
-        ("COMMIT WORK", "end"),
-        ("ROLLBACK", "end"),
-        ("SET query_timeout = 600", "set"),
-        ("SET SESSION query_timeout = 600", "set"),
-        ("SET LOCAL query_timeout = 600", "set"),
-        ("SET @@query_timeout = 600", "set"),
-        ("SET @@session.query_timeout = 600", "set"),
-        ("SET time_zone = 'Asia/Shanghai'", "set"),
-        ("SET query_mem_limit = 10 * 1024 * 1024 * 1024", "set"),
-        ("set sql_mode = 'PIPES_AS_CONCAT'", "set"),
-        ("SET enable_profile = true", "set"),
-        ("SET dynamic_overwrite = true", "set"),
-        ("SET @v1=1, @v2=2", "set"),
-        ("SET @threshold = 5", "set"),
-        ("SET NAMES utf8mb4", "set"),
-        ("SET TRANSACTION READ ONLY", "set"),
-        ("SET GLOBAL query_timeout = 600", None),
-        ("SET @@global.query_timeout = 600", None),
-        ("SELECT 1", None),
-        ("INSERT INTO t VALUES (1)", None),
-        ("USE analytics", None),
-        ("SET CATALOG default_catalog", None),
-        ("SELECT /*+ SET_VAR(query_timeout = 600) */ 1", None),
-        ("SET PASSWORD = PASSWORD('x')", None),
-    ],
-)
-def test_session_statement_kinds(sql, kind):
-    assert session_statement(_statement(sql)).kind == kind
-
-
-def test_setting_changes_keep_the_written_assignment_and_default_clears():
-    session = session_statement(
-        _statement("SET time_zone = 'Asia/Shanghai', @@session.query_timeout = 60, x = DEFAULT")
-    )
-    assert [(change.name, change.assignment) for change in session.settings] == [
-        ("time_zone", "time_zone = 'Asia/Shanghai'"),
-        ("query_timeout", "@@session.query_timeout = 60"),
-        ("x", None),
-    ]
-
-
-def test_user_variable_names_are_collected_once():
-    session = session_statement(_statement("SET @v1 = 1, @V1 = 2, @v2 = 'x'"))
-    assert session.user_variables == ("v1", "v2")
-
-
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "SET GLOBAL query_timeout = 600, query_mem_limit = 0",
-        "SET query_mem_limit = 0, GLOBAL query_timeout = 600",
-        "SET @@global.query_timeout = 600, @v = 1",
-    ],
-)
-def test_one_set_cannot_mix_global_and_session_items(sql):
-    with pytest.raises(CapabilityUnsupportedError) as error:
-        session_statement(_statement(sql))
-    assert str(error.value) == GLOBAL_AND_SESSION_MIXED
-
-
-# --- Redaction ----------------------------------------------------------------
-
-
-def test_user_variable_values_are_redacted_for_audit():
-    statement = _statement("SET @token = 'secret-value', @n = (SELECT 42), query_timeout = 5")
-    redacted = redact_user_variable_values(statement)
-    assert redacted == "SET @token = ?, @n = ?, query_timeout = 5"
-    assert "secret" not in redacted and "42" not in redacted
-    assert redact_user_variable_values(_statement("SET query_timeout = 5")) is None
-    assert redact_user_variable_text("SET @t = 'secret'") == "SET @t = ?"
-    assert redact_user_variable_text("SET @t = 'secret' garbage (") == "SET @... = ?"
-    assert redact_user_variable_text("SELECT 'secret'") == "SELECT 'secret'"
-
 
 # --- Held-connection runs -----------------------------------------------------
 
@@ -510,23 +407,6 @@ async def test_refusals_still_run_nothing(service, engine, sql):
 
 
 @pytest.mark.requires_gateway
-@pytest.mark.parametrize(
-    ("sql", "message"),
-    [
-        ("BEGIN; INSERT INTO t VALUES (1); ROLLBACK", TRANSACTIONS_UNAVAILABLE),
-        ("SET query_timeout = 5; SELECT 1", SESSION_SETTINGS_UNAVAILABLE),
-    ],
-)
-async def test_without_caller_credentials_session_statements_are_refused(
-    service, engine, sql, message
-):
-    results = await _run(service, sql, password="")
-    assert len(results) == 1
-    assert results[0].error == message and results[0].error_code == "capability_unsupported"
-    assert engine.log == [], "nothing may run before the refusal"
-
-
-@pytest.mark.requires_gateway
 async def test_tampered_state_is_dropped_not_applied(service, engine, store):
     state = WorksheetState("alice", "analyst", 1, settings={"x": "x = 1; DROP TABLE t"},
                            variables={"v": "(SELECT secret FROM t)"})
@@ -554,43 +434,6 @@ async def test_vertical_terminator_is_removed_and_marked(service, engine):
     results = await _run(service, "SELECT 1\\G SELECT 'a\\Gb'; SHOW PROCESSLIST\\G")
     assert _statements(engine) == ["SELECT 1", "SELECT 'a\\Gb'", "SHOW PROCESSLIST"]
     assert [r.vertical for r in results] == [True, False, True]
-
-
-# --- An engine whose sessions fix their role (LakeSpace) ----------------------------
-
-
-class FixedRoleSession:
-    """A LakeSpace-shaped session: one fixed role, statements run by the engine."""
-
-    is_engine_session = True
-
-    def __init__(self, role, refused=()):
-        self.role = role
-        self.refused = set(refused)
-        self.statements = []
-        self.confirmed = []
-
-    async def activate_role(self, requested_role, *, known_default_role=None):
-        from app.modules.access_control.role_activation import RoleActivationError
-
-        if requested_role != self.role:
-            raise RoleActivationError("This session's active role is fixed")
-        self.confirmed.append(requested_role)
-        return requested_role, None
-
-    @contextlib.asynccontextmanager
-    async def cursor(self, **_):
-        session = self
-
-        class Cursor:
-            async def execute(self, sql, args=None):
-                from app.core.exceptions import StarRocksError
-
-                if sql in session.refused:
-                    raise StarRocksError("SQL error: not supported (LAKESPACE_SYNTAX_ERROR)")
-                session.statements.append(sql)
-
-        yield Cursor()
 
 
 async def test_state_left_for_a_lakespace_script_is_cleared_with_a_notice(monkeypatch):

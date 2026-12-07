@@ -5,9 +5,6 @@ from datetime import datetime
 
 from app.core.security import decrypt_password, encrypt_password
 from app.modules.ml_engine.artifacts.store import ArtifactStore, ObjectArtifactStore
-from app.modules.query_autopilot.models import Enrollment, Scope
-from app.sql_frontend.autopilot import map_snapshot
-from app.sql_frontend.fingerprint import fingerprint
 
 MAX_PAYLOAD_BYTES = 262144
 
@@ -35,15 +32,3 @@ class PayloadStore:
 
     async def delete(self, reference: str) -> None:
         await asyncio.to_thread(self.store.delete, reference)
-
-
-def eligible_sample(sql: str, scope: Scope, enrollment: Enrollment) -> bool:
-    if not enrollment.enabled or not enrollment.replay_opt_in or scope != enrollment.scope:
-        return False
-    if not fingerprint(sql).replay_eligible:
-        return False
-    try:
-        map_snapshot(sql, enrollment.table_mapping, scope.database, enrollment.sandbox_database)
-        return True
-    except ValueError:
-        return False

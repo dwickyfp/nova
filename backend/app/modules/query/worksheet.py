@@ -167,8 +167,8 @@ async def run_worksheet(
                     SQL_SOURCE.reset(token)
             except Exception as error:
                 result = _refusal(str(error), getattr(error, "code", "execution_error"), stmt)
-            # A binary cell, such as GET's file content, is shown as the
-            # StarRocks path shows it: UTF-8 text when it is, else 0x hex.
+            # A binary cell, such as GET's file content, is shown as text:
+            # UTF-8 when it is, else 0x hex.
             if result.rows:
                 result.rows = _text_rows(result.rows)
             result.original_sql = (

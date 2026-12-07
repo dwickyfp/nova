@@ -1,18 +1,15 @@
 """Checks of draft SQL as the caller, without running it.
 
-On an engine that analyses statements (the LakeSpace engine, W5 R11) its own
-frontend parses, validates and binds the SQL on the caller's session, and
-the app parses nothing. Elsewhere the app's grammar checks the syntax and the
-engine plans one read statement as the caller.
+The engine's own frontend parses, validates and binds the SQL on the
+caller's session (W5 R11); the app parses nothing.
 """
 
 from __future__ import annotations
 
 import asyncio
-import re
 from typing import Any
 
-from app.common.sql_guard import redact_sql_credentials, split_sql_statements
+from app.common.sql_guard import redact_sql_credentials
 from app.modules.assistant.schemas import ToolClassification
 from app.modules.assistant.tools import ToolInvocation, ToolOutcome
 from app.sql_frontend.engine import current_engine
@@ -28,38 +25,6 @@ def _screen(sql: str) -> None:
     screened = sql.replace("'<temporary_password>'", "''")
     if redact_sql_credentials(screened) != screened:
         raise ValueError("Use placeholders instead of credentials in SQL drafts.")
-
-
-def check_sql(sql: str) -> list[dict[str, Any]]:
-    _screen(sql)
-    statements = split_sql_statements(sql)
-    if not 1 <= len(statements) <= MAX_STATEMENTS:
-        raise ValueError("Validate at most eight statements at once.")
-    checks = []
-    from app.sql_frontend.analysis.validation import validate_action
-    from app.sql_frontend.ast.builder import ast_builders
-    from app.sql_frontend.ast.statements import NativeStatement, StageAwareStatement
-    from app.sql_frontend.parser import parse_statement
-
-    for index, stmt in enumerate(statements, 1):
-        errors: list[str] = []
-        dialect = "StarRocks 4.1"
-        try:
-            parsed = parse_statement(stmt)
-            if type(parsed.statement_context).__name__ == "CreateWarehouseStatementContext":
-                raise ValueError("LakeSpace warehouse creation is not supported")
-            statement = ast_builders.build(parsed)
-            if isinstance(statement, StageAwareStatement):
-                dialect = "LakeSpace stage"
-            elif not isinstance(statement, NativeStatement):
-                validate_action(statement)
-                dialect = "LakeSpace " + type(statement).__name__.removesuffix("Statement")
-        except ValueError as exc:
-            errors = [str(exc)[:500]]
-        checks.append(
-            {"statement": index, "valid": not errors, "dialect": dialect, "errors": errors}
-        )
-    return checks
 
 
 class ValidateSQLTool:
@@ -111,17 +76,6 @@ class ValidateSQLTool:
         )
 
 
-_READ = re.compile(r"^\s*(?:SELECT|WITH)\b", re.IGNORECASE)
-#: A table function as a source (FILES(...), TABLE(...), ...): planning it can
-#: reach outside storage, so such SQL is never planned without consent.
-_TABLE_FUNCTION = re.compile(
-    r"(?:\bFROM|\bJOIN)\s*(?:LATERAL\s+)?[\w.`]+\s*\("
-    # A comma-joined source inside the FROM clause, before WHERE and the rest.
-    r"|(?:\bFROM|\bJOIN)\b(?:(?!\b(?:WHERE|GROUP|ORDER|HAVING|LIMIT|UNION)\b)[^;])*?,"
-    r"\s*(?:LATERAL\s+)?[\w.`]+\s*\((?![^()]*\bSELECT\b)"
-    r"|\b(?:FILES|TABLE)\s*\(",
-    re.IGNORECASE,
-)
 #: A planning check is bounded; a slow catalog only means "not verified".
 PLAN_TIMEOUT_SECONDS = 15.0
 

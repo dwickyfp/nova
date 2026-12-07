@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.sql_frontend.ast.statements import Statement
 from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 
@@ -41,6 +40,6 @@ class ExecutionContext:
     engine_session_prepared: bool = False
     transaction_active: bool = False
     binder: Any = field(default=None, repr=False)
-    statements: dict[int, Statement] = field(default_factory=dict, repr=False)
+    statements: dict[int, Any] = field(default_factory=dict, repr=False)
     validated: dict[int, Any] = field(default_factory=dict, repr=False)
     parameters: BoundParameters | None = field(default=None, repr=False)

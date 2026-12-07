@@ -31,7 +31,6 @@ from app.common.sql_guard import redact_sql_credentials
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 
 from .access import CallerView
-from .lineage import LineageRepository, lineage_repo
 from .links import ENTITY, SEMANTIC_VIEW, LinkRepository, link_repo
 from .metadata import MetadataRepository, metadata_repo
 from .metadata_schemas import (
@@ -89,12 +88,10 @@ class GovernanceService:
         self,
         securables: SecurableRepository | None = None,
         metadata: MetadataRepository | None = None,
-        lineage: LineageRepository | None = None,
         links: LinkRepository | None = None,
     ) -> None:
         self.securables = securables or securable_repo
         self.metadata = metadata or metadata_repo
-        self.edges = lineage or lineage_repo
         self.links = links or link_repo
 
     # ── Lookup ──────────────────────────────────────────────────

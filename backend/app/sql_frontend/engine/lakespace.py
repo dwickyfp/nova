@@ -75,7 +75,6 @@ if TYPE_CHECKING:
     from app.sql_frontend.engine.analysis import StatementAnalysis
     from app.sql_frontend.engine.capabilities import EngineCapabilities
     from app.sql_frontend.engine.port import EngineAdmin
-    from app.sql_frontend.execution.transactions import AuditCallback, TransactionRunner
     from app.sql_frontend.parameters import BoundParameters, ParameterSpec
 
 _T = TypeVar("_T")
@@ -1133,14 +1132,3 @@ class LakeSpaceEngine:
                 or any((c.data_type, c.nullable) != expected[c.name] for c in projected)):
             raise SemanticError("Source projection changed during inspection")
         return projected
-
-    def transaction_runner(
-        self,
-        open_session: Callable[[ExecutionContext], AbstractAsyncContextManager[Any]],
-        audit: AuditCallback,
-    ) -> TransactionRunner:
-        from app.sql_frontend.execution.transactions import TransactionRunner
-
-        # Never reached while ``sql_transactions`` is off: the planner refuses
-        # a composite transaction before it runs.
-        return TransactionRunner(open_session, audit)

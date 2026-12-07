@@ -1,4 +1,4 @@
-"""Query execution against StarRocks — user-scoped and system-scoped.
+"""Query execution as the caller on the LakeSpace engine, and its result type.
 
 ``executed_sql`` is the one field that carries the statement LakeSpace actually ran —
 post ``@stage`` → ``FILES()`` translation, with real storage credentials
@@ -15,40 +15,17 @@ from __future__ import annotations
 
 import asyncio
 import re
-import time
 from collections.abc import Mapping
-from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
-import asyncmy
-import asyncmy.cursors
-from asyncmy.constants import FIELD_TYPE
-
-from app.common.identifiers import check_identifier
 from app.common.sql_guard import redact_sql_credentials
 from app.core.exceptions import StarRocksError
 from app.modules.query.provenance import current_dataset_query
-from app.sql_frontend.parameters import BoundParameters, driver_parameters
+from app.sql_frontend.parameters import BoundParameters
 
 if TYPE_CHECKING:
     from app.sql_frontend.engine.port import EngineSession
-
-
-def _decode_result_rows(cursor, raw_rows):
-    fields = cursor._result.fields
-    rows = []
-    for row in raw_rows:
-        values = list(row.values()) if isinstance(row, Mapping) else list(row)
-        for index, value in enumerate(values):
-            field = fields[index]
-            if isinstance(value, bytes) and (
-                field.charsetnr != 63 or field.type_code == FIELD_TYPE.JSON
-            ):
-                with suppress(UnicodeDecodeError):
-                    values[index] = value.decode("utf-8")
-        rows.append(values)
-    return rows
 
 
 def _text_value(value):
@@ -69,10 +46,6 @@ def _text_rows(raw_rows) -> list[list]:
     ]
 
 
-#: Rows fetched per round trip when a result is streamed to a row sink.
-_STREAM_BATCH_ROWS = 1000
-
-
 class RowSink(Protocol):
     """Receives a result set as it arrives instead of after it is complete."""
 
@@ -81,51 +54,6 @@ class RowSink(Protocol):
     async def rows(self, rows: list[list]) -> None: ...
 
 
-async def _stream_result(
-    cur,
-    session: EngineSession,
-    sink: RowSink,
-    result: QueryResult,
-    raw_text: bool,
-    *,
-    row_limit: int | None = None,
-) -> None:
-    try:
-        if row_limit is not None and (type(row_limit) is not int or not 1 <= row_limit <= 100_000):
-            raise ValueError("Invalid streaming result limit")
-        batch_rows = getattr(sink, "fetch_batch_rows", _STREAM_BATCH_ROWS)
-        if type(batch_rows) is not int or not 1 <= batch_rows <= _STREAM_BATCH_ROWS:
-            raise ValueError("Invalid streaming batch size")
-        await sink.begin(result.columns, result.column_types)
-        while batch := await cur.fetchmany(
-            min(batch_rows, row_limit - result.row_count + 1)
-            if row_limit is not None else batch_rows
-        ):
-            if row_limit is not None and result.row_count + len(batch) > row_limit:
-                raise StarRocksError("Bound query exceeded its streaming result limit")
-            rows = _decode_result_rows(cur, batch) if raw_text else _text_rows(batch)
-            result.row_count += len(rows)
-            await sink.rows(rows)
-        result.streamed = True
-    except BaseException:
-        # Discard before SSCursor.__aexit__ can drain an interrupted result.
-        # The sink may refuse a byte budget or the caller may cancel its request.
-        result_set = getattr(cur, "_result", None)
-        if result_set is not None:
-            # asyncmy 0.2.11 otherwise drains from the now-closed reader and
-            # replaces the original refusal/cancellation with AttributeError.
-            result_set.unbuffered_active = False
-            result_set.has_next = False
-            result_set.connection = None
-        cur.connection = None
-        session.discard()
-        raise
-
-
-#: StarRocks reports planning and execution limits with the generic code 1064,
-#: the same code as an analysis error. These messages say the engine ran out of
-#: planning time, query time or memory, or had no backend to run on: the
-#: statement was not refused, and the same request can succeed when load drops.
 ER_UNKNOWN_ERROR = 1064
 _OVERLOAD = re.compile(
     r"planner use long time|exceeded time limit|query timeout|timeout by txn manager"
@@ -133,29 +61,6 @@ _OVERLOAD = re.compile(
     r"|backend node not found|no scannode backend available",
     re.IGNORECASE,
 )
-
-
-def _starrocks_error(exc: Exception) -> StarRocksError:
-    """Translate a driver error, keeping the engine's own error number.
-
-    A server-side failure (an analysis error, an unknown table, a refused
-    privilege) is reported by its engine message and code. Codes 2000-2999 are
-    the client library's own (lost connection, server gone away), which keep
-    the connection-error wording. Every driver class is covered: the engine
-    reports a filtered insert as an ``InternalError`` and a constraint failure as
-    an ``IntegrityError``, and those must not reach callers in the driver's raw
-    ``(code, 'message')`` form.
-    """
-    code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else None
-    if code is not None and not 2000 <= code < 3000:
-        detail = exc.args[1] if len(exc.args) > 1 else ""
-        return StarRocksError(
-            f"SQL error: ({code}) {detail}", engine_code=code,
-            overloaded=code == ER_UNKNOWN_ERROR and bool(_OVERLOAD.search(str(detail))),
-        )
-    if isinstance(exc, asyncmy.errors.OperationalError):
-        return StarRocksError(f"Connection error: {exc}")
-    return StarRocksError(f"SQL error: {exc}")
 
 
 @dataclass
@@ -249,12 +154,6 @@ class QueryResult:
         return self.error is None
 
 
-def _worksheet_connection(connected: Any) -> bool:
-    from app.modules.query.worksheet_session import is_worksheet_connection
-
-    return is_worksheet_connection(connected)
-
-
 def _runs_its_own_statements(session: Any) -> bool:
     """A LakeSpace engine session, which executes statements itself.
 
@@ -262,6 +161,11 @@ def _runs_its_own_statements(session: Any) -> bool:
     every attribute.
     """
     return getattr(session, "is_engine_session", False) is True
+
+
+def _require_engine_session(session: Any) -> None:
+    if not _runs_its_own_statements(session):
+        raise StarRocksError("This session cannot run statements on the LakeSpace engine")
 
 
 def _worker_session(connected: Any, username: str) -> bool:
@@ -292,13 +196,9 @@ class QueryRepository:
         """Execute SQL as an authenticated user (RBAC-respecting).
 
         ``connected`` lets a caller supply an engine session that is **already
-        authenticated** instead of one this method opens from ``username`` and
-        ``password``. The MySQL proxy needs this: it authenticates by relaying
-        StarRocks' own challenge (see ``app/proxy/auth.py``), so it holds a live
-        authenticated socket and never a plaintext password to hand this
-        method. Nothing else changes — the statement still runs as the user
-        whose credentials opened the connection, so RBAC is whatever StarRocks
-        granted that session.
+        authenticated** instead of one this method opens for ``username``. The
+        MySQL proxy holds the client's gateway session this way. The statement
+        still runs as the user that session signed in, under ``role``.
 
         ``database`` is selected after ``SET ROLE`` on either connection path.
         A user may have access through a non-default role, so selecting the
@@ -315,7 +215,6 @@ class QueryRepository:
             raise StarRocksError("Bound queries require a managed session")
         if current_dataset_query() is not None and client_socket:
             raise StarRocksError("Dataset queries require a managed session")
-        start = time.monotonic()
         if connected is not None:
             # Suspend before touching the shared socket. Planning first drives
             # its coroutine without an event loop and abandons it at the first
@@ -323,235 +222,19 @@ class QueryRepository:
             # by then would leave its reply unread on the client's engine
             # session, and every later statement would read the wrong packets.
             await asyncio.sleep(0)
-            if _runs_its_own_statements(connected):
-                return await connected.execute(
-                    sql, role=role, database=database, max_rows=max_rows,
-                    row_sink=row_sink, parameters=parameters,
-                )
-            return await self._execute_on(
-                connected,
-                sql,
-                role=role,
-                database=database,
-                max_rows=max_rows,
-                start=start,
-                session_prepared=session_prepared,
-                # A MySQL client gets wire values; a worksheet run that holds
-                # its connection gets the same JSON values as a pooled run.
-                binary_results=not _worksheet_connection(connected),
-                row_sink=row_sink,
-                parameters=parameters,
+            _require_engine_session(connected)
+            return await connected.execute(
+                sql, role=role, database=database, max_rows=max_rows,
+                row_sink=row_sink, parameters=parameters,
             )
-        try:
-            from app.sql_frontend.engine import current_engine
+        from app.sql_frontend.engine import current_engine
 
-            async with current_engine().connect_as_caller(username, password) as session:
-                if _runs_its_own_statements(session):
-                    return await session.execute(
-                        sql, role=role, database=database, max_rows=max_rows,
-                        row_sink=row_sink, parameters=parameters,
-                    )
-                return await self._execute_on(
-                    session,
-                    sql,
-                    role=role,
-                    database=database,
-                    max_rows=max_rows,
-                    start=start,
-                    row_sink=row_sink,
-                    parameters=parameters,
-                )
-        except asyncmy.errors.DatabaseError as e:
-            raise _starrocks_error(e) from e
-
-    @staticmethod
-    async def _execute_on(
-        conn: EngineSession,
-        sql: str,
-        *,
-        role: str | None,
-        max_rows: int | None,
-        start: float,
-        database: str | None = None,
-        session_prepared: bool = False,
-        binary_results: bool = False,
-        row_sink: RowSink | None = None,
-        parameters: BoundParameters | None = None,
-    ) -> QueryResult:
-        from app.modules.query_autopilot.telemetry import EXECUTION, collector
-        from app.sql_frontend.session_functions import CORRELATION_SESSION, preserve_last_query_id
-
-        identity = EXECUTION.get()
-        session = CORRELATION_SESSION.get()
-        wire_sql, labels = preserve_last_query_id(sql, session)
-        arguments = None
-        if parameters is not None:
-            from app.core.database import configured_timezone
-            from app.sql_frontend.parser import run_sql_cpu
-
-            wire_sql, arguments = await run_sql_cpu(
-                len(wire_sql), driver_parameters, wire_sql, parameters, configured_timezone()
+        async with current_engine().connect_as_caller(username, password) as session:
+            _require_engine_session(session)
+            return await session.execute(
+                sql, role=role, database=database, max_rows=max_rows,
+                row_sink=row_sink, parameters=parameters,
             )
-        private_query = current_dataset_query() is not None
-        restore_profile = False
-        try:
-            if (
-                identity is not None and identity.capture_profile
-                and parameters is None and not private_query
-            ):
-                try:
-                    async with conn.cursor() as setup:
-                        await setup.execute("SELECT @@enable_profile")
-                        previous = await setup.fetchone()
-                        enabled = (
-                            next(iter(previous.values()))
-                            if isinstance(previous, Mapping)
-                            else previous[0]
-                        )
-                        if not bool(int(enabled)):
-                            # Mark before the write: an uncertain SET still needs restoration.
-                            restore_profile = True
-                            await setup.execute("SET enable_profile = true")
-                        identity.profile_enabled = True
-                except Exception:
-                    identity.profile_enabled = False
-
-            # A streamed result is read as tuples: one dict per row is the
-            # largest per-row cost on that path, and the sink needs positions only.
-            # A bounded result streams too, so only ``max_rows + 1`` rows are read.
-            with conn.wire_values(binary_results) as raw_text:
-                async with conn.cursor(
-                    streaming=row_sink is not None or bool(max_rows), dicts=row_sink is None
-                ) as cur:
-                    if role and not session_prepared:
-                        await cur.execute(f"SET ROLE {check_identifier(role, field='role')}")
-                    if database and not session_prepared:
-                        await conn.select_database(database)
-                    if parameters is not None or private_query:
-                        # Private inputs must not enter an engine profile, even if an
-                        # operator enabled profiling globally after process startup.
-                        await cur.execute("SET enable_profile = false")
-                        if identity is not None:
-                            identity.profile_enabled = False
-                    submitted = time.monotonic()
-                    if arguments is None:
-                        await cur.execute(wire_sql)
-                    else:
-                        await cur.execute(wire_sql, arguments)
-                    fetched = time.monotonic()
-                    result = QueryResult(executed_sql=sql)
-                    if cur.description:
-                        result.columns = [
-                            labels.get(i, desc[0]) for i, desc in enumerate(cur.description)
-                        ]
-                        result.column_types = tuple(
-                            str((desc[1], desc[4], desc[5])) for desc in cur.description
-                        )
-                        if row_sink is not None:
-                            await _stream_result(
-                                cur, conn, row_sink, result, raw_text,
-                                row_limit=max_rows if parameters is not None else None,
-                            )
-                            raw_rows = None
-                        else:
-                            raw_rows = (
-                                await cur.fetchmany(max_rows + 1)
-                                if max_rows
-                                else await cur.fetchall()
-                            )
-                        if raw_rows is not None:
-                            result.truncated = bool(max_rows and len(raw_rows) > max_rows)
-                            if max_rows:
-                                raw_rows = raw_rows[:max_rows]
-                            result.rows = (
-                                _decode_result_rows(cur, raw_rows)
-                                if raw_text
-                                else _text_rows(raw_rows)
-                            )
-                            result.row_count = len(result.rows)
-                    else:
-                        result.affected_rows = cur.rowcount
-            result.fetch_ms = (time.monotonic() - fetched) * 1000
-            # Closing an unbuffered cursor drains the wire before asking the same
-            # authenticated session for its engine identity.
-            result.elapsed_ms = round((time.monotonic() - start) * 1000, 2)
-            result.engine_roundtrip_ms = (time.monotonic() - submitted) * 1000
-            if identity is not None:
-                identity.engine_roundtrip_ms += result.engine_roundtrip_ms
-                identity.fetch_ms += result.fetch_ms
-            from app.modules.query_autopilot.telemetry import PURPOSE
-
-            # One more round trip, so only when something reads the engine id:
-            # an experiment or diagnostic run, a captured profile, or a workload
-            # observation this process will persist (never a private dataset
-            # query). Audit rows carry the ids when they exist.
-            correlate = identity is not None and (
-                PURPOSE.get() != "workload"
-                or identity.profile_enabled
-                or (collector.collects_workload() and not private_query)
-            )
-            if identity is not None and correlate:
-                try:
-                    async with conn.cursor(dicts=True) as correlation:
-                        identity.scope_checked = True
-                        await correlation.execute(
-                            "SELECT LAST_QUERY_ID() AS nova_engine_query_id, "
-                            "CATALOG() AS nova_catalog, DATABASE() AS nova_database"
-                        )
-                        row = await correlation.fetchone()
-                        if isinstance(row, Mapping):
-                            catalog = row.get("nova_catalog")
-                            database_context = row.get("nova_database")
-                            if isinstance(catalog, str) and catalog:
-                                identity.catalog = catalog
-                                identity.database = (
-                                    database_context if isinstance(database_context, str) else None
-                                )
-                        value = (
-                            row.get("nova_engine_query_id") if isinstance(row, Mapping) else row[0]
-                        )
-                        from uuid import UUID
-
-                        engine_id = str(UUID(str(value)))
-                        identity.query_ids.append(engine_id)
-                        result.engine_query_ids = [engine_id]
-                        result.correlation_status = "available"
-                        if session is not None:
-                            session.last_query_id = engine_id
-                            session.instrumented = True
-                except Exception:
-                    # Never retry the user's statement because telemetry failed.
-                    if session is not None:
-                        session.last_query_id = None
-                        session.instrumented = True
-            elif session is not None:
-                session.instrumented = False
-            result.redact_metadata()
-            return result
-        except asyncio.CancelledError:
-            conn.discard()
-            raise
-        except asyncmy.errors.DatabaseError as e:
-            if parameters is not None or private_query:
-                translated = _starrocks_error(e)
-                raise StarRocksError(
-                    "Dataset query execution failed"
-                    if private_query else "Bound query execution failed",
-                    engine_code=translated.engine_code, overloaded=translated.overloaded,
-                ) from None
-            raise _starrocks_error(e) from e
-        finally:
-            if restore_profile:
-                try:
-                    async with conn.cursor() as cleanup:
-                        await cleanup.execute("SET enable_profile = false")
-                except Exception:
-                    # A session whose setting cannot be restored must not be reused.
-                    conn.discard()
-
-    @staticmethod
-    async def _set_role(cur: asyncmy.cursors.DictCursor, role: str) -> None:
-        await cur.execute(f"SET ROLE {check_identifier(role, field='role')}")
 
 
 query_repo = QueryRepository()

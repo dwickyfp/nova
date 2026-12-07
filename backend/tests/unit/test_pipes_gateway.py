@@ -374,12 +374,3 @@ async def test_the_worker_refuses_a_pipe_load_on_the_gateway(engine, monkeypatch
     [(state, details)] = finalized
     assert state == NodeState.FAILED
     assert "CREATE PIPE ... AS COPY INTO" in details["error"]
-
-
-async def test_worksheet_pipe_statements_are_refused_on_the_gateway(engine) -> None:
-    from app.sql_frontend.errors import CapabilityUnsupportedError
-    from app.sql_frontend.execution.adapters import FeatureAdapters
-
-    adapters = object.__new__(FeatureAdapters)
-    with pytest.raises(CapabilityUnsupportedError, match="gateway"):
-        await adapters.pipe_statement(SimpleNamespace(), SimpleNamespace())

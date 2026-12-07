@@ -528,20 +528,6 @@ def test_arrow_types_read_as_sql_types(arrow, sql) -> None:
     assert lakespace._sql_type(arrow) == sql
 
 
-def test_the_binder_catalog_comes_from_the_current_engine(monkeypatch) -> None:
-    from unittest.mock import MagicMock
-
-    from app.modules.query import service
-    from app.sql_frontend.context import ExecutionContext
-    from app.sql_frontend.engine import selection
-
-    context = ExecutionContext(username="alice")
-    other = MagicMock()
-    monkeypatch.setattr(selection, "_ENGINE", other)
-    assert service._engine_catalog(MagicMock(), context, lambda: "") is \
-        other.catalog.return_value
-
-
 async def test_a_refused_assertion_reads_as_an_engine_refusal(server, client) -> None:
     from app.sql_frontend.engine.gateway import GatewaySignInRefused
 

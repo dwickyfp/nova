@@ -39,7 +39,7 @@ def validated_write_sql(arguments: dict[str, Any]) -> str:
             raise ValueError("This statement is not supported by the SQL write tool.")
         if re.match(r"SET\s+ROLE\b", statement, re.I):
             raise ValueError("Use query_execute for a standalone session role change.")
-        guard_user_statement(statement, confirm_destructive=True)
+        guard_user_statement(statement)
     return sql
 
 

@@ -256,8 +256,8 @@ def no_app_grammar(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("the app grammar is not consulted on the LakeSpace engine")
 
-    monkeypatch.setattr(policy, "classify_statements", refuse)
-    monkeypatch.setattr(policy, "is_read_only_statement", refuse)
+    monkeypatch.setattr(policy, "classify_statements", refuse, raising=False)
+    monkeypatch.setattr(policy, "is_read_only_statement", refuse, raising=False)
 
 
 async def test_semantic_tools_classify_as_the_caller_on_the_engine(monkeypatch, no_app_grammar):

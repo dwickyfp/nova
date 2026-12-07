@@ -9,7 +9,6 @@ from app.modules.query_autopilot.jobs import exclusive
 from app.modules.query_autopilot.models import Evidence, utcnow
 from app.modules.query_autopilot.profile import analyzed_profile_summary, profile_summary
 from app.modules.query_autopilot.statistics_evidence import statistics_summary
-from app.sql_frontend.autopilot import deterministic_order
 from tests.unit.query_autopilot.test_service import MemoryRepository
 from tests.unit.single_engine import starrocks_path
 
@@ -139,17 +138,6 @@ def test_statistics_missing_health_and_growth_are_distinct():
         "statistics_stale": True,
         "table_growth_ratio": 5,
     }
-
-
-def test_order_proof_rejects_ambiguous_ties_without_guessing():
-    assert deterministic_order(
-        "SELECT id, value FROM t ORDER BY id", ["id", "value"], [[1, "a"], [2, "b"]]
-    )
-    assert not deterministic_order("SELECT id FROM t", ["id"], [[1]])
-    with pytest.raises(ValueError, match="ties"):
-        deterministic_order(
-            "SELECT id, value FROM t ORDER BY id", ["id", "value"], [[1, "a"], [1, "b"]]
-        )
 
 
 class Redis:

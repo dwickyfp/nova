@@ -94,11 +94,10 @@ def test_an_unreadable_ca_file_is_refused(tmp_path) -> None:
 
 
 @pytest.mark.requires_gateway
-def test_a_bad_nova_configuration_never_falls_back_to_starrocks(monkeypatch) -> None:
+def test_a_bad_gateway_configuration_is_never_cached(monkeypatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(selection, "_ENGINE", None)
-    monkeypatch.setattr(settings, "LAKESPACE_ENGINE", "nova")
     monkeypatch.setattr(settings, "LAKESPACE_GATEWAY_LOCATION", "")
     for _ in range(2):  # a failed build is not cached as an engine
         with pytest.raises(EngineConfigurationError):

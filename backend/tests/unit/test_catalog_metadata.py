@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.core import database as core_database
 from app.core.deps import get_current_user
-from app.modules.catalog import access, governance, lineage, links, metadata, securables
+from app.modules.catalog import access, governance, links, metadata, securables
 from app.modules.catalog.governance import (
     GovernanceService,
     MetadataDenied,
@@ -286,7 +286,7 @@ def _service(rows=None, edges=(), link_rows=()):
         rows if rows is not None
         else [ORDERS, EMAIL, ORDER_ID, PAYROLL, SALARY, GONE, GONE_EMAIL, LAKE_EVENTS]
     )
-    return GovernanceService(store, MemoryMetadata(), MemoryEdges(edges), MemoryLinks(link_rows))
+    return GovernanceService(store, MemoryMetadata(), MemoryLinks(link_rows))
 
 
 # ── Securable ids and the registry ───────────────────────────────────────
@@ -675,64 +675,6 @@ async def test_lineage_to_an_unsynced_relation_uses_its_recorded_name(engine, au
     finally:
         ENGINE["marketing"]["default_catalog"]["sales"].discard("orders_copy")
     assert governance._unregistered("x", "no-dots") is None
-
-
-def _audit_rows(*statements):
-    return {"rows": [[f"q{i}", T0, database, sql] for i, (database, sql) in
-                     enumerate(statements)]}
-
-
-async def test_lineage_harvest_records_edges_and_a_watermark(monkeypatch):
-    stored = {}
-    runs = []
-
-    class Repo:
-        async def watermark(self):
-            return None
-
-        async def existing(self, ids):
-            return {}
-
-        async def upsert(self, edges):
-            stored.update({edge["id"]: edge for edge in edges})
-
-    async def statements(since):
-        return _audit_rows(
-            ("sales", "INSERT INTO rollup SELECT region, count(*) FROM orders GROUP BY region"),
-            ("sales", "INSERT INTO rollup SELECT * FROM orders"),
-            (None, "INSERT INTO sales.t VALUES (1)"),
-            ("sales", "CREATE VIEW v AS WITH x AS (SELECT * FROM lake.web.events) "
-                      "SELECT * FROM x"),
-        )["rows"]
-
-    Repo.statements = staticmethod(statements)
-    from app.modules.catalog import repository
-
-    monkeypatch.setattr(repository.catalog_repo, "write_sync_run",
-                        AsyncMock(side_effect=lambda run: runs.append(run)))
-    run = await lineage.harvest_lineage(Repo())
-    assert run["status"] == "ok" and run["counts"]["edges"] == 2
-    assert run["catalog_name"] == lineage.LINEAGE_RUN and run["counts"]["watermark"]
-    targets = {(e["source_name"], e["target_name"], e["statement_kind"]) for e in stored.values()}
-    assert targets == {
-        ("default_catalog.sales.orders", "default_catalog.sales.rollup", "insert"),
-        ("lake.web.events", "default_catalog.sales.v", "create_view"),
-    }
-    edge = next(iter(stored.values()))
-    assert set(edge) == set(lineage._COLUMNS)
-
-
-async def test_a_failed_lineage_pass_is_recorded_and_redacted(monkeypatch):
-    class Repo:
-        async def watermark(self):
-            return T0
-
-    Repo.statements = AsyncMock(side_effect=RuntimeError("password='x1' broke"))
-    from app.modules.catalog import repository
-
-    monkeypatch.setattr(repository.catalog_repo, "write_sync_run", AsyncMock())
-    run = await lineage.harvest_lineage(Repo())
-    assert run["status"] == "error" and "x1" not in run["error"]
 
 
 # ── Links from Semantic Views and entities ───────────────────────────────

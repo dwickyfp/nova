@@ -1,10 +1,7 @@
 """Read semantic expressions: their columns and outermost aggregates.
 
-On the LakeSpace engine the gateway's grammar answers (``AnalyzeExpressions``,
-asked as the syntax analysis service and cached per process, W5 R11). On
-StarRocks the app's grammar answers until it is removed at W5 step 11. Both
-give the same ``ExpressionStructure``; nothing here falls back from one to the
-other.
+The LakeSpace engine's grammar answers (``AnalyzeExpressions``, through
+``app.sql_frontend.engine.syntax``).
 """
 
 from __future__ import annotations
@@ -15,8 +12,11 @@ from typing import Any
 from app.modules.agents.semantic.planning import SemanticPlanError
 
 _INVALID = "Invalid or unbounded semantic expression."
+
 _REFUSED = "Subqueries, variables, and windows are not semantic expressions."
+
 _COMMENT = "Comments are not allowed in semantic expressions."
+
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class ExpressionColumn:
     #: Character offsets into the expression, end exclusive.
     start: int
     end: int
+
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class ExpressionAggregate:
     terms: tuple[str, ...]
 
 
+
 @dataclass(frozen=True)
 class ExpressionStructure:
     columns: tuple[ExpressionColumn, ...]
@@ -48,6 +50,7 @@ class ExpressionStructure:
     aggregates: tuple[ExpressionAggregate, ...]
     #: The expression is one aggregate call.
     whole: bool
+
 
 
 def quote_identifier(value: str) -> str:
@@ -60,6 +63,7 @@ def quote_identifier(value: str) -> str:
     return "`" + value + "`"
 
 
+
 def quote_source(value: str) -> str:
     parts = value.split(".")
     if not 1 <= len(parts) <= 3:
@@ -67,11 +71,13 @@ def quote_source(value: str) -> str:
     return ".".join(quote_identifier(part) for part in parts)
 
 
+
 def parse_expression(value: str) -> ExpressionStructure:
     """The structure of a semantic expression; ``SemanticPlanError`` when it is not one."""
     if not value.strip() or len(value) > 16000:
         raise SemanticPlanError("Semantic expression is empty or too large.")
     return _gateway_structure(value)
+
 
 
 def _gateway_structure(value: str) -> ExpressionStructure:
@@ -103,73 +109,6 @@ def _gateway_structure(value: str) -> ExpressionStructure:
     )
 
 
-def _additive_terms(expression: Any) -> list:
-    """The top-level ``+``/``-`` operands of an expression, left to right."""
-    from app.sql_dialect.grammar import StarRocksParser
-
-    node = expression
-    # Unwrap the single-child wrappers the grammar puts around a value expression.
-    while (
-        not isinstance(node, StarRocksParser.ArithmeticBinaryContext)
-        and len(getattr(node, "children", None) or []) == 1
-    ):
-        node = node.children[0]
-    if not isinstance(node, StarRocksParser.ArithmeticBinaryContext):
-        return []
-    operator = getattr(getattr(node, "operator", None), "text", "")
-    if operator not in {"+", "-"}:
-        return []
-    return [*(_additive_terms(node.left) or [node.left]), node.right]
-
-
-def _parse_tree(value: str) -> Any:
-    from antlr4 import CommonTokenStream, Token
-
-    from app.modules.query.dialect.parser import (
-        CaseInsensitiveInputStream,
-        _RecordingErrorListener,
-    )
-    from app.sql_dialect.grammar import StarRocksLexer, StarRocksParser
-
-    listener = _RecordingErrorListener()
-    lexer = StarRocksLexer(CaseInsensitiveInputStream(value))
-    lexer.removeErrorListeners()
-    lexer.addErrorListener(listener)
-    stream = CommonTokenStream(lexer)
-    parser = StarRocksParser(stream)
-    parser.removeErrorListeners()
-    parser.addErrorListener(listener)
-    tree = parser.expression()
-    stream.fill()
-    if any(
-        token.type
-        in {
-            StarRocksLexer.SIMPLE_COMMENT,
-            StarRocksLexer.BRACKETED_COMMENT,
-            StarRocksLexer.OPTIMIZER_HINT,
-        }
-        for token in stream.tokens
-    ):
-        raise SemanticPlanError(_COMMENT)
-    if listener.errors or stream.LA(1) != Token.EOF:
-        raise SemanticPlanError(_INVALID)
-    for node in walk(tree):
-        if type(node).__name__ in {
-            "SubqueryContext",
-            "QueryRelationContext",
-            "UserVariableContext",
-            "SystemVariableContext",
-            "OverContext",
-        }:
-            raise SemanticPlanError(_REFUSED)
-    return tree
-
-
-def walk(node: Any) -> Any:
-    yield node
-    for child in getattr(node, "children", ()) or ():
-        yield from walk(child)
-
 
 def qualify_expression(value: str, dataset: str, model: Any = None) -> str:
     structure = parse_expression(value)
@@ -194,6 +133,7 @@ def qualify_expression(value: str, dataset: str, model: Any = None) -> str:
     for start, end, replacement in sorted(set(replacements), reverse=True):
         value = value[:start] + replacement + value[end:]
     return value
+
 
 
 def referenced_datasets(value: str, default: str) -> set[str]:

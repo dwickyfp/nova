@@ -9,7 +9,20 @@ from datetime import datetime
 
 from app.common.identifiers import check_identifier
 from app.modules.query_autopilot.models import ActionKind, Candidate, Scope, digest
-from app.sql_frontend.autopilot import quote_path
+
+
+def quote_path(path: str) -> str:
+    """Backtick-quote a ``[catalog.]database.table`` path of checked identifiers."""
+    parts = path.split(".")
+    if len(parts) not in {1, 2, 3}:
+        raise ValueError("Expected a qualified table identifier")
+    names = []
+    for part in parts:
+        part = part.strip()
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in {'"', "`"}:
+            part = part[1:-1]
+        names.append(check_identifier(part, field="table"))
+    return ".".join(f"`{name}`" for name in names)
 
 
 def object_name(candidate: Candidate) -> str:

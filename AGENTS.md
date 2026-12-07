@@ -136,7 +136,8 @@ requires verification/reconciliation, not automatic replay of a mutation.
   authorization engine, scheduler, semantic execution path or inference loop
   unless the task explicitly replaces that architecture.
 - LakeSpace owns SQL syntax, binding, policy and routing; the LakeSpace engine
-  (`engine/`, served by `lakespace-gateway`) owns physical planning/execution. New syntax goes through `backend/app/sql_frontend/`.
+  (`engine/`, served by `lakespace-gateway`) owns physical planning/execution. New syntax goes through the engine's SQL
+  frontend (`engine/crates/lakespace-sql`); the app has no SQL grammar.
   Keep plans credential-free; authorize stages before resolving secrets.
   Unsupported managed syntax fails explicitly rather than passing through.
 - Studio runs one selected agent through `backend/app/modules/assistant/`.

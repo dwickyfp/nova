@@ -90,10 +90,8 @@ from app.proxy.session import (
     activate_client_role,
     bind_placeholders,
     connect_database,
-    parse_prepared_statement,
     placeholder_spans,
     quote_database_target,
-    split_statements,
     sql_literal,
 )
 from app.proxy.tls_stream import TLSStream
@@ -863,16 +861,8 @@ class ProxyConnection:
                 await self._write_error(1064, "A prepared statement requires one valid statement")
                 return
         else:
-            if len(split_statements(sql)) != 1 or parse_prepared_statement(sql) is not None:
-                await self._write_error(1064, "A prepared statement holds exactly one statement")
-                return
-            try:
-                from app.sql_frontend.parser import parse_statement_async
-
-                await parse_statement_async(sql)
-            except ValueError as exc:
-                await self._write_error(1064, str(exc))
-                return
+            await self._write_error(1064, "The engine could not check the prepared statement")
+            return
         try:
             columns = await self._describe_prepared(sql, num_params)
         except PrepareRefused as refused:

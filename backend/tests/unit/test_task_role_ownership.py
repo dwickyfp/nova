@@ -5,17 +5,10 @@ from fastapi import HTTPException
 
 from app.modules.task_orchestration import router
 from app.modules.task_orchestration.dag import GraphState
-from app.modules.task_orchestration.ddl import parse_create_task
-from app.modules.task_orchestration.lowering import TaskLoweringError, persist_lowered_task
 from app.modules.task_orchestration.worker import GraphRunJob, GraphRunWorker
-from tests.unit.test_task_ddl_lowering import FakeLoweringRepository
 from tests.unit.test_task_orchestration_api import FakeRepository, make_client
-from tests.unit.test_task_orchestration_worker import (
-    FakeRepository as WorkerRepository,
-)
-from tests.unit.test_task_orchestration_worker import (
-    RecordingExecutor,
-)
+from tests.unit.test_task_orchestration_worker import FakeRepository as WorkerRepository
+from tests.unit.test_task_orchestration_worker import RecordingExecutor
 
 
 def caller(name="bob", role="analyst"):
@@ -135,25 +128,3 @@ async def test_queued_run_rechecks_ownership_and_service_binding(monkeypatch, ch
     )
     assert executor.submissions == []
     assert any(row["error_message"] for row in repo.task_runs.values())
-
-
-@pytest.mark.parametrize("parent_role", ["analyst", "other", None])
-async def test_dependency_requires_same_role_before_metadata_write(monkeypatch, parent_role):
-    repo = FakeLoweringRepository()
-    monkeypatch.setattr(
-        "app.modules.task_orchestration.lowering.task_orchestration_repository", repo
-    )
-    parent = parse_create_task(
-        "CREATE TASK db1.default.parent AS INSERT INTO t SELECT 1", timezone="UTC"
-    )
-    await persist_lowered_task(parent, created_by="alice", owner_role=parent_role)
-    child = parse_create_task(
-        "CREATE TASK db1.default.child AFTER parent AS INSERT INTO t SELECT 2", timezone="UTC"
-    )
-    if parent_role == "analyst":
-        await persist_lowered_task(child, created_by="bob", owner_role="analyst")
-        assert len(repo.tasks) == 2
-    else:
-        with pytest.raises(TaskLoweringError, match="owner role"):
-            await persist_lowered_task(child, created_by="bob", owner_role="analyst")
-        assert len(repo.tasks) == 1 and repo.edges == []

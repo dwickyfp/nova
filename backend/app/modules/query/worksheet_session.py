@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.security import decrypt_password, encrypt_password
-from app.sql_frontend.session import SessionStatement
 
 logger = logging.getLogger(__name__)
 MAX_STATE_BYTES = 262_144
@@ -219,13 +218,6 @@ _SAFE_LITERAL = re.compile(
     r"|unhex\('[0-9a-f]*'\))",
     re.DOTALL,
 )
-
-
-def _record(state: WorksheetState, session: SessionStatement) -> None:
-    for change in session.settings:
-        state.settings.pop(change.name, None)
-        if change.assignment is not None:
-            state.settings[change.name] = change.assignment
 
 
 async def _rollback(connection: Any) -> str:

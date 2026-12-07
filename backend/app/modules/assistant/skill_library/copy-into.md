@@ -1,54 +1,77 @@
 ---
 name: copy-into
 title: Load data from a stage
-summary: Load, list and export stage files using the exact LakeSpace lowering forms and current export guard.
-triggers: copy into, load, ingest, export, unload, import data, muat data, ekspor
-source: docs/sql_docs/08-native-starrocks-sql.md, docs/sql_docs/02-stage-queries.md
+summary: Load stage files into a table with COPY INTO, list and remove stage files, and unload query results to a stage.
+triggers: copy into, load, ingest, export, unload, import data, muat data, ekspor, list stage, remove files
+source: docs/architecture/native-engine/grammar/pipelines.md
 ---
 
 # Skill: copy-into
 
-LakeSpace replaces `@stage` with a credential-injected FILES source. Its translator
-lowers LIST to a file listing and COPY INTO to INSERT SELECT. These are bounded
-LakeSpace forms, not the entire Snowflake COPY grammar.
+`COPY INTO` loads the files of a stage into a table, each file once. Name the
+stage with its `@` form (`@database.schema.stage[/path]`), never a storage path
+or credential.
 
 ## Templates
 
-Load a file into a table:
+Load every new file under a path:
 
 ```sql
-COPY INTO NOVA_DEMO.orders FROM @stage1.orders.csv;
--- Equivalent load, also allowing explicit column mapping:
-INSERT INTO NOVA_DEMO.orders SELECT * FROM @stage1.orders.csv;
+COPY INTO sales.public.orders FROM @sales.public.landing/orders;
 ```
 
-Inspect source and target columns before using SELECT * for loading.
-
-Load a specific column set:
+Choose files, the format and what an error does:
 
 ```sql
-INSERT INTO analytics.events (event_id, event_time, payload)
-SELECT event_id, event_time, payload FROM @stage1.events.csv;
+COPY INTO sales.public.orders FROM @sales.public.landing
+  PATTERN = '.*[.]csv'
+  FORMAT = (TYPE = CSV HEADER = TRUE NULL_IF = ('NA'))
+  ON_ERROR = SKIP_FILE;
 ```
+
+JSON files map fields to columns by name:
+
+```sql
+COPY INTO sales.public.events FROM @sales.public.landing/events
+  FORMAT = (TYPE = JSON) MATCH_BY_NAME = TRUE;
+```
+
+Load with a projection or a filter instead:
+
+```sql
+INSERT INTO sales.public.orders (order_id, amount)
+SELECT $1, $2 FROM @sales.public.landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE));
+```
+
+Unload a table or a query to a stage (needs `WRITE` on the stage):
+
+```sql
+COPY INTO @sales.public.exports/daily FROM (SELECT * FROM sales.public.orders)
+  FORMAT = (TYPE = PARQUET);
+```
+
+List or remove stage files:
+
+```sql
+LIST @sales.public.landing/2026 LIKE '%.csv';
+REMOVE @sales.public.landing/2026 LIKE '%.csv';
+```
+
+## Options
+
+- `PATTERN` is a regular expression that must match the whole file path.
+- `FORMAT` takes `TYPE = CSV | JSON | PARQUET` with CSV options such as
+  `HEADER`, `DELIMITER` and `NULL_IF`. A stage without a format needs one here.
+- `ON_ERROR = ABORT` (default) fails at the first error; `SKIP_FILE` skips a
+  file with an error; `CONTINUE` skips bad rows and reports them.
+- `FORCE = TRUE` loads files again that were already loaded.
 
 ## Notes
 
-- `LIST @stage1/;` or `LIST FILES @stage1/;` lowers to FILES with listing options.
-  Use query_execute for an approved listing; no file contents are required.
-- COPY INTO supports a table destination and one stage source, without Snowflake
-  FILE_FORMAT/ON_ERROR options. Use INSERT SELECT for projections and filtering.
+- Loading needs `INSERT` on the table and `READ` on the stage.
+- One `COPY INTO` commits once: the whole load or nothing. The result lists the
+  files loaded and skipped.
 - For explicitly requested loads use query_mutate with approval. Drafts do not execute.
-- Success comes from the result's explicit error status, not its shape.
-- Always name the destination table with its database; the source stage uses the
-  `@stage` form (never a storage path).
-
-## Caveats
-
-- The translator also lowers `COPY INTO @stage1.output.parquet FROM db.table`
-  and `INSERT INTO @stage1.output.parquet SELECT ...`. The regular SQL editor
-  and assistant tools block export by default; a dedicated authorized service
-  must explicitly enable it. Distinguish syntactic support from execution access.
-  Never substitute raw storage paths or credentials.
-- CREATE STAGE is not implemented as LakeSpace SQL. Stage creation uses the stage service.
-- For a read-only inspection before loading, use a `SELECT * FROM @stage… LIMIT n`
-  via the read-only tool.
+- Before loading, inspect a file with `SELECT * FROM @stage/file LIMIT n` through
+  the read-only tool, and compare its columns with the table.
+- Success comes from the result's explicit status, not its shape.
