@@ -5,7 +5,7 @@
   :mod:`.usage`) that name a relation of the catalog fully qualified
   (``catalog.schema.table``). Only relations the caller's own session lists are
   ranked, so the card never names one they could not open.
-* **Access** lists the roles that enabled Data Access rules (Ranger) grant
+* **Access** lists the roles that enabled Data Access rules (the policy store) grant
   privileges on the catalog, a schema of it, or a table in it. A security
   administration role sees every role; anyone else only their own.
 """

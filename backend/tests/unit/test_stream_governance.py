@@ -1,6 +1,6 @@
 """The app-kept stream journal refuses every source (fail closed).
 
-Only Ranger's policies could prove a StarRocks source had no row filter or
+Nothing can prove a StarRocks source had no row filter or
 mask; on the LakeSpace engine a stream's changes are its source table's own
 commits, so the journal's governance check refuses.
 """

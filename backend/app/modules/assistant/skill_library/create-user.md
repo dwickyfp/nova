@@ -36,12 +36,12 @@ engine connections bypassing LakeSpace.
 For "buatkan akun" or "create the user", use provision_user with username and
 one existing default role. Its approval form collects the temporary password
 outside the model. It checks the active administrative role, creates the
-account, requires a password change, assigns the role through Ranger and sets
+account, requires a password change, assigns the role in the user store and sets
 the default role. Confirm success only from
 its result. Never put passwords in tool arguments.
 
 Use provision_user for execution. For SQL drafting, use the separate GRANT
-above so LakeSpace provisions Ranger membership before setting the default role.
+above so LakeSpace records the role membership before setting the default role.
 LakeSpace rejects CREATE USER with DEFAULT ROLE because it bypasses that membership
 step. Each account needs exactly one explicit default role.
 

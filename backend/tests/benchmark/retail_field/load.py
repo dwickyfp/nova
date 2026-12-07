@@ -4,7 +4,7 @@
         --data /tmp/retail_field [--replace]
 
 Only this lab database is created or replaced. The system pool runs the DDL and
-inserts; readers reach the data through their own role and Ranger policies.
+inserts; readers reach the data through their own role and policy store grants.
 """
 
 from __future__ import annotations

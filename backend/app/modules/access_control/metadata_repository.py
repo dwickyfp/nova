@@ -3,9 +3,9 @@
 The prepared replacement for the ``NOVA_SYSTEM`` paths of
 :class:`AccessControlService` (role projections, managed policy state, data
 scope assignments) and of ``business_policy.py``, switched in at the
-all-domain cutover. These rows record what LakeSpace asked Ranger and StarRocks to
-do and how far that got. They are never an authorization source: Ranger and
-the patched FE decide every user-data read.
+all-domain cutover. These rows record what LakeSpace asked the earlier policy service and
+StarRocks to do and how far that got. They are never an authorization source:
+the engine decides every user-data read.
 
 Every change runs in the caller's actor-bound metadata transaction, names the
 revision it read, is refused unless the active role administers access control
@@ -141,14 +141,14 @@ class AccessControlMetadataRepository:
         )
 
     async def put_policy_state(
-        self, name: str, ranger_result: dict[str, Any], state: ProjectionState, *,
+        self, name: str, policy_result: dict[str, Any], state: ProjectionState, *,
         expected_revision: int | None, row_filter_definitions: dict | None = None,
         mask_definition: dict | None = None,
     ) -> dict[str, Any]:
-        desired = json.dumps(ranger_result, sort_keys=True, default=str)
+        desired = json.dumps(policy_result, sort_keys=True, default=str)
         return await self._put(
             "config_security_policies", "policy_name", name,
-            {"ranger_id": ranger_result.get("id"), "ranger_guid": ranger_result.get("guid"),
+            {"ranger_id": policy_result.get("id"), "ranger_guid": policy_result.get("guid"),
              "state": state.value, "desired_hash": hashlib.sha256(desired.encode()).hexdigest(),
              **({"mask_definition": Jsonb(mask_definition)} if mask_definition is not None else {}),
              **({"row_filter_definitions": Jsonb(row_filter_definitions)}

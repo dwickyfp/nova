@@ -173,7 +173,7 @@ async def test_mysql_fallback_executes_as_caller_and_sets_role(monkeypatch):
 
 
 @pytest.mark.parametrize("active_role", ["analyst_role", "marketing,finance"])
-async def test_ranger_role_result_is_drained_before_streaming_caller_data(monkeypatch, active_role):
+async def test_policy_role_result_is_drained_before_streaming_caller_data(monkeypatch, active_role):
     class RoleCursor(_RecordingCursor):
         pending_role_result = False
         role_drained = False

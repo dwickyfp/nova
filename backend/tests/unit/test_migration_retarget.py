@@ -427,7 +427,7 @@ def execute_client(monkeypatch):
         def __init__(self, rows=None):
             self.rows = rows or []
 
-    #: The caller's active role holds every Ranger access the plan needs.
+    #: The caller's active role holds every policy store access the plan needs.
     async def _allow_all(*, principal, active_role, requests):
         return [True for _ in requests]
 
@@ -482,7 +482,7 @@ class TestExecutePath:
         kinds = [r["kind"] for r in body["results"]]
         assert kinds == ["database", "table", "view"]
         # Every plan statement reached the query pipeline; the preflight asks
-        # Ranger and sends no statement of its own.
+        # the policy store and sends no statement of its own.
         assert len(executed) == 3
 
     def test_object_statements_are_idempotent(self, execute_client):

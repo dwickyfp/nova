@@ -1729,7 +1729,7 @@ class QueryService:
                 password=password,
                 active_role=role,
             )
-            # Ranger allowed the schema; the registration's payload is read
+            # The gateway allowed the schema; the registration's payload is read
             # under that scope before its storage connection is used.
             stage = await stage_service.get_stage(rows[0]["id"], caller_actor(username, role))
         except ValueError:

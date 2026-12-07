@@ -36,7 +36,7 @@ in their terms: the result they are after, not the machinery.
 
 ## lakespace: what `con` can do
 
-Everything runs as the person under their active role: Ranger decides what
+Everything runs as the person under their active role: the gateway decides what
 they may read and change, ACCOUNTADMIN protections apply, and every write is
 audited.
 

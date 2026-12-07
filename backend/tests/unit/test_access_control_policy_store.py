@@ -203,4 +203,5 @@ async def test_health_reports_the_store_and_unconfirmed_changes(monkeypatch):
     assert health["healthy"] is True
     assert (health["store_revision"], health["pending_propagation"], health["drift_count"]) == (
         41, 1, 2)
-    assert "Ranger" not in str(health)
+    assert set(health) == {"healthy", "service_name", "store_revision",
+                           "pending_propagation", "drift_count"}

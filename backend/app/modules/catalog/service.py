@@ -5,7 +5,7 @@
   description, never visibility.
 * **Changes run as the caller.** ``CREATE/ALTER/DROP CATALOG`` goes through the
   shared ``QueryService`` pipeline on the caller's connection, so the engine and
-  Ranger decide who may manage catalogs, and the guard, audit row, and
+  the gateway decide who may manage catalogs, and the guard, audit row, and
   credential redaction apply exactly as for a typed statement.
 * **No secret leaves.** Storage secrets are resolved by the connector at
   statement-build time; the store keeps a connection *name*; ``SHOW CREATE

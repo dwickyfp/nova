@@ -50,7 +50,7 @@ require_user = Depends(get_current_user)
 
 
 async def _authorized_stage(stage_id: str, user: dict, action: str) -> dict:
-    """The registration after Ranger allows ``action`` on its schema (404 / 403).
+    """The registration after the gateway allows ``action`` on its schema (404 / 403).
 
     On LakeSpace, the gateway stage of this ``object_id`` that the active role
     may see; the statement run on it checks ``action`` itself.
@@ -151,7 +151,7 @@ async def create_stage(
     async with _stage_mutation_audit(data, user, "CREATE_STAGE", data["name"]):
         if gateway.on_gateway():
             return StageResponse(**await gateway.create_stage(data, actor))
-        # Ranger authorizes the schema inside the registration transaction,
+        # The gateway authorizes the schema inside the registration transaction,
         # before the storage connection is checked or anything is written.
         try:
             stage = await stage_service.create_stage(data, actor)

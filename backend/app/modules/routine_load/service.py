@@ -10,7 +10,7 @@ around it (design: ``docs/architecture/starrocks-compat/ROUTINE_LOAD.md``):
   no broker credential is ever written in SQL, history or audit. A security
   admin decides which roles may load from each Kafka connection.
 * **The owner.** The job is created on the caller's engine session, so the
-  engine and Ranger authorize the write as the caller. LakeSpace records the owner
+  engine authorizes the write as the caller. LakeSpace records the owner
   principal, the owner role and the security-context version in PostgreSQL
   before the engine call (intent first); an outcome LakeSpace could not observe is
   recorded as ``UNKNOWN`` and verified by the reconciler, never replayed.
@@ -138,7 +138,7 @@ async def _audit(
 
 
 async def table_write_access(principal: str, role: str, database: str, table: str) -> bool:
-    """Whether Ranger lets ``role`` (as ``principal``) insert into the table."""
+    """Whether the gateway lets ``role`` (as ``principal``) insert into the table."""
     from app.modules.access_control.service import access_control_service
 
     effective = await access_control_service.effective_access(
@@ -178,8 +178,8 @@ async def access_problem(
 ) -> str | None:
     """Why the job's owner may no longer run it, or ``None``.
 
-    ``connection`` and ``roles`` come from :func:`grant_state`; the engine and
-    Ranger are read here, outside any metadata transaction.
+    ``connection`` and ``roles`` come from :func:`grant_state`; the engine is
+    read here, outside any metadata transaction.
     """
     if connection is None or connection.get("connector_type") != "kafka":
         return f"Kafka connection {job['connection_name']} no longer exists"

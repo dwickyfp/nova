@@ -322,8 +322,8 @@ class UserService:
     async def get_user_grants(self, username: str, host: str = "%") -> list[str]:
         """Return the user's role-marker assignments as GRANT statements.
 
-        Native object privileges authorize nothing in strict Ranger mode, so
-        they are not reported as the user's grants; role access lives in Ranger.
+        Native object privileges authorize nothing on the LakeSpace engine, so
+        they are not reported as the user's grants; role access lives in the policy store.
         """
         identity = self._user_identity(username, host)
         result = await _admin().execute(f"SHOW GRANTS FOR {identity}")

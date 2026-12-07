@@ -15,7 +15,7 @@ for each one:
 
 The engine is read and paused through the control plane's system session:
 pausing is enforcement, not data access, and the job keeps its owner. A check
-that cannot complete (Ranger or the engine unavailable) changes nothing and is
+that cannot complete (the engine unavailable) changes nothing and is
 recorded on the job, so an outage never pauses or resumes jobs by itself.
 """
 

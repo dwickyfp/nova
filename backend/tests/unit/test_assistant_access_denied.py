@@ -51,7 +51,7 @@ class FakeAccess:
 
     async def available_roles(self, security: Any) -> list[str]:
         if self.fail:
-            raise RuntimeError("Ranger is down")
+            raise RuntimeError("the gateway is down")
         return ["ANALYST", "FINANCE", "MARKETING"]
 
     async def effective_access(self, *, principal: str, active_role: str, resource: str) -> dict:
@@ -61,7 +61,7 @@ class FakeAccess:
 
 
 @pytest.fixture
-def ranger(monkeypatch: pytest.MonkeyPatch):
+def policy(monkeypatch: pytest.MonkeyPatch):
     def install(fake: FakeAccess) -> FakeAccess:
         from app.modules.access_control import service
 
@@ -71,8 +71,8 @@ def ranger(monkeypatch: pytest.MonkeyPatch):
     return install
 
 
-async def test_the_card_lists_only_the_callers_other_roles_that_can_read(ranger) -> None:
-    fake = ranger(FakeAccess({"FINANCE": {"SELECT"}, "MARKETING": {"INSERT"}}))
+async def test_the_card_lists_only_the_callers_other_roles_that_can_read(policy) -> None:
+    fake = policy(FakeAccess({"FINANCE": {"SELECT"}, "MARKETING": {"INSERT"}}))
     detail = await access_denied_detail(
         USER, REFUSAL, "SELECT * FROM finance_db.gl_adjustments", None
     )
@@ -82,8 +82,8 @@ async def test_the_card_lists_only_the_callers_other_roles_that_can_read(ranger)
     assert "ANALYST" not in fake.asked
 
 
-async def test_a_ranger_failure_leaves_only_the_request(ranger) -> None:
-    ranger(FakeAccess({}, fail=True))
+async def test_a_policy_failure_leaves_only_the_request(policy) -> None:
+    policy(FakeAccess({}, fail=True))
     detail = await access_denied_detail(
         USER, REFUSAL, "SELECT * FROM finance_db.gl_adjustments", None
     )

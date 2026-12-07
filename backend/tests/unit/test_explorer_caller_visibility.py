@@ -1,4 +1,4 @@
-"""Explorer lists only what the caller's engine session (Ranger) shows."""
+"""Explorer lists only what the caller's engine session (the policy store) shows."""
 
 from __future__ import annotations
 

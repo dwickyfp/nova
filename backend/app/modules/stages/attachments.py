@@ -5,7 +5,7 @@ stage their active role can read, and the file is sent with the next message
 like an upload. The limits are the composer's (``studio-attachments.ts``):
 the same file types, 32 KB for text and 2 MB for any other file.
 
-On StarRocks the stage is the registered one that Ranger lets the caller read,
+On StarRocks the stage is the registered one that the caller's grants let them read,
 and the file is read through the existing stage owner. On LakeSpace the file
 is read with ``GET @stage/path`` in the caller's own gateway session, under
 the active role, so the gateway's READ check decides. The gateway's

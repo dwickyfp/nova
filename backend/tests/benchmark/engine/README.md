@@ -102,8 +102,8 @@ caller with one role, for any engine that implements the port.
 
 The command below runs the BI cases in [`cases.py`](cases.py) through the normal
 product path: the user signs in through `/auth/login` and every statement goes
-through `POST /query/execute`, so the LakeSpace SQL frontend, Ranger and audit
-apply. It needs a running LakeSpace backend, StarRocks and Ranger. It never starts,
+through `POST /query/execute`, so the LakeSpace SQL frontend, the gateway and audit
+apply. It needs a running LakeSpace backend, StarRocks and the policy store. It never starts,
 stops or recreates containers. Check `docker compose ls` and `docker ps` first.
 
 Prerequisites:

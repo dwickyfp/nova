@@ -77,9 +77,9 @@ async def _as_group_role(
     """Run ``run`` with the session switched to an editor group's role.
 
     The session role is switched through ``auth_service.switch_role``, which
-    checks the role is still assigned and activates it in the engine (Ranger
-    projection included), then switched back once the run ends. A role the user
-    no longer holds fails closed with 403 and nothing runs.
+    checks the role is still assigned and activates it in the engine, then
+    switched back once the run ends. A role the user no longer holds fails
+    closed with 403 and nothing runs.
     """
     original = _resolve_active_role(user)
     if group_role == original:

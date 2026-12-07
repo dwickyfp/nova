@@ -2,7 +2,7 @@
 
 Which catalogs, databases, and relations a user sees is decided by the engine
 on the caller's own connection under their active role (:class:`CallerMetadata`),
-so Ranger filters the tree. The system pool (:class:`ExplorerRepository`) only
+so the gateway filters the tree. The system pool (:class:`ExplorerRepository`) only
 adds descriptive detail — table model, partitions, refresh state — and the
 service calls it only for objects the caller's session already listed.
 
@@ -47,7 +47,7 @@ _REFUSAL_MARKERS = ("access denied", "privilege", "permission", "not authorized"
 class CallerMetadata:
     """Engine metadata as one caller sees it under their active role.
 
-    Every statement runs on the caller's connection, so Ranger decides what
+    Every statement runs on the caller's connection, so the gateway decides what
     is listed. A statement the engine refuses, or a catalog it cannot reach,
     yields an empty answer: nothing is shown that the caller could not list.
     A refusal is a real answer; an unreachable source is not, so

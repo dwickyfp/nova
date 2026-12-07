@@ -582,9 +582,9 @@ class MigrationService:
     async def _check_caller_access(
         self, *, actor: str, role: str | None, requests: list[AccessRequest]
     ) -> list[bool]:
-        """Ask Ranger whether the caller's active role holds each access.
+        """Ask the gateway whether the caller's active role holds each access.
 
-        A missing active role or an unreachable Ranger reports every access as
+        A missing active role or an unreachable policy store reports every access as
         missing: the preflight fails closed rather than guessing.
         """
         if not role:
@@ -594,7 +594,7 @@ class MigrationService:
                 principal=actor, active_role=role, requests=requests
             )
         except Exception:  # noqa: BLE001 - an unreadable policy set is reported as missing
-            logger.warning("Migration preflight could not read Ranger policies", exc_info=True)
+            logger.warning("Migration preflight could not read policy store grants", exc_info=True)
             return [False for _ in requests]
 
     @staticmethod

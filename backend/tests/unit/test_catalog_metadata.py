@@ -265,7 +265,7 @@ def audits(monkeypatch):
 
 
 @pytest.fixture
-def ranger(monkeypatch):
+def policy(monkeypatch):
     from app.modules.access_control import service as ac_service
 
     grants: dict[tuple[str, str], list[str]] = {}
@@ -472,7 +472,7 @@ async def test_security_admin_tags_a_column_and_the_change_is_audited(engine, au
     assert "email" not in audit["sql_text"].replace("pii", "")  # the value is never audited
 
 
-async def test_a_role_without_alter_is_refused_and_the_refusal_is_audited(engine, audits, ranger):
+async def test_a_role_without_alter_is_refused_and_the_refusal_is_audited(engine, audits, policy):
     service = _service()
     with pytest.raises(MetadataDenied):
         await service.put_tags(EMAIL.id, [TagWrite(key="pii")], ANALYST)
@@ -484,10 +484,10 @@ async def test_a_role_without_alter_is_refused_and_the_refusal_is_audited(engine
     assert audits.await_args.kwargs["object_name"] == SALARY.id
 
 
-async def test_ranger_alter_on_the_relation_lets_a_role_edit_it_and_its_columns(
-    engine, audits, ranger
+async def test_policy_alter_on_the_relation_lets_a_role_edit_it_and_its_columns(
+    engine, audits, policy
 ):
-    ranger[("marketing", "default_catalog.sales.orders")] = ["SELECT", "ALTER"]
+    policy[("marketing", "default_catalog.sales.orders")] = ["SELECT", "ALTER"]
     service = _service()
     detail = await service.annotate(EMAIL.id, AnnotationWrite(comment="Contact email"), ANALYST)
     assert detail.comment == "Contact email" and detail.can_edit and not detail.can_set_owner
@@ -496,17 +496,17 @@ async def test_ranger_alter_on_the_relation_lets_a_role_edit_it_and_its_columns(
         await service.annotate(ORDERS.id, AnnotationWrite(owner_name="sales_ops"), ANALYST)
 
 
-async def test_an_unknown_ranger_answer_refuses(engine, audits, monkeypatch):
+async def test_an_unknown_policy_answer_refuses(engine, audits, monkeypatch):
     from app.modules.access_control import service as ac_service
 
     monkeypatch.setattr(ac_service.access_control_service, "effective_access",
-                        AsyncMock(side_effect=RuntimeError("ranger down")))
+                        AsyncMock(side_effect=RuntimeError("policy down")))
     with pytest.raises(MetadataDenied):
         await _service().put_tags(EMAIL.id, [TagWrite(key="pii")], ANALYST)
 
 
-async def test_dropped_securables_are_edited_by_security_admins_only(engine, audits, ranger):
-    ranger[("marketing", "default_catalog.sales.legacy_orders")] = ["ALL"]
+async def test_dropped_securables_are_edited_by_security_admins_only(engine, audits, policy):
+    policy[("marketing", "default_catalog.sales.legacy_orders")] = ["ALL"]
     service = _service()
     with pytest.raises(MetadataNotFound):
         await service.put_tags(GONE.id, [TagWrite(key="retired")], ANALYST)
@@ -830,7 +830,7 @@ def client(engine, audits, monkeypatch):
         yield test_client, user, service
 
 
-def test_api_maps_visibility_and_authorization(client, ranger):
+def test_api_maps_visibility_and_authorization(client, policy):
     test_client, user, _service_ = client
     assert test_client.get(f"/api/v1/catalog/objects/{PAYROLL.id}").status_code == 404
     assert test_client.get("/api/v1/catalog/objects/not-an-id").status_code == 422

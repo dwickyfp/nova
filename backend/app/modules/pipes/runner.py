@@ -4,7 +4,7 @@ A run claims the pipe with a fenced lease, then makes passes until nobody asked
 for another one (``wake_count`` unchanged) or the pipe stops running. A pass:
 
 1. checks that the owner role may still write the table and read the stage
-   (Ranger), and suspends the pipe with the reason when it may not;
+   (the policy store), and suspends the pipe with the reason when it may not;
 2. resolves the stage's storage for this run only, lists the files matching
    the pipe's path and records new file versions (name + etag) as UNLOADED;
 3. settles batches a lost run left LOADING by looking up their label in the
@@ -185,7 +185,7 @@ async def owner_engine(executor: Any, owner: str, role: str, database: str) -> A
 
 
 async def table_access(owner: str, role: str, database: str, table: str) -> str | None:
-    """Why ``role`` may not insert into the table (Ranger), or ``None`` when it may."""
+    """Why ``role`` may not insert into the table (the policy store), or ``None`` when it may."""
     from app.modules.access_control.service import access_control_service
 
     effective = await access_control_service.effective_access(

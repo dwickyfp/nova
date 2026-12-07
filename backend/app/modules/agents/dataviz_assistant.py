@@ -10,7 +10,7 @@ caller, not from an agent grant:
   concepts the question names, then every other published view the active
   role can open, at most
   ``MAX_VIEWS``. Each is checked under the caller's role
-  (``semantic_view_service.get_active_for_agent``); Ranger decides the rows;
+  (``semantic_view_service.get_active_for_agent``); the gateway decides the rows;
 * its tools are fixed: governed semantic queries, change diagnosis, metrics,
   inline charts, the ontology, and the native dashboard tools that read and
   change Dataviz dashboards as the caller (every change is made without

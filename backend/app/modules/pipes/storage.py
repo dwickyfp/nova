@@ -1,7 +1,7 @@
 """A pipe's stage: authorize, then resolve storage, list files and build their reads.
 
 The order is the stage contract's: the stage scope is authorized for the acting
-principal and role (Ranger) before its storage connection or secret is touched.
+principal and role (the policy store) before its storage connection or secret is touched.
 The resolved credentials live only in this run's memory and in the statement
 sent to the engine; they are never stored, logged or returned.
 """

@@ -5,7 +5,7 @@ worker as that role's scheduled-task account: its schedule is a ``pipe.load``
 task row next to the pipe, created and changed in the same metadata transaction.
 
 Creating a pipe is checked now, as the creator: the role must be able to write
-the table and read the stage (Ranger), the stage path must name one registered
+the table and read the stage (the policy store), the stage path must name one registered
 stage, and the INSERT must be valid for the files already there (``EXPLAIN`` as
 the creator). Every run checks the owner role again before it loads.
 """

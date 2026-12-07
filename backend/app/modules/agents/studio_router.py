@@ -1015,7 +1015,7 @@ async def verify_agent_access(
     """Check a role can reach everything this agent uses.
 
     Resolves the agent's dependencies and checks each against LakeSpace-managed
-    Ranger policy state. Native StarRocks marker-role grants are not consulted.
+    policy store state. Native StarRocks marker-role grants are not consulted.
     """
     from app.modules.agents.access import verify_access
 

@@ -1,7 +1,7 @@
 """Routine Load through LakeSpace Kafka connections: planning, refusals, the service's
 owner and connection checks, secret handling, and the reconciler's pause.
 
-The PostgreSQL store, Ranger and the engine are faked here; the PG rules are in
+The PostgreSQL store, the gateway and the engine are faked here; the PG rules are in
 ``tests/integration/test_metadata_routine_loads.py`` and the live run is in
 ``docs/reports/starrocks-compat/w8-routine-load-live.json``.
 """

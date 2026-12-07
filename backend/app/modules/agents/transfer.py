@@ -2,7 +2,7 @@
 
 Only the owner, or a security admin, transfers an agent. A transfer never
 widens access: the recipient's own roles must already reach every source the
-agent reads (Ranger, the same check Verify Access uses), and anything that
+agent reads (the gateway, the same check Verify Access uses), and anything that
 belongs to the current owner alone (their custom tools, MCP servers and
 skills not shared with one of the recipient's roles) or that cannot be
 checked for another person refuses the transfer by name. The recipient is

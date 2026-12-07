@@ -324,7 +324,7 @@ class TestRoleSets:
     def test_kill_roles_does_not_include_plain_analyst_roles(self):
         assert "test_analyst" not in KILL_ROLES
 
-    def test_admin_roles_include_ranger_securityadmin(self):
+    def test_admin_roles_include_policy_securityadmin(self):
         assert set(READ_ROLES) == {
             "OPS_ADMIN",
             "ACCOUNTADMIN",

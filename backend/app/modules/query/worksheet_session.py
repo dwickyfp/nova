@@ -4,7 +4,7 @@ A worksheet normally runs each statement on a connection of its own. A run that
 contains a session statement (``SET``, ``SET @var``, ``BEGIN``/``COMMIT``/
 ``ROLLBACK``), or a run of a worksheet that has remembered settings, runs the
 whole script on one connection opened as the caller instead. Every statement
-still goes through ``QueryService.execute``: the guard, frontend, Ranger role
+still goes through ``QueryService.execute``: the guard, frontend, role
 activation, security-context check and audit are the ones of the normal path.
 
 Settings and user variables a run leaves behind are remembered for the next run

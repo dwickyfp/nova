@@ -675,7 +675,7 @@ async def require_governance_supported(database: str, table: str) -> None:
 
     A stream returns historical before images read by the writer account, so
     a row filter or mask evaluated for the caller cannot be shown to govern
-    them. Only Ranger's policies could prove a StarRocks source had none, and
+    them. Nothing can prove a StarRocks source had none, and
     the LakeSpace engine keeps a stream's changes itself (``gateway.py``), so
     this path fails closed.
     """
@@ -712,7 +712,7 @@ async def grant_writer(record: SourceRecord) -> None:
 
 
 async def revoke_writer(record: SourceRecord) -> None:
-    """Nothing to revoke: the writer's grants went with Ranger."""
+    """Nothing to revoke: the stream writer holds no grants on the LakeSpace engine."""
     del record
 
 

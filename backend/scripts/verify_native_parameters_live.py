@@ -79,19 +79,19 @@ async def run(principal: str, city: str, output: Path) -> dict:
         result = await execute(
             "SELECT id, city, amount FROM analytics.sales WHERE city = :city", text(city),
         )
-        check("Ranger row filter applies to the active principal",
+        check("row access policy applies to the active principal",
               bool(result.rows) and {row[1] for row in result.rows} == {city})
         result = await execute(
             "SELECT id, city FROM analytics.sales WHERE city IN (:city)", text(city, True),
         )
-        check("list binding cannot broaden Ranger visibility",
+        check("list binding cannot broaden the role's visibility",
               bool(result.rows) and {row[1] for row in result.rows} == {city})
         streamed = CollectedRows()
         result = await execute(
             "SELECT id, city FROM analytics.sales WHERE city IN (:city)",
             text(city, True), sink=streamed,
         )
-        check("streamed list binding retains Ranger visibility and does not buffer result rows",
+        check("streamed list binding keeps the role's visibility and does not buffer result rows",
               result.streamed and result.rows == [] and bool(streamed.values)
               and {row[1] for row in streamed.values} == {city}
               and result.row_count == len(streamed.values))

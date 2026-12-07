@@ -268,7 +268,7 @@ async def test_a_renamed_saved_column_is_stale_not_a_bad_request(
 
 @pytest.mark.parametrize("partial", [False, True])
 async def test_a_denied_drill_detail_is_refused_without_rows(query_setup, partial):
-    """Ranger denies the drilled column: the caller gets a refusal and no rows.
+    """The gateway denies the drilled column: the caller gets a refusal and no rows.
 
     ``partial`` covers an engine that streams some rows before refusing.
     """

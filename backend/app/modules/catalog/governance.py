@@ -9,8 +9,8 @@ the securable:
 
 * an active security-admin role (the gate access-control administration uses), or
 * for a live relation or one of its columns, ``ALTER`` or ``ALL`` on that
-  relation for the active role in Ranger, read through
-  :meth:`AccessControlService.effective_access`, the same Ranger reading that
+  relation for the active role in the policy store, read through
+  :meth:`AccessControlService.effective_access`, the same policy store reading that
   Verify Access uses. LakeSpace keeps no permission table of its own.
 
 Setting the owner is a governance assignment and needs a security-admin role.
@@ -230,8 +230,8 @@ class GovernanceService:
                 active_role=str(view.user.get("active_role") or ""),
                 resource=f"{row.catalog_name}.{row.database_name}.{row.object_name}",
             )
-        except Exception:  # noqa: BLE001 - Ranger unreachable: refuse, never assume
-            log.warning("Could not read Ranger access for a catalog edit", exc_info=True)
+        except Exception:  # noqa: BLE001 - policy store unreachable: refuse, never assume
+            log.warning("Could not read policy store access for a catalog edit", exc_info=True)
             return False
         return bool(
             access.get("object_access_comparison_supported")

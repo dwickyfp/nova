@@ -7,7 +7,7 @@ committed offset and the source's verified head (``reducer.py``). Reading
 only after the target insert is verified visible (``consumption.py``).
 
 Every read re-checks, at that moment: the stream exists and is READY; the
-caller's active role may read the source (Ranger); the source has no row
+caller's active role may read the source (the policy store); the source has no row
 filter or mask; the source is verified against the engine (no bypassing
 write, same table); the interval's commits form one unbroken, digest-checked
 sequence. Any doubt is an error, never an empty or partial result.

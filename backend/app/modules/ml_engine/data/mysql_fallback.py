@@ -107,9 +107,9 @@ class ExistingConnectionBatchDataSource:
 
 
 class PreferredDataSource:
-    """Stream over the caller's MySQL session, where Ranger enforcement applies.
+    """Stream over the caller's MySQL session, where governance is enforced.
 
-    Arrow Flight is not qualified for Ranger enforcement, so it is never used
+    Arrow Flight is not qualified for governance enforcement, so it is never used
     for governed data.
     """
 

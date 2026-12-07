@@ -1,6 +1,6 @@
 """Access Control's grants, row conditions and masks against a real gateway.
 
-Ported from the Ranger rule-publication test (W5, Option A). The gateway
+Ported from the earlier rule-publication test (W5, Option A). The gateway
 runs on the CI catalog stack with the policy store on the disposable PG17
 metadata fixture. A security administrator works through
 ``AccessControlService`` as the Access Control page does: permissions become

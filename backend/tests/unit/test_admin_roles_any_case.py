@@ -171,7 +171,7 @@ def test_no_role_name_is_compared_as_written():
     found = []
     for path in sorted(app.rglob("*.py")):
         name = path.relative_to(app.parent).as_posix()
-        if name in _LEAVING or name.startswith("app/integrations/ranger/"):
+        if name in _LEAVING:
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if _DIRECT.search(line) and "event_type" not in line:

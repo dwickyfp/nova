@@ -2,7 +2,7 @@
 
 On LakeSpace the file is read with ``LIST`` and ``GET`` in the caller's own
 gateway session under the active role; the app's stage registrations and
-storage are never reached. On StarRocks the stage is the registration Ranger
+storage are never reached. On StarRocks the stage is the registration the gateway
 lets the caller read. Both refuse a type or size the composer does not take.
 """
 
@@ -277,7 +277,7 @@ class Body(io.BytesIO):
 
 
 class RegisteredStages:
-    """StarRocks: the registration Ranger lets the caller read, and its storage."""
+    """StarRocks: the registration the gateway lets the caller read, and its storage."""
 
     def __init__(self, content: bytes, *, denied: bool = False) -> None:
         self.body = Body(content)
@@ -340,7 +340,7 @@ async def test_starrocks_refuses_a_file_over_the_limit(starrocks) -> None:
     assert error.status_code == 413
 
 
-async def test_starrocks_refuses_a_stage_ranger_does_not_let_the_role_read(starrocks) -> None:
+async def test_starrocks_refuses_a_stage_policy_does_not_let_the_role_read(starrocks) -> None:
     stages = starrocks(RegisteredStages(PDF, denied=True))
     error = await refused(router.read_attachment("stg-1", "terms/q4.pdf", USER))
     assert error.status_code == 403

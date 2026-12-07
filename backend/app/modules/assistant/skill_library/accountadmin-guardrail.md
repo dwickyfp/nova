@@ -24,10 +24,10 @@ dropping it locks the whole system. The guard hard-blocks:
 - `DROP USER … root`
 - `DROP GLOBAL FUNCTION AI_* | ML_PREDICT`
 
-These are the protected operations. **Adding a Ranger access policy to ACCOUNTADMIN is
-allowed.** Do not interpret "immutable" as a ban on new grants. In full Ranger
-mode, Verify Access checks Ranger policies for the exact active role; native
-StarRocks `ALL ON *.*` does not satisfy a missing Ranger policy. If Verify Access
+These are the protected operations. **Adding a policy store grant to ACCOUNTADMIN is
+allowed.** Do not interpret "immutable" as a ban on new grants. On the LakeSpace
+engine, Verify Access checks policy store grants for the exact active role; native
+StarRocks `ALL ON *.*` does not satisfy a missing policy store grant. If Verify Access
 reports a gap for ACCOUNTADMIN, keep ACCOUNTADMIN as the target. Use
 `inspect_role_access` to check the effective policy, then `grant_role_access`
 for missing permissions after approval. These are typed, in-process tools; do
@@ -45,8 +45,8 @@ LakeSpace asks the person to confirm these before they run. The assistant author
 ## What you may do
 
 - Create roles/users and grant privileges freely (`CREATE ROLE analyst;`,
-  `GRANT SELECT ON db.table TO ROLE analyst;`). For Ranger-managed object
-  permissions, use the typed Ranger access tools rather than native StarRocks grants.
+  `GRANT SELECT ON db.table TO ROLE analyst;`). For policy store object
+  permissions, use the typed policy store access tools rather than native StarRocks grants.
 - Drop or alter **non-system** roles and users.
 - Author `CREATE TABLE`, `CREATE ML_MODEL`, `CREATE TASK` text for the user.
 - Require a password change at first login with LakeSpace's own statement:
@@ -57,7 +57,7 @@ LakeSpace asks the person to confirm these before they run. The assistant author
 
 1. Identify the requested operation and the exact target role. A grant to
    ACCOUNTADMIN is permitted; drop, revoke, and alter are not.
-2. For a requested Ranger grant, inspect existing policy with
+2. For a requested policy store grant, inspect existing policy with
    `inspect_role_access`, prepare only missing accesses for that role, and use
    `grant_role_access` after approval. Recheck Verify Access after propagation.
 3. If the operation is blocked, refuse plainly and name the invariant. Do not

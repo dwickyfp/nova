@@ -4,7 +4,7 @@ A share grants *visibility of the work*, never of the owner's rows. A shared
 thread is a snapshot of the text and the governed plans behind each answer with
 every result row removed; a shared dashboard is its layout. Opening either
 re-runs each result as the viewer, so the viewer sees exactly what their own
-StarRocks role and Ranger policies allow, which may be nothing.
+StarRocks role and policy store grants allow, which may be nothing.
 """
 
 from __future__ import annotations

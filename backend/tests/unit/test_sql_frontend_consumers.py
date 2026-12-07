@@ -128,7 +128,7 @@ async def test_planned_ml_prediction_reaches_inference_with_the_caller_context(m
         ("SHOW GRANTS FOR ROLE reader", "role_grants"),
     ],
 )
-async def test_security_statements_are_always_typed_ranger_actions(sql, operation):
+async def test_security_statements_are_always_typed_policy_actions(sql, operation):
     statement = ast_builders.build(parse_statement(sql))
     managed = await SQLPlanner().plan(statement, PlanningContext())
     assert isinstance(managed, NovaActionPlan)
@@ -150,7 +150,7 @@ async def test_security_statements_are_always_typed_ranger_actions(sql, operatio
         "GRANT USAGE ON FUNCTION sales_db.fiscal_week(DATE) TO USER alice",
     ],
 )
-async def test_strict_ranger_rejects_unsupported_governance(sql):
+async def test_strict_policy_rejects_unsupported_governance(sql):
     from app.modules.access_control.service import AccessControlError
 
     with pytest.raises(AccessControlError):
@@ -159,7 +159,7 @@ async def test_strict_ranger_rejects_unsupported_governance(sql):
         )
 
 
-async def test_hard_guard_runs_before_parser_and_ranger_action(monkeypatch):
+async def test_hard_guard_runs_before_parser_and_policy_action(monkeypatch):
     service = QueryService()
     service._frontend = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("parser ran"))
     monkeypatch.setattr("app.modules.query.service.write_audit_log", AsyncMock())

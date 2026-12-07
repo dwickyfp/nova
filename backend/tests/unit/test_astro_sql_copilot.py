@@ -95,11 +95,11 @@ async def test_write_reports_partial_completion_without_retry(monkeypatch):
 async def test_provision_protected_input_and_default_password_change(monkeypatch):
     from app.modules.assistant.tools import provision_user as module
 
-    ranger = SimpleNamespace(
+    policy = SimpleNamespace(
         list_roles=AsyncMock(return_value=[{"name": "ACCOUNTADMIN"}]),
         assign_role=AsyncMock(),
     )
-    monkeypatch.setattr(module, "access_control_service", ranger)
+    monkeypatch.setattr(module, "access_control_service", policy)
     service = SimpleNamespace(
         user_exists=AsyncMock(return_value=False),
         create_user=AsyncMock(),
@@ -122,7 +122,7 @@ async def test_provision_protected_input_and_default_password_change(monkeypatch
         "dwicky.f.putra", required=True,
         actor=SecurityContext("audit_admin", "ACCOUNTADMIN"),
     )
-    assert ranger.assign_role.await_args.kwargs == {
+    assert policy.assign_role.await_args.kwargs == {
         "role": "ACCOUNTADMIN", "username": "dwicky.f.putra"
     }
     service.set_default_roles.assert_awaited_once_with(

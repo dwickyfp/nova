@@ -94,8 +94,8 @@ class SnowflakeSource(CatalogSource):
     connector_type = "snowflake"
     label = "Snowflake"
     sign_in_method = "access token"
-    # Keep the pin equal to docker/ranger/starrocks-fe.Dockerfile and
-    # docker/starrocks-be.Dockerfile: the FE and every BE load this file.
+    # The StarRocks FE and every BE loaded this driver file (their images
+    # were removed in W5); the pin records the version they used.
     driver = JdbcDriver("snowflake-jdbc-3.28.0.jar", "net.snowflake.client.jdbc.SnowflakeDriver")
     jdbc_scheme = "snowflake"
     system_schemas: ClassVar[frozenset[str]] = frozenset({"INFORMATION_SCHEMA"})

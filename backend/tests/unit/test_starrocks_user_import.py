@@ -171,7 +171,7 @@ async def test_apply_creates_users_without_a_password_and_never_changes_one():
 
 
 async def test_a_role_the_policy_store_lacks_holds_a_new_user_only():
-    # The Ranger plan creates roles; the import never does. A stored user is
+    # The role migration plan creates roles; the import never does. A stored user is
     # still compared, whatever roles the store has.
     store = FakeStore(users={
         "ana": {"roles": ["ghost"], "default_role": "ghost", "has_password": False},

@@ -16,7 +16,7 @@ Notebook content changes also follow the [notebook guide](../notebooks/AGENTS.md
   service before reading or changing an entry. A hidden workspace remains hidden.
 - Shared file access uses assigned roles, with edit/view permissions; it does
   not activate those roles for data queries. SQL and Notebook data execution
-  still use the caller's single active role and Ranger. Workspace ownership
+  still use the caller's single active role and the gateway. Workspace ownership
   does not grant another person's data or notebook runtime.
 - Only the owner manages a workspace's name and shares. Sharing a file does
   not transfer ownership. Audit the acting person, not the shared namespace.

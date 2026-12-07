@@ -70,7 +70,7 @@ def test_ambiguous_default_roles_are_rejected(monkeypatch, mode, roles):
         UserCreate(username="alice", password="test", default_role_mode=mode, default_roles=roles)
 
 
-def test_ranger_accepts_one_explicit_default(monkeypatch):
+def test_policy_accepts_one_explicit_default(monkeypatch):
     from app.modules.users.schemas import UserCreate
 
     user = UserCreate(

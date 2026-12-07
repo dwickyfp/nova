@@ -2,7 +2,7 @@
 
 A notebook's DuckDB attaches LakeSpace with the ``mysql`` extension, which reads
 the catalog with four fixed ``information_schema`` queries before it scans a
-table or runs ``mysql_query``. Ranger governs ``information_schema`` column by
+table or runs ``mysql_query``. The gateway governs ``information_schema`` column by
 column, so a role that may read its own tables can still be refused the
 catalog itself, and every LakeSpace query in its notebook would fail.
 

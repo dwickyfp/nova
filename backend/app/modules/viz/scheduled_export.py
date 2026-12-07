@@ -2,7 +2,7 @@
 
 A schedule runs on the task scheduler as the role's scheduled-task account
 (see ``export_schedules``). Each run reads the published dashboard, queries
-every chart on the page through the governed dataset query (so Ranger row
+every chart on the page through the governed dataset query (so the role's row
 filters and masks apply to that role), and saves one workbook in the
 dashboard's shared workspace. Charts get the dashboard filters' default
 values, as a person opening the page would see them; nothing is selected.

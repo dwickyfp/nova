@@ -14,7 +14,7 @@ that runs the cell:
 
 A request names no identity: the worker always acts as the user bound to the
 runtime, through the same governed paths as the rest of LakeSpace (QueryService
-for LakeSpace tables, stage authorization for stages, Ranger-checked write-back
+for LakeSpace tables, stage authorization for stages, gateway-checked write-back
 for external catalogs). A request the user's own code forges is the user
 asking for their own rights.
 """
@@ -336,7 +336,7 @@ async def _put(target: str, content: bytes, caller: Caller) -> dict[str, Any]:
     stage = stages[0]
     status, error = "SUCCESS", None
     try:
-        # Ranger authorizes the write before the registration's storage is read.
+        # The gateway authorizes the write before the registration's storage is read.
         registration = await stage_service.get_stage(stage["id"], actor, action="write")
         if registration is None:
             raise RpcError(f"Stage @{match.group('name')} is not found")

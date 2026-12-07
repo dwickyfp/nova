@@ -817,7 +817,7 @@ class ProxyQueryExecutor:
         A MySQL server announces a prepared query's columns before it runs;
         clients that bind results at prepare time depend on it. The statement is
         wrapped in ``SELECT * … LIMIT 0`` and run through the same governed path
-        (guard, role, Ranger, audit) as any other statement, so no rows are read
+        (guard, role, the gateway, audit) as any other statement, so no rows are read
         and no rows are read. Anything that is not a plain read, or that the
         wrapper cannot express, returns ``[]`` and the columns arrive with the
         execute response as before.

@@ -3,11 +3,11 @@
 ``alice``, as regional_manager, shares a workspace with the ``marketing`` role,
 saves a SQL dataset over ``analytics.sales`` there and publishes it. Then the
 same governed aggregate runs through the native chart query API for each
-viewer. Ranger's row filter decides the rows: the seed gives ``alice`` both
+viewer. The gateway's row filter decides the rows: the seed gives ``alice`` both
 cities as regional_manager, Jakarta as marketing, and ``bob`` Bandung as
 marketing. No administrator is involved. Since migration 0049 the workspace
 share is not enough on its own: alice also grants the marketing role view
-access to the dataset. A filter on totals (NDV-FILTER-020) runs after Ranger's
+access to the dataset. A filter on totals (NDV-FILTER-020) runs after the gateway's
 row filter.
 
 Credentials come from LAKESPACE_QA_OWNER_PASSWORD (alice) and
@@ -68,7 +68,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     path = f"/api/v1/viz/datasets/{dataset}"
     report: dict[str, Any] = {
         "started_at": datetime.now(UTC).isoformat(), "resource_id": dataset,
-        "scope": "shared native dataset read by three people under Ranger row filters",
+        "scope": "shared native dataset read by three people under row access policies",
         "result": "FAIL", "cleanup": "NOT_RUN",
     }
     tokens: dict[str, str] = {}
@@ -147,7 +147,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             probe.check("bob sees only Bandung", bob == [["Bandung", "600.00"]], rows=bob)
 
             # NDV-FILTER-020: a filter on the total runs after aggregation and after
-            # Ranger's row filter, so it keeps whole groups and never changes a total.
+            # the gateway's row filter, so it keeps whole groups and never changes a total.
             def above(amount: str) -> dict[str, Any]:
                 return {"type": "predicate", "op": "gt", "stage": "aggregate",
                         "values": [{"type": "decimal", "value": amount}],
@@ -173,7 +173,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                         mixed == [["Jakarta", "400.00"]], rows=mixed)
             hidden = await total_rows("total filter as marketing (alice)", tokens["alice"],
                                       above("500"))
-            probe.check("the total filter sees only the rows Ranger allows",
+            probe.check("the total filter sees only the rows the gateway allows",
                         hidden == [], rows=hidden)
 
             # The same person, another role: the active role decides the rows.
@@ -240,7 +240,7 @@ async def view(args: argparse.Namespace) -> dict[str, Any]:
     path = f"/api/v1/viz/datasets/{args.dataset}"
     report: dict[str, Any] = {
         "started_at": datetime.now(UTC).isoformat(), "resource_id": args.dataset,
-        "scope": "steward-published native dataset read by QA viewers under Ranger row filters",
+        "scope": "steward-published native dataset read by QA viewers under row access policies",
         "result": "FAIL", "cleanup": "BY_AUTHOR",
     }
     query = {"revision": 1, "draft": False,
@@ -308,7 +308,7 @@ async def user_grant(args: argparse.Namespace) -> dict[str, Any]:
     path = f"/api/v1/viz/datasets/{dataset}"
     report: dict[str, Any] = {
         "started_at": datetime.now(UTC).isoformat(), "resource_id": dataset,
-        "scope": "direct user grant on a shared native dataset under Ranger row filters",
+        "scope": "direct user grant on a shared native dataset under row access policies",
         "result": "FAIL", "cleanup": "NOT_RUN",
     }
     tokens: dict[str, str] = {}
@@ -422,7 +422,7 @@ def main() -> None:
     parser.add_argument("--city-field")
     parser.add_argument("--amount-field")
     parser.add_argument("--user-grant", action="store_true",
-                        help="A direct user grant under Ranger row filters (NDV-ACL-016)")
+                        help="A direct user grant under row access policies (NDV-ACL-016)")
     args = parser.parse_args()
     if args.dataset and not (args.city_field and args.amount_field):
         parser.error("--dataset needs --city-field and --amount-field")

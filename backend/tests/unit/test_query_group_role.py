@@ -50,7 +50,7 @@ class FakeSessions:
 
 
 class FakeEngine:
-    """Activates a role unless the engine (Ranger) no longer grants it."""
+    """Activates a role unless the engine (the policy store) no longer grants it."""
 
     name = "starrocks"
 

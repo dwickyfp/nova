@@ -2,7 +2,7 @@
 
 StarRocks reads Postgres and Snowflake through JDBC catalogs but cannot write
 to them, so LakeSpace writes to the source itself with the connection's write
-credential, after Ranger allowed the caller (:mod:`..writeback`). A source
+credential, after the gateway allowed the caller (:mod:`..writeback`). A source
 that supports it implements :meth:`CatalogSource.write_rows`.
 """
 

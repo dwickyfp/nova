@@ -109,7 +109,7 @@ async def authoring_capability(
 ) -> AuthoringCapability:
     """Whether the caller's active role may save a chart over this statement.
 
-    One zero-row inspection as the caller: Ranger decides whether the role can
+    One zero-row inspection as the caller: the gateway decides whether the role can
     read the statement now. Infrastructure failures raise; they are not a
     refusal of the role.
     """

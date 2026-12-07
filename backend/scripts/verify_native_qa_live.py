@@ -218,7 +218,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                         native=got_weeks, iso=iso, engine=want_engine)
             report["scenarios"]["NDV-METRIC-015"] = "PASS"
 
-            # ── Ranger masks reach chart values and filter options ──
+            # ── masking policies reach chart values and filter options ──
             customers = await dataset(probe, tokens["author"], space, CUSTOMERS, "Customers QA")
             created.append(customers["dataset"])
             seen = await client.get(f"/api/v1/viz/datasets/{customers['dataset']}/permissions",

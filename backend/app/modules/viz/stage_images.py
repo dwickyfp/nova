@@ -1,6 +1,6 @@
 """D12 "From a stage": a dashboard image taken from a stage the caller may read.
 
-The stage service authorizes the caller on the stage's schema (Ranger) before
+The stage service authorizes the caller on the stage's schema (the policy store) before
 anything is listed or read; the picture then goes through the same dashboard
 asset store as an upload, which checks edit rights and the picture's bytes.
 Nothing new is stored about the stage, and its storage location is never

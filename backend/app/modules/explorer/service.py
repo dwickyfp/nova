@@ -146,7 +146,7 @@ class ExplorerService:
                 p for p in await explorer_repo.list_pipes(database, user=user)
                 if _relation_name(p.get("target_table")) in base_tables
             ]
-            # Only stages in schemas the caller may read; Ranger decides each
+            # Only stages in schemas the caller may read; the gateway decides each
             # schema before its registrations' connection or prefix is read.
             stages_raw = await stage_service.list_stages(actor_for(user), database=database)
             tasks_raw = await explorer_repo.list_tasks(database)
