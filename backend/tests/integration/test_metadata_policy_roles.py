@@ -200,7 +200,7 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
         with pytest.raises(MetadataPermissionDenied):
             await store.graph(actor, workload)
     assert [r["role_name"] for r in await store.graph(READER, "engine")] == [
-        "accountadmin", "analyst", "builder", "ops"]
+        "accountadmin", "ai_search", "analyst", "builder", "ops", "syntax_analysis"]
     # The reader also reads the store revision, and nothing else of the store.
     async with store.transaction(READER, "engine") as conn:
         cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.nova_policy_revision")

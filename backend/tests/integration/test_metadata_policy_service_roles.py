@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
@@ -108,7 +109,8 @@ async def test_an_upgrade_builds_in_existing_roles_and_reverts(environment, tmp_
 
     current = (await web("SELECT role_revision FROM nova_meta.policy_store_roles() "
                          "WHERE role_name='ai_search'"))[0]["role_revision"]
-    with pytest.raises(MetadataPermissionDenied):
+    # The raw connection, not the store's mapping: a protected role (42501).
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="protected role"):
         await web("SELECT nova_meta.drop_role('ai_search',%s)", (current,))
 
     await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
