@@ -55,6 +55,8 @@ import {
   AddPrivilegeDialog,
   NestRoleDialog,
 } from './role-dialogs'
+import { LakeSpacePrivilegeDialog } from './lakespace-privilege-dialog'
+import { lakespaceKindLabel, lakespaceObjectPath } from './lakespace-privileges'
 import { PROTECTED_ROLE } from './role-constants'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
@@ -84,6 +86,8 @@ type RoleDetail = {
   is_mutable: boolean
   privileges: RolePrivilege[]
   grants: string[]
+  /** "LakeSpace" when the engine grants privileges itself, "Ranger" otherwise. */
+  authorization_provider?: string
   members: {
     users: Array<{ username: string; host: string; identity: string; granted_at?: string; granted_by?: string; last_used?: string }>
     nested_roles: string[]
@@ -197,6 +201,7 @@ export function RoleDetailPage({ name }: { name: string }) {
     }
     return map
   }, [usersQuery.data?.users])
+  const lakespace = detail?.authorization_provider === 'LakeSpace'
   const editable =
     Boolean(detail) &&
     !detail?.is_protected &&
@@ -569,10 +574,10 @@ export function RoleDetailPage({ name }: { name: string }) {
                           >
                             <TableCell className='max-w-0 ps-2.5'>
                               <span className='block truncate type-mono text-ink-secondary'>
-                                {privilegeObject(privilege)}
+                                {lakespace ? lakespaceObjectPath(privilege) : privilegeObject(privilege)}
                               </span>
                             </TableCell>
-                            <TableCell>{sentence(privilege.OBJECT_TYPE ?? '—')}</TableCell>
+                            <TableCell>{lakespace ? lakespaceKindLabel(privilege.OBJECT_TYPE) : sentence(privilege.OBJECT_TYPE ?? '—')}</TableCell>
                             <TableCell>{privilege.PRIVILEGE_TYPE ?? '—'}</TableCell>
                             <TableCell className='hidden max-w-0 md:table-cell'>
                               <span className='block truncate type-mono text-ink-secondary'>
@@ -584,7 +589,7 @@ export function RoleDetailPage({ name }: { name: string }) {
                             </TableCell>
                             <TableCell className='pe-2.5 text-end'>
                               {editable ? (
-                                <RowMenu label={`Actions for ${privilegeObject(privilege)}`}>
+                                <RowMenu label={`Actions for ${lakespace ? lakespaceObjectPath(privilege) : privilegeObject(privilege)}`}>
                                   <DropdownMenuItem
                                     variant='destructive'
                                     onSelect={() => void revokePrivilege(privilege)}
@@ -873,12 +878,21 @@ export function RoleDetailPage({ name }: { name: string }) {
       </LakePage>
       {editable && detail ? (
         <>
-          <AddPrivilegeDialog
-            role={detail.name}
-            open={dialog === 'privilege'}
-            onOpenChange={(open) => setDialog(open ? 'privilege' : null)}
-            onDone={refreshDetail}
-          />
+          {lakespace ? (
+            <LakeSpacePrivilegeDialog
+              role={detail.name}
+              open={dialog === 'privilege'}
+              onOpenChange={(open) => setDialog(open ? 'privilege' : null)}
+              onDone={refreshDetail}
+            />
+          ) : (
+            <AddPrivilegeDialog
+              role={detail.name}
+              open={dialog === 'privilege'}
+              onOpenChange={(open) => setDialog(open ? 'privilege' : null)}
+              onDone={refreshDetail}
+            />
+          )}
           <AddMembersDialog
             role={detail.name}
             open={dialog === 'members'}
@@ -923,7 +937,8 @@ function sentence(value: string) {
 const PRIVILEGE_GROUPS = {TABLE: 'Tables', DATABASE: 'Databases', STAGE: 'Stages', OTHER: 'Other'}
 
 function privilegeGroup(privilege: RolePrivilege) {
-  const kind = privilege.OBJECT_TYPE?.toUpperCase()
+  // An ALL or FUTURE scope belongs with its kind: ALL TABLE with tables.
+  const kind = privilege.OBJECT_TYPE?.toUpperCase().replace(/^(ALL|FUTURE) /, '')
   return kind === 'TABLE' || kind === 'DATABASE' || kind === 'STAGE' ? kind : 'OTHER'
 }
 

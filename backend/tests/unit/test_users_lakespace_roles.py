@@ -60,7 +60,8 @@ async def test_role_endpoints_answer_from_the_policy_store(lakespace) -> None:
     assert (await router.list_roles(user=ADMIN))["count"] == 1
     created = await router.create_role(RoleCreate(role_name="Analyst"), user=ADMIN)
     assert created["role"] == "analyst"
-    assert await router.get_role_detail("analyst", user=ADMIN) == {"name": "analyst"}
+    assert await router.get_role_detail("analyst", user=ADMIN) == {
+        "name": "analyst", "authorization_provider": "LakeSpace"}
     assert (await router.get_role_privileges("analyst", user=ADMIN))["count"] == 0
     assert (await router.get_role_members("analyst", user=ADMIN))["role"] == "analyst"
     await router.drop_role("analyst", user=ADMIN)

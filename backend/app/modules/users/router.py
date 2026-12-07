@@ -651,7 +651,10 @@ async def create_role(body: RoleCreate, user: dict = require_admin):
 async def get_role_detail(name: str, user: dict = require_admin):
     try:
         if _on_lakespace():
-            return await lakespace_role_admin.detail(_security(user), name)
+            # The Access pages offer LakeSpace's object kinds and ALL/FUTURE
+            # scopes only where the engine itself grants them.
+            return {**await lakespace_role_admin.detail(_security(user), name),
+                    "authorization_provider": "LakeSpace"}
         detail = await user_service.get_role_detail(name)
         members = detail["members"]
         login_counts = Counter(account["username"] for account in await user_service.list_users())
@@ -682,6 +685,7 @@ async def get_role_detail(name: str, user: dict = require_admin):
             f"RANGER POLICY {item['POLICY_NAME']}"
             for item in detail["privileges"]
         ]
+        detail["authorization_provider"] = "Ranger"
         return detail
     except LakeSpaceException as e:
         raise _refusal(e) from e

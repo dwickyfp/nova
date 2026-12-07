@@ -67,7 +67,7 @@ role's type and member count under its name, and three tabs:
   one. **Nested by** shows who recorded each grant and when. A dash means there is no
   recorded grant. Nesting does not pass on data access; see **Limits** below.
 
-In **Add privilege**, choose **Table**, **Database** or **Catalog** to grant access to one named object. **Stage** and **Semantic view** show why individual grants are unavailable. Only security administrators can grant privileges. The **Members can grant this to others** switch is disabled.
+In **Add privilege**, choose **Table**, **Database** or **Catalog** to grant access to one named object. **Stage** and **Semantic view** show why individual grants are unavailable. Only security administrators can grant privileges. The **Members can grant this to others** switch is disabled. On the LakeSpace engine the form offers more object types; see [Roles on the LakeSpace engine](#roles-on-the-lakespace-engine).
 
 `ACCOUNTADMIN` and built-in roles cannot be changed here.
 
@@ -148,14 +148,23 @@ roles on this page the same way, with these differences:
 - A role that a user still has, or that owns an object, cannot be deleted.
   Take it away from its users and transfer what it owns first.
 - Privileges on this page are the same ones `GRANT` and `REVOKE` give in a
-  worksheet, and a change runs as you, under your active role. In the
-  privilege form, **Catalog** is the LakeSpace database, **Database** is the
-  schema, and **Object** is the table, view or other object.
-- A **Scope** of `ALL TABLE` or `FUTURE TABLE` (and the same for views,
-  streams, tasks, stages, pipes and models) covers every object of that kind
-  in the **Catalog**, or only in the schema named under **Database**. Leave
-  **Object** empty for these scopes. A scope only gives the privilege it
-  names; altering or dropping an object still needs its owner.
+  worksheet, and a change runs as you, under your active role.
+- **Add privilege** offers LakeSpace's own objects. Choose an **Object type**:
+  **Table**, **View**, **Dynamic table**, **Stream**, **Stage**, **Task**,
+  **Pipe**, **Schema** or **Database**. Then choose the **Database**, the
+  **Schema** and the object, and the **Privileges** that kind has. A table or
+  view is picked from a list; for other objects, type the name. **Runs** shows
+  each `GRANT` the form will run, one for each privilege.
+- For tables, views, streams, stages, tasks and pipes, **Applies to** also
+  offers **All** and **Future** objects of that kind. Choose a schema, or
+  **Every schema in the database**. All and Future both cover every object of
+  that kind there, including ones created later. A scope only gives the
+  privilege it names; altering or dropping an object still needs its owner.
+- **Members can grant this to others** adds `WITH GRANT OPTION`, so members
+  can grant the same privilege on that object.
+- In the **Privileges** list, **Object** is the database, schema and name
+  (`sales.public.orders`), with `.*` for an All or Future scope, and **Kind**
+  says which, such as **All tables** or **Future stages**.
 - A privilege on a model, on one model or through an `ALL` or `FUTURE`
   scope, is saved and listed but gives no access yet. Only the user who
   created a model can use it.
