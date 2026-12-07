@@ -3,8 +3,8 @@
 A ``LANGUAGE PYTHON`` task run's sandbox connects to the MySQL proxy with a
 data token bound to a delegated session: the owner under the run's role, with
 no password. The proxy opens that session here: the dedicated worker account
-(``WORKER_IMPERSONATION_*``) impersonates the owner, which Ranger allows only
-for owners it was granted per owner (``scripts/provision_task_worker_access.py``).
+(``WORKER_IMPERSONATION_*``) impersonates the owner, which the engine allows
+only for owners it was granted per owner.
 Delegation is authorized by actually impersonating the owner and activating
 the run's role in that session, so the engine, not a LakeSpace lookup, decides.
 Nothing falls back to a service identity. The worker account acts for the

@@ -105,7 +105,7 @@ catalogs.
 | StarRocks Grafana dashboard and panels in other dashboards | `docker/observability/grafana/dashboards/nova-starrocks.json`, `nova-dependencies.json`, `nova-overview.json`, `nova-api-sql.json`, `nova-jobs-agents.json`, `nova-host-system.json`; `build_dashboards.py`, `check_stack.py` | W5 | No |
 | StarRocks backup and restore | User docs `administration/04-backup-and-restore.md`, `docs/21-backup-recovery.md`, `backend/scripts/starrocks_compat/backup_restore_live.py` | W5; engine DR is `lakespace-dr` (M6-005, Lane A) | No: today's data lives in StarRocks |
 | StarRocks compat lane scripts | `backend/scripts/starrocks_compat/`, `docs/architecture/starrocks-compat/` | W5 | No |
-| Seed and verification scripts that write through StarRocks or Ranger | `backend/scripts/seed_*.py`, `verify_ranger_e2e.py`, `verify_autopilot_ranger.py`, `_ranger_fixture.py` | W5 | No |
+| Seed and verification scripts that write through StarRocks or Ranger | `backend/scripts/seed_*.py` | W5 | No. The Ranger scripts (`verify_ranger_e2e.py`, `verify_autopilot_ranger.py`, `_ranger_fixture.py` and the scripts built on them) were removed 2026-12-07 |
 
 ## Tests and CI
 

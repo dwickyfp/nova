@@ -1,7 +1,7 @@
 # Governed Studio operations and acceptance
 
 Use this guide with [Architecture 15](arch-15-governed-studio.md),
-[Ranger operations](29-ranger-access-control.md), and the
+the [policy store](architecture/native-engine/POLICY_STORE.md), and the
 [CI workflow](../.github/workflows/ci.yml). It describes migration,
 capabilities, recovery, and required acceptance checks.
 
@@ -24,7 +24,7 @@ is the selected production state until isolated infrastructure passes
 acceptance.
 
 Use stable signing/encryption keys shared by API/workers, existing managed
-storage, and the patched FE/Ranger path for governed data. Start the existing
+storage, and the LakeSpace engine gateway for governed data. Start the existing
 scheduler/task worker for monitor/quality schedules and per-agent automations.
 Read [process startup](../HOW_TO_RUN.md#urutan-startup-harian)
 and verify ownership; a healthy API does not prove workers are running.
@@ -336,8 +336,8 @@ uv run pytest tests/integration/test_governed_studio_metadata.py \
 ```
 
 Inspect collection, failures, errors, and skips in each JUnit report. Zero
-collected or all skipped is not a pass. The unpatched suite normally skips the
-separately opted-in Ranger module, leaving that gate unmet. This stack proves
+collected or all skipped is not a pass. The governed engine gate
+below is separate and stays unmet here. This stack proves
 metadata/native-engine behavior only. MinIO moves both sides of its binding
 because `FILES()` endpoint rewriting keeps the port.
 
@@ -362,120 +362,18 @@ Tear down only this project using the same exported environment:
 docker compose -f docker-compose.test.yml down
 ```
 
-### Patched-FE Ranger gate
+### Governed engine gate
 
-Use a separate initialized, disposable patched-FE/Ranger installation with the
-current patch/image pins, policy bridge/bootstrap, `NOVA_SYSTEM`, Redis, and
-authorized task execution. The governed Compose file has fixed container names,
-explicit volume names, and additional host ports; changing its project name
-alone does not isolate a second stack. Use an isolated Docker context/VM or an
-untracked full Compose configuration prepared from the governed file. Give every
-container, named volume, and network a unique acceptance prefix, remap every
-published host port, and preserve the relative bind/build paths through Compose's
-`--project-directory`. Keep both the Ranger role-context patches and the task
-active-role patch. The local remediation FE artifact is tagged
-`task-role-20260926` (StarRocks `4.1.4`). Follow
-[Ranger setup](29-ranger-access-control.md#operations). The StarRocks patches
-were removed from the repository with StarRocks (W5, 2026-12-07); this gate
-applies only to a historical installation.
-
-For reproducible isolation on the same Docker host, set
-`LAKESPACE_GOVERNED_COMPOSE_FILE` to that untracked full configuration and
-`LAKESPACE_GOVERNED_ACCEPTANCE_ENV` to its untracked Compose environment. Use
-`LAKESPACE_GOVERNED_PROJECT` as the prefix of every explicit container/volume/network
-name. Configure the host test environment to use FE `47930`, Redis `47379`, and
-storage `47900`, with distinct auxiliary ports. From the repository root, check
-isolation without printing the interpolated configuration or credentials:
-
-```bash
-: "${LAKESPACE_GOVERNED_COMPOSE_FILE:?set the isolated full Compose configuration}"
-: "${LAKESPACE_GOVERNED_ACCEPTANCE_ENV:?set the isolated Compose environment}"
-export LAKESPACE_GOVERNED_PROJECT="${LAKESPACE_GOVERNED_PROJECT:-nova-studio-ranger-acceptance}"
-uv run --directory backend python - <<'PY'
-import json
-import os
-import subprocess
-from pathlib import Path
-
-prefix = os.environ["LAKESPACE_GOVERNED_PROJECT"]
-command = [
-    "docker", "compose", "--project-directory", str(Path.cwd().parent / "docker"),
-    "--project-name", prefix, "--env-file", os.environ["LAKESPACE_GOVERNED_ACCEPTANCE_ENV"],
-    "-f", os.environ["LAKESPACE_GOVERNED_COMPOSE_FILE"], "--profile", "app", "config",
-]
-result = subprocess.run(command + ["--format", "json"], check=True, capture_output=True)
-config = json.loads(result.stdout)
-for service in config["services"].values():
-    assert service["container_name"].startswith((prefix + "-", prefix + "_")), "shared container name"
-    for port in service.get("ports", []):
-        assert int(port["published"]) not in {
-            8000, 4406, 6080, 8983, 9000, 9001, 6379, 8030, 9020, 9408, 8040, 9050
-        }, "shared host port"
-for section in ("volumes", "networks"):
-    for value in config.get(section, {}).values():
-        assert not value.get("external"), "external acceptance resource"
-        assert value["name"].startswith((prefix + "-", prefix + "_")), "shared resource name"
-print("Isolated governed configuration checked; runtime acceptance remains required.")
-PY
-docker compose --project-directory "$PWD/docker" \
-  --project-name "$LAKESPACE_GOVERNED_PROJECT" \
-  --env-file "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV" \
-  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" --profile app config --quiet
-docker compose --project-directory "$PWD/docker" \
-  --project-name "$LAKESPACE_GOVERNED_PROJECT" \
-  --env-file "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV" \
-  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" --profile app up -d --wait
-```
-
-With that isolated app profile running, the existing role/proxy/filter/mask/root
-guard check uses the same configuration:
-
-```bash
-docker compose --project-directory "$PWD/docker" \
-  --project-name "$LAKESPACE_GOVERNED_PROJECT" \
-  --env-file "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV" \
-  -f "$LAKESPACE_GOVERNED_COMPOSE_FILE" exec lakespace-backend \
-  python scripts/verify_ranger_e2e.py
-```
-
-In a fresh host shell, load an untracked shell-compatible environment for that
-isolated installation. It must supply FE host/port/operator credentials,
-`REDIS_URL`, storage/configuration settings, stable `SECRET_KEY`/`FERNET_KEY`, and
-Ranger Admin URL/service/credentials/TLS settings. Do not reuse the stock L3
-environment. Then, from `backend/`:
-
-```bash
-: "${LAKESPACE_GOVERNED_ACCEPTANCE_ENV:?set the path to the isolated acceptance environment}"
-set -a
-source "$LAKESPACE_GOVERNED_ACCEPTANCE_ENV"
-set +a
-export LAKESPACE_GOVERNED_STUDIO_RANGER_ACCEPTANCE=1
-uv run pytest tests/integration/test_governed_studio_ranger.py -m engine -v -rs \
-  --log-cli-level=WARNING --junit-xml=governed-studio-ranger.xml
-```
-
-The opted-in fixture enables workflow/actions/quality locally and creates live
-roles, users, policies, data, schedules, and business policy state. It is not a
-production probe. It exercises release pins with live role/filter/mask/revocation
-behavior, scoped Missions/attachments, production scoring with execution binding,
-and supervised Action consent/readback/compensation. Inspect collected assertions
-and the report; an unset opt-in variable skips the module. Mocks, policy writes,
-and patch application alone cannot satisfy this gate.
-
-For a bounded journey timing run, reuse the same isolated environment and
-unchanged acceptance contract:
-
-```bash
-uv run python -m tests.benchmark.governed_studio_journey --samples 3 \
-  --report /tmp/nova-governed-studio-journey.json
-```
-
-The report measures the pytest call phase through live SQL/Ranger and in-process
-HTTP APIs. Setup and cleanup are excluded; semantic planning and observations
-are scripted. Three samples provide a smoke measurement, with p95 equal to the
-largest sample. Failures or skips invalidate the report. Complete journey counts
-remain unavailable; the separate native-loop fixture measurements cannot supply
-them. Do not present these timings as a production latency guarantee.
+Governed data runs on the LakeSpace engine. Roles, privileges, row access and
+masking policies come from the policy store and the gateway enforces them; the
+earlier patched-FE Ranger gate, its `verify_ranger_e2e.py` check, the
+`test_governed_studio_ranger.py` module and the journey benchmark were removed
+with Ranger (W5, 2026-12-07). CI's "Engine policy store (PostgreSQL 17)" and
+"Engine stack gates" jobs carry the role, privilege, row-filter, mask, revocation
+and `ACCOUNTADMIN` checks against the gateway
+(`tests/integration/test_access_control_policy_store_stack.py` among them).
+A governed Studio journey on the gateway has no acceptance module yet; this gate
+stays open until one exists.
 
 ### Frontend and controlled workflow
 

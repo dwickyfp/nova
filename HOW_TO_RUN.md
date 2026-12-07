@@ -687,17 +687,9 @@ bisa menjalankannya sekali. Task dengan `WHEN SYSTEM$STREAM_HAS_DATA('…')` tan
 
 ### LakeSpace Streams: akun stream writer
 
-`CREATE STREAM` butuh principal khusus yang menulis perubahan sumber, journal,
-dan lineage dalam satu transaksi engine. Buat sekali (butuh akses admin engine
-dan Ranger dari `backend/.env`); password tidak pernah dicetak:
-
-```bash
-cd backend && uv run python scripts/provision_stream_writer.py --write-env .env
-```
-
-Script ini mengisi `STREAM_WRITER_USER`, `STREAM_WRITER_PASSWORD`, dan
-`STREAM_WRITER_ROLE` di `.env`. Restart backend, scheduler, dan worker setelahnya.
-Tanpa akun ini `CREATE STREAM` gagal dengan `STREAM_CHANGE_TRACKING_UNAVAILABLE`.
+Di LakeSpace engine, perubahan stream adalah commit tabel sumber itu sendiri di
+gateway, jadi tidak ada akun stream writer yang perlu dibuat. Script
+`provision_stream_writer.py` untuk StarRocks dan Ranger sudah dihapus (W5).
 Hanya penulisan lewat LakeSpace yang ditangkap; penulisan langsung ke engine membuat
 stream `BLOCKED` sampai dibuat ulang. Perubahan yang belum dikonsumsi disimpan
 `STREAM_RETENTION_DAYS` hari (default 14); lewat dari itu stream menjadi `STALE`.
@@ -943,13 +935,9 @@ aktif, `WORKER_IMPERSONATION_ROLE`) di `docker/.env` sebelum mengaktifkan profil
 tersebut. Jangan gunakan akun `root` atau `nova_admin`.
 
 Otomasi agen terjadwal di Studio juga berjalan di `lakespace-worker`, sebagai pemilik
-jadwal. Berikan akun worker impersonation terbatas untuk setiap pemilik yang
-jadwalnya perlu berjalan:
-
-```bash
-cd /Users/dwickyferiansyahputra/Public/Research/nova/backend
-uv run python scripts/provision_task_worker_access.py --owner <username>
-```
+jadwal. Di LakeSpace engine, gateway memeriksa privilege `IMPERSONATE` atas
+pemilik itu dari policy store; berikan dengan `GRANT IMPERSONATE` untuk setiap
+pemilik yang jadwalnya perlu berjalan.
 
 Studio's Mission workflow, Actions, quality monitoring, and analysis workspace
 are always on; there are no rollout flags. The analysis workspace still needs

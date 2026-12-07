@@ -14,7 +14,19 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.verify_ranger_e2e import _inherit_pid_one_environment  # noqa: E402
+
+
+def _inherit_pid_one_environment() -> None:
+    """Inside a container, read the environment the backend process started with."""
+    if os.name != "posix" or not os.path.exists("/proc/1/environ"):
+        return
+    with open("/proc/1/environ", "rb") as environ_file:  # noqa: PTH123
+        raw = environ_file.read()
+    for item in raw.split(b"\0"):
+        if b"=" not in item:
+            continue
+        key, value = item.split(b"=", 1)
+        os.environ.setdefault(key.decode(), value.decode())
 
 
 def registered_fixture(

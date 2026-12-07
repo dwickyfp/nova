@@ -74,8 +74,8 @@ def stream_effects(statement: StreamStatement) -> PlanEffects:
     """What a Stream statement does, for confirmation and read-only callers.
 
     CREATE STREAM is more than metadata: on a table's first stream it creates
-    journal tables beside the source (``changes_schema``), adds Ranger policies
-    for the stream writer (``changes_security``) and sends every later write of
+    journal tables beside the source (``changes_schema``), grants the stream
+    writer access (``changes_security``) and sends every later write of
     the table through capture. ``SHOW_INITIAL_ROWS`` also reads the source.
     """
     creating = statement.operation == "create"

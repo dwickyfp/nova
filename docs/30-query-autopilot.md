@@ -181,14 +181,10 @@ verdicts and does not seed a successful experiment or alter timestamps. Keep
 other acceptance workloads off this fixture cluster and retain its durable
 progress record if interrupted.
 
-For the separate isolated patched-FE fixture, set
-`LAKESPACE_AUTOPILOT_FIXTURE_STACK=1` and supply its administrator password through
-`LAKESPACE_ADMIN_TEST_PASSWORD`, then run `scripts/verify_autopilot_ranger.py --output
-artifacts/query-autopilot`. Its cases exercise two principals, row filters,
-masking, safe join rewrite, denied rewrite and typed-result rejection. The
-script removes its own objects and never issues proof for an unrelated
-production enrollment or snapshot. Run `scripts/verify_ranger_e2e.py` as well
-for proxy, active-role, masking, agent-tool and root-guard regressions.
+The patched-FE Ranger fixture (`verify_autopilot_ranger.py`) was removed with
+Ranger in W5. Autopilot's proofs now record the policy store revision
+(`policy_store_revision()`), and a revision change between proof and apply
+refuses the apply as `policy_revision_changed`.
 
 Operator-only local log fixtures can be configured with
 `QUERY_AUTOPILOT_LOCAL_LOG_FIXTURES`, a JSON mapping of exact cohort IDs to

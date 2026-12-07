@@ -1,5 +1,9 @@
 # Module 29: Ranger Access Control
 
+> **Historical.** Ranger was removed on 2026-12-07 (W5). Access Control now runs on the
+> [policy store](architecture/native-engine/POLICY_STORE.md) and the gateway enforces it.
+> This page records the earlier design only.
+
 > LakeSpace manages authorization centrally in Apache Ranger while StarRocks roles remain session markers.
 
 ---

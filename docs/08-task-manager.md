@@ -600,8 +600,8 @@ in `CONFIG_TASK_ROLE_BINDINGS`. The dedicated worker has scoped impersonation of
 that account; it verifies the effective user and role before submitting SQL.
 Binding or owner-role changes while queued fail the old run. No privileged
 fallback exists. Browser role changes do not change cron's execution identity.
-Provision a binding with `scripts/provision_task_schedule_role.py`; grant the
-service role only the SQL privileges its tasks require. Demo cron uses
+Bind the account in `CONFIG_TASK_ROLE_BINDINGS` (the StarRocks provisioning
+script was removed in W5); grant the service role only the SQL privileges its tasks require. Demo cron uses
 `nova_task_service_demo` with `NOVA_TASK_DEMO_RUNNER`, restricted to the demo database.
 
 Task API requests recheck active role membership against StarRocks. An active

@@ -256,18 +256,9 @@ Alert on any `lakespace_stream_source_blocks_total` increase, on
 
 ## Deployment
 
-Streams need the stream writer account. Create it once with administrative
-engine and Ranger settings:
-
-```bash
-cd backend && uv run python scripts/provision_stream_writer.py --write-env .env
-```
-
-It sets `STREAM_WRITER_USER`, `STREAM_WRITER_PASSWORD` and
-`STREAM_WRITER_ROLE`. LakeSpace then grants the writer role each source and its
-journal through a Ranger policy (`nova-managed/stream-writer/<source>`) when
-a Stream is created. Without the account, `CREATE STREAM` fails with
-`STREAM_CHANGE_TRACKING_UNAVAILABLE`.
+On the LakeSpace engine a Stream's changes are the source table's own commits
+on the gateway, so no stream writer account is needed. The StarRocks writer
+account and its Ranger policy were removed in W5.
 
 ### Journal tables
 

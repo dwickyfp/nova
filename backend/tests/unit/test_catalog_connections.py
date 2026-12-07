@@ -523,16 +523,6 @@ async def test_sql_grant_compiles_a_policy_for_the_named_catalog(monkeypatch):
     assert grant.await_args.kwargs["database"] == "public"
 
 
-def test_ranger_policy_for_a_foreign_table_targets_that_catalog_only():
-    from app.integrations.ranger.compiler import compile_access_policy
-
-    policy = compile_access_policy(
-        role="analyst", catalog="pg_x", database="public", table="orders", accesses=["select"]
-    )
-    assert policy.resources["catalog"].values == ["pg_x"]
-    assert policy.name.endswith("/access/analyst/pg_x/public/orders")
-
-
 # ── REST ──────────────────────────────────────────────────────────────────
 
 

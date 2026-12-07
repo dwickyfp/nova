@@ -26,8 +26,8 @@ transfer location, the exact folder it built for the run and the properties it
 injected. In that context only, a ``FILES()`` relation reading a file name or
 one ``*`` pattern directly inside that folder, with exactly those properties,
 is accepted; every other ``FILES()`` read, and every statement outside the
-context, is still refused. The import still runs as the caller, so Ranger
-governs the target write.
+context, is still refused. The import still runs as the caller, so the
+caller's grants govern the target write.
 """
 
 from __future__ import annotations
