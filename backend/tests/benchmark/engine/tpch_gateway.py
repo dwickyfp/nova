@@ -30,6 +30,7 @@ import json
 import math
 import os
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -132,6 +133,17 @@ def gateway(config: dict[str, Any], work: Path) -> Iterator[str]:
             process.kill()
         audit.close()
         shutil.rmtree(private, ignore_errors=True)
+
+
+def lakespace_sql(query: str) -> str:
+    """The TPC-H text in LakeSpace SQL (ADR-002): two spellings the dialect
+    takes in its own form, as TPC-H allows for minor syntax variants.
+    ``EXTRACT(YEAR FROM t)`` becomes ``DATE_PART(year, t)`` and
+    ``SUBSTRING(s FROM a FOR n)`` becomes ``SUBSTRING(s, a, n)``."""
+    query = re.sub(r"extract\(year FROM ([a-z_]+)\)", r"date_part(year, \1)", query,
+                   flags=re.IGNORECASE)
+    return re.sub(r"substring\(([a-z_]+) FROM (\d+) FOR (\d+)\)", r"substring(\1, \2, \3)",
+                  query, flags=re.IGNORECASE)
 
 
 def canonical(value: Any) -> Any:
@@ -247,6 +259,7 @@ def main() -> int:
     answers = [[tuple(canonical(v) for v in row) for row in oracle.execute(sql).fetchall()]
                for sql in queries]
 
+    engine_queries = [lakespace_sql(sql) for sql in queries]
     run_id = uuid4().hex[:10]
     database, source = f"tpch_{run_id}", "tpch_src"
     lake, files = f"{database}.tpch", f"{source}.tpch"
@@ -299,8 +312,9 @@ def main() -> int:
                     failed = True
                 print(f"load {table}: {load[table]}", flush=True)
             if not failed:
-                tracks["iceberg"] = run_track(session, lake, queries, answers, args.warm, raw)
-            tracks["parquet"] = run_track(session, files, queries, answers, args.warm, raw)
+                tracks["iceberg"] = run_track(session, lake, engine_queries, answers, args.warm,
+                                              raw)
+            tracks["parquet"] = run_track(session, files, engine_queries, answers, args.warm, raw)
         finally:
             for table in TABLES:
                 if "rows" in load.get(table, {}):
@@ -331,6 +345,7 @@ def main() -> int:
                     f"duckdb {duckdb.__version__} dbgen", "rows": counts,
                     "generate_seconds": round(generate_s, 1)},
         "queries_sha256": fixtures,
+        "query_text": "dbgen's 22 queries; EXTRACT and SUBSTRING FROM/FOR in LakeSpace's form",
         "warm_passes": args.warm,
         "catalog": "Polaris + MinIO (engine/catalog-stack), single host",
         "client": "Flight SQL, one session, one statement at a time",
