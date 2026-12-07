@@ -1,11 +1,9 @@
 """Compile a point-in-time feature join without leaking future observations.
 
 Each label row takes the latest feature observation at or before its own
-event time, per entity key. On StarRocks that is ``ASOF LEFT JOIN ... ON keys
-AND label_time >= feature_time``; on the LakeSpace gateway it is
+event time, per entity key: on the LakeSpace gateway that is
 ``ASOF JOIN ... MATCH_CONDITION (label_time >= feature_time) ON keys``
-(grammar/query.md section 2, NSQL-QRY-016), which keeps every label row as
-well. :func:`compile_training_query` picks the form for the selected engine.
+(grammar/query.md section 2, NSQL-QRY-016), which keeps every label row.
 """
 
 from __future__ import annotations
@@ -45,7 +43,7 @@ class TrainingSetPlan:
 
 
 def compile_training_set(labels: TrainingRelation, features: FeatureRelation) -> TrainingSetPlan:
-    """Use StarRocks ASOF LEFT JOIN to select the last feature at or before a label."""
+    """Check one view against the labels and plan its point-in-time join."""
     if not labels.entity_keys or labels.entity_keys != features.entity_keys:
         raise FeaturePlanError("Label and feature entity keys must match in order")
     if not labels.label_columns or not features.feature_columns:
@@ -56,8 +54,8 @@ def compile_training_set(labels: TrainingRelation, features: FeatureRelation) ->
         raise FeaturePlanError("Too many entity keys or feature columns")
 
     try:
-        label_relation = quote_source(labels.relation)
-        feature_relation = quote_source(features.relation)
+        quote_source(labels.relation)
+        quote_source(features.relation)
         all_columns = (
             *labels.entity_keys,
             labels.event_timestamp,
@@ -92,27 +90,7 @@ def compile_training_set(labels: TrainingRelation, features: FeatureRelation) ->
     ):
         raise FeaturePlanError("Feature columns must not repeat output or temporal columns")
 
-    label_projection = [
-        f"l.{quote_identifier(column)} AS {quote_identifier(column)}"
-        for column in (*labels.entity_keys, labels.event_timestamp, *labels.label_columns)
-    ]
-    feature_projection = [
-        f"f.{quote_identifier(column)} AS {quote_identifier(column)}"
-        for column in features.feature_columns
-    ]
-    equality = " AND ".join(
-        f"l.{quote_identifier(key)} = f.{quote_identifier(key)}" for key in labels.entity_keys
-    )
-    asof = (
-        f"l.{quote_identifier(labels.event_timestamp)} >= "
-        f"f.{quote_identifier(features.event_timestamp)}"
-    )
-    sql = (
-        "SELECT "
-        + ", ".join((*label_projection, *feature_projection))
-        + f" FROM {label_relation} AS l ASOF LEFT JOIN {feature_relation} AS f "
-        + f"ON {equality} AND {asof}"
-    )
+    sql = _gateway_query(labels, [features])
     return TrainingSetPlan(sql, features.version, (labels.relation, features.relation))
 
 
@@ -162,45 +140,13 @@ def _gateway_query(labels: TrainingRelation, features: Sequence[FeatureRelation]
     )
 
 
-def _starrocks_query(labels: TrainingRelation, features: Sequence[FeatureRelation]) -> str:
-    """The point-in-time join on StarRocks, one ``ASOF LEFT JOIN`` per view."""
-    if len(features) == 1:
-        return compile_training_set(labels, features[0]).sql
-    projections = [
-        f"l.{quote_identifier(column)} AS {quote_identifier(column)}"
-        for column in (*labels.entity_keys, labels.event_timestamp, *labels.label_columns)
-    ]
-    joins = []
-    for index, feature in enumerate(features, 1):
-        alias = f"f{index}"
-        projections.extend(
-            f"{alias}.{quote_identifier(column)} AS {quote_identifier(column)}"
-            for column in feature.feature_columns
-        )
-        equality = " AND ".join(
-            f"l.{quote_identifier(key)}={alias}.{quote_identifier(key)}"
-            for key in labels.entity_keys
-        )
-        joins.append(
-            f"ASOF LEFT JOIN {quote_source(feature.relation)} AS {alias} ON {equality} "
-            f"AND l.{quote_identifier(labels.event_timestamp)}>="
-            f"{alias}.{quote_identifier(feature.event_timestamp)}"
-        )
-    return (
-        "SELECT "
-        + ",".join(projections)
-        + f" FROM {quote_source(labels.relation)} AS l "
-        + " ".join(joins)
-    )
-
-
 def compile_training_query(
-    labels: TrainingRelation, features: Sequence[FeatureRelation], *, gateway: bool
+    labels: TrainingRelation, features: Sequence[FeatureRelation]
 ) -> str:
-    """The training-set query over one or more feature views for the selected
-    engine. Each view is checked by :func:`compile_training_set` first."""
+    """The training-set query over one or more feature views. Each view is
+    checked by :func:`compile_training_set` first."""
     if not features:
         raise FeaturePlanError("Training data needs at least one Feature View")
     for feature in features:
         compile_training_set(labels, feature)
-    return _gateway_query(labels, features) if gateway else _starrocks_query(labels, features)
+    return _gateway_query(labels, features)

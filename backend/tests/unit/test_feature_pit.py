@@ -8,7 +8,6 @@ from app.modules.intelligence.feature_pit import (
     TrainingRelation,
     compile_training_set,
 )
-from tests.unit.single_engine import starrocks_path
 
 LABELS = TrainingRelation(
     relation="commerce.labels",
@@ -27,9 +26,8 @@ FEATURES = FeatureRelation(
 
 def test_compiles_compound_identity_and_temporal_condition():
     plan = compile_training_set(LABELS, FEATURES)
-    assert "ASOF LEFT JOIN" in plan.sql
-    assert "l.`tenant_id` = f.`tenant_id` AND l.`customer_id` = f.`customer_id`" in plan.sql
-    assert "l.`event_time` >= f.`available_at`" in plan.sql
+    assert 'MATCH_CONDITION (l."event_time" >= f1."available_at")' in plan.sql
+    assert 'ON l."tenant_id" = f1."tenant_id" AND l."customer_id" = f1."customer_id"' in plan.sql
     assert plan.feature_version == 3
     assert plan.source_relations == ("commerce.labels", "commerce.customer_features_v3")
 
@@ -116,7 +114,7 @@ SECOND = FeatureRelation(
 def test_the_gateway_query_chains_one_asof_join_per_view_with_a_match_condition():
     from app.modules.intelligence.feature_pit import compile_training_query
 
-    sql = compile_training_query(LABELS, [FEATURES, SECOND], gateway=True)
+    sql = compile_training_query(LABELS, [FEATURES, SECOND])
     assert sql == (
         'SELECT l."tenant_id" AS "tenant_id", l."customer_id" AS "customer_id", '
         'l."event_time" AS "event_time", l."churned" AS "churned", '
@@ -132,44 +130,28 @@ def test_the_gateway_query_chains_one_asof_join_per_view_with_a_match_condition(
     assert "`" not in sql and "ASOF LEFT JOIN" not in sql
 
 
-def test_starrocks_keeps_its_asof_left_join_for_one_or_more_views():
+def test_one_view_plans_the_same_query_as_the_training_query():
     from app.modules.intelligence.feature_pit import compile_training_query
 
-    assert compile_training_query(LABELS, [FEATURES], gateway=False) == (
-        compile_training_set(LABELS, FEATURES).sql
-    )
-    chained = compile_training_query(LABELS, [FEATURES, SECOND], gateway=False)
-    assert chained.count("ASOF LEFT JOIN") == 2
-    assert "l.`event_time`>=f2.`seen_at`" in chained
+    assert compile_training_query(LABELS, [FEATURES]) == compile_training_set(LABELS, FEATURES).sql
 
 
 def test_every_view_is_checked_and_gateway_names_must_be_plain():
     from app.modules.intelligence.feature_pit import compile_training_query
 
     with pytest.raises(FeaturePlanError):
-        compile_training_query(LABELS, [], gateway=True)
+        compile_training_query(LABELS, [])
     with pytest.raises(FeaturePlanError):
         compile_training_query(
             LABELS, [FEATURES, FeatureRelation("commerce.f", 1, ("customer_id",), "t", ("x",))],
-            gateway=True,
         )
     spaced = FeatureRelation("commerce.f", 1, LABELS.entity_keys, "t", ("order count",))
-    compile_training_query(LABELS, [spaced], gateway=False)  # StarRocks quotes it
     with pytest.raises(FeaturePlanError):
-        compile_training_query(LABELS, [spaced], gateway=True)
+        compile_training_query(LABELS, [spaced])
 
 
-@starrocks_path
-def test_the_database_to_select_follows_the_engine(monkeypatch):
-    from types import SimpleNamespace
-
+def test_the_database_to_select_is_named_only_by_a_full_name():
     from app.modules.intelligence import gateway_store
 
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine",
-                        lambda: SimpleNamespace(name="nova"))
     assert gateway_store.engine_database("lake.commerce.labels") == "lake"
     assert gateway_store.engine_database("commerce.labels") is None
-    monkeypatch.setattr("app.sql_frontend.engine.current_engine",
-                        lambda: SimpleNamespace(name="starrocks"))
-    assert gateway_store.engine_database("commerce.labels") == "commerce"
-    assert gateway_store.engine_database("labels") is None

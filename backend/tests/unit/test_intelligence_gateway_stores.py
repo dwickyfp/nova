@@ -180,7 +180,7 @@ TABLE = '"lake"."lakespace_ai_search"."idx_93b5079d7fc145538fa9189d0a6edbc1_v2"'
 
 def test_the_projection_is_an_engine_table_of_the_search_schema(gateway) -> None:
     assert PROJECTION.gateway_table() == TABLE
-    assert vector_backend.vector_backend._selected() is vector_backend.vector_backend.gateway
+    assert isinstance(vector_backend.vector_backend, vector_backend.GatewayVectorBackend)
 
 
 async def test_projections_are_built_by_the_ai_search_service_under_its_role(gateway) -> None:

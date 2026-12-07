@@ -2,9 +2,9 @@
 
 Feature View, Group, training-set and model-link control rows live in the PG
 metadata store (``IntelligenceMetadataRepository``). Materialized feature tables
-are engine tables: on StarRocks under ``_NOVA_FEATURES`` on the administrative
-connection until W5, and on the LakeSpace gateway Iceberg v3 tables in the
-caller's own session (:mod:`app.modules.intelligence.gateway_store`).
+are Iceberg v3 tables on the LakeSpace gateway, built in the caller's own
+session or, for a scheduled build, as the view's owner
+(:mod:`app.modules.intelligence.gateway_store`).
 """
 
 from __future__ import annotations
@@ -53,13 +53,6 @@ def _build_session(user: dict, scheduled: dict | None) -> tuple[Any, str]:
     if scheduled is not None:
         return gateway_store.feature_build_session(scheduled), str(scheduled["owner_role"])
     return gateway_store.caller_session(user), user_actor(user).active_role
-
-
-def _admin():
-    """Engine administration for this module (system_metadata)."""
-    from app.sql_frontend.engine import current_engine
-
-    return current_engine().admin("system_metadata")
 
 
 class FeatureRunRefused(Exception):
@@ -830,7 +823,7 @@ class FeatureStoreService:
                 }
             )
         try:
-            sql = compile_training_query(labels, features, gateway=True)
+            sql = compile_training_query(labels, features)
         except FeaturePlanError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         range_result = await query_service.execute(
