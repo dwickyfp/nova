@@ -132,7 +132,7 @@ async def update_studio_settings(
         # The Capabilities switches are new preference keys; until the metadata
         # update that admits them is applied, saving one is refused by RLS.
         raise HTTPException(
-            503, "This setting cannot be saved yet. Ask your administrator to update Nova."
+            503, "This setting cannot be saved yet. Ask your administrator to update LakeSpace."
         ) from exc
 
 

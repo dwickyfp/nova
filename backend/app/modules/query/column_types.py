@@ -1,7 +1,7 @@
 """Readable SQL type names for a result's columns, as the worksheet shows them.
 
 The engine path describes a column as ``"(type_code, length, scale)"`` from the
-MySQL protocol; Nova's own engine already names the SQL type. Both become a
+MySQL protocol; LakeSpace's own engine already names the SQL type. Both become a
 name such as ``BIGINT`` or ``DECIMAL(18,2)``.
 """
 

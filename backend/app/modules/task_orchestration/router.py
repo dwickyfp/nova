@@ -998,7 +998,7 @@ async def graph_insights(graph_id: str, user: dict = current_user) -> schemas.Gr
     """The next scheduled run and the tables the graph reads and writes (Explorer 04o).
 
     Names only: never the SQL text, which can name a stage whose credentials
-    Nova injects at execution time.
+    LakeSpace injects at execution time.
     """
     from .schedule import ScheduleError, next_fire
 

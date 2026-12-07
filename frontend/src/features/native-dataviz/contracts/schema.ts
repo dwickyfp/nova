@@ -624,7 +624,7 @@ const schema = {
     },
     "CalculatedField": {
       "additionalProperties": false,
-      "description": "A formula added to this dashboard, in Nova's calculation language (never SQL).\n\nThe server checks it with the calculation analyzer against the dataset's\nfields and lowers it into the governed query, so it runs as the reader's\nrole with row filters and masks applied. Other dashboards do not see it\nuntil a steward adds it to the dataset.",
+      "description": "A formula added to this dashboard, in LakeSpace's calculation language (never SQL).\n\nThe server checks it with the calculation analyzer against the dataset's\nfields and lowers it into the governed query, so it runs as the reader's\nrole with row filters and masks applied. Other dashboards do not see it\nuntil a steward adds it to the dataset.",
       "properties": {
         "calculation_id": {
           "format": "uuid",
