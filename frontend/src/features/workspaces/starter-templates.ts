@@ -94,19 +94,33 @@ export async function createStarterTemplateFile(
   template: (typeof starterTemplates)[number],
   entries: WorkspaceEntry[],
 ): Promise<WorkspaceFileResponse> {
+  return createWorksheetFile(template.title, template.sql, entries);
+}
+
+/**
+ * A new SQL file at the workspace root holding `sql`, named after `title`
+ * with a number added when the name is taken. Pages that hand SQL to the
+ * worksheet (`/workspaces?q=…`) open it this way.
+ */
+export async function createWorksheetFile(
+  title: string,
+  sql: string,
+  entries: WorkspaceEntry[],
+): Promise<WorkspaceFileResponse> {
   const existing = new Set(
     entries
       .filter((entry) => entry.parent_path === "")
       .map((entry) => entry.name.toLowerCase()),
   );
-  let name = `${template.title}.sql`;
+  const base = title.replace(/[\\/]/g, " ").trim() || "Untitled";
+  let name = `${base}.sql`;
   let suffix = 2;
   while (existing.has(name.toLowerCase())) {
-    name = `${template.title}-${suffix++}.sql`;
+    name = `${base}-${suffix++}.sql`;
   }
   return api.post<WorkspaceFileResponse>("/workspaces/files", {
     name,
     parent_path: "",
-    content: template.sql,
+    content: sql,
   });
 }

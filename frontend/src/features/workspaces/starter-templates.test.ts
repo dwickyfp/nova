@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createStarterTemplateFile,
+  createWorksheetFile,
   starterTemplates,
 } from "./starter-templates";
 import type { WorkspaceEntry } from "./types";
@@ -59,6 +60,26 @@ describe("starter template worksheets", () => {
         name: `${template.title}-3.sql`,
       }),
     );
+  });
+
+  it("opens handed-over SQL in a worksheet named after its title", async () => {
+    const sql = "DROP FUNCTION sales.fiscal_week(DATE);";
+    const entries: WorkspaceEntry[] = [
+      { id: "a", name: "Drop fiscal_week.sql", parent_path: "", path: "", entry_type: "file", size_bytes: 1 },
+    ];
+    await createWorksheetFile("Drop fiscal_week", sql, entries);
+    expect(mocks.post).toHaveBeenLastCalledWith("/workspaces/files", {
+      name: "Drop fiscal_week-2.sql",
+      parent_path: "",
+      content: sql,
+    });
+  });
+
+  it("keeps a handed-over title out of folders and never leaves it empty", async () => {
+    await createWorksheetFile("a/b\\c", "SELECT 1;", []);
+    expect(mocks.post).toHaveBeenLastCalledWith("/workspaces/files", expect.objectContaining({ name: "a b c.sql" }));
+    await createWorksheetFile("  ", "SELECT 1;", []);
+    expect(mocks.post).toHaveBeenLastCalledWith("/workspaces/files", expect.objectContaining({ name: "Untitled.sql" }));
   });
 
   it("uses the bundled Nova examples instead of generic table placeholders", () => {
