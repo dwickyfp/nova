@@ -33,7 +33,7 @@ from app.core.metadata_db import (
     MetadataUnavailable,
 )
 from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
-from app.observability.metrics import METADATA_READY, METADATA_WRITES_PAUSED
+from app.observability.metrics import METADATA_WRITES_PAUSED, set_metadata_ready
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +215,7 @@ async def open_process_metadata(
 
 
 async def close_process_metadata(database: MetadataDatabase | None, service: str) -> None:
-    METADATA_READY.labels(service=service).set(0)
+    set_metadata_ready(service, False)
     if database is None:
         return
     uninstall_metadata_db(database)
@@ -227,9 +227,9 @@ async def check_metadata(database: MetadataDatabase, service: str) -> str:
     try:
         paused = await database.probe()
     except Exception:
-        METADATA_READY.labels(service=service).set(0)
+        set_metadata_ready(service, False)
         raise
-    METADATA_READY.labels(service=service).set(1)
+    set_metadata_ready(service, True)
     METADATA_WRITES_PAUSED.labels(service=service).set(1 if paused else 0)
     return "read_only" if paused else "read_write"
 

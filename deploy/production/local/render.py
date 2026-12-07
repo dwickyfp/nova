@@ -2,7 +2,7 @@
 
     python3 render.py TEMPLATE OUT --tag TAG --host HOST --https-port PORT \
         --schema N --epoch UUID --deployment-id UUID --release SHA --cpus N \
-        --worker USER --notebook-proxy-address IP
+        --worker USER --notebook-proxy-address IP --metadata-database NAME
 
 Fills every __REQUIRED__ the way an owner would and fits the stack on one
 small machine (a laptop's Docker VM): it caps each service's `cpus` at the
@@ -33,7 +33,7 @@ GATEWAY = {
 def render(text: str, args: argparse.Namespace) -> str:
     def sub(pattern: str, replacement: str, count: int = 0) -> None:
         nonlocal text
-        text, found = re.subn(pattern, replacement, text, count=count, flags=re.M)
+        text, found = re.subn(pattern, replacement, text, count=count, flags=re.MULTILINE)
         if not found:
             sys.exit(f"render.py: the template has no match for {pattern!r}")
 
@@ -51,13 +51,14 @@ def render(text: str, args: argparse.Namespace) -> str:
         f"NOTEBOOK_PROXY_ADDRESS: {args.notebook_proxy_address}")
     sub(r"WORKER_IMPERSONATION_USER: __REQUIRED__", f"WORKER_IMPERSONATION_USER: {args.worker}")
     sub(r"WORKER_IMPERSONATION_ROLE: __REQUIRED__", f"WORKER_IMPERSONATION_ROLE: {args.worker}")
+    sub(r"&metadata-database lakespace_control$", f"&metadata-database {args.metadata_database}")
     sub(r'- "443:8443"', f'- "127.0.0.1:{args.https_port}:8443"', 1)
     sub(r'- "4406:4406"', '- "127.0.0.1:4406:4406"', 1)
 
     def cap(match: re.Match[str]) -> str:
         return f"{match.group(1)}{min(float(match.group(2)), args.cpus):.2f}"
 
-    text = re.sub(r"^(\s+cpus: )([0-9.]+)\s*$", cap, text, flags=re.M)
+    text = re.sub(r"^(\s+cpus: )([0-9.]+)\s*$", cap, text, flags=re.MULTILINE)
     for name, value in GATEWAY.items():
         sub(rf'({name}: )"[0-9]+".*$', rf'\1"{value}"', 1)
     gateway = text.index("  lakespace-gateway:\n")
@@ -80,6 +81,7 @@ def main() -> None:
     for name in ("tag", "host", "schema", "epoch", "deployment-id", "release", "worker",
                  "notebook-proxy-address"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--metadata-database", default="lakespace_control")
     parser.add_argument("--https-port", type=int, default=8443)
     parser.add_argument("--cpus", type=float, required=True)
     args = parser.parse_args()

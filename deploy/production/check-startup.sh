@@ -9,7 +9,7 @@
 #   3. An environment value still __REQUIRED__ stops the container, naming
 #      the variable.
 #   4. With secrets from init-secrets.sh, the infrastructure services start
-#      healthy: nova_control over verified TLS, Redis with its password, the
+#      healthy: the metadata database over verified TLS, Redis with its password, the
 #      lake, the storage users and the catalog database.
 set -euo pipefail
 
@@ -106,22 +106,22 @@ else
   compose ps -a
   compose logs --no-color --tail 40
 fi
-# nova_control accepts only verified TLS; the password comes from the secret.
+# The metadata database accepts only verified TLS; the password comes from the secret.
 # A client container on the app network verifies the server against the CA.
 if compose run --rm --no-deps -T --entrypoint sh \
     -v "$work/secrets/metadata_tls_ca:/ca.crt:ro" lakespace-metadata-db -c \
-    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=lakespace-metadata-db dbname=nova_control user=lakespace_control_admin sslmode=verify-full sslrootcert=/ca.crt" -tAc "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"' \
+    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=lakespace-metadata-db dbname=$POSTGRES_DB user=lakespace_control_admin sslmode=verify-full sslrootcert=/ca.crt" -tAc "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"' \
     2>/dev/null | grep -q '^t$'; then
-  pass "nova_control serves verified TLS"
+  pass "the metadata database serves verified TLS"
 else
-  fail "nova_control TLS login"
+  fail "metadata database TLS login"
 fi
 if compose exec -T lakespace-metadata-db sh -c \
-    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=127.0.0.1 dbname=nova_control user=lakespace_control_admin sslmode=disable" -c "SELECT 1"' \
+    'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql "host=127.0.0.1 dbname=$POSTGRES_DB user=lakespace_control_admin sslmode=disable" -c "SELECT 1"' \
     >/dev/null 2>&1; then
-  fail "nova_control accepted a login without TLS"
+  fail "the metadata database accepted a login without TLS"
 else
-  pass "nova_control refuses logins without TLS"
+  pass "the metadata database refuses logins without TLS"
 fi
 if compose exec -T lakespace-redis sh -c 'redis-cli ping' 2>/dev/null | grep -q NOAUTH; then
   pass "Redis requires its password"

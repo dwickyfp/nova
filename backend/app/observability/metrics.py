@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -347,13 +348,76 @@ def start_metrics_server(service: str) -> None:
     port = metrics_port(service)
     host = os.getenv("LAKESPACE_METRICS_HOST", "0.0.0.0")
     start_http_server(port, addr=host)
-    SERVICE_UP.labels(service=service).set(1)
+    set_service_up(service, True)
     heartbeat(service)
+
+
+# The container healthcheck (app/worker/health.sh) reads a process's health
+# from one line in this directory instead of starting Python to scrape its
+# metrics: "<up> <metadata ready> <last heartbeat, Unix seconds>". It is
+# rewritten when up or ready changes, and at most every few seconds for the
+# heartbeat, far within the staleness a check allows.
+_HEALTH_REWRITE_SECONDS = 5.0
+_health: dict[str, list[int]] = {}
+_health_written: dict[str, int] = {}
+_health_lock = threading.Lock()
+
+
+def health_file(service: str) -> str:
+    return os.path.join(os.getenv("LAKESPACE_HEALTH_DIR", "/tmp/lakespace-health"), service)
+
+
+def _record_health(
+    service: str, *, up: bool | None = None, ready: bool | None = None,
+    beat: float | None = None,
+) -> None:
+    with _health_lock:
+        _write_health(service, up, ready, beat)
+
+
+def _write_health(service: str, up: bool | None, ready: bool | None, beat: float | None) -> None:
+    state = _health.setdefault(service, [0, 0, 0])
+    before = list(state)
+    if up is not None:
+        state[0] = int(up)
+    if ready is not None:
+        state[1] = int(ready)
+    if beat is not None:
+        state[2] = int(beat)
+    # A heartbeat alone rewrites the file only once the written one is a few
+    # seconds old; the first heartbeat and every up/ready change always do.
+    fresh = state[2] - _health_written.get(service, 0) < _HEALTH_REWRITE_SECONDS
+    if state[:2] == before[:2] and fresh:
+        return
+    path = health_file(service)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temporary = f"{path}.{os.getpid()}.tmp"
+        with open(temporary, "w", encoding="ascii") as out:
+            out.write(f"{state[0]} {state[1]} {state[2]}\n")
+        os.replace(temporary, path)
+    except OSError:
+        # Health reporting never stops the workload; a missing or stale file
+        # fails the check, which is the visible signal.
+        return
+    _health_written[service] = state[2]
+
+
+def set_service_up(service: str, up: bool) -> None:
+    SERVICE_UP.labels(service=service).set(1 if up else 0)
+    _record_health(service, up=up)
+
+
+def set_metadata_ready(service: str, ready: bool) -> None:
+    METADATA_READY.labels(service=service).set(1 if ready else 0)
+    _record_health(service, ready=ready)
 
 
 def heartbeat(service: str) -> None:
     """Record loop progress without IDs, usernames, SQL, or other sensitive labels."""
-    SERVICE_HEARTBEAT.labels(service=service).set(time.time())
+    now = time.time()
+    SERVICE_HEARTBEAT.labels(service=service).set(now)
+    _record_health(service, beat=now)
 
 
 REPORT_WIDGET_RESULTS = Counter(

@@ -83,7 +83,15 @@ password | put app_s3_secret_key "$APP" 600
 password | put opensandbox_api_key "$APP" 600
 printf 'redis://:%s@lakespace-redis:6379/0' "$(value redis_password)" | put app_redis_url "$APP" 600
 
-# nova_control logins (PG_BOOTSTRAP.md): one JSON map for the bootstrap and
+# The metadata database's name: the LAKESPACE_METADATA_DATABASE setting of
+# the deployment's compose.yaml, read here so the connection strings match it.
+database=lakespace_control
+if [ -f "$1/compose.yaml" ]; then
+  named=$(sed -n 's/^ *LAKESPACE_METADATA_DATABASE: *&metadata-database *\([a-z_][a-z0-9_]*\) *$/\1/p' "$1/compose.yaml")
+  [ -n "$named" ] && database=$named
+fi
+
+# The metadata logins (PG_BOOTSTRAP.md): one JSON map for the bootstrap and
 # one file per workload holding only that workload's password.
 WORKLOADS="web query proxy agent scheduler task ingestion ml notebook automation maintenance outbox"
 if [ ! -e "$dir/metadata_role_passwords" ]; then
@@ -113,7 +121,7 @@ for workload in $WORKLOADS; do
     | put "metadata_login_$workload" "$APP" 600
 done
 dsn() {  # user password
-  printf 'host=lakespace-metadata-db port=5432 dbname=nova_control user=%s password=%s sslmode=verify-full sslrootcert=/run/secrets/metadata_tls_ca' "$1" "$2"
+  printf 'host=lakespace-metadata-db port=5432 dbname=%s user=%s password=%s sslmode=verify-full sslrootcert=/run/secrets/metadata_tls_ca' "$database" "$1" "$2"
 }
 dsn lakespace_control_admin "$(value metadata_admin_password)" | put metadata_bootstrap_dsn "$APP" 600
 dsn nova_meta_migrator "$(login nova_meta_migrator)" | put metadata_migrator_dsn "$APP" 600
@@ -121,7 +129,7 @@ dsn nova_meta_migrator "$(login nova_meta_migrator)" | put metadata_migrator_dsn
 # writes it into the gateway's configuration.
 dsn nova_meta_engine "$(login nova_meta_engine)" | put metadata_policy_store_dsn "$ROOT" 600
 
-# TLS for nova_control: a CA whose key is discarded after signing the
+# TLS for the metadata database: a CA whose key is discarded after signing the
 # server certificate for lakespace-metadata-db.
 if [ ! -e "$dir/metadata_tls_ca" ]; then
   work=$(mktemp -d)

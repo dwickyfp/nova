@@ -2,8 +2,8 @@
 #
 # The post-cutover target: governed SQL runs on the LakeSpace engine
 # (LAKESPACE_ENGINE=nova) through lakespace-gateway, with Polaris as the Iceberg
-# catalog, RustFS as the object store and PostgreSQL 17 for nova_control and the
-# engine database. There is no StarRocks and no Ranger in this file.
+# catalog, RustFS as the object store and PostgreSQL 17 for the metadata
+# database and the engine database. There is no StarRocks and no Ranger in this file.
 #
 # This file is a credential-free template. Copy it next to a private
 # `secrets/` directory, replace every __REQUIRED__ and start it:
@@ -111,8 +111,12 @@ x-app-environment: &app-environment
   WORKER_IMPERSONATION_USER: __REQUIRED__
   WORKER_IMPERSONATION_ROLE: __REQUIRED__
   LAKESPACE_METRICS_HOST: 0.0.0.0
-  # nova_control: verified TLS, one workload login per role, at the schema
-  # revision and epoch this release serves.
+  # The metadata database: verified TLS, one workload login per role, at the
+  # schema revision and epoch this release serves. Its name is set here once
+  # and used by every service that reaches it, the database server's
+  # POSTGRES_DB and init-secrets.sh's connection strings. A deployment keeps
+  # the name it was created with: changing it does not rename the database.
+  LAKESPACE_METADATA_DATABASE: &metadata-database lakespace_control
   LAKESPACE_METADATA_HOST: lakespace-metadata-db
   LAKESPACE_METADATA_PORT: "5432"
   LAKESPACE_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
@@ -326,7 +330,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_task
     secrets: [metadata_login_task, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "task", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "task", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -342,7 +346,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_ml
     secrets: [metadata_login_ml, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "ml", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "ml", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -362,7 +366,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_notebook
     secrets: [metadata_login_notebook, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "notebook", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "notebook", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -381,7 +385,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_automation
     secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "automation", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "automation", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -398,7 +402,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_automation
     secrets: [metadata_login_automation, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "autopilot", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "autopilot", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -416,7 +420,7 @@ services:
       LAKESPACE_SECRET_FILES: metadata_login_maintenance
     secrets: [metadata_login_maintenance, app_secret_key, app_fernet_key, assertion_signing_key, app_redis_url, app_s3_secret_key, opensandbox_api_key, worker_impersonation_password, metadata_tls_ca]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "maintenance", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "maintenance", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -424,13 +428,14 @@ services:
     mem_limit: 512m
     cpus: 0.5
 
-  # The outbox reads only Redis and nova_control.
+  # The outbox reads only Redis and the metadata database.
   lakespace-outbox-worker:
     <<: *worker
     command: ["python", "-m", "app.worker", "--role", "outbox"]
     environment:
       HOME: /tmp
       LAKESPACE_METRICS_HOST: 0.0.0.0
+      LAKESPACE_METADATA_DATABASE: *metadata-database
       LAKESPACE_METADATA_HOST: lakespace-metadata-db
       LAKESPACE_METADATA_PORT: "5432"
       LAKESPACE_METADATA_SSLROOTCERT: /run/secrets/metadata_tls_ca
@@ -446,7 +451,7 @@ services:
       lakespace-metadata-migrate: { condition: service_completed_successfully }
       lakespace-redis: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker.health", "outbox", "--ready"]
+      test: ["CMD", "/opt/lakespace/backend/app/worker/health.sh", "outbox", "--ready"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -456,7 +461,7 @@ services:
     pids_limit: 128
     networks: [app]
 
-  # ── nova_control metadata (PostgreSQL 17) ─────────────────────────
+  # ── control metadata (PostgreSQL 17) ─────────────────────────
 
   lakespace-metadata-db:
     logging: *logging
@@ -488,7 +493,7 @@ services:
       - -c
       - password_encryption=scram-sha-256
     environment:
-      POSTGRES_DB: nova_control
+      POSTGRES_DB: *metadata-database
       POSTGRES_USER: lakespace_control_admin
       POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
       # Loaded by secret-env.sh: the image re-reads a *_FILE secret after it
@@ -505,7 +510,7 @@ services:
     depends_on:
       lakespace-config: { condition: service_completed_successfully }
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lakespace_control_admin -d nova_control"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lakespace_control_admin -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -517,7 +522,7 @@ services:
     pids_limit: 512
     networks: [app]
 
-  # One-shot: the nova_control logins and grants (PG_BOOTSTRAP.md). It
+  # One-shot: the metadata database's logins and grants (PG_BOOTSTRAP.md). It
   # never publishes an epoch.
   lakespace-metadata-bootstrap:
     <<: *unprivileged
@@ -529,6 +534,7 @@ services:
     volumes: [*config]
     environment:
       HOME: /tmp
+      LAKESPACE_METADATA_DATABASE: *metadata-database
       LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID: __REQUIRED__
       LAKESPACE_SECRETS: >-
         LAKESPACE_METADATA_BOOTSTRAP_DSN=metadata_bootstrap_dsn
@@ -541,7 +547,7 @@ services:
     cpus: 0.5
     networks: [app]
 
-  # One-shot: installs or upgrades the nova_control schema as the migrator
+  # One-shot: installs or upgrades the metadata schema as the migrator
   # login (PG_MIGRATIONS.md). Application processes never migrate.
   lakespace-metadata-migrate:
     <<: *unprivileged
@@ -553,6 +559,7 @@ services:
     volumes: [*config]
     environment:
       HOME: /tmp
+      LAKESPACE_METADATA_DATABASE: *metadata-database
       # The release (commit) this deployment runs; recorded with the schema.
       LAKESPACE_RELEASE: __REQUIRED__
       LAKESPACE_SECRETS: LAKESPACE_METADATA_MIGRATOR_DSN=metadata_migrator_dsn
@@ -816,6 +823,8 @@ services:
     command: ["python", "-I", "/opt/lakespace-engine/bootstrap.py"]
     environment:
       HOME: /tmp
+      # The gateway never vends a connection to the metadata database.
+      LAKESPACE_METADATA_DATABASE: *metadata-database
       LAKESPACE_ENGINE_STATE: /lakespace-engine
       LAKESPACE_ENGINE_DB_HOST: lakespace-catalog-db
       LAKESPACE_POLARIS_URI: http://lakespace-polaris:8181/api/catalog
@@ -861,7 +870,7 @@ services:
       LAKESPACE_ASSERTION_KEY_ID: *assertion-key-id
       LAKESPACE_ENGINE_POLICY: /lakespace/engine-policy.json
       # The policy store (POLICY_STORE.md): the gateway reads roles,
-      # privileges and users' roles from nova_control as nova_meta_engine,
+      # privileges and users' roles from the metadata database as nova_meta_engine,
       # for the epoch the app serves (the same value as the app's).
       LAKESPACE_METADATA_EPOCH: __REQUIRED__
       LAKESPACE_SECRETS: >-
@@ -968,7 +977,7 @@ networks:
   front: {}
   # Outbound access for model providers and notebook sandboxes.
   egress: {}
-  # The app's own state: nova_control, Redis, the gateway, storage.
+  # The app's own state: the metadata database, Redis, the gateway, storage.
   app:
     internal: true
     ipam:

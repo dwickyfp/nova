@@ -82,6 +82,11 @@ def check(config: dict) -> list[str]:
                 fail("long-running service without restart: unless-stopped")
             if not spec.get("healthcheck", {}).get("test"):
                 fail("long-running service without a health check")
+            # A check runs every few seconds in every replica; importing the
+            # application costs about a CPU-second each time.
+            test = " ".join(map(str, spec.get("healthcheck", {}).get("test") or []))
+            if re.search(r"python3? -m app\b|import app\b|from app\b", test):
+                fail("health check imports the application; read a health file instead")
         user = str(spec.get("user", "0")).split(":")[0]
         if name not in ROOT_START and user in ("", "0", "root"):
             fail("runs as root")

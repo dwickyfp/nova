@@ -1016,6 +1016,10 @@ jobs:
           docker build -f docker/frontend.Dockerfile -t lakespace-frontend:ci .
       - name: Start all services and call AI_COMPLETE through Flight SQL
         run: bash deploy/production/check-full-stack.sh
+        env:
+          # The app on main still selects nova_control by name; rebrand R7
+          # (#715) makes it read this setting and removes this line.
+          LAKESPACE_METADATA_DATABASE: nova_control
 
   nova-engine-compose:
     # The `lakespace-engine` Compose profile (docker/lakespace-engine/README.md): the
