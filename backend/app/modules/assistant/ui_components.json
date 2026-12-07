@@ -1,5 +1,5 @@
 {
-  "version": "nova-components-1",
+  "version": "lakespace-components-1",
   "components": {
     "DatavizChart": {
       "version": 1,
@@ -360,7 +360,7 @@
     }
   },
   "layout": {
-    "catalog": "nova-layout-1",
+    "catalog": "lakespace-layout-1",
     "root": "Page",
     "components": {
       "Page": {

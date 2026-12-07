@@ -15,7 +15,7 @@ export const mapOptionsSchema = z
     toLongitude: field.optional(),
     toLatitude: field.optional(),
     // layer "route" with point rows: the stop order and the route each stop is on
-    // (a driver, an area). Nova joins the stops into one coloured line per route.
+    // (a driver, an area). LakeSpace joins the stops into one coloured line per route.
     sequence: field.optional(),
     group: field.optional(),
     // Per-route values to list beside the map (e.g. distance, saving), read from

@@ -59,8 +59,8 @@ vi.mock("@/features/agents/api", () => ({
   },
   studioApi: {
     skillAuthor: vi.fn(async () => ({
-      agent_id: "nova-skill-author",
-      name: "Nova Studio",
+      agent_id: "lakespace-skill-author",
+      name: "LakeStudio",
     })),
     settings: vi.fn(async () => ({
       identity: { active_role: null },
@@ -181,7 +181,7 @@ describe("StudioApp thread routing", () => {
     vi.mocked(agentsApi.renameThread).mockClear();
     mocks.search = { agent: "a1", thread: "thread-1" };
     mocks.pathname = '/studio';
-    window.localStorage.removeItem("nova.studio.lastAgent");
+    window.localStorage.removeItem("lakespace.studio.lastAgent");
   });
 
   const mixedHistory = {
@@ -397,23 +397,23 @@ describe("StudioApp thread routing", () => {
       .toBeInTheDocument();
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/studio",
-      search: { agent: "nova-skill-author" },
+      search: { agent: "lakespace-skill-author" },
       replace: true,
     });
   });
 
   it("restores an embedded author conversation without adding it to user agents", async () => {
-    mocks.search = { agent: "nova-skill-author", thread: "draft-1" };
+    mocks.search = { agent: "lakespace-skill-author", thread: "draft-1" };
     const screen = await renderStudio();
-    await expect.element(screen.getByText("Nova Studio")).toBeVisible();
+    await expect.element(screen.getByText("LakeStudio")).toBeVisible();
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
-  it("keeps Studio focused on the agent conversation without the Neva panel", async () => {
+  it("keeps Studio focused on the agent conversation without the Astro panel", async () => {
     const screen = await renderStudio();
     await expect.element(screen.getByRole("main", { name: "LakeStudio chat" })).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Ask Neva" })).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("heading", { name: "Nova Studio" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Ask Astro" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("heading", { name: "LakeStudio" })).not.toBeInTheDocument();
   });
 
   it("returns to chat and starts fresh from the sidebar action", async () => {
@@ -470,7 +470,7 @@ describe("StudioApp thread routing", () => {
 
     it("opens the agent last used in this browser and starts new chats with it", async () => {
       mocks.search = {};
-      window.localStorage.setItem("nova.studio.lastAgent", "a2");
+      window.localStorage.setItem("lakespace.studio.lastAgent", "a2");
       vi.mocked(agentsApi.listThreads).mockResolvedValueOnce(emptyHistory);
       const screen = await renderStudio();
       await expect.element(screen.getByText("Support Agent")).toBeVisible();
@@ -480,7 +480,7 @@ describe("StudioApp thread routing", () => {
 
     it("falls back to the first agent when the remembered one is gone", async () => {
       mocks.search = {};
-      window.localStorage.setItem("nova.studio.lastAgent", "deleted-agent");
+      window.localStorage.setItem("lakespace.studio.lastAgent", "deleted-agent");
       vi.mocked(agentsApi.listThreads).mockResolvedValueOnce(emptyHistory);
       const screen = await renderStudio();
       await expect.element(screen.getByRole("main").getByText("Revenue Analyst")).toBeVisible();
@@ -491,7 +491,7 @@ describe("StudioApp thread routing", () => {
     it("opens the default agent for a retired agent link", async () => {
       for (const retired of ["__smart__", "__auto__"]) {
         mocks.search = { agent: retired };
-        window.localStorage.setItem("nova.studio.lastAgent", "a2");
+        window.localStorage.setItem("lakespace.studio.lastAgent", "a2");
         vi.mocked(agentsApi.listThreads).mockResolvedValueOnce(emptyHistory);
         const screen = await renderStudio();
         await expect.element(screen.getByText("Support Agent")).toBeVisible();
@@ -502,7 +502,7 @@ describe("StudioApp thread routing", () => {
     it("remembers the agent the user chooses", async () => {
       const screen = await renderStudio();
       await userEvent.click(screen.getByRole("button", { name: "Choose Support" }));
-      expect(window.localStorage.getItem("nova.studio.lastAgent")).toBe("a2");
+      expect(window.localStorage.getItem("lakespace.studio.lastAgent")).toBe("a2");
     });
 
     it("tells the chat when the user has no agent", async () => {
@@ -522,7 +522,7 @@ describe("StudioApp thread routing", () => {
 
     it("follows up a News alert with the default agent", async () => {
       mocks.search = { view: "news", desk: "alerts" };
-      window.localStorage.setItem("nova.studio.lastAgent", "a2");
+      window.localStorage.setItem("lakespace.studio.lastAgent", "a2");
       const screen = await renderStudio();
       await userEvent.click(screen.getByRole("button", { name: "Follow up alert" }));
       expect(mocks.navigate).toHaveBeenLastCalledWith({ to: "/studio", search: { agent: "a2" }, replace: true });
@@ -531,7 +531,7 @@ describe("StudioApp thread routing", () => {
 
     it("hands News the default agent to investigate with, or none", async () => {
       mocks.search = { view: "news" };
-      window.localStorage.setItem("nova.studio.lastAgent", "a2");
+      window.localStorage.setItem("lakespace.studio.lastAgent", "a2");
       const screen = await renderStudio();
       await expect.element(screen.getByText("Investigates with a2")).toBeVisible();
       await screen.unmount();

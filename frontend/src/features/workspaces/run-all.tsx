@@ -18,7 +18,7 @@ export type RunStep = {
 /** What Run all does when a statement fails: stop there, or run the rest. */
 export type OnFail = "stop" | "continue";
 
-const ON_FAIL_KEY = "nova.workspaces.run-all-on-fail";
+const ON_FAIL_KEY = "lakespace.workspaces.run-all-on-fail";
 const listeners = new Set<() => void>();
 
 function readOnFail(): OnFail {
@@ -274,12 +274,12 @@ export function failedStepContext(steps: RunStep[], index: number, onFail: OnFai
 
 /** Gutter marks per statement (frames 02y, 02z): Monaco line-number classes. */
 export const STEP_MARK_STYLES = `
-  .nova-step::before { content: ""; position: absolute; left: 2px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
-    -webkit-mask: var(--nova-step-icon) center / contain no-repeat; mask: var(--nova-step-icon) center / contain no-repeat; }
-  .nova-step-success::before { background: var(--status-success); --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E"); }
-  .nova-step-error::before { background: var(--status-danger); --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m15 9-6 6M9 9l6 6'/%3E%3C/svg%3E"); }
-  .nova-step-running::before { background: var(--accent-lake); animation: nova-step-spin 1s linear infinite; --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M21 12a9 9 0 1 1-6.2-8.6'/%3E%3C/svg%3E"); }
-  .nova-step-waiting::before, .nova-step-not-run::before { background: var(--muted-foreground); --nova-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-dasharray='3 3'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3C/svg%3E"); }
-  @keyframes nova-step-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .nova-step-running::before { animation: none; } }
+  .lakespace-step::before { content: ""; position: absolute; left: 2px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
+    -webkit-mask: var(--lakespace-step-icon) center / contain no-repeat; mask: var(--lakespace-step-icon) center / contain no-repeat; }
+  .lakespace-step-success::before { background: var(--status-success); --lakespace-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E"); }
+  .lakespace-step-error::before { background: var(--status-danger); --lakespace-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m15 9-6 6M9 9l6 6'/%3E%3C/svg%3E"); }
+  .lakespace-step-running::before { background: var(--accent-lake); animation: lakespace-step-spin 1s linear infinite; --lakespace-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M21 12a9 9 0 1 1-6.2-8.6'/%3E%3C/svg%3E"); }
+  .lakespace-step-waiting::before, .lakespace-step-not-run::before { background: var(--muted-foreground); --lakespace-step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-dasharray='3 3'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3C/svg%3E"); }
+  @keyframes lakespace-step-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .lakespace-step-running::before { animation: none; } }
 `;

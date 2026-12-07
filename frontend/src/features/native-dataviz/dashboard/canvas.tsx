@@ -43,7 +43,7 @@ import { ShapeHandles, shapeLiveStore, useShapeLive, type ShapeLiveStore } from 
 import { shapeOutline, type ShapeKind } from './shapes'
 import { ROW_PX, type CanvasPoint, type Collaborator } from './presence'
 import { PresenceCursors } from './presence-ui'
-import { NevaPointer, type NevaActivity } from './neva-pointer'
+import { AstroPointer, type AstroActivity } from './astro-pointer'
 import { ParameterCard } from './parameter-card'
 
 type CanvasProps = {
@@ -63,7 +63,7 @@ type CanvasProps = {
   onEditChart: (widget: Widget, chart: ChartDefinition, visual?: Visual) => void
   onDuplicate: (widget: Widget) => void
   onRemove: (widget: Widget) => void
-  onAskNeva?: (widget: Widget, chart: ChartDefinition | undefined) => void
+  onAskAstro?: (widget: Widget, chart: ChartDefinition | undefined) => void
   /** The visual menu's "Explain the change": asks Astro what changed in this chart. */
   onExplain?: (widget: Widget, chart: ChartDefinition) => void
   /** Edit mode: puts the item in front of everything else on the page. */
@@ -78,7 +78,7 @@ type CanvasProps = {
   /** Widgets the assistant just changed; they carry a brief marker. */
   highlighted?: string[]
   /** A change the assistant is making on this page: its pointer sits on the target. */
-  neva?: { activity: NevaActivity; short: string } | null
+  astro?: { activity: AstroActivity; short: string } | null
   /** Links from a chart to other dashboards (drill-through). */
   linksFor?: (widget: Widget) => Interaction[]
   onOpenLink?: (link: Interaction, selection: ValueSelection) => void
@@ -290,7 +290,7 @@ function ChartBody({ element, widget, props }: { element: PageElement; widget: C
           {detail && effective && dataset.data && <DrillDetail chart={effective} fields={dataset.data.fields} initial={detail}
             base={props.contextFor(widget, effective)} draft={props.draft} sourceTitle={baseTitle} filterSummary={props.filterSummary ?? ''}
             dashboardId={props.definition.dashboard_id} canExport={Boolean(props.onDownload)}
-            onAsk={props.onAskNeva ? () => props.onAskNeva?.(widget, effective) : undefined} onClose={() => setDetail(null)} />}
+            onAsk={props.onAskAstro ? () => props.onAskAstro?.(widget, effective) : undefined} onClose={() => setDetail(null)} />}
         </div>}
   </WidgetFrame>
 }
@@ -326,10 +326,10 @@ function WidgetFrame({ element, widget, title, name = title, subtitle, props, ch
   const highlighted = props.highlighted?.includes(widget.widget_id) ?? false
   const header = Boolean(title || drill)
   const explore = Boolean(menu?.drillDown || menu?.drillThrough.length || menu?.table || download)
-  const hasActions = Boolean(props.onAskNeva || explore || props.editing || reading)
+  const hasActions = Boolean(props.onAskAstro || explore || props.editing || reading)
   const actions = (className: string) => <div className={className}>
-    {props.onAskNeva && <Button variant='ghost' size='icon-sm' aria-label={`Ask Astro about ${name || 'this widget'}`}
-      onClick={event => { event.stopPropagation(); props.onAskNeva?.(widget, chart) }}><Sparkles className='size-3.5' /></Button>}
+    {props.onAskAstro && <Button variant='ghost' size='icon-sm' aria-label={`Ask Astro about ${name || 'this widget'}`}
+      onClick={event => { event.stopPropagation(); props.onAskAstro?.(widget, chart) }}><Sparkles className='size-3.5' /></Button>}
     {reading && <Popover>
       <PopoverTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`Filters on ${name || 'this chart'}`}
         onClick={event => event.stopPropagation()}><Funnel className='size-3.5' /></Button></PopoverTrigger>
@@ -344,13 +344,13 @@ function WidgetFrame({ element, widget, title, name = title, subtitle, props, ch
       onClick={event => { event.stopPropagation(); focus(inFocus ? null : element.element_id) }}>
       {inFocus ? <Minimize2 className='size-3.5' /> : <Maximize2 className='size-3.5' />}</Button>}
     {/* D9: one ⋯ menu in view and edit mode; each item shows only where it can act. */}
-    {(explore || props.editing || props.onAskNeva) && <DropdownMenu>
+    {(explore || props.editing || props.onAskAstro) && <DropdownMenu>
       <DropdownMenuTrigger asChild><Button variant='ghost' size='icon-sm' aria-label={`${name || 'Widget'} actions`}
         onClick={event => event.stopPropagation()}><MoreHorizontal className='size-3.5' /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align='end' className='w-60'>
-        {props.onAskNeva && <DropdownMenuItem onSelect={() => props.onAskNeva?.(widget, chart)}><Sparkles />Ask Astro about this</DropdownMenuItem>}
-        {props.onAskNeva && widget.kind === 'chart' && chart && props.onExplain && <DropdownMenuItem onSelect={() => props.onExplain?.(widget, chart)}><MessageSquareText />Explain the change</DropdownMenuItem>}
-        {props.onAskNeva && (explore || props.editing) && <DropdownMenuSeparator />}
+        {props.onAskAstro && <DropdownMenuItem onSelect={() => props.onAskAstro?.(widget, chart)}><Sparkles />Ask Astro about this</DropdownMenuItem>}
+        {props.onAskAstro && widget.kind === 'chart' && chart && props.onExplain && <DropdownMenuItem onSelect={() => props.onExplain?.(widget, chart)}><MessageSquareText />Explain the change</DropdownMenuItem>}
+        {props.onAskAstro && (explore || props.editing) && <DropdownMenuSeparator />}
         {menu?.drillDown && <DropdownMenuItem onSelect={menu.drillDown}><ArrowDown />Drill down</DropdownMenuItem>}
         {menu && menu.drillThrough.length > 0 && <DropdownMenuSub>
           <DropdownMenuSubTrigger><ArrowRight />Drill through</DropdownMenuSubTrigger>
@@ -811,7 +811,7 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
   const decorative = element.decorative ?? false
   const box = override ?? element.geometry
   const rotation = box.rotation ?? 0
-  const neva = props.neva?.activity.widget_ids.includes(element.element_id) ? props.neva.activity.state : undefined
+  const astro = props.astro?.activity.widget_ids.includes(element.element_id) ? props.astro.activity.state : undefined
   const arrow = phone && !reflow && element.kind === 'shape' ? phoneArrow(element) : null
   const half = phone && !reflow && parent === null && !arrow && phoneSpan(element, pageSize(page).width) === 1
   // M11 / M12 / M15: on a phone or a reflowed tablet page a KPI card is 84 high.
@@ -864,8 +864,8 @@ const ElementView = memo(function ElementView({ element, origin, props, gesture,
   }, [element, widget, props, shapeSize, arrow])
   const named = !decorative || props.editing
   return <div data-element-id={element.element_id} data-kind={element.kind}
-    data-neva-target={neva} data-selected={selected ? '' : undefined}
-    className={cn('nova-dataviz-element group/widget', phone ? 'relative w-full shrink-0' : 'absolute',
+    data-astro-target={astro} data-selected={selected ? '' : undefined}
+    className={cn('lakespace-dataviz-element group/widget', phone ? 'relative w-full shrink-0' : 'absolute',
       editable && reachable && !element.locked && 'cursor-grab active:cursor-grabbing',
       element.kind === 'shape' && 'pointer-events-none [&_[data-handle]]:pointer-events-auto',
       editable && 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
@@ -1496,7 +1496,7 @@ function CanvasBody(props: CanvasProps) {
         ? <div ref={host} role='group' aria-label={`${page.title} canvas`} data-mode={props.editing ? 'edit' : 'view'} data-layout={reflow ? 'columns' : 'phone'}
           style={{ ...themeVars(theme), ...(theme?.page ? { background: theme.page } : {}) }}
           // M11-M13: the phone column sits 16 px from the screen edges, 4 px under the page tabs.
-          className={cn('nova-dataviz-canvas light grid content-start gap-2 bg-background text-foreground', reflow ? 'grid-cols-4 p-1.5' : 'min-h-full grid-cols-2 px-4 pt-1 pb-4')}>
+          className={cn('lakespace-dataviz-canvas light grid content-start gap-2 bg-background text-foreground', reflow ? 'grid-cols-4 p-1.5' : 'min-h-full grid-cols-2 px-4 pt-1 pb-4')}>
           {mobileOrder(page).map(element => <ElementView key={element.element_id} element={element} origin={ORIGIN}
             props={props} gesture={gesture} parent={null} z={1} live={null} boxes={element.kind === 'group' ? boxes : null} />)}
         </div>
@@ -1516,12 +1516,12 @@ function CanvasBody(props: CanvasProps) {
           } : undefined}
           onPointerLeave={props.onPointer ? () => props.onPointer?.(null) : undefined}>
           {page.canvas?.background?.kind === 'image' && <PageBackgroundImage dashboardId={props.definition.dashboard_id} fill={page.canvas.background} />}
-          {columns && <div aria-hidden data-testid='canvas-grid' className='nova-dataviz-grid'>
+          {columns && <div aria-hidden data-testid='canvas-grid' className='lakespace-dataviz-grid'>
             {columns.starts.map((start, index) => <span key={index}
               style={{ left: start * scale, width: (columns.ends[index] - start) * scale }} />)}
           </div>}
           <div ref={host} role='group' aria-label={`${page.title} canvas`} data-mode={props.editing ? 'edit' : 'view'} data-layout='frame'
-            className='nova-dataviz-canvas absolute inset-0 isolate'>
+            className='lakespace-dataviz-canvas absolute inset-0 isolate'>
             {focused && focusBox && <div aria-hidden data-testid='focus-scrim' className='fixed rounded-lg bg-muted'
               style={{ left: focusBox.left - 16, top: focusBox.top - 16, width: focusBox.width + 32, height: focusBox.height + 32, zIndex: FOCUS_Z }}
               onClick={event => { event.stopPropagation(); setFocusRequest(null) }} />}
@@ -1531,11 +1531,11 @@ function CanvasBody(props: CanvasProps) {
           </div>
           <Overlay marquee={marquee} selection={props.editing ? props.selection : []} boxes={allBoxes} scale={scale} nameOf={overlayName} pageWidth={width} />
           {drawTool && <DrawPreview kind={drawTool.kind} box={drawn} scale={scale} />}
-          {dropBox && <div aria-hidden data-testid='drop-preview' className='nova-dataviz-drop'
+          {dropBox && <div aria-hidden data-testid='drop-preview' className='lakespace-dataviz-drop'
             style={{ left: dropBox.x * scale, top: dropBox.y * scale, width: dropBox.w * scale, height: dropBox.h * scale }} />}
           {props.collaborators?.length ? <PresenceCursors others={props.collaborators} pageId={page.page_id} scale={scale} /> : null}
-          {props.neva && (!props.neva.activity.page_id || props.neva.activity.page_id === page.page_id)
-            ? <NevaPointer activity={props.neva.activity} short={props.neva.short} host={host} /> : null}
+          {props.astro && (!props.astro.activity.page_id || props.astro.activity.page_id === page.page_id)
+            ? <AstroPointer activity={props.astro.activity} short={props.astro.short} host={host} /> : null}
         </div>}
     </div>
   </FrameContext.Provider></ShapeLiveContext.Provider></DragContext.Provider>

@@ -81,7 +81,7 @@ SELECT COUNT(*) FROM orders WHERE order_id = 301;   -- 0
 | Session settings and variables | `SET <setting>` and `SET @variable` last for the connection. They are separate from the settings a worksheet keeps for its SQL file. |
 | Refused statements | The same statements are refused, for example `DROP USER root` returns `root user cannot be dropped`. |
 | Unloading to a stage | Refused, because it needs the worksheet's confirmation. `INSERT INTO FILES`, `INTO OUTFILE`, `EXPORT TABLE`, `COPY INTO @stage` and `INSERT INTO @stage` return messages such as `EXPORT TABLE writes table data to files and is not read-only.` Run them in the worksheet; see [Unload data to a stage](/docs/sql/unload-data-to-stages). |
-| Tasks | Create, change, run and list tasks in the SQL worksheet or on the **Tasks** page. A MySQL client gets `Tasks are managed in Nova, from the SQL worksheet or the Tasks page`. |
+| Tasks | Create, change, run and list tasks in the SQL worksheet or on the **Tasks** page. A MySQL client gets `Tasks are managed in LakeSpace, from the SQL worksheet or the Tasks page`. |
 
 > **Warning:** Because there is no confirmation step, double-check `UPDATE`
 > and `DELETE` statements, and always include a `WHERE` clause.

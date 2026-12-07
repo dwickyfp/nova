@@ -1,9 +1,9 @@
 import { api } from "@/lib/api-client";
 
 /**
- * Read API for Nova task orchestration (`CREATE TASK` graphs). This is a
+ * Read API for LakeSpace task orchestration (`CREATE TASK` graphs). This is a
  * different surface from `features/tasks-manager/api.ts`: that module reads
- * StarRocks' native `information_schema.tasks`, this one reads Nova's
+ * StarRocks' native `information_schema.tasks`, this one reads LakeSpace's
  * `CONFIG_TASK*` metadata through `/api/v1/task-orchestration`.
  *
  * The backend enforces ownership for reads and manual runs. A

@@ -24,8 +24,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
-import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
-import { defineNevaCapability } from '@/features/assistant/surface-registry'
+import { useAstroSurface } from '@/features/assistant/astro-surface-hook'
+import { defineAstroCapability } from '@/features/assistant/surface-registry'
 import { semanticViewsApi } from '@/features/intelligence/semantic-views-api'
 import {
   ContextChip,
@@ -408,7 +408,7 @@ export function AgentsPage() {
     })
   }, [all, search, show, onlyMine, username, sort])
 
-  useNevaSurface({
+  useAstroSurface({
     id: 'agents.list',
     route: '/agents',
     title: 'Agents',
@@ -419,16 +419,16 @@ export function AgentsPage() {
       },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.refresh', risk: 'safe', argsSchema: z.object({}),
         execute: () => agentsQuery.refetch({ throwOnError: true }),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.set_filter', risk: 'safe',
         argsSchema: z.object({ filter: z.enum(['search']), value: z.string().max(120) }),
         execute: ({ value }) => setSearch(value),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.select', risk: 'safe', mayChangeSurface: true,
         argsSchema: z.object({ id: z.string().min(1).max(160) }),
         execute: ({ id }) => {

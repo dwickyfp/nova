@@ -93,7 +93,7 @@ function shortDay(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-/** The stream's statement, rebuilt from its definition (Nova keeps no SQL text). */
+/** The stream's statement, rebuilt from its definition (LakeSpace keeps no SQL text). */
 function streamDdl(qualified: string, status: StreamStatus): string {
   const options = [
     status.mode.toUpperCase() === 'APPEND_ONLY' ? 'APPEND_ONLY = TRUE' : null,
@@ -108,7 +108,7 @@ function streamDdl(qualified: string, status: StreamStatus): string {
  */
 export function StreamDetail({ node, onQuery }: { node: ExplorerNode; onQuery?: (sql: string) => void }) {
   const [tab, setTab] = useState<StreamTab>('insights')
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   const epoch = useAuthStore((state) => state.securityEpoch)
   const database = node.database ?? ''
   const base = `/streams/${encodeURIComponent(database)}/${encodeURIComponent(node.label)}`
@@ -194,7 +194,7 @@ export function StreamDetail({ node, onQuery }: { node: ExplorerNode; onQuery?: 
         facts={facts}
         actions={
           <>
-            <Button variant='outline' size='sm' onClick={() => void askNeva(`Explain what the stream ${qualified} captures and how to consume it.`)}>
+            <Button variant='outline' size='sm' onClick={() => void askAstro(`Explain what the stream ${qualified} captures and how to consume it.`)}>
               <MessageSquare />
               Ask Astro
             </Button>

@@ -240,7 +240,7 @@ function ColumnMetadataDialog({
 
 /**
  * Tags, description, owner, column classifications, lineage, and dependents of
- * one relation, read from the Nova Catalog as the signed-in role sees them.
+ * one relation, read from the LakeSpace Catalog as the signed-in role sees them.
  */
 export function CatalogMetadataSection({
   catalog,

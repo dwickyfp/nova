@@ -57,7 +57,7 @@ export function ViewDetail({
   onQuery?: (sql: string) => void
 }) {
   const [tab, setTab] = useState<ViewTab>('insights')
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   const catalog = node.catalog ?? 'default_catalog'
   const qualified = `${detail.database}.${detail.name}`
   const native = catalog === 'default_catalog'
@@ -101,7 +101,7 @@ export function ViewDetail({
         }
         actions={
           <>
-            <Button variant='outline' size='sm' onClick={() => void askNeva(`Explain what ${qualified} returns and how to query it.`)}>
+            <Button variant='outline' size='sm' onClick={() => void askAstro(`Explain what ${qualified} returns and how to query it.`)}>
               <MessageSquare />
               Ask Astro
             </Button>

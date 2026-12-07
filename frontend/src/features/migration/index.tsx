@@ -83,7 +83,7 @@ const FINISHED_STATUSES = new Set([
   "interrupted",
   "cancelled",
 ]);
-const LAST_JOB_ID_KEY = "nova.migration.lastJobId";
+const LAST_JOB_ID_KEY = "lakespace.migration.lastJobId";
 const MAX_DATABASES = 50;
 const JOB_FAILURE_MESSAGES: Record<string, string> = {
   session_expired:

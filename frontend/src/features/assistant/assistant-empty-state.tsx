@@ -6,7 +6,7 @@ import { useApprovalMode } from "./approval-mode";
 import { AstroMark } from "./astro-mark";
 import { formatWhen } from "./relative-time";
 import type { ThreadView } from "./thread-client";
-import type { NevaSuggestedAction } from "./surface-registry";
+import type { AstroSuggestedAction } from "./surface-registry";
 
 export type AssistantEmptyStateProps = {
   /** First name (or username) the greeting addresses; null greets by the hour alone. */
@@ -31,7 +31,7 @@ export type AssistantEmptyStateProps = {
   surfaceTitle?: string | null;
   /** Database and schema of that page, shown under its name. */
   surfaceDetail?: string | null;
-  suggestedActions?: readonly NevaSuggestedAction[];
+  suggestedActions?: readonly AstroSuggestedAction[];
   /**
    * A6b, A6c, A7: while a question is drafted or a composer menu is open, the
    * welcome stops after the context card so the menu and draft stand alone.
@@ -52,7 +52,7 @@ function displayTitle(title: string): string {
   return `${characters.slice(0, MAX_RECENT_TITLE_LENGTH).join("").trimEnd()}…`;
 }
 
-const ACTION_ICON: Record<NonNullable<NevaSuggestedAction["icon"]>, LucideIcon> = {
+const ACTION_ICON: Record<NonNullable<AstroSuggestedAction["icon"]>, LucideIcon> = {
   "file-code": FileCode,
   gauge: Gauge,
   table: Table2,
@@ -85,7 +85,7 @@ export function AssistantEmptyState({
   const daypart = useClientDaypart();
   const canStart = Boolean(onSendMessage);
   const pageActions = suggestedActions?.slice(0, MAX_SUGGESTIONS) ?? [];
-  const actions: NevaSuggestedAction[] = pageActions.length
+  const actions: AstroSuggestedAction[] = pageActions.length
     ? pageActions
     : [{ label: ASSISTANT_TOUR_PROMPT, prompt: ASSISTANT_TOUR_PROMPT }];
   const role = activeRole?.trim();

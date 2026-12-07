@@ -197,7 +197,7 @@ export function ExplorerDetail({
   if (node.type === 'catalog') {
     // Match the node's own catalog first: `default_catalog` always sits at
     // index 0, so an OR clause would make every catalog node resolve to it.
-    // `buildCatalogTree` renames that label to "Nova Catalog", hence the fallback.
+    // `buildCatalogTree` renames that label to "LakeSpace Catalog", hence the fallback.
     const catalog =
       catalogsData?.catalogs.find((c) => c.name === node.label) ??
       catalogsData?.catalogs.find((c) => c.name === 'default_catalog') ??

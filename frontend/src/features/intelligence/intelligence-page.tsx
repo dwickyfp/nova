@@ -7,8 +7,8 @@ import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/api-client";
-import { useNevaSurface } from "@/features/assistant/neva-surface-hook";
-import { defineNevaCapability } from "@/features/assistant/surface-registry";
+import { useAstroSurface } from "@/features/assistant/astro-surface-hook";
+import { defineAstroCapability } from "@/features/assistant/surface-registry";
 import { Header } from "@/components/layout/header";
 import { Main } from "@/components/layout/main";
 import { Button } from "@/components/ui/button";
@@ -177,7 +177,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
   const pageTitle = tab === "features" ? "Feature Store" : tab === "semantic"
     ? semanticViewId ? selectedSemanticView?.name ?? "Semantic View" : "Semantic Views"
     : tab === "search" ? "AI Search" : "Entities";
-  const { askNeva, publishEvent } = useNevaSurface({
+  const { askAstro, publishEvent } = useAstroSurface({
     id: `intelligence.${tab}`,
     route: typeof window === "undefined" ? "/semantic-views" : window.location.pathname,
     title: pageTitle,
@@ -197,7 +197,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
       domain: { database: selectedSemanticView?.database_name ?? null },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: "tab.open", risk: "safe", mayChangeSurface: true,
         argsSchema: z.object({ tab: z.enum(["entities", "search", "semantic", "features"]) }),
         execute: ({ tab: next }) => navigate({ to: {
@@ -205,7 +205,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
           semantic: "/semantic-views", features: "/feature-store",
         }[next] }),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.refresh", risk: "safe", argsSchema: z.object({}),
         execute: () => tab === "semantic" && semanticViewId
           ? semanticDetail.refetch({ throwOnError: true })
@@ -216,7 +216,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
               { throwOnError: true },
             ),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.select", risk: "safe", argsSchema: z.object({ id: z.string().min(1).max(160) }),
         execute: ({ id }) => {
           if (tab !== "semantic" || !id.trim()) {
@@ -246,7 +246,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
 
   if (tab === "features") {
     return <>
-      <FeatureStorePage epoch={epoch} askAstro={(prompt) => void askNeva(prompt)} />
+      <FeatureStorePage epoch={epoch} askAstro={(prompt) => void askAstro(prompt)} />
     </>;
   }
 
@@ -373,7 +373,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
           description={pageDescription}
           actions={<>
             {/* Frames 17-19 have no Ask Astro here; the top bar opens Astro. */}
-            {tab === "semantic" && <Button variant="outline" onClick={() => void askNeva(`Help me use ${pageTitle} in LakeSpace.`)}>
+            {tab === "semantic" && <Button variant="outline" onClick={() => void askAstro(`Help me use ${pageTitle} in LakeSpace.`)}>
               <MessageSquare />Ask Astro
             </Button>}
             {tab === "semantic" ? <Button aria-expanded={createOpen} onClick={() => setCreateOpen(true)}><Plus />New view</Button>

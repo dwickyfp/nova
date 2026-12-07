@@ -33,7 +33,7 @@ function slide(container: HTMLElement) {
 
 describe("the Dataviz assistant panel", () => {
   beforeEach(() => {
-    localStorage.removeItem("nova.dataviz.assistant");
+    localStorage.removeItem("lakespace.dataviz.assistant");
   });
   afterEach(() => page.viewport(1280, 900));
 

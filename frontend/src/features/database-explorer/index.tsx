@@ -3,8 +3,8 @@ import { usePageBreadcrumb } from '@/components/layout/page-breadcrumb'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch as useRouterSearch } from '@tanstack/react-router'
 import { z } from 'zod'
-import { useNevaSurface } from '@/features/assistant/neva-surface-hook'
-import { defineNevaCapability } from '@/features/assistant/surface-registry'
+import { useAstroSurface } from '@/features/assistant/astro-surface-hook'
+import { defineAstroCapability } from '@/features/assistant/surface-registry'
 import { toast } from 'sonner'
 import {
   Cable,
@@ -451,7 +451,7 @@ export function DatabaseExplorerPage() {
     queryFn: () => api.get('/explorer/catalogs'),
   })
 
-  // Catalogs created through Nova. Only these can be dropped from the UI;
+  // Catalogs created through LakeSpace. Only these can be dropped from the UI;
   // catalogs made in SQL stay read-only here.
   const managedCatalogNames = useMemo(
     () => new Set((catalogsData?.catalogs ?? []).filter((c) => c.managed).map((c) => c.name)),
@@ -595,12 +595,12 @@ export function DatabaseExplorerPage() {
   const selectedNode = useMemo(() => findNodeById(tree, selectedId), [tree, selectedId])
   const tableQueryDb = selectedNode?.database
   const tableQueryCatalog = selectedNode?.catalog ?? 'default_catalog'
-  // Nova's own views and materialized views have their own detail pages; a
+  // LakeSpace's own views and materialized views have their own detail pages; a
   // source catalog's are described like its tables (columns and a preview).
-  const selectedInNova = tableQueryCatalog === 'default_catalog'
+  const selectedInLakeSpace = tableQueryCatalog === 'default_catalog'
   const isRelation =
     selectedNode?.type === 'table' ||
-    (!selectedInNova &&
+    (!selectedInLakeSpace &&
       (selectedNode?.type === 'view' || selectedNode?.type === 'materialized_view'))
   const tableQueryName = isRelation ? selectedNode!.label : null
 
@@ -628,7 +628,7 @@ export function DatabaseExplorerPage() {
   // Fetch view detail when a view is selected
   const viewQueryDb = selectedNode?.database
   const viewQueryName =
-    selectedInNova && selectedNode?.type === 'view' ? selectedNode.label : null
+    selectedInLakeSpace && selectedNode?.type === 'view' ? selectedNode.label : null
 
   const { data: viewDetail, isLoading: viewLoading, error: viewError } = useQuery<ViewDetailResponse>({
     queryKey: ['explorer-view', securityEpoch, viewQueryDb, viewQueryName],
@@ -639,7 +639,7 @@ export function DatabaseExplorerPage() {
   // Fetch MV detail when a materialized view is selected
   const mvQueryDb = selectedNode?.database
   const mvQueryName =
-    selectedInNova && selectedNode?.type === 'materialized_view' ? selectedNode.label : null
+    selectedInLakeSpace && selectedNode?.type === 'materialized_view' ? selectedNode.label : null
 
   const { data: mvDetail, isLoading: mvLoading, error: mvError } = useQuery<MVDetailResponse>({
     queryKey: ['explorer-mv', securityEpoch, mvQueryDb, mvQueryName],
@@ -793,7 +793,7 @@ export function DatabaseExplorerPage() {
     return ['Database Explorer', ...(parts[0] === 'default_catalog' && parts.length > 1 && !medium ? parts.slice(1) : parts)]
   }, [selectedNode, selectedQualifiedName, medium])
   usePageBreadcrumb(breadcrumbTrail)
-  const { askNeva } = useNevaSurface({
+  const { askAstro } = useAstroSurface({
     id: 'database_explorer',
     route: '/database-explorer',
     title: selectedQualifiedName ? `Database Explorer: ${selectedQualifiedName}` : 'Database Explorer',
@@ -814,11 +814,11 @@ export function DatabaseExplorerPage() {
       view: { filters: { search: searchQuery } },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.refresh', risk: 'safe', argsSchema: z.object({}),
         execute: () => handleRefresh(),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: 'surface.set_filter', risk: 'safe',
         argsSchema: z.object({ filter: z.enum(['search']), value: z.string().max(120) }),
         execute: ({ value }) => setSearchQuery(value),
@@ -836,7 +836,7 @@ export function DatabaseExplorerPage() {
     tableQueryCatalog,
     tableQueryDb ?? '',
     tableQueryName ?? '',
-    compact && compactPane === 'object' && selectedInNova && selectedNode?.type === 'table' && !!tableQueryDb,
+    compact && compactPane === 'object' && selectedInLakeSpace && selectedNode?.type === 'table' && !!tableQueryDb,
   ).owner
   const [tableAction, setTableAction] = useState<TableActionTarget | null>(null)
   const handleTableActionDone = (target: TableActionTarget) => {
@@ -865,7 +865,7 @@ export function DatabaseExplorerPage() {
       setCompactPane('object')
     } else if (action === 'ask') {
       setSelectedId(node.id)
-      void askNeva(`Explain what ${name} holds and how to query it.`)
+      void askAstro(`Explain what ${name} holds and how to query it.`)
     } else if (action === 'rename' || action === 'truncate' || action === 'drop') {
       const cached = dbCache.get(`default_catalog/${node.database ?? ''}`)
       const summary = cached?.tables.find((table) => table.name === node.label)
@@ -963,7 +963,7 @@ export function DatabaseExplorerPage() {
                   <PhoneTablePage
                     catalog={tableQueryCatalog}
                     detail={tableDetail}
-                    isSourceRelation={!selectedInNova}
+                    isSourceRelation={!selectedInLakeSpace}
                     qualified={selectedQualifiedName ?? tableDetail.name}
                     tab={tableTab}
                     onTabChange={setTableTab}

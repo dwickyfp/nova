@@ -22,7 +22,7 @@ export const ResultChart = memo(function ResultChart({
   // Vega-Lite spec remains the template for charts the core did not build.
   if (block.presmodel) {
     return (
-      <div className="nova-chat-item min-w-0">
+      <div className="lakespace-chat-item min-w-0">
         <div className="min-w-0 rounded-xl border bg-card px-3.5 py-3">
           <div className="mb-2 flex min-h-6 items-center gap-2">
             <p className="min-w-0 flex-1 truncate type-body-medium">
@@ -60,7 +60,7 @@ export const CitationList = memo(function CitationList({
 }) {
   if (!citations.length) return null;
   return (
-    <ol className="nova-chat-item flex flex-wrap items-center gap-1.5" aria-label="Sources">
+    <ol className="lakespace-chat-item flex flex-wrap items-center gap-1.5" aria-label="Sources">
       {citations.map((citation, i) => {
         const href = webCitationHref(citation.url);
         const label = citation.title ?? citation.url ?? citation.source;
@@ -113,7 +113,7 @@ function StoredChart({ spec, dataviz }: { spec: string; dataviz?: DatavizLocator
     return <p className="type-body text-muted-foreground">This chart could not be displayed.</p>;
   if (!plan.rows.length)
     return (
-      <div className="nova-chat-item min-w-0 rounded-xl border bg-card px-3.5 py-3">
+      <div className="lakespace-chat-item min-w-0 rounded-xl border bg-card px-3.5 py-3">
         <div className="flex min-h-6 items-center gap-2">
           <p className="min-w-0 flex-1 truncate type-body-medium">{plan.title || "Chart"}</p>
           {action}
@@ -122,7 +122,7 @@ function StoredChart({ spec, dataviz }: { spec: string; dataviz?: DatavizLocator
       </div>
     );
   return (
-    <div className="nova-chat-item min-w-0">
+    <div className="lakespace-chat-item min-w-0">
       {plan.kind === "chart" && isBarList(plan) ? (
         <BarList plan={plan} action={action} />
       ) : plan.kind === "chart" ? (

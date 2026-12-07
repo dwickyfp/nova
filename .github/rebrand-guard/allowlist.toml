@@ -199,3 +199,18 @@ removed_in = "W5"
 pattern = '\bNova\w+Context\b|\bNOVA-(?:BEGIN|END)\b|"NovaSecurityShow"'
 reason = "Classes generated from the vendored StarRocks grammar and its drift markers; they go with the grammar at W5."
 removed_in = "W5"
+
+[[tokens]]
+pattern = '\bnova\.(?:<database>|(?:notebook_examples|DOCS_QA_\w+)\b)'
+reason = "The physical catalog name in notebook and task SQL examples; it becomes lakespace with the R7 physical names."
+removed_in = "R7"
+
+[[tokens]]
+pattern = 'nova-openui-\d+'
+reason = "Catalog versions stored in saved answers; the reader keeps them readable."
+removed_in = "never"
+
+[[tokens]]
+pattern = 'docs/specs/nova-\d+-[\w-]+\.md'
+reason = "Paths of historical specs named after their NOVA-<n> ticket, which stays."
+removed_in = "never"

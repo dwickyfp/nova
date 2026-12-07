@@ -19,9 +19,9 @@ const USAGE_DAYS = 30
 
 /** The header's Ask Astro button; it opens the assistant with a question about this schema. */
 export function AskAstroButton({ prompt }: { prompt: string }) {
-  const { askNeva } = useAssistant()
+  const { askAstro } = useAssistant()
   return (
-    <Button variant='outline' size='sm' onClick={() => void askNeva(prompt)}>
+    <Button variant='outline' size='sm' onClick={() => void askAstro(prompt)}>
       <MessageSquare />
       Ask Astro
     </Button>
@@ -40,7 +40,7 @@ export function useDatabaseUsage(database: string, enabled = true) {
   })
 }
 
-/** The database's owner from the Nova Catalog, when it records one. */
+/** The database's owner from the LakeSpace Catalog, when it records one. */
 export function useDatabaseOwner(catalog: string, database: string, enabled = true) {
   const epoch = useAuthStore((state) => state.securityEpoch)
   const securable = useQuery({

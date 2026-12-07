@@ -5,8 +5,8 @@ import { NewTask } from "./new-task";
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
-import { useNevaSurface } from "@/features/assistant/neva-surface-hook";
-import { defineNevaCapability } from "@/features/assistant/surface-registry";
+import { useAstroSurface } from "@/features/assistant/astro-surface-hook";
+import { defineAstroCapability } from "@/features/assistant/surface-registry";
 import {
   keepPreviousData,
   useMutation,
@@ -175,7 +175,7 @@ export default function TaskList() {
     );
   }, [graphs, search, status, owners, schedules, lastRuns, sort]);
 
-  useNevaSurface({
+  useAstroSurface({
     id: "tasks.list",
     route: "/tasks",
     title: "Tasks",
@@ -191,13 +191,13 @@ export default function TaskList() {
       },
     }),
     capabilities: [
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.refresh",
         risk: "safe",
         argsSchema: z.object({}),
         execute: () => graphsQuery.refetch({ throwOnError: true }),
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.set_filter",
         risk: "safe",
         argsSchema: z.object({
@@ -209,7 +209,7 @@ export default function TaskList() {
           setPage(1);
         },
       }),
-      defineNevaCapability({
+      defineAstroCapability({
         name: "surface.select",
         risk: "safe",
         mayChangeSurface: true,
