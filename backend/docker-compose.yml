@@ -1,40 +1,4 @@
 services:
-  starrocks-fe:
-    image: starrocks/fe-ubuntu:4.1.4
-    container_name: lakespace-sr-fe
-    ports:
-      - "9030:9030"    # MySQL protocol
-      - "8030:8030"    # HTTP (web UI)
-      - "9408:9408"    # Arrow Flight SQL
-      - "9010:9010"    # FE internal
-    environment:
-      - FE_QUERY_PORT=9030
-      - JAVA_TOOL_OPTIONS=--add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED
-    volumes:
-      - sr-fe-meta:/opt/starrocks/fe/meta
-      - ../docker/fe.conf:/opt/starrocks/fe/conf/fe.conf:ro
-    healthcheck:
-      test: ["CMD", "mysql", "-h", "127.0.0.1", "-P", "9030", "-u", "root", "-e", "SELECT 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-    networks:
-      - nova
-
-  starrocks-be:
-    image: starrocks/be-ubuntu:4.1.4
-    container_name: lakespace-sr-be
-    depends_on:
-      starrocks-fe:
-        condition: service_healthy
-    environment:
-      - FE_ADDRESS=starrocks-fe:9010
-    volumes:
-      - sr-be-storage:/opt/starrocks/be/storage
-      - ../docker/be.conf:/opt/starrocks/be/conf/be.conf:ro
-    networks:
-      - nova
-
   minio:
     image: ghcr.io/teableio/minio:RELEASE.2025-04-22T22-12-26Z
     container_name: lakespace-minio
@@ -71,10 +35,6 @@ services:
       - nova
 
 volumes:
-  sr-fe-meta:
-    name: "${COMPOSE_PROJECT_NAME}_sr-fe-meta"
-  sr-be-storage:
-    name: "${COMPOSE_PROJECT_NAME}_sr-be-storage"
   minio-data:
     name: "${COMPOSE_PROJECT_NAME}_minio-data"
   redis-data:

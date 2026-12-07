@@ -61,7 +61,6 @@ services:
     restart: unless-stopped
     networks:
       - lakespace
-      - ranger-policy
 
   node-exporter:
     image: prom/node-exporter:v1.12.1
@@ -83,26 +82,15 @@ services:
     container_name: lakespace-scheduler
     command: ["python", "-m", "app.scheduler"]
     depends_on:
-      starrocks-init:
-        condition: service_completed_successfully
-      ranger-bootstrap:
-        condition: service_completed_successfully
       redis:
         condition: service_healthy
       minio:
         condition: service_healthy
     environment: &nova-runtime-env
-      STARROCKS_HOST: starrocks-fe
-      STARROCKS_FE_MYSQL_PORT: 9030
       REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY: ${MINIO_ACCESS_KEY:-nova}
       S3_SECRET_KEY: ${MINIO_SECRET_KEY:-novasecret}
-      RANGER_ADMIN_URL: http://ranger-admin:6080
-      RANGER_SERVICE_NAME: ${RANGER_SERVICE_NAME:-nova_starrocks}
-      RANGER_USERNAME: admin
-      RANGER_PASSWORD: ${RANGER_ADMIN_PASSWORD:?set RANGER_ADMIN_PASSWORD in docker/.env}
-      RANGER_TLS_VERIFY: "false"
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml

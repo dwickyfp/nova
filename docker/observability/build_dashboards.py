@@ -194,7 +194,6 @@ NAV = [
     ("Overview", "nova-overview", "nova-7c-operations-overview"),
     ("API & SQL", "nova-api-sql", "nova-7c-api-and-sql"),
     ("Jobs & agents", "nova-jobs-agents", "nova-7c-jobs-and-agents"),
-    ("StarRocks", "nova-starrocks", "nova-7c-starrocks-engine"),
     ("Host system", "nova-host-system", "nova-7c-host-system"),
     ("Dependencies", "nova-dependencies", "nova-7c-dependencies"),
 ]
@@ -290,8 +289,6 @@ overview = dashboard(
         ),
         health("Scheduler", "lakespace-scheduler", w=6),
         health("Task worker", "lakespace-worker", w=6),
-        health("StarRocks FE", "starrocks-fe", w=6),
-        health("StarRocks BE", "starrocks-be", w=6),
         health("Linux runtime", "node-exporter", w=6),
         row("Traffic and latency"),
         line(
@@ -352,13 +349,6 @@ overview = dashboard(
             unit="short",
         ),
         stat(
-            "FE query queue",
-            "sum(starrocks_fe_query_queue_pending)",
-            unit="short",
-            warning=10,
-            critical=50,
-        ),
-        stat(
             "Firing alerts",
             'sum(ALERTS{alertstate="firing"}) or vector(0)',
             unit="short",
@@ -386,7 +376,7 @@ overview = dashboard(
         ),
         line(
             "Collector health",
-            'up{job=~"lakespace-backend|lakespace-query|lakespace-scheduler|lakespace-worker|starrocks-fe|starrocks-be|redis"}',
+            'up{job=~"lakespace-backend|lakespace-query|lakespace-scheduler|lakespace-worker|redis"}',
             legend="{{job}}",
             unit="short",
         ),
@@ -395,12 +385,6 @@ overview = dashboard(
         stat(
             "Stage storage",
             'max(probe_success{service="stage-storage"})',
-            status=True,
-            w=6,
-        ),
-        stat(
-            "Policy service",
-            'max(probe_success{service="policy-service"})',
             status=True,
             w=6,
         ),
@@ -544,12 +528,6 @@ api_sql = dashboard(
             "Open proxy sessions",
             'sum(lakespace_proxy_connections_active{job=~"lakespace-backend|lakespace-proxy"})',
             unit="short",
-        ),
-        line(
-            "FE connections",
-            'sum(starrocks_fe_connection_total{job="starrocks-fe"})',
-            unit="short",
-            description="StarRocks FE connections, including clients that bypass LakeSpace.",
         ),
         row("API process"),
         line(
@@ -903,149 +881,6 @@ jobs_agents = dashboard(
     ],
 )
 
-starrocks = dashboard(
-    "nova-starrocks",
-    "LakeSpace | StarRocks engine",
-    "Frontend query service and backend storage and compute health.",
-    [
-        text_panel(
-            "**StarRocks engine**  ·  Track query demand, queueing, memor"
-            "y, disk capacity, and compaction together."
-        ),
-        row("Cluster health"),
-        health("Frontend", "starrocks-fe", w=8),
-        health("Backend", "starrocks-be", w=8),
-        stat(
-            "Queries/s",
-            'sum(rate(starrocks_fe_query_total{job="starrocks-fe"}[5m]))',
-            unit="reqps",
-            w=8,
-        ),
-        stat(
-            "Pending queries",
-            'sum(starrocks_fe_query_queue_pending{job="starrocks-fe"})',
-            unit="short",
-            warning=10,
-            critical=50,
-            w=8,
-        ),
-        stat(
-            "FE connections",
-            'sum(starrocks_fe_connection_total{job="starrocks-fe"})',
-            unit="short",
-            w=8,
-        ),
-        stat(
-            "Compaction score",
-            'max(starrocks_fe_max_tablet_compaction_score{job="starrocks-fe"})',
-            unit="short",
-            warning=50,
-            critical=100,
-            w=8,
-        ),
-        row("Queries and admission"),
-        line(
-            "Query throughput",
-            'sum(rate(starrocks_fe_query_total{job="starrocks-fe"}[5m]))',
-            unit="reqps",
-        ),
-        line(
-            "Query latency, p95",
-            'starrocks_fe_query_latency_ms{job="starrocks-fe",quantile="0.95"} / 1000',
-            unit="s",
-            description=(
-                "StarRocks FE reports query latency as a percentile summary in milliseconds."
-            ),
-        ),
-        line(
-            "Query errors",
-            'sum(starrocks_fe_query_err_rate{job="starrocks-fe"})',
-            unit="reqps",
-        ),
-        line(
-            "Queries waiting",
-            'sum(starrocks_fe_query_queue_pending{job="starrocks-fe"})',
-            unit="short",
-        ),
-        row("Compute and memory"),
-        line(
-            "BE CPU utilization",
-            (
-                '100 * (1 - sum by(instance) (rate(starrocks_be_cpu{job="star'
-                'rocks-be",mode="idle"}[5m])) / sum by(instance) (rate(starro'
-                'cks_be_cpu{job="starrocks-be"}[5m])))'
-            ),
-            legend="{{instance}}",
-            unit="percent",
-            min_value=0,
-            max_value=100,
-        ),
-        line(
-            "BE resident memory",
-            'process_memory_resident{job="starrocks-be"}',
-            legend="{{instance}}",
-            unit="bytes",
-            description="Resident memory of the StarRocks backend process.",
-        ),
-        line(
-            "FE heap usage",
-            (
-                '100 * sum(jvm_heap_size_bytes{job="starrocks-fe",type="used"'
-                '}) / sum(jvm_heap_size_bytes{job="starrocks-fe",type="max"})'
-            ),
-            unit="percent",
-            min_value=0,
-            max_value=100,
-        ),
-        line(
-            "BE memory pool total",
-            'starrocks_be_memory_pool_bytes_total{job="starrocks-be"}',
-            legend="{{instance}}",
-            unit="bytes",
-            description="Reported backend memory pool allocation; can remain zero when idle.",
-        ),
-        line(
-            "FE metadata log backlog",
-            'starrocks_fe_meta_log_count{job="starrocks-fe"}',
-            unit="short",
-            w=24,
-        ),
-        row("Storage and maintenance"),
-        line(
-            "BE disk capacity used",
-            (
-                '100 * (1 - starrocks_be_disks_avail_capacity{job="starrocks-'
-                'be"} / starrocks_be_disks_total_capacity{job="starrocks-be"}'
-                ")"
-            ),
-            legend="{{path}}",
-            unit="percent",
-            min_value=0,
-            max_value=100,
-        ),
-        line(
-            "Compaction score",
-            'starrocks_fe_max_tablet_compaction_score{job="starrocks-fe"}',
-            unit="short",
-        ),
-        line(
-            "Compaction failures",
-            (
-                'sum by(type) (rate(starrocks_be_engine_requests_total{job="s'
-                'tarrocks-be",status="failed",type=~"base_compaction|cumulati'
-                've_compaction"}[5m]))'
-            ),
-            legend="{{type}}",
-            unit="reqps",
-        ),
-        line(
-            "Backend traffic read",
-            'sum(rate(starrocks_be_bytes_read_total{job="starrocks-be"}[5m]))',
-            unit="Bps",
-        ),
-    ],
-)
-
 host_system = dashboard(
     "nova-host-system",
     "LakeSpace | Host system",
@@ -1302,7 +1137,7 @@ host_system = dashboard(
 dependencies = dashboard(
     "nova-dependencies",
     "LakeSpace | Dependencies",
-    "Cache and queue, stage storage, policy service, and metrics collection.",
+    "Cache and queue, stage storage, and metrics collection.",
     [
         text_panel(
             "**Dependencies**  ·  A service can answer a scrape while its"
@@ -1314,12 +1149,6 @@ dependencies = dashboard(
         stat(
             "Stage storage",
             'max(probe_success{service="stage-storage"})',
-            status=True,
-            w=6,
-        ),
-        stat(
-            "Policy service",
-            'max(probe_success{service="policy-service"})',
             status=True,
             w=6,
         ),
@@ -1350,11 +1179,6 @@ dependencies = dashboard(
             unit="short",
         ),
         line(
-            "Policy service probe",
-            'probe_success{service="policy-service"}',
-            unit="short",
-        ),
-        line(
             "Probe duration",
             'probe_duration_seconds{job="dependency-probe"}',
             legend="{{service}}",
@@ -1363,7 +1187,7 @@ dependencies = dashboard(
         line(
             "Scrape failures",
             (
-                '1 - up{job=~"starrocks-fe|starrocks-be|lakespace-backend|lakespace-query|'
+                '1 - up{job=~"lakespace-backend|lakespace-query|'
                 'lakespace-scheduler|lakespace-worker|redis"}'
             ),
             legend="{{job}}",
@@ -1386,7 +1210,6 @@ def main() -> None:
         overview,
         api_sql,
         jobs_agents,
-        starrocks,
         host_system,
         dependencies,
     ):

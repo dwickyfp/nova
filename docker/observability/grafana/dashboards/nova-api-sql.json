@@ -42,13 +42,6 @@
     },
     {
       "type": "link",
-      "title": "StarRocks",
-      "url": "/d/nova-starrocks/nova-7c-starrocks-engine",
-      "includeVars": false,
-      "keepTime": true
-    },
-    {
-      "type": "link",
       "title": "Host system",
       "url": "/d/nova-host-system/nova-7c-host-system",
       "includeVars": false,
@@ -1136,67 +1129,6 @@
       "id": 21
     },
     {
-      "type": "timeseries",
-      "title": "FE connections",
-      "description": "StarRocks FE connections, including clients that bypass LakeSpace.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "sum(starrocks_fe_connection_total{job=\"starrocks-fe\"})",
-          "legendFormat": "FE connections",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 46
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 22
-    },
-    {
       "type": "row",
       "title": "API process",
       "collapsed": false,
@@ -1207,7 +1139,7 @@
         "y": 54
       },
       "panels": [],
-      "id": 23
+      "id": 22
     },
     {
       "type": "timeseries",
@@ -1268,7 +1200,7 @@
           "sort": "desc"
         }
       },
-      "id": 24
+      "id": 23
     },
     {
       "type": "timeseries",
@@ -1329,7 +1261,7 @@
           "sort": "desc"
         }
       },
-      "id": 25
+      "id": 24
     },
     {
       "type": "timeseries",
@@ -1390,7 +1322,7 @@
           "sort": "desc"
         }
       },
-      "id": 26
+      "id": 25
     },
     {
       "type": "stat",
@@ -1437,7 +1369,7 @@
         "graphMode": "area",
         "justifyMode": "auto"
       },
-      "id": 27
+      "id": 26
     },
     {
       "type": "timeseries",
@@ -1498,7 +1430,7 @@
           "sort": "desc"
         }
       },
-      "id": 28
+      "id": 27
     },
     {
       "type": "row",
@@ -1511,7 +1443,7 @@
         "y": 79
       },
       "panels": [],
-      "id": 29
+      "id": 28
     },
     {
       "type": "timeseries",
@@ -1572,7 +1504,7 @@
           "sort": "desc"
         }
       },
-      "id": 30
+      "id": 29
     },
     {
       "type": "timeseries",
@@ -1633,7 +1565,7 @@
           "sort": "desc"
         }
       },
-      "id": 31
+      "id": 30
     },
     {
       "type": "timeseries",
@@ -1694,7 +1626,7 @@
           "sort": "desc"
         }
       },
-      "id": 32
+      "id": 31
     }
   ]
 }

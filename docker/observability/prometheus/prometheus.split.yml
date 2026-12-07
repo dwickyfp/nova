@@ -13,20 +13,6 @@ scrape_configs:
     static_configs:
       - targets: ["prometheus:9090"]
 
-  - job_name: starrocks-fe
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["starrocks-fe:8030"]
-        labels:
-          service: starrocks-fe
-
-  - job_name: starrocks-be
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["starrocks-be:8040"]
-        labels:
-          service: starrocks-be
-
   - job_name: redis
     static_configs:
       - targets: ["redis-exporter:9121"]
@@ -47,9 +33,6 @@ scrape_configs:
       - targets: ["http://minio:9000/minio/health/live"]
         labels:
           service: stage-storage
-      - targets: ["http://ranger-policy-proxy:6081/healthz"]
-        labels:
-          service: policy-service
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

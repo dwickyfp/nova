@@ -1014,7 +1014,7 @@ jobs:
             echo "LAKESPACE_ASSERTION_SIGNING_KEY=$signing_key"
             echo "LAKESPACE_ASSERTION_KEY_ID=compose-ci"
             # Unselected services of the file still need their values to parse.
-            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY RANGER_ADMIN_PASSWORD LAKESPACE_OPENSANDBOX_API_KEY; do
+            for name in LAKESPACE_SECRET_KEY LAKESPACE_FERNET_KEY LAKESPACE_OPENSANDBOX_API_KEY; do
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
           } 2>&1 >> "$GITHUB_ENV" | cat
