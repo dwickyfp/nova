@@ -147,16 +147,16 @@ function ColumnMetadataDialog({
       const nextClassification = classification === NO_CLASSIFICATION ? null : classification
       if ((column.comment ?? '') !== comment.trim() ||
           (column.classification ?? null) !== nextClassification) {
-        await annotateSecurable(column.id, {
+        await annotateSecurable(column, {
           comment: comment.trim() || null,
           classification: nextClassification,
         })
       }
       const before = new Map(column.tags.map((tag) => [tag.key, tag.value]))
       const after = new Map(tags.map((tag) => [tag.key, tag.value]))
-      for (const key of before.keys()) if (!after.has(key)) await deleteTag(column.id, key)
+      for (const key of before.keys()) if (!after.has(key)) await deleteTag(column, key)
       const changed = tags.filter((tag) => !before.has(tag.key) || before.get(tag.key) !== tag.value)
-      if (changed.length) await putTags(column.id, changed.map(({ key, value }) => ({ key, value })))
+      if (changed.length) await putTags(column, changed.map(({ key, value }) => ({ key, value })))
       toast.success(`Saved metadata for ${column.column_name}`)
       onSaved()
       onOpenChange(false)
@@ -338,7 +338,7 @@ export function CatalogMetadataSection({
                 <Button
                   size='sm'
                   disabled={busy}
-                  onClick={() => update.mutate(() => annotateSecurable(data.id, { comment: commentDraft.trim() || null }))}
+                  onClick={() => update.mutate(() => annotateSecurable(data, { comment: commentDraft.trim() || null }))}
                 >
                   {busy && <Loader2 className='me-1.5 h-3.5 w-3.5 animate-spin' />}
                   Save
@@ -363,7 +363,7 @@ export function CatalogMetadataSection({
           <TagList
             tags={data.tags}
             busy={busy}
-            onRemove={data.can_edit ? (tagKey) => update.mutate(() => deleteTag(data.id, tagKey)) : undefined}
+            onRemove={data.can_edit ? (tagKey) => update.mutate(() => deleteTag(data, tagKey)) : undefined}
           />
           {data.can_edit && (
             <TagInput
@@ -371,7 +371,7 @@ export function CatalogMetadataSection({
               busy={busy}
               onAdd={(text) => {
                 const tag = parseTagInput(text)
-                if (tag) update.mutate(() => putTags(data.id, [tag]))
+                if (tag) update.mutate(() => putTags(data, [tag]))
               }}
             />
           )}

@@ -10,7 +10,10 @@
   GET    /objects/{id}/lineage                          → upstream and downstream relations
 
 ``{id}`` is a securable id. A securable the caller cannot see answers 404, the
-same as one that does not exist. Every response passes
+same as one that does not exist. The writes also take the object's name
+(``catalog``, ``database``, ``object``, ``column``) as ``/objects/resolve``
+returned it: a gateway object not registered yet is registered by its first
+write, once the caller's own session lists it. Every response passes
 ``SanitizingJSONResponse``.
 """
 
@@ -23,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
 
+from .gateway_objects import ObjectName
 from .governance import (
     MetadataDenied,
     MetadataInvalid,
@@ -56,6 +60,23 @@ def _http(exc: Exception) -> HTTPException:
 
 
 _ERRORS = (MetadataNotFound, MetadataDenied, MetadataInvalid)
+
+
+def object_name(
+    catalog: Annotated[str | None, Query(pattern=_NAME)] = None,
+    database: Annotated[str | None, Query(pattern=_NAME)] = None,
+    object: Annotated[str | None, Query(pattern=_NAME)] = None,  # noqa: A002
+    column: Annotated[str | None, Query(pattern=_NAME)] = None,
+) -> ObjectName | None:
+    """The written object's name, when the caller sends it."""
+    if catalog is None:
+        if database or object or column:
+            raise HTTPException(status_code=400, detail="A name starts with its catalog")
+        return None
+    return ObjectName(catalog, database, object, column)
+
+
+Name = Annotated[ObjectName | None, Depends(object_name)]
 
 
 @router.get("/search", response_model=SearchResponse, response_class=SanitizingJSONResponse)
@@ -113,10 +134,11 @@ async def list_tags(securable_id: Annotated[str, Path(pattern=_ID)], user: Curre
 @router.put("/objects/{securable_id}/tags", response_model=SecurableDetail,
             response_class=SanitizingJSONResponse)
 async def put_tags(
-    securable_id: Annotated[str, Path(pattern=_ID)], body: TagsWrite, user: CurrentUser
+    securable_id: Annotated[str, Path(pattern=_ID)], body: TagsWrite, user: CurrentUser,
+    name: Name,
 ):
     try:
-        return await governance_service.put_tags(securable_id, body.tags, user)
+        return await governance_service.put_tags(securable_id, body.tags, user, name)
     except _ERRORS as exc:
         raise _http(exc) from exc
 
@@ -127,9 +149,10 @@ async def delete_tag(
     securable_id: Annotated[str, Path(pattern=_ID)],
     key: Annotated[str, Path(pattern=TAG_KEY_PATTERN)],
     user: CurrentUser,
+    name: Name,
 ):
     try:
-        return await governance_service.delete_tag(securable_id, key, user)
+        return await governance_service.delete_tag(securable_id, key, user, name)
     except _ERRORS as exc:
         raise _http(exc) from exc
 
@@ -137,10 +160,11 @@ async def delete_tag(
 @router.patch("/objects/{securable_id}/annotations", response_model=SecurableDetail,
               response_class=SanitizingJSONResponse)
 async def annotate(
-    securable_id: Annotated[str, Path(pattern=_ID)], body: AnnotationWrite, user: CurrentUser
+    securable_id: Annotated[str, Path(pattern=_ID)], body: AnnotationWrite, user: CurrentUser,
+    name: Name,
 ):
     try:
-        return await governance_service.annotate(securable_id, body, user)
+        return await governance_service.annotate(securable_id, body, user, name)
     except _ERRORS as exc:
         raise _http(exc) from exc
 

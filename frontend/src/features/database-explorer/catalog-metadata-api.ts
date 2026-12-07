@@ -114,16 +114,33 @@ export function resolveSecurable(catalog: string, database: string, object?: str
   return api.get<SecurableDetail>(`${BASE}/objects/resolve?${query.toString()}`)
 }
 
-export function putTags(id: string, tags: Array<{ key: string; value: string | null }>) {
-  return api.put<SecurableDetail>(`${BASE}/objects/${id}/tags`, { tags })
+/**
+ * The object a write changes: its id, and its name, so that a LakeSpace table
+ * nobody has tagged yet is registered by its first tag or comment.
+ */
+export type WriteTarget = Pick<
+  SecurableSummary,
+  'id' | 'catalog_name' | 'database_name' | 'object_name' | 'column_name'
+>
+
+function objectPath(target: WriteTarget, suffix: string) {
+  const name = new URLSearchParams({ catalog: target.catalog_name })
+  if (target.database_name) name.set('database', target.database_name)
+  if (target.object_name) name.set('object', target.object_name)
+  if (target.column_name) name.set('column', target.column_name)
+  return `${BASE}/objects/${target.id}${suffix}?${name.toString()}`
 }
 
-export function deleteTag(id: string, key: string) {
-  return api.delete<SecurableDetail>(`${BASE}/objects/${id}/tags/${encodeURIComponent(key)}`)
+export function putTags(target: WriteTarget, tags: Array<{ key: string; value: string | null }>) {
+  return api.put<SecurableDetail>(objectPath(target, '/tags'), { tags })
+}
+
+export function deleteTag(target: WriteTarget, key: string) {
+  return api.delete<SecurableDetail>(objectPath(target, `/tags/${encodeURIComponent(key)}`))
 }
 
 export function annotateSecurable(
-  id: string,
+  target: WriteTarget,
   changes: Partial<{
     comment: string | null
     owner_name: string | null
@@ -131,7 +148,7 @@ export function annotateSecurable(
     classification: string | null
   }>,
 ) {
-  return api.patch<SecurableDetail>(`${BASE}/objects/${id}/annotations`, changes)
+  return api.patch<SecurableDetail>(objectPath(target, '/annotations'), changes)
 }
 
 /** Lineage by id; with the relation's name the server also resolves its catalog identity. */

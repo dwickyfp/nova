@@ -222,6 +222,11 @@ that owns the table, and an administrator or the current owner changes it with
 | **Tags** | Type `key` or `key=value` (for example `domain=sales`) in the tag box and press Enter. Click a tag's remove button to delete it. |
 | Column details | Click the edit button next to a column to set its **Classification** (**PUBLIC**, **INTERNAL**, **CONFIDENTIAL**, or **RESTRICTED**), **Description**, and **Tags**. |
 
+A table you create with SQL can be described and tagged straight away; no
+refresh is needed. To change a table's business metadata, your active role
+needs **ALTER** or **ALL** on it, or a security administrator role. You
+can only edit tables your role can see in the tree.
+
 **Lineage** lists the tables this table was filled from and the tables filled
 from it. Successful `INSERT ... SELECT` and `CREATE TABLE ... AS SELECT` queries
 in LakeSpace appear after the next catalog refresh. You see a relationship only
