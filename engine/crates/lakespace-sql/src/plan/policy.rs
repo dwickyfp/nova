@@ -222,6 +222,16 @@ pub trait GrantLookup: Send + Sync + Debug {
     /// store that cannot answer grants nothing.
     async fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool>;
 
+    /// Whether `role`, which owns `table` in the policy store, may read it:
+    /// `USAGE` on its database and schema, as these grants hold them. `None`
+    /// leaves the answer to [`PolicyProvider::owner_table_policy`], which
+    /// checks `USAGE` in the provider's own grants (a governance script). An
+    /// error fails the statement.
+    async fn owner_may_read(&self, role: &str, table: &TableReference) -> Result<Option<bool>> {
+        let _ = (role, table);
+        Ok(None)
+    }
+
     /// Records `change` as `actor`. The store checks who may: an
     /// administrator role, the object's owner or a holder of the privilege
     /// with grant option on one object, an administrator role by name. A
@@ -587,7 +597,15 @@ pub(crate) async fn owned_reads<'a>(
             if let Some(owners) = &owners
                 && owners.owner(&securable).await?.as_deref() == Some(role)
             {
-                owned.insert(table);
+                // An owner without USAGE on the table's database and schema
+                // reads nothing; a SELECT grant would need the same USAGE.
+                let usage = match &grants {
+                    Some(grants) => grants.owner_may_read(role, &table).await?,
+                    None => None,
+                };
+                if usage != Some(false) {
+                    owned.insert(table);
+                }
             } else if let Some(grants) = &grants
                 && grants.may(role, Privilege::Select, &securable).await?
             {

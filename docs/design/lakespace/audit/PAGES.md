@@ -4,7 +4,7 @@ Every one of the 398 design frames, grouped by the page or app area it belongs t
 
 | Group | Frames | match | fixed | partial | not built | n/a |
 | --- | --- | --- | --- | --- | --- | --- |
-| 00 Design system | 49 | 18 | 15 | 0 | 0 | 16 |
+| 00 Design system | 49 | 18 | 16 | 0 | 0 | 15 |
 | 01 Shell and global | 23 | 14 | 0 | 0 | 0 | 9 |
 | 02 Home | 9 | 8 | 0 | 0 | 0 | 1 (T1 accepted deviation: Freshness) |
 | 03 Data · Database Explorer | 28 | 24 | 3 | 0 | 0 | 1 (04k accepted deviation) |
@@ -22,7 +22,7 @@ Every one of the 398 design frames, grouped by the page or app area it belongs t
 | 15 LakeStudio · News | 13 | 12 | 0 | 0 | 0 | 1 |
 | 16 LakeStudio · Artifacts and My files | 26 | 5 | 13 | 0 | 0 | 8 (6 accepted deviations) |
 | 17 LakeStudio · Dashboards | 33 | 11 | 15 | 0 | 0 | 7 (6 accepted deviations) |
-| **Total** (2026-12-07) | **398** | **280** | **52** | **0** | **0** | **66** |
+| **Total** (2026-12-07) | **398** | **280** | **53** | **0** | **0** | **65** |
 
 ## 00 Design system
 
@@ -50,7 +50,7 @@ Every one of the 398 design frames, grouped by the page or app area it belongs t
 | Count | kits `CountPill` | n/a | [components](components.md) |
 | Kbd | `components/command-menu.tsx` | match | [components](components.md) |
 | Avatar | kits `InitialsAvatar` | n/a | [components](components.md) |
-| Icon tile | kits `IconTile` | n/a | [components](components.md) |
+| Icon tile | kits `IconTile` | fixed: 24 px tile radius 6 with a 14 px icon in both kits; 28 and 32 radius 8 with 16 (2026-12-07) | [components](components.md) |
 | Nav item | `ui/sidebar.tsx` via shell | n/a | [components](components.md) |
 | Nav group | shell | n/a | [components](components.md) |
 | Tab | `ui/tabs.tsx` underline | match | [components](components.md) |

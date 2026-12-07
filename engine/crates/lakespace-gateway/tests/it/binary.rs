@@ -7143,9 +7143,16 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     assert_eq!(denied["session"].as_str().unwrap().len(), 32);
     assert!(denied["ts_ms"].as_u64().unwrap() > 0);
     assert!(denied["duration_ms"].is_u64());
-    // Never a password, a token or a statement's text.
+    // Never a password or a token; a statement only by its literal-free text.
     assert!(!stderr.contains("alice-pw") && !stderr.contains("wrong"));
-    assert!(!stderr.contains("select") && !stderr.contains("Bearer"));
+    assert!(!stderr.contains("Bearer"));
+    assert_eq!(alices["statement_text"], "select name from emp");
+    assert_eq!(denied["statement_text"], "select count(*) from emp");
+    for record in records.iter().filter(|r| r["event"] == "statement") {
+        if let Some(text) = record["statement_text"].as_str() {
+            assert!(!text.contains('\'') && !text.contains("pw"), "{text}");
+        }
+    }
     std::fs::remove_dir_all(&dir).ok();
 }
 

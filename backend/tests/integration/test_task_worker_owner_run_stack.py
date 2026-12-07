@@ -44,6 +44,7 @@ from app.sql_frontend.engine.nova import NovaEngine
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
 
+from . import policy_store_seed as seed
 from .test_nova_dataset_inspection import catalog_config
 from .test_nova_gateway_e2e import KEY, running_gateway
 
@@ -105,34 +106,24 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
         "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
+        # The policy store is the only source of grants: the configuration
+        # keeps the task worker's identity and the name of its role, and
+        # alice and the administrator are users of the user store.
         "users": [
-            {"name": ADMIN.principal, "roles": ["accountadmin"]},
-            {"name": "alice", "roles": ["analyst"]},
             {"name": "task_worker", "kind": "service",
              "purposes": ["task_worker_impersonation"], "roles": ["task_role"]},
         ],
-        # Every role a configured user names is configured; task_role grants
-        # nothing here.
-        "roles": [
-            {"name": "accountadmin", "grants": [{"table": table}], "privileges": [
-                {"privilege": "create", "on": database},
-                {"privilege": "create", "on": schema},
-                {"privilege": "ownership", "on": table},
-            ]},
-            # A gateway without a governance script reads only by its own
-            # grants (a read granted in the store fails closed there), so
-            # analyst's plain read of the table is configured as well.
-            {"name": "analyst", "grants": [{"table": table}]},
-            {"name": "task_role", "grants": []},
-        ],
+        "roles": [{"name": "task_role", "grants": []}],
     }
+    await seed.user(store, ADMIN.principal, ["accountadmin"])
+    await seed.on_database(store, database, "accountadmin", "USAGE", "CREATE SCHEMA")
     async with AsyncExitStack() as cleanup:
         address = cleanup.enter_context(running_gateway(config, tmp_path, gateway_audit))
         engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
                             system=starrocks.StarRocksEngine())
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         run = m._gateway(m._actor(ADMIN.principal))
-        await run(f"CREATE SCHEMA {schema}")
+        await seed.own_schema(run, schema)
         await run(f"CREATE TABLE {table} (id BIGINT NOT NULL, region VARCHAR)")
         cleanup.push_async_callback(run, f"DROP TABLE {table}")
         await run(f"INSERT INTO {table} VALUES (1, 'east'), (2, 'west')")

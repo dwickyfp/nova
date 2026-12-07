@@ -51,6 +51,7 @@ mod pivot;
 pub mod policy;
 pub mod progress;
 pub mod queries;
+pub mod references;
 pub mod result_cache;
 pub mod row_change;
 mod sample;

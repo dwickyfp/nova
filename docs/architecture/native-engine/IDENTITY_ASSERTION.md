@@ -140,8 +140,10 @@ Anything else, another view's table, a stage read, a role change or the
 dataset query action is refused with "Feature View build scope refused" and
 audited. A malformed view ID refuses the sign-in
 (`feature_view_scope_refused`). A manual refresh stays in the caller's own
-session. The app side that signs this reference for scheduled runs lands
-with the scheduled runs themselves.
+session. The app signs it for the Feature Store's scheduled runs
+(`feature_runs.py`, through `gateway_store.feature_build_session`): the
+build, the daily empty-source count and the verification of a stalled run.
+A view that records no owner role is refused before any sign-in.
 
 ### Studio agent automation
 

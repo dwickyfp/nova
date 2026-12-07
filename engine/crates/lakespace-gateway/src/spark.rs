@@ -356,6 +356,7 @@ async fn run(
             Some(&query_id),
             started,
             output.as_ref().err(),
+            None, // a Spark plan, not text: its plan_digest identifies it
         );
         // Which client operation and plan the statement was.
         AuditRecord {

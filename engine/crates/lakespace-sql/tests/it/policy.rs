@@ -1057,6 +1057,101 @@ fn the_owner_in_the_policy_store_reads_its_table_under_its_policies() {
     assert!(owners.asked.lock().unwrap().is_empty());
 }
 
+/// [`StoreOwned`] whose store holds no `SELECT` and answers whether the
+/// owner has `USAGE` on the table's database and schema: the gateway's
+/// store-only mode, where no governance script holds that `USAGE`.
+#[derive(Debug)]
+struct StoreOwnedWithUsage {
+    owners: Arc<StoreOwners>,
+    usage: Arc<OwnerUsage>,
+}
+
+impl PolicyProvider for StoreOwnedWithUsage {
+    fn table_policy(
+        &self,
+        table: &TableReference,
+        role: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        StoreOwned(self.owners.clone()).table_policy(table, role)
+    }
+
+    fn owner_table_policy(
+        &self,
+        table: &TableReference,
+        role: &str,
+    ) -> lakespace_sql::error::Result<TablePolicy> {
+        StoreOwned(self.owners.clone()).owner_table_policy(table, role)
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> lakespace_sql::error::Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> lakespace_sql::error::Result<String> {
+        Ok("r".into())
+    }
+
+    fn owners(&self) -> Option<Arc<dyn OwnerLookup>> {
+        Some(self.owners.clone())
+    }
+
+    fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
+        Some(self.usage.clone())
+    }
+}
+
+/// Grants nothing; answers the owner's `USAGE` with its value.
+#[derive(Debug)]
+struct OwnerUsage(Option<bool>);
+
+#[async_trait::async_trait]
+impl GrantLookup for OwnerUsage {
+    async fn may(
+        &self,
+        _: &str,
+        _: Privilege,
+        _: &Securable,
+    ) -> lakespace_sql::error::Result<bool> {
+        Ok(false)
+    }
+
+    async fn owner_may_read(
+        &self,
+        role: &str,
+        table: &TableReference,
+    ) -> lakespace_sql::error::Result<Option<bool>> {
+        assert_eq!(
+            (role, table.to_string().as_str()),
+            ("builder", "nova.public.emp")
+        );
+        Ok(self.0)
+    }
+}
+
+/// An owner reads its table only when the grants hold `USAGE` on its
+/// database and schema; grants that leave it to the provider (`None`) keep
+/// the provider's answer.
+#[test]
+fn an_owner_without_usage_in_the_policy_store_is_refused() {
+    let q = "select name, salary from emp order by name";
+    for (usage, reads) in [(Some(false), false), (Some(true), true), (None, true)] {
+        let provider: Arc<dyn PolicyProvider> = Arc::new(StoreOwnedWithUsage {
+            owners: Arc::new(StoreOwners::default()),
+            usage: Arc::new(OwnerUsage(usage)),
+        });
+        match execute_with(provider, "builder", q) {
+            Ok(rows) => {
+                assert!(reads, "{usage:?} read {rows:?}");
+                assert_eq!(rows, ["ana|NULL", "bo|NULL", "cy|NULL"]);
+            }
+            Err(e) => {
+                assert!(!reads, "{usage:?}: {e}");
+                assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_unreachable_policy_store_lets_no_owner_read() {
     let provider: Arc<dyn PolicyProvider> = Arc::new(StoreOwned(Arc::new(StoreOwners {

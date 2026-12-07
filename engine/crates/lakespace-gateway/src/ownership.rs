@@ -377,6 +377,11 @@ struct WithOwners {
     owners: Arc<dyn OwnerLookup>,
     grants: Option<Arc<crate::store_grants::StoreGrants>>,
     impersonations: Arc<dyn ImpersonationGrants>,
+    /// The store is the only source of grants (no governance script): a
+    /// read the store grants, or the owner's read, is the table itself with
+    /// the store's row access and masking policies. Without it, `inner`
+    /// answers those reads, and a provider that does not know them refuses.
+    store_only: bool,
 }
 
 impl std::fmt::Debug for WithOwners {
@@ -475,20 +480,35 @@ impl PolicyProvider for WithOwners {
         self.with_store_policies(table, role, self.inner.dynamic_table_policy(table, role))
     }
 
+    /// The planner asks only for a table the store names `role` the owner
+    /// of; with the store as the only source of grants it has also checked
+    /// `USAGE` there ([`GrantLookup::owner_may_read`]).
     fn owner_table_policy(
         &self,
         table: &datafusion::common::TableReference,
         role: &str,
     ) -> Result<TablePolicy> {
-        self.with_store_policies(table, role, self.inner.owner_table_policy(table, role))
+        let allowed = if self.store_only {
+            Ok(TablePolicy::default())
+        } else {
+            self.inner.owner_table_policy(table, role)
+        };
+        self.with_store_policies(table, role, allowed)
     }
 
+    /// The planner asks only after the store answered that `role` holds
+    /// `SELECT` on the table, with `USAGE` on its database and schema.
     fn granted_table_policy(
         &self,
         table: &datafusion::common::TableReference,
         role: &str,
     ) -> Result<TablePolicy> {
-        self.with_store_policies(table, role, self.inner.granted_table_policy(table, role))
+        let allowed = if self.store_only {
+            Ok(TablePolicy::default())
+        } else {
+            self.inner.granted_table_policy(table, role)
+        };
+        self.with_store_policies(table, role, allowed)
     }
 
     /// The policy's answer, or the user store's grants as last read (W5 R2).
@@ -586,11 +606,17 @@ pub async fn with_store_owners(
             .map_err(|e| format!("policy_store: {}", e.message))?,
     );
     // The same store records GRANT and REVOKE as the signed-in user (0078).
-    let grants = Arc::new(
+    // Without a governance script it is the only source of grants
+    // (GatewayConfig::check refuses static grants beside it).
+    let store_only = config.governance.is_none();
+    let mut grants =
         crate::store_grants::StoreGrants::new(catalog.clone(), crate::store_grants::MAX_AGE)
             .with_writer(reader.clone())
-            .with_schemas(schemas),
-    );
+            .with_schemas(schemas);
+    if store_only {
+        grants = grants.store_only();
+    }
+    let grants = Arc::new(grants);
     let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
     Ok(StoreBacked {
         provider: Arc::new(WithOwners {
@@ -598,6 +624,7 @@ pub async fn with_store_owners(
             owners: Arc::new(StoreOwners::new(catalog, store)),
             grants: Some(grants.clone()),
             impersonations,
+            store_only,
         }),
         grants: Some(grants),
         refresh: Some(refresh),
@@ -745,6 +772,7 @@ mod tests {
             owners: Arc::new(NoOwners),
             grants: Some(grants.clone()),
             impersonations: Arc::new(crate::impersonation::Snapshot::new(Duration::from_secs(60))),
+            store_only: false,
         };
         // The policy's own answer needs no store.
         assert!(wrapped.may_activate("jan", "JANITOR").unwrap());
@@ -775,6 +803,7 @@ mod tests {
             owners: Arc::new(NoOwners),
             grants: None,
             impersonations: grants.clone(),
+            store_only: false,
         };
         let db = Securable::Database("lake".into());
         assert!(wrapped.may("JANITOR", Privilege::Drop, &db).unwrap());
@@ -869,5 +898,228 @@ mod tests {
         )
         .unwrap();
         assert!(empty.row_filter.is_some() && empty.column_masks.is_empty());
+    }
+
+    /// The gateway's static policy with no grants, as with the policy
+    /// store: every table is refused, and the reads the store grants are
+    /// left to the trait's defaults, which refuse.
+    #[derive(Debug)]
+    struct NoGrants;
+
+    impl PolicyProvider for NoGrants {
+        fn table_policy(
+            &self,
+            table: &datafusion::common::TableReference,
+            role: &str,
+        ) -> Result<TablePolicy> {
+            Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                format!("role {role} cannot read table {table}"),
+            ))
+        }
+
+        fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+
+        fn revision(&self) -> Result<String> {
+            Ok("r".into())
+        }
+    }
+
+    /// `f` on a thread with a gateway-sized stack and a runtime: compiling
+    /// the store's policies plans a query.
+    fn on_gateway_stack<T: Send + 'static>(
+        f: impl FnOnce() -> std::pin::Pin<Box<dyn std::future::Future<Output = T>>> + Send + 'static,
+    ) -> T {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .unwrap()
+                    .block_on(f())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    /// `WithOwners` over [`NoGrants`] and the store's grants and policies
+    /// ([`with_policies`]: `analyst` inherits `reader`, a row access policy
+    /// for `reader` and a mask on `email` for `analyst` on
+    /// `lake.sales.orders`), with `grants` added.
+    async fn over_the_store(
+        grants: Vec<crate::policy_store::StoredGrant>,
+        store_only: bool,
+    ) -> (WithOwners, Arc<crate::store_grants::StoreGrants>) {
+        use crate::store_grants::tests::{Catalog, Orders, with_policies};
+        let mut store =
+            crate::store_grants::StoreGrants::new(Arc::new(Catalog), Duration::from_secs(60))
+                .with_schemas(Arc::new(Orders));
+        if store_only {
+            store = store.store_only();
+        }
+        let store = Arc::new(store);
+        let mut read = with_policies();
+        read.grants = grants;
+        store.load(read).await;
+        let wrapped = WithOwners {
+            inner: Arc::new(NoGrants),
+            owners: Arc::new(NoOwners),
+            grants: Some(store.clone()),
+            impersonations: Arc::new(crate::impersonation::Snapshot::new(Duration::from_secs(60))),
+            store_only,
+        };
+        (wrapped, store)
+    }
+
+    fn orders() -> datafusion::common::TableReference {
+        datafusion::common::TableReference::full("lake", "sales", "orders")
+    }
+
+    /// `reader` uses database `lake` and schema `lake.sales`; `analyst`,
+    /// which inherits it, holds `SELECT` on `lake.sales.orders`.
+    fn select_on_orders() -> Vec<crate::policy_store::StoredGrant> {
+        use crate::store_grants::tests::{SCHEMA_ID, TABLE_ID, by_name, on_object};
+        vec![
+            by_name("database", None, (Some("lake"), None), "USAGE", "reader"),
+            on_object(SCHEMA_ID, "schema", "USAGE", "reader"),
+            on_object(TABLE_ID, "table", "SELECT", "analyst"),
+        ]
+    }
+
+    /// With the store as the only source of grants, a read the store grants
+    /// is the table with the store's row access and masking policies, and
+    /// the provider itself still refuses the table.
+    #[test]
+    fn a_read_granted_in_the_store_applies_its_row_access_and_masking() {
+        on_gateway_stack(|| {
+            Box::pin(async {
+                let (wrapped, store) = over_the_store(select_on_orders(), true).await;
+                let table = Securable::Table(orders());
+                assert!(
+                    store
+                        .may("analyst", Privilege::Select, &table)
+                        .await
+                        .unwrap()
+                );
+                let refused = wrapped.table_policy(&orders(), "analyst").unwrap_err();
+                assert_eq!(refused.code, ErrorCode::PermissionDenied);
+                let read = wrapped.granted_table_policy(&orders(), "analyst").unwrap();
+                assert!(read.row_filter.is_some(), "the row access policy applies");
+                assert!(read.column_masks.iter().any(|(c, _)| c == "email"));
+                // A table without stored policies is read as it is.
+                let other = datafusion::common::TableReference::full("lake", "sales", "other");
+                let plain = wrapped.granted_table_policy(&other, "analyst").unwrap();
+                assert!(plain.row_filter.is_none() && plain.column_masks.is_empty());
+            })
+        });
+    }
+
+    /// Beside a governance script the script decides, and a provider that
+    /// does not know the read refuses it (fail closed).
+    #[test]
+    fn without_store_only_a_store_granted_read_is_the_providers() {
+        on_gateway_stack(|| {
+            Box::pin(async {
+                let (wrapped, _) = over_the_store(select_on_orders(), false).await;
+                for refused in [
+                    wrapped.granted_table_policy(&orders(), "analyst"),
+                    wrapped.owner_table_policy(&orders(), "analyst"),
+                ] {
+                    assert_eq!(refused.unwrap_err().code, ErrorCode::PermissionDenied);
+                }
+            })
+        });
+    }
+
+    /// An owner reads its table only with `USAGE` on its database and
+    /// schema in the store, under the store's policies; beside a governance
+    /// script the store leaves it to the script.
+    #[test]
+    fn an_owner_without_usage_in_the_store_reads_nothing() {
+        use crate::store_grants::tests::{SCHEMA_ID, by_name, on_object};
+        on_gateway_stack(|| {
+            Box::pin(async {
+                let usage = vec![
+                    by_name("database", None, (Some("lake"), None), "USAGE", "reader"),
+                    on_object(SCHEMA_ID, "schema", "USAGE", "reader"),
+                ];
+                let (wrapped, store) = over_the_store(usage.clone(), true).await;
+                assert_eq!(
+                    store.owner_may_read("analyst", &orders()).await.unwrap(),
+                    Some(true)
+                );
+                let read = wrapped.owner_table_policy(&orders(), "analyst").unwrap();
+                assert!(read.row_filter.is_some());
+                assert!(read.column_masks.iter().any(|(c, _)| c == "email"));
+                // Without USAGE on the schema, or on the database, or for
+                // another role, the owner reads nothing.
+                for grants in [usage[..1].to_vec(), usage[1..].to_vec(), vec![]] {
+                    let (_, store) = over_the_store(grants, true).await;
+                    assert_eq!(
+                        store.owner_may_read("analyst", &orders()).await.unwrap(),
+                        Some(false)
+                    );
+                }
+                assert_eq!(
+                    store.owner_may_read("stranger", &orders()).await.unwrap(),
+                    Some(false)
+                );
+                let (_, beside) = over_the_store(usage, false).await;
+                assert_eq!(
+                    beside.owner_may_read("analyst", &orders()).await.unwrap(),
+                    None
+                );
+            })
+        });
+    }
+
+    /// No grant, or a grant in another database, reads nothing.
+    #[test]
+    fn no_grant_or_a_grant_elsewhere_reads_nothing() {
+        use crate::store_grants::tests::by_name;
+        on_gateway_stack(|| {
+            Box::pin(async {
+                let (_, store) = over_the_store(select_on_orders(), true).await;
+                let table = Securable::Table(orders());
+                assert!(
+                    !store
+                        .may("stranger", Privilege::Select, &table)
+                        .await
+                        .unwrap()
+                );
+                assert!(
+                    !store
+                        .may("reader", Privilege::Select, &table)
+                        .await
+                        .unwrap()
+                );
+                // SELECT on every table of another database, with USAGE there.
+                let elsewhere = vec![
+                    by_name("database", None, (Some("other"), None), "USAGE", "analyst"),
+                    by_name(
+                        "all",
+                        Some("table"),
+                        (Some("other"), None),
+                        "SELECT",
+                        "analyst",
+                    ),
+                ];
+                let (_, store) = over_the_store(elsewhere, true).await;
+                assert!(
+                    !store
+                        .may("analyst", Privilege::Select, &table)
+                        .await
+                        .unwrap()
+                );
+                assert_eq!(
+                    store.owner_may_read("analyst", &orders()).await.unwrap(),
+                    Some(false)
+                );
+            })
+        });
     }
 }

@@ -18,10 +18,11 @@
 //! | `protocol` | `spark_connect` for a Spark Connect call (Flight SQL has none) |
 //! | `operation_id` | the Spark Connect client's operation ID |
 //! | `plan_digest` | SHA-256 of the Spark plan as sent: identifies it, shows nothing of it |
+//! | `statement_text` | a statement's literal-free text (`lakespace_sql::audit_text`): every value written `?`, the grantee of a `GRANT` or `REVOKE` hidden; absent when the statement is not one the audit shows |
 //!
 //! Never in a record: a password, a token, an assertion, a statement's text
-//! or a value it reads. Events: `sign_in`, `statement`, `session_closed`,
-//! `authorize_create_model`, `analyze_statements`, `execute_task` (a manual
+//! as written or a value it reads or writes. Events: `sign_in`, `statement`, `session_closed`,
+//! `authorize_create_model`, `analyze_statements`, `analyze_audit_text`, `execute_task` (a manual
 //! task run queued: `principal` and `role` are the requester and its active
 //! role, `owner` the task's owner role, `object` the task and `task` the
 //! run ID).
@@ -98,6 +99,10 @@ pub struct AuditRecord<'a> {
     /// text itself is never recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_sha256: Option<&'a str>,
+    /// A statement's text with every value replaced by `?`
+    /// ([`lakespace_sql::audit_text::literal_free`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement_text: Option<&'a str>,
     /// How many statements an analysed script holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statements: Option<u64>,

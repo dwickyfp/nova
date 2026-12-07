@@ -30,7 +30,7 @@ export function toneFor(key: string | null | undefined): TileTone {
   return TONE_CYCLE[Math.abs(hash) % TONE_CYCLE.length]
 }
 
-/** SPEC › Icon tile: 28 (radius 8, 16 px icon), 24 (radius 7, 14 px), 22 (radius 6, 13 px). */
+/** SPEC › Icon tile: 28 (radius 8, 16 px icon), 24 (radius 6, 14 px), 22 (radius 6, 13 px). */
 export function IconTile({
   icon: Icon,
   tone = 'lake',
@@ -49,7 +49,7 @@ export function IconTile({
       className={cn(
         'flex shrink-0 items-center justify-center',
         size === 28 && 'size-7 rounded-md [&>svg]:size-4',
-        size === 24 && 'size-6 rounded-[7px] [&>svg]:size-3.5',
+        size === 24 && 'size-6 rounded-sm [&>svg]:size-3.5',
         size === 22 && 'size-[22px] rounded-sm [&>svg]:size-[13px]',
         size === 36 && 'size-9 rounded-lg [&>svg]:size-[18px]',
         TILE_TONES[tone],
@@ -240,8 +240,8 @@ export function SkeletonListRows({ count = 4, label = 'Loading' }: { count?: num
         >
           <span className='size-7 rounded-md bg-muted' />
           <span className='flex flex-col gap-2'>
-            <span className='h-2.5 w-36 rounded-[5px] bg-emphasis' />
-            <span className='h-2 w-52 rounded-xs bg-muted' />
+            <span className='h-2.5 w-[140px] rounded-[5px] bg-emphasis' />
+            <span className='h-2 w-[200px] rounded-xs bg-muted' />
           </span>
           <span className='flex-1' />
           <span className='h-[18px] w-14 rounded-[9px] bg-muted' />

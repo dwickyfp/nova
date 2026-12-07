@@ -145,7 +145,8 @@ pub(crate) fn session_record<'a>(
     }
 }
 
-/// Counts and audits one statement of `session`, run under `role`.
+/// Counts and audits one statement of `session`, run under `role`, with
+/// the literal-free form of its `text` when the audit shows it.
 pub(crate) fn statement_done(
     metrics: &Metrics,
     session: &GatewaySession,
@@ -153,11 +154,14 @@ pub(crate) fn statement_done(
     query_id: Option<&str>,
     started: Instant,
     error: Option<&LakeSpaceError>,
+    text: Option<&str>,
 ) {
     let elapsed = started.elapsed();
     metrics.statement(role, elapsed, error.map(|e| e.code.as_str()));
+    let shown = text.and_then(lakespace_sql::audit_text::literal_free);
     AuditRecord {
         query_id,
+        statement_text: shown.as_deref(),
         code: error.map(|e| e.code.as_str()),
         sqlstate: error.map(|e| e.sqlstate()),
         duration_ms: Some(elapsed.as_millis() as u64),
@@ -771,6 +775,7 @@ async fn run(
             Some(&query_id),
             started,
             output.as_ref().err(),
+            Some(sql),
         );
         (
             output.map_err(|e| status(&e))?,
@@ -1162,6 +1167,7 @@ impl FlightSqlService for FlightSqlGateway {
             Some(&query_id),
             started,
             result.as_ref().err(),
+            Some(&prepared.sql),
         );
         let batches = result.map_err(|e| status(&e))?;
         Ok(update_count(&batches))
@@ -1247,6 +1253,7 @@ impl FlightSqlService for FlightSqlGateway {
             Some(&query_id),
             started,
             result.as_ref().err(),
+            Some(&update.query),
         );
         let batches = result.map_err(|e| status(&e))?;
         Ok(update_count(&batches))
@@ -1492,17 +1499,21 @@ impl FlightSqlService for FlightSqlGateway {
                 | crate::analyze::AUTOPILOT_STRUCTURE
                 | crate::analyze::ANALYZE_EXPRESSIONS
                 | crate::analyze::ANALYZE_JOINS
+                | crate::analyze::ANALYZE_AUDIT_TEXT
         ) {
             let structural = action == crate::analyze::AUTOPILOT_STRUCTURE;
             let verify = action == crate::analyze::VERIFY_SEMANTIC;
             let expressions = action == crate::analyze::ANALYZE_EXPRESSIONS;
             let joins = action == crate::analyze::ANALYZE_JOINS;
+            let audit_text = action == crate::analyze::ANALYZE_AUDIT_TEXT;
             let event = if structural {
                 "autopilot_structure"
             } else if expressions {
                 "analyze_expressions"
             } else if joins {
                 "analyze_joins"
+            } else if audit_text {
+                "analyze_audit_text"
             } else if verify {
                 "verify_semantic_query"
             } else {
@@ -1510,7 +1521,7 @@ impl FlightSqlService for FlightSqlGateway {
             };
             let session = self.any_session(request.metadata())?;
             // Syntax-only actions: they read no catalog and no data.
-            if !expressions && !joins {
+            if !expressions && !joins && !audit_text {
                 refuse_syntax_only(&session)?;
             }
             let analysed = {
@@ -1521,6 +1532,8 @@ impl FlightSqlService for FlightSqlGateway {
                     crate::analyze::expressions_request(&request.get_ref().body)
                 } else if joins {
                     crate::analyze::joins_request(&request.get_ref().body)
+                } else if audit_text {
+                    crate::analyze::audit_text_request(&request.get_ref().body)
                 } else if verify
                     && session
                         .asserted
@@ -1647,6 +1660,10 @@ impl FlightSqlService for FlightSqlGateway {
             Ok(ActionType {
                 r#type: crate::analyze::ANALYZE_STATEMENTS.into(),
                 description: "Parses, validates and classifies a script without running it".into(),
+            }),
+            Ok(ActionType {
+                r#type: crate::analyze::ANALYZE_AUDIT_TEXT.into(),
+                description: "Each statement's literal-free text for the audit display".into(),
             }),
             Ok(ActionType {
                 r#type: AUTHORIZE_CREATE_MODEL.into(),

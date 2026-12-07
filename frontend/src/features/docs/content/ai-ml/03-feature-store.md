@@ -32,6 +32,14 @@ Use **Refresh** to build a new version. When it is ready, use **Activate v…**
 to select it. A group names specific view versions; refreshing a view does
 not silently replace the versions already selected by a group.
 
+To refresh a view on a schedule, open it and choose how often under
+**Refresh**. A scheduled refresh builds and activates a new version as the
+view's owner, under the role the view was created with, so it holds what that
+role can read. On a LakeSpace engine deployment an administrator must let the
+scheduled task account act as the owner, as for a scheduled task. If that is
+missing, or the view does not record its role, the run fails with the reason.
+**Refresh now** builds under your own active role.
+
 ## Create a group and look up values
 
 1. Expand **Create a Feature Group** and choose **Entity for group**.

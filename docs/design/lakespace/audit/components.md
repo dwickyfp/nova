@@ -131,3 +131,25 @@ and without a trend chip. The component sheet (SPEC "Metric card": bottom
 padding 10, 13 px icon) adds up to 113 inside its 108 frame; that is recorded
 as a **design inconsistency** in the component sheet, not a build gap. Patterns'
 metric row uses the same component, so it follows.
+
+## Round 15 · Kit findings (2026-12-07)
+
+The kit findings listed under "Shared component findings" are fixed in source
+and checked in the browser by `features/monitoring/components/lake-kit.test.tsx`,
+which measures each part against this sheet:
+
+- `IconTile` size 24 in the monitoring and intelligence kits: 24×24, radius 6,
+  14 px icon (was radius 8 with a 13 px icon, and radius 7). Sizes 28 and 32
+  stay at radius 8 with a 16 px icon. Every page frame draws its 24 px tiles
+  from this sheet's component, so the Access kind tiles, the agent trace tile
+  and the AI provider tiles use the same geometry.
+- `FilterChip`: the plus icon is text/muted, and the label stays text/secondary.
+- `LakeEmpty`: the icon is text/secondary on the 36 px bg/muted tile, radius 10.
+- `SkeletonListRows`: the lines are 140×10 at radius 5 and 200×8 at radius 4
+  (were 144 and 208).
+- `AppliedFilterChip` was already fixed: a bare 12 px x after a 4 px gap.
+
+Icon tile is now `fixed`. The other n/a rows in this group still have no
+shared component in `components/ui/`, and their feature owners measure them
+on their own pages.
+

@@ -8,6 +8,14 @@ with the Feature Store's own materialization and activates it, so serving moves
 to fresh values. A building version whose worker stopped is verified against
 the engine, never rebuilt blindly. Everything the page reads is limited to the
 views whose source columns the caller's role can read.
+
+On LakeSpace (W5 R7) a scheduled run never uses an administrative identity:
+its build, the daily empty-source check and the verification of a stalled run
+run as the view's owner under the role the view records, through the task
+worker's account acting for ``feature_view:<view uuid>``
+(``gateway_store.feature_build_session``). A view that records no owner role
+fails its scheduled run with that reason. A manual refresh stays in the
+caller's own session.
 """
 
 from __future__ import annotations
@@ -28,6 +36,7 @@ from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataConflict
 from app.core.timezones import resolve_timezone
 from app.modules.agents.semantic.expressions import quote_identifier, quote_source
+from app.modules.intelligence import gateway_store
 from app.modules.intelligence.access import can_manage
 from app.modules.intelligence.feature_store import (
     FeatureRunRefused,
@@ -426,6 +435,7 @@ class FeatureRuns:
                 actor=actor,
                 activate=True,
                 refuse_empty=refused,
+                scheduled=view,
             )
         except FeatureRunRefused:
             return
@@ -440,13 +450,16 @@ class FeatureRuns:
             return None
         local = now.astimezone(_zone()).date()
         day = local - timedelta(days=1)
-        column = quote_identifier(view["event_timestamp"])
         try:
-            result = await _admin().execute(
-                f"SELECT COUNT(*) FROM {quote_source(view['source_relation'])} "
-                f"WHERE {column}>='{day.isoformat()}' AND {column}<'{local.isoformat()}'"
-            )
-            count = int(result["rows"][0][0])
+            if gateway_store.on_gateway():
+                count = await _owner_count_for_day(view, day.isoformat(), local.isoformat())
+            else:
+                column = quote_identifier(view["event_timestamp"])
+                result = await _admin().execute(
+                    f"SELECT COUNT(*) FROM {quote_source(view['source_relation'])} "
+                    f"WHERE {column}>='{day.isoformat()}' AND {column}<'{local.isoformat()}'"
+                )
+                count = int(result["rows"][0][0])
         except Exception:
             return None
         if count:
@@ -455,6 +468,9 @@ class FeatureRuns:
 
     async def _verify(self, view: dict, run: dict, actor) -> None:
         """A stalled run is finished from what the engine holds, never rebuilt."""
+        if gateway_store.on_gateway():
+            await self._verify_on_gateway(view, run, actor)
+            return
         table = f"FV_{view['id'].replace('-', '')}_V{run['version']}"
         relation = feature_store._physical(view["id"], int(run["version"]))
         try:
@@ -490,6 +506,64 @@ class FeatureRuns:
             )
         if not count:
             await feature_store._discard(relation, {})
+
+    async def _verify_on_gateway(self, view: dict, run: dict, actor) -> None:
+        """Finish a stalled run from the table the owner's session reads.
+
+        A missing table finishes the run as stopped; any other engine answer
+        leaves it building for the next poll, so nothing is rebuilt blindly.
+        """
+        version = int(run["version"])
+        relation = feature_store._physical(view["id"], version)
+        features = view["feature_columns"]
+        count: int | None = None
+        stats = None
+        try:
+            async with gateway_store.feature_build_session(view) as session:
+                rows = await gateway_store.run(
+                    session,
+                    "SELECT COUNT(*)"
+                    + "".join(f",COUNT({gateway_store.identifier(column)})" for column in features)
+                    + f" FROM {relation}",
+                    role=str(view["owner_role"]),
+                    max_rows=1,
+                )
+            counts = [int(value or 0) for value in rows[0]]
+            count = counts[0] or None
+            if count:
+                stats = _column_stats(features, counts, {})
+        except gateway_store.FeatureBuildRefused:
+            logger.warning("Feature run verification cannot sign in as the owner")
+            return
+        except Exception as exc:
+            if "LAKESPACE_OBJECT_NOT_FOUND" not in str(exc):
+                logger.warning("Feature run verification failed: %s", type(exc).__name__)
+                return
+        async with intelligence_metadata(actor) as repo:
+            await repo.finish_feature_view_version(
+                view["name"],
+                version,
+                row_count=count,
+                error=None if count else "The run stopped before it finished.",
+                column_stats=stats,
+            )
+        if not count:
+            await feature_store._discard(relation, {}, scheduled=view)
+
+
+async def _owner_count_for_day(view: dict, day: str, next_day: str) -> int:
+    """The source's rows for ``day``, read as the view's owner on the gateway."""
+    column = gateway_store.identifier(view["event_timestamp"])
+    async with gateway_store.feature_build_session(view) as session:
+        rows = await gateway_store.run(
+            session,
+            f"SELECT COUNT(*) FROM {gateway_store.relation(view['source_relation'])} "
+            f"WHERE {column}>=CAST({gateway_store.string(day)} AS TIMESTAMP) "
+            f"AND {column}<CAST({gateway_store.string(next_day)} AS TIMESTAMP)",
+            role=str(view["owner_role"]),
+            max_rows=1,
+        )
+    return int(rows[0][0])
 
 
 feature_runs = FeatureRuns()

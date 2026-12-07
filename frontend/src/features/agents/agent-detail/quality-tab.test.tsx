@@ -330,7 +330,8 @@ describe("Agent Quality", () => {
       .click();
     // Wait for each cleared field to read empty before the next step: on a
     // slow runner the state from the first fill could still be pending when
-    // the evaluation was submitted.
+    // the evaluation was submitted, and a late render of that state can put
+    // the value back after the clear, so the clear is repeated until it holds.
     for (const [label, value] of [
       ["Maximum latency (ms)", "10"],
       ["Maximum tool calls", "1"],
@@ -338,7 +339,12 @@ describe("Agent Quality", () => {
     ] as const) {
       await screen.getByLabelText(label).fill(value);
       await expect.element(screen.getByLabelText(label)).toHaveValue(Number(value));
-      await screen.getByLabelText(label).fill("");
+      await expect
+        .poll(async () => {
+          await screen.getByLabelText(label).fill("");
+          return (screen.getByLabelText(label).element() as HTMLInputElement).value;
+        })
+        .toBe("");
       await expect.element(screen.getByLabelText(label)).toHaveValue(null);
     }
     await screen.getByLabelText("Maximum total tokens").fill("0");

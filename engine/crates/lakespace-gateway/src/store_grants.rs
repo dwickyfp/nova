@@ -338,6 +338,22 @@ impl StorePolicy {
         }
     }
 
+    /// Whether `role` holds `USAGE` on `table`'s database and schema, with
+    /// the grants on `live` as for [`StorePolicy::may`].
+    pub fn has_usage_for(
+        &self,
+        role: &str,
+        table: &TableReference,
+        live: &[(Securable, String)],
+    ) -> bool {
+        let (Some(d), Some(s)) = (table.catalog(), table.schema()) else {
+            return false;
+        };
+        let governance = self.with_live(live);
+        governance.has_privilege(role, "USAGE", &Object::Database(d.to_owned()))
+            && governance.has_privilege(role, "USAGE", &Object::Schema(d.to_owned(), s.to_owned()))
+    }
+
     /// The grants by name with the grants on each live object of `live`.
     fn with_live(&self, live: &[(Securable, String)]) -> Governance {
         let mut governance = self.by_name.clone();
@@ -386,6 +402,9 @@ pub struct StoreGrants {
     /// The tables' schemas the store's policies compile against; without
     /// them a table with a stored policy is refused.
     schemas: Option<Arc<dyn PolicySchemas>>,
+    /// The store is the gateway's only source of grants (no governance
+    /// script): an owner's read needs `USAGE` granted here.
+    store_only: bool,
 }
 
 /// The store's privilege functions as the gateway calls them: a change as
@@ -452,7 +471,16 @@ impl StoreGrants {
             max_age,
             writer: None,
             schemas: None,
+            store_only: false,
         }
+    }
+
+    /// These grants as the gateway's only source of grants: an owner reads
+    /// its table only with `USAGE` on the database and schema granted here
+    /// ([`GrantLookup::owner_may_read`]).
+    pub fn store_only(mut self) -> Self {
+        self.store_only = true;
+        self
     }
 
     /// These grants, recording `GRANT` and `REVOKE` through `writer`.
@@ -616,6 +644,30 @@ impl GrantLookup for StoreGrants {
             || stream.is_some_and(|s| policy.may_read_stream_in_scope(role, &s, &live)))
     }
 
+    /// With the store as the only source of grants, whether the owner `role`
+    /// holds `USAGE` on `table`'s database and schema; otherwise `None`, and
+    /// the governance script decides.
+    async fn owner_may_read(&self, role: &str, table: &TableReference) -> Result<Option<bool>> {
+        if !self.store_only {
+            return Ok(None);
+        }
+        let stale = || {
+            LakeSpaceError::new(
+                ErrorCode::StorageUnavailable,
+                "the privileges of the policy store are not loaded",
+            )
+        };
+        self.current().ok_or_else(stale)?;
+        let mut live = Vec::new();
+        if let Some(schema) = schema_of(&Securable::Table(table.clone()))
+            && let Some(id) = self.catalog.live(&schema).await?
+        {
+            live.push((schema, id));
+        }
+        let policy = self.current().ok_or_else(stale)?;
+        Ok(Some(policy.has_usage_for(role, table, &live)))
+    }
+
     /// From the snapshot, which must be fresh: each grant to `role`, an
     /// object grant under the live name of its object ID (left out when the
     /// object is gone).
@@ -720,11 +772,11 @@ impl GrantLookup for StoreGrants {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::policy_store::StoredGrant;
 
-    fn by_name(
+    pub(crate) fn by_name(
         scope: &str,
         kind: Option<&str>,
         at: (Option<&str>, Option<&str>),
@@ -743,7 +795,7 @@ mod tests {
         }
     }
 
-    fn on_object(id: &str, kind: &str, privilege: &str, role: &str) -> StoredGrant {
+    pub(crate) fn on_object(id: &str, kind: &str, privilege: &str, role: &str) -> StoredGrant {
         StoredGrant {
             scope: "object".into(),
             object_id: Some(id.into()),
@@ -756,8 +808,8 @@ mod tests {
         }
     }
 
-    const SCHEMA_ID: &str = "00000000-0000-7000-8000-000000000001";
-    const TABLE_ID: &str = "00000000-0000-7000-8000-000000000002";
+    pub(crate) const SCHEMA_ID: &str = "00000000-0000-7000-8000-000000000001";
+    pub(crate) const TABLE_ID: &str = "00000000-0000-7000-8000-000000000002";
 
     /// `analyst` inherits `reader`; `reader` has USAGE on database `lake`
     /// and schema `lake.sales` (by object ID), and `analyst` CREATE TABLE
@@ -804,7 +856,7 @@ mod tests {
         }
     }
 
-    fn table() -> Securable {
+    pub(crate) fn table() -> Securable {
         Securable::Table(TableReference::full("lake", "sales", "orders"))
     }
 
@@ -947,7 +999,7 @@ mod tests {
     }
 
     #[derive(Debug, Default)]
-    struct Catalog;
+    pub(crate) struct Catalog;
 
     #[async_trait]
     impl LiveObjects for Catalog {
@@ -1564,7 +1616,7 @@ mod tests {
     /// `analyst` inherits `reader`; `lake.sales.orders` has a row access
     /// policy for `reader` and a mask on `email` for `analyst`, and
     /// `lake.sales.gone` a mask on a table that no longer exists.
-    fn with_policies() -> StoredPrivileges {
+    pub(crate) fn with_policies() -> StoredPrivileges {
         use crate::policy_store::{StoredAttachment, StoredDataPolicy};
         let table = |t: &str| ("lake".to_owned(), "sales".to_owned(), t.to_owned());
         StoredPrivileges {
@@ -1619,7 +1671,7 @@ mod tests {
     }
 
     /// `lake.sales.orders` (region, email); no other table exists.
-    struct Orders;
+    pub(crate) struct Orders;
 
     #[async_trait]
     impl PolicySchemas for Orders {

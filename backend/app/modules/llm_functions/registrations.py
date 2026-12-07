@@ -45,8 +45,17 @@ class FunctionRegistrationRepository:
         return await cursor.fetchone()
 
     async def reconcile_changed(self) -> list[dict[str, Any]]:
-        """Persist intent only; a participant worker must verify the native UDF."""
+        """Persist intent only; a participant worker must verify the native UDF.
+
+        On an engine that serves the ``AI_*`` functions itself (LakeSpace) there
+        is no engine function to install: nothing is recorded or queued, and
+        the gateway reads the selected alias for every batch.
+        """
+        from app.sql_frontend.engine import current_engine
+
         self._require_transaction()
+        if current_engine().serves_ai_functions:
+            return []
         async with self._connection.transaction():
             await ModelAliasRepository(self._connection).lock_mutations()
             jobs = []
