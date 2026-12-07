@@ -196,11 +196,6 @@ async def _serve(app: FastAPI, role: str, service: str):
     # gateway must accept the configured zone, which each session takes.
     await current_engine().admin("engine_lifecycle").apply_global_time_zone()
     await session_store.init()
-    # Notebook runtime keys written before the LakeSpace rename move before
-    # this process serves a notebook request (R5c; R5d removes it).
-    from app.modules.notebooks.runtime.key_sweep import sweep_legacy_keys
-
-    await sweep_legacy_keys()
     # Train the app SQL parser's prediction caches before the first request, on
     # this thread and on every parse worker thread (bounded; logged). The
     # LakeSpace engine analyses statements itself (W5 R11).

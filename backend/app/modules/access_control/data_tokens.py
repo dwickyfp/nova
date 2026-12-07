@@ -43,7 +43,6 @@ from typing import Any
 
 from cryptography.fernet import InvalidToken
 
-from app.core import legacy_redis_keys
 from app.core.config import settings
 from app.core.redis import session_store
 from app.core.security import decrypt_password, encrypt_password, session_password
@@ -199,9 +198,6 @@ async def _delegated_session(session_id: str) -> TokenSession:
 
     key = DELEGATED_PREFIX + session_id[len(DELEGATED) :]
     stored = await _redis().hgetall(key)
-    if not stored:
-        await legacy_redis_keys.adopt(_redis(), key)
-        stored = await _redis().hgetall(key)
     fields = {_text(k): _text(v) for k, v in stored.items()}
     if not fields.get("username") or not fields.get("active_role"):
         raise DataTokenError("The delegated session has ended")
@@ -262,9 +258,7 @@ async def create_delegated_session(
 async def end_delegated_session(session_id: str) -> None:
     """Forget a delegated session; tokens minted for it stop verifying."""
     if session_id.startswith(DELEGATED):
-        await _redis().delete(
-            *legacy_redis_keys.with_legacy(DELEGATED_PREFIX + session_id[len(DELEGATED) :])
-        )
+        await _redis().delete(DELEGATED_PREFIX + session_id[len(DELEGATED) :])
 
 
 async def mint(
@@ -309,7 +303,6 @@ async def mint(
     expires_at = now + ttl
     index = purpose.index_prefix + session.username
     # Keep the principal's tokens minted before the upgrade in the index.
-    await legacy_redis_keys.adopt(redis, index)
     mapping = {
         "session_id": session.session_id,
         "username": session.username,
@@ -329,24 +322,18 @@ async def mint(
     if excess > 0:
         for evicted, _score in await redis.zpopmin(index, excess):
             evicted_key = purpose.token_prefix + _text(evicted)
-            await redis.delete(*legacy_redis_keys.with_legacy(evicted_key))
+            await redis.delete(evicted_key)
     await redis.expire(index, ttl)
     return DataToken(session.username, token, ttl)
 
 
 async def _bound_token(redis: Any, bind_key: str) -> str:
     token_id = _text(await redis.get(bind_key))
-    if not token_id:
-        await legacy_redis_keys.adopt(redis, bind_key)
-        token_id = _text(await redis.get(bind_key))
     return token_id
 
 
 async def _token_fields(redis: Any, key: str) -> dict:
     stored = await redis.hgetall(key)
-    if not stored:
-        await legacy_redis_keys.adopt(redis, key)
-        stored = await redis.hgetall(key)
     return stored
 
 
@@ -356,8 +343,8 @@ async def revoke_subject(purpose: TokenPurpose, subject: str) -> None:
     bind_key = purpose.bind_prefix + subject
     token_id = await _bound_token(redis, bind_key)
     if token_id:
-        await redis.delete(*legacy_redis_keys.with_legacy(purpose.token_prefix + token_id))
-    await redis.delete(*legacy_redis_keys.with_legacy(bind_key))
+        await redis.delete(purpose.token_prefix + token_id)
+    await redis.delete(bind_key)
 
 
 async def _live_tokens(
@@ -366,7 +353,6 @@ async def _live_tokens(
     """Each unexpired token of ``username`` for this purpose, with its binding."""
     redis = _redis()
     index = purpose.index_prefix + username
-    await legacy_redis_keys.adopt(redis, index)
     now = time.time()
     for raw_id in await redis.zrangebyscore(index, now, "+inf"):
         token_id = _text(raw_id)
@@ -445,8 +431,6 @@ async def verify_binding(binding: TokenBinding) -> TokenSession:
         raise DataTokenError("Unknown data token purpose")
     if purpose.subject_key_prefix is not None:
         key = purpose.subject_key_prefix + str(binding.subject or "")
-        if binding.subject and purpose == TASK:
-            await legacy_redis_keys.adopt(_redis(), key)
         if not binding.subject or not await _redis().exists(key):
             raise DataTokenError("The notebook runtime this connection belonged to has stopped")
     session = await resolve_session(binding.session_id)

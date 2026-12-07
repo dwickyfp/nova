@@ -448,21 +448,14 @@ async def test_session_store_role_switch_deletes_worksheet_state():
         async def delete(self, *keys):
             self.deleted += keys
 
-        async def renamenx(self, old, new):
-            return False
-
     sessions = SessionStore()
     sessions._redis = FakeRedis()
     assert await sessions.set_active_role("s-1", "auditor") == 7
     await sessions.delete("s-2")
-    # The keys written before the R5c rename go too (R5d drops them).
     assert sessions._redis.deleted == [
         f"{WORKSHEET_SESSION_PREFIX}s-1",
-        "nova:worksheet_session:s-1",  # rebrand-r5c: keep
         "lakespace:session:s-2",
         f"{WORKSHEET_SESSION_PREFIX}s-2",
-        "nova:session:s-2",  # rebrand-r5c: keep
-        "nova:worksheet_session:s-2",  # rebrand-r5c: keep
         # Astro files uploaded in that session and not yet sent (A7).
         "lakespace:assistant_upload:s-2",
     ]
