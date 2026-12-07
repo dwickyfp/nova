@@ -274,36 +274,6 @@ async def test_a_weaker_hash_is_replaced_at_the_next_sign_in(store):
                         "metadata_key": {"user_name": "alice", "changed": ["password_rehashed"]}}]
 
 
-async def test_admin_reset_fences_sessions_and_changes_the_serving_password(store, monkeypatch):
-    from types import SimpleNamespace
-
-    from fakeredis.aioredis import FakeRedis
-
-    from app.core import metadata_scope
-    from app.core.redis import session_store
-    from app.modules.users import service
-
-    await store.create("sara", ["analyst"], "analyst", must_change_password=False)
-    monkeypatch.setattr(metadata_scope, "metadata_db", lambda: store.web)
-    monkeypatch.setattr(service, "current_engine", lambda: SimpleNamespace(name="nova"))
-    async with FakeRedis(decode_responses=True) as redis:
-        monkeypatch.setattr(session_store, "_redis", redis)
-        session = await session_store.create(
-            "sara", "", ["analyst"], default_role="analyst", active_role="analyst"
-        )
-        password = "test-fixture-example-123"
-        assert await service.user_service.reset_password(
-            "sara", host="%", actor=SECURITY, password=password, require_change=True,
-        ) is None
-        assert await session_store.get(session) is None
-        async with store.transaction(SECURITY) as (users, _):
-            assert (await users.user("sara"))["must_change_password"]
-        stored = await store.inspect(
-            "SELECT password_hash FROM nova_meta.nova_users WHERE user_name='sara'"
-        )
-        assert PasswordHasher().verify(stored[0]["password_hash"], password)
-
-
 async def test_a_password_changed_during_sign_in_makes_the_attempt_stale(store):
     created = await store.create("alice", ["analyst"], "analyst")
     async with store.transaction(SIGN_IN_ACTOR) as (users, _):
@@ -588,3 +558,71 @@ async def test_0067_reverts_to_sign_in_on_the_web_login_only(store, tmp_path):
         range(69, VERSION + 1))
     async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1
+
+
+DIRECTORY = (
+    "SELECT user_name FROM nova_meta.directory_users()",
+    "SELECT role_name,member_count FROM nova_meta.directory_roles()",
+    "SELECT role_name FROM nova_meta.directory_user_roles('bob')",
+)
+
+
+async def test_a_signed_in_person_can_look_up_names_to_share_with(store):
+    """0125: names only, for anyone signed in; the tables stay closed to them."""
+    await store.create("alice", ["analyst"], "analyst")
+    await store.create("bob", ["analyst", "reader"], "reader")
+    alice = person("alice")
+    async with store.transaction(alice) as (_, connection):
+        users = await (await connection.execute(DIRECTORY[0])).fetchall()
+        roles = await (await connection.execute(DIRECTORY[1])).fetchall()
+        bobs = await (await connection.execute(DIRECTORY[2])).fetchall()
+        # Directly, alice still sees only her own row.
+        own = await (await connection.execute(
+            "SELECT user_name FROM nova_meta.nova_users")).fetchall()
+    assert {row["user_name"] for row in users} == {"alice", "bob"}
+    counts = {row["role_name"]: row["member_count"] for row in roles}
+    assert counts["analyst"] == 2 and counts["reader"] == 1 and counts["public"] == 0
+    assert [row["role_name"] for row in bobs] == ["analyst", "reader"]
+    assert own == [{"user_name": "alice"}]
+    # Nothing but names comes back.
+    columns = await store.inspect(
+        "SELECT p.proname, pg_get_function_result(p.oid) AS result FROM pg_proc p "
+        "JOIN pg_namespace n ON n.oid=p.pronamespace "
+        "WHERE n.nspname='nova_meta' AND p.proname LIKE 'directory_%' ORDER BY 1")
+    assert columns == [
+        {"proname": "directory_roles", "result": "TABLE(role_name text, member_count bigint)"},
+        {"proname": "directory_user_roles", "result": "TABLE(role_name text)"},
+        {"proname": "directory_users", "result": "TABLE(user_name text)"},
+    ]
+
+
+@pytest.mark.parametrize("workload", ["query", "proxy", "task", "maintenance"])
+async def test_other_workloads_and_service_actors_cannot_read_the_directory(store, workload):
+    await store.create("bob", ["analyst"], "analyst")
+    for statement in DIRECTORY:
+        with pytest.raises(MetadataPermissionDenied):
+            async with store.workload(workload, person("alice")) as conn:
+                await conn.execute(statement)
+        # A service actor on the web login is not a signed-in person.
+        with pytest.raises(MetadataPermissionDenied):
+            async with store.transaction(SIGN_IN_ACTOR) as (_, conn):
+                await conn.execute(statement)
+
+
+async def test_0125_reverts_and_reapplies(store):
+    deployment = store.environment
+    migrator = deployment.role_config("nova_meta_migrator")
+    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    for version in range(VERSION, 125, -1):
+        assert (await revert(migrator, version=version)).schema_version == version - 1
+    assert (await revert(migrator, version=125)).schema_version == 124
+    assert await store.inspect(
+        "SELECT to_regprocedure('nova_meta.directory_users()') AS users, "
+        "to_regprocedure('nova_meta.directory_roles()') AS roles, "
+        "to_regprocedure('nova_meta.directory_user_roles(text)') AS user_roles") == [
+        {"users": None, "roles": None, "user_roles": None}]
+    assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
+        range(125, VERSION + 1))
+    assert await store.inspect(
+        "SELECT to_regprocedure('nova_meta.directory_users()') IS NOT NULL AS back") == [
+        {"back": True}]

@@ -11,7 +11,7 @@ from app.common.sql_guard import (
     unquote_identifier,
 )
 from app.core.exceptions import ForbiddenSQLError
-from app.modules.users.service import UserService
+from app.modules.users.lakespace_roles import _flags, _name
 
 # ── T-1: statement anchoring ────────────────────────────────────────────────
 
@@ -141,22 +141,21 @@ class TestT1OverBlockingControls:
 
 
 class TestT2RoleFlags:
-    """Role metadata preserves ACCOUNTADMIN protection after native mutation removal."""
+    """Role metadata keeps ACCOUNTADMIN protected in the policy store.
 
-    @pytest.fixture
-    def svc(self) -> UserService:
-        return UserService()
+    The store keeps role names folded and unquoted, so every case of the name
+    is the one protected role; a quoted spelling is not its name.
+    """
 
-    def test_role_flags_marks_quoted_accountadmin_protected(self, svc):
-        # The UI reads these flags to decide whether to offer a Delete button;
-        # a quoted spelling must not render the role deletable.
-        for spelling in ["ACCOUNTADMIN", "'ACCOUNTADMIN'", "`ACCOUNTADMIN`", '"ACCOUNTADMIN"']:
-            flags = svc._role_flags(spelling)
+    def test_role_flags_mark_accountadmin_protected_in_any_case(self):
+        # The UI reads these flags to decide whether to offer a Delete button.
+        for spelling in ["ACCOUNTADMIN", "accountadmin", " AccountAdmin "]:
+            flags = _flags(_name(spelling), True)
             assert flags["is_protected"] is True, spelling
             assert flags["is_mutable"] is False, spelling
 
-    def test_role_flags_leaves_ordinary_role_mutable(self, svc):
-        flags = svc._role_flags("analyst")
+    def test_role_flags_leaves_ordinary_role_mutable(self):
+        flags = _flags(_name("analyst"), False)
         assert flags["is_protected"] is False
         assert flags["is_builtin"] is False
         assert flags["is_mutable"] is True

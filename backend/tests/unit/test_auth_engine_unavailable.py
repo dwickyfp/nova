@@ -1,40 +1,14 @@
-"""A wrong password and an unreachable engine are different answers at sign-in."""
+"""An unreachable engine is not a refusal.
+
+Sign-in itself checks the user store (test_nova_sign_in covers a wrong
+password against a store outage).
+"""
 
 from __future__ import annotations
 
-import asyncmy.errors
 import pytest
 
 from app.core.exceptions import StarRocksError
-from app.modules.auth import service as auth_service
-from app.modules.auth.exceptions import SignInUnavailableError
-
-
-def connect_failing(error):
-    async def connect(**_):
-        raise error
-
-    return connect
-
-
-async def test_a_wrong_password_is_invalid_credentials(monkeypatch):
-    monkeypatch.setattr(auth_service.asyncmy, "connect", connect_failing(
-        asyncmy.errors.OperationalError(1045, "Access denied")))
-    assert await auth_service.AuthService().verify_credentials("alice", "wrong") is False
-
-
-@pytest.mark.parametrize("error", [
-    asyncmy.errors.OperationalError(2003, "Can't connect to MySQL server"),
-    asyncmy.errors.OperationalError(1203, "too many connections"),
-    ConnectionRefusedError(61, "Connection refused"),
-    TimeoutError(),
-])
-async def test_an_unreachable_engine_is_not_a_wrong_password(monkeypatch, error):
-    monkeypatch.setattr(auth_service.asyncmy, "connect", connect_failing(error))
-    with pytest.raises(SignInUnavailableError) as raised:
-        await auth_service.AuthService().verify_credentials("alice", "right")
-    assert raised.value.status_code == 503
-    assert "password" not in raised.value.message.lower()
 
 
 @pytest.mark.parametrize(("error", "unavailable"), [

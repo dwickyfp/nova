@@ -53,6 +53,16 @@ Only the web login (`nova_meta_web`) has grants. Forced row security and the
 | Administrator (active role `ACCOUNTADMIN`, `SECURITYADMIN`, `user_admin` or `security_admin`, compared folded) | Create and remove users, set passwords, lock and unlock, set the default role, grant and revoke roles, read every user's state |
 | The user themself | Read their own state and roles; replace their own password after confirming the current one, which ends a forced change |
 | Sign-in (SERVICE actor `nova-sign-in`) | Call `user_sign_in_credential` and `user_sign_in_recorded`; nothing else |
+| Any signed-in person (a USER actor on the web login) | Look up names through the 0125 directory functions: every user name, every role with how many people hold it directly, and one named person's roles |
+
+The directory functions (`directory_users`, `directory_roles`,
+`directory_user_roles`, migration 0125) serve sharing a workspace or a
+dashboard, the LakeStudio role picker and agent transfer
+(`backend/app/modules/users/directory.py`). They are SECURITY DEFINER
+functions that return names and counts only: no password material, lock
+state, default role or grant. Only a bound USER actor on the web login may
+call them; another login or a service actor is refused. A non-administrator
+still reads only their own row of `nova_users` directly.
 
 No login can select `password_hash`: the column can be written, never read.
 Sign-in reads it only through `nova_meta.user_sign_in_credential`, a fixed
@@ -134,10 +144,10 @@ change, a role switch, the role list and a governed query against the store on P
 
 ## MySQL proxy sign-in
 
-`backend/app/proxy/engine_login.py`, when the engine is LakeSpace. StarRocks no
-longer holds the password, so the relay in `backend/app/proxy/auth.py` has
-nothing to relay to; the proxy verifies the password with the same
-`LakeSpaceSignIn`, so lockout, audit and timing match the web sign-in.
+`backend/app/proxy/engine_login.py`. The proxy verifies the password with
+the same `LakeSpaceSignIn`, so lockout, audit and timing match the web
+sign-in. The StarRocks challenge relay is removed; a client always signs in
+here, and a role is activated only on its gateway session.
 
 - The proxy accepts TLS connections only. Its certificate chain and key come
   from `PROXY_TLS_CERT_FILE` and `PROXY_TLS_KEY_FILE`; it does not start on
@@ -249,63 +259,10 @@ metadata job) cover it.
 
 ## Importing StarRocks users
 
-`backend/app/modules/auth/starrocks_import.py` moves StarRocks users into
-this store at the W5 cutover (D3.6, W5 plan R5). No password moves:
-StarRocks hashes cannot be reused. Each user is created without a password
-and with `must_change_password`. They cannot sign in until an administrator
-sets a first password, which they must then replace.
-
-```bash
-cd backend
-python -m app.modules.auth.starrocks_import export --out users.json     # reads StarRocks
-python -m app.modules.auth.starrocks_import plan   --export users.json [--default-roles F] [--service-principal NAME ...]
-python -m app.modules.auth.starrocks_import apply  --export users.json --actor NAME [...]
-python -m app.modules.auth.starrocks_import verify --export users.json --actor NAME [...]
-```
-
-**Export.** The export reads StarRocks only, as root, and no LakeSpace metadata.
-It reads `SHOW USERS` and the role edges (`sys.role_edges`). For each user's
-default roles it opens a root connection, runs `EXECUTE AS` that user and
-reads `CURRENT_ROLE()`. That gives the roles the user signs in with.
-`information_schema.applicable_roles` cannot be used, because it shows only
-the session user's own rows. If any user's roles cannot be read, the export
-fails and writes no file. The file (`lakespace-starrocks-users/1`) holds each
-user's name, host, roles and default roles, and nothing about authentication.
-It is created with owner-only permissions.
-
-**Plan.** The plan reads only the file and writes nothing. Each identity is
-`ready`, `skipped` or `held` with a reason:
-
-| Code | When | Result |
-|---|---|---|
-| `reserved_user` | The user `root` | Skipped. The store refuses it |
-| `service_principal` | A service account: the configured task worker (`WORKER_IMPERSONATION_USER`) and stream writer (`STREAM_WRITER_USER`), or the names given with `--service-principal` | Skipped. W5 recreates it as a service principal through the run grant mechanism, not as a user (decision T3) |
-| `host_collision` | One name with several hosts | Held. LakeSpace users have no host |
-| `host_dropped` | One host other than `%` | Info. The host is not kept |
-| `system_role_dropped` | A grant of `root`, `db_admin` or `cluster_admin` | Info. These roles administer StarRocks itself. Dropping one only narrows access |
-| `invalid_name`, `invalid_role` | A name the store refuses (`all`, `none`, `default`, a comma) | Held |
-| `no_role` | No role is left | Held |
-| `default_role_inferred` | No default role, and exactly one role | Info. That role is the default |
-| `default_role_ambiguous`, `default_role_missing` | Several default roles, or none among several roles | Held. LakeSpace activates exactly one role, so an ambiguous default fails closed. `--default-roles` (a JSON object from user name to role) records the owner's choice |
-| `default_role_not_held` | The chosen default role is not granted | Held |
-
-Role names are folded to lowercase, as the store keeps them.
-
-**Apply.**
-- Apply runs as `--actor`, a stored, unlocked user holding `accountadmin`, with `ACCOUNTADMIN` active, such as the first administrator above. The audit trail names that administrator.
-- Each ready user gets its own metadata transaction. Apply only creates.
-- A user already in the store is left as it is: `present` when it matches the export, `mismatch` when it does not. So the import never removes, demotes or changes a user, and the `ACCOUNTADMIN` protections are never in play.
-- A rerun creates nothing new.
-
-**Verify.** Verify reads each ready user back in a read-only transaction and compares their roles and default role with the export. It notes `password_set` for a user who has a password by then.
-
-**Reports.** Every command prints a report (`lakespace-user-import/1`). The report names users, roles, reason codes and the `accountadmin` holders it moves. It never contains a password, a hash or authentication details. The exit code is 0 for `READY`, `APPLIED` or `VERIFIED`, 2 otherwise, and 1 for a refused input.
-
-**In the W5 window (step 4).** The Ranger plan's `CREATE ROLE` statements run first. Then the import writes the users, their direct grants and their default roles. The Ranger plan's `GRANT ROLE ... TO USER` then finds those grants present. Metadata migration 0069 (D1.1) ties user roles to the policy store's roles: `apply` holds a new user whose role is not in the store, with the code `role_not_in_store`, and it never creates roles itself. Apply the Ranger plan's roles first, then run `apply` again.
-
-**Tests.**
-- `backend/tests/unit/test_starrocks_user_import.py` covers the plan rules, apply and rerun, verify, the actor check, the export fields and refused inputs.
-- `backend/tests/integration/test_metadata_user_import.py` runs on PG17 in CI's metadata job. It covers creation without a password, a stored `accountadmin` holder left unchanged, a refused sign-in, the rerun, audit without a hash, verify, the actor check, and a user held for a role the store lacks.
+Removed (owner decision, 7 December 2026): LakeSpace starts fresh and sends
+no query to StarRocks, so the StarRocks user import (W5 plan R5,
+`starrocks_import`) and its tests are deleted. The first administrator comes
+from `first_admin` above; every other user is created in Access.
 
 ## Audit
 
@@ -320,7 +277,8 @@ An `ALTER_USER` event lists which facts changed (`password`, `locked`,
 ## Reversal
 
 `backend/metadata_migrations/rollback/0065_nova_users.sql` drops everything
-0065 creates. The migrator applies it with `--revert 65` in maintenance (see
+0065 creates, and `rollback/0125_user_directory.sql` drops the directory
+functions. The migrator applies it with `--revert 65` in maintenance (see
 `docs/architecture/production-refactor/PG_MIGRATIONS.md`). The audit history
 stays.
 
@@ -335,28 +293,32 @@ stays.
   - ACCOUNTADMIN protections, including concurrent demotion;
   - audit with no hash in it;
   - other workloads refused;
-  - revert and reapply.
+  - revert and reapply;
+  - the 0125 directory: names for any signed-in person, nothing else
+    returned, other workloads and service actors refused, revert and reapply.
+- `backend/tests/integration/test_metadata_lakespace_users_admin.py` covers
+  administration, including a password reset that ends the user's sessions.
 - `backend/tests/unit/test_nova_user_store.py` covers the hashing policy and
   its measured cost, identity and assertion refusals, and the sign-in flow's
   transactions and audit.
 
 ## Open until cutover
 
-- StarRocks stays the default engine until W5, and on it sign-in still goes to
-  StarRocks, as does the MySQL proxy.
-- Caller paths open the caller's engine session through the Engine Port,
-  which on the gateway engine signs an assertion and ignores the password. The
-  role list (`AuthService.get_user_roles`) read StarRocks directly with the
-  session password; it reads the user store on the gateway engine from #486.
-  Administrative reads through `current_engine().admin(...)` use service
+- Administrative reads through `current_engine().admin(...)` use service
   credentials, not the caller's, and are tracked in
   `ENGINE_PORT_CUTOVER_AUDIT.md`.
-- Importing StarRocks users is a cutover task. The tool exists
-  ([Importing StarRocks users](#importing-starrocks-users)). It runs in the
-  W5 window, after the Ranger plan's roles.
 - A role revoked after sign-in stays on open sessions until the session's
   security context version changes, as it does today.
 
+## Sessions and password changes
+
+A session's roles are the user's granted roles, named as the session names
+them (`session_role`: stored names are folded, the built-in system roles keep
+their upper-case names), and its active role is one of them. An
+administrator's reset or a password set through the user administration ends
+every session of that user: the session epoch is fenced before the store
+changes and released after it commits, so an unconfirmed change keeps
+sign-in refused rather than leaving old sessions open.
 
 ### W5 password history follow-up
 

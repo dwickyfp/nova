@@ -116,7 +116,6 @@ def setup(monkeypatch):
 
         monkeypatch.setattr(auth_module, "session_store", sessions)
         monkeypatch.setattr(auth_module, "current_engine", lambda: FakeEngine(roles, revoked))
-        monkeypatch.setattr(auth_module, "decrypt_password", lambda value: "pw")
         monkeypatch.setattr(query_service, "_repo", repo)
         _spy_versions(monkeypatch, query_service, repo)
         monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)

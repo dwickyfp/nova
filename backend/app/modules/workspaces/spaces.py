@@ -32,6 +32,8 @@ from app.common.preference_store import read_value
 from app.core.exceptions import StorageError
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.core.metadata_scope import actor_for, current_scope, metadata_transaction
+from app.modules.access_control.security_context import SecurityContext
+from app.modules.users import directory
 from app.modules.workspaces.actor import acting_as, declare_session
 from app.modules.workspaces.metadata_sharing import (
     WorkspaceSharingRepository,
@@ -236,7 +238,7 @@ class SpaceService:
         async with _sharing(user, read_only=True) as repository:
             shares = await repository.shares(space_id)
             names = await repository.member_names(space_id)
-        return await _with_people(shares, names)
+        return await _with_people(actor_for(user), shares, names)
 
     async def member_names(self, user: dict[str, Any], space: Space) -> dict[str, str]:
         """Preferred names this person may see in a workspace: its members' (02d, 02g).
@@ -259,7 +261,8 @@ class SpaceService:
         does not hold are left out.
         """
         held = set(user.get("assigned_roles") or user.get("roles") or [])
-        return await _member_counts([role for role in dict.fromkeys(roles) if role in held])
+        return await _member_counts(
+            actor_for(user), [role for role in dict.fromkeys(roles) if role in held])
 
     async def set_shares(
         self, user: dict[str, Any], space_id: str, shares: list[dict[str, Any]]
@@ -270,7 +273,7 @@ class SpaceService:
         share with the owner is refused because they already hold the workspace.
         """
         await self._owned(user, space_id)
-        from app.modules.users.service import user_service
+        actor = actor_for(user)
 
         roles: dict[str, str] = {}
         people: dict[str, str] = {}
@@ -283,18 +286,18 @@ class SpaceService:
             if bool(role) == bool(person):
                 raise StorageError("Share with one role or one person", status_code=400)
             if role:
-                roles[role] = permission
+                roles[directory.role_name(role)] = permission
             else:
                 people[person] = permission
         if roles:
-            known = {str(r["name"]) for r in await user_service.list_roles() if r.get("name")}
+            known = await directory.roles(actor)
             for role in roles:
                 if role not in known:
                     raise StorageError(f"Role {role} does not exist", status_code=400)
         if people:
             if str(user.get("username") or "") in people:
                 raise StorageError("You already own this workspace", status_code=400)
-            known_people = {str(u.get("username")) for u in await user_service.list_users()}
+            known_people = await directory.user_names(actor)
             for person in people:
                 if person not in known_people:
                     raise StorageError(f"No user is named {person}", status_code=400)
@@ -308,34 +311,29 @@ class SpaceService:
             await _audit("share_workspace", ", ".join(detail) or "(not shared)", space_id)
             shares = await repository.shares(space_id)
             names = await repository.member_names(space_id)
-        return await _with_people(shares, names)
+        return await _with_people(actor_for(user), shares, names)
 
 
 PREFERRED_NAME = "studio.preferred_name"
 
 
-async def _member_counts(roles: list[str]) -> dict[str, int]:
-    """People holding each role, counted from the engine's role grants."""
+async def _member_counts(actor: SecurityContext, roles: list[str]) -> dict[str, int]:
+    """People granted each role directly, from the user store's directory (0125)."""
     if not roles:
         return {}
-    from app.modules.users.service import user_service
-
-    counts: dict[str, int] = {}
-    for role in roles[:50]:
-        try:
-            members = await user_service.get_role_members(role)
-        except Exception:  # noqa: BLE001 - a count is optional; the share still shows
-            continue
-        counts[role] = len({str(item.get("username") or item.get("user") or item)
-                            for item in members.get("users") or []})
-    return counts
+    try:
+        counts = await directory.roles(actor)
+    except Exception:  # noqa: BLE001 - a count is optional; the share still shows
+        return {}
+    return {role: counts[directory.role_name(role)] for role in roles[:50]
+            if directory.role_name(role) in counts}
 
 
 async def _with_people(
-    shares: list[dict[str, Any]], names: dict[str, str],
+    actor: SecurityContext, shares: list[dict[str, Any]], names: dict[str, str],
 ) -> list[dict[str, Any]]:
     """Shares with each person's preferred name and each role's member count."""
-    counts = await _member_counts([str(s["role"]) for s in shares if s.get("role")])
+    counts = await _member_counts(actor, [str(s["role"]) for s in shares if s.get("role")])
     result = []
     for share in shares:
         item = dict(share)

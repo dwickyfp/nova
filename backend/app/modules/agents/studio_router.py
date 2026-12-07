@@ -906,20 +906,20 @@ async def sign_out_of_mcp(server_id: str, user: dict = Depends(get_current_user)
 
 @router.get("/roles", response_model=RoleListResponse)
 async def list_available_roles(user: dict = Depends(get_current_user)):
-    """Every role on the engine, for an Access picker.
+    """Every role in the policy store, for an Access picker.
 
     Any authenticated user may read the names: they are not secrets, and the
     Access tab needs the full list to offer a dropdown rather than free text.
     The caller's own roles are returned separately by ``/studio/settings``.
     """
-    from app.modules.users.service import user_service
+    from app.common.metadata_actors import session_actor
+    from app.modules.users import directory
 
     try:
-        roles = await user_service.list_roles()
+        names = sorted(await directory.roles(session_actor(user)))
     except Exception:  # noqa: BLE001 - an empty list is a safe fallback
         logger.warning("Could not list roles for the Access picker")
         return RoleListResponse(roles=[], count=0)
-    names = [r["name"] for r in roles if r.get("name")]
     return RoleListResponse(roles=names, count=len(names))
 
 
@@ -958,10 +958,10 @@ async def add_agent_access(
     user: dict = Depends(get_current_user),
 ):
     await _require_agent(agent_id, user["username"])
-    from app.modules.users.service import user_service
+    from app.common.metadata_actors import session_actor
+    from app.modules.users import directory
 
-    available = await user_service.list_roles()
-    if body.role_name not in {r["name"] for r in available if r.get("name")}:
+    if body.role_name not in await directory.roles(session_actor(user)):
         raise HTTPException(status_code=422, detail="Role does not exist")
     await agent_repository.add_agent_role(
         agent_id,

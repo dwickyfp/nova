@@ -39,12 +39,11 @@ Environment variables (all optional; defaults match the `proxy:` block in
 | `PROXY_HOST` | `0.0.0.0` | Bind address |
 | `PROXY_PORT` | `4406` | Bind port |
 | `PROXY_MAX_CONNECTIONS` | `100` | Concurrent client limit; connections past it are refused at accept time |
-| `PROXY_CONNECT_TIMEOUT` | `10` | Seconds to wait for a StarRocks login |
 | `PROXY_READ_TIMEOUT` | `300` | Seconds of client silence before the connection is closed |
 | `PROXY_MAX_ROWS` | `0` | Largest result set returned for one statement; `0` means no limit. Results stream, so the limit is a policy choice, not a memory bound. A larger result is refused with error 1235, never truncated |
 
-The proxy shares `STARROCKS_HOST` / `STARROCKS_FE_MYSQL_PORT` with the rest of
-the backend — that is where it authenticates.
+The proxy signs clients in against the user store and runs their statements
+on the gateway, as the rest of the backend does.
 
 ## What it does
 
@@ -185,46 +184,21 @@ classification happens, because the engine skips them too.
 
 ## Authentication
 
-LakeSpace has one source of truth for credentials: StarRocks. The proxy does not add
-a second, and it never sees a password.
-
-The StarRocks `root` identity is internal-only and is never published through
-LakeSpace's client-facing MySQL endpoint. LakeSpace rejects `root` (case-insensitively)
-before relaying the authentication response upstream; regular users continue
-to be authenticated by StarRocks.
-
-It reads StarRocks' own `HandshakeV10`, presents that scramble to the client as
-its own, and forwards the client's response back on the same upstream socket.
-StarRocks — the only holder of the password hash — decides. A fresh upstream
-login per client connection gives a fresh scramble, which is what makes each
-relayed response single-use.
-
-The alternatives do not work, and this is measured rather than assumed:
-
-* **Sending LakeSpace's own `mysql_native_password` challenge and reading a cleartext
-  password** fails because modern clients never send one. Against `mysql` 8.0.46
-  the handshake response carries a 20-byte scramble hash in every capability
-  combination, including with `CLIENT_PLUGIN_AUTH` unset; the client sets that
-  flag regardless of what the server advertises.
-* **Recovering the password from the response** is impossible by construction —
-  it is a one-way function.
-* **Relaying a `caching_sha2_password` challenge** is impossible without a
-  server-side RSA key: the response cannot be verified by a party that does not
-  hold the hash.
-
-`app/proxy/auth.py` documents each of these at the point it matters, and
-`parse_starrocks_handshake` fails closed if StarRocks ever offers a plugin other
-than `mysql_native_password` — a misconfiguration surfaces as a configuration
-error, not as a wrong-password failure.
+The proxy signs a client in against the LakeSpace user store, the same check
+as the web sign-in, so lockout, audit and timing match
+(`engine_login.py`; [USER_STORE.md](../../../docs/architecture/native-engine/USER_STORE.md),
+"MySQL proxy sign-in"). It accepts TLS connections only and offers
+`caching_sha2_password` with full authentication; a client that does not
+upgrade is refused before it sends a credential. A notebook or task sandbox
+may sign in with a data token instead of a password. The signed-in client
+gets its own gateway session with one active role. There is no StarRocks
+relay and no other way in.
 
 ## Security notes
 
-* **TLS.** The proxy speaks plaintext, and it deliberately does not advertise
-  `CLIENT_SSL` so a client cannot believe it can upgrade mid-handshake. In
-  production, terminate TLS in front of port 4406 (the nginx `stream` block in
-  `docs/arch-07-mysql-proxy.md` is the intended shape). The relay itself is safe
-  over plaintext — a challenge/response pair carries no secret — but the queries
-  and rows are not.
+* **TLS.** Every connection is TLS; the certificate and key come from
+  `PROXY_TLS_CERT_FILE` and `PROXY_TLS_KEY_FILE`, and the proxy does not start
+  without them.
 * **Credentials never leave the process.** Storage credentials are injected into
   `FILES()` for the engine and redacted everywhere else: the audit row, the
   result set, and engine error messages are all run through
@@ -237,7 +211,8 @@ error, not as a wrong-password failure.
 | File | Responsibility |
 |---|---|
 | `protocol.py` | Wire codec: framing, handshake, OK/ERR/EOF, result sets. No I/O. |
-| `auth.py` | The StarRocks challenge relay and upstream handshake. |
+| `auth.py` | The signed-in client's identity (`AuthenticatedUser`). |
+| `engine_login.py` | TLS, the user-store sign-in, data tokens and the client's gateway session. |
 | `session.py` | Per-connection `SET`/`USE`/database context, statement splitting. |
 | `executor.py` | Bridges statements to `QueryService` and results back to the wire. |
 | `connection.py` | One client connection, handshake to `COM_QUIT`. |
@@ -289,19 +264,12 @@ uv run pytest tests/unit/test_mysql_proxy_protocol.py \
               tests/unit/test_mysql_proxy_session.py \
               tests/unit/test_mysql_proxy_executor.py \
               tests/unit/test_mysql_proxy_wire.py \
-              tests/unit/test_mysql_proxy_auth.py
+              tests/unit/test_proxy_engine_login.py \
+              tests/unit/test_proxy_token_tls_login.py
 ```
 
 The unit tests need no engine, no Docker and no network — `protocol.py` is pure
 bytes, and the other layers fake their collaborators.
 
-The end-to-end suite drives a **real** `mysql` CLI against a **real** proxy,
-StarRocks and MinIO. It needs Docker and a running engine, and skips cleanly
-without them:
-
-```bash
-uv run pytest tests/integration/test_mysql_proxy_cli.py -v
-```
-
-Override the target with `LAKESPACE_PROXY_E2E_HOST`, `LAKESPACE_PROXY_E2E_USER`,
-`LAKESPACE_PROXY_E2E_PASSWORD`, `LAKESPACE_PROXY_E2E_DATABASE` and `LAKESPACE_PROXY_E2E_STAGE`.
+Against a real gateway, CI's gateway jobs run
+`tests/integration/test_mysql_gateway_transactions.py`.
