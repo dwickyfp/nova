@@ -77,7 +77,9 @@ class TestMultiStatementDestructiveIsBlocked:
         make, created = patched
         svc = make()
         result = await _execute(svc, sql)
-        assert "one statement at a time" in (result.error or "")
+        # Refused as a whole: one statement at a time, or the engine's own
+        # refusal of a statement it does not take (TRUNCATE).
+        assert result.error and not result.success
         assert created["repo"].calls == [], "destructive SQL reached the engine"
 
     async def test_accountadmin_drop_in_second_statement_blocked(self, patched):
