@@ -94,7 +94,7 @@ _STARROCKS_DESCRIPTION = (
     "To list SQL views, SELECT TABLE_NAME FROM information_schema.views with "
     "TABLE_SCHEMA filtered to the requested database; SHOW VIEWS is unsupported. "
     "Use SHOW CREATE VIEW db.view_name to inspect a view definition. "
-    "Queries run as the active role the user picked in Nova. "
+    "Queries run as the active role the user picked in LakeSpace. "
     "USE ROLE or SET ROLE switches the session to one granted role after approval. "
     "When access is denied and another of the user's assigned_roles may allow "
     "it, offer that switch, run it alone, then retry; never a role outside "
@@ -247,7 +247,7 @@ class QueryExecuteTool:
             detail = (
                 "Free-form SQL is unavailable in Studio business agents. Use describe_agent "
                 "for available data, a bound Semantic View for business metrics, or a "
-                "configured business tool. Use Neva for database exploration."
+                "configured business tool. Use Astro for database exploration."
             )
             await self._audit(
                 context=context,
@@ -624,7 +624,7 @@ def _render_result(result: Any) -> str:
             "truncated": truncated,
             "rows": preview_rows,
             # The first warning carries the role the statement actually ran
-            # under when Nova auto-selected a different granted role. Redacted
+            # under when LakeSpace auto-selected a different granted role. Redacted
             # like the error, because a warning can echo the executed SQL.
             "warning": _safe_redact((result.warnings or [None])[0]),
         },

@@ -145,30 +145,31 @@ async def test_quality_evaluation_uses_configured_timezone(
 
 @pytest.mark.parametrize("zone", ZONES)
 async def test_astro_stream_uses_configured_timezone(monkeypatch, observed_loops, zone):
-    from app.modules.assistant import router as neva
+    from app.modules.assistant import router as astro
     from app.modules.assistant.schemas import MessageRequest
     from app.modules.assistant.state import thread_store
 
     monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", zone)
-    monkeypatch.setattr(neva, "_require_thread", AsyncMock(return_value={
-        "title": "Calendar", "thread_id": "neva-timezone",
+    monkeypatch.setattr(astro, "_require_thread", AsyncMock(return_value={
+        "title": "Calendar", "thread_id": "astro-timezone",
     }))
-    monkeypatch.setattr(neva.assistant_repository, "list_messages", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.assistant_repository, "append_message", AsyncMock())
-    monkeypatch.setattr(neva, "_astro_loop", lambda _memory="": assistant_service.AssistantLoop())
-    monkeypatch.setattr(neva, "_readable_views", AsyncMock(return_value=[]))
-    monkeypatch.setattr(neva.astro_memory, "memory_note", AsyncMock(return_value=""))
-    monkeypatch.setattr(neva.astro_memory, "learn", AsyncMock(return_value=0))
+    monkeypatch.setattr(astro.assistant_repository, "list_messages", AsyncMock(return_value=[]))
+    monkeypatch.setattr(astro.assistant_repository, "append_message", AsyncMock())
+    monkeypatch.setattr(astro, "_astro_loop", lambda _memory="": assistant_service.AssistantLoop())
+    monkeypatch.setattr(astro, "_readable_views", AsyncMock(return_value=[]))
+    monkeypatch.setattr(astro.astro_memory, "memory_note", AsyncMock(return_value=""))
+    monkeypatch.setattr(astro.astro_memory, "learn", AsyncMock(return_value=0))
     request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
     try:
-        response = await neva.send_message("neva-timezone", MessageRequest(content="Revenue today"),
-                                           request, USER)
+        response = await astro.send_message(
+            "astro-timezone", MessageRequest(content="Revenue today"), request, USER
+        )
         frames = [frame async for frame in response.body_iterator]
         assert any("Calendar checked." in frame for frame in frames)
         assert observed_loops[-1].execution_timezone == zone
         assert observed_loops[-1].role == USER["active_role"]
     finally:
-        thread_store.remove("neva-timezone", user_name=USER["username"])
+        thread_store.remove("astro-timezone", user_name=USER["username"])
 
 
 @pytest.mark.parametrize("zone", ZONES)

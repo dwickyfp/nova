@@ -1,7 +1,7 @@
 ---
 name: nova-streams
-title: Explain, draft and run Nova Streams SQL
-summary: Create, read, consume and drop Nova Streams (table change tracking) and trigger tasks from them, within their supported sources and limits.
+title: Explain, draft and run LakeSpace Streams SQL
+summary: Create, read, consume and drop LakeSpace Streams (table change tracking) and trigger tasks from them, within their supported sources and limits.
 triggers: nova streams, show_initial_rows, stale stream, create stream, drop stream, change tracking, change data capture, cdc, backlog, nova_stream_has_data, system$stream_has_data, metadata$action, buat stream, hapus stream, perubahan tabel
 source: docs/sql_docs/13-nova-streams.md
 ---
@@ -106,14 +106,14 @@ DROP STREAM IF EXISTS analytics.orders_stream;
   the behaviour of every write to the table. A user who can only read the table should
   ask its owner to create the first Stream; later Streams on the table need only
   SELECT. Each role has a limit on its Streams and on the tables they read.
-- While a table has Streams, Nova records every change made through Nova to that
-  table: worksheets, Neva, tasks and the SQL proxy. Supported writes are full-row
+- While a table has Streams, LakeSpace records every change made through LakeSpace to that
+  table: worksheets, Astro, tasks and the SQL proxy. Supported writes are full-row
   `INSERT`, `UPDATE … SET … WHERE …`, `DELETE … WHERE …`, `MERGE INTO` and
   `TRUNCATE TABLE` (which shows every row as a DELETE). A single write can change
   at most 50,000 rows.
-- While a table has Streams, Nova refuses `ALTER TABLE`, `INSERT OVERWRITE`,
+- While a table has Streams, LakeSpace refuses `ALTER TABLE`, `INSERT OVERWRITE`,
   partial column lists and writes inside an explicit transaction.
-- When a write reaches the table outside Nova, the Stream becomes blocked, and
+- When a write reaches the table outside LakeSpace, the Stream becomes blocked, and
   reading it fails until the Stream is recreated. Explain this to the user
   instead of working around it.
 - A Stream that is not consumed for 14 days after a change becomes stale and
@@ -135,4 +135,4 @@ the task waits for new data before it runs again. `DESCRIBE TASK` warns about
 this.
 
 `SHOW STREAM LOAD` is a separate native StarRocks statement about load jobs and
-has nothing to do with Nova Streams.
+has nothing to do with LakeSpace Streams.

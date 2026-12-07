@@ -116,7 +116,7 @@ tool_registry = build_registry()
 
 
 def build_astro_registry() -> ToolRegistry:
-    """Neva's tools: every console tool, plus governed business answers.
+    """Astro's tools: every console tool, plus governed business answers.
 
     ``semantic_query`` answers metric questions from the Semantic Views the
     caller's active role can open, with ontology grounding; free SQL, fixes and

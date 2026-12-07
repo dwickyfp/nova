@@ -1,4 +1,4 @@
-"""Neva intent, skill discovery, and packaged reference contracts."""
+"""Astro intent, skill discovery, and packaged reference contracts."""
 
 import pytest
 
@@ -59,7 +59,7 @@ def test_semantic_view_creation_help_excludes_agent_studio_creation_tool():
         route=TurnRoute(TurnIntent.CAPABILITY_HELP),
     )
     joined = "\n".join(str(message["content"]) for message in messages)
-    assert "Neva can create one from named tables" in joined
+    assert "Astro can create one from named tables" in joined
     assert "create_semantic_model" not in context.selected_tools
     assert "semantic_view_query" not in context.selected_tools
 
@@ -107,7 +107,7 @@ def test_astro_has_grounded_reference_for_each_product_domain(question, source):
         ("AI Search", "intelligence-search-entities"),
         ("Skills", "ml-ai-providers"),
         ("Tools", "ml-ai-providers"),
-        ("Nova Studio", "ml-ai-providers"),  # rebrand-r3f: keep (assistant text, R4)
+        ("LakeStudio", "ml-ai-providers"),
         ("Feature Store", "intelligence-semantic-features"),
         ("ML Models", "ml-ai-providers"),
         ("Users", "security-governance"),

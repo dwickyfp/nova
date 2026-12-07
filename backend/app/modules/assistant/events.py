@@ -28,7 +28,7 @@ Wire format: ``event: <name>\\ndata: <json>\\n\\n``. Payloads are JSON objects.
 
 ``thinking`` and ``plan`` make the agentic work transparent: the client shows the
 plan the assistant adopted, then a running commentary of the steps it takes
-(loading a skill, running a query). They carry only Nova's own phase labels and
+(loading a skill, running a query). They carry only LakeSpace's own phase labels and
 short, redacted status lines. ``model_reasoning`` carries the reasoning summary
 a provider chooses to stream, passed through the same credential screen as the
 answer; it is shown as activity, is never evidence, and is never sent back to
@@ -73,7 +73,7 @@ EVENT_TOOL_DETAIL = "tool_detail"
 #: A Dataviz dashboard committed a new revision through a tool: the page
 #: reloads that dashboard. ``{"tool_call_id", "dashboard_id", "revision"}``.
 EVENT_DASHBOARD_CHANGED = "dashboard_changed"
-#: A native dashboard change Neva proposes, before it is approved and saved:
+#: A native dashboard change Astro proposes, before it is approved and saved:
 #: the page points at what it targets. ``{"tool_call_id", "dashboard_id",
 #: "action", "widget_ids", "page_id"}``. Whether it was saved comes from
 #: ``tool_status`` and ``dashboard_changed`` for the same call.
@@ -180,7 +180,7 @@ def thinking(phase: str, text: str, status: str = "running") -> str:
     """One transparent agentic step.
 
     ``phase`` is one of ``PHASES``; ``status`` is ``running`` or ``done``. The
-    text is a short, redacted status line Nova owns — never model chain-of-
+    text is a short, redacted status line LakeSpace owns — never model chain-of-
     thought.
     """
     return format_sse(EVENT_THINKING, {"phase": phase, "text": text, "status": status})
@@ -263,7 +263,7 @@ def input_resolved(
 
 
 def client_action(action: dict[str, Any]) -> str:
-    """Request one typed action on the active Nova surface."""
+    """Request one typed action on the active LakeSpace surface."""
     return format_sse(EVENT_CLIENT_ACTION, action)
 
 

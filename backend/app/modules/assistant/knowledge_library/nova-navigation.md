@@ -1,4 +1,4 @@
-# Where things are in Nova
+# Where things are in LakeSpace
 
 Keywords: where, menu, find, open, navigate, sidebar, which page, where can I see, where do I, go to, di mana, menu mana, halaman, buka.
 

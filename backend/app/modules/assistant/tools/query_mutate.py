@@ -47,7 +47,7 @@ def validated_write_sql(arguments: dict[str, Any]) -> str:
 class QueryMutateTool:
     name = "query_mutate"
     description = (
-        "Execute explicitly requested Nova SQL DDL/DML or grants on the caller's connection. "
+        "Execute explicitly requested LakeSpace SQL DDL/DML or grants on the caller's connection. "
         "Every call requires approval, including under a read-only conversation grant. "
         "Use only for execution requests, never SQL drafting. No credentials; use provision_user "
         "for account creation. A batch stops at the first failure and is not atomic."

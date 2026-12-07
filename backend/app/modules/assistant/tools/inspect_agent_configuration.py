@@ -1,4 +1,4 @@
-"""Owner-scoped Agent Studio configuration inspection for Neva."""
+"""Owner-scoped Agent Studio configuration inspection for Astro."""
 
 from __future__ import annotations
 
@@ -79,16 +79,18 @@ class InspectAgentConfigurationTool:
             return ToolOutcome(
                 ok=False,
                 summary="",
-                error="This Neva capability is unavailable inside a Studio agent run.",
+                error="This Astro capability is unavailable inside a Studio agent run.",
                 error_class="POLICY_VIOLATION",
             )
         user = getattr(context, "user", None)
         try:
             if not isinstance(user, dict):
-                raise SecurityContextError("No authenticated Nova session is available.")
+                raise SecurityContextError("No authenticated LakeSpace session is available.")
             security = SecurityContext.from_session(user)
             if security.principal != getattr(context, "user_name", None):
-                raise SecurityContextError("The Nova session does not match this conversation.")
+                raise SecurityContextError(
+                    "The LakeSpace session does not match this conversation."
+                )
         except SecurityContextError as exc:
             return ToolOutcome(
                 ok=False,

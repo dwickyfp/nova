@@ -1,7 +1,7 @@
 ---
 name: ai-functions
 title: Use AI_* functions
-summary: Call Nova's seven AI_* SQL UDFs correctly, including the JSON/schema arguments and configuration caveats.
+summary: Call LakeSpace's seven AI_* SQL UDFs correctly, including the JSON/schema arguments and configuration caveats.
 triggers: ai_complete, ai_sentiment, ai_classify, ai_summarize, ai_extract, ai_translate, ai_filter, llm, sentiment, summarize, translate, classify text
 source: docs/sql_docs/05-ai-functions.md, docs/sql_docs/11-query-catalog.md
 ---
@@ -53,4 +53,4 @@ SELECT AI_SENTIMENT(review_text) FROM @reviews.batch.csv LIMIT 10;
 - `ai_query()` availability in the running 4.1.4 image is source-verified, not
   live-probed — pass that through as a caveat if it matters.
 - Never emit a credential; `api_key` is injected in-engine and never returned by
-  Nova.
+  LakeSpace.

@@ -1,4 +1,4 @@
-"""``catalog_search``: find and read Nova Catalog metadata as the caller.
+"""``catalog_search``: find and read LakeSpace Catalog metadata as the caller.
 
 One read-only tool over :mod:`app.modules.catalog.governance`:
 
@@ -86,7 +86,7 @@ _NOTE = (
 class CatalogSearchTool:
     name = "catalog_search"
     description = (
-        "Search the Nova Catalog for tables, views, and columns by name, tag, comment, "
+        "Search the LakeSpace Catalog for tables, views, and columns by name, tag, comment, "
         "or owner, or describe one relation's columns, tags, comments, owner, "
         "classifications, and lineage. Use tag 'key' or 'key=value' to find tagged "
         "objects, e.g. tag 'pii'. Results only include objects the user's active role "
@@ -117,7 +117,7 @@ class CatalogSearchTool:
     def preview(self, invocation: ToolInvocation) -> str:
         args = invocation.arguments
         target = args.get("object") or args.get("query") or args.get("tag") or ""
-        return f"Search the Nova Catalog: {str(target)[:80]}"
+        return f"Search the LakeSpace Catalog: {str(target)[:80]}"
 
     async def run(self, invocation: ToolInvocation, context: Any) -> ToolOutcome:
         from app.modules.catalog.governance import (

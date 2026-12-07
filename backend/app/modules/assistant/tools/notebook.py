@@ -1,6 +1,6 @@
-"""Neva's notebook tools.
+"""Astro's notebook tools.
 
-Neva helps with the notebook the person has open: it reads the cells, the
+Astro helps with the notebook the person has open: it reads the cells, the
 runtime and the last results (``notebook_context``), proposes new or changed
 cells through the page (``notebook.propose_cell``, reviewed and accepted by
 the person), and — only with the person's approval each time — runs a cell or
@@ -84,7 +84,7 @@ class NotebookContextTool:
     name = "notebook_context"
     description = (
         "Read the notebook the person has open: its cells in order (kind, title, result "
-        "name, source), the runtime state, the Nova catalogs it reaches, the role Nova "
+        "name, source), the runtime state, the LakeSpace catalogs it reaches, the role LakeSpace "
         "data is read as, the last result or error of each cell, and the variables "
         "defined. Use it before you explain, fix or extend the notebook. Pass cell_id "
         "to name the cell the person is asking about; its full last result is included."
@@ -152,11 +152,11 @@ class NotebookContextTool:
             "how_it_works": (
                 "SQL cells run in the notebook's DuckDB 2.0. con = lakespace.connect() (also "
                 "`db`) is that connection with every catalog the role sees attached: "
-                "nova.<database>.<table> for Nova, then each external catalog by its name "
+                "nova.<database>.<table> for LakeSpace, then each external catalog by its name "
                 "(pg_shop.public.orders). After connect() everything is plain DuckDB: "
                 "INSERT/UPDATE/DELETE ... WHERE/CREATE TABLE AS on nova.* run as the person "
                 "(INSERT on a primary-key table upserts; no MERGE, no TRUNCATE, no ROLLBACK), "
-                "mysql_query('nova', sql) for Nova-only SQL. Postgres/Snowflake writes and "
+                "mysql_query('nova', sql) for LakeSpace-only SQL. Postgres/Snowflake writes and "
                 "stage files only through the older con.write / con.merge_into / con.put. "
                 "Files under /workspace and earlier results as {{name}} work too. A named "
                 "SQL result is a DuckDB relation in Python."

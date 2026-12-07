@@ -1,14 +1,14 @@
 ---
 name: create-ml-model
 title: Train an ML model with CREATE ML_MODEL
-summary: Author a valid persistent CREATE ML_MODEL worksheet statement for Nova's native ML runtime.
+summary: Author a valid persistent CREATE ML_MODEL worksheet statement for LakeSpace's native ML runtime.
 triggers: create, ml_model, ddl, worksheet, train, latih
 source: docs/28-native-ml-runtime.md
 ---
 
 # Skill: create-ml-model
 
-Author a `CREATE ML_MODEL` worksheet statement. Nova intercepts the statement
+Author a `CREATE ML_MODEL` worksheet statement. LakeSpace intercepts the statement
 and runs its bounded native ML runtime; the DDL is not sent to StarRocks as-is.
 Do not claim that a drafted statement has trained a model.
 

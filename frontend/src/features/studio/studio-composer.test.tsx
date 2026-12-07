@@ -8,6 +8,7 @@ import { semanticViewsApi } from "@/features/intelligence/semantic-views-api";
 import { Composer } from "./studio-composer";
 import { capabilitiesApi } from "./capabilities-api";
 import { myFilesApi, type MyFile } from "./files/api";
+import { stageAttachApi, stageFileBlob, stageFileRefusal, type StagePick } from "./stage-attach";
 import { mentionQuery, slashQuery } from "./composer-menus";
 import { AttachmentRefused, checkAttachment, readingMeta, type FileInProgress } from "./studio-attachments";
 import { matchCommands, researchQuestion, type StudioCommand } from "./studio-commands";
@@ -44,6 +45,7 @@ const file = (id: string, name: string): MyFile => ({
 function Harness({
   onKeyDown = () => {},
   onAttachMyFiles,
+  onAttachStageFiles,
   onOpenMemory,
   filesInProgress,
   onRetryFile,
@@ -54,6 +56,7 @@ function Harness({
   onDismissFile?: (id: string) => void;
   onKeyDown?: (e: React.KeyboardEvent) => void;
   onAttachMyFiles?: (files: MyFile[]) => void;
+  onAttachStageFiles?: (picks: StagePick[]) => void;
   onOpenMemory?: () => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -75,6 +78,7 @@ function Harness({
         attachments={[]}
         onAddFiles={() => {}}
         onAttachMyFiles={onAttachMyFiles}
+        onAttachStageFiles={onAttachStageFiles}
         onRemoveAttachment={() => {}}
         filesInProgress={filesInProgress}
         onRetryFile={onRetryFile}
@@ -127,6 +131,25 @@ beforeEach(() => {
   vi.spyOn(myFilesApi, "list").mockResolvedValue({
     files: [file("f1", "stores_q3.csv"), file("f2", "delivery_log_nov.csv")],
     total_bytes: 9_600_000,
+  });
+  vi.spyOn(stageAttachApi, "availability").mockResolvedValue({ available: true, max_bytes: 2_097_152, reason: null });
+  vi.spyOn(stageAttachApi, "stages").mockResolvedValue({
+    stages: [
+      { id: "stg-1", name: "sales_stage", database_name: "sales", schema_name: "public" },
+      { id: "stg-2", name: "finance_stage", database_name: "finance", schema_name: "public" },
+    ],
+  });
+  vi.spyOn(stageAttachApi, "files").mockImplementation(async (stageId: string, prefix: string) => {
+    if (stageId === "stg-2") throw new Error("role ANALYST lacks READ on stage finance.public.finance_stage");
+    if (prefix === "terms") return { files: [{ name: "sla_terms.pdf", size: 640_000, last_modified: null, is_dir: false }] };
+    return {
+      files: [
+        { name: "terms", size: 0, last_modified: null, is_dir: true },
+        { name: "stores_q3.csv", size: 18_000, last_modified: null, is_dir: false },
+        { name: "full_export.csv", size: 4_800_000, last_modified: null, is_dir: false },
+        { name: "loads.parquet", size: 9_000, last_modified: null, is_dir: false },
+      ],
+    };
   });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -309,6 +332,103 @@ describe("on a phone", () => {
     await sheet.getByRole("button", { name: /^From My files/ }).click();
     await expect.element(sheet).not.toBeInTheDocument();
     await expect.element(page.getByRole("dialog", { name: /My files/ })).toBeVisible();
+  });
+
+  it("names the stages the role can read in the From a stage row (M3)", async () => {
+    await page.viewport(390, 764);
+    await mount({ onAttachMyFiles: vi.fn(), onAttachStageFiles: vi.fn() });
+    await page.getByRole("button", { name: "Attach" }).click();
+    const sheet = page.getByRole("dialog", { name: "Add to this chat" });
+    const row = sheet.getByRole("button", { name: /^From a stage/ });
+    await expect.element(row).toHaveTextContent("@sales_stage, @finance_stage");
+    await row.click();
+    await expect.element(page.getByRole("dialog", { name: "Attach from a stage" })).toBeVisible();
+  });
+});
+
+describe("From a stage (F4)", () => {
+  async function openPicker(onAttachStageFiles = vi.fn()) {
+    await page.viewport(1280, 900);
+    await mount({ onAttachMyFiles: vi.fn(), onAttachStageFiles });
+    await page.getByRole("button", { name: "Attach" }).click();
+    await page.getByRole("menuitem", { name: "From a stage" }).click();
+    const dialog = page.getByRole("dialog", { name: "Attach from a stage" });
+    await expect.element(dialog).toBeVisible();
+    return dialog;
+  }
+  async function pickStage(dialog: ReturnType<typeof page.getByRole>, name: string) {
+    await dialog.getByRole("combobox", { name: "Stage" }).click();
+    await page.getByRole("option", { name }).click();
+  }
+
+  it("attaches an allowed file and a file from a folder, and not one over the limit", async () => {
+    const onAttachStageFiles = vi.fn();
+    const dialog = await openPicker(onAttachStageFiles);
+    await pickStage(dialog, "@sales_stage");
+    await expect.element(dialog.getByText("4.6 MB · Over 32 KB")).toBeVisible();
+    await expect.element(dialog.getByRole("checkbox", { name: /full_export\.csv/ })).toBeDisabled();
+    await expect.element(dialog.getByText("9 KB · This type cannot be attached")).toBeVisible();
+    await dialog.getByRole("checkbox", { name: /stores_q3\.csv/ }).click();
+    await dialog.getByRole("button", { name: "terms" }).click();
+    await dialog.getByRole("checkbox", { name: /sla_terms\.pdf/ }).click();
+    await expect.element(dialog.getByText("2 selected")).toBeVisible();
+    await dialog.getByRole("button", { name: "Attach 2 files" }).click();
+    expect(onAttachStageFiles).toHaveBeenCalledWith([
+      expect.objectContaining({ stage: expect.objectContaining({ id: "stg-1" }), path: "stores_q3.csv" }),
+      expect.objectContaining({ stage: expect.objectContaining({ id: "stg-1" }), path: "terms/sla_terms.pdf" }),
+    ]);
+  });
+
+  it("says when the role cannot read a stage's files and lists none", async () => {
+    const dialog = await openPicker();
+    await pickStage(dialog, "@finance_stage");
+    await expect.element(dialog.getByRole("alert")).toHaveTextContent(
+      "Your role cannot read the files in @finance_stage. role ANALYST lacks READ on stage finance.public.finance_stage",
+    );
+    expect(dialog.getByRole("checkbox").query()).toBeNull();
+  });
+
+  it("applies the composer's type and size limits", () => {
+    expect(stageFileRefusal({ name: "terms.pdf", size: 2_097_152 })).toBeNull();
+    expect(stageFileRefusal({ name: "terms.pdf", size: 2_097_153 })).toBe("Over 2 MB");
+    expect(stageFileRefusal({ name: "notes.csv", size: 32_769 })).toBe("Over 32 KB");
+    expect(stageFileRefusal({ name: "notes.csv", size: 0 })).toBe("Empty");
+    expect(stageFileRefusal({ name: "batch.parquet", size: 10 })).toBe("This type cannot be attached");
+    // A gateway limit below the composer's is the cap.
+    expect(stageFileRefusal({ name: "terms.pdf", size: 1_500_000 }, 1_048_576)).toBe("Over 1 MB");
+    expect(stageFileRefusal({ name: "notes.csv", size: 20_000 }, 1_048_576)).toBeNull();
+  });
+
+  it("keeps the row, turned off with the reason, where the workspace cannot read stage files", async () => {
+    const reason = "Files cannot be read from a stage into a chat on this workspace yet";
+    vi.mocked(stageAttachApi.availability).mockResolvedValue({ available: false, max_bytes: null, reason });
+    await page.viewport(1280, 900);
+    await mount({ onAttachMyFiles: vi.fn(), onAttachStageFiles: vi.fn() });
+    await page.getByRole("button", { name: "Attach" }).click();
+    const row = page.getByRole("menuitem", { name: /From a stage/ });
+    await expect.element(row).toHaveAttribute("data-disabled");
+    await expect.element(row).toHaveTextContent("Not available");
+    await expect.element(row).toHaveAttribute("title", reason);
+    await userEvent.keyboard("{Escape}");
+
+    await page.viewport(390, 764);
+    await expect.element(page.getByRole("button", { name: "Attach" })).toBeVisible();
+    await page.getByRole("button", { name: "Attach" }).click();
+    const sheetRow = page.getByRole("dialog", { name: "Add to this chat" }).getByRole("button", { name: /^From a stage/ });
+    await expect.element(sheetRow).toBeDisabled();
+    await expect.element(sheetRow).toHaveTextContent(reason);
+    expect(stageAttachApi.stages).not.toHaveBeenCalled();
+  });
+
+  it("reads the file under the role and gives the stage's reason when it refuses", async () => {
+    const fetched = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "sla_terms.pdf is larger than 2 MB, the limit for a chat attachment" }), { status: 413 }),
+    );
+    const stage = { id: "stg-1", name: "sales_stage", database_name: "sales", schema_name: "public" };
+    await expect(stageFileBlob({ stage, path: "terms/sla_terms.pdf" })).rejects.toThrow(
+      "sla_terms.pdf is larger than 2 MB, the limit for a chat attachment",
+    );
+    expect(String(fetched.mock.calls[0][0])).toMatch(/\/stages\/stg-1\/attachment\/terms\/sla_terms\.pdf$/);
   });
 });
 

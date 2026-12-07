@@ -29,7 +29,7 @@ async def test_typed_provisioning_default_role_and_first_login(client, admin_tok
     caller = await get_current_user(
         HTTPAuthorizationCredentials(scheme="Bearer", credentials=admin_token)
     )
-    username = f"neva.audit.{uuid4().hex[:12]}"
+    username = f"astro.audit.{uuid4().hex[:12]}"
     role = f"astro_empty_{uuid4().hex[:12]}"
     await access_control_service.create_role(OPERATOR, role)
     password = uuid4().hex + "Aa1!"
@@ -63,7 +63,7 @@ async def test_typed_provisioning_default_role_and_first_login(client, admin_tok
 
 
 async def test_sql_card_account_batch_redacts_password_and_stops_on_error(client, admin_token):
-    username = f"neva.sql.{uuid4().hex[:12]}"
+    username = f"astro.sql.{uuid4().hex[:12]}"
     role = f"astro_empty_{uuid4().hex[:12]}"
     await access_control_service.create_role(OPERATOR, role)
     password = uuid4().hex + "Aa1!"

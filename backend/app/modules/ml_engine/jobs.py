@@ -31,7 +31,6 @@ import redis.asyncio as aioredis
 from app.common.audit import write_audit_log
 from app.common.durable_jobs import EffectProof, JobDefinition, JobLease, JobRepository
 from app.common.metadata_actors import metadata_scope, owner_actor, service_actor
-from app.core import legacy_redis_keys
 from app.core.config import settings
 from app.core.metadata_db import MetadataConflict, MetadataOutcomeUnknown
 from app.core.security import decrypt_password, encrypt_password
@@ -605,11 +604,8 @@ def public_status(job: dict[str, Any]) -> dict[str, Any]:
 async def job_session_id(client: aioredis.Redis, job_id: str) -> str | None:
     key = f"{_SESSION_KEY_PREFIX}{job_id}"
     value = await client.get(key)
-    if value is None:
-        await legacy_redis_keys.adopt(client, key)
-        value = await client.get(key)
     return value.decode() if isinstance(value, bytes) else value
 
 
 async def clear_job_session(client: aioredis.Redis, job_id: str) -> None:
-    await client.delete(*legacy_redis_keys.with_legacy(f"{_SESSION_KEY_PREFIX}{job_id}"))
+    await client.delete(f"{_SESSION_KEY_PREFIX}{job_id}")

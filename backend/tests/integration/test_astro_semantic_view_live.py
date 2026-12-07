@@ -1,4 +1,4 @@
-"""Opt-in Neva tool to StarRocks Semantic View lifecycle smoke test."""
+"""Opt-in Astro tool to StarRocks Semantic View lifecycle smoke test."""
 
 from __future__ import annotations
 
@@ -30,13 +30,13 @@ async def test_astro_creates_validates_publishes_and_cleans_up_view():
         "username": settings.STARROCKS_ROOT_USER,
         "encrypted_password": encrypt_password(settings.STARROCKS_ROOT_PASSWORD),
         "active_role": None,
-        "session_id": "neva-live-test",
+        "session_id": "astro-live-test",
     }
     context = SimpleNamespace(
         user_name=user["username"],
         user=user,
         active_role=None,
-        audit_session_id="neva-live-test",
+        audit_session_id="astro-live-test",
         schema_name="",
     )
     designer = SimpleNamespace(

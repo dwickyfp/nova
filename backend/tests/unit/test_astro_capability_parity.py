@@ -1,8 +1,8 @@
-"""Neva keeps every capability the console assistant had (parity suite, phase 0).
+"""Astro keeps every capability the console assistant had (parity suite, phase 0).
 
 This pins the inventory recorded in ``docs/research/neva-assistant-harness-research.md``:
 the console tools with their read/write class and approval rule, the skills and
-the knowledge documents. The Neva redesign may add capabilities; it may not drop
+the knowledge documents. The Astro redesign may add capabilities; it may not drop
 or quietly weaken one. A deliberate change edits this file and the research note
 together.
 """
@@ -78,8 +78,8 @@ KNOWLEDGE = {
     "sql-views-catalog": "how do I create a view or use an external catalog",
     "stages-tasks-access": "how do stages and scheduled tasks work",
 }
-#: The assistant's own guide; renamed with the assistant (Neva -> Neva).
-ASSISTANT_GUIDE = {"neva-workflows"}
+#: The assistant's own guide; renamed with the assistant (Astro -> Astro).
+ASSISTANT_GUIDE = {"astro-workflows"}
 
 KNOWLEDGE_DIR = (
     Path(__file__).resolve().parents[2] / "app" / "modules" / "assistant" / "knowledge_library"

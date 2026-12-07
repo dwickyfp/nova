@@ -19,7 +19,16 @@ format_spec  ::= '(' TYPE '=' ( PARQUET | CSV | JSON | AVRO | ORC ) property* ')
 
 list_stmt    ::= LIST stage_ref [ LIKE string_literal ]
 remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
+get_stmt     ::= GET stage_ref   -- stage_ref names one file: @stage/path/to/file
 ```
+
+- `GET @stage/path` returns one file as one row: `path` (below the stage),
+  `size` and `content` (binary). It needs `READ` on the stage; a role that
+  cannot see the stage is told it does not exist, as for `LIST`. The path is
+  a file, never a folder; `.`, `..` and empty parts are refused. A file larger
+  than the gateway's `stage_get_max_bytes` (2 MiB unless set) is refused
+  before it is read. The `Capabilities` Flight action reports whether a
+  session serves `GET` and its limit.
 
 - Users name files through `@stage` and connection names only, never physical
   storage locations.

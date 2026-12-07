@@ -72,6 +72,8 @@ pub enum Statement {
     Copy(Box<Copy>),
     List(StageFiles),
     Remove(StageFiles),
+    /// `GET @stage/path`: one file's bytes, read with `READ` on the stage.
+    Get(StageRef),
     /// `CANCEL QUERY '<query id>'`.
     CancelQuery(String),
 }
@@ -121,6 +123,7 @@ impl Statement {
             Statement::Copy(_) => "copy into".into(),
             Statement::List(_) => "list".into(),
             Statement::Remove(_) => "remove".into(),
+            Statement::Get(_) => "get".into(),
             Statement::CancelQuery(_) => "cancel query".into(),
         }
     }
@@ -1275,6 +1278,7 @@ impl fmt::Display for Statement {
                 }
                 Ok(())
             }
+            Statement::Get(stage) => write!(f, "GET {stage}"),
             Statement::CancelQuery(id) => write!(f, "CANCEL QUERY {}", quote_string(id)),
         }
     }

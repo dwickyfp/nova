@@ -1,16 +1,16 @@
 ---
 name: stage-query
 title: Query files through @stage
-summary: Read and load files with Nova's @stage abstraction, which rewrites to FILES() with credentials injected.
+summary: Read and load files with LakeSpace's @stage abstraction, which rewrites to FILES() with credentials injected.
 triggers: stage, @stage, file, csv, parquet, load file, read file, copy into, s3, bucket, upload, export
 source: docs/sql_docs/02-stage-queries.md, docs/sql_docs/01-dialect-pipeline.md
 ---
 
 # Skill: stage-query
 
-`@stage` is Nova's file-access abstraction and the **required** way to read files.
+`@stage` is LakeSpace's file-access abstraction and the **required** way to read files.
 Never write a storage path (S3/MinIO/Azure/GCS) or a credential in SQL; `@stage`
-exists so the user never types one. Nova rewrites `@stage` to a `FILES(...)` call
+exists so the user never types one. LakeSpace rewrites `@stage` to a `FILES(...)` call
 and injects credentials before StarRocks sees it.
 
 ## Forms
@@ -54,11 +54,11 @@ Inspect source and target columns before using SELECT * for loading.
 Stage export requires a verified dedicated capability. COPY INTO loading is
 lowered to executable StarRocks SQL by the translator.
 
-## What Nova injects (do not write these yourself)
+## What LakeSpace injects (do not write these yourself)
 
 `FILES('path'=…, 'format'=…)` plus CSV properties
 (`csv.column_separator`, `csv.trim_space`, `csv.skip_header`, `csv.enclose`,
-`csv.escape`). Nova adds the stage's storage credentials itself and hides them
+`csv.escape`). LakeSpace adds the stage's storage credentials itself and hides them
 (`***`) wherever they could be shown; never ask for or write credentials.
 
 ## Errors and limits
