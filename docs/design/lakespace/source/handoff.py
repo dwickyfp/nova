@@ -10,7 +10,7 @@ Writes, under ../LakeSpace Handoff/:
 
 Run after every full build:  node build.mjs && python3 run.py && python3 handoff.py
 
-When the Nova repository is on this machine, the whole package is mirrored into its docs/design/lakespace/:
+When the LakeSpace repository is on this machine (LAKESPACE_REPO, or its usual checkout), the whole package is mirrored into its docs/design/lakespace/:
 the design file, every image, the generator source, the tokens, the rules and this guide (see mirror()).
 """
 import json, os, re, shutil, subprocess, sys
@@ -21,8 +21,9 @@ ROOT = os.path.dirname(D)
 FILE = os.path.join(ROOT, 'LakeSpace Design System.figcraft')
 OUT = os.path.join(ROOT, 'LakeSpace Handoff')
 CLI = os.path.expanduser('~/.local/bin/figcraft-cli')
-# The Nova repository keeps a copy of the generated tokens next to its DESIGN.md, so agents without this folder still get exact values.
-REPO_TOKENS = os.path.expanduser('~/Public/Research/nova/docs/design/lakespace')
+# The LakeSpace repository keeps a copy of the generated tokens next to its DESIGN.md, so agents without this folder still get exact values.
+REPO = os.environ.get('LAKESPACE_REPO') or os.path.expanduser('~/Public/Research/nova')
+REPO_TOKENS = os.path.join(REPO, 'docs', 'design', 'lakespace')
 
 # Which generator module draws each page (mirrors the page() calls in build.mjs).
 SOURCE = {
