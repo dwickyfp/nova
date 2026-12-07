@@ -12,8 +12,20 @@ import pytest
 from app.modules.auth import first_admin as fa
 
 
+class FakePolicies:
+    def __init__(self):
+        self.held = set()
+
+    async def grant_by_name(self, scope, privilege, role, *, database=None):
+        key = (scope, privilege, role, database)
+        changed = key not in self.held
+        self.held.add(key)
+        return changed
+
+
 class FakeStore:
     def __init__(self, users=None, fail_after_create=False):
+        self.policies = FakePolicies()
         self.users = dict(users or {})
         self.created = []
         self.actors = []
@@ -37,6 +49,8 @@ class FakeStore:
                 store.created.append((name, roles, default_role, password, must_change_password))
                 store.pending = {name: {"roles": roles, "locked": False}}
 
+            policies = store.policies
+
         @asynccontextmanager
         async def tx():
             store.pending = {}
@@ -46,11 +60,23 @@ class FakeStore:
         return tx()
 
 
+@pytest.fixture(autouse=True)
+def fake_policies(monkeypatch):
+    monkeypatch.setattr(fa, "_policies", lambda users: users.policies)
+
+
+ENGINE_GRANTS = ["USAGE to accountadmin", "CREATE SCHEMA to accountadmin",
+                 "USAGE to ai_search", "CREATE SCHEMA to ai_search"]
+
+
 async def test_the_first_admin_gets_a_temporary_password_in_an_owner_only_file(tmp_path):
     store = FakeStore()
     out = tmp_path / "first-admin.secret"
-    row = await fa.create_first_admin("nova_admin", out, store.transaction)
-    assert row == {"user": "nova_admin", "status": "created", "password_file": str(out)}
+    row = await fa.create_first_admin("nova_admin", out, store.transaction, database="lake")
+    assert row == {"user": "nova_admin", "status": "created", "password_file": str(out),
+                   "database": "lake", "granted": ENGINE_GRANTS}
+    assert store.policies.held == {
+        ("database", privilege, role, "lake") for role, privilege in fa.ENGINE_DATABASE_GRANTS}
     [(name, roles, default, password, must_change)] = store.created
     assert (name, roles, default, must_change) == ("nova_admin", ["accountadmin"],
                                                    "accountadmin", True)
@@ -61,9 +87,24 @@ async def test_the_first_admin_gets_a_temporary_password_in_an_owner_only_file(t
 
     # A rerun changes nothing and writes no file.
     again = tmp_path / "again.secret"
-    assert await fa.create_first_admin("nova_admin", again, store.transaction) == {
-        "user": "nova_admin", "status": "present"}
+    assert await fa.create_first_admin("nova_admin", again, store.transaction,
+                                       database="lake") == {
+        "user": "nova_admin", "status": "present", "database": "lake", "granted": []}
     assert len(store.created) == 1 and not again.exists()
+
+
+async def test_a_rerun_adds_a_missing_grant_and_the_database_comes_from_settings(
+    tmp_path, monkeypatch,
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "LAKESPACE_ENGINE_DATABASE", "warehouse")
+    store = FakeStore(users={"admin": {"roles": ["accountadmin"], "locked": False}})
+    store.policies.held.add(("database", "USAGE", "accountadmin", "warehouse"))
+    row = await fa.create_first_admin("admin", tmp_path / "x", store.transaction)
+    assert row["status"] == "present" and row["database"] == "warehouse"
+    assert row["granted"] == ENGINE_GRANTS[1:]
+    assert not (tmp_path / "x").exists()
 
 
 async def test_it_refuses_while_another_admin_exists_or_the_user_is_not_one(tmp_path):
