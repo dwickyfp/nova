@@ -58,9 +58,9 @@ export function ViewDetail({
 }) {
   const [tab, setTab] = useState<ViewTab>('insights')
   const { askAstro } = useAssistant()
-  const catalog = node.catalog ?? 'default_catalog'
+  const catalog = node.catalog ?? ''
   const qualified = `${detail.database}.${detail.name}`
-  const native = catalog === 'default_catalog'
+  const native = Boolean(node.native)
   const securable = useSecurable(catalog, detail.database, detail.name)
   const lineage = useLineage(securable.data?.id)
   const usage = useTableUsage(detail.database, detail.name, native)

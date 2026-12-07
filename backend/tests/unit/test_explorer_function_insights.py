@@ -88,13 +88,14 @@ async def test_insights_count_the_callers_statements_by_day(monkeypatch):
             },
         ]
 
-    async def used_in(user, database, name):
-        return [UsedInItem(kind="View", label="v_revenue_daily")]
+    async def used_in(user, catalog, database, name):
+        return [UsedInItem(kind="Task", label="daily_revenue_rollup")]
 
     monkeypatch.setattr(function_usage, "_events", events)
     monkeypatch.setattr(function_usage, "used_in", used_in)
     result = await function_usage.function_insights(
-        {"active_role": "ANALYST"}, "sales_db", "net_revenue", ["fiscal_quarter"], days=7, now=NOW
+        {"active_role": "ANALYST"}, "lake", "sales_db", "net_revenue", ["fiscal_quarter"],
+        days=7, now=NOW,
     )
     assert seen["words"] == ("fiscal_quarter", "net_revenue")
     assert seen["since"] == NOW - timedelta(days=7)
@@ -102,27 +103,46 @@ async def test_insights_count_the_callers_statements_by_day(monkeypatch):
     assert [point.value for point in result.per_day] == [0, 0, 0, 0, 0, 1, 1]
     assert result.per_day[-1].day == "2026-12-05"
     assert result.popularity == 4
-    assert result.used_in == [UsedInItem(kind="View", label="v_revenue_daily")]
+    assert result.used_in == [UsedInItem(kind="Task", label="daily_revenue_rollup")]
 
 
 async def test_used_in_keeps_the_sources_that_answer(monkeypatch):
     async def metrics(user, database, name):
-        return [UsedInItem(kind="Metric", label="sales_analytics · net_revenue")]
+        raise RuntimeError("store unreachable")
 
-    async def views(user, database, name):
-        raise RuntimeError("engine unreachable")
-
-    async def tasks(user, database, name):
+    async def tasks(user, catalog, database, name):
+        assert catalog == "lake"
         return [UsedInItem(kind="Task", label="daily_revenue_rollup")]
 
-    metrics.__name__, views.__name__, tasks.__name__ = "_metrics", "_views", "_tasks"
     monkeypatch.setattr(function_usage, "_metrics", metrics)
-    monkeypatch.setattr(function_usage, "_views", views)
     monkeypatch.setattr(function_usage, "_tasks", tasks)
-    assert [item.kind for item in await function_usage.used_in({}, "sales_db", "net_revenue")] == [
-        "Metric",
-        "Task",
-    ]
+    used = await function_usage.used_in({}, "lake", "sales_db", "net_revenue")
+    assert [item.kind for item in used] == ["Task"]
+
+
+async def test_tasks_that_call_the_function_come_from_the_callers_show_tasks(monkeypatch):
+    import contextlib
+
+    shown: list[tuple[str, str]] = []
+
+    class Caller:
+        async def tasks(self, catalog, database):
+            shown.append((catalog, database))
+            return [
+                {"name": "daily_revenue_rollup", "definition": "SELECT net_revenue(x) FROM t"},
+                {"name": "cleanup", "definition": "DELETE FROM t"},
+            ]
+
+    @contextlib.asynccontextmanager
+    async def caller_metadata(user):
+        yield Caller()
+
+    from app.modules.explorer import repository
+
+    monkeypatch.setattr(repository, "caller_metadata", caller_metadata)
+    used = await function_usage._tasks({}, "lake", "sales_db", "net_revenue")
+    assert [item.label for item in used] == ["daily_revenue_rollup"]
+    assert shown == [("lake", "sales_db")]
 
 
 async def test_function_access_shows_others_roles_only_to_a_security_admin(monkeypatch):

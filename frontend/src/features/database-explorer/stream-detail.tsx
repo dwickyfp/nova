@@ -182,7 +182,7 @@ export function StreamDetail({ node, onQuery }: { node: ExplorerNode; onQuery?: 
         node={node}
         icon={History}
         tone='amber'
-        parents={[node.catalog ?? 'default_catalog', database]}
+        parents={[node.catalog ?? '', database].filter(Boolean)}
         name={node.label}
         badge={
           ready ? (

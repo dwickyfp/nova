@@ -272,7 +272,7 @@ export function TreeNodeRow({
                 Copy CREATE statement
               </ContextMenuItem>
             ) : null}
-            {node.type === 'table' && (node.catalog ?? 'default_catalog') === 'default_catalog' ? (
+            {node.type === 'table' && node.native ? (
               <>
                 <ContextMenuSeparator />
                 <ContextMenuItem onSelect={() => onObjectAction(node, 'rename')}>

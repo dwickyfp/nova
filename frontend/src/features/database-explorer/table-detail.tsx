@@ -4,7 +4,7 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CatalogMetadataSection } from './catalog-metadata-section'
-import { compactCount, formatBytes, formatModel, getNodeTypeLabel, qualifiedNameOf, stripBackticks } from './helpers'
+import { compactCount, formatBytes, getNodeTypeLabel, qualifiedNameOf, stripBackticks } from './helpers'
 import { DetailCard, ObjectBody, ObjectHeader, PropertyList, type Fact } from './object-header'
 import { PreviewDataTab } from './preview-data-tab'
 import { SqlCodeBlock } from './sql-code-block'
@@ -56,18 +56,15 @@ export function TableDetail({
     isSourceRelation && (requestedTab === 'insights' || requestedTab === 'access' || requestedTab === 'history')
       ? 'columns'
       : requestedTab
-  const catalog = node.catalog ?? 'default_catalog'
+  const catalog = node.catalog ?? ''
   const qualified = qualifiedNameOf(node) ?? tableDetail.name
   const kind = isSourceRelation ? tableDetail.kind || getNodeTypeLabel(node.type) : 'Table'
-  const model = !isSourceRelation && tableDetail.properties.table_model
-    ? formatModel(tableDetail.properties.table_model).toLowerCase()
-    : null
   const standing = useTableStanding(catalog, tableDetail.database, tableDetail.name, !isSourceRelation)
   const ddl = tableDetail.properties.create_ddl
   const tablet = useExplorerLayout() === 'tablet'
 
   const facts: Fact[] = [
-    { icon: Table, label: model ? `${kind} · ${model}` : kind },
+    { icon: Table, label: kind },
     ...(sourceLabel ? [{ icon: HardDrive, label: sourceLabel }] : []),
     ...(!isSourceRelation && standing.owner ? [{ icon: UserCog, label: `Owner ${standing.owner}` }] : []),
     ...(tableDetail.row_count != null ? [{ icon: Rows3, label: `${compactCount(tableDetail.row_count, true)} rows` }] : []),
@@ -203,16 +200,8 @@ export function TableDetail({
                 <>
                   <PropertyList
                     items={[
-                      ['Table model', formatModel(tableDetail.properties.table_model)],
+                      ['Catalog', catalog],
                       ['Primary key', stripBackticks(tableDetail.properties.primary_key)],
-                      [
-                        'Distribution',
-                        tableDetail.properties.distribute_type
-                          ? `${tableDetail.properties.distribute_type}(${stripBackticks(tableDetail.properties.distribute_key)})`
-                          : '—',
-                      ],
-                      ['Buckets', String(tableDetail.properties.distribute_bucket ?? '—')],
-                      ['Sort key', stripBackticks(tableDetail.properties.sort_key)],
                       ['Partition key', stripBackticks(tableDetail.properties.partition_key)],
                       ['Row count', tableDetail.row_count?.toLocaleString() ?? '—'],
                       ['Data size', formatBytes(tableDetail.data_size)],

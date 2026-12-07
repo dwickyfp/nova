@@ -1,11 +1,14 @@
-"""Database Explorer API router — real-time StarRocks metadata browsing.
+"""Database Explorer API router: catalog metadata as the caller's gateway session sees it.
+
+Every ``/databases/{db}`` route takes ``?catalog=``, the tree catalog holding
+the database; without it the one visible catalog holding a database of that
+name is used.
 
 Endpoints:
   GET /catalogs                          → list catalogs with databases
   GET /databases/{db}                    → all objects in a database
-  GET /databases/{db}/tables/{table}     → table detail (columns, partitions, properties)
-  GET /databases/{db}/views/{view}       → view detail (definition, definer)
-  GET /databases/{db}/mvs/{mv}           → materialized view detail (refresh state)
+  GET /databases/{db}/tables/{table}     → table detail (columns)
+  GET /databases/{db}/views/{view}       → view detail (columns, owner)
   GET /databases/{db}/functions-usage    → statements per function over 30 days
   GET /databases/{db}/functions/{fn}     → function detail (definition)
   GET /databases/{db}/pipes/{pipe}       → pipe detail (state, target table)
@@ -13,8 +16,6 @@ Endpoints:
   GET /databases/{db}/tables/{t}/usage   → top statements, roles, people, writes, changes
   GET /databases/{db}/tables/{t}/access  → role grants and mask/row-filter rules
   GET /databases/{db}/tables/{t}/history → commits from the Iceberg snapshot log
-  GET /databases/{db}/routine-loads/{n}  → routine load state, counters and partition lag
-  GET /databases/{db}/routine-loads/{n}/load-progress → pipe load history into its table
 """
 
 import logging
@@ -32,7 +33,6 @@ from .schemas import (
     DatabaseUsageResponse,
     FunctionInsightsResponse,
     FunctionsUsageResponse,
-    RoutineLoadDetailResponse,
     SemanticViewInsightsResponse,
     TableAccessResponse,
     TableHistoryResponse,
@@ -45,12 +45,6 @@ log = logging.getLogger(__name__)
 
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 UserConnection = Annotated[Any, Depends(get_user_connection)]
-
-#: The only catalog LakeSpace creates databases in. StarRocks' ``default_catalog`` is
-#: the internal, writable catalog; every other catalog is external (Hive,
-#: Iceberg, …) and its databases are managed by that system, not by LakeSpace.
-INTERNAL_CATALOG = "default_catalog"
-
 
 # ── Catalogs ───────────────────────────────────────────────────
 
@@ -73,32 +67,18 @@ async def create_database(
     """Create a database in the tree's catalog, on the caller's own session.
 
     DDL runs as the caller, so the engine decides who may create it (LakeSpace
-    needs no separate permission model). On StarRocks the catalog is the
-    internal ``default_catalog``: an external catalog's databases are
-    provisioned by that system. On the gateway engine the tree's catalogs are
-    gateway databases and their databases are schemas, so this is
+    needs no separate permission model). The tree's catalogs are gateway
+    databases and their databases are schemas, so this is
     ``CREATE SCHEMA database.schema``, which needs ``CREATE SCHEMA`` on that
     database; a linked database refuses it.
     """
-    gateway = True
-    if catalog != INTERNAL_CATALOG and not gateway:
-        raise HTTPException(
-            status_code=400,
-            detail=f"cannot create a database in external catalog '{catalog}'",
-        )
-
     try:
         name = check_identifier(body.name, field="database name")
-        if gateway:
-            catalog = check_identifier(catalog, field="catalog")
+        catalog = check_identifier(catalog, field="catalog")
     except InvalidIdentifierError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    ddl = (
-        f"CREATE SCHEMA {_quoted(catalog)}.{_quoted(name)}"
-        if gateway
-        else f"CREATE DATABASE `{name}`"
-    )
+    ddl = f"CREATE SCHEMA {_quoted(catalog)}.{_quoted(name)}"
     try:
         async with conn.cursor() as cur:
             await cur.execute(ddl)
@@ -144,11 +124,11 @@ async def _audit_create_database(
             event_type="DDL",
             user_name=user["username"],
             action="CREATE",
-            object_type="DATABASE" if catalog == INTERNAL_CATALOG else "SCHEMA",
+            object_type="SCHEMA",
             object_name=name,
             status=status,
             error_message=error_message,
-            database_name=name if catalog == INTERNAL_CATALOG else catalog,
+            database_name=catalog,
             session_id=user.get("session_id"),
         )
     except Exception:  # noqa: BLE001 - audit is best-effort
@@ -164,11 +144,7 @@ async def list_database_objects(
     user: CurrentUser,
     catalog: str | None = None,
 ):
-    """List all objects in a database (tables, views, MVs, functions, pipes, stages).
-
-    ``catalog`` selects an external catalog so its external tables surface in the
-    tree; it defaults to ``default_catalog`` for every self-managed database.
-    """
+    """List all objects in a database (tables, views, functions, pipes, stages, tasks)."""
     result = await explorer_service.get_database_objects(database, catalog=catalog, user=user)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Database {database} not found")
@@ -185,11 +161,7 @@ async def get_table_detail(
     user: CurrentUser,
     catalog: str | None = None,
 ):
-    """Get table detail with columns, partitions, and properties.
-
-    ``catalog`` selects an external catalog; its columns come from the LakeSpace
-    Catalog store. It defaults to ``default_catalog``.
-    """
+    """A table or view with the columns the caller's role reads."""
     try:
         result = await explorer_service.get_table_detail(
             database, table, user=user, catalog=catalog
@@ -210,27 +182,12 @@ async def get_view_detail(
     database: str,
     view: str,
     user: CurrentUser,
+    catalog: str | None = None,
 ):
-    """Get view detail with definition."""
-    result = await explorer_service.get_view_detail(database, view, user=user)
+    """A view with its columns and owner."""
+    result = await explorer_service.get_view_detail(database, view, user=user, catalog=catalog)
     if not result:
         raise HTTPException(status_code=404, detail=f"View {database}.{view} not found")
-    return result
-
-
-# ── Materialized View detail ───────────────────────────────────
-
-
-@router.get("/databases/{database}/mvs/{mv}")
-async def get_mv_detail(
-    database: str,
-    mv: str,
-    user: CurrentUser,
-):
-    """Get materialized view detail with refresh state."""
-    result = await explorer_service.get_mv_detail(database, mv, user=user)
-    if not result:
-        raise HTTPException(status_code=404, detail=f"Materialized view {database}.{mv} not found")
     return result
 
 
@@ -241,10 +198,13 @@ async def get_mv_detail(
 async def get_functions_usage(
     database: str,
     user: CurrentUser,
+    catalog: str | None = None,
     days: int = Query(30, ge=1, le=90),
 ):
     """Statements that called each function the caller lists (frame 07)."""
-    return await explorer_service.functions_usage(database, user=user, days=days)
+    return await explorer_service.functions_usage(
+        database, user=user, catalog=catalog, days=days
+    )
 
 
 @router.get("/databases/{database}/functions/{fn}")
@@ -252,9 +212,12 @@ async def get_function_detail(
     database: str,
     fn: str,
     user: CurrentUser,
+    catalog: str | None = None,
 ):
     """Get function detail with definition."""
-    result = await explorer_service.get_function_detail(database, fn, user=user)
+    result = await explorer_service.get_function_detail(
+        database, fn, user=user, catalog=catalog
+    )
     if not result:
         raise HTTPException(status_code=404, detail=f"Function {database}.{fn} not found")
     return result
@@ -267,19 +230,24 @@ async def get_function_insights(
     database: str,
     fn: str,
     user: CurrentUser,
+    catalog: str | None = None,
     days: int = Query(30, ge=1, le=90),
 ):
     """Statements that called the function, per day, and what calls it (frame 04p)."""
-    result = await explorer_service.function_insights(database, fn, user=user, days=days)
+    result = await explorer_service.function_insights(
+        database, fn, user=user, catalog=catalog, days=days
+    )
     if result is None:
         raise HTTPException(status_code=404, detail=f"Function {database}.{fn} not found")
     return result
 
 
 @router.get("/databases/{database}/functions/{fn}/access", response_model=TableAccessResponse)
-async def get_function_access(database: str, fn: str, user: CurrentUser):
+async def get_function_access(
+    database: str, fn: str, user: CurrentUser, catalog: str | None = None
+):
     """Roles that may call the function, from Data Access rules."""
-    result = await explorer_service.function_access(database, fn, user=user)
+    result = await explorer_service.function_access(database, fn, user=user, catalog=catalog)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Function {database}.{fn} not found")
     return result
@@ -312,9 +280,10 @@ async def get_pipe_detail(
     database: str,
     pipe: str,
     user: CurrentUser,
+    catalog: str | None = None,
 ):
     """Get pipe detail with state and load status."""
-    result = await explorer_service.get_pipe_detail(database, pipe, user=user)
+    result = await explorer_service.get_pipe_detail(database, pipe, user=user, catalog=catalog)
     if not result:
         raise HTTPException(status_code=404, detail=f"Pipe {database}.{pipe} not found")
     return result
@@ -325,11 +294,14 @@ async def get_pipe_insights(
     database: str,
     pipe: str,
     user: CurrentUser,
+    catalog: str | None = None,
     days: int = Query(7, ge=1, le=31),
     tz: str | None = Query(None, max_length=64),
 ):
     """Files by state, files loaded per day, rows, load time and the last error (frame 04m)."""
-    result = await explorer_service.pipe_insights(database, pipe, user=user, days=days, tz=tz)
+    result = await explorer_service.pipe_insights(
+        database, pipe, user=user, catalog=catalog, days=days, tz=tz
+    )
     if result is None:
         raise HTTPException(status_code=404, detail=f"Pipe {database}.{pipe} not found")
     return result
@@ -465,10 +437,12 @@ async def get_database_access(database: str, user: CurrentUser, catalog: str | N
     from app.modules.catalog import visibility
 
     from .catalog_insights import catalog_access
-    from .repository import INTERNAL_CATALOG, caller_metadata
+    from .repository import caller_metadata
 
-    scoped = catalog or INTERNAL_CATALOG
-    if database not in await visibility.visible_databases(user, scoped, caller_metadata):
+    scoped = await explorer_service.catalog_of(user, catalog, database)
+    if scoped is None or database not in await visibility.visible_databases(
+        user, scoped, caller_metadata
+    ):
         raise HTTPException(status_code=404, detail=f"Database {database} not found")
     try:
         return await catalog_access(user, scoped, database)
@@ -521,32 +495,6 @@ async def get_table_history(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail=f"Table {database}.{table} not found")
-    return result
-
-
-@router.get("/databases/{database}/routine-loads/{name}/load-progress")
-async def get_routine_load_progress(
-    database: str, name: str, user: CurrentUser, tz: str | None = Query(None, max_length=64),
-):
-    """Rows per second, rows today and waiting files for the routine load's table.
-
-    Routine load is retired at W5: the history comes from the pipes that load
-    the same table (frame 04n).
-    """
-    result = await explorer_service.routine_load_progress(database, name, user=user, tz=tz)
-    if result is None:
-        raise HTTPException(status_code=404, detail=f"Routine load {database}.{name} not found")
-    return result
-
-
-@router.get(
-    "/databases/{database}/routine-loads/{name}", response_model=RoutineLoadDetailResponse
-)
-async def get_routine_load_detail(database: str, name: str, user: CurrentUser):
-    """A routine load into a table the caller can see, with the engine's counters (frame 04n)."""
-    result = await explorer_service.get_routine_load_detail(database, name, user=user)
-    if result is None:
-        raise HTTPException(status_code=404, detail=f"Routine load {database}.{name} not found")
     return result
 
 

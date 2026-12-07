@@ -87,8 +87,19 @@ def gateway(monkeypatch) -> Gateway:
     async def nothing_stored(*_args, **_kwargs):
         return {}
 
+    async def nothing_listed(*_args, **_kwargs):
+        return []
+
     monkeypatch.setattr(service_module, "_stored_catalogs", nothing_stored)
     monkeypatch.setattr(service_module, "_stored_objects", nothing_stored)
+    # Streams have their own gateway reader and tests.
+    monkeypatch.setattr(service_module, "_visible_streams", nothing_listed)
+    for owner, name in (
+        (service_module.entity_registry, "list"),
+        (service_module.semantic_view_service, "list"),
+        (service_module.feature_store, "list_views"),
+    ):
+        monkeypatch.setattr(owner, name, nothing_listed)
     return engine
 
 

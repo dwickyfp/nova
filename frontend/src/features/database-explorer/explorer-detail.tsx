@@ -22,7 +22,6 @@ import {
   catalogObjectGroups,
   catalogSourceLabel,
   formatBytes,
-  formatModel,
   getNodeIcon,
   getNodeTypeLabel,
   objectAncestorIds,
@@ -31,7 +30,6 @@ import {
 } from './helpers'
 import { TableDetail, type TableTab } from './table-detail'
 import { PipeDetail } from './pipe-detail'
-import { RoutineLoadDetail } from './routine-load-detail'
 import { StreamDetail } from './stream-detail'
 import { TaskDetail } from './task-detail'
 import { GroupTable } from './group-table'
@@ -41,7 +39,6 @@ import { ViewDetail } from './view-detail'
 import { ExternalCatalog } from './external-catalog'
 import { FunctionDetail } from './function-detail'
 import { FunctionsGroup } from './functions-group'
-import { MvDetail } from './mv-detail'
 import { SemanticViewObject } from './semantic-view-object'
 import { SchemaAccessTab, SchemaChangesTab, SchemaHeader, SchemaOverview, schemaTotals } from './schema-overview'
 import type {
@@ -49,7 +46,6 @@ import type {
   DatabaseObjectsResponse,
   ExplorerNode,
   FunctionDetailResponse,
-  MVDetailResponse,
   PipeDetailResponse,
   TableDetailResponse,
   ViewDetailResponse,
@@ -70,9 +66,6 @@ export function ExplorerDetail({
   viewDetail,
   viewLoading,
   viewError,
-  mvDetail,
-  mvLoading,
-  mvError,
   fnDetail,
   fnLoading,
   fnError,
@@ -99,9 +92,6 @@ export function ExplorerDetail({
   viewDetail?: ViewDetailResponse | null
   viewLoading?: boolean
   viewError?: string | null
-  mvDetail?: MVDetailResponse | null
-  mvLoading?: boolean
-  mvError?: string | null
   fnDetail?: FunctionDetailResponse | null
   fnLoading?: boolean
   fnError?: string | null
@@ -146,11 +136,11 @@ export function ExplorerDetail({
   }
 
   const Icon = getNodeIcon(node.type)
-  // A relation of a source catalog (PostgreSQL, Snowflake, another StarRocks):
+  // A relation of a source catalog (PostgreSQL, Snowflake, StarRocks):
   // its tables, views, and materialized views share one detail page.
   const isSourceRelation =
     !!node.catalog &&
-    node.catalog !== 'default_catalog' &&
+    !node.native &&
     (node.type === 'table' || node.type === 'view' || node.type === 'materialized_view')
   const sourceCatalog = isSourceRelation
     ? catalogsData?.catalogs.find((c) => c.name === node.catalog)
@@ -336,8 +326,8 @@ export function ExplorerDetail({
       ? dbCache?.get(`${node.catalog}/${dbName}`)
       : dbCache?.get(dbName)
 
-    const catalogName = node.catalog ?? 'default_catalog'
-    const external = catalogName !== 'default_catalog'
+    const catalogName = node.catalog ?? ''
+    const external = !node.native
     const groups = catalogObjectGroups(catalogsData?.catalogs.find((c) => c.name === catalogName))
     const totals = cached ? schemaTotals(cached, groups, external, dbName) : null
     const openGroup = (group: string) => {
@@ -404,7 +394,7 @@ export function ExplorerDetail({
                                 <th className='pr-4 font-normal'>Kind</th>
                               ) : (
                                 <>
-                                  <th className='pr-4 font-normal'>Model</th>
+                                  <th className='pr-4 font-normal'>Comment</th>
                                   <th className='pr-4 text-right font-normal'>Size</th>
                                   <th className='pr-4 font-normal'>Created</th>
                                 </>
@@ -428,7 +418,7 @@ export function ExplorerDetail({
                                   <td className='pr-4 text-muted-foreground'>{t.engine ?? 'Table'}</td>
                                 ) : (
                                   <>
-                                    <td className='pr-4 text-muted-foreground'>{formatModel(t.table_model)}</td>
+                                    <td className='pr-4 text-muted-foreground'>{t.comment || '—'}</td>
                                     <td className='pr-4 text-right text-muted-foreground tabular-nums'>
                                       {t.data_size ? formatBytes(t.data_size) : '—'}
                                     </td>
@@ -512,15 +502,11 @@ export function ExplorerDetail({
 
   // ── Stage detail view — file browser ─────────────────────
   if (node.type === 'stage') {
-    return <StageFilesPanel node={node} objects={dbCache?.get(`${node.catalog ?? 'default_catalog'}/${node.database ?? ''}`)} onQuery={onQuery} />
+    return <StageFilesPanel node={node} objects={dbCache?.get(`${node.catalog ?? ''}/${node.database ?? ''}`)} onQuery={onQuery} />
   }
 
   if (node.type === 'stream') {
     return <StreamDetail node={node} onQuery={onQuery} />
-  }
-
-  if (node.type === 'routine_load') {
-    return <RoutineLoadDetail node={node} />
   }
 
   if (node.type === 'task') {
@@ -577,33 +563,6 @@ export function ExplorerDetail({
     }
   }
 
-  // ── Materialized View detail view ──────────────────────
-  if (node.type === 'materialized_view') {
-    if (mvLoading) {
-      return (
-        <div className='flex h-full min-h-[420px] items-center justify-center'>
-          <div className='flex items-center gap-2 type-body text-muted-foreground'>
-            <Loader2 className='h-5 w-5 animate-spin' />
-            Loading materialized view details
-          </div>
-        </div>
-      )
-    }
-    if (mvError) {
-      return (
-        <div className='flex h-full min-h-[420px] items-center justify-center flex flex-col gap-3 rounded-xl border border-border bg-surface px-4 py-3.5'>
-          <div className='flex items-center gap-2 type-body text-status-danger'>
-            <AlertCircle className='h-4 w-4' />
-            {mvError}
-          </div>
-        </div>
-      )
-    }
-    if (mvDetail) {
-      return <MvDetail node={node} detail={mvDetail} onQuery={onQuery} />
-    }
-  }
-
   // ── Function detail view ─────────────────────────────
   if (node.type === 'function') {
     if (fnLoading) {
@@ -635,11 +594,11 @@ export function ExplorerDetail({
     return <SemanticViewObject node={node} />
   }
 
-  if (node.type === 'group' && node.kind === 'function' && (node.catalog ?? 'default_catalog') === 'default_catalog') {
+  if (node.type === 'group' && node.kind === 'function' && node.native) {
     return (
       <FunctionsGroup
         node={node}
-        objects={dbCache?.get(`${node.catalog ?? 'default_catalog'}/${node.database ?? ''}`)}
+        objects={dbCache?.get(`${node.catalog ?? ''}/${node.database ?? ''}`)}
         onOpenNode={onOpenNode}
         onQuery={onQuery}
       />

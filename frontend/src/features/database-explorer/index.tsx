@@ -81,7 +81,6 @@ import type {
   DatabaseObjectsResponse,
   ExplorerNode,
   FunctionDetailResponse,
-  MVDetailResponse,
   PipeDetailResponse,
   TableDetailResponse,
   ViewDetailResponse,
@@ -429,15 +428,14 @@ export function DatabaseExplorerPage() {
       })
       toast.success(`Stage "${createStageName}" created`)
       setCreateStageOpen(false)
-      // Stages live in the internal catalog; drop that database's cached
-      // objects (same `catalog/database` key as the tree) so it refetches.
-      const key = `default_catalog/${createStageDb}`
-      void queryClient.invalidateQueries({ queryKey: ['explorer-db', securityEpoch, key] })
-      setDbCache((prev) => {
-        const next = new Map(prev)
-        next.delete(key)
-        return next
+      // Drop that database's cached objects in every catalog (same
+      // `catalog/database` key as the tree) so it refetches.
+      const stale = (key: string) => key.endsWith(`/${createStageDb}`)
+      void queryClient.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === 'explorer-db' && stale(String(query.queryKey[2] ?? '')),
       })
+      setDbCache((prev) => new Map([...prev].filter(([key]) => !stale(key))))
     } catch (err) {
       toast.error(`Failed to create stage: ${String(err)}`)
     } finally {
@@ -583,6 +581,7 @@ export function DatabaseExplorerPage() {
               cached,
               dbNode.catalog,
               groupsByCatalog.get(dbNode.catalog) ?? catalogObjectGroups(null),
+              dbNode.native ?? true,
             )
           }
         }
@@ -594,10 +593,10 @@ export function DatabaseExplorerPage() {
   // Fetch table detail when a table is selected
   const selectedNode = useMemo(() => findNodeById(tree, selectedId), [tree, selectedId])
   const tableQueryDb = selectedNode?.database
-  const tableQueryCatalog = selectedNode?.catalog ?? 'default_catalog'
-  // LakeSpace's own views and materialized views have their own detail pages; a
-  // source catalog's are described like its tables (columns and a preview).
-  const selectedInLakeSpace = tableQueryCatalog === 'default_catalog'
+  const tableQueryCatalog = selectedNode?.catalog ?? ''
+  // LakeSpace's own views have their own detail page; a source catalog's views
+  // and materialized views are described like its tables (columns and a preview).
+  const selectedInLakeSpace = selectedNode?.native ?? false
   const isRelation =
     selectedNode?.type === 'table' ||
     (!selectedInLakeSpace &&
@@ -620,8 +619,13 @@ export function DatabaseExplorerPage() {
   const pipeQueryName = selectedNode?.type === 'pipe' ? selectedNode.label : null
 
   const { data: pipeDetail, isLoading: pipeLoading, error: pipeError } = useQuery<PipeDetailResponse>({
-    queryKey: ['explorer-pipe', securityEpoch, pipeQueryDb, pipeQueryName],
-    queryFn: () => api.get(`/explorer/databases/${pipeQueryDb}/pipes/${pipeQueryName}`),
+    queryKey: ['explorer-pipe', securityEpoch, tableQueryCatalog, pipeQueryDb, pipeQueryName],
+    queryFn: () =>
+      api.get(
+        `/explorer/databases/${encodeURIComponent(pipeQueryDb!)}` +
+          `/pipes/${encodeURIComponent(pipeQueryName!)}` +
+          `?catalog=${encodeURIComponent(tableQueryCatalog)}`
+      ),
     enabled: !!pipeQueryDb && !!pipeQueryName,
   })
 
@@ -631,20 +635,14 @@ export function DatabaseExplorerPage() {
     selectedInLakeSpace && selectedNode?.type === 'view' ? selectedNode.label : null
 
   const { data: viewDetail, isLoading: viewLoading, error: viewError } = useQuery<ViewDetailResponse>({
-    queryKey: ['explorer-view', securityEpoch, viewQueryDb, viewQueryName],
-    queryFn: () => api.get(`/explorer/databases/${viewQueryDb}/views/${viewQueryName}`),
+    queryKey: ['explorer-view', securityEpoch, tableQueryCatalog, viewQueryDb, viewQueryName],
+    queryFn: () =>
+      api.get(
+        `/explorer/databases/${encodeURIComponent(viewQueryDb!)}` +
+          `/views/${encodeURIComponent(viewQueryName!)}` +
+          `?catalog=${encodeURIComponent(tableQueryCatalog)}`
+      ),
     enabled: !!viewQueryDb && !!viewQueryName,
-  })
-
-  // Fetch MV detail when a materialized view is selected
-  const mvQueryDb = selectedNode?.database
-  const mvQueryName =
-    selectedInLakeSpace && selectedNode?.type === 'materialized_view' ? selectedNode.label : null
-
-  const { data: mvDetail, isLoading: mvLoading, error: mvError } = useQuery<MVDetailResponse>({
-    queryKey: ['explorer-mv', securityEpoch, mvQueryDb, mvQueryName],
-    queryFn: () => api.get(`/explorer/databases/${mvQueryDb}/mvs/${mvQueryName}`),
-    enabled: !!mvQueryDb && !!mvQueryName,
   })
 
   // Fetch function detail when a function is selected
@@ -652,8 +650,13 @@ export function DatabaseExplorerPage() {
   const fnQueryName = selectedNode?.type === 'function' ? selectedNode.label : null
 
   const { data: fnDetail, isLoading: fnLoading, error: fnError } = useQuery<FunctionDetailResponse>({
-    queryKey: ['explorer-fn', securityEpoch, fnQueryDb, fnQueryName],
-    queryFn: () => api.get(`/explorer/databases/${fnQueryDb}/functions/${fnQueryName}`),
+    queryKey: ['explorer-fn', securityEpoch, tableQueryCatalog, fnQueryDb, fnQueryName],
+    queryFn: () =>
+      api.get(
+        `/explorer/databases/${encodeURIComponent(fnQueryDb!)}` +
+          `/functions/${encodeURIComponent(fnQueryName!)}` +
+          `?catalog=${encodeURIComponent(tableQueryCatalog)}`
+      ),
     enabled: !!fnQueryDb && !!fnQueryName,
   })
 
@@ -776,22 +779,19 @@ export function DatabaseExplorerPage() {
   )
   const selectedQualifiedName = useMemo(() => qualifiedNameOf(selectedNode), [selectedNode])
   // The top bar shows the object path as the frames draw it: Database Explorer >
-  // database > object (or group). The desktop frames leave the default catalog
-  // out (another catalog leads the path); the tablet frame T2 keeps it.
+  // catalog > database > object (or group).
   const breadcrumbTrail = useMemo(() => {
     if (selectedNode?.type === 'group' && selectedNode.database) {
-      const catalog = selectedNode.catalog ?? 'default_catalog'
       return [
         'Database Explorer',
-        ...(catalog === 'default_catalog' && !medium ? [] : [catalog]),
+        ...(selectedNode.catalog ? [selectedNode.catalog] : []),
         selectedNode.database,
         selectedNode.label,
       ]
     }
     if (!selectedQualifiedName) return null
-    const parts = selectedQualifiedName.split('.')
-    return ['Database Explorer', ...(parts[0] === 'default_catalog' && parts.length > 1 && !medium ? parts.slice(1) : parts)]
-  }, [selectedNode, selectedQualifiedName, medium])
+    return ['Database Explorer', ...selectedQualifiedName.split('.')]
+  }, [selectedNode, selectedQualifiedName])
   usePageBreadcrumb(breadcrumbTrail)
   const { askAstro } = useAstroSurface({
     id: 'database_explorer',
@@ -805,7 +805,7 @@ export function DatabaseExplorerPage() {
               id: selectedQualifiedName || selectedNode.id,
               name: selectedNode.label,
               metadata: {
-                catalog: selectedNode.catalog ?? 'default_catalog',
+                catalog: selectedNode.catalog ?? null,
                 database: selectedNode.database ?? null,
               },
             },
@@ -840,9 +840,9 @@ export function DatabaseExplorerPage() {
   ).owner
   const [tableAction, setTableAction] = useState<TableActionTarget | null>(null)
   const handleTableActionDone = (target: TableActionTarget) => {
-    const key = `default_catalog/${target.database}`
+    const key = `${target.catalog}/${target.database}`
     void queryClient.invalidateQueries({ queryKey: ['explorer-db', securityEpoch, key] })
-    void queryClient.invalidateQueries({ queryKey: ['explorer-table', securityEpoch, 'default_catalog', target.database, target.table] })
+    void queryClient.invalidateQueries({ queryKey: ['explorer-table', securityEpoch, target.catalog, target.database, target.table] })
     setDbCache((prev) => {
       const next = new Map(prev)
       next.delete(key)
@@ -867,11 +867,14 @@ export function DatabaseExplorerPage() {
       setSelectedId(node.id)
       void askAstro(`Explain what ${name} holds and how to query it.`)
     } else if (action === 'rename' || action === 'truncate' || action === 'drop') {
-      const cached = dbCache.get(`default_catalog/${node.database ?? ''}`)
+      const cached = dbCache.get(`${node.catalog ?? ''}/${node.database ?? ''}`)
       const summary = cached?.tables.find((table) => table.name === node.label)
-      setTableAction({ kind: action, database: node.database ?? '', table: node.label, rowCount: summary?.row_count ?? null })
+      setTableAction({
+        kind: action, catalog: node.catalog ?? '', database: node.database ?? '', table: node.label,
+        rowCount: summary?.row_count ?? null,
+      })
     } else if (action === 'copy-ddl') {
-      const catalog = node.catalog ?? 'default_catalog'
+      const catalog = node.catalog ?? ''
       void queryClient
         .fetchQuery<TableDetailResponse>({
           queryKey: ['explorer-table', securityEpoch, catalog, node.database, node.label],
@@ -911,9 +914,6 @@ export function DatabaseExplorerPage() {
       viewDetail={viewDetail}
       viewLoading={viewLoading}
       viewError={errorText(viewError)}
-      mvDetail={mvDetail}
-      mvLoading={mvLoading}
-      mvError={errorText(mvError)}
       fnDetail={fnDetail}
       fnLoading={fnLoading}
       fnError={errorText(fnError)}

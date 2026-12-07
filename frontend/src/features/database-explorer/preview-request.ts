@@ -1,14 +1,9 @@
 export const PREVIEW_LIMIT = 10
 
 function quoteIdentifier(identifier: string) {
-  return `\`${identifier.replace(/`/g, '``')}\``
+  return `"${identifier.replace(/"/g, '""')}"`
 }
 
-/**
- * The preview statement. A relation in another catalog is named in full,
- * `catalog.schema.relation`, and runs without a database context: LakeSpace's
- * session database lives in its own catalog.
- */
 /** A preview filter: a date column within the last N days, or a column equal to a value. */
 export type PreviewFilter =
   | { column: string; kind: 'last_days'; days: number }
@@ -20,11 +15,16 @@ function condition(filter: PreviewFilter): string {
   const column = quoteIdentifier(filter.column)
   if (filter.kind === 'last_days') {
     const days = Math.max(1, Math.min(3650, Math.trunc(filter.days)))
-    return `${column} >= DATE_SUB(CURRENT_DATE(), INTERVAL ${days} DAY)`
+    return `${column} >= CURRENT_DATE - INTERVAL '${days} days'`
   }
   return `${column} = ${quoteString(filter.value)}`
 }
 
+/**
+ * The preview statement, in LakeSpace SQL. With a catalog the relation is
+ * named in full, `"catalog"."schema"."relation"`, and runs without a
+ * database context.
+ */
 export function previewRequest(
   catalog: string,
   database: string,
@@ -35,7 +35,7 @@ export function previewRequest(
   const filters = options.filters ?? []
   const where = filters.length ? ` WHERE ${filters.map(condition).join(' AND ')}` : ''
   const relation = `${quoteIdentifier(database)}.${quoteIdentifier(table)}`
-  if (catalog && catalog !== 'default_catalog') {
+  if (catalog) {
     return {
       sql: `SELECT * FROM ${quoteIdentifier(catalog)}.${relation}${where} LIMIT ${limit}`,
       max_rows: limit,

@@ -626,6 +626,72 @@ async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) 
                                                    catalog="nova") is None
 
 
+async def test_the_explorer_describes_a_lakespace_schema_in_the_callers_session(nova) -> None:
+    """B2: a gateway database is a LakeSpace catalog. Its schema's objects are
+    the caller's listing and ``SHOW`` statements, all in their own session;
+    nothing is read on a service connection."""
+    from fastapi import HTTPException
+
+    from app.modules.explorer import router
+
+    alice = _studio_user()
+    # Without ?catalog= the one catalog holding "public" answers.
+    objects = await router.list_database_objects("public", alice)
+    assert [t.name for t in objects.tables] == ["emp"]
+    assert objects.views == objects.materialized_views == []
+    # This gateway keeps no function, stage, task or pipe: each SHOW lists
+    # nothing or is refused, and the tree still shows the table.
+    assert (objects.functions, objects.pipes, objects.stages, objects.tasks) == ([], [], [], [])
+    assert "routine_loads" not in objects.summary
+    detail = await router.get_table_detail("public", "emp", alice, catalog="nova")
+    assert (detail.catalog, [c.name for c in detail.columns]) == (
+        "nova", ["dept", "name", "salary"]
+    )
+    assert not hasattr(detail, "partitions")
+    # The gateway serves no snapshot log: the history says so.
+    history = await router.get_table_history("public", "emp", alice, catalog="nova")
+    assert history.available is False
+    for call in (
+        router.get_view_detail("public", "emp", alice, catalog="nova"),
+        router.get_function_detail("public", "net_price", alice, catalog="nova"),
+        router.get_pipe_detail("public", "emp_pipe", alice, catalog="nova"),
+    ):
+        with pytest.raises(HTTPException) as missing:
+            await call
+        assert missing.value.status_code == 404
+    assert set(nova.opened) == {("alice", "analyst", 3)}
+
+    bob = _studio_user("bob", "reader")  # no grant: the schema is not found
+    with pytest.raises(HTTPException) as hidden:
+        await router.list_database_objects("public", bob, catalog="nova")
+    assert hidden.value.status_code == 404
+    assert ("bob", "reader", 3) in nova.opened
+    assert not any(principal not in ("alice", "bob") for principal, _, _ in nova.opened)
+
+
+async def test_the_workspace_picker_lists_the_callers_databases_and_schemas(nova) -> None:
+    """Smoke (a): the Workspace database and schema pickers are the gateway's
+    ``SHOW DATABASES`` and ``SHOW SCHEMAS`` in the caller's own session."""
+    from app.modules.query.service import query_service
+
+    alice = _studio_user()
+    async with acting_as(SecurityContext.from_session(alice)):
+        databases = await query_service._list_user_databases("alice", "", "analyst")
+        schemas = await query_service.list_schemas(
+            "nova", username="alice", password="", role="analyst"
+        )
+    assert "nova" in databases and "information_schema" not in databases
+    assert "public" in schemas and "information_schema" not in schemas
+
+    bob = _studio_user("bob", "reader")  # no grant: no database to pick
+    async with acting_as(SecurityContext.from_session(bob)):
+        assert "nova" not in await query_service._list_user_databases("bob", "", "reader")
+        assert await query_service.list_schemas(
+            "nova", username="bob", password="", role="reader"
+        ) == []
+    assert {principal for principal, _, _ in nova.opened} == {"alice", "bob"}
+
+
 async def test_a_request_session_is_the_callers_own_gateway_session(nova) -> None:
     from app.core.deps import get_starrocks_user_connection, get_user_connection
     from app.core.exceptions import LakeSpaceException

@@ -157,7 +157,7 @@ export function TaskDetail({ node }: { node: ExplorerNode }) {
         node={node}
         icon={Workflow}
         tone='amber'
-        parents={[node.catalog ?? 'default_catalog', database]}
+        parents={[node.catalog ?? '', database].filter(Boolean)}
         name={node.label}
         badge={graph ? <StatusBadge tone={active ? 'success' : 'warning'}>{active ? 'Active' : 'Suspended'}</StatusBadge> : null}
         facts={facts}

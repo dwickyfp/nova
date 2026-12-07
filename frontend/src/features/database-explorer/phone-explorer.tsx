@@ -300,7 +300,7 @@ function groupOf(database: ExplorerNode, suffix: string): ExplorerNode | undefin
 /** The relation menu of the tree's right-click (04f), as the phone's ⋯ sheet. */
 export function ObjectMenuItems({ node, onAction }: { node: ExplorerNode; onAction: (action: ObjectAction) => void }) {
   if (!RELATIONS.has(node.type) || !qualifiedNameOf(node)) return null
-  const native = node.type === 'table' && (node.catalog ?? 'default_catalog') === 'default_catalog'
+  const native = node.type === 'table' && Boolean(node.native)
   return (
     <>
       <DropdownMenuItem onSelect={() => onAction('copy-name')}>

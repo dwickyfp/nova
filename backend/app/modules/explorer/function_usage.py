@@ -6,9 +6,9 @@ statement, anyone else only their own. A statement counts when its text calls
 the function, qualified by its database or bare while in that database.
 
 "Used in" lists what the caller can already see that calls the function:
-views the caller's session lists, published Semantic View metrics the caller
-may describe, and tasks the caller's metadata role reads. Only names leave this
-module, never a view, metric or task body.
+published Semantic View metrics the caller may describe, and the schema's
+tasks the caller's gateway session lists. Only names leave this module, never
+a metric or task body.
 
 ``calls`` (evaluations) comes from the engine's query records when the LakeSpace
 engine reports ``function_calls`` for them (:func:`evaluation_counts`);
@@ -150,6 +150,7 @@ def popularity_level(own: int, others: list[int]) -> int:
 
 async def function_insights(
     user: dict,
+    catalog: str,
     database: str,
     name: str,
     siblings: list[str],
@@ -187,7 +188,7 @@ async def function_insights(
         errors=errors,
         per_day=[DailyValue(day=day, value=daily.get(day, 0)) for day in day_list],
         popularity=popularity_level(counts[name], [counts[n] for n in names if n != name]),
-        used_in=await used_in(user, database, name),
+        used_in=await used_in(user, catalog, database, name),
     )
 
 
@@ -226,14 +227,18 @@ async def functions_usage(
     )
 
 
-async def used_in(user: dict, database: str, name: str) -> list[UsedInItem]:
-    """Metrics, views and tasks the caller can see that call the function."""
+async def used_in(user: dict, catalog: str, database: str, name: str) -> list[UsedInItem]:
+    """Metrics and tasks the caller can see that call the function."""
     items: list[UsedInItem] = []
-    for source in (_metrics, _views, _tasks):
+    sources = (
+        ("metrics", _metrics(user, database, name)),
+        ("tasks", _tasks(user, catalog, database, name)),
+    )
+    for label, source in sources:
         try:
-            items.extend(await source(user, database, name))
+            items.extend(await source)
         except Exception:  # noqa: BLE001 - one source failing leaves the others
-            log.info("Function references from %s unavailable", source.__name__, exc_info=True)
+            log.info("Function references from %s unavailable", label, exc_info=True)
     return items[:MAX_USED_IN]
 
 
@@ -259,36 +264,15 @@ async def _metrics(user: dict, database: str, name: str) -> list[UsedInItem]:
     return out
 
 
-async def _views(user: dict, database: str, name: str) -> list[UsedInItem]:
-    from .repository import _admin, caller_metadata, check_identifier
+async def _tasks(user: dict, catalog: str, database: str, name: str) -> list[UsedInItem]:
+    from .repository import caller_metadata
 
     async with caller_metadata(user) as caller:
-        relations = await caller.relations("default_catalog", database)
-    visible = {view for view, kind in relations.items() if kind == "VIEW"}
-    if not visible:
-        return []
-    check_identifier(database, field="database")
-    result = await _admin().execute(
-        "SELECT TABLE_NAME, VIEW_DEFINITION FROM information_schema.views WHERE TABLE_SCHEMA = %s",
-        [database],
-    )
-    return [
-        UsedInItem(kind="View", label=str(row[0]))
-        for row in result["rows"]
-        if row[0] in visible and calls_function(str(row[1] or ""), database, name, database)
-    ]
-
-
-async def _tasks(user: dict, database: str, name: str) -> list[UsedInItem]:
-    from app.core.metadata_scope import actor_for
-    from app.modules.task_orchestration.repository import TaskOrchestrationRepository
-
-    tasks: list[dict[str, Any]] = await TaskOrchestrationRepository(actor_for(user)).list_tasks()
+        tasks = await caller.tasks(catalog, database)
     return [
         UsedInItem(kind="Task", label=str(task["name"]))
         for task in tasks
-        if task.get("database_name") == database
-        and calls_function(str(task.get("definition") or ""), database, name, database)
+        if calls_function(str(task.get("definition") or ""), database, name, database)
     ]
 
 

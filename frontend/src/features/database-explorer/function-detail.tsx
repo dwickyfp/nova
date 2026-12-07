@@ -18,8 +18,16 @@ type FunctionTab = 'insights' | 'definition' | 'access' | 'details'
 
 const USED_IN_ICONS: Record<string, LucideIcon> = { Metric: Layers, View: Eye, Task: Workflow }
 
-function functionPath(database: string, name: string): string {
+function functionPath(catalog: string, database: string, name: string): string {
   return `/explorer/databases/${encodeURIComponent(database)}/functions/${encodeURIComponent(name)}`
+    + (catalog ? `?catalog=${encodeURIComponent(catalog)}` : '')
+}
+
+/** `path` + `/sub`, keeping the `?catalog=` query after it. */
+function subPath(path: string, sub: string, query = ''): string {
+  const [base, catalog] = path.split('?')
+  const params = [query, catalog].filter(Boolean).join('&')
+  return `${base}/${sub}${params ? `?${params}` : ''}`
 }
 
 /**
@@ -38,18 +46,18 @@ export function FunctionDetail({
 }) {
   const [tab, setTab] = useState<FunctionTab>('insights')
   const epoch = useAuthStore((state) => state.securityEpoch)
-  const catalog = node.catalog ?? 'default_catalog'
+  const catalog = node.catalog ?? ''
   const qualified = `${detail.database}.${detail.name}`
-  const path = functionPath(detail.database, detail.name)
+  const path = functionPath(catalog, detail.database, detail.name)
   const insights = useQuery<FunctionInsightsResponse>({
     queryKey: ['explorer', 'function-insights', epoch, detail.database, detail.name],
-    queryFn: () => api.get<FunctionInsightsResponse>(`${path}/insights?days=30`),
+    queryFn: () => api.get<FunctionInsightsResponse>(subPath(path, 'insights', 'days=30')),
     staleTime: 60_000,
     retry: false,
   })
   const access = useQuery<TableAccessResponse>({
     queryKey: ['explorer', 'function-access', epoch, detail.database, detail.name],
-    queryFn: () => api.get<TableAccessResponse>(`${path}/access`),
+    queryFn: () => api.get<TableAccessResponse>(subPath(path, 'access')),
     staleTime: 60_000,
     retry: false,
   })

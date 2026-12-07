@@ -24,7 +24,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { formatRelativeTime } from '@/features/dashboard/home-data'
-import { compactCount, formatBytes, formatModel, getNodeIcon, getNodeTypeLabel } from './helpers'
+import { compactCount, formatBytes, getNodeIcon, getNodeTypeLabel } from './helpers'
 import { ObjectBody, ObjectHeader, type Fact } from './object-header'
 import type { DatabaseObjectsResponse, DatabaseUsageResponse, ExplorerNode } from './types'
 
@@ -115,14 +115,17 @@ export function GroupTable({
   const [owners, setOwners] = useState<string[]>([])
   const [withPolicy, setWithPolicy] = useState(false)
   const epoch = useAuthStore((state) => state.securityEpoch)
-  const catalog = node.catalog ?? 'default_catalog'
+  const catalog = node.catalog ?? ''
   const database = node.database ?? ''
   const kind = node.kind ?? node.type
-  const nativeTables = kind === 'table' && catalog === 'default_catalog' && Boolean(database)
+  const nativeTables = kind === 'table' && Boolean(node.native) && Boolean(database)
   const objects = dbCache?.get(`${catalog}/${database}`)
   const usage = useQuery<DatabaseUsageResponse>({
-    queryKey: ['explorer', 'database-usage', epoch, database],
-    queryFn: () => api.get<DatabaseUsageResponse>(`/explorer/databases/${encodeURIComponent(database)}/usage?days=30`),
+    queryKey: ['explorer', 'database-usage', epoch, catalog, database],
+    queryFn: () =>
+      api.get<DatabaseUsageResponse>(
+        `/explorer/databases/${encodeURIComponent(database)}/usage?days=30&catalog=${encodeURIComponent(catalog)}`,
+      ),
     enabled: nativeTables,
     staleTime: 60_000,
     retry: false,
@@ -134,7 +137,6 @@ export function GroupTable({
       const byName = new Map((usage.data?.tables ?? []).map((row) => [row.name, row]))
       const summaries = new Map((objects?.tables ?? []).map((table) => [table.name, table]))
       const columns: Column[] = [
-        { key: 'model', label: 'Model' },
         { key: 'rows', label: 'Rows', align: 'right' },
         { key: 'size', label: 'Size', align: 'right' },
         { key: 'queries', label: 'Queries', align: 'right' },
@@ -153,7 +155,6 @@ export function GroupTable({
           owner: used?.owner ?? null,
           policies: used?.policies ?? [],
           cells: {
-            model: table?.table_model ? formatModel(table.table_model) : '—',
             rows: table?.row_count != null ? compactCount(table.row_count) : '—',
             size: table?.data_size ? formatBytes(table.data_size) : '—',
             queries: used ? used.queries.toLocaleString() : usage.isLoading ? '…' : '—',
