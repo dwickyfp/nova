@@ -9,7 +9,6 @@ from typing import Any
 import redis.asyncio as aioredis
 from redis.typing import EncodableT, FieldT
 
-from app.core import legacy_redis_keys
 from app.core.config import settings
 from app.core.exceptions import SessionExpiredError
 
@@ -146,9 +145,6 @@ class SessionStore:
         key = f"{SESSION_PREFIX}{session_id}"
         raw = await self._redis.hgetall(key)
         if not raw:
-            await legacy_redis_keys.adopt(self._redis, key)
-            raw = await self._redis.hgetall(key)
-        if not raw:
             return None
         data: dict[str, Any] = {
             key.decode() if isinstance(key, bytes) else key: value.decode()
@@ -174,7 +170,6 @@ class SessionStore:
             raise RuntimeError("SessionStore not initialized. Call init() first.")
 
         key = f"{SESSION_PREFIX}{session_id}"
-        await legacy_redis_keys.adopt(self._redis, key)
         version = int(
             await self._redis.eval(_SWITCH_ROLE, 1, key, active_role, settings.SESSION_TTL_SECONDS)
         )
@@ -185,18 +180,15 @@ class SessionStore:
         if version < 1:
             raise ValueError("Session security revision is invalid")
         # Worksheet settings and variables belong to the previous role.
-        await self._redis.delete(
-            *legacy_redis_keys.with_legacy(f"{WORKSHEET_SESSION_PREFIX}{session_id}")
-        )
+        await self._redis.delete(f"{WORKSHEET_SESSION_PREFIX}{session_id}")
         return version
 
     async def delete(self, session_id: str) -> None:
         """Delete a session (logout) and the worksheet state it owns."""
         if self._redis:
             await self._redis.delete(
-                *legacy_redis_keys.with_legacy(
-                    f"{SESSION_PREFIX}{session_id}", f"{WORKSHEET_SESSION_PREFIX}{session_id}"
-                ),
+                f"{SESSION_PREFIX}{session_id}",
+                f"{WORKSHEET_SESSION_PREFIX}{session_id}",
                 f"{ASSISTANT_UPLOAD_PREFIX}{session_id}",
             )
 
@@ -274,9 +266,6 @@ class SessionStore:
             return None
         key = f"{WORKSHEET_SESSION_PREFIX}{session_id}"
         value = await self._redis.hget(key, file_id)
-        if value is None:
-            await legacy_redis_keys.adopt(self._redis, key)
-            value = await self._redis.hget(key, file_id)
         return value.decode() if isinstance(value, bytes) else value
 
     async def set_worksheet_state(self, session_id: str, file_id: str, value: str) -> bool:
@@ -284,8 +273,6 @@ class SessionStore:
         if not self._redis:
             return False
         key = f"{WORKSHEET_SESSION_PREFIX}{session_id}"
-        # Keep the other worksheets' state written before the upgrade.
-        await legacy_redis_keys.adopt(self._redis, key)
         await self._redis.hset(key, file_id, value)
         await self._redis.expire(key, settings.SESSION_TTL_SECONDS)
         return True
@@ -293,17 +280,13 @@ class SessionStore:
     async def clear_worksheet_state(self, session_id: str, file_id: str) -> None:
         if self._redis:
             key = f"{WORKSHEET_SESSION_PREFIX}{session_id}"
-            await legacy_redis_keys.adopt(self._redis, key)
             await self._redis.hdel(key, file_id)
 
     async def refresh(self, session_id: str) -> None:
         """Refresh session TTL on activity."""
         if self._redis:
             key = f"{SESSION_PREFIX}{session_id}"
-            refreshed = await self._redis.expire(key, settings.SESSION_TTL_SECONDS)
-            if not refreshed:
-                await legacy_redis_keys.adopt(self._redis, key)
-                await self._redis.expire(key, settings.SESSION_TTL_SECONDS)
+            await self._redis.expire(key, settings.SESSION_TTL_SECONDS)
 
 
 # Singleton — initialized in main.py lifespan

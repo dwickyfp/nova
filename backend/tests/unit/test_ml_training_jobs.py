@@ -15,7 +15,6 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
-from redis.exceptions import ResponseError
 
 from app.core.config import settings
 from app.core.security import encrypt_password
@@ -147,13 +146,6 @@ class Redis:
         for key in keys:
             self.values.pop(key, None)
 
-    async def renamenx(self, old, new):
-        if old not in self.values:
-            raise ResponseError("no such key")
-        if new in self.values:
-            return False
-        self.values[new] = self.values.pop(old)
-        return True
 
     async def aclose(self):
         pass

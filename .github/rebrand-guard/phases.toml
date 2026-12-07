@@ -103,7 +103,7 @@ names = [
 
 [[phases]]
 id = "R5d"
-done = false
+done = true
 scope = "Remove the one-release read of Redis keys written under nova: (backend/app/core/legacy_redis_keys.py and its callers) and the notebook key sweep (backend/app/modules/notebooks/runtime/key_sweep.py)."
 names = [
   '\blegacy_redis_keys\b',

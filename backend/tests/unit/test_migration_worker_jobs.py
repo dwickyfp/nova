@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from redis.exceptions import ResponseError
 
 from app.common.responses import SanitizingJSONResponse
 from app.modules.access_control.security_context import SecurityContext
@@ -39,13 +38,6 @@ class FakeRedis:
         for key in keys:
             self.values.pop(key, None)
 
-    async def renamenx(self, old, new):
-        if old not in self.values:
-            raise ResponseError("no such key")
-        if new in self.values:
-            return False
-        self.values[new] = self.values.pop(old)
-        return True
 
     async def aclose(self) -> None:
         pass
