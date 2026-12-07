@@ -184,7 +184,9 @@ def _live(row: dict[str, Any] | None) -> bool | None:
     return row.get("is_active") is not False
 
 
-async def _selected(function_type: str) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
+async def selected_function_alias(
+    function_type: str,
+) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
     """The function's selected alias, or why it cannot be answered.
 
     The alias, its model and its provider are read together, fresh for each
@@ -261,7 +263,7 @@ async def answer_rows(function_type: str, batch: FunctionRows) -> JSONResponse:
         return await refuse(422, f"Each row takes {len(arguments)} arguments")
     if any(len(value) > MAX_ARGUMENT_CHARS for row in batch.rows for value in row):
         return await refuse(413, "An argument is too long")
-    alias, unavailable = await _selected(function_type)
+    alias, unavailable = await selected_function_alias(function_type)
     if alias is None:
         return await refuse(*(unavailable or NOT_CONFIGURED))
     try:

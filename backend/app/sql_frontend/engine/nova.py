@@ -885,6 +885,7 @@ class NovaEngine:
     verifies_semantic_queries = True
     guards_worksheets = True
     analyzes_statements = True
+    serves_ai_functions = True
 
     def __init__(self, client: GatewayClient, key: AssertionKey, *, system: Engine) -> None:
         self._client = client

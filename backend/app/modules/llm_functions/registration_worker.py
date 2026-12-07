@@ -155,8 +155,13 @@ class AIFunctionRegistrationParticipant:
 
         refused = False
         if job["state"] == "LEASED":
+            from app.sql_frontend.engine import current_engine
+
             superseded = head is None or head["version"] != job["definition_version"]
-            if rendered is None or superseded:
+            # A job queued before the switch to an engine that serves the
+            # functions itself installs nothing; one already submitted is
+            # still verified below.
+            if rendered is None or superseded or current_engine().serves_ai_functions:
                 async with self._transaction() as connection:
                     row = await JobRepository(connection).cancel_unprepared(lease)
                 return str(row["state"])

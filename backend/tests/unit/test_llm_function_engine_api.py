@@ -82,7 +82,7 @@ def api(monkeypatch):
     monkeypatch.setattr(engine_api, "llm_gateway", llm)
     monkeypatch.setattr(llm, "resolve", AsyncMock(return_value=RESOLVED))
     selected = AsyncMock(return_value=(alias, None))
-    monkeypatch.setattr(engine_api, "_selected", selected)
+    monkeypatch.setattr(engine_api, "selected_function_alias", selected)
     monkeypatch.setattr(engine_api, "write_audit_log", AUDIT)
     AUDIT.reset_mock()
     AUDIT.side_effect = None
@@ -368,7 +368,7 @@ async def test_the_selected_alias_model_and_provider_are_read_for_each_batch(
 ):
     _registry(monkeypatch, alias=alias, provider=provider, model=model)
 
-    found, reason = await engine_api._selected("classify")
+    found, reason = await engine_api.selected_function_alias("classify")
 
     assert found is None and reason == getattr(engine_api, expected)
 
@@ -377,4 +377,4 @@ async def test_a_live_alias_model_and_provider_are_selected(monkeypatch):
     alias = {**ALIAS, "provider_id": "p", "model_id": None}
     _registry(monkeypatch, alias=alias, provider=ON, model=None)
 
-    assert await engine_api._selected("classify") == (alias, None)
+    assert await engine_api.selected_function_alias("classify") == (alias, None)

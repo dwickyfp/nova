@@ -244,6 +244,7 @@ class StarRocksEngine:
     verifies_semantic_queries = False
     guards_worksheets = False
     analyzes_statements = False
+    serves_ai_functions = False
 
     @asynccontextmanager
     async def _connect(

@@ -315,6 +315,13 @@ class Engine(Protocol):
     def guards_worksheets(self) -> bool: ...
 
     @property
+    def serves_ai_functions(self) -> bool:
+        """Whether the engine answers the ``AI_*`` SQL functions itself, from
+        the app's internal function API (W5 R9), so no engine function is
+        installed or observed for them."""
+        ...
+
+    @property
     def analyzes_statements(self) -> bool:
         """Whether its sessions answer ``analyze`` (W5 R11). A consumer of the
         app's grammar moves to ``analyze`` where this holds, and keeps its
