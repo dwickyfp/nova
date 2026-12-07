@@ -112,8 +112,6 @@ never contain them.
   replaced `task_row_guard`.
 - Engine: `tests/integration/test_pipes_live.py` (HTTP API refusal of storage
   URLs/keys, no engine pipe created, statements never reach the engine).
-- Live dev E2E: `docs/reports/starrocks-compat/w3-pipe-live.json` (29 steps, with the
-  earlier failed attempts and the two defects they found).
 
 ## Known limits
 

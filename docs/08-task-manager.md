@@ -14,8 +14,8 @@
 
 > **Statement surface.** The only task statement StarRocks 4.1.1 has is
 > **`SUBMIT TASK`**. `CREATE TASK` is **not** an engine statement (`No viable
-> statement for input 'CREATE TASK'`), and neither is `DROP TASK` or `SHOW TASKS`
-> — see `docs/GUIDE_OBJECTS.md`. Everything sent to the engine uses `SUBMIT TASK`.
+> statement for input 'CREATE TASK'`), and neither is `DROP TASK` or `SHOW TASKS`.
+> Everything sent to the engine uses `SUBMIT TASK`.
 >
 > LakeSpace now also parses the **LakeSpace surface** `CREATE TASK … AFTER / FINALIZE / WHEN
 > / SCHEDULE / OVERLAP_POLICY` and lowers it to `CONFIG_TASK*` metadata (Phase 9,

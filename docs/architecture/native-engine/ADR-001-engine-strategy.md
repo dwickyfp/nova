@@ -144,7 +144,7 @@ a decision. Options are summarized from [PLAN §6](analysis/PLAN.md#6-owner-deci
 
 | # | Question | Options | Recommendation | Why |
 |---|---|---|---|---|
-| Q3 | Iceberg/Polaris as a managed format on top of StarRocks (Phase C2) | (a) yes, opt-in per object for new tables; (b) yes, default for new tables; (c) not yet | **(a)** after R2 | Gives an open format and Track B data without changing existing tables. Today the product path rejects `CREATE EXTERNAL CATALOG` for Iceberg ([INFRA](../starrocks-compat/INFRA.md)), so C2 needs user identity and Ranger on Iceberg first. StarRocks Iceberg v3 support is unverified (V1 dropped). |
+| Q3 | Iceberg/Polaris as a managed format on top of StarRocks (Phase C2) | (a) yes, opt-in per object for new tables; (b) yes, default for new tables; (c) not yet | **(a)** after R2 | Gives an open format and Track B data without changing existing tables. Today the product path rejects `CREATE EXTERNAL CATALOG` for Iceberg, so C2 needs user identity and Ranger on Iceberg first. StarRocks Iceberg v3 support is unverified (V1 dropped). |
 | Q8 | Two engines during a transition | (a) yes, explicit routing per object; (b) no, full cutover only; (c) only for research outside the product path | **(c)** until R2; revisit (a) at the R2 decision | The root contract forbids parallel old/new behavior unless explicitly required. Per-object routing is the only safe form if B continues. |
 | Q11 | Multi-tenancy (`tenant_id`) | (a) no, one organization per deployment; (b) yes, as a separate design | **(a)** | `nova_meta` has no `tenant_id`; the spec adds a product requirement inside an engine project. |
 

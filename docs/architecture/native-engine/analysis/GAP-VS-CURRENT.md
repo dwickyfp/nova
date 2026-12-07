@@ -97,8 +97,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 - **Exists:** StarRocks shared-nothing with data on BE local storage; MinIO
   for stages and payloads; an Iceberg REST catalog and Kafka as development
   compatibility fixtures, **not the product path** (LakeSpace rejects
-  `CREATE EXTERNAL CATALOG` for Iceberg in the product path,
-  `docs/architecture/starrocks-compat/INFRA.md`); JDBC external catalogs for
+  `CREATE EXTERNAL CATALOG` for Iceberg in the product path); JDBC external catalogs for
   PostgreSQL/Snowflake (`modules/catalog/sources/base.py`,
   `4.1.4-jdbc-snowflake.patch`); view identity through the `TABLE_ID` patch.
 - **Changes:** managed tables move to Iceberg v2 on object storage; DDL with
