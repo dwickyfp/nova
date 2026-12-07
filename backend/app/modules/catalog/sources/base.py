@@ -146,9 +146,6 @@ class CatalogSource(ABC):
     system_schemas: ClassVar[frozenset[str]] = frozenset()
     #: Seconds a metadata read may wait to connect.
     connect_timeout: ClassVar[int] = 15
-    #: Whether a connection of this type backs a catalog. A stream source
-    #: (Kafka) is used by loads instead and never becomes a catalog.
-    provides_catalog: ClassVar[bool] = True
     #: What the connection credential is called, for messages.
     credential_label: ClassVar[str] = "username and password"
     #: How the connection signs in, as the explorer names it ("password",
@@ -245,8 +242,6 @@ class CatalogSource(ABC):
         properties: dict[str, str] | None = None,
     ) -> str:
         """``CREATE EXTERNAL CATALOG`` for the engine. Carries the password."""
-        if not self.provides_catalog:
-            raise CatalogError(f"A {self.label} connection does not back a catalog")
         params = self.engine_properties(endpoint, credentials)
         params.update(self.check_properties(properties or {}))
         clause = f"COMMENT {engine_literal(comment)} " if comment else ""

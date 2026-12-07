@@ -105,15 +105,12 @@ async def test_account_admin_route_guards():
 def test_security_admin_guards():
     from app.modules.access_control.service import AccessControlService
     from app.modules.catalog.refresh_access import is_security_admin
-    from app.modules.routine_load.service import is_admin as routine_load_admin
 
     for role in (*ACCOUNT, *SECURITY):
         assert is_security_admin(actor(role))
-        assert routine_load_admin(role)
         AccessControlService.require_security_admin(actor(role))
     for role in ("analyst", "user_admin"):
         assert not is_security_admin(actor(role))
-        assert not routine_load_admin(role)
         with pytest.raises(Exception):  # noqa: B017 - the service's refusal type
             AccessControlService.require_security_admin(actor(role))
 

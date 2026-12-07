@@ -66,8 +66,6 @@ TRANSITIONAL = {
     "app/modules/catalog/sync.py": "B",
     "app/modules/pipes/runner.py": "B",
     "app/modules/query/service.py": "B",
-    "app/modules/routine_load/reconciler.py": "A",
-    "app/modules/routine_load/service.py": "A",
     "app/modules/stages/access.py": "B",
     "app/modules/task_orchestration/execution.py": "B",
     "app/modules/task_orchestration/native.py": "B",

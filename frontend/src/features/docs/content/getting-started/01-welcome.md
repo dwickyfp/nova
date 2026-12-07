@@ -45,7 +45,7 @@ refuse an action when your role is not allowed to use it.
 | Develop | **Workspaces** | Write and run SQL and notebooks. |
 | | **Database Explorer** | Browse databases, tables, views, columns, stages, and functions. |
 | | **Tasks** | Run SQL or Python on a schedule or when data changes. |
-| | **Connections** | Connect other databases and Kafka, and turn them into catalogs. |
+| | **Connections** | Connect other databases and turn them into catalogs. |
 | AI | **Agents**, **Skills**, **Tools**, **AI Search** | Set up the agents that answer in LakeStudio and what they may use, and build search indexes over text columns. |
 | Semantics | **Semantic Views**, **Business Ontology** | Define business measures and the shared words agents use. |
 | Machine learning | **Entities**, **Feature Store**, **ML Models** | Prepare features and train and use models. |

@@ -433,7 +433,7 @@ async def test_a_routine_load_the_gateway_refuses_is_named_retired(monkeypatch, 
 
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.query import worksheet
-    from app.modules.routine_load.service import RETIRED
+    from app.modules.query.native import ROUTINE_LOAD_RETIRED as RETIRED
 
     session = AsyncMock()
     session.prepare_worksheet.return_value = parse_analysis(

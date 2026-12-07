@@ -9,7 +9,6 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  Users,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Header } from '@/components/layout/header'
@@ -33,11 +32,10 @@ import { SOURCES, sourceLabel, type SourceType } from './sources'
 import {
   AddCatalogDialog,
   AddConnectionDialog,
-  ConnectionRolesDialog,
   CredentialsDialog,
   DropConnectionDialog,
 } from './connection-dialogs'
-import { ConnectionDrawer, isLoadSource } from './connection-drawer'
+import { ConnectionDrawer } from './connection-drawer'
 import { SourceTile } from './source-tile'
 
 type Filter = 'all' | 'ready' | 'attention'
@@ -67,7 +65,6 @@ export function ConnectionsPage() {
   const [credentialsFor, setCredentialsFor] = useState<ConnectionSummary | null>(null)
   const [writeFor, setWriteFor] = useState<ConnectionSummary | null>(null)
   const [dropTarget, setDropTarget] = useState<ConnectionSummary | null>(null)
-  const [rolesFor, setRolesFor] = useState<ConnectionSummary | null>(null)
   const [detailName, setDetailName] = useState<string | null>(null)
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
@@ -197,7 +194,6 @@ export function ConnectionsPage() {
                     onCreateCatalog={() => setCatalogFrom(connection.name)}
                     onCredentials={() => setCredentialsFor(connection)}
                     onWrites={() => setWriteFor(connection)}
-                    onRoles={() => setRolesFor(connection)}
                     onRemove={() => setDropTarget(connection)}
                   />
                 ))}
@@ -237,7 +233,6 @@ export function ConnectionsPage() {
         onCreateCatalog={() => detail && setCatalogFrom(detail.name)}
         onCredentials={() => setCredentialsFor(detail)}
         onWrites={() => setWriteFor(detail)}
-        onRoles={() => setRolesFor(detail)}
         onRemove={() => setDropTarget(detail)}
       />
       <AddConnectionDialog open={addOpen} onOpenChange={setAddOpen} onCreated={changed} initialType={addType} />
@@ -266,13 +261,6 @@ export function ConnectionsPage() {
         }}
         onSaved={changed}
       />
-      <ConnectionRolesDialog
-        connection={rolesFor}
-        onOpenChange={(open) => {
-          if (!open) setRolesFor(null)
-        }}
-        onSaved={changed}
-      />
       <DropConnectionDialog
         connection={dropTarget}
         onOpenChange={(open) => {
@@ -291,7 +279,6 @@ function ConnectionRow({
   onCreateCatalog,
   onCredentials,
   onWrites,
-  onRoles,
   onRemove,
 }: {
   connection: ConnectionSummary
@@ -299,11 +286,8 @@ function ConnectionRow({
   onCreateCatalog: () => void
   onCredentials: () => void
   onWrites: () => void
-  onRoles: () => void
   onRemove: () => void
 }) {
-  const loads = isLoadSource(connection)
-
   return (
     <li className='relative grid min-h-[52px] grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-2 rounded-xl border border-border bg-surface ps-3 pe-2.5 py-2 md:grid-cols-[28px_minmax(180px,1.4fr)_170px_minmax(0,1fr)_minmax(0,1fr)_150px_22px] xl:grid-cols-[28px_minmax(240px,1.4fr)_200px_minmax(0,1fr)_minmax(0,1fr)_150px_22px]'>
       <SourceTile type={connection.connector_type} />
@@ -326,14 +310,8 @@ function ConnectionRow({
           <span className='text-foreground'>{sourceLabel(connection.connector_type)}</span>
         </span>
       </div>
-      <Figure label={loads ? 'Loads' : 'Catalogs'} className='hidden md:flex'>
-        {loads
-          ? connection.roles && connection.roles.length > 0
-            ? connection.roles.join(', ')
-            : 'Security admins'
-          : connection.catalogs.length > 0
-            ? connection.catalogs.join(', ')
-            : 'None'}
+      <Figure label='Catalogs' className='hidden md:flex'>
+        {connection.catalogs.length > 0 ? connection.catalogs.join(', ') : 'None'}
       </Figure>
       <Figure label='Credentials' className='hidden md:flex'>
         {connection.has_credentials ? credentialLabel(connection) : '—'}
@@ -353,17 +331,10 @@ function ConnectionRow({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='w-[220px]'>
-          {loads ? (
-            <DropdownMenuItem onClick={onRoles}>
-              <Users />
-              Roles that can load
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem disabled={!connection.has_credentials} onClick={onCreateCatalog}>
-              <Database />
-              Create catalog
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem disabled={!connection.has_credentials} onClick={onCreateCatalog}>
+            <Database />
+            Create catalog
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={onCredentials}>
             <KeyRound />
             Enter credentials

@@ -98,8 +98,6 @@ class MemoryConnections:
         self.rows: dict[str, dict] = {}
         self.secrets: dict[str, tuple[str, str]] = {}
         self.write_secrets: dict[str, tuple[str, str]] = {}
-        self.grants: dict[str, list[str]] = {}
-        self.jobs: dict[str, list[str]] = {}
         self.reads = 0
 
     async def list(self):
@@ -131,14 +129,6 @@ class MemoryConnections:
         self.reads += 1
         return self._store(write).get(name)
 
-    async def roles(self, name):
-        return sorted(self.grants.get(name, []))
-
-    async def set_roles(self, name, roles, by):
-        self.grants[name] = list(roles)
-
-    async def live_routine_loads(self, name):
-        return list(self.jobs.get(name, []))
 
 
 class MemoryCatalogs:

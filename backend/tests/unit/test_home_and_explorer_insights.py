@@ -1,4 +1,4 @@
-"""Home figures, pins and layout; explorer usage, access and routine loads.
+"""Home figures, pins and layout; explorer usage and access.
 
 Every figure is read as the caller: audit RLS decides which statements count,
 Data Access rules are shown in full only to a security administrator, and a

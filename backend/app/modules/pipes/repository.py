@@ -274,62 +274,6 @@ class PipeRepository:
             "last_error": error,
         }
 
-    async def table_load_history(
-        self, database: str, table: str, since: datetime, today: datetime, *,
-        bucket_seconds: int, usual_since: datetime,
-    ) -> dict[str, Any]:
-        """Load progress into ``database.table`` by the pipes the caller can see.
-
-        Rows committed per bucket of ``bucket_seconds`` since ``since``, rows
-        since ``today`` (local midnight), the files still waiting with the oldest
-        one's staging time, and their average size against the median size of
-        files loaded since ``usual_since``. Forced RLS limits the pipes.
-        """
-        await self._bound()
-        pipes = await self._all(
-            "SELECT id,name FROM lakespace_meta.config_pipes WHERE database_name=%s "
-            "AND (target_table=%s OR target_table=%s) ORDER BY name",
-            (database, table, f"{database}.{table}"),
-        )
-        ids = [row["id"] for row in pipes]
-        result: dict[str, Any] = {
-            "pipes": [str(row["name"]) for row in pipes], "buckets": {}, "rows_today": 0,
-            "waiting_files": 0, "waiting_since": None, "waiting_bytes": None,
-            "usual_bytes": None,
-        }
-        if not ids:
-            return result
-        for row in await self._all(
-            "SELECT floor(extract(epoch FROM finished_at-%s)/%s)::int AS bucket,"
-            "coalesce(sum(rows_loaded),0) AS rows FROM lakespace_meta.pipe_batches "
-            "WHERE pipe_id=ANY(%s) AND state='FINISHED' AND finished_at>=%s GROUP BY 1",
-            (since, bucket_seconds, ids, since),
-        ):
-            result["buckets"][int(row["bucket"])] = int(row["rows"])
-        today_rows = await self._one(
-            "SELECT coalesce(sum(rows_loaded),0) AS rows FROM lakespace_meta.pipe_batches "
-            "WHERE pipe_id=ANY(%s) AND state='FINISHED' AND finished_at>=%s",
-            (ids, today),
-        )
-        result["rows_today"] = int((today_rows or {}).get("rows") or 0)
-        waiting = await self._one(
-            "SELECT count(*) AS files,min(staged_time) AS since,avg(file_size) AS bytes "
-            "FROM lakespace_meta.pipe_files WHERE pipe_id=ANY(%s) "
-            "AND load_state IN ('UNLOADED','LOADING')",
-            (ids,),
-        )
-        usual = await self._one(
-            "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY file_size) AS bytes "
-            "FROM lakespace_meta.pipe_files WHERE pipe_id=ANY(%s) AND load_state='FINISHED' "
-            "AND finish_load_time>=%s",
-            (ids, usual_since),
-        )
-        result["waiting_files"] = int((waiting or {}).get("files") or 0)
-        result["waiting_since"] = (waiting or {}).get("since")
-        result["waiting_bytes"] = (waiting or {}).get("bytes")
-        result["usual_bytes"] = (usual or {}).get("bytes")
-        return result
-
     # ── The worker's lease ──────────────────────────────────────────────
 
     async def claim(

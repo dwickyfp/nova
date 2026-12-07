@@ -1,4 +1,4 @@
-import { Cloud, Database, Waypoints, type LucideIcon } from 'lucide-react'
+import { Cloud, Database, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /** Icon tile per source (design: lake for LakeSpace, teal for Snowflake, green for PostgreSQL). */
@@ -8,7 +8,6 @@ const sourceTile: Record<string, { icon: LucideIcon; className: string }> = {
   snowflake: { icon: Cloud, className: 'bg-tile-teal-bg text-tile-teal' },
   postgres: { icon: Database, className: 'bg-tile-green-bg text-tile-green' },
   iceberg: { icon: Database, className: 'bg-tile-amber-bg text-tile-amber' },
-  kafka: { icon: Waypoints, className: 'bg-tile-rose-bg text-tile-rose' },
 }
 
 /** The 28 px tile (radius 8, 16 px icon) for a source type. */
