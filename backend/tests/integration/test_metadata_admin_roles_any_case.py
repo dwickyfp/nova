@@ -69,6 +69,9 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
         async with environment.actor_transaction(
             "nova_meta_web", person("ana", "accountadmin")
         ) as connection:
+            # As MetadataDatabase binds it: the login is the service identity.
+            await connection.execute(
+                "SELECT set_config('nova.service_identity', current_user, true)")
             cursor = await connection.execute(CHECKS)
             return dict(await cursor.fetchone())
 
