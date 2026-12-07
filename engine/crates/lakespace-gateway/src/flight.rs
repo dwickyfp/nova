@@ -86,7 +86,7 @@ use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
 
-use crate::assertion::{AssertedIdentity, AssertionVerifier, FEATURE_VIEW_WORK};
+use crate::assertion::{AUTOMATION_WORK, AssertedIdentity, AssertionVerifier, FEATURE_VIEW_WORK};
 use crate::audit::AuditRecord;
 use crate::auth::{Authenticator, Principal};
 use crate::cancel::{self, Cancel};
@@ -139,6 +139,7 @@ pub(crate) fn session_record<'a>(
         autopilot_sandbox_job: delegation
             .and_then(|d| d.work_ref.strip_prefix("autopilot-sandbox:")),
         feature_view: delegation.and_then(|d| d.work_ref.strip_prefix(FEATURE_VIEW_WORK)),
+        automation: delegation.and_then(|d| d.work_ref.strip_prefix(AUTOMATION_WORK)),
         pool: Some(&session.pool.name),
         ..AuditRecord::default()
     }
@@ -459,6 +460,10 @@ impl FlightSqlGateway {
                         .work_ref
                         .as_deref()
                         .and_then(|s| s.strip_prefix(FEATURE_VIEW_WORK)),
+                    automation: c
+                        .work_ref
+                        .as_deref()
+                        .and_then(|s| s.strip_prefix(AUTOMATION_WORK)),
                     jti: c.jti.as_deref(),
                     lakespace_session: c.sid.as_deref(),
                     ..AuditRecord::default()

@@ -184,7 +184,7 @@ def check(
     }
     right_input = {
         "name": "applied",
-        "script": governance(store, catalog, plan.policies),
+        "script": governance(store, catalog),
         "tables": tables,
         "cases": engine_cases,
     }

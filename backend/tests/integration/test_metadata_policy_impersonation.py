@@ -71,8 +71,8 @@ async def test_a_grant_names_a_role_and_a_user_and_is_audited(store):  # noqa: F
     rows = await impersonations(store)
     assert [(r["grantee_role"], r["user_name"], r["store_revision"]) for r in rows] == [
         ("task_role", "alice", start + 1)]
-    # The engine's policy reader reads them on the maintenance login.
-    assert len(await impersonations(store, READER, "maintenance")) == 1
+    # The engine's policy reader reads them on the engine login (0080).
+    assert len(await impersonations(store, READER, "engine")) == 1
 
     assert await revoke(store, "alice", "task_role") == "revoked"
     assert await revoke(store, "alice", "task_role") == "not_granted"
@@ -105,7 +105,7 @@ async def test_only_administrators_grant_and_read(store):  # noqa: F811
             await change
     # The policy reader reads, and changes nothing.
     with pytest.raises(MetadataPermissionDenied):
-        await grant(store, "alice", "task_role", actor=READER, workload="maintenance")
+        await grant(store, "alice", "task_role", actor=READER, workload="engine")
     assert await grant(store, "alice", "task_role", actor=SECURITY) == "granted"
 
 

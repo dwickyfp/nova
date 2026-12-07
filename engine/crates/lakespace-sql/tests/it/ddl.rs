@@ -30,8 +30,8 @@ use lakespace_sql::plan::maintenance::{
     TableMaintenance,
 };
 use lakespace_sql::plan::policy::{
-    Actor, GrantLookup, GrantOn, GrantRow, OwnerLookup, PolicyProvider, Privilege, PrivilegeChange,
-    Securable, TablePolicy,
+    Actor, GrantLookup, GrantOn, GrantRow, OwnerLookup, PolicyChange, PolicyProvider, PolicyTable,
+    Privilege, PrivilegeChange, Securable, TablePolicy,
 };
 use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
 use lakespace_sql::types::LakeSpaceType;
@@ -1624,6 +1624,7 @@ fn ctas_fails_on_a_row_its_table_cannot_take() {
 #[derive(Debug, Default)]
 struct ChangeRecorder {
     changes: Mutex<Vec<(PrivilegeChange, String, String)>>,
+    policies: Mutex<Vec<(PolicyChange, String, String)>>,
 }
 
 #[async_trait]
@@ -1643,6 +1644,21 @@ impl GrantLookup for ChangeRecorder {
             .lock()
             .unwrap()
             .push((change.clone(), actor.user.clone(), actor.role.clone()));
+        Ok(())
+    }
+
+    async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
+        if actor.role == "refused" {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot change row access or masking policies",
+            ));
+        }
+        self.policies.lock().unwrap().push((
+            change.clone(),
+            actor.user.clone(),
+            actor.role.clone(),
+        ));
         Ok(())
     }
 
@@ -1919,4 +1935,131 @@ impl PolicyProvider for Recording {
     fn grants(&self) -> Option<Arc<dyn GrantLookup>> {
         Some(self.0.clone())
     }
+}
+
+/// Row access and masking policy statements reach the policy store as it
+/// records them, as the signed-in user and its active role: names in full
+/// and folded, a policy stored as its `CREATE` with its full quoted name.
+/// The store decides who may.
+#[test]
+fn policy_statements_reach_the_policy_store() {
+    let recorder = Arc::new(ChangeRecorder::default());
+    let with =
+        |grants: Arc<ChangeRecorder>| -> Arc<dyn PolicyProvider> { Arc::new(Recording(grants)) };
+    let table = |t: &str| PolicyTable {
+        database: "nova".into(),
+        schema: "public".into(),
+        table: t.into(),
+    };
+    let statements = [
+        "create row access policy Rap_T on (region varchar) as case \
+         when current_role() in (analyst) then region = 'north' else true end",
+        "create masking policy if not exists sales.s.mask_email on (val varchar) as case \
+         when current_role() = reader then null else val end",
+        "alter table T add row access policy rap_t on (Region)",
+        "alter table t alter column Email set masking policy sales.s.mask_email",
+        "alter table t alter column email unset masking policy",
+        "alter table t drop row access policy rap_t",
+        "drop masking policy if exists sales.s.mask_email",
+        "drop row access policy rap_t",
+    ];
+    for sql in statements {
+        grant_as(with(recorder.clone()), "securityadmin", sql).unwrap();
+    }
+    let changes = recorder.policies.lock().unwrap().clone();
+    assert!(
+        changes
+            .iter()
+            .all(|(_, user, role)| user == "ana" && role == "securityadmin")
+    );
+    let changes: Vec<PolicyChange> = changes.into_iter().map(|(c, _, _)| c).collect();
+    let PolicyChange::Create {
+        name,
+        masking,
+        definition,
+        if_not_exists,
+    } = &changes[0]
+    else {
+        panic!("{:?}", changes[0]);
+    };
+    assert_eq!(
+        (name.as_str(), *masking, *if_not_exists),
+        ("nova.public.rap_t", false, false)
+    );
+    assert!(
+        definition.starts_with("CREATE ROW ACCESS POLICY \"nova\".\"public\".\"rap_t\""),
+        "{definition}"
+    );
+    // The stored definition parses again as the same policy.
+    assert_eq!(lakespace_sql::parse(definition).unwrap().len(), 1);
+    let PolicyChange::Create {
+        name,
+        masking,
+        if_not_exists,
+        definition,
+    } = &changes[1]
+    else {
+        panic!("{:?}", changes[1]);
+    };
+    assert_eq!(
+        (name.as_str(), *masking, *if_not_exists),
+        ("sales.s.mask_email", true, true)
+    );
+    assert!(!definition.contains("IF NOT EXISTS"), "{definition}");
+    assert_eq!(
+        changes[2..],
+        [
+            PolicyChange::Attach {
+                table: table("t"),
+                column: None,
+                name: "nova.public.rap_t".into(),
+                bound: vec!["region".into()],
+            },
+            PolicyChange::Attach {
+                table: table("t"),
+                column: Some("email".into()),
+                name: "sales.s.mask_email".into(),
+                bound: vec!["email".into()],
+            },
+            PolicyChange::Detach {
+                table: table("t"),
+                column: Some("email".into()),
+                name: None,
+            },
+            PolicyChange::Detach {
+                table: table("t"),
+                column: None,
+                name: Some("nova.public.rap_t".into()),
+            },
+            PolicyChange::Drop {
+                name: "sales.s.mask_email".into(),
+                masking: true,
+                if_exists: true,
+            },
+            PolicyChange::Drop {
+                name: "nova.public.rap_t".into(),
+                masking: false,
+                if_exists: false,
+            },
+        ]
+    );
+    // The store's refusal is the statement's; OR REPLACE is refused here.
+    let refused = grant_as(with(recorder.clone()), "refused", statements[0]).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    let replace = grant_as(
+        with(recorder),
+        "securityadmin",
+        "create or replace masking policy m on (v varchar) as case when current_role() = r \
+         then null else v end",
+    )
+    .unwrap_err();
+    assert_eq!(replace.code, ErrorCode::FeatureUnsupported);
+}
+
+/// Without the policy store, policy statements are refused.
+#[test]
+fn policy_statements_need_the_policy_store() {
+    let policy: Arc<dyn PolicyProvider> = Arc::new(GrantedElsewhere(Arc::default()));
+    let e = grant_as(policy, "securityadmin", "drop masking policy m").unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
 }

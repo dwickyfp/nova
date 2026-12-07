@@ -170,7 +170,7 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
             await store.grant("analyst", "accountadmin", actor=actor)
         with pytest.raises(MetadataPermissionDenied):
             await store.drop("analyst", 1, actor=actor)
-    for workload in ("maintenance", "query", "proxy", "task", "agent", "scheduler"):
+    for workload in ("maintenance", "engine", "query", "proxy", "task", "agent", "scheduler"):
         with pytest.raises(MetadataPermissionDenied):
             await store.create("builder", workload=workload)
     # securityadmin, user_admin and security_admin administer too.
@@ -186,7 +186,7 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
         "INSERT INTO nova_meta.nova_role_grants (grantee_role,granted_role,granted_by) "
         "VALUES ('analyst','builder','x')",
     ):
-        for workload in ("web", "maintenance"):
+        for workload in ("web", "engine", "maintenance"):
             with pytest.raises(MetadataPermissionDenied):
                 async with store.transaction(ADMIN if workload == "web" else READER,
                                              workload) as conn:
@@ -194,12 +194,13 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
     # Nobody but an administrator or the policy reader reads the graph.
     with pytest.raises(MetadataPermissionDenied):
         await store.graph(person("alice", "analyst"))
-    with pytest.raises(MetadataPermissionDenied):
-        await store.graph(ADMIN, "maintenance")
-    assert [r["role_name"] for r in await store.graph(READER, "maintenance")] == [
+    for actor, workload in ((ADMIN, "maintenance"), (ADMIN, "engine"), (READER, "maintenance")):
+        with pytest.raises(MetadataPermissionDenied):
+            await store.graph(actor, workload)
+    assert [r["role_name"] for r in await store.graph(READER, "engine")] == [
         "accountadmin", "analyst", "builder", "ops"]
     # The reader also reads the store revision, and nothing else of the store.
-    async with store.transaction(READER, "maintenance") as conn:
+    async with store.transaction(READER, "engine") as conn:
         cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.nova_policy_revision")
         assert (await cursor.fetchone())["n"] == 1
         cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.nova_object_ownership")

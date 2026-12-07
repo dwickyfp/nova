@@ -364,3 +364,145 @@ def test_a_condition_on_a_child_stays_on_the_app_scheduler():
     snap = snapshot([root, child], edges)
     t = om.graph_transfer(snap["ownership"]["graphs"][0], snap, translated(root, child))
     assert t.held == ["condition_on_child:child"]
+
+
+# ── bodies of the tasks the app scheduler keeps (W5 R7) ──────────────
+
+
+def kept_graph():
+    """A mixed graph: a Python root and a SQL child the app scheduler keeps."""
+    root = sql_task("score", handler="python", definition="print(1)")
+    child = sql_task("publish", definition="INSERT INTO `t_publish` SELECT 1")
+    edges = [dict(graph_id="lake.public.score", parent_task="score", child_task="publish",
+                  edge_kind="after")]
+    return [root, child], edges
+
+
+def test_the_bodies_file_carries_the_sql_tasks_the_app_scheduler_keeps():
+    tasks, edges = kept_graph()
+    snap = snapshot(tasks, edges)
+    assert snap["ownership"]["graphs"][0]["target_owner"] == "pg"
+    bodies = {b["name"]: b["statements"] for b in om.bodies_file(snap)["tasks"]}
+    assert bodies == {"publish": ["INSERT INTO `t_publish` SELECT 1"]}
+
+
+def test_a_kept_task_runs_its_translation_as_a_script_in_the_target_scope():
+    _, child = kept_graph()[0]
+    report = {child["id"]: {
+        "id": child["id"], "status": "translated", "target": "lake.etl.publish",
+        "statements": ["INSERT INTO lake.etl.t_publish SELECT 1;"]}}
+    plan = om.body_rewrite(child, report)
+    assert not plan.held
+    assert plan.original == {"definition": "INSERT INTO `t_publish` SELECT 1",
+                             "handler": "sql", "handler_config": None}
+    assert plan.rewritten == {
+        "definition": "INSERT INTO lake.etl.t_publish SELECT 1;", "handler": "sql_script",
+        "handler_config": {"statements": ["INSERT INTO lake.etl.t_publish SELECT 1"],
+                           "gateway_scope": {"database": "lake", "schema": "etl"}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "report", "held"),
+    [
+        ({}, None, ["not_translated"]),
+        ({}, {"status": "manual", "manual": [{"code": "insert_overwrite"}]},
+         ["insert_overwrite"]),
+        ({"when_expr": "1 = 1"}, {"status": "translated", "target": "lake.public.p",
+                                   "statements": ["SELECT 1"]}, ["condition_sql"]),
+        ({}, {"status": "translated", "target": "p", "statements": ["SELECT 1"]},
+         ["no_target"]),
+    ],
+)
+def test_a_kept_task_without_a_whole_translation_keeps_its_body(changes, report, held):
+    child = {**kept_graph()[0][1], **changes}
+    plan = om.body_rewrite(child, {} if report is None else {child["id"]: report})
+    assert plan.rewritten is None and plan.held == held
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def fetchall(self):
+        return self._rows
+
+
+class _Metadata:
+    """``config_tasks`` and ``config_task_transfers`` as the migrator sees them."""
+
+    def __init__(self, tasks, moved=()):
+        self.rows = {t["id"]: {k: t.get(k) for k in ("id", "definition", "handler",
+                                                     "handler_config")} for t in tasks}
+        self.moved = list(moved)
+        self.updates = []
+
+    async def execute(self, sql, params=()):
+
+        if "config_task_transfers" in sql:
+            return _Rows([{"task_id": m} for m in self.moved])
+        if sql.startswith("SELECT id"):
+            return _Rows([dict(self.rows[i]) for i in params[0] if i in self.rows])
+        definition, handler, config, task_id = params
+        assert "version=coalesce(version,1)+1" in sql
+        self.rows[task_id].update(definition=definition, handler=handler,
+                                  handler_config=None if config is None else config.obj)
+        self.updates.append(task_id)
+        return _Rows([])
+
+
+@pytest.fixture
+def metadata(monkeypatch):
+    holder = {}
+
+    async def migrator(body, *, read_only):
+        assert not read_only
+        return await body(holder["db"])
+
+    monkeypatch.setattr(om, "_migrator", migrator)
+    return holder
+
+
+async def test_rewrite_and_restore_bodies_round_trip_and_never_overwrite(metadata):
+    tasks, edges = kept_graph()
+    moved = sql_task("moved")
+    stale = sql_task("stale")
+    snap = snapshot([*tasks, moved, stale], edges)
+    report = {t["id"]: {"id": t["id"], "status": "translated", "target": f"lake.etl.{t['name']}",
+                        "statements": [f"INSERT INTO lake.etl.t_{t['name']} SELECT 1"]}
+              for t in (tasks[1], moved, stale)}
+    db = metadata["db"] = _Metadata([*tasks, moved, stale], moved=[moved["id"]])
+    db.rows[stale["id"]]["definition"] = "INSERT INTO t_stale SELECT 2"  # changed since
+
+    rows = {r["name"]: r["status"] for r in await om.write_bodies(snap, report, restore=False)}
+    assert rows == {"publish": "rewritten", "moved": "moved", "stale": "changed_since_export"}
+    assert db.rows[tasks[1]["id"]]["handler"] == "sql_script"
+    assert db.updates == [tasks[1]["id"]]
+    result, ok = om.report("rewrite-bodies", await om.write_bodies(snap, report, restore=False), [])
+    assert not ok and result["counts"]["already_rewritten"] == 1  # stale is not a pass
+
+    restored = {r["name"]: r["status"]
+                for r in await om.write_bodies(snap, report, restore=True)}
+    assert restored["publish"] == "restored"
+    assert db.rows[tasks[1]["id"]] == {
+        "id": tasks[1]["id"], "definition": "INSERT INTO `t_publish` SELECT 1",
+        "handler": "sql", "handler_config": None}
+    assert "INSERT" not in str(result)
+
+
+def test_a_kept_task_selects_its_gateway_scope_only_on_lakespace(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.task_orchestration.worker import task_scope
+    from app.sql_frontend import engine as engine_package
+
+    task = {"database_name": "sales_sr", "schema_name": "default",
+            "handler_config": '{"statements": ["SELECT 1"], '
+                              '"gateway_scope": {"database": "lake", "schema": "etl"}}'}
+    monkeypatch.setattr(engine_package, "current_engine",
+                        lambda: SimpleNamespace(signs_in_by_identity=True))
+    assert task_scope(task) == ("lake", "etl")
+    monkeypatch.setattr(engine_package, "current_engine",
+                        lambda: SimpleNamespace(signs_in_by_identity=False))
+    assert task_scope(task) == ("sales_sr", "default")
+    assert task_scope({"database_name": "a", "schema_name": "b"}) == ("a", "b")

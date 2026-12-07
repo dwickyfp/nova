@@ -34,7 +34,8 @@
 //!    runs `SHOW STREAMS` and nothing else (W5 R7). The `act` claim is
 //!    `{sub, role, task: "task:<id>"}` (with `check` for a trigger check),
 //!    `{sub, role, work_ref: "feature_view:<uuid>"}` for a scheduled Feature
-//!    View build, or an Autopilot form with `work_ref`, `revision`,
+//!    View build, `{sub, role, work_ref: "automation:<id>"}` for a Studio
+//!    agent automation's scheduled run, or an Autopilot form with `work_ref`, `revision`,
 //!    `enrollment` and, for a sandbox, `sandbox_database`.
 //!
 //! Every refusal reaches the client as the same `Unauthenticated` "invalid
@@ -75,6 +76,16 @@ pub const STREAM_TRIGGER_CHECK: &str = "stream_trigger";
 /// The prefix of a scheduled Feature View build's `act.work_ref`, followed by
 /// the view's UUID. Its session is confined to that view's build statements.
 pub const FEATURE_VIEW_WORK: &str = "feature_view:";
+/// The prefix of a Studio agent automation's `act.work_ref`, followed by the
+/// automation's ID: 1 to 64 ASCII letters, digits or `-`.
+pub const AUTOMATION_WORK: &str = "automation:";
+
+/// Whether `id` is an automation ID as the app records it (a UUID or a
+/// SHA-256 hex digest): 1 to 64 ASCII letters, digits or `-`.
+fn automation_id(id: &str) -> Option<()> {
+    (!id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+        .then_some(())
+}
 
 /// Why an assertion was refused; for the audit record only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -459,7 +470,12 @@ impl Act {
             }
             3 => {
                 let work = text("work_ref")?;
-                feature_view_key(work.strip_prefix(FEATURE_VIEW_WORK)?)?;
+                match work.strip_prefix(AUTOMATION_WORK) {
+                    Some(id) => automation_id(id)?,
+                    None => {
+                        feature_view_key(work.strip_prefix(FEATURE_VIEW_WORK)?)?;
+                    }
+                }
                 work
             }
             5 | 6 => {
@@ -603,5 +619,41 @@ mod tests {
         let task =
             Act::read(&json!({"sub": "alice", "role": "ANALYST", "task": "task:7"})).unwrap();
         assert_eq!(task.work_ref, "task:7");
+    }
+
+    #[test]
+    fn an_automation_run_names_the_owner_the_role_and_the_automation() {
+        let id = "3f0c9a2e8b7d4c1fa6e5d4c3b2a19087f6e5d4c3b2a1908f7e6d5c4b3a291807";
+        let act = Act::read(&json!({
+            "sub": "alice", "role": "ANALYST", "work_ref": format!("automation:{id}"),
+        }))
+        .unwrap();
+        assert_eq!(
+            (act.sub.as_str(), act.role.as_str(), act.work_ref.as_str()),
+            ("alice", "ANALYST", format!("automation:{id}").as_str())
+        );
+        assert!(!act.stream_trigger_check);
+        let uuid = Act::read(&json!({
+            "sub": "alice", "role": "ANALYST",
+            "work_ref": "automation:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0",
+        }));
+        assert!(uuid.is_some());
+    }
+
+    #[test]
+    fn an_automation_work_reference_must_name_one_automation() {
+        for act in [
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "automation:"}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "automation:a b"}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "automation:a_b"}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": format!("automation:{}", "a".repeat(65))}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "automation:é"}),
+            json!({"sub": "alice", "role": "ANALYST", "task": "automation:a1"}),
+            json!({"sub": "alice", "role": "", "work_ref": "automation:a1"}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "automation:a1", "check": "stream_trigger"}),
+            json!({"sub": "alice", "role": "ANALYST", "work_ref": "automation:a1", "sandbox_database": "sales"}),
+        ] {
+            assert!(Act::read(&act).is_none(), "{act}");
+        }
     }
 }

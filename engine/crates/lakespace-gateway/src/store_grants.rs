@@ -20,7 +20,14 @@
 //!
 //! `SELECT` on a table is asked the same way for reads the governance script
 //! does not grant: the planner then applies the table's row access and
-//! masking policies, which still come from the script.
+//! masking policies.
+//!
+//! Row access and masking policies are read with the grants, at the same
+//! store revision (0079), and compiled on each read against the live schema
+//! of each table they are attached to, as the governance script's are. A
+//! table whose policies do not compile, or whose schema cannot be read, is
+//! refused to every reader until they do (fail closed); the other tables
+//! keep theirs.
 //!
 //! Not read from the store yet (POLICY_STORE.md, open until W5): `ALL` and
 //! `FUTURE` grants on kinds other than tables or on a whole database, and
@@ -31,12 +38,14 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::common::TableReference;
 use lakespace_policy::provider::object_of;
-use lakespace_policy::{Governance, Object};
+use lakespace_policy::{Governance, LakeSpacePolicy, Object, TableName};
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
-    Actor, GrantLookup, GrantOn, GrantRow, Privilege, PrivilegeChange, Securable,
+    Actor, GrantLookup, GrantOn, GrantRow, PolicyChange, Privilege, PrivilegeChange, Securable,
+    TablePolicy,
 };
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
@@ -70,6 +79,111 @@ pub struct StorePolicy {
     users: std::collections::BTreeSet<String>,
     /// Every grant as read, for `SHOW GRANTS TO ROLE`.
     listed: Vec<crate::policy_store::StoredGrant>,
+    /// The store's row access and masking policies, compiled.
+    data: DataPolicies,
+}
+
+/// The store's row access and masking policies as compiled for one read.
+#[derive(Default)]
+pub struct DataPolicies {
+    compiled: Option<LakeSpacePolicy>,
+    /// Tables whose policies are attached but did not compile, with why.
+    failed: BTreeMap<TableName, String>,
+}
+
+impl std::fmt::Debug for DataPolicies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DataPolicies")
+            .field("failed", &self.failed.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The live schema of a table a stored policy is attached to.
+#[async_trait]
+pub trait PolicySchemas: Send + Sync {
+    /// `None` when the table does not exist.
+    async fn schema(&self, table: &TableName) -> Result<Option<SchemaRef>>;
+}
+
+impl DataPolicies {
+    /// Every table `read` attaches a policy to, refused because its
+    /// policies were not compiled against its schema.
+    fn uncompiled(read: &StoredPrivileges) -> Self {
+        DataPolicies {
+            compiled: None,
+            failed: read
+                .attachments
+                .iter()
+                .map(|a| (a.table.clone(), "the policies are not compiled".to_owned()))
+                .collect(),
+        }
+    }
+
+    /// Compiles `read`'s policies, each table against its schema from
+    /// `schemas`, through the store's roles and hierarchy.
+    pub async fn compile(read: &StoredPrivileges, schemas: &dyn PolicySchemas) -> Self {
+        if read.attachments.is_empty() && read.policies.is_empty() {
+            return DataPolicies::default();
+        }
+        let mut governance = Governance::from_store(read.roles.clone(), read.revision.to_string());
+        if let Err(e) = governance.add_policies(&read.policy_statements()) {
+            // The store holds what the gateway checked; a definition this
+            // gateway cannot load refuses every table with a policy.
+            log::warn!("policy store policies do not load: {}", e.message);
+            return DataPolicies::uncompiled(read);
+        }
+        let mut found = BTreeMap::new();
+        let mut failed = BTreeMap::new();
+        for table in governance.policy_tables() {
+            match schemas.schema(&table).await {
+                Ok(Some(schema)) => {
+                    found.insert(table, schema);
+                }
+                Ok(None) => {
+                    failed.insert(table, "the table does not exist".to_owned());
+                }
+                Err(e) => {
+                    failed.insert(table, e.message);
+                }
+            }
+        }
+        let (compiled, mut refused) = LakeSpacePolicy::compile_each(governance, &found).await;
+        for (table, why) in &refused {
+            log::warn!(
+                "policy store policies on {}.{}.{} do not compile: {why}",
+                table.0,
+                table.1,
+                table.2
+            );
+        }
+        refused.extend(failed);
+        DataPolicies {
+            compiled: Some(compiled),
+            failed: refused,
+        }
+    }
+
+    /// The store's row filter and masks on `table` for `role`; `None` when
+    /// the store attaches none. A table whose policies did not compile is
+    /// refused.
+    pub fn on(&self, table: &TableName, role: &str) -> Result<Option<TablePolicy>> {
+        if self.failed.contains_key(table) {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "the row access or masking policies of {}.{}.{} cannot be applied",
+                    table.0, table.1, table.2
+                ),
+            )
+            .with_hint("ask an administrator to check the table's policies"));
+        }
+        Ok(self
+            .compiled
+            .as_ref()
+            .filter(|c| c.has_policies(table))
+            .map(|c| c.policies_on(table, role)))
+    }
 }
 
 impl StorePolicy {
@@ -100,10 +214,12 @@ impl StorePolicy {
                 ("database", _) => g.database.map(Object::Database),
                 ("all" | "future", Some("table")) => match (g.database, g.schema) {
                     (Some(d), Some(s)) => Some(Object::TablesIn(d, s)),
+                    (Some(d), None) => Some(Object::TablesInDatabase(d)),
                     _ => None,
                 },
                 ("all" | "future", Some("view")) => match (g.database, g.schema) {
                     (Some(d), Some(s)) => Some(Object::ViewsIn(d, s)),
+                    (Some(d), None) => Some(Object::ViewsInDatabase(d)),
                     _ => None,
                 },
                 _ => None,
@@ -122,6 +238,7 @@ impl StorePolicy {
             on_objects,
             users,
             listed,
+            data: DataPolicies::default(),
         }
     }
 
@@ -142,6 +259,11 @@ impl StorePolicy {
 
     pub fn revision(&self) -> i64 {
         self.revision
+    }
+
+    /// The store's row access and masking policies, compiled.
+    pub fn data_policies(&self) -> &DataPolicies {
+        &self.data
     }
 
     /// Whether the user store has `user`, unlocked and holding a role.
@@ -232,6 +354,9 @@ pub struct StoreGrants {
     max_age: Duration,
     /// Records `GRANT` and `REVOKE`; without it they are refused.
     writer: Option<Arc<dyn PrivilegeWriter>>,
+    /// The tables' schemas the store's policies compile against; without
+    /// them a table with a stored policy is refused.
+    schemas: Option<Arc<dyn PolicySchemas>>,
 }
 
 /// The store's privilege functions as the gateway calls them: a change as
@@ -249,10 +374,23 @@ pub trait PrivilegeWriter: Send + Sync {
     ) -> Result<()>;
 
     async fn read(&self) -> Result<StoredPrivileges>;
+
+    /// Records a policy change as the signed-in user (0079).
+    async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "row access and masking policies need the policy store",
+        ))
+    }
 }
 
 #[async_trait]
 impl PrivilegeWriter for PgPrivileges {
+    async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
+        PgPrivileges::change_policy(self, change, actor).await
+    }
+
     async fn change(
         &self,
         grant: bool,
@@ -284,6 +422,7 @@ impl StoreGrants {
             loaded: RwLock::new(None),
             max_age,
             writer: None,
+            schemas: None,
         }
     }
 
@@ -291,6 +430,33 @@ impl StoreGrants {
     pub fn with_writer(mut self, writer: Arc<dyn PrivilegeWriter>) -> Self {
         self.writer = Some(writer);
         self
+    }
+
+    /// These grants, compiling the store's policies against `schemas`.
+    pub fn with_schemas(mut self, schemas: Arc<dyn PolicySchemas>) -> Self {
+        self.schemas = Some(schemas);
+        self
+    }
+
+    /// Replaces the grants and policies with `read`, read now, compiling
+    /// its policies first.
+    pub async fn load(&self, read: StoredPrivileges) {
+        let data = match &self.schemas {
+            Some(schemas) => DataPolicies::compile(&read, schemas.as_ref()).await,
+            None => DataPolicies::uncompiled(&read),
+        };
+        self.install(read, data);
+    }
+
+    fn install(&self, read: StoredPrivileges, data: DataPolicies) {
+        let mut policy = StorePolicy::new(read);
+        policy.data = data;
+        if let Ok(mut loaded) = self.loaded.write() {
+            *loaded = Some(Loaded {
+                policy: Arc::new(policy),
+                at: Instant::now(),
+            });
+        }
     }
 
     /// Where `on` lands in the store: a grant on one object needs its live
@@ -329,15 +495,13 @@ impl StoreGrants {
         })
     }
 
-    /// Replaces the grants with `read`, read now.
+    /// Replaces the grants with `read`, read now, without compiling its
+    /// policies: a table with a stored policy is refused until [`load`].
+    ///
+    /// [`load`]: Self::load
     pub fn replace(&self, read: StoredPrivileges) {
-        let policy = Arc::new(StorePolicy::new(read));
-        if let Ok(mut loaded) = self.loaded.write() {
-            *loaded = Some(Loaded {
-                policy,
-                at: Instant::now(),
-            });
-        }
+        let data = DataPolicies::uncompiled(&read);
+        self.install(read, data);
     }
 
     /// The grants, while they are fresh.
@@ -359,7 +523,7 @@ impl StoreGrants {
             loop {
                 tick.tick().await;
                 match store.read().await {
-                    Ok(read) => self.replace(read),
+                    Ok(read) => self.load(read).await,
                     // The error is already the SQLSTATE only.
                     Err(e) => log::warn!("policy store grants not read: {}", e.message),
                 }
@@ -499,8 +663,25 @@ impl GrantLookup for StoreGrants {
             )
             .await?;
         match writer.read().await {
-            Ok(read) => self.replace(read),
+            Ok(read) => self.load(read).await,
             Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
+        }
+        Ok(())
+    }
+
+    /// Records a policy `change` as `actor`, then reads the store again so
+    /// the next statement applies it.
+    async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "row access and masking policies need the policy store",
+            )
+        })?;
+        writer.change_policy(change, actor).await?;
+        match writer.read().await {
+            Ok(read) => self.load(read).await,
+            Err(e) => log::warn!("policy store not read after a policy change: {}", e.message),
         }
         Ok(())
     }
@@ -567,7 +748,7 @@ mod tests {
                     "INSERT",
                     "analyst",
                 ),
-                // Not expressed by the policy engine: grants nothing.
+                // Without USAGE it reads nothing.
                 by_name(
                     "future",
                     Some("view"),
@@ -580,6 +761,7 @@ mod tests {
                 on_object(TABLE_ID, "table", "DELETE", "analyst"),
             ],
             users: vec![("ana".into(), vec!["analyst".into()])],
+            ..Default::default()
         })
     }
 
@@ -634,6 +816,7 @@ mod tests {
                 on_object(TABLE_ID, "table", "SELECT", "reader"),
             ],
             users: vec![],
+            ..Default::default()
         };
         let live = [
             (schema(), SCHEMA_ID.to_owned()),
@@ -702,6 +885,7 @@ mod tests {
                 ("ana".into(), vec!["analyst".into()]),
                 ("svc".into(), vec!["analyst".into()]),
             ],
+            ..Default::default()
         });
         let ana = principals.principal("ana").expect("a store user");
         assert!(ana.enabled && ana.kind == Kind::User && ana.purposes.is_empty());
@@ -787,6 +971,7 @@ mod tests {
                 by_name("account", None, (None, None), "MONITOR", "analyst"),
             ],
             users: vec![],
+            ..Default::default()
         };
         read.grants[0].grant_option = true;
         grants.replace(read);
@@ -878,6 +1063,7 @@ mod tests {
                 ),
             ],
             users: vec![],
+            ..Default::default()
         };
         for scope in ["all", "future"] {
             let views = StoreGrants::new(Arc::new(Views), Duration::from_secs(30));
@@ -912,6 +1098,78 @@ mod tests {
         views.replace(without);
         assert!(
             !views
+                .may("auditor", Privilege::Select, &table())
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn select_on_all_tables_or_views_of_a_database_reads_every_schema() {
+        let read = |scope: &str, kind: &str| StoredPrivileges {
+            revision: 1,
+            roles: vec![("auditor".into(), vec![])],
+            grants: vec![
+                by_name("database", None, (Some("lake"), None), "USAGE", "auditor"),
+                on_object(SCHEMA_ID, "schema", "USAGE", "auditor"),
+                by_name(scope, Some(kind), (Some("lake"), None), "SELECT", "auditor"),
+            ],
+            users: vec![],
+            ..Default::default()
+        };
+        let other = Securable::Table(TableReference::full("other", "sales", "orders"));
+        for scope in ["all", "future"] {
+            // All tables of the database, as all tables of a schema.
+            let tables = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+            tables.replace(read(scope, "table"));
+            assert!(
+                tables
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !tables
+                    .may("auditor", Privilege::Insert, &table())
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !tables
+                    .may("auditor", Privilege::Select, &other)
+                    .await
+                    .unwrap()
+            );
+            let views = StoreGrants::new(Arc::new(Views), Duration::from_secs(30));
+            // All views of the database: its views are read, not its tables.
+            views.replace(read(scope, "view"));
+            assert!(
+                views
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !views
+                    .may("auditor", Privilege::Insert, &table())
+                    .await
+                    .unwrap()
+            );
+            tables.replace(read(scope, "view"));
+            assert!(
+                !tables
+                    .may("auditor", Privilege::Select, &table())
+                    .await
+                    .unwrap()
+            );
+        }
+        // USAGE on the schema is still needed.
+        let mut without = read("all", "table");
+        without.grants.remove(1);
+        let tables = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+        tables.replace(without);
+        assert!(
+            !tables
                 .may("auditor", Privilege::Select, &table())
                 .await
                 .unwrap()
@@ -956,6 +1214,7 @@ mod tests {
                 roles: vec![("reader".into(), vec![])],
                 grants: vec![on_object(TABLE_ID, "table", "SELECT", "reader")],
                 users: vec![],
+                ..Default::default()
             })
         }
     }
@@ -1084,6 +1343,7 @@ mod tests {
                 on_object(TABLE_ID, "table", "DELETE", "analyst"),
             ],
             users: vec![],
+            ..Default::default()
         });
         assert!(
             grants
@@ -1095,5 +1355,156 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(80)).await;
         let stale = grants.may("analyst", Privilege::Delete, &table()).await;
         assert_eq!(stale.unwrap_err().code, ErrorCode::StorageUnavailable);
+    }
+
+    /// `analyst` inherits `reader`; `lake.sales.orders` has a row access
+    /// policy for `reader` and a mask on `email` for `analyst`, and
+    /// `lake.sales.gone` a mask on a table that no longer exists.
+    fn with_policies() -> StoredPrivileges {
+        use crate::policy_store::{StoredAttachment, StoredDataPolicy};
+        let table = |t: &str| ("lake".to_owned(), "sales".to_owned(), t.to_owned());
+        StoredPrivileges {
+            revision: 9,
+            roles: vec![
+                ("analyst".into(), vec!["reader".into()]),
+                ("reader".into(), vec![]),
+            ],
+            policies: vec![
+                StoredDataPolicy {
+                    name: "lake.sales.rows".into(),
+                    masking: false,
+                    definition: "CREATE ROW ACCESS POLICY \"lake\".\"sales\".\"rows\" \
+                                 ON (region VARCHAR) AS CASE WHEN CURRENT_ROLE() IN (reader) \
+                                 THEN region = 'north' ELSE TRUE END"
+                        .into(),
+                },
+                StoredDataPolicy {
+                    name: "lake.sales.email".into(),
+                    masking: true,
+                    definition: "CREATE MASKING POLICY \"lake\".\"sales\".\"email\" \
+                                 ON (val VARCHAR) AS CASE WHEN CURRENT_ROLE() IN (analyst) \
+                                 THEN NULL ELSE val END"
+                        .into(),
+                },
+            ],
+            attachments: vec![
+                StoredAttachment {
+                    table: table("orders"),
+                    column: None,
+                    policy: "lake.sales.rows".into(),
+                    masking: false,
+                    bound: vec!["region".into()],
+                },
+                StoredAttachment {
+                    table: table("orders"),
+                    column: Some("email".into()),
+                    policy: "lake.sales.email".into(),
+                    masking: true,
+                    bound: vec!["email".into()],
+                },
+                StoredAttachment {
+                    table: table("gone"),
+                    column: Some("email".into()),
+                    policy: "lake.sales.email".into(),
+                    masking: true,
+                    bound: vec!["email".into()],
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// `lake.sales.orders` (region, email); no other table exists.
+    struct Orders;
+
+    #[async_trait]
+    impl PolicySchemas for Orders {
+        async fn schema(&self, table: &TableName) -> Result<Option<SchemaRef>> {
+            use datafusion::arrow::datatypes::{DataType, Field, Schema};
+            Ok((table.2 == "orders").then(|| {
+                Arc::new(Schema::new(vec![
+                    Field::new("region", DataType::Utf8, true),
+                    Field::new("email", DataType::Utf8, true),
+                ]))
+            }))
+        }
+    }
+
+    #[test]
+    fn stored_policies_are_loaded_as_quoted_statements() {
+        let statements = with_policies().policy_statements();
+        assert!(statements.contains(
+            "ALTER TABLE \"lake\".\"sales\".\"orders\" ADD ROW ACCESS POLICY \
+             \"lake\".\"sales\".\"rows\" ON (\"region\");"
+        ));
+        assert!(statements.contains(
+            "ALTER TABLE \"lake\".\"sales\".\"orders\" ALTER COLUMN \"email\" SET MASKING \
+             POLICY \"lake\".\"sales\".\"email\";"
+        ));
+        let mut governance = Governance::from_store(Vec::new(), "1".into());
+        governance.add_policies(&statements).unwrap();
+        assert_eq!(governance.policy_tables().len(), 2);
+    }
+
+    /// Compiling plans a query; on a gateway runtime thread (`THREAD_STACK`),
+    /// not on the test harness' small default stack.
+    fn compiled(read: StoredPrivileges) -> DataPolicies {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(DataPolicies::compile(&read, &Orders))
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn stored_policies_apply_through_the_hierarchy_and_a_broken_table_is_refused() {
+        let data = compiled(with_policies());
+        let orders = ("lake".to_owned(), "sales".to_owned(), "orders".to_owned());
+        // reader is filtered; analyst inherits reader, so it is filtered and
+        // its own mask applies too.
+        let reader = data.on(&orders, "reader").unwrap().unwrap();
+        assert!(reader.row_filter.is_some());
+        let analyst = data.on(&orders, "analyst").unwrap().unwrap();
+        assert!(analyst.row_filter.is_some());
+        assert!(analyst.column_masks.iter().any(|(c, _)| c == "email"));
+        // A table without stored policies has none here.
+        let other = ("lake".to_owned(), "sales".to_owned(), "other".to_owned());
+        assert!(data.on(&other, "analyst").unwrap().is_none());
+        // A table whose schema cannot be found is refused to every role.
+        let gone = ("lake".to_owned(), "sales".to_owned(), "gone".to_owned());
+        let refused = data.on(&gone, "reader").unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    }
+
+    #[test]
+    fn a_snapshot_not_compiled_refuses_every_table_with_a_policy() {
+        let grants = StoreGrants::new(Arc::new(NoObjects), MAX_AGE);
+        grants.replace(with_policies());
+        let orders = ("lake".to_owned(), "sales".to_owned(), "orders".to_owned());
+        let current = grants.current().unwrap();
+        assert_eq!(
+            current
+                .data_policies()
+                .on(&orders, "reader")
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+    }
+
+    /// An object catalog with no objects.
+    struct NoObjects;
+
+    #[async_trait]
+    impl LiveObjects for NoObjects {
+        async fn live(&self, _: &Securable) -> Result<Option<String>> {
+            Ok(None)
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 ``policy_store_user_roles()`` gives the gateway every user's direct role
 grants and whether the user is locked, so it can answer sign-in and
-``USE ROLE`` from the user store. Only the policy reader on the maintenance
+``USE ROLE`` from the user store. Only the policy reader on the engine
 login may call it; it returns no password material and moves no revision.
 """
 
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.metadata_pg
 OWNERSHIP = SecurityContext("nova-object-ownership", "NOVA_WORKER", principal_type="SERVICE")
 
 
-async def user_roles(fixture, actor=READER, workload="maintenance"):
+async def user_roles(fixture, actor=READER, workload="engine"):
     async with fixture.transaction(actor, workload) as connection:
         cursor = await connection.execute("SELECT * FROM nova_meta.policy_store_user_roles()")
         return await cursor.fetchall()
@@ -59,7 +59,7 @@ async def test_the_reader_gets_each_users_roles_and_lock(store) -> None:  # noqa
 
 async def test_only_the_policy_reader_calls_it(store) -> None:  # noqa: F811
     for actor, workload in ((ADMIN, "web"), (person("pat", "analyst"), "web"),
-                            (OWNERSHIP, "maintenance")):
+                            (OWNERSHIP, "engine"), (READER, "maintenance")):
         with pytest.raises(MetadataPermissionDenied):
             await user_roles(store, actor, workload)
     rows = await store.inspect(

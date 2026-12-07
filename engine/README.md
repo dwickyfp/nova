@@ -48,7 +48,7 @@ in one JSON file, kept outside Git with the deployment's other files:
       "stage_vendor": {"sts_endpoint": "https://sts.example", "access_key_id": "lakespace_stage_vendor",
                        "secret_key": {"file": "/run/lakespace/stage-vendor.secret"}}}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
-  "policy_store": {"db": "host=meta dbname=nova_control user=nova_meta_maintenance password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
+  "policy_store": {"db": "host=meta dbname=nova_control user=nova_meta_engine password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
                    "epoch": "<metadata epoch>", "reconcile_secs": 60},
   "pools": [{"name": "default", "max_concurrent": 16, "queue_len": 64, "queue_timeout_ms": 30000,
              "memory_bytes": 2147483648, "spill_bytes": 17179869184},
@@ -232,7 +232,7 @@ in one JSON file, kept outside Git with the deployment's other files:
 - `policy_store` (optional) is the LakeSpace policy store's object ownership
   ([POLICY_STORE.md](../docs/architecture/native-engine/POLICY_STORE.md)):
   `db` reaches the metadata database as the ownership service on the
-  `nova_meta_maintenance` login, with `sslmode=verify-full` and
+  gateway's own `nova_meta_engine` login (metadata 0080), with `sslmode=verify-full` and
   `sslrootcert`, and `epoch` is the deployment's active metadata epoch;
   the store refuses any other epoch, and ownership changes wait while it is
   in maintenance. With it, the gateway runs the ownership reconciler over

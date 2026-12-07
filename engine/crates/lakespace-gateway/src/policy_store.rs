@@ -10,7 +10,7 @@
 //!    out of the log (as `logging_is_private` checks), or nothing is sent;
 //! 2. the actor context is set for this transaction only: SERVICE principal
 //!    `nova-object-ownership`, the only actor 0066 lets read or change
-//!    ownership on the `nova_meta_maintenance` login, or the policy reader
+//!    ownership on the `nova_meta_engine` login (0080), or the policy reader
 //!    that 0068 to 0070 let read the store;
 //! 3. the shared deployment lock is taken and the deployment state must
 //!    carry this deployment's epoch and at least the schema version that
@@ -39,10 +39,12 @@ pub const IMPERSONATION_SCHEMA_VERSION: i64 = 70;
 pub const PRIVILEGES_SCHEMA_VERSION: i64 = 69;
 /// The schema version that lets the policy reader read users' roles.
 pub const USER_ROLES_SCHEMA_VERSION: i64 = 77;
-/// The schema version that lets the maintenance login transfer ownership.
+/// The schema version that lets the gateway's login transfer ownership.
 pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
 /// GRANT and REVOKE of privileges as the signed-in user (0078).
 pub const GRANT_SCHEMA_VERSION: i64 = 78;
+/// Row access and masking policies and their attachments (0079).
+pub const DATA_POLICIES_SCHEMA_VERSION: i64 = 79;
 
 /// The shared lock application transactions hold (`METADATA_DEPLOYMENT_LOCK`).
 const DEPLOYMENT_LOCK: i64 = 0x4E4F_5641_4D45_5441;
@@ -129,7 +131,7 @@ pub struct PgOwnership {
 
 impl PgOwnership {
     /// The store at `config` (libpq `key=value` settings for the
-    /// `nova_meta_maintenance` login, with `sslmode=verify-full` and
+    /// `nova_meta_engine` login, with `sslmode=verify-full` and
     /// `sslrootcert`, as every metadata connection) for deployment epoch
     /// `epoch`. Nothing connects until the first call.
     pub fn new(config: &str, epoch: &str) -> Result<Self> {
@@ -208,15 +210,81 @@ pub struct StoredGrant {
     pub grant_option: bool,
 }
 
+/// A row access or masking policy as the store holds it (0079): its
+/// `CREATE` statement, with its full name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDataPolicy {
+    pub name: String,
+    pub masking: bool,
+    pub definition: String,
+}
+
+/// Where a policy is attached: a table's row access policy (`column` is
+/// `None`) or a column's mask, with the columns its parameters read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAttachment {
+    pub table: (String, String, String),
+    pub column: Option<String>,
+    pub policy: String,
+    pub masking: bool,
+    pub bound: Vec<String>,
+}
+
 /// What the store held at one store revision: every role with the roles it
-/// inherits directly, every grant, and every unlocked user with the roles
-/// granted to it directly (a locked user is left out: it activates none).
+/// inherits directly, every grant, every unlocked user with the roles
+/// granted to it directly (a locked user is left out: it activates none),
+/// and the row access and masking policies with where they are attached.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StoredPrivileges {
     pub revision: i64,
     pub roles: Vec<(String, Vec<String>)>,
     pub grants: Vec<StoredGrant>,
     pub users: Vec<(String, Vec<String>)>,
+    pub policies: Vec<StoredDataPolicy>,
+    pub attachments: Vec<StoredAttachment>,
+}
+
+/// A name part as the engine reads it back unchanged: quoted.
+fn quoted(part: &str) -> String {
+    format!("\"{}\"", part.replace('"', "\"\""))
+}
+
+impl StoredPrivileges {
+    /// The policies and their attachments as statements the policy engine
+    /// loads ([`lakespace_policy::Governance::add_policies`]): each
+    /// policy's `CREATE`, then each attachment as `ALTER TABLE`.
+    pub fn policy_statements(&self) -> String {
+        let mut out = String::new();
+        for p in &self.policies {
+            out.push_str(&p.definition);
+            out.push_str(";\n");
+        }
+        for a in &self.attachments {
+            let table = [&a.table.0, &a.table.1, &a.table.2]
+                .map(|p| quoted(p))
+                .join(".");
+            let policy = a
+                .policy
+                .split('.')
+                .map(quoted)
+                .collect::<Vec<_>>()
+                .join(".");
+            match &a.column {
+                None => {
+                    let columns: Vec<String> = a.bound.iter().map(|c| quoted(c)).collect();
+                    out.push_str(&format!(
+                        "ALTER TABLE {table} ADD ROW ACCESS POLICY {policy} ON ({});\n",
+                        columns.join(", ")
+                    ));
+                }
+                Some(column) => out.push_str(&format!(
+                    "ALTER TABLE {table} ALTER COLUMN {} SET MASKING POLICY {policy};\n",
+                    quoted(column)
+                )),
+            }
+        }
+        out
+    }
 }
 
 impl PgPrivileges {
@@ -224,7 +292,12 @@ impl PgPrivileges {
     /// [`PgOwnership::new`]. Nothing connects until the first read.
     pub fn new(config: &str, epoch: &str) -> Result<Self> {
         Ok(PgPrivileges {
-            store: Store::new(config, epoch, READER_PRINCIPAL, USER_ROLES_SCHEMA_VERSION)?,
+            store: Store::new(
+                config,
+                epoch,
+                READER_PRINCIPAL,
+                DATA_POLICIES_SCHEMA_VERSION,
+            )?,
         })
     }
 
@@ -262,6 +335,16 @@ impl PgPrivileges {
                         )
                         .await
                         .map_err(pg)?;
+                    let policies = tx
+                        .query(
+                            "SELECT policy_name, policy_kind, definition, database_name, \
+                             schema_name, table_name, column_name, bound_columns, \
+                             store_revision \
+                             FROM nova_meta.policy_store_data_policies()",
+                            &[],
+                        )
+                        .await
+                        .map_err(pg)?;
                     let mut revisions = std::collections::BTreeSet::new();
                     let mut out = StoredPrivileges::default();
                     for r in &roles {
@@ -295,6 +378,34 @@ impl PgPrivileges {
                         }
                     }
                     out.users = by_user.into_iter().collect();
+                    for r in &policies {
+                        let name: String = r.try_get(0).map_err(|_| mismatch())?;
+                        let kind: String = r.try_get(1).map_err(|_| mismatch())?;
+                        let masking = kind == "masking";
+                        revisions.insert(r.try_get::<_, i64>(8).map_err(|_| mismatch())?);
+                        let database: Option<String> = r.try_get(3).map_err(|_| mismatch())?;
+                        match database {
+                            None => out.policies.push(StoredDataPolicy {
+                                name,
+                                masking,
+                                definition: r.try_get(2).map_err(|_| mismatch())?,
+                            }),
+                            Some(database) => {
+                                let column: String = r.try_get(6).map_err(|_| mismatch())?;
+                                out.attachments.push(StoredAttachment {
+                                    table: (
+                                        database,
+                                        r.try_get(4).map_err(|_| mismatch())?,
+                                        r.try_get(5).map_err(|_| mismatch())?,
+                                    ),
+                                    column: (!column.is_empty()).then_some(column),
+                                    policy: name,
+                                    masking,
+                                    bound: r.try_get(7).map_err(|_| mismatch())?,
+                                });
+                            }
+                        }
+                    }
                     // accountadmin always exists, so there is a revision.
                     let mut revisions = revisions.into_iter();
                     match (revisions.next(), revisions.next()) {
@@ -723,6 +834,37 @@ pub enum StoreTarget {
     },
 }
 
+/// A refused policy change, as the user reads it: the SQLSTATE decides.
+fn policy_refused(e: tokio_postgres::Error) -> LakeSpaceError {
+    match e.code() {
+        Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE => LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            "the active role cannot change row access or masking policies",
+        )
+        .with_hint("use an administrator role, such as ACCOUNTADMIN or SECURITYADMIN"),
+        Some(c) if *c == SqlState::DUPLICATE_OBJECT => LakeSpaceError::new(
+            ErrorCode::ObjectExists,
+            "the policy exists, or a policy is already attached there",
+        ),
+        Some(c) if *c == SqlState::UNDEFINED_OBJECT => {
+            LakeSpaceError::new(ErrorCode::ObjectNotFound, "the policy does not exist")
+        }
+        Some(c) if *c == SqlState::DEPENDENT_OBJECTS_STILL_EXIST => LakeSpaceError::new(
+            ErrorCode::DependentObjects,
+            "the policy is attached to a table; detach it first",
+        ),
+        Some(c)
+            if *c == SqlState::CHECK_VIOLATION || *c == SqlState::STRING_DATA_RIGHT_TRUNCATION =>
+        {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "the policy store does not hold this policy or name",
+            )
+        }
+        _ => pg(e),
+    }
+}
+
 /// A refused privilege change, as the user reads it: the SQLSTATE decides,
 /// never the store's message.
 fn change_refused(e: tokio_postgres::Error) -> LakeSpaceError {
@@ -825,6 +967,117 @@ impl PgPrivileges {
                         done.map_err(change_refused)?;
                     }
                     Ok(())
+                })
+            })
+            .await
+    }
+}
+
+impl PgPrivileges {
+    /// Records one change to a row access or masking policy, or to where
+    /// one is attached, as `actor`, in one transaction. The store's
+    /// functions (0079) check who may (an administrator role), bump the
+    /// store revision and audit the change. A missing policy on `IF EXISTS`
+    /// and a policy that exists on `IF NOT EXISTS` change nothing.
+    pub async fn change_policy(
+        &self,
+        change: &lakespace_sql::plan::policy::PolicyChange,
+        actor: &Actor,
+    ) -> Result<()> {
+        use lakespace_sql::plan::policy::PolicyChange;
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        let change = change.clone();
+        let kind = |masking: bool| if masking { "masking" } else { "row_access" };
+        self.store
+            .acting(true, &acting, DATA_POLICIES_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    let outcome: String = match &change {
+                        PolicyChange::Create {
+                            name,
+                            masking,
+                            definition,
+                            if_not_exists,
+                        } => tx
+                            .query_one(
+                                "SELECT nova_meta.create_data_policy($1, $2, $3, $4)",
+                                &[name, &kind(*masking), definition, if_not_exists],
+                            )
+                            .await
+                            .map_err(policy_refused)?
+                            .try_get(0)
+                            .map_err(|_| mismatch())?,
+                        PolicyChange::Drop { name, masking, .. } => tx
+                            .query_one(
+                                "SELECT nova_meta.drop_data_policy($1, $2)",
+                                &[name, &kind(*masking)],
+                            )
+                            .await
+                            .map_err(policy_refused)?
+                            .try_get(0)
+                            .map_err(|_| mismatch())?,
+                        PolicyChange::Attach {
+                            table,
+                            column,
+                            name,
+                            bound,
+                        } => tx
+                            .query_one(
+                                "SELECT nova_meta.attach_data_policy($1, $2, $3, $4, $5, $6, $7)",
+                                &[
+                                    &table.database,
+                                    &table.schema,
+                                    &table.table,
+                                    &column.clone().unwrap_or_default(),
+                                    &kind(column.is_some()),
+                                    name,
+                                    bound,
+                                ],
+                            )
+                            .await
+                            .map_err(policy_refused)?
+                            .try_get(0)
+                            .map_err(|_| mismatch())?,
+                        PolicyChange::Detach {
+                            table,
+                            column,
+                            name,
+                        } => tx
+                            .query_one(
+                                "SELECT nova_meta.detach_data_policy($1, $2, $3, $4, $5, $6)",
+                                &[
+                                    &table.database,
+                                    &table.schema,
+                                    &table.table,
+                                    &column.clone().unwrap_or_default(),
+                                    &kind(column.is_some()),
+                                    name,
+                                ],
+                            )
+                            .await
+                            .map_err(policy_refused)?
+                            .try_get(0)
+                            .map_err(|_| mismatch())?,
+                    };
+                    match (&change, outcome.as_str()) {
+                        (
+                            PolicyChange::Drop {
+                                if_exists: false, ..
+                            },
+                            "not_found",
+                        ) => Err(LakeSpaceError::new(
+                            ErrorCode::ObjectNotFound,
+                            "the policy does not exist",
+                        )),
+                        (PolicyChange::Detach { .. }, "not_attached") => Err(LakeSpaceError::new(
+                            ErrorCode::ObjectNotFound,
+                            "no such policy is attached there",
+                        )),
+                        _ => Ok(()),
+                    }
                 })
             })
             .await

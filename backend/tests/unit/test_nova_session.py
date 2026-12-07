@@ -771,13 +771,30 @@ async def test_the_task_worker_acts_as_a_feature_view_owner_for_its_scheduled_bu
     assert claims["act"] == {"sub": "alice", "role": "analyst", "work_ref": view}
 
 
+async def test_the_task_worker_acts_as_an_automation_owner_for_its_scheduled_run(
+    server, client, monkeypatch
+) -> None:
+    signer = Signer(server, monkeypatch)
+    engine = StandInEngine(server, client)
+    work = "automation:0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
+    async with engine.connect_as_service_principal(
+        "task_worker", "", purpose="task_worker_impersonation", role="TASK_ROLE",
+        acting_as=ActingAs("alice", "ANALYST", work),
+    ) as session:
+        assert (session.principal, session._role) == ("alice", "analyst")
+        # A long agent run signs in again as the same owner, role and automation.
+        assert session._reopen is not None
+    (claims,) = (_claims(assertion)[1] for assertion in signer.signed)
+    assert claims["act"] == {"sub": "alice", "role": "analyst", "work_ref": work}
+
+
 @pytest.mark.parametrize(
     ("principal", "purpose", "role", "acting_as", "reason"),
     [
         ("lakespace_stream_writer", "stream_writer", None, None, "its own role"),
         ("task_worker", "task_worker_impersonation", "TASK_ROLE", None, "task's owner"),
-        # Callers that record no role or work reference yet (Autopilot,
-        # automations, pipes, delegation) are refused, never defaulted.
+        # Callers that record no role or work reference are refused, never
+        # defaulted, and a work kind the gateway does not take is refused.
         ("task_worker", "task_worker_impersonation", "TASK_ROLE", ActingAs("alice"),
          "recorded role"),
         ("task_worker", "task_worker_impersonation", "TASK_ROLE",
@@ -785,7 +802,7 @@ async def test_the_task_worker_acts_as_a_feature_view_owner_for_its_scheduled_bu
         ("task_worker", "task_worker_impersonation", "TASK_ROLE",
          ActingAs("alice", work="task:42"), "recorded role"),
         ("task_worker", "task_worker_impersonation", "TASK_ROLE",
-         ActingAs("alice", "ANALYST", "automation:9"), "automation work"),
+         ActingAs("alice", "ANALYST", "pipe:9"), "pipe work"),
         # Only the task worker acts as an owner; the signer refuses another.
         ("other_worker", "task_worker_impersonation", "TASK_ROLE",
          ActingAs("alice", "ANALYST", "task:42"), "cannot sign in"),

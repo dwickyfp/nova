@@ -1,9 +1,9 @@
 //! The policy store's ownership client against PostgreSQL 17 with the
-//! LakeSpace metadata schema through migration 0071, activated for one epoch.
+//! LakeSpace metadata schema through migration 0080, activated for one epoch.
 //!
 //! Needs a prepared metadata database:
 //! - `LAKESPACE_POLICY_STORE_TEST_DSN`: libpq settings for the
-//!   `nova_meta_maintenance` login;
+//!   `nova_meta_engine` login;
 //! - `LAKESPACE_POLICY_STORE_TEST_ADMIN_DSN`: an administrator on the same
 //!   database, to switch maintenance and read what was written;
 //!   both with `sslmode=verify-full` and `sslrootcert`, as every metadata
@@ -503,7 +503,7 @@ async fn an_unreachable_policy_store_answers_no_owner_question() {
     assert_eq!(err.code, ErrorCode::StorageUnavailable);
 }
 
-/// `GRANT OWNERSHIP ON PIPE` through the maintenance login (0071): as the
+/// `GRANT OWNERSHIP ON PIPE` through the engine login (0071, 0080): as the
 /// signed-in user and active role, which 0066's `transfer_ownership`
 /// checks again, audited and bumping the store revision.
 #[tokio::test]
