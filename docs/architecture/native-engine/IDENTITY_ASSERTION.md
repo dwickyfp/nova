@@ -298,11 +298,11 @@ statements on the session is `backend/app/sql_frontend/engine/gateway.py`: it
 streams results batch by batch, reports gateway errors with their `lakespace-*`
 fields, and raises a separate error for an expired session so the caller can
 sign a new assertion. The Engine Port session on top of it is
-`backend/app/sql_frontend/engine/nova.py`: `open_nova_session` signs the
+`backend/app/sql_frontend/engine/lakespace.py`: `open_lakespace_session` signs the
 assertion and opens the gateway session, and `LakeSpaceSession` runs statements
 only as the asserted role and refuses any other role, since a role switch
-needs a new assertion. `NovaEngine` in the same module implements the port.
-`open_nova_session` folds the role name to lowercase before it signs, so
+needs a new assertion. `LakeSpaceEngine` in the same module implements the port.
+`open_lakespace_session` folds the role name to lowercase before it signs, so
 the Ranger role `ANALYST` is asserted as `analyst`, the name the migration
 gives it (decided 2026-12-01; no quoting, no case-preserving names).
 Its `connect_as_caller` signs for the caller's security context, passed as
@@ -330,14 +330,14 @@ LakeSpace the gateway's task runner loads a pipe as its owner. The scheduled tas
 logs in with the service account, activates and confirms its role, and
 impersonates the owner with `EXECUTE AS`. `adopt_authenticated` is refused
 until the W5 cutover. No product setting
-selects `NovaEngine`: the W2 end-to-end test
+selects `LakeSpaceEngine`: the W2 end-to-end test
 (`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
 test and runs Studio's and Dataviz's query path against the `lakespace-gateway`
 binary.
 A password sign-in against the LakeSpace user store reaches the same signer:
 `open_user_session` (`backend/app/modules/auth/user_store.py`) checks the
 signed-in user, the active role folded and among their stored roles, and no
-forced password change, then calls `open_nova_session`
+forced password change, then calls `open_lakespace_session`
 ([USER_STORE.md](USER_STORE.md)).
 
 ## Tests both sides run

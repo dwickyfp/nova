@@ -261,7 +261,7 @@ unquoted names in lowercase, and there is no case-preserving form):
   `analyst`, and so do the names in role grants, object grants and policy
   `CASE` branches. User names are written as Ranger has them.
 - The app folds the active role the same way where it signs the identity
-  assertion (`open_nova_session`), so a session asserts `analyst`. The policy
+  assertion (`open_lakespace_session`), so a session asserts `analyst`. The policy
   engine still compares names exactly.
 - Two Ranger roles that differ only in case would become one LakeSpace role. The
   tool refuses them before it writes a plan, with exit status 4 and an error

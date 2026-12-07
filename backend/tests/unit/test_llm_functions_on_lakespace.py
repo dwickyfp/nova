@@ -20,7 +20,7 @@ from psycopg.pq import TransactionStatus
 from app.modules.llm_functions import engine_api, registration_worker, service
 from app.modules.llm_functions.engine_api import ALIAS_OFF, PROVIDER_OFF
 from app.modules.llm_functions.registrations import FunctionRegistrationRepository
-from app.sql_frontend.engine.nova import NovaEngine
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 from app.sql_frontend.engine.starrocks import StarRocksEngine
 
 
@@ -32,7 +32,7 @@ def lakespace(monkeypatch):
 
 
 def test_only_the_lakespace_engine_serves_the_functions():
-    assert NovaEngine.serves_ai_functions is True
+    assert LakeSpaceEngine.serves_ai_functions is True
     assert StarRocksEngine.serves_ai_functions is False
 
 

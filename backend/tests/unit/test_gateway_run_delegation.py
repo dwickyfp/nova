@@ -40,7 +40,7 @@ from app.modules.task_orchestration.execution import NodeExecutionError
 from app.proxy import connection as connection_module
 from app.proxy.protocol import encode_packet
 from app.sql_frontend.engine.assertion import AssertionKey, sign_assertion
-from app.sql_frontend.engine.nova import EngineIdentityRefused
+from app.sql_frontend.engine.lakespace import EngineIdentityRefused
 from tests.unit.test_proxy_engine_login import (  # noqa: F401
     Refused,
     _error,

@@ -393,7 +393,7 @@ class TestNonTaskStatementsAreUnaffected:
             schema="default",
         )
         assert not result.success
-        assert "Nova sign-in" in (result.error or "")  # rebrand-r3f: keep (R3a message)
+        assert "LakeSpace sign-in" in (result.error or "")
         assert not engine.calls, "the engine must not receive SUBMIT TASK"
         assert tasks.tasks == {}, "SUBMIT TASK without a session must not save a task"
 

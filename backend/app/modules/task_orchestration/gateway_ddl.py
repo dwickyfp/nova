@@ -361,11 +361,11 @@ async def _drop(
     target: tuple[str, ...], *, user: dict[str, Any],
     database: str | None, schema: str | None,
 ) -> str:
-    from app.modules.task_orchestration.lowering import drop_nova_task
+    from app.modules.task_orchestration.lowering import drop_lakespace_task
 
     name, task_database, task_schema = task_scope(target, database, schema)
     qualified = f"{task_database}.{task_schema}.{name}"
-    if await drop_nova_task(name, task_database, task_schema, user) is None:
+    if await drop_lakespace_task(name, task_database, task_schema, user) is None:
         raise _not_found(qualified)
     return f"Task {qualified} dropped; its run history is kept"
 

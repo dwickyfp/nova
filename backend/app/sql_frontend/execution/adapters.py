@@ -40,9 +40,9 @@ from app.sql_frontend.planning.execution import (
     EngineSqlPlan,
     ExecuteTaskPayload,
     ForecastPayload,
+    LakeSpaceActionPlan,
     MaterializePayload,
     ModelPayload,
-    NovaActionPlan,
     PasswordPolicyPayload,
     PredictionPayload,
     SecurityPayload,
@@ -350,7 +350,7 @@ class FeatureAdapters:
         executor.register(PipePayload, self.pipe_statement)
         return executor
 
-    async def pipe_statement(self, plan: NovaActionPlan, context: ExecutionContext):
+    async def pipe_statement(self, plan: LakeSpaceActionPlan, context: ExecutionContext):
         """CREATE/ALTER/DROP PIPE, SHOW PIPES and DESC PIPE through the pipes service."""
         from app.modules.pipes.gateway import on_gateway
         from app.modules.pipes.sql import handle
@@ -364,8 +364,8 @@ class FeatureAdapters:
 
         return await handle(self, plan, context)
 
-    async def catalog(self, plan: NovaActionPlan, context: ExecutionContext) -> QueryResult:
-        """Run a Nova Catalog DDL statement through the catalog services.
+    async def catalog(self, plan: LakeSpaceActionPlan, context: ExecutionContext) -> QueryResult:
+        """Run a LakeSpace Catalog DDL statement through the catalog services.
 
         The services authorize (security-admin role), audit, and resolve any
         connection credential only after that check; this adapter only maps the
@@ -473,7 +473,7 @@ class FeatureAdapters:
             message = _redact_error_message(str(exc))
             return QueryResult(
                 error=message,
-                # A connection or catalog request Nova refused (unknown name,
+                # A connection or catalog request LakeSpace refused (unknown name,
                 # invalid endpoint, not permitted) versus a failure while running.
                 error_code="catalog_error" if isinstance(exc, CatalogError) else "execution_error",
                 elapsed_ms=round((time.monotonic() - start) * 1000, 2),
@@ -489,7 +489,7 @@ class FeatureAdapters:
             executed_sql=parsed.normalized_sql,
         )
 
-    async def stream_statement(self, plan: NovaActionPlan, context: ExecutionContext):
+    async def stream_statement(self, plan: LakeSpaceActionPlan, context: ExecutionContext):
         """CREATE / DROP / DESCRIBE / SHOW STREAM(S) through the Streams service."""
         from app.modules.streams.schemas import StreamError, StreamMode
         from app.modules.streams.service import StreamCaller, stream_service
@@ -502,7 +502,7 @@ class FeatureAdapters:
         source = context.statements[payload.source_key].parsed
 
         async def engine(sql: str) -> str | None:
-            # A privilege proof on the caller's own session; never through Nova SQL.
+            # A privilege proof on the caller's own session; never through LakeSpace SQL.
             return (await stream_sql.as_caller(self, context, sql, 1)).error
 
         caller = StreamCaller(context.username, context.role,
@@ -672,7 +672,7 @@ class FeatureAdapters:
     def _handler(self, method: Callable[..., Awaitable[QueryResult]]) -> ActionHandler:
         parameters = inspect.signature(method).parameters
 
-        async def handle(plan: NovaActionPlan, context: ExecutionContext) -> QueryResult:
+        async def handle(plan: LakeSpaceActionPlan, context: ExecutionContext) -> QueryResult:
             if hasattr(plan.payload, "definition") and plan.payload.definition is None:
                 raise SemanticError("Action payload requires a validated definition")
             statement = context.statements[plan.payload.source_key]
@@ -692,7 +692,7 @@ class FeatureAdapters:
         return handle
 
     async def execute_engine(self, plan: EngineSqlPlan, context: ExecutionContext) -> QueryResult:
-        """Run a native statement, after Nova Streams had its say.
+        """Run a native statement, after LakeSpace Streams had its say.
 
         A statement that reads a Stream, calls ``SYSTEM$STREAM_HAS_DATA``, or
         writes a table that has Streams is handled by ``app.modules.streams.sql``
@@ -727,7 +727,7 @@ class FeatureAdapters:
     ) -> QueryResult:
         """Execute ``plan`` on the engine as the caller.
 
-        ``sql_override`` is a statement Nova rewrote (a Stream relation inlined
+        ``sql_override`` is a statement LakeSpace rewrote (a Stream relation inlined
         as typed rows). It is executed as given; the audit records the
         caller's statement, not the inlined rows.
         """
@@ -1048,7 +1048,7 @@ class FeatureAdapters:
         connection: asyncmy.Connection | None = None,
         security_context_version: int = 1,
     ) -> QueryResult:
-        """Execute Nova CREATE ML_MODEL DDL through the ML engine."""
+        """Execute LakeSpace CREATE ML_MODEL DDL through the ML engine."""
         start = time.monotonic()
         try:
             if connection is not None and not encrypted_password:
@@ -1175,7 +1175,7 @@ class FeatureAdapters:
         validated_frontend=None,
         security_context_version: int = 1,
     ) -> QueryResult:
-        """Execute Nova ``ML_PREDICT`` as one columnar, vectorized batch."""
+        """Execute LakeSpace ``ML_PREDICT`` as one columnar, vectorized batch."""
         start = time.monotonic()
         alias = (
             validated_frontend.alias
@@ -1355,11 +1355,11 @@ class FeatureAdapters:
             raise
 
     async def task_statement(
-        self, plan: NovaActionPlan, context: ExecutionContext
+        self, plan: LakeSpaceActionPlan, context: ExecutionContext
     ) -> QueryResult:
-        """ALTER TASK RESUME/SUSPEND, SHOW TASKS and DESCRIBE TASK on Nova tasks.
+        """ALTER TASK RESUME/SUSPEND, SHOW TASKS and DESCRIBE TASK on LakeSpace tasks.
 
-        ``ALTER TASK`` on a name that is not a Nova task goes to the engine
+        ``ALTER TASK`` on a name that is not a LakeSpace task goes to the engine
         unchanged (its own ``SUBMIT TASK`` templates), as before.
         """
         from app.modules.task_orchestration.lowering import set_task_lifecycle
@@ -1392,7 +1392,7 @@ class FeatureAdapters:
                     name_node = parsed.statement_context.novaQualifiedTaskName()
                     if name_node is not None and name_node.getText().count(".") >= 2:
                         # Engine tasks are named db.task at most; a schema in
-                        # the name means a Nova task the role does not have.
+                        # the name means a LakeSpace task the role does not have.
                         raise TaskLoweringError(
                             f"Task {payload.name} does not exist or is not owned by your role"
                         )
@@ -1423,14 +1423,14 @@ class FeatureAdapters:
             original_sql=parsed.original_sql, executed_sql=parsed.normalized_sql,
         )
 
-    async def drop_task(self, plan: NovaActionPlan, context: ExecutionContext) -> QueryResult:
-        """``DROP TASK``: a Nova task by its scoped name, else the engine's task.
+    async def drop_task(self, plan: LakeSpaceActionPlan, context: ExecutionContext) -> QueryResult:
+        """``DROP TASK``: a LakeSpace task by its scoped name, else the engine's task.
 
-        Nova tasks (``CREATE TASK``) live in ``CONFIG_TASK*`` and the engine has
+        LakeSpace tasks (``CREATE TASK``) live in ``CONFIG_TASK*`` and the engine has
         never seen them; any other name is the engine's own ``SUBMIT TASK``
         template and the statement is forwarded unchanged, as before.
         """
-        from app.modules.task_orchestration.lowering import drop_nova_task
+        from app.modules.task_orchestration.lowering import drop_lakespace_task
 
         if not isinstance(plan.payload, DropTaskPayload):
             raise SemanticError("DROP TASK requires a typed payload")
@@ -1452,7 +1452,9 @@ class FeatureAdapters:
         )
         qualified = ".".join(p for p in (payload.database, payload.schema, payload.name) if p)
         try:
-            dropped = await drop_nova_task(payload.name, payload.database, payload.schema, user)
+            dropped = await drop_lakespace_task(
+                payload.name, payload.database, payload.schema, user
+            )
         except TaskLoweringError as exc:
             elapsed = round((time.monotonic() - start) * 1000, 2)
             await self._audit(**audit, object_name=qualified, status="ERROR",
@@ -1479,7 +1481,7 @@ class FeatureAdapters:
             elapsed_ms=elapsed,
             original_sql=parsed.original_sql,
             executed_sql=parsed.normalized_sql,
-            warnings=["DROP TASK removed a Nova task; its run history is kept."],
+            warnings=["DROP TASK removed a LakeSpace task; its run history is kept."],
         )
 
     async def _execute_execute_task(
@@ -1524,7 +1526,7 @@ class FeatureAdapters:
                 raise HTTPException(
                     400, "EXECUTE TASK needs a database: select one, or name database.schema.task"
                 )
-            # A manual run executes under the caller's Nova session, which the
+            # A manual run executes under the caller's LakeSpace session, which the
             # worker reads back. A MySQL client connection has none, so a run
             # queued from it could never start.
             from app.core.redis import session_store
@@ -1533,7 +1535,7 @@ class FeatureAdapters:
             if not session or session.get("username") != username:
                 raise HTTPException(
                     403,
-                    "EXECUTE TASK runs under your Nova sign-in; run it from a Workspace "
+                    "EXECUTE TASK runs under your LakeSpace sign-in; run it from a Workspace "
                     "or the Tasks page",
                 )
             graph_id = await resolve_execute_target(
@@ -1574,15 +1576,15 @@ class FeatureAdapters:
         parsed_frontend=None,
         validated_frontend=None,
     ) -> QueryResult:
-        """Lower Nova ``CREATE TASK`` (and ``SUBMIT TASK``) to ``CONFIG_TASK*`` metadata.
+        """Lower LakeSpace ``CREATE TASK`` (and ``SUBMIT TASK``) to ``CONFIG_TASK*`` metadata.
 
         ``SUBMIT TASK`` without a schedule is ``CREATE TASK`` followed by one
         ``EXECUTE TASK`` as the caller: the run is queued under the caller's
-        Nova session and active role (the task's owner role), and the result
+        LakeSpace session and active role (the task's owner role), and the result
         names the task and the run.
 
         The raw statement is **never** executed: it is parsed, validated, and
-        written to Nova's own metadata tables. The engine statement for a node
+        written to LakeSpace's own metadata tables. The engine statement for a node
         is produced later by the worker via ``execution.build_submit_task`` on
         the owner's connection (delegate-first, design D9.4).
 
@@ -1596,7 +1598,7 @@ class FeatureAdapters:
             timezone = await self._task_repository.get_engine_timezone()
             if not timezone:
                 raise TaskLoweringError(
-                    "Nova cannot determine the server time zone, so the task was not "
+                    "LakeSpace cannot determine the server time zone, so the task was not "
                     "saved. Try again in a moment."
                 )
             task = validated_frontend or parse_create_task(
@@ -1620,14 +1622,14 @@ class FeatureAdapters:
                     + " needs a database: select one, or name the task database.task"
                 )
             if task.run_once:
-                # The run is queued under the caller's Nova session; a MySQL
+                # The run is queued under the caller's LakeSpace session; a MySQL
                 # client connection has none, so refuse before saving anything.
                 from app.core.redis import session_store
 
                 session = await session_store.get(session_id) if session_id else None
                 if not session or session.get("username") != username:
                     raise TaskLoweringError(
-                        "SUBMIT TASK runs under your Nova sign-in; run it from a Workspace"
+                        "SUBMIT TASK runs under your LakeSpace sign-in; run it from a Workspace"
                     )
             persisted = await persist_lowered_task(task, created_by=username, owner_role=role)
             if task.run_once:
@@ -1686,7 +1688,7 @@ class FeatureAdapters:
                 original_sql=sql,
                 # The raw CREATE TASK is metadata, not the executed SQL; the run
                 # statement is built per node at execution time. Surfacing the
-                # normalized statement here is honest about what Nova did with it
+                # normalized statement here is honest about what LakeSpace did with it
                 # and never implies the engine saw it.
                 executed_sql=normalized_sql,
                 warnings=[TASK_SAVED_NOTE],
@@ -1709,7 +1711,7 @@ class FeatureAdapters:
                 database_name=database,
                 schema_name=schema,
             )
-            # Return, rather than raise, so the Nova-surface validation message
+            # Return, rather than raise, so the LakeSpace-surface validation message
             # reaches the worksheet as an explicit failure instead of being lost
             # behind a generic engine error.
             return QueryResult(
@@ -1786,7 +1788,7 @@ class FeatureAdapters:
             original_sql=sql,
             executed_sql=normalized_sql,
             warnings=[
-                f"SUBMIT TASK saved the Nova task {qualified} and queued one run as {role}. "
+                f"SUBMIT TASK saved the LakeSpace task {qualified} and queued one run as {role}. "
                 f"Follow it with DESCRIBE TASK {qualified} or on the Tasks page; remove it "
                 f"with DROP TASK {qualified}."
             ],
@@ -1809,7 +1811,7 @@ class FeatureAdapters:
     ) -> QueryResult:
         """Record the first-login password-change flag for a user.
 
-        The statement is Nova metadata: StarRocks has no such attribute, so it is
+        The statement is LakeSpace metadata: StarRocks has no such attribute, so it is
         parsed here and written to the preference metadata as the caller's actor
         (PostgreSQL also requires the active administration role); the engine
         never sees it. Only the flag is stored — no password.
@@ -1912,7 +1914,9 @@ class FeatureAdapters:
     ) -> tuple[dict[str, str], list[str] | None]:
         return await self.stage_runtime()._detect_csv_params(parsed, stage_configs)
 
-    async def materialize(self, plan: NovaActionPlan, context: ExecutionContext) -> QueryResult:
+    async def materialize(
+        self, plan: LakeSpaceActionPlan, context: ExecutionContext
+    ) -> QueryResult:
         parsed_frontend = context.statements[plan.payload.source_key].parsed
         sql, normalized_sql = parsed_frontend.original_sql, parsed_frontend.normalized_sql
         username, encrypted_password = context.username, context.encrypted_password
@@ -1976,7 +1980,7 @@ class FeatureAdapters:
             )
             raise
 
-    async def security(self, plan: NovaActionPlan, context: ExecutionContext) -> QueryResult:
+    async def security(self, plan: LakeSpaceActionPlan, context: ExecutionContext) -> QueryResult:
         from app.modules.access_control.security_context import require_security_context
         from app.sql_frontend.security import SecurityOperation, execute_security_operation
 

@@ -81,7 +81,7 @@ async def test_create_is_planned_as_a_credential_free_nova_action():
         (CREATE.replace(', "kafka_topic" = "orders"', ""), "kafka_topic"),
         (
             CREATE.replace('"kafka_connection" = "events", ', ""),
-            "names a Nova Kafka connection",  # rebrand-r3f: keep (R3a message)
+            "names a LakeSpace Kafka connection",
         ),
         (CREATE.replace('"format" = "csv"', '"format" = "parquet"'), "csv, json or avro"),
         (CREATE.replace("ON orders", "ON other.orders"), "ON names a table"),

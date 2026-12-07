@@ -1,4 +1,4 @@
-"""Typed literals Nova accepts but the engine spells differently.
+"""Typed literals LakeSpace accepts but the engine spells differently.
 
 ``TIMESTAMP '2026-01-01 10:00:00'`` is standard SQL and what DuckDB's MySQL
 scanner sends when it pushes a timestamp down; StarRocks only has

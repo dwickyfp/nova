@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 
-from tests.benchmark.nova_session import principal, sign_in
+from tests.benchmark.lakespace_session import principal, sign_in
 from tests.benchmark.ontology_isolation.seed import STATE
 
 #: (agent, question, the concept it must use, words from the other meaning that must not appear)

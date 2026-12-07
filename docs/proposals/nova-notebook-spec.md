@@ -542,7 +542,7 @@ import duckdb
 duckdb.sql('SELECT 1 AS ready').show()
 ```
 
-There is NO required `NovaSession.builder`, `nova.connect`, user-entered database password, or per-notebook manual `ATTACH` step.
+There is NO required `LakeSpaceSession.builder`, `nova.connect`, user-entered database password, or per-notebook manual `ATTACH` step.
 
 Internally an **OpenSandbox runtime session still exists**, with immutable user/workspace identity, runtime ID, kernel context, and Nova authorization context. This is hidden from the user but enforced server-side.
 

@@ -19,7 +19,7 @@ from app.sql_frontend.planning.execution import (
     Atomicity,
     CompositePlan,
     EngineSqlPlan,
-    NovaActionPlan,
+    LakeSpaceActionPlan,
 )
 from app.sql_frontend.planning.planner import SQLPlanner
 from app.sql_frontend.planning.registry import PlannerRegistry
@@ -159,7 +159,7 @@ async def test_task_password_and_model_are_actions_and_planning_is_pure(monkeypa
         "CREATE ML_MODEL m TYPE=REGRESSION TARGET='y' INPUT=(SELECT x,y FROM t)",
     ]:
         plan = await SQLPlanner().plan(statement(sql), PlanningContext())
-        assert isinstance(plan, NovaActionPlan)
+        assert isinstance(plan, LakeSpaceActionPlan)
     sink.assert_not_called()
 
 

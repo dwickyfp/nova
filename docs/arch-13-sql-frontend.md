@@ -157,7 +157,7 @@ engine object rather than resolving it either way.
 `LogicalPlan` carries the statement and analysis. Lowering produces one of:
 
 - `EngineSqlPlan`: a safe SQL template, effects and unresolved stage descriptors.
-- `NovaActionPlan`: a typed operation payload, effects and a private source key.
+- `LakeSpaceActionPlan`: a typed operation payload, effects and a private source key.
 - `CompositePlan`: ordered steps whose effects and confirmation requirements
   are the union of their children.
 

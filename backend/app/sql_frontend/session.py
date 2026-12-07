@@ -24,7 +24,7 @@ from typing import Any
 
 from app.sql_frontend.errors import CapabilityUnsupportedError
 
-#: A user-variable name Nova keeps between runs (also the read-back alias).
+#: A user-variable name LakeSpace keeps between runs (also the read-back alias).
 USER_VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]{0,63}")
 
 GLOBAL_AND_SESSION_MIXED = (

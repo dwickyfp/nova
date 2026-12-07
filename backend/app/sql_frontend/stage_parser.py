@@ -244,7 +244,7 @@ def _build_reference(
 
     The file/directory split is the translator's contract (``path_parts`` +
     ``file_name`` feed ``build_s3_path``), so it is computed here once for both
-    the ANTLR4 path and the Nova-surface token path.
+    the ANTLR4 path and the LakeSpace-surface token path.
 
     A trailing ``*`` (a glob segment) is a *directory* marker, not a file: the
     reference names every file under a prefix. Treating ``*`` as the last part

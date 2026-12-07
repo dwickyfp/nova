@@ -40,7 +40,7 @@ from app.modules.users.lakespace_users import LakeSpaceUserAdmin
 from app.modules.users.schemas import RolePrivilegeChange, UserCreate
 from app.sql_frontend.engine import selection, starrocks
 from app.sql_frontend.engine.gateway import GatewayClient
-from app.sql_frontend.engine.nova import NovaEngine
+from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
 
@@ -119,7 +119,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
     await seed.on_database(store, database, "accountadmin", "USAGE", "CREATE SCHEMA")
     async with AsyncExitStack() as cleanup:
         address = cleanup.enter_context(running_gateway(config, tmp_path, gateway_audit))
-        engine = NovaEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
+        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY,
                             system=starrocks.StarRocksEngine())
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         run = m._gateway(m._actor(ADMIN.principal))

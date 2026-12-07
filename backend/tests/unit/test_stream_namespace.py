@@ -9,7 +9,7 @@ from app.sql_frontend.ast.statements import NativeStatement, StreamStatement
 from app.sql_frontend.context import PlanningContext
 from app.sql_frontend.errors import SQLFrontendError
 from app.sql_frontend.parser import parse_statement
-from app.sql_frontend.planning.execution import NovaActionPlan
+from app.sql_frontend.planning.execution import LakeSpaceActionPlan
 from app.sql_frontend.planning.planner import SQLPlanner
 from app.sql_frontend.streams import parse_stream_name
 
@@ -61,7 +61,7 @@ async def test_typed_planning_freezes_scope_without_io(sql, operation, name):
     binder = AsyncMock(side_effect=AssertionError("planning requested I/O"))
     context = PlanningContext(database="session", binder=binder)
     plan = await SQLPlanner().plan(statement, context, source_key=7)
-    assert isinstance(plan, NovaActionPlan)
+    assert isinstance(plan, LakeSpaceActionPlan)
     assert plan.payload.source_key == 7
     assert plan.payload.operation == operation
     if operation != "list":

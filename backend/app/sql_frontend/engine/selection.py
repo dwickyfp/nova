@@ -1,7 +1,7 @@
 """Which engine this process runs governed SQL on (``current_engine()``).
 
 ``LAKESPACE_ENGINE`` names it. ``starrocks`` is the default until the W5 cutover.
-``nova`` builds ``NovaEngine`` over the Rust gateway and fails closed when its
+``nova`` builds ``LakeSpaceEngine`` over the Rust gateway and fails closed when its
 configuration is incomplete. The first call, which every process makes at
 startup, raises ``EngineConfigurationError`` for a missing gateway location,
 plain ``grpc://`` to a host that is not loopback or an unreadable CA file,
@@ -9,7 +9,7 @@ and ``MissingSecretError`` for a missing or invalid assertion key. Nothing
 falls back to StarRocks. A process that still sets a ``NOVA_GATEWAY_*``
 variable, renamed ``LAKESPACE_GATEWAY_*`` in rebrand R1, refuses to start.
 
-Nova's own control metadata (``admin`` purposes) stays on StarRocks under
+LakeSpace's own control metadata (``admin`` purposes) stays on StarRocks under
 either setting until each domain's verified cutover.
 """
 
@@ -52,7 +52,7 @@ def gateway_location(location: str) -> str:
     """``location`` checked: ``grpc+tls`` anywhere, plain ``grpc`` on loopback only."""
     if not location:
         raise EngineConfigurationError(
-            "LAKESPACE_GATEWAY_LOCATION is required for the Nova engine"
+            "LAKESPACE_GATEWAY_LOCATION is required for the LakeSpace engine"
         )
     try:
         parts = urlsplit(location)
@@ -99,7 +99,7 @@ def build_engine(settings: Settings) -> Engine:
         return StarRocksEngine()
     from app.sql_frontend.engine.assertion import load_assertion_key
     from app.sql_frontend.engine.gateway import GatewayClient
-    from app.sql_frontend.engine.nova import NovaEngine
+    from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
     location = gateway_location(settings.LAKESPACE_GATEWAY_LOCATION)
     # Raises MissingSecretError, naming the setting, for a missing or bad key.
@@ -112,7 +112,7 @@ def build_engine(settings: Settings) -> Engine:
         tls_root_certs=_tls_root_certs(settings.LAKESPACE_GATEWAY_TLS_ROOT_CERTS),
         timeout_seconds=settings.LAKESPACE_GATEWAY_TIMEOUT_SECONDS,
     )
-    return NovaEngine(client, key, system=StarRocksEngine())
+    return LakeSpaceEngine(client, key, system=StarRocksEngine())
 
 
 def current_engine() -> Engine:

@@ -1,7 +1,7 @@
 """Broker Load from a stage: ``LOAD LABEL ... (DATA INFILE("@stage/...") ...)``.
 
 The engine form names storage URLs and puts credentials in ``WITH BROKER``.
-In Nova every file path is a stage path written as a string, for example
+In LakeSpace every file path is a stage path written as a string, for example
 ``"@raw_files/sales/2026-*.csv"``, and the stage supplies the location and the
 credentials:
 
@@ -164,7 +164,7 @@ def broker_load_targets(parsed: ParsedStatement) -> tuple[LoadTarget, ...]:
         return ()
     if root.resource is not None:
         raise SemanticError(
-            "LOAD ... WITH RESOURCE (Spark Load) is not available in Nova. "
+            "LOAD ... WITH RESOURCE (Spark Load) is not available in LakeSpace. "
             "Use WITH BROKER and stage paths: the engine reads the files itself"
         )
     if root.system is not None:
@@ -186,7 +186,7 @@ def broker_load_targets(parsed: ParsedStatement) -> tuple[LoadTarget, ...]:
         if desc.srcTableName is not None:
             raise SemanticError(
                 "DATA FROM TABLE loads from a Hive table through Spark Load and is not "
-                "available in Nova. Load files with DATA INFILE(\"@stage/...\")"
+                "available in LakeSpace. Load files with DATA INFILE(\"@stage/...\")"
             )
         for literal in desc.srcFiles.string():
             qualifier, segments, is_directory, path = _path(literal)

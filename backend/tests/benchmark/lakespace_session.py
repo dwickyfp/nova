@@ -45,7 +45,7 @@ def principal(name: str = "admin") -> Principal:
 
 
 @dataclass
-class NovaSession:
+class LakeSpaceSession:
     """A signed-in LakeSpace session."""
 
     api: str
@@ -61,7 +61,7 @@ async def sign_in(
     who: Principal,
     *,
     api: str = os.environ.get("LAKESPACE_API", "http://127.0.0.1:8000/api/v1"),
-) -> NovaSession:
+) -> LakeSpaceSession:
     async with httpx.AsyncClient(base_url=api, timeout=60) as client:
         login = await client.post(
             "/auth/login", json={"username": who.username, "password": who.password}
@@ -76,4 +76,4 @@ async def sign_in(
         if role and body.get("active_role") != role:
             switched = await client.post("/auth/switch-role", json={"role": role}, headers=headers)
             switched.raise_for_status()
-    return NovaSession(api=api, token=token)
+    return LakeSpaceSession(api=api, token=token)

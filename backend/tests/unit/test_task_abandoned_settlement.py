@@ -413,25 +413,25 @@ class TestDropTaskWaitsOnlyForLiveRuns:
     OWNER = {"username": "nova_admin", "active_role": "ACCOUNTADMIN"}
 
     async def test_a_run_held_by_an_expired_abandoned_step_does_not_block(self, repo):
-        from app.modules.task_orchestration.lowering import drop_nova_task
+        from app.modules.task_orchestration.lowering import drop_lakespace_task
 
         task_id = next(iter(repo.tasks))
         repo.abandoned_node(task_id)
-        dropped = await drop_nova_task("py_summary", "QA", "default", self.OWNER)
+        dropped = await drop_lakespace_task("py_summary", "QA", "default", self.OWNER)
         assert dropped is not None and repo.deleted == [task_id]
 
     async def test_an_unconfirmed_step_refuses_with_the_settle_time(self, repo):
-        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_nova_task
+        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_lakespace_task
 
         task_id = next(iter(repo.tasks))
         repo.abandoned_node(task_id, heartbeat_at=datetime.now(UTC))
         refusal = r"not confirmed yet; LakeSpace ends that run by .* UTC"
         with pytest.raises(TaskLoweringError, match=refusal):
-            await drop_nova_task("py_summary", "QA", "default", self.OWNER)
+            await drop_lakespace_task("py_summary", "QA", "default", self.OWNER)
         assert repo.deleted == []
 
     async def test_a_genuinely_running_run_refuses(self, repo):
-        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_nova_task
+        from app.modules.task_orchestration.lowering import TaskLoweringError, drop_lakespace_task
 
         task_id = next(iter(repo.tasks))
         repo.task_runs["live"] = {
@@ -439,7 +439,7 @@ class TestDropTaskWaitsOnlyForLiveRuns:
             "state": "running",
         }
         with pytest.raises(TaskLoweringError, match="has a run in progress"):
-            await drop_nova_task("py_summary", "QA", "default", self.OWNER)
+            await drop_lakespace_task("py_summary", "QA", "default", self.OWNER)
         assert repo.deleted == []
 
 

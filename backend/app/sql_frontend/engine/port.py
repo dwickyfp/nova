@@ -1,4 +1,4 @@
-"""The Engine Port: the boundary between Nova's Python app and its SQL engine.
+"""The Engine Port: the boundary between LakeSpace's Python app and its SQL engine.
 
 ADR-001 (docs/architecture/native-engine/ADR-001-engine-strategy.md) keeps the
 app, Studio and Dataviz in Python and moves the engine and SQL layer to Rust
@@ -17,7 +17,7 @@ Identity rules from the root contract hold at this boundary:
 * credentials pass through and are never kept on the session or in results.
 
 StarRocks (``app.sql_frontend.engine.starrocks``) is the default
-implementation and Nova (``app.sql_frontend.engine.nova``) the other;
+implementation and LakeSpace (``app.sql_frontend.engine.lakespace``) the other;
 ``LAKESPACE_ENGINE`` selects one per deployment (``selection.py``).
 """
 
@@ -119,7 +119,7 @@ class AnalysisUnavailable(RuntimeError):
 class EngineCursor(Protocol):
     """The narrow cursor surface owners use on a caller's session.
 
-    DB-API shaped so existing owners keep their statement flow. A Nova engine
+    DB-API shaped so existing owners keep their statement flow. A LakeSpace engine
     implementation provides the same surface over its own protocol.
     """
 
@@ -300,7 +300,7 @@ class EngineAdmin(Protocol):
 
 
 class Engine(Protocol):
-    """The SQL engine Nova runs governed user SQL on."""
+    """The SQL engine LakeSpace runs governed user SQL on."""
 
     @property
     def name(self) -> str: ...
@@ -365,7 +365,7 @@ class Engine(Protocol):
         role: str | None = None,
         acting_as: ActingAs | None = None,
     ) -> AbstractAsyncContextManager[EngineSession]:
-        """A session as one of Nova's own service principals, for ``purpose``.
+        """A session as one of LakeSpace's own service principals, for ``purpose``.
 
         ``role`` is the service's own role. With ``acting_as`` (the task
         worker only) the session runs as that owner for that work. An engine

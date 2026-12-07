@@ -44,7 +44,7 @@ class StreamStatement(Statement):
 
 @dataclass(frozen=True, slots=True)
 class CatalogStatement(Statement):
-    """A Nova Catalog DDL statement (connections, foreign catalogs, refresh)."""
+    """A LakeSpace Catalog DDL statement (connections, foreign catalogs, refresh)."""
 
     operation: str
     name: str | None = None
@@ -75,12 +75,12 @@ class ExecuteTaskStatement(Statement):
 
 @dataclass(frozen=True, slots=True)
 class TaskLifecycleStatement(Statement):
-    """ALTER TASK, SHOW TASKS or DESCRIBE TASK: Nova tasks first, else the engine's."""
+    """ALTER TASK, SHOW TASKS or DESCRIBE TASK: LakeSpace tasks first, else the engine's."""
 
 
 @dataclass(frozen=True, slots=True)
 class DropTaskStatement(Statement):
-    """A Nova task when one has this name, otherwise the engine's own DROP TASK."""
+    """A LakeSpace task when one has this name, otherwise the engine's own DROP TASK."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +148,7 @@ class MergeStatement(Statement):
 
 @dataclass(frozen=True, slots=True)
 class PipeStatement(Statement):
-    """``CREATE``/``ALTER``/``DROP PIPE``, ``SHOW PIPES`` or ``DESC PIPE``: a Nova pipe.
+    """``CREATE``/``ALTER``/``DROP PIPE``, ``SHOW PIPES`` or ``DESC PIPE``: a LakeSpace pipe.
 
     ``operation`` is ``create``, ``drop``, ``alter``, ``show`` or ``describe``.
     """
