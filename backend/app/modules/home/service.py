@@ -95,7 +95,7 @@ async def _query_count(
 async def _rows_scanned(user: dict, window: tuple[datetime, datetime]) -> int | None:
     """Rows the caller's statements scanned in ``window``, or None when unknown.
 
-    Only the Nova engine records rows scanned per statement (its per-query
+    Only the LakeSpace engine records rows scanned per statement (its per-query
     statistics, ``rows_scanned``); the audit log and the StarRocks SQL protocol
     carry rows returned, which is a different measure, so it is never shown
     under this label. This build has no reader for those statistics, so the
