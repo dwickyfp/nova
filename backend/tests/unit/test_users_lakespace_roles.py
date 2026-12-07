@@ -9,6 +9,7 @@ shapes; a refusal keeps its own status.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -147,6 +148,17 @@ def lakespace_users(lakespace, monkeypatch):
     # Directory names and audit history come from metadata, left out here.
     monkeypatch.setattr(router, "_directory_fields", AsyncMock())
     monkeypatch.setattr(router, "_audit_fields", AsyncMock())
+    admin.transactions = []
+
+    @asynccontextmanager
+    async def transaction(actor, read_only=False):
+        admin.transactions.append({"actor": actor, "open": True})
+        try:
+            yield SimpleNamespace(connection=object(), actor=actor)
+        finally:
+            admin.transactions[-1]["open"] = False
+
+    monkeypatch.setattr(router, "metadata_transaction", transaction)
     return admin
 
 
@@ -187,3 +199,76 @@ async def test_user_refusals_keep_their_status(lakespace_users) -> None:
     with pytest.raises(HTTPException) as missing:
         await router.get_user_detail("nobody", host="%", user=ADMIN)
     assert missing.value.status_code == 404
+
+
+async def test_a_new_user_keeps_their_display_name_password_change_and_news(
+    lakespace_users, monkeypatch,
+) -> None:
+    from app.modules.users.schemas import UserCreate
+
+    written: list[tuple] = []
+
+    async def write_values(actor, owner, values):
+        assert lakespace_users.transactions[-1]["open"], "settings commit with the account"
+        written.append(("preference", owner, values))
+
+    async def set_news_enabled(username, *, enabled, actor):
+        assert lakespace_users.transactions[-1]["open"], "News commits with the account"
+        written.append(("news", username, enabled, actor["username"]))
+
+    monkeypatch.setattr(router, "write_values", write_values)
+    monkeypatch.setattr(router, "set_news_enabled", set_news_enabled)
+    body = UserCreate(username="ana", password="correct horse battery", display_name=" Ana ",
+                      require_password_change=True, news_enabled=True,
+                      default_role_mode="explicit", default_roles=["reader"])
+    assert (await router.create_user(body, user=ADMIN)).username == "ana"
+    assert lakespace_users.create.await_args.args[1].require_password_change is True
+    assert written == [("preference", "ana", {"studio.preferred_name": "Ana"}),
+                       ("news", "ana", True, "nova_admin")]
+    assert len(lakespace_users.transactions) == 1
+
+    # Nothing to set: no settings are written.
+    written.clear()
+    plain = UserCreate(username="bo", password="correct horse battery",
+                       default_role_mode="explicit", default_roles=["reader"])
+    await router.create_user(plain, user=ADMIN)
+    assert written == []
+
+
+async def test_a_failed_setting_fails_the_whole_creation(lakespace_users, monkeypatch) -> None:
+    from app.modules.users.schemas import UserCreate
+
+    monkeypatch.setattr(router, "set_news_enabled",
+                        AsyncMock(side_effect=RuntimeError("store unavailable")))
+    body = UserCreate(username="ana", password="correct horse battery", news_enabled=True,
+                      default_role_mode="explicit", default_roles=["reader"])
+    with pytest.raises(HTTPException) as refused:
+        await router.create_user(body, user=ADMIN)
+    assert refused.value.status_code == 400
+    assert "correct horse" not in str(refused.value.detail)
+
+
+@pytest.mark.parametrize("required", [True, False])
+async def test_the_user_store_records_the_password_change_choice(monkeypatch, required) -> None:
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.users import lakespace_users
+    from app.modules.users.schemas import UserCreate
+
+    repository = SimpleNamespace(create_user=AsyncMock(return_value={
+        "user_name": "ana", "roles": ["reader"], "default_role": "reader", "locked": False,
+        "has_password": True, "revision": 1, "must_change_password": required,
+    }))
+
+    @asynccontextmanager
+    async def transaction(actor, read_only=False):
+        yield SimpleNamespace(connection=object(), actor=actor)
+
+    monkeypatch.setattr(lakespace_users, "metadata_transaction", transaction)
+    monkeypatch.setattr(lakespace_users, "LakeSpaceUserRepository",
+                        lambda connection, actor: repository)
+    body = UserCreate(username="ana", password="correct horse battery",
+                      require_password_change=required,
+                      default_role_mode="explicit", default_roles=["reader"])
+    await lakespace_users.lakespace_user_admin.create(
+        SecurityContext(principal="nova_admin", active_role="accountadmin"), body)
+    assert repository.create_user.await_args.kwargs["must_change_password"] is required

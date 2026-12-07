@@ -22,6 +22,7 @@ from app.common.news_entitlement import (
     is_scheduled_execution_account,
     set_news_enabled,
 )
+from app.common.preference_store import write_values
 from app.core.config import settings
 from app.core.exceptions import ForbiddenSQLError, LakeSpaceException
 from app.core.metadata_db import MetadataOutcomeUnknown
@@ -61,6 +62,10 @@ ADMIN_ROLES = ("ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin")
 # `Depends(...)` in argument defaults (ruff B008).
 _admin = require_active_role(*ADMIN_ROLES)
 require_admin = Depends(_admin)
+
+
+#: The name LakeStudio greets a person by (the workspaces' preference key).
+PREFERRED_NAME = "studio.preferred_name"
 
 
 def _security(user: dict) -> SecurityContext:
@@ -167,8 +172,8 @@ async def _directory_fields(users: list[dict], actor: SecurityContext) -> None:
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
             "SELECT user_name,pref_value FROM nova_meta.config_user_preferences "
-            "WHERE pref_key='studio.preferred_name' AND NOT is_deleted AND user_name=ANY(%s)",
-            ([entry["username"] for entry in users],),
+            "WHERE pref_key=%s AND NOT is_deleted AND user_name=ANY(%s)",
+            (PREFERRED_NAME, [entry["username"] for entry in users]),
         )
         names = {row["user_name"]: row["pref_value"] for row in await cursor.fetchall()}
     services = {settings.WORKER_IMPERSONATION_USER, settings.STREAM_WRITER_USER} - {""}
@@ -207,8 +212,17 @@ async def list_users(user: dict = require_admin):
 
 @router.post("", response_model=UserResponse, status_code=201)
 async def create_user(body: UserCreate, user: dict = require_admin):
+    security = _security(user)
     try:
-        return UserResponse(**await lakespace_user_admin.create(_security(user), body))
+        # The account and its first settings commit together or not at all.
+        async with metadata_transaction(security):
+            created = await lakespace_user_admin.create(security, body)
+            if body.display_name.strip():
+                await write_values(security, body.username,
+                                   {PREFERRED_NAME: body.display_name.strip()})
+            if body.news_enabled:
+                await set_news_enabled(body.username, enabled=True, actor=user)
+        return UserResponse(**created)
     except (LakeSpaceException, PermissionError) as e:
         raise _refusal(e) from e
     except ValueError as e:
