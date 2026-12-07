@@ -346,6 +346,9 @@ pub struct MaintenanceScheduler {
     schema: String,
     lease_ttl: Duration,
     backoff: Backoff,
+    /// libpq settings the connection is made again from. Never printed.
+    config: String,
+    retry: std::sync::Mutex<crate::pg_connection::Backoff>,
 }
 
 impl fmt::Debug for MaintenanceScheduler {
@@ -361,21 +364,59 @@ impl MaintenanceScheduler {
     /// Connects as the engine's data-only login (libpq-style configuration).
     /// The schema is created by the owner login, never by this process.
     pub async fn connect(config: &str) -> Result<Self> {
-        let (client, connection) = tokio_postgres::connect(config, tokio_postgres::NoTls)
-            .await
-            .map_err(pg)?;
-        tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                log::warn!("maintenance scheduler connection closed: {e}");
-            }
-        });
-        client.batch_execute(SESSION_LIMITS).await.map_err(pg)?;
         Ok(Self {
-            client: Mutex::new(client),
+            client: Mutex::new(Self::dial(config).await?),
             schema: "nova_engine".into(),
             lease_ttl: DEFAULT_LEASE_TTL,
             backoff: Backoff::default(),
+            config: config.to_owned(),
+            retry: std::sync::Mutex::new(Default::default()),
         })
+    }
+
+    async fn dial(config: &str) -> Result<tokio_postgres::Client> {
+        let client = crate::pg_connection::dial(config, "maintenance scheduler")
+            .await
+            .map_err(pg)?;
+        client.batch_execute(SESSION_LIMITS).await.map_err(pg)?;
+        Ok(client)
+    }
+
+    /// The connection, made again first when the engine database closed it.
+    /// A failed reconnect is not tried again until its backoff passes.
+    async fn client(&self) -> Result<tokio::sync::MutexGuard<'_, tokio_postgres::Client>> {
+        let mut client = self.client.lock().await;
+        if !client.is_closed() {
+            return Ok(client);
+        }
+        let ready = self
+            .retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ready(std::time::Instant::now());
+        if !ready {
+            return Err(Error::new(
+                ErrorKind::Unexpected,
+                format!(
+                    "maintenance scheduler: {}",
+                    crate::pg_connection::Unavailable::Waiting
+                ),
+            ));
+        }
+        match Self::dial(&self.config).await {
+            Ok(fresh) => {
+                *client = fresh;
+                self.retry.lock().unwrap_or_else(|e| e.into_inner()).reset();
+                Ok(client)
+            }
+            Err(e) => {
+                self.retry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .failed(std::time::Instant::now());
+                Err(e)
+            }
+        }
     }
 
     pub fn with_lease_ttl(mut self, ttl: Duration) -> Self {
@@ -401,7 +442,7 @@ impl MaintenanceScheduler {
     /// `lock_timeout` ([`SESSION_LIMITS`]) and then fails as retryable.
     pub async fn set_pool(&self, pool: &str, max_running: i32) -> Result<()> {
         let s = &self.schema;
-        let c = self.client.lock().await;
+        let c = self.client().await?;
         let current: Option<i32> = c
             .query_opt(
                 &format!("SELECT max_running FROM {s}.maintenance_pools WHERE pool = $1"),
@@ -435,7 +476,7 @@ impl MaintenanceScheduler {
         let key = spec.key();
         let job_id = uuid::Uuid::now_v7().to_string();
         let delay = spec.delay.as_secs_f64();
-        let c = self.client.lock().await;
+        let c = self.client().await?;
         // A concurrent finish can close the open job between the two
         // statements; then the insert is tried again.
         for _ in 0..3 {
@@ -500,7 +541,7 @@ impl MaintenanceScheduler {
     pub async fn claim(&self, pool: &str, owner: &str) -> Result<Option<JobLease>> {
         let s = &self.schema;
         let ttl = self.lease_ttl.as_secs_f64();
-        let mut c = self.client.lock().await;
+        let mut c = self.client().await?;
         // A job of another pool can take a table's lease between the
         // candidate read and the update; that claim is then tried again.
         for _ in 0..5 {
@@ -597,9 +638,8 @@ impl MaintenanceScheduler {
     pub async fn heartbeat(&self, lease: &JobLease) -> Result<()> {
         let s = &self.schema;
         let n = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .execute(
                 &format!(
                     "UPDATE {s}.maintenance_jobs SET \
@@ -629,9 +669,8 @@ impl MaintenanceScheduler {
     ) -> Result<()> {
         let s = &self.schema;
         let n = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .execute(
                 &format!(
                     "UPDATE {s}.maintenance_jobs SET state = $3, lease_owner = NULL, \
@@ -696,9 +735,8 @@ impl MaintenanceScheduler {
     pub async fn release_hold(&self, job_id: &str) -> Result<bool> {
         let s = &self.schema;
         let n = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .execute(
                 &format!(
                     "UPDATE {s}.maintenance_jobs SET state = 'PENDING', not_before = now(), \
@@ -717,9 +755,8 @@ impl MaintenanceScheduler {
     pub async fn cancel(&self, job_id: &str) -> Result<bool> {
         let s = &self.schema;
         let n = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .execute(
                 &format!(
                     "UPDATE {s}.maintenance_jobs SET state = 'CANCELLED', updated_at = now() \
@@ -735,9 +772,8 @@ impl MaintenanceScheduler {
     pub async fn job(&self, job_id: &str) -> Result<Job> {
         let s = &self.schema;
         let row = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .query_opt(
                 &format!("SELECT {COLUMNS} FROM {s}.maintenance_jobs WHERE job_id = $1"),
                 &[&job_id],
@@ -752,9 +788,8 @@ impl MaintenanceScheduler {
     pub async fn jobs(&self, table: &str) -> Result<Vec<Job>> {
         let s = &self.schema;
         let rows = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .query(
                 &format!(
                     "SELECT {COLUMNS} FROM {s}.maintenance_jobs WHERE table_name = $1 \

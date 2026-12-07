@@ -16,6 +16,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use lakespace_iceberg_write::pg_connection::Backoff;
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::tasks::TaskKind;
 use tokio::sync::Mutex;
@@ -292,9 +293,15 @@ pub struct Change {
     pub invalid_reason: Option<Option<String>>,
 }
 
-/// The object catalog over one connection.
+/// The object catalog over one connection, made again when the engine
+/// database closes it (a restart or a reset of every connection).
 pub struct ObjectCatalog {
     client: Mutex<Client>,
+    /// libpq settings the connection is made again from. Never printed.
+    config: String,
+    /// When a reconnect may next be tried, and the wait after another
+    /// failure.
+    retry: std::sync::Mutex<Backoff>,
     schema: String,
 }
 
@@ -463,18 +470,53 @@ impl ObjectCatalog {
                 "the object catalog schema name is not a plain identifier",
             ));
         }
-        let (client, connection) = tokio_postgres::connect(config, tokio_postgres::NoTls)
-            .await
-            .map_err(|_| unavailable())?;
-        tokio::spawn(async move {
-            if connection.await.is_err() {
-                log::warn!("object catalog connection closed");
-            }
-        });
+        let client = Self::dial(config).await?;
         Ok(Self {
             client: Mutex::new(client),
+            config: config.to_owned(),
+            retry: std::sync::Mutex::new(Backoff::default()),
             schema: schema.into(),
         })
+    }
+
+    async fn dial(config: &str) -> Result<Client> {
+        lakespace_iceberg_write::pg_connection::dial(config, "object catalog")
+            .await
+            .map_err(|_| unavailable())
+    }
+
+    /// The connection, made again first when the engine database closed it.
+    /// A failed reconnect is not tried again until its backoff passes.
+    pub(crate) async fn client(&self) -> Result<tokio::sync::MutexGuard<'_, Client>> {
+        let mut client = self.client.lock().await;
+        if !client.is_closed() {
+            return Ok(client);
+        }
+        let ready = self
+            .retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ready(std::time::Instant::now());
+        if !ready {
+            return Err(unavailable());
+        }
+        match Self::dial(&self.config).await {
+            Ok(fresh) => {
+                *client = fresh;
+                self.retry.lock().unwrap_or_else(|e| e.into_inner()).reset();
+                eprintln!(
+                    "lakespace: the object catalog connection to the engine database is open again"
+                );
+                Ok(client)
+            }
+            Err(e) => {
+                self.retry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .failed(std::time::Instant::now());
+                Err(e)
+            }
+        }
     }
 
     fn objects(&self) -> String {
@@ -507,7 +549,7 @@ impl ObjectCatalog {
             Box<dyn std::future::Future<Output = Result<T>> + Send + 't>,
         >,
     {
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let mut last = race();
         for attempt in 0..SERIALIZATION_RETRIES {
             if attempt > 0 {
@@ -556,7 +598,7 @@ impl ObjectCatalog {
 
     /// The live object of `name`, if any.
     pub async fn get(&self, name: &ObjectName) -> Result<Option<Object>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let row = client
             .query_opt(
                 &format!(
@@ -573,7 +615,7 @@ impl ObjectCatalog {
 
     /// The object with `id`, live or dropped.
     pub async fn by_id(&self, id: &str) -> Result<Option<Object>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let row = client
             .query_opt(
                 &format!(
@@ -591,7 +633,7 @@ impl ObjectCatalog {
     /// (create, update, drop, undrop) and never otherwise. A reader that
     /// sees a value also sees every change it counts.
     pub async fn change_counter(&self) -> Result<i64> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let row = client
             .query_one(&format!("SELECT n FROM {}", self.clock()), &[])
             .await
@@ -609,7 +651,7 @@ impl ObjectCatalog {
                 "an object catalog scan reads 1 to 10000 objects at a time",
             ));
         }
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -634,7 +676,7 @@ impl ObjectCatalog {
             .filter(|id| uuid::Uuid::parse_str(id).is_ok())
             .cloned()
             .collect();
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -658,7 +700,7 @@ impl ObjectCatalog {
 
     /// The live record of schema `schema` of `database`, if LakeSpace made it.
     pub async fn schema(&self, database: &str, schema: &str) -> Result<Option<Object>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let row = client
             .query_opt(
                 &format!(
@@ -676,7 +718,7 @@ impl ObjectCatalog {
     /// The live objects of a database, or of one of its schemas, by name:
     /// tables, views and schema records.
     pub async fn list(&self, database: &str, schema: Option<&str>) -> Result<Vec<Object>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -694,7 +736,7 @@ impl ObjectCatalog {
 
     /// The dropped objects that held `name`, the most recently dropped first.
     pub async fn dropped(&self, name: &ObjectName) -> Result<Vec<Object>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -712,7 +754,7 @@ impl ObjectCatalog {
 
     /// The live views that read `id` directly.
     pub async fn dependents(&self, id: &str) -> Result<Vec<Object>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -731,7 +773,7 @@ impl ObjectCatalog {
 
     /// The objects the view `id` reads, live or dropped.
     pub async fn sources(&self, id: &str) -> Result<Vec<Object>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -802,7 +844,7 @@ impl ObjectCatalog {
     /// The stream with object ID `id`, live or dropped; `None` when `id` is
     /// not a stream.
     pub async fn stream(&self, id: &str) -> Result<Option<Stream>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let row = client
             .query_opt(
                 &format!(
@@ -820,7 +862,7 @@ impl ObjectCatalog {
 
     /// The live streams of `database`, by name.
     pub async fn streams_of(&self, database: &str) -> Result<Vec<Stream>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -842,7 +884,7 @@ impl ObjectCatalog {
     /// snapshot of the table's main branch. `None` is an offset before the
     /// table's first snapshot.
     pub async fn stream_offsets(&self, table_uuid: &str) -> Result<Vec<Option<i64>>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -1143,7 +1185,7 @@ impl ObjectCatalog {
 
     /// The batches whose sink transaction is `txn_id`.
     pub async fn batches_of_txn(&self, txn_id: &str) -> Result<Vec<StreamBatch>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(
                 &format!(
@@ -1159,7 +1201,7 @@ impl ObjectCatalog {
 
     /// The batch `batch_id`.
     pub async fn stream_batch(&self, batch_id: &str) -> Result<Option<StreamBatch>> {
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         client
             .query_opt(
                 &format!(

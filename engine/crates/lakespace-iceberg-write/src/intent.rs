@@ -14,7 +14,6 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use iceberg::{Error, ErrorKind, Result};
@@ -214,6 +213,9 @@ impl IntentStore {
                 schema = s.schema,
             );
             s.client
+                .get()
+                .await
+                .map_err(unavailable)?
                 .execute(&sql, &[&table, &txn_id])
                 .await
                 .map_err(pg)?;
@@ -260,6 +262,9 @@ impl IntentStore {
             Self::Postgres(s) => {
                 let stats = run.stats.to_string();
                 s.client
+                    .get()
+                    .await
+                    .map_err(unavailable)?
                     .execute(
                         &format!(
                             "INSERT INTO {}.maintenance_runs (run_id, table_name, kind, dry_run, \
@@ -296,6 +301,9 @@ impl IntentStore {
             Self::Postgres(s) => {
                 let rows = s
                     .client
+                    .get()
+                    .await
+                    .map_err(unavailable)?
                     .query(
                         &format!(
                             "SELECT run_id, table_name, kind, dry_run, outcome, reason, \
@@ -339,7 +347,7 @@ impl IntentStore {
         match self {
             Self::Postgres(s) => {
                 let health = crate::health::health_json(h)?;
-                s.client
+                s.client.get().await.map_err(unavailable)?
                     .execute(
                         &format!(
                             "INSERT INTO {}.table_health (table_name, collected_at, snapshot_id, \
@@ -376,6 +384,9 @@ impl IntentStore {
             Self::Postgres(s) => {
                 let rows = s
                     .client
+                    .get()
+                    .await
+                    .map_err(unavailable)?
                     .query(
                         &format!(
                             "SELECT health::text FROM {}.table_health WHERE table_name = $1 \
@@ -550,13 +561,17 @@ fn sync_dir(dir: &Path) -> Result<()> {
 /// Intents in PostgreSQL (`nova_engine.write_intents`).
 #[derive(Clone)]
 pub struct PgIntentStore {
-    client: Arc<tokio_postgres::Client>,
+    client: crate::pg_connection::PgConnection,
     schema: String,
     gate_ttl: Duration,
 }
 
 fn pg(e: tokio_postgres::Error) -> Error {
     // Database errors name the statement and constraint, never the password.
+    Error::new(ErrorKind::Unexpected, format!("intent store: {e}"))
+}
+
+fn unavailable(e: crate::pg_connection::Unavailable) -> Error {
     Error::new(ErrorKind::Unexpected, format!("intent store: {e}"))
 }
 
@@ -574,19 +589,15 @@ fn parse(v: serde_json::Value, version: i64) -> Result<Intent> {
 
 impl PgIntentStore {
     /// Connects with a libpq-style configuration string. The connection task
-    /// runs on the current Tokio runtime; a lost connection fails every later
-    /// call (closed, never silently reconnected mid-transaction).
+    /// runs on the current Tokio runtime. A statement running when the
+    /// connection closes fails and is never replayed; the next statement
+    /// dials again ([`PgConnection`](crate::pg_connection::PgConnection)).
     pub async fn connect(config: &str) -> Result<Self> {
-        let (client, connection) = tokio_postgres::connect(config, tokio_postgres::NoTls)
+        let client = crate::pg_connection::PgConnection::connect(config, "intent store")
             .await
             .map_err(pg)?;
-        tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                log::warn!("intent store connection closed: {e}");
-            }
-        });
         Ok(Self {
-            client: Arc::new(client),
+            client,
             schema: "nova_engine".into(),
             gate_ttl: DEFAULT_GATE_TTL,
         })
@@ -604,7 +615,7 @@ impl PgIntentStore {
             .unwrap_or_default();
         let (next_i, expected_i) = (next as i64, expected as i64);
         let n = if expected == 0 {
-            self.client
+            self.client.get().await.map_err(unavailable)?
                 .execute(
                     &format!(
                         "INSERT INTO {}.write_intents (txn_id, table_name, operation, state, version, body) \
@@ -616,7 +627,7 @@ impl PgIntentStore {
                 .await
                 .map_err(pg)?
         } else {
-            self.client
+            self.client.get().await.map_err(unavailable)?
                 .execute(
                     &format!(
                         "UPDATE {}.write_intents SET state = $2, version = $3, body = $4, updated_at = now() \
@@ -638,6 +649,9 @@ impl PgIntentStore {
     async fn get(&self, txn_id: &str) -> Result<Intent> {
         let row = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query_opt(
                 &format!(
                     "SELECT body, version FROM {}.write_intents WHERE txn_id = $1",
@@ -659,6 +673,9 @@ impl PgIntentStore {
     async fn all(&self) -> Result<BTreeMap<String, Intent>> {
         let rows = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query(
                 &format!(
                     "SELECT txn_id, body, version FROM {}.write_intents ORDER BY txn_id",
@@ -678,6 +695,9 @@ impl PgIntentStore {
     async fn unfinished(&self, older_than: Duration) -> Result<Vec<Intent>> {
         let rows = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query(
                 &format!(
                     "SELECT body, version FROM {}.write_intents \
@@ -698,6 +718,9 @@ impl PgIntentStore {
     async fn unfreeze_terminal(&self) -> Result<Vec<(String, String)>> {
         let rows = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query(
                 &format!(
                     "UPDATE {s}.mutation_gates g SET dispatching_txn = NULL, updated_at = now() \
@@ -716,6 +739,9 @@ impl PgIntentStore {
     async fn idempotent_txn(&self, key: &str) -> Result<Option<String>> {
         let row = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query_opt(
                 &format!(
                     "SELECT txn_id FROM {}.request_idempotency WHERE idempotency_key = $1",
@@ -731,6 +757,9 @@ impl PgIntentStore {
     async fn claim_idempotency(&self, key: &str, txn_id: &str) -> Result<Option<String>> {
         let claimed = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .execute(
                 &format!(
                     "INSERT INTO {}.request_idempotency (idempotency_key, txn_id) VALUES ($1, $2) \
@@ -758,6 +787,9 @@ impl PgIntentStore {
         let g = format!("{}.mutation_gates", self.schema);
         let row = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .query_opt(
                 &format!(
                     "INSERT INTO {g} AS g (table_name, holder_txn, epoch, lease_until) \
@@ -776,7 +808,7 @@ impl PgIntentStore {
             return Ok(Lease { epoch: r.get(0) });
         }
         let held = self
-            .client
+            .client.get().await.map_err(unavailable)?
             .query_opt(
                 &format!(
                     "SELECT holder_txn, dispatching_txn, lease_until > now() FROM {g} WHERE table_name = $1"
@@ -802,7 +834,7 @@ impl PgIntentStore {
 
     async fn dispatch(&self, table: &str, txn_id: &str, lease: Lease) -> Result<()> {
         let n = self
-            .client
+            .client.get().await.map_err(unavailable)?
             .execute(
                 &format!(
                     "UPDATE {}.mutation_gates SET dispatching_txn = $2, \
@@ -830,6 +862,9 @@ impl PgIntentStore {
     async fn resolve(&self, table: &str, txn_id: &str, lease: Lease) -> Result<()> {
         let n = self
             .client
+            .get()
+            .await
+            .map_err(unavailable)?
             .execute(
                 &format!(
                     "UPDATE {}.mutation_gates SET dispatching_txn = NULL, \
@@ -853,6 +888,9 @@ impl PgIntentStore {
 
     async fn release(&self, table: &str, lease: Lease) -> Result<()> {
         self.client
+            .get()
+            .await
+            .map_err(unavailable)?
             .execute(
                 &format!(
                     "UPDATE {}.mutation_gates SET lease_until = now(), updated_at = now() \

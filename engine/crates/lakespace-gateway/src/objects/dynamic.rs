@@ -123,7 +123,7 @@ impl ObjectCatalog {
             LEFT JOIN LATERAL (SELECT state,reason,refresh_mode FROM {runs} r WHERE r.object_id=d.object_id ORDER BY created_at DESC,run_id DESC LIMIT 1) last ON true
             WHERE o.database_name=$1 AND o.dropped_at IS NULL AND ($2::text IS NULL OR (o.schema_name=$2 AND o.object_name=$3)) ORDER BY o.schema_name,o.object_name",
             definitions=self.dynamic_tables(),objects=self.objects(),runs=self.refreshes());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .query(
                 &sql,
@@ -164,7 +164,7 @@ impl ObjectCatalog {
         let runs = self.refreshes();
         let change=format!("UPDATE {definitions} d SET suspended=$2,next_check_at=CASE WHEN NOT $2 AND target_lag_seconds IS NOT NULL THEN clock_timestamp() END
             FROM {objects} o WHERE o.object_id=$1::text::uuid AND d.object_id=o.object_id AND o.dropped_at IS NULL AND o.revision=$3 AND d.lifecycle IN ('provisioning','active')");
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         if tx
             .execute(&change, &[&object.id, &suspend, &object.revision])
@@ -235,7 +235,7 @@ impl ObjectCatalog {
             AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(r.source_snapshots) k WHERE NOT EXISTS
             (SELECT 1 FROM {sources} dep WHERE dep.object_id=d.object_id AND dep.source_id::text=k))",
             definitions=self.dynamic_tables(),runs=self.refreshes(),objects=self.objects(),sources=format_args!("{}.engine_dynamic_sources",self.schema));
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let row = client
             .query_opt(&sql, &[&id, &target, &snapshot, &schema_id])
             .await
@@ -265,7 +265,7 @@ impl ObjectCatalog {
             ORDER BY COALESCE(d.next_check_at,o.created_at),d.object_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
             UPDATE {definitions} d SET next_check_at=clock_timestamp()+interval '30 seconds'
             FROM due WHERE d.object_id=due.object_id RETURNING d.object_id::text");
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .query_opt(&sql, &[&database])
             .await
@@ -282,7 +282,7 @@ impl ObjectCatalog {
     {
         let definitions = self.dynamic_tables();
         let runs = self.refreshes();
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         let live = locked_live(&tx, &self.objects(), &object.id).await?;
         if live.revision != object.revision || live.kind != Kind::DynamicTable {
@@ -326,7 +326,7 @@ impl ObjectCatalog {
         reason: &str,
         policy_revision: &str,
     ) -> Result<String> {
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         let objects = self.objects();
         let locked = locked_live(&tx, &objects, &object.id).await?;
@@ -375,7 +375,7 @@ impl ObjectCatalog {
     ) -> Result<Option<RefreshClaim>> {
         let runs = self.refreshes();
         let objects = self.objects();
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         let sql=format!("UPDATE {runs} r SET state=CASE WHEN r.target_uuid IS NULL THEN 'pending' ELSE 'reconciling' END,lease_until=NULL
              FROM {objects} o WHERE o.object_id=r.object_id AND o.database_name=$1 AND state='running' AND lease_until<=clock_timestamp()");
@@ -436,7 +436,7 @@ impl ObjectCatalog {
         let sql=format!("SELECT d.definition,d.output_columns,dep.written_name,dep.source_id::text,d.requested_mode FROM {definitions} d JOIN {objects} o ON o.object_id=d.object_id
             LEFT JOIN {schema}.engine_dynamic_sources dep ON dep.object_id=d.object_id WHERE d.object_id=$1::text::uuid AND o.dropped_at IS NULL AND o.revision=$2",
             objects=self.objects(),schema=self.schema);
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         let rows = client
             .query(&sql, &[&claim.object_id, &claim.revision])
             .await
@@ -465,7 +465,7 @@ impl ObjectCatalog {
              moved AS (UPDATE {definitions} d SET next_check_at=clock_timestamp()+GREATEST(1,LEAST(target_lag_seconds/2,60))*interval '1 second' FROM due WHERE d.object_id=due.object_id)
              INSERT INTO {runs}(run_id,object_id,definition_revision,reason,owner_principal,run_role,policy_revision,state)
              SELECT gen_random_uuid(),object_id,revision,'lag',creator,run_role,'awaiting admission','pending' FROM due ON CONFLICT DO NOTHING",definitions=self.dynamic_tables(),objects=self.objects(),runs=self.refreshes());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         client.execute(&sql, &[&database]).await.map_err(pg)
     }
 
@@ -476,7 +476,7 @@ impl ObjectCatalog {
     {
         let sql=format!("SELECT r.source_snapshots FROM {runs} r JOIN {definitions} d ON d.object_id=r.object_id AND r.published_snapshot=d.visible_snapshot
             WHERE r.object_id=$1::text::uuid AND r.state='succeeded' AND r.target_uuid=d.target_uuid",runs=self.refreshes(),definitions=self.dynamic_tables());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         client
             .query_opt(&sql, &[&object_id])
             .await
@@ -488,7 +488,7 @@ impl ObjectCatalog {
     pub async fn observe_change(&self, claim: &RefreshClaim, source_ms: i64) -> Result<()> {
         let sql=format!("{held} UPDATE {definitions} d SET source_changed_at=least(d.source_changed_at,greatest(o.created_at,to_timestamp($3::bigint / 1000.0)))
             FROM held,{runs} r,{objects} o WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp() AND d.object_id=r.object_id AND o.object_id=d.object_id",held=self.lock_refresh(),runs=self.refreshes(),definitions=self.dynamic_tables(),objects=self.objects());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         if client
             .execute(&sql, &[&claim.id, &claim.fence, &source_ms])
             .await
@@ -512,7 +512,7 @@ impl ObjectCatalog {
             AND EXISTS(SELECT 1 FROM {runs} prior WHERE prior.object_id=r.object_id AND prior.state='succeeded' AND prior.definition_revision=r.definition_revision
               AND prior.published_snapshot=d.visible_snapshot AND prior.target_uuid=d.target_uuid AND prior.source_snapshots=$3 AND prior.policy_revision=$4)",
             held=self.lock_refresh(),definitions=self.dynamic_tables());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .execute(
                 &sql,
@@ -537,7 +537,7 @@ impl ObjectCatalog {
             self.lock_refresh(),
             self.refreshes()
         );
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .execute(&sql, &[&claim.id, &claim.fence, &lease_seconds])
             .await
@@ -550,7 +550,7 @@ impl ObjectCatalog {
         let sql=format!("{} UPDATE {} r SET state=CASE WHEN r.target_uuid IS NULL THEN 'failed' ELSE 'reconciling' END,
             lease_until=NULL,error_code=$3,finished_at=CASE WHEN r.target_uuid IS NULL THEN clock_timestamp() END
             FROM held WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp()",self.lock_refresh(),self.refreshes());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .execute(&sql, &[&claim.id, &claim.fence, &code.as_str()])
             .await
@@ -579,7 +579,7 @@ impl ObjectCatalog {
               AND d.object_id=r.object_id AND o.object_id=r.object_id AND o.revision=r.definition_revision AND o.dropped_at IS NULL
               AND d.target_uuid=$4::text::uuid AND d.visible_snapshot IS NOT DISTINCT FROM $5 AND d.lifecycle IN ('active','provisioning')",
             held=self.lock_refresh(),runs=self.refreshes(),definitions=self.dynamic_tables(),objects=self.objects());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         if client
             .execute(
                 &sql,
@@ -620,7 +620,7 @@ impl ObjectCatalog {
             runs = self.refreshes(),
             objects = self.objects()
         );
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .query(&sql, &[&database, &limit])
             .await
@@ -679,7 +679,7 @@ impl ObjectCatalog {
             TxnState::Aborted => {
                 let sql=format!("UPDATE {} SET state='failed',write_txn_id=$3,finished_at=clock_timestamp(),error_code=COALESCE(error_code,'WRITER_ABORTED')
                     WHERE run_id=$1::text::uuid AND fence=$2 AND state='reconciling' AND target_uuid=$4::text::uuid",self.refreshes());
-                let client = self.client.lock().await;
+                let client = self.client().await?;
                 Ok(client
                     .execute(
                         &sql,
@@ -717,7 +717,7 @@ impl ObjectCatalog {
     ) -> Result<()> {
         let (runs, definitions, objects) =
             (self.refreshes(), self.dynamic_tables(), self.objects());
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         let row = locked_live(&tx, &objects, &claim.object_id).await?;
         if row.revision != claim.revision {

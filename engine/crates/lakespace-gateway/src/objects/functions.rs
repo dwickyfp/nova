@@ -73,9 +73,8 @@ impl ObjectCatalog {
             functions = self.functions(),
         );
         let rows = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .query(
                 &sql,
                 &[&database, &name.map(|n| &n.schema), &name.map(|n| &n.name)],

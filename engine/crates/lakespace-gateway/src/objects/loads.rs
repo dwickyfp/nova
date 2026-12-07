@@ -39,9 +39,8 @@ impl ObjectCatalog {
              ON CONFLICT (load_id) DO NOTHING",
             self.loads_table()
         );
-        self.client
-            .lock()
-            .await
+        self.client()
+            .await?
             .execute(
                 &sql,
                 &[
@@ -104,9 +103,8 @@ impl ObjectCatalog {
         );
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .query(&sql, &[&database, &everyone, &user, &pipes, &limit])
             .await
             .map_err(pg)?;

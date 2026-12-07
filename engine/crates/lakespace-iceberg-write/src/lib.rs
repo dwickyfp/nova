@@ -49,6 +49,7 @@ pub mod manifests;
 pub mod merge;
 pub mod orphan;
 pub mod parquet_files;
+pub mod pg_connection;
 pub mod pins;
 pub mod policy;
 pub mod producer;

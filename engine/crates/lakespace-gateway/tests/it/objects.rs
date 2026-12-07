@@ -2045,3 +2045,64 @@ async fn loads_are_recorded_once_and_shown_only_to_who_may_see_them() {
     })
     .await;
 }
+
+/// Ends every backend whose `application_name` is `tag`, as PostgreSQL ends
+/// every connection when it restarts or resets after a crash. Returns how
+/// many it ended. A login may end its own role's backends.
+pub(crate) async fn end_backends(stack: &CatalogStack, tag: &str) -> i64 {
+    let (killer, connection) =
+        tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+            .await
+            .expect("the engine database refused its application login");
+    tokio::spawn(connection);
+    killer
+        .query_one(
+            "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+             WHERE application_name = $1 AND pid <> pg_backend_pid()",
+            &[&tag],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// The engine database ends the catalog's connection (a restart, or a
+/// reset of every connection): later statements reconnect, with no restart
+/// of the gateway. Before, every later statement failed with
+/// `LAKESPACE_STORAGE_UNAVAILABLE` until the gateway restarted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn the_catalog_reconnects_after_the_database_ends_its_connection() {
+    with_schema(|stack, schema| async move {
+        let tag = format!("lakespace_reconnect_{}", uuid::Uuid::now_v7().simple());
+        let config = format!("{} application_name={tag}", stack.engine_db_config());
+        let c = ObjectCatalog::connect_to(&config, &schema).await.unwrap();
+        let t = c.create(&table("orders")).await.unwrap();
+
+        for round in 0..2 {
+            assert_eq!(end_backends(&stack, &tag).await, 1, "round {round}");
+            // The connection task sees the end shortly; a statement in that
+            // moment fails as unavailable, never with a wrong answer.
+            let mut back = None;
+            for _ in 0..100 {
+                match c.get(&name("orders")).await {
+                    Ok(found) => {
+                        back = Some(found);
+                        break;
+                    }
+                    Err(e) => assert_eq!(e.code, ErrorCode::StorageUnavailable, "{e}"),
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            assert_eq!(
+                back,
+                Some(Some(t.clone())),
+                "round {round}: the catalog did not reconnect"
+            );
+        }
+        // Writes work again too, in a transaction on the new connection.
+        let more = c.create(&table("returns")).await.unwrap();
+        assert_eq!(c.by_id(&more.id).await.unwrap(), Some(more));
+    })
+    .await;
+}

@@ -170,9 +170,8 @@ impl ObjectCatalog {
             runs = self.runs()
         );
         let rows = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .query(
                 &sql,
                 &[
@@ -278,9 +277,8 @@ impl ObjectCatalog {
         let ids: Vec<String> = ids.to_vec();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = self
-            .client
-            .lock()
-            .await
+            .client()
+            .await?
             .query(
                 &sql,
                 &[
@@ -515,7 +513,7 @@ impl ObjectCatalog {
     /// under the requester's active role; the audit record names the
     /// requester, that role and the task's owner role.
     pub async fn execute_task(&self, object: &Object, request: &ManualRun) -> Result<String> {
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         let task_id = &object.id;
         check_object(&tx, &self.objects(), object).await?;
@@ -690,7 +688,7 @@ pub enum RunOutcome {
 impl ObjectCatalog {
     /// Create at most one occurrence per due task, then jump over missed ticks.
     pub async fn schedule_tasks(&self, database: &str) -> Result<usize> {
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         let (tasks, runs, objects) = (self.tasks(), self.runs(), self.objects());
         let sql = format!("SELECT t.*, t.task_id::text AS id,clock_timestamp() AS db_now FROM {tasks} t JOIN {objects} o ON o.object_id=t.task_id
@@ -726,7 +724,7 @@ impl ObjectCatalog {
         lease_seconds: i32,
     ) -> Result<Option<TaskRun>> {
         let (tasks, runs, objects) = (self.tasks(), self.runs(), self.objects());
-        let mut client = self.client.lock().await;
+        let mut client = self.client().await?;
         let tx = client.transaction().await.map_err(pg)?;
         let sql = format!("UPDATE {runs} SET state='interrupted',finished_at=clock_timestamp(),lease_until=NULL,reason='lease expired'
             FROM {objects} o WHERE o.object_id=task_id AND o.database_name=$1 AND state='running' AND lease_until<=clock_timestamp()");
@@ -810,7 +808,7 @@ impl ObjectCatalog {
     pub async fn renew_task(&self, run: &TaskRun, lease_seconds: i32) -> Result<bool> {
         let sql = format!("{} UPDATE {} AS r SET lease_until = clock_timestamp() + $3::integer * interval '1 second'
              FROM held WHERE r.run_id = held.run_id AND r.lease_until > clock_timestamp()", self.lock_run_sql(), self.runs());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .execute(&sql, &[&run.id, &run.fence, &lease_seconds])
             .await
@@ -854,7 +852,7 @@ impl ObjectCatalog {
         let sql = format!("{} UPDATE {} AS r SET state=$3,reason=$4,failed_statement=$5,error_code=$6,lease_until=NULL,
              finished_at=CASE WHEN $3='pending' THEN NULL ELSE clock_timestamp() END
              FROM held WHERE r.run_id=held.run_id AND r.lease_until>clock_timestamp()", self.lock_run_sql(), self.runs());
-        let client = self.client.lock().await;
+        let client = self.client().await?;
         Ok(client
             .execute(&sql, &[&run.id, &run.fence, &state, &reason, &index, &code])
             .await

@@ -127,3 +127,57 @@ async fn intents_are_compare_and_swap_in_postgres() {
         .get(0);
     assert_eq!(applied, 1);
 }
+
+/// The engine database ends the store's connection (a restart, or a reset
+/// of every connection): later calls reconnect. Before, a closed connection
+/// failed every later call until the process restarted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the catalog stack (engine/catalog-stack)"]
+async fn the_store_reconnects_after_the_database_ends_its_connection() {
+    let stack = CatalogStack::load();
+    let tag = format!("lakespace_reconnect_{}", uuid::Uuid::now_v7().simple());
+    let store = IntentStore::postgres(&format!(
+        "{} application_name={tag}",
+        stack.engine_db_config()
+    ))
+    .await
+    .unwrap();
+    let id = uuid::Uuid::now_v7().to_string();
+    let mut a = intent(&id);
+    store.put(&mut a).await.unwrap();
+
+    let (killer, connection) =
+        tokio_postgres::connect(&stack.engine_db_config(), tokio_postgres::NoTls)
+            .await
+            .unwrap();
+    tokio::spawn(connection);
+    for round in 0..2 {
+        let ended: i64 = killer
+            .query_one(
+                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+                 WHERE application_name = $1 AND pid <> pg_backend_pid()",
+                &[&tag],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(ended, 1, "round {round}");
+        let mut back = None;
+        for _ in 0..100 {
+            if let Ok(found) = store.get(&id).await {
+                back = Some(found);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            back.as_ref(),
+            Some(&a),
+            "round {round}: the store did not reconnect"
+        );
+    }
+    // An update after the reconnect lands once.
+    a.transition(TxnState::Aborted, "after a reconnect");
+    store.put(&mut a).await.unwrap();
+    assert_eq!(store.get(&id).await.unwrap().state, TxnState::Aborted);
+}
