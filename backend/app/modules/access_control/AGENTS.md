@@ -8,7 +8,7 @@ Paths below are repository-relative; local Python commands run from `backend/`.
 
 ## Security ownership
 
-- The PG user store in `nova_meta` authenticates principals and owns role
+- The PG user store in `lakespace_meta` authenticates principals and owns role
   assignments and defaults. User-data authorization is principal + exactly one
   active role + the policy store: roles, the role hierarchy, privileges, and row
   access and masking policies, which the gateway enforces.

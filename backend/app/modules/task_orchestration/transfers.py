@@ -17,7 +17,7 @@ _COLUMNS = "id,graph_id,source_role,target_role,state,created_at,decided_at"
 async def list_pending(user: dict) -> list[dict]:
     async with metadata_transaction(actor_for(user), read_only=True) as scope:
         cursor = await scope.connection.execute(
-            f"SELECT {_COLUMNS} FROM nova_meta.task_owner_transfers WHERE state='pending' "
+            f"SELECT {_COLUMNS} FROM lakespace_meta.task_owner_transfers WHERE state='pending' "
             "AND (%s OR target_role=%s) ORDER BY created_at",
             (is_task_admin(user), user["active_role"]),
         )
@@ -38,7 +38,7 @@ async def initiate(graph_id: str, target: str, user: dict) -> dict:
         root = _root_task(access.edges_for(graph_id), tasks)
         ids = sorted(str(row["id"]) for row in tasks)
         cursor = await conn.execute(
-            "SELECT id,owner_role,handler FROM nova_meta.config_tasks WHERE id=ANY(%s) "
+            "SELECT id,owner_role,handler FROM lakespace_meta.config_tasks WHERE id=ANY(%s) "
             "ORDER BY id FOR UPDATE",
             (ids,),
         )
@@ -55,7 +55,7 @@ async def initiate(graph_id: str, target: str, user: dict) -> dict:
                 409, "Choose a graph with one current owner and a different target role"
             )
         cursor = await conn.execute(
-            "SELECT 1 FROM nova_meta.task_owner_transfers WHERE state='pending' "
+            "SELECT 1 FROM lakespace_meta.task_owner_transfers WHERE state='pending' "
             "AND task_ids && %s::text[] LIMIT 1",
             (ids,),
         )
@@ -77,11 +77,11 @@ async def initiate(graph_id: str, target: str, user: dict) -> dict:
         children = {edge["child_task"] for edge in access.edges_for(graph_id)}
         roots = [str(task["id"]) for task in tasks if task["name"] not in children]
         await conn.execute(
-            "UPDATE nova_meta.config_tasks SET lifecycle_state='SUSPENDED' WHERE id=ANY(%s)",
+            "UPDATE lakespace_meta.config_tasks SET lifecycle_state='SUSPENDED' WHERE id=ANY(%s)",
             (roots,),
         )
         cursor = await conn.execute(
-            "INSERT INTO nova_meta.task_owner_transfers"
+            "INSERT INTO lakespace_meta.task_owner_transfers"
             "(id,graph_id,root_id,task_ids,source_role,target_role) "
             f"VALUES (%s,%s,%s,%s,%s,%s) RETURNING {_COLUMNS}",
             (uuid4(), graph_id, str(root["id"]), ids, source, target),
@@ -97,7 +97,7 @@ async def review(transfer_id: UUID, user: dict) -> dict:
     async with metadata_transaction(actor_for(user), read_only=True) as scope:
         conn = scope.connection
         cursor = await conn.execute(
-            f"SELECT {_COLUMNS},task_ids FROM nova_meta.task_owner_transfers WHERE id=%s "
+            f"SELECT {_COLUMNS},task_ids FROM lakespace_meta.task_owner_transfers WHERE id=%s "
             "AND state='pending' AND (%s OR target_role=%s)",
             (transfer_id, is_task_admin(user), user["active_role"]),
         )
@@ -105,7 +105,7 @@ async def review(transfer_id: UUID, user: dict) -> dict:
         if row is None:
             raise HTTPException(404, "Pending transfer not found")
         cursor = await conn.execute(
-            "SELECT name,definition,handler FROM nova_meta.config_tasks "
+            "SELECT name,definition,handler FROM lakespace_meta.config_tasks "
             "WHERE id=ANY(%s) ORDER BY name",
             (row["task_ids"],),
         )
@@ -125,7 +125,7 @@ async def decide(transfer_id: UUID, accept: bool, user: dict) -> dict:
     async with metadata_transaction(actor_for(user)) as scope:
         conn = scope.connection
         cursor = await conn.execute(
-            "SELECT graph_id FROM nova_meta.task_owner_transfers WHERE id=%s "
+            "SELECT graph_id FROM lakespace_meta.task_owner_transfers WHERE id=%s "
             "AND (%s OR target_role=%s)",
             (transfer_id, is_task_admin(user), user["active_role"]),
         )
@@ -136,7 +136,7 @@ async def decide(transfer_id: UUID, accept: bool, user: dict) -> dict:
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,101))", (found["graph_id"],)
         )
         cursor = await conn.execute(
-            "SELECT * FROM nova_meta.task_owner_transfers WHERE id=%s",
+            "SELECT * FROM lakespace_meta.task_owner_transfers WHERE id=%s",
             (transfer_id,),
         )
         transfer = await cursor.fetchone()
@@ -153,14 +153,14 @@ async def decide(transfer_id: UUID, accept: bool, user: dict) -> dict:
             raise HTTPException(409, "This transfer has already been decided")
         if accept:
             cursor = await conn.execute(
-                "SELECT 1 FROM nova_meta.config_task_graph_runs WHERE graph_id=%s "
+                "SELECT 1 FROM lakespace_meta.config_task_graph_runs WHERE graph_id=%s "
                 "AND state IN ('running','pending') LIMIT 1",
                 (transfer["graph_id"],),
             )
             if await cursor.fetchone():
                 raise HTTPException(409, "Wait for the existing run to settle before accepting")
         cursor = await conn.execute(
-            "UPDATE nova_meta.task_owner_transfers SET state=%s,decided_at=clock_timestamp() "
+            "UPDATE lakespace_meta.task_owner_transfers SET state=%s,decided_at=clock_timestamp() "
             f"WHERE id=%s RETURNING {_COLUMNS}",
             (state, transfer_id),
         )

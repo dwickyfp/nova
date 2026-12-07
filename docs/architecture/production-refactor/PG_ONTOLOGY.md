@@ -1,6 +1,6 @@
 # Business ontology metadata port
 
-Revision 0020 prepares the twelve ontology revision stores in `nova_meta`
+Revision 0020 prepares the twelve ontology revision stores in `lakespace_meta`
 (`CONFIG_ONTOLOGY_DOMAINS`, `_CONCEPTS`, `_RELATIONS`, `_REPRESENTATIONS`,
 `_PROPOSALS`, `_RELEASES`, `_ALIASES`, `_DERIVED`, `_COMPILATIONS`,
 `_EVAL_CASES`, `_EVAL_RUNS`, `_EVAL_RESULTS`) plus one PG-only table,

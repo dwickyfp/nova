@@ -1,7 +1,7 @@
 """Workspace file commands with metadata in PostgreSQL.
 
 ``WorkspaceService`` delegates every file command here: the same method names
-and arguments, with metadata in ``nova_meta`` and payloads in the existing
+and arguments, with metadata in ``lakespace_meta`` and payloads in the existing
 Workspace object storage. There is no ``NOVA_SYSTEM`` path or fallback.
 
 Every save writes a new object under a fresh key, then publishes it with a

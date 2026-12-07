@@ -29,9 +29,9 @@ pytestmark = pytest.mark.metadata_pg
 
 async def counts(viz):  # noqa: F811
     rows = await viz.inspect(
-        "SELECT (SELECT count(*) FROM nova_meta.viz_revisions) AS revisions,"
-        "(SELECT count(*) FROM nova_meta.viz_outbox) AS events,"
-        "(SELECT count(*) FROM nova_meta.viz_operations) AS operations")
+        "SELECT (SELECT count(*) FROM lakespace_meta.viz_revisions) AS revisions,"
+        "(SELECT count(*) FROM lakespace_meta.viz_outbox) AS events,"
+        "(SELECT count(*) FROM lakespace_meta.viz_operations) AS operations")
     return rows[0]
 
 
@@ -209,10 +209,10 @@ async def test_deleting_a_dashboard_is_audited_and_hides_it(viz):  # noqa: F811
         await repository.delete(identity, "dashboard", DeleteRequest(operation_id=uuid4(),
                                                                      expected_revision=1))
     audit = await viz.inspect(
-        "SELECT action, status FROM nova_meta.audit_log WHERE object_type='viz_document' "
+        "SELECT action, status FROM lakespace_meta.audit_log WHERE object_type='viz_document' "
         "AND object_name=%s ORDER BY event_time", (str(identity),))
     assert [row["action"] for row in audit][-1] == "DELETE"
-    kept = await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_revisions "
+    kept = await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_revisions "
                              "WHERE resource_id=%s", (identity,))
     assert kept == [{"n": 1}]
     with pytest.raises(Exception):  # noqa: B017 - not found for everyone once deleted

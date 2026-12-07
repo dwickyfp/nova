@@ -85,7 +85,7 @@ async def test_import_retains_null_flags_timestamps_and_author(aliases, environm
             "set_config('nova.principal_type','SERVICE',true)"
         )
         await environment.admin.execute(
-            "INSERT INTO nova_meta.config_model_aliases "
+            "INSERT INTO lakespace_meta.config_model_aliases "
             "(id,alias_name,function_type,provider_id,default_params,is_active,is_default,"
             "created_at,updated_at,created_by,metadata_revision) "
             "VALUES ('Imported-ID','Imported','complete','provider-1',%s,"
@@ -130,7 +130,7 @@ async def test_reader_workloads_can_list_but_cannot_mutate(aliases, workload):
     with pytest.raises(MetadataPermissionDenied):
         async with aliases(workload, READER) as (_, connection):
             await connection.execute(
-                "INSERT INTO nova_meta.config_model_aliases "
+                "INSERT INTO lakespace_meta.config_model_aliases "
                 "(id,alias_name,function_type,provider_id) "
                 "VALUES ('direct','Direct','complete','provider-1')"
             )
@@ -146,10 +146,11 @@ async def test_unrelated_workloads_have_no_alias_table_access(aliases, workload)
 async def test_unscoped_connection_cannot_read_aliases(aliases, environment):  # noqa: F811
     await create(aliases)
     async with await psycopg.AsyncConnection.connect(
-        environment.role_config("nova_meta_web").dsn,
+        environment.role_config("lakespace_meta_web").dsn,
         autocommit=True,
     ) as connection:
-        cursor = await connection.execute("SELECT count(*) FROM nova_meta.config_model_aliases")
+        cursor = await connection.execute("SELECT count(*) FROM "
+                                          "lakespace_meta.config_model_aliases")
         assert (await cursor.fetchone())[0] == 0
 
 
@@ -400,14 +401,16 @@ async def test_waiting_provider_delete_does_not_lock_rows_ahead_of_alias_creatio
     "statement,exception",
     [
         (
-            "UPDATE nova_meta.config_model_aliases SET metadata_revision=5",
+            "UPDATE lakespace_meta.config_model_aliases SET metadata_revision=5",
             MetadataIntegrityViolation,
         ),
-        ("UPDATE nova_meta.config_model_aliases SET created_by='other'", MetadataPermissionDenied),
-        ("DELETE FROM nova_meta.config_model_aliases", MetadataPermissionDenied),
-        ("TRUNCATE nova_meta.config_model_aliases", MetadataPermissionDenied),
+        ("UPDATE lakespace_meta.config_model_aliases SET "
+         "created_by='other'", MetadataPermissionDenied),
+        ("DELETE FROM lakespace_meta.config_model_aliases", MetadataPermissionDenied),
+        ("TRUNCATE lakespace_meta.config_model_aliases", MetadataPermissionDenied),
         (
-            "UPDATE nova_meta.config_model_aliases SET function_type='embed',metadata_revision=2",
+            "UPDATE lakespace_meta.config_model_aliases SET "
+            "function_type='embed',metadata_revision=2",
             MetadataIntegrityViolation,
         ),
     ],

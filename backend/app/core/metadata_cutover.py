@@ -279,13 +279,13 @@ async def _admit(conn: psycopg.AsyncConnection[dict[str, Any]]) -> None:
     if conn.info.server_version // 10000 != 17:
         raise MetadataSchemaMismatch()
     cursor = await conn.execute(
-        "SELECT session_user = 'nova_meta_migrator' AND "
-        "pg_has_role(session_user, 'nova_meta_owner', 'SET') AS allowed"
+        "SELECT session_user = 'lakespace_meta_migrator' AND "
+        "pg_has_role(session_user, 'lakespace_meta_owner', 'SET') AS allowed"
     )
     identity = await cursor.fetchone()
     if not identity or not identity["allowed"]:
         raise MetadataPermissionDenied()
-    await conn.execute("SET LOCAL ROLE nova_meta_owner")
+    await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
     await conn.execute("SET LOCAL search_path = pg_catalog")
 
 
@@ -295,7 +295,7 @@ async def _read_state(
     lock: bool,
 ) -> DeploymentState:
     cursor = await conn.execute(
-        "SELECT version, name, checksum FROM nova_meta.schema_migrations ORDER BY version"
+        "SELECT version, name, checksum FROM lakespace_meta.schema_migrations ORDER BY version"
     )
     applied = await cursor.fetchall()
     try:
@@ -303,7 +303,7 @@ async def _read_state(
     except SchemaManifestError:
         raise MetadataSchemaMismatch() from None
     cursor = await conn.execute(
-        "SELECT schema_version, metadata_epoch, maintenance FROM nova_meta.deployment_state "
+        "SELECT schema_version, metadata_epoch, maintenance FROM lakespace_meta.deployment_state "
         "WHERE singleton = TRUE" + (" FOR UPDATE" if lock else "")
     )
     state = await cursor.fetchone()
@@ -311,9 +311,9 @@ async def _read_state(
         # This command only acts on the schema revision it was released with.
         raise MetadataSchemaMismatch()
     cursor = await conn.execute(
-        "SELECT f.operation_id, f.recorded_at FROM nova_meta.cutover_operations f "
+        "SELECT f.operation_id, f.recorded_at FROM lakespace_meta.cutover_operations f "
         "WHERE f.operation = 'freeze' AND f.outcome = 'committed' "
-        "AND NOT EXISTS (SELECT 1 FROM nova_meta.cutover_operations u "
+        "AND NOT EXISTS (SELECT 1 FROM lakespace_meta.cutover_operations u "
         "WHERE u.operation = 'unfreeze' AND u.outcome = 'committed' "
         "AND u.sequence > f.sequence) "
         "ORDER BY f.sequence DESC LIMIT 1"
@@ -363,9 +363,9 @@ async def execute(
             if operation == "initialize_epoch" and decision.refusal is None:
                 # Fresh: no operation ever committed and nothing ever imported.
                 cursor = await conn.execute(
-                    "SELECT (SELECT count(*) FROM nova_meta.cutover_operations "
+                    "SELECT (SELECT count(*) FROM lakespace_meta.cutover_operations "
                     "WHERE outcome='committed') + "
-                    "(SELECT count(*) FROM nova_meta.metadata_import_runs) AS n"
+                    "(SELECT count(*) FROM lakespace_meta.metadata_import_runs) AS n"
                 )
                 history = await cursor.fetchone()
                 if not history or history["n"] != 0:
@@ -374,7 +374,7 @@ async def execute(
                     )
             if operation == "publish_epoch" and decision.refusal is None:
                 cursor = await conn.execute(
-                    "SELECT count(*) AS n FROM nova_meta.metadata_import_runs "
+                    "SELECT count(*) AS n FROM lakespace_meta.metadata_import_runs "
                     "WHERE status='VALIDATED' AND validation_sha256=%s "
                     "AND freeze_operation_id=%s AND schema_version=%s "
                     "AND encode(sha256(validation_document),'hex')=validation_sha256",
@@ -386,7 +386,7 @@ async def execute(
                         "import_receipt_missing", state.metadata_epoch, state.maintenance
                     )
             await conn.execute(
-                "INSERT INTO nova_meta.cutover_operations (operation_id, operation, "
+                "INSERT INTO lakespace_meta.cutover_operations (operation_id, operation, "
                 "outcome, refusal, operator, reason, app_version, schema_version, "
                 "epoch_before, epoch_after, maintenance_before, maintenance_after, "
                 "freeze_operation_id, manifest_sha256) "
@@ -410,7 +410,7 @@ async def execute(
             )
             if decision.refusal is None:
                 await conn.execute(
-                    "UPDATE nova_meta.deployment_state SET metadata_epoch = %s, "
+                    "UPDATE lakespace_meta.deployment_state SET metadata_epoch = %s, "
                     "maintenance = %s, updated_at = clock_timestamp() "
                     "WHERE singleton = TRUE",
                     (decision.epoch_after, decision.maintenance_after),
@@ -441,9 +441,10 @@ async def verify_published(config: MetadataPoolConfig, expected_sha256: str) -> 
                 return {"status": "REFUSED", "error": "epoch_not_published"}
             cursor = await conn.execute(
                 "SELECT p.schema_version, f.operation_id, f.recorded_at, r.validation_document "
-                "FROM nova_meta.cutover_operations p "
-                "JOIN nova_meta.cutover_operations f ON f.operation_id=p.freeze_operation_id "
-                "JOIN nova_meta.metadata_import_runs r ON r.freeze_operation_id=f.operation_id "
+                "FROM lakespace_meta.cutover_operations p "
+                "JOIN lakespace_meta.cutover_operations f ON f.operation_id=p.freeze_operation_id "
+                "JOIN lakespace_meta.metadata_import_runs r ON "
+                "r.freeze_operation_id=f.operation_id "
                 "AND r.validation_sha256=p.manifest_sha256 AND r.schema_version=p.schema_version "
                 "WHERE p.operation='publish_epoch' AND p.outcome='committed' AND p.epoch_after=%s "
                 "AND p.manifest_sha256=%s AND f.operation='freeze' AND f.outcome='committed' "
@@ -487,7 +488,7 @@ async def status(config: MetadataPoolConfig, *, limit: int = 10) -> dict[str, An
             cursor = await conn.execute(
                 "SELECT operation_id, operation, outcome, refusal, operator, "
                 "epoch_after, maintenance_after, manifest_sha256, recorded_at "
-                "FROM nova_meta.cutover_operations ORDER BY sequence DESC LIMIT %s",
+                "FROM lakespace_meta.cutover_operations ORDER BY sequence DESC LIMIT %s",
                 (limit,),
             )
             rows = await cursor.fetchall()

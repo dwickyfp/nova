@@ -167,19 +167,19 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 - **Exists:** view identity through `TABLE_ID`; dataset binding rejects a
   replacement object with the same name (`modules/viz/dataset_service.py`);
-  LakeSpace control metadata already moved to PostgreSQL `nova_meta`
+  LakeSpace control metadata already moved to PostgreSQL `lakespace_meta`
   (`docs/architecture/production-refactor/METADATA_OWNERSHIP.csv`).
 - **New:** stable UUIDs for all data objects, a PG↔Polaris DDL saga,
   `object_dependencies`, RESTRICT/CASCADE, time travel, UNDROP.
 
 ### 1.12 Metadata control plane
 
-- **Exists:** PostgreSQL 17 `lakespace_control.nova_meta` as the control metadata
+- **Exists:** PostgreSQL 17 `lakespace_control.lakespace_meta` as the control metadata
   owner, with actor-bound units of work, grants/RLS and CAS revisions
   (`backend/metadata_migrations/AGENTS.md`); legacy `NOVA_SYSTEM` for domains
   not yet cut over.
 - **Changes:** small. The spec's model (PG for jobs, leases, cursors, audit)
-  **matches** LakeSpace's direction. New tables would go into `nova_meta` under the
+  **matches** LakeSpace's direction. New tables would go into `lakespace_meta` under the
   metadata migration guide. `tenant_id` is not relevant.
 
 ### 1.13 Recovery and backup
@@ -227,7 +227,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 | Category | Components |
 |---|---|
-| **Reused almost as is** | PG control plane `nova_meta` (durable jobs, outbox, fencing, audit), worker supervisor and roles, Redis sessions, MinIO, OpenSandbox, stages and secret resolution, the frontend shell, the Streams/Tasks lifecycle design, the feature/capability concept |
+| **Reused almost as is** | PG control plane `lakespace_meta` (durable jobs, outbox, fencing, audit), worker supervisor and roles, Redis sessions, MinIO, OpenSandbox, stages and secret resolution, the frontend shell, the Streams/Tasks lifecycle design, the feature/capability concept |
 | **Significant port** | `sql_frontend` (binding/execution to the new engine), QueryService, MySQL proxy, Dataviz and semantic compilers, assistant tools with skill library and evals, ontology, notebook kernel, ML data path, explorer/catalog UI, task/pipe runners, `/docs` SQL |
 | **Built from scratch** | The Rust engine (gateway, Rust compiler or bridge, Ballista integration, Iceberg scan/writer/commit/maintenance), Polaris operations, Ranger evaluator, user store/IdP, ingestion engine, DR checkpoint, benchmark harness |
 | **Lost without a spec replacement** | MySQL protocol (unless built), JDBC external catalogs (PostgreSQL/Snowflake), Java UDFs, async MVs with rewrite (until P1), PK upsert performance, resource groups, bitmap/bloom indexes, engine snapshot backup, multi-statement `BEGIN/COMMIT` |

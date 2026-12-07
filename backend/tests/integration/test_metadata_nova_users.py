@@ -63,7 +63,7 @@ class Store:
     def __init__(self, env, epoch):
         self.environment = env
         self.epoch = epoch
-        self.web = MetadataDatabase(env.role_config("nova_meta_web"))
+        self.web = MetadataDatabase(env.role_config("lakespace_meta_web"))
 
     @asynccontextmanager
     async def transaction(self, actor):
@@ -72,7 +72,7 @@ class Store:
 
     @asynccontextmanager
     async def workload(self, name, actor):
-        database = MetadataDatabase(self.environment.role_config("nova_meta_" + name))
+        database = MetadataDatabase(self.environment.role_config("lakespace_meta_" + name))
         await database.open(schema_version=VERSION, metadata_epoch=self.epoch)
         try:
             async with database.transaction(actor) as connection:
@@ -94,17 +94,17 @@ class Store:
 @pytest_asyncio.fixture
 async def store(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     fixture = Store(environment, epoch)
     await fixture.web.open(schema_version=VERSION, metadata_epoch=epoch)
     # A user is granted only roles the policy store has (0069).
     async with fixture.web.transaction(ADMIN) as connection:
         for role in ROLES:
-            await connection.execute("SELECT nova_meta.create_role(%s,NULL)", (role,))
+            await connection.execute("SELECT lakespace_meta.create_role(%s,NULL)", (role,))
     try:
         yield fixture
     finally:
@@ -165,9 +165,9 @@ async def test_a_hash_is_write_only_and_a_user_sees_only_themself(store):
     await store.create("bob", ["analyst"], "analyst")
     with pytest.raises(MetadataPermissionDenied):
         async with store.transaction(ADMIN) as (_, conn):
-            await conn.execute("SELECT password_hash FROM nova_meta.nova_users")
+            await conn.execute("SELECT password_hash FROM lakespace_meta.nova_users")
     async with store.transaction(person("alice")) as (users, conn):
-        cursor = await conn.execute("SELECT user_name FROM nova_meta.nova_users")
+        cursor = await conn.execute("SELECT user_name FROM lakespace_meta.nova_users")
         assert await cursor.fetchall() == [{"user_name": "alice"}]
         assert await users.user("bob") is None
         assert (await users.credential("alice"))["roles"] == ["analyst"]
@@ -175,7 +175,7 @@ async def test_a_hash_is_write_only_and_a_user_sees_only_themself(store):
         async with store.transaction(person("alice")) as (users, _):
             await users.credential("bob")
     async with store.transaction(SIGN_IN_ACTOR) as (_, conn):
-        cursor = await conn.execute("SELECT user_name FROM nova_meta.nova_users")
+        cursor = await conn.execute("SELECT user_name FROM lakespace_meta.nova_users")
         assert await cursor.fetchall() == []
     # Someone else's sign-in actor name does not open the credential function.
     impostor = SecurityContext("nova-sign-in", "NOVA_WORKER")
@@ -187,14 +187,14 @@ async def test_a_hash_is_write_only_and_a_user_sees_only_themself(store):
 async def test_nobody_else_can_probe_who_holds_accountadmin(store):
     await store.create("ada", ["accountadmin"], "accountadmin")
     await store.create("alice", ["analyst"], "analyst")
-    for statement in ("SELECT nova_meta.user_store_holds_accountadmin('ada')",
-                      "SELECT nova_meta.user_store_other_accountadmin('ada')"):
+    for statement in ("SELECT lakespace_meta.user_store_holds_accountadmin('ada')",
+                      "SELECT lakespace_meta.user_store_other_accountadmin('ada')"):
         with pytest.raises(MetadataPermissionDenied):
             async with store.transaction(person("alice")) as (_, conn):
                 await conn.execute(statement)
     async with store.transaction(person("alice")) as (_, conn):
         cursor = await conn.execute(
-            "SELECT nova_meta.user_store_holds_accountadmin('alice') AS held")
+            "SELECT lakespace_meta.user_store_holds_accountadmin('alice') AS held")
         assert await cursor.fetchone() == {"held": False}
 
 
@@ -226,7 +226,7 @@ async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
     with pytest.raises(SignInRefused):
         await sign_in.authenticate("nobody", PASSWORD)
     rows = await store.inspect(
-        "SELECT object_name, status, error_message, user_name FROM nova_meta.audit_log "
+        "SELECT object_name, status, error_message, user_name FROM lakespace_meta.audit_log "
         "WHERE event_type='authentication' ORDER BY event_time")
     assert [row["error_message"] for row in rows] == (
         ["refused"] * 9 + ["locked", "refused", "unknown"])
@@ -238,7 +238,7 @@ async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
     user = await sign_in.authenticate("alice", PASSWORD)
     assert user.name == "alice"
     rows = await store.inspect(
-        "SELECT status FROM nova_meta.audit_log WHERE event_type='authentication' "
+        "SELECT status FROM lakespace_meta.audit_log WHERE event_type='authentication' "
         "ORDER BY event_time DESC LIMIT 1")
     assert rows == [{"status": "SUCCESS"}]
 
@@ -261,15 +261,16 @@ async def test_a_weaker_hash_is_replaced_at_the_next_sign_in(store):
     created = await store.create("alice", ["analyst"], "analyst")
     weak = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1).hash(PASSWORD)
     async with store.transaction(ADMIN) as (_, conn):
-        await conn.execute("UPDATE nova_meta.nova_users SET password_hash=%s WHERE user_name=%s",
+        await conn.execute("UPDATE lakespace_meta.nova_users SET password_hash=%s WHERE "
+                           "user_name=%s",
                            (weak, "alice"))
     await LakeSpaceSignIn(store.web).authenticate("alice", PASSWORD)
     rows = await store.inspect(
-        "SELECT password_hash, revision FROM nova_meta.nova_users WHERE user_name='alice'")
+        "SELECT password_hash, revision FROM lakespace_meta.nova_users WHERE user_name='alice'")
     assert rows[0]["password_hash"].startswith("$argon2id$v=19$m=65536,t=3,p=4$")
     assert rows[0]["revision"] == created["revision"] + 2
     audited = await store.inspect(
-        "SELECT action, metadata_key FROM nova_meta.audit_log WHERE action='SIGN_IN_STATE'")
+        "SELECT action, metadata_key FROM lakespace_meta.audit_log WHERE action='SIGN_IN_STATE'")
     assert audited == [{"action": "SIGN_IN_STATE",
                         "metadata_key": {"user_name": "alice", "changed": ["password_rehashed"]}}]
 
@@ -299,7 +300,7 @@ async def test_admin_reset_fences_sessions_and_changes_the_serving_password(stor
         async with store.transaction(SECURITY) as (users, _):
             assert (await users.user("sara"))["must_change_password"]
         stored = await store.inspect(
-            "SELECT password_hash FROM nova_meta.nova_users WHERE user_name='sara'"
+            "SELECT password_hash FROM lakespace_meta.nova_users WHERE user_name='sara'"
         )
         assert PasswordHasher().verify(stored[0]["password_hash"], password)
 
@@ -345,14 +346,14 @@ async def test_role_names_are_folded_and_reserved_names_refused(store):
     await store.create("alice", ["Analyst"], "analyst")
     with pytest.raises(MetadataIntegrityViolation):
         async with store.transaction(ADMIN) as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.nova_user_roles (user_name,role_name) "
+            await conn.execute("INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name) "
                                "VALUES ('alice','Sales')")
 
 
 async def test_accountadmin_is_protected_from_other_administrators(store):
     await store.create("ada", ["accountadmin"], "accountadmin")
     await store.create("bob", ["analyst"], "analyst", actor=SECURITY)
-    ada = (await store.inspect("SELECT revision FROM nova_meta.nova_users "
+    ada = (await store.inspect("SELECT revision FROM lakespace_meta.nova_users "
                                "WHERE user_name='ada'"))[0]["revision"]
     for change in (
         lambda users: users.grant_role("bob", "ACCOUNTADMIN"),
@@ -370,7 +371,7 @@ async def test_accountadmin_is_protected_from_other_administrators(store):
 
 async def test_the_last_usable_accountadmin_cannot_be_removed_locked_or_demoted(store):
     await store.create("ada", ["accountadmin", "analyst"], "analyst")
-    ada = (await store.inspect("SELECT revision FROM nova_meta.nova_users "
+    ada = (await store.inspect("SELECT revision FROM lakespace_meta.nova_users "
                                "WHERE user_name='ada'"))[0]["revision"]
     for change in (
         lambda users: users.revoke_role("ada", "accountadmin"),
@@ -405,7 +406,7 @@ async def test_two_concurrent_demotions_leave_one_accountadmin(store):
     assert sorted(type(result).__name__ for result in results) == [
         "MetadataPermissionDenied", "NoneType"]
     rows = await store.inspect(
-        "SELECT count(*) AS n FROM nova_meta.nova_user_roles WHERE role_name='accountadmin'")
+        "SELECT count(*) AS n FROM lakespace_meta.nova_user_roles WHERE role_name='accountadmin'")
     assert rows == [{"n": 1}]
 
 
@@ -417,7 +418,7 @@ async def test_changes_are_audited_and_no_hash_is_ever_recorded(store):
                                  expected_revision=created["revision"])
     rows = await store.inspect(
         "SELECT action, object_name, metadata_key, user_name, active_role "
-        "FROM nova_meta.audit_log WHERE object_type='nova_user' AND event_type='metadata' "
+        "FROM lakespace_meta.audit_log WHERE object_type='nova_user' AND event_type='metadata' "
         "ORDER BY log_id")
     assert [(row["action"], row["metadata_key"]) for row in rows] == [
         ("CREATE_USER", {"user_name": "alice", "changed": []}),
@@ -427,7 +428,7 @@ async def test_changes_are_audited_and_no_hash_is_ever_recorded(store):
     ]
     assert {(row["user_name"], row["active_role"]) for row in rows} == {
         ("nova_admin", "ACCOUNTADMIN")}
-    text = json.dumps(await store.inspect("SELECT * FROM nova_meta.audit_log"), default=str)
+    text = json.dumps(await store.inspect("SELECT * FROM lakespace_meta.audit_log"), default=str)
     assert "$argon2" not in text and PASSWORD not in text
 
 
@@ -435,9 +436,9 @@ async def test_removing_a_user_removes_their_roles_in_one_audited_event(store):
     created = await store.create("alice", ["analyst", "public"], "analyst")
     async with store.transaction(ADMIN) as (users, _):
         await users.remove_user("alice", expected_revision=created["revision"])
-    assert await store.inspect("SELECT * FROM nova_meta.nova_user_roles") == []
+    assert await store.inspect("SELECT * FROM lakespace_meta.nova_user_roles") == []
     rows = await store.inspect(
-        "SELECT action FROM nova_meta.audit_log WHERE object_type='nova_user' "
+        "SELECT action FROM lakespace_meta.audit_log WHERE object_type='nova_user' "
         "AND event_type='metadata' ORDER BY log_id")
     assert [row["action"] for row in rows][-1] == "DROP_USER"
     assert [row["action"] for row in rows].count("REVOKE_ROLE") == 0
@@ -447,11 +448,11 @@ async def test_removing_a_user_removes_their_roles_in_one_audited_event(store):
 async def test_other_workloads_cannot_touch_users(store, workload):
     await store.create("alice", ["analyst"], "analyst")
     statements = [
-        "SELECT user_name FROM nova_meta.nova_users",
-        "SELECT role_name FROM nova_meta.nova_user_roles",
+        "SELECT user_name FROM lakespace_meta.nova_users",
+        "SELECT role_name FROM lakespace_meta.nova_user_roles",
     ]
     if workload != "proxy":  # the proxy signs users in (0067), tested below
-        statements.append("SELECT * FROM nova_meta.user_sign_in_credential('alice')")
+        statements.append("SELECT * FROM lakespace_meta.user_sign_in_credential('alice')")
     for statement in statements:
         with pytest.raises(MetadataPermissionDenied):
             async with store.workload(workload, SIGN_IN_ACTOR) as conn:
@@ -466,12 +467,12 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
-    async with environment.actor_transaction("nova_meta_web", ADMIN) as connection:
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
+    async with environment.actor_transaction("lakespace_meta_web", ADMIN) as connection:
         await LakeSpaceUserRepository(connection, ADMIN).create_user(
             "alice", roles=["analyst"], default_role="analyst", password=PASSWORD)
 
@@ -481,7 +482,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
     with pytest.raises(MetadataSchemaMismatch):
         await revert(migrator, version=65, directory=tmp_path)  # not in maintenance
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(SchemaManifestError):
         await revert(migrator, version=64, directory=tmp_path)  # no reversal shipped
     (tmp_path / "rollback" / "0064_viz_assets.sql").write_text("SELECT 1;\n")
@@ -491,22 +492,23 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     result = await revert(migrator, version=65, directory=tmp_path)
     assert result.schema_version == 64
     assert await inspect(
-        "SELECT to_regclass('nova_meta.nova_users') AS users, "
-        "to_regprocedure('nova_meta.user_sign_in_credential(text)') AS sign_in, "
-        "(SELECT schema_version FROM nova_meta.deployment_state) AS version, "
-        "(SELECT max(version) FROM nova_meta.schema_migrations) AS ledger") == [
+        "SELECT to_regclass('lakespace_meta.nova_users') AS users, "
+        "to_regprocedure('lakespace_meta.user_sign_in_credential(text)') AS sign_in, "
+        "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version, "
+        "(SELECT max(version) FROM lakespace_meta.schema_migrations) AS ledger") == [
         {"users": None, "sign_in": None, "version": 64, "ledger": 64}]
     # The audit history of the reverted store stays.
     assert await inspect(
-        "SELECT count(*) AS n FROM nova_meta.audit_log WHERE action='CREATE_USER'") == [{"n": 1}]
+        "SELECT count(*) AS n FROM lakespace_meta.audit_log WHERE "
+        "action='CREATE_USER'") == [{"n": 1}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions == (
         65,)
-    assert await inspect("SELECT count(*) AS n FROM nova_meta.nova_users") == [{"n": 0}]
+    assert await inspect("SELECT count(*) AS n FROM lakespace_meta.nova_users") == [{"n": 0}]
 
 
 @asynccontextmanager
 async def _proxy_login(store):
-    database = MetadataDatabase(store.environment.role_config("nova_meta_proxy"))
+    database = MetadataDatabase(store.environment.role_config("lakespace_meta_proxy"))
     await database.open(schema_version=VERSION, metadata_epoch=store.epoch)
     try:
         yield database
@@ -525,16 +527,16 @@ async def test_the_proxy_login_signs_in_with_the_same_lockout_and_audit(store):
         with pytest.raises(SignInRefused):
             await sign_in.authenticate("alice", PASSWORD)
     rows = await store.inspect(
-        "SELECT error_message, writer_role, user_name FROM nova_meta.audit_log "
+        "SELECT error_message, writer_role, user_name FROM lakespace_meta.audit_log "
         "WHERE event_type='authentication' ORDER BY log_id")
     assert [row["error_message"] for row in rows] == (
         [None] + ["refused"] * 9 + ["locked", "refused"])
     assert {(row["writer_role"], row["user_name"]) for row in rows} == {
-        ("nova_meta_proxy", "nova-sign-in")}
+        ("lakespace_meta_proxy", "nova-sign-in")}
     bookkeeping = await store.inspect(
-        "SELECT DISTINCT writer_role FROM nova_meta.audit_log "
+        "SELECT DISTINCT writer_role FROM lakespace_meta.audit_log "
         "WHERE event_type='metadata' AND action='SIGN_IN_STATE'")
-    assert bookkeeping == [{"writer_role": "nova_meta_proxy"}]
+    assert bookkeeping == [{"writer_role": "lakespace_meta_proxy"}]
     async with store.transaction(ADMIN) as (users, _):
         state = await users.user("alice")
     assert state["locked"] and state["failed_sign_ins"] == 10
@@ -544,13 +546,13 @@ async def test_the_proxy_login_cannot_read_users_or_act_for_one(store):
     await store.create("alice", ["analyst"], "analyst", must_change_password=False)
     alice = person("alice")
     for actor, statement in (
-        (SIGN_IN_ACTOR, "SELECT user_name FROM nova_meta.nova_users"),
-        (SIGN_IN_ACTOR, "SELECT role_name FROM nova_meta.nova_user_roles"),
-        (SIGN_IN_ACTOR, "UPDATE nova_meta.nova_users SET must_change_password=false"),
+        (SIGN_IN_ACTOR, "SELECT user_name FROM lakespace_meta.nova_users"),
+        (SIGN_IN_ACTOR, "SELECT role_name FROM lakespace_meta.nova_user_roles"),
+        (SIGN_IN_ACTOR, "UPDATE lakespace_meta.nova_users SET must_change_password=false"),
         # No self path: the proxy cannot confirm or change a user's own password.
-        (alice, "SELECT * FROM nova_meta.user_sign_in_credential('alice')"),
-        (alice, "SELECT nova_meta.user_sign_in_recorded('alice',1,true,NULL)"),
-        (ADMIN, "SELECT * FROM nova_meta.user_sign_in_credential('alice')"),
+        (alice, "SELECT * FROM lakespace_meta.user_sign_in_credential('alice')"),
+        (alice, "SELECT lakespace_meta.user_sign_in_recorded('alice',1,true,NULL)"),
+        (ADMIN, "SELECT * FROM lakespace_meta.user_sign_in_credential('alice')"),
     ):
         with pytest.raises(MetadataPermissionDenied):
             async with store.workload("proxy", actor) as conn:
@@ -559,18 +561,18 @@ async def test_the_proxy_login_cannot_read_users_or_act_for_one(store):
 
 async def test_0067_reverts_to_sign_in_on_the_web_login_only(store, tmp_path):
     deployment = store.environment
-    migrator = deployment.role_config("nova_meta_migrator")
-    credential = "SELECT * FROM nova_meta.user_sign_in_credential('alice')"
+    migrator = deployment.role_config("lakespace_meta_migrator")
+    credential = "SELECT * FROM lakespace_meta.user_sign_in_credential('alice')"
     await store.create("alice", ["analyst"], "analyst")
-    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await deployment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     # Later migrations revert first, so 0067 becomes the latest applied.
     for version in range(VERSION, 67, -1):
         assert (await revert(migrator, version=version)).schema_version == version - 1
     assert (await revert(migrator, version=67)).schema_version == 66
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
+        async with deployment.actor_transaction("lakespace_meta_proxy", SIGN_IN_ACTOR) as conn:
             await conn.execute(credential)
-    async with deployment.actor_transaction("nova_meta_web", SIGN_IN_ACTOR) as conn:
+    async with deployment.actor_transaction("lakespace_meta_web", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1
     # Up to 0068, which starts the role table again; alice's role is created
     # (audited) before 0069 requires it.
@@ -580,11 +582,11 @@ async def test_0067_reverts_to_sign_in_on_the_web_login_only(store, tmp_path):
         (tmp_path / path.name).write_bytes(path.read_bytes())
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)
             ).applied_versions == (67, 68)
-    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
-    async with deployment.actor_transaction("nova_meta_web", ADMIN) as conn:
-        await conn.execute("SELECT nova_meta.create_role('analyst',NULL)")
-    await deployment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await deployment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
+    async with deployment.actor_transaction("lakespace_meta_web", ADMIN) as conn:
+        await conn.execute("SELECT lakespace_meta.create_role('analyst',NULL)")
+    await deployment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
         range(69, VERSION + 1))
-    async with deployment.actor_transaction("nova_meta_proxy", SIGN_IN_ACTOR) as conn:
+    async with deployment.actor_transaction("lakespace_meta_proxy", SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1

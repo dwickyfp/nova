@@ -186,7 +186,7 @@ async def _latest_rewritten_sql(user_name: str) -> list[str]:
         autocommit=True,
     ) as connection:
         cursor = await connection.execute(
-            "SELECT rewritten_sql FROM nova_meta.audit_log "
+            "SELECT rewritten_sql FROM lakespace_meta.audit_log "
             "WHERE user_name=%s AND rewritten_sql IS NOT NULL "
             "ORDER BY event_time DESC LIMIT 10",
             (user_name,),
@@ -229,7 +229,7 @@ def proxy_server(engine_metadata):
             from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
             from app.core.metadata_schema import load_migrations
 
-            metadata = MetadataDatabase(engine_metadata.role_config("nova_meta_proxy"))
+            metadata = MetadataDatabase(engine_metadata.role_config("lakespace_meta_proxy"))
             loop.run_until_complete(
                 metadata.open(
                     schema_version=len(load_migrations()),
@@ -360,7 +360,7 @@ class TestAcceptanceCriteria:
         tuning.
 
         The audit log is the evidence surface. ``QueryService`` records the
-        **redacted** rewritten statement in ``nova_meta.audit_log``, so this
+        **redacted** rewritten statement in ``lakespace_meta.audit_log``, so this
         reads what was sent without ever handling a credential value — the
         engine form carries real ones, the stored form does not.
 

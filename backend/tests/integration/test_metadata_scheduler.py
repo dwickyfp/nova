@@ -65,7 +65,7 @@ async def test_concurrent_leaders_have_one_winner_and_tokens_never_reset(jobs): 
             await control(jobs, method, leader)
     with pytest.raises(MetadataPermissionDenied):
         async with jobs("scheduler") as connection:
-            await connection.execute("DELETE FROM nova_meta.scheduler_leases")
+            await connection.execute("DELETE FROM lakespace_meta.scheduler_leases")
 
 
 async def test_due_occurrence_reserves_one_job_and_outbox_under_original_actor(jobs):  # noqa: F811
@@ -79,7 +79,7 @@ async def test_due_occurrence_reserves_one_job_and_outbox_under_original_actor(j
         assert job["idempotency_key"] == due.idempotency_key
         assert job["kind"] == "task.graph" and not job["external_effect"]
         events = await (
-            await connection.execute("SELECT * FROM nova_meta.outbox_events")
+            await connection.execute("SELECT * FROM lakespace_meta.outbox_events")
         ).fetchall()
         assert len(events) == 1
     shifted = replace(due, scheduled_at=due.scheduled_at.astimezone(timezone(timedelta(hours=7))))
@@ -124,7 +124,8 @@ async def test_occurrence_cannot_commit_after_its_leader_deadline(jobs):  # noqa
             await SchedulerRepository(connection).reserve(leader, due)
             await asyncio.sleep(1.05)
     async with jobs() as connection:
-        assert not await (await connection.execute("SELECT * FROM nova_meta.job_queue")).fetchall()
+        assert not await (await connection.execute("SELECT * FROM "
+                                                   "lakespace_meta.job_queue")).fetchall()
     successor = await control(jobs, "acquire", "tasks", uuid4())
     assert (await reserve(jobs, successor, due))["lease_token"] == 2
 
@@ -138,7 +139,7 @@ async def test_occurrence_and_notification_roll_back_with_the_graph_run(jobs):  
     async with jobs() as connection:
         for table in ("job_queue", "outbox_events", "scheduled_occurrences"):
             assert not await (
-                await connection.execute(f"SELECT * FROM nova_meta.{table}")
+                await connection.execute(f"SELECT * FROM lakespace_meta.{table}")
             ).fetchall()
 
 
@@ -149,7 +150,7 @@ async def test_scheduled_context_cannot_cross_principal_role_or_version(jobs, ot
     await reserve(jobs, leader, due)
     async with jobs("web", other) as connection:
         assert not await (
-            await connection.execute("SELECT * FROM nova_meta.scheduled_occurrences")
+            await connection.execute("SELECT * FROM lakespace_meta.scheduled_occurrences")
         ).fetchall()
     with pytest.raises(MetadataConflict):
         await reserve(jobs, leader, due, other)
@@ -195,7 +196,10 @@ async def test_repository_cannot_open_its_own_transaction_after_service_exit(job
 async def test_monitoring_reads_only_the_task_lease_deadline_with_admin_context(jobs):  # noqa: F811
     lease = await control(jobs, "acquire", "task.scheduler", uuid4())
     await control(jobs, "acquire", "private.scheduler", uuid4())
-    query = "SELECT name,expires_at>clock_timestamp() AS active FROM nova_meta.scheduler_leases"
+    query = (
+        "SELECT name,expires_at>clock_timestamp() AS active "
+        "FROM lakespace_meta.scheduler_leases"
+    )
     for role in ("ACCOUNTADMIN", "SECURITYADMIN", "user_admin", "security_admin"):
         async with jobs("web", user(role=role)) as connection:
             rows = await (await connection.execute(query)).fetchall()
@@ -204,11 +208,11 @@ async def test_monitoring_reads_only_the_task_lease_deadline_with_admin_context(
         assert not await (await connection.execute(query)).fetchall()
     with pytest.raises(MetadataPermissionDenied):
         async with jobs("web", user(role="ACCOUNTADMIN")) as connection:
-            await connection.execute("SELECT holder,token FROM nova_meta.scheduler_leases")
+            await connection.execute("SELECT holder,token FROM lakespace_meta.scheduler_leases")
     with pytest.raises(MetadataPermissionDenied):
         async with jobs("web", user(role="ACCOUNTADMIN")) as connection:
             await connection.execute(
-                "UPDATE nova_meta.scheduler_leases SET expires_at=clock_timestamp()",
+                "UPDATE lakespace_meta.scheduler_leases SET expires_at=clock_timestamp()",
             )
     with pytest.raises(MetadataPermissionDenied):
         async with jobs("query", user(role="ACCOUNTADMIN")) as connection:

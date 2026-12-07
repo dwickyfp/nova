@@ -2,7 +2,7 @@
 
 Revision 0016 prepares `CONFIG_TASKS`, `CONFIG_TASK_EDGES`,
 `CONFIG_TASK_GRAPH_RUNS`, `CONFIG_TASK_RUNS` and `CONFIG_TASK_ROLE_BINDINGS`
-in `nova_meta`, with `TaskMetadataRepository` as the prepared replacement for
+in `lakespace_meta`, with `TaskMetadataRepository` as the prepared replacement for
 the `NOVA_SYSTEM` paths of `TaskOrchestrationRepository`. Running scheduler,
 worker and API code still uses `NOVA_SYSTEM`; nothing imports the repository.
 

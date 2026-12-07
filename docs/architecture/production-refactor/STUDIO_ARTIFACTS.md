@@ -8,7 +8,7 @@ normal Studio path; the PostgreSQL grant index below is **not built**.
 | Capability | Owner | Storage today |
 | --- | --- | --- |
 | Studio artifacts (`studio-artifact/1`: sheet, doc, slides, canvas, whiteboard, chart) | `backend/app/modules/viz/studio_documents.py`, HTTP `/api/v1/studio/artifacts` | One workspace file per artifact, `LakeStudio/Artifacts/<id>.lsartifact`, in the owner's personal workspace (`studio_documents_store.py`). Writes use the workspace file revision CAS; history is the file's versions plus the envelope's bounded revision log; idempotency receipts are in the envelope write. |
-| My files | `backend/app/modules/workspaces/studio_files.py`, HTTP `/api/v1/studio/files` | Workspace files under `LakeStudio/Files` in the person's personal workspace. Measured facts and "Used in" are one per-user preference key per file (`studio.files.<entry id>` in `nova_meta.config_user_preferences`) with revision CAS; deletes tombstone the key. |
+| My files | `backend/app/modules/workspaces/studio_files.py`, HTTP `/api/v1/studio/files` | Workspace files under `LakeStudio/Files` in the person's personal workspace. Measured facts and "Used in" are one per-user preference key per file (`studio.files.<entry id>` in `lakespace_meta.config_user_preferences`) with revision CAS; deletes tombstone the key. |
 
 Neither adds a metadata table, a second file writer or a flag. Governed data in
 an artifact is a `DataBinding` reference read with the viewer's active role
@@ -21,7 +21,7 @@ chat-artifact table. Nothing writes it; it is not the store for
 
 ## Needed migration (not built)
 
-1. **Artifact grant index** (`nova_meta.studio_artifact_grants`): artifact id,
+1. **Artifact grant index** (`lakespace_meta.studio_artifact_grants`): artifact id,
    owner principal, grantee kind (`principal` | `role`), grantee, access
    (`view` | `edit`), general access, updated revision. RLS: a row is visible
    to its owner, to the named principal, and to sessions whose active role is
@@ -30,7 +30,7 @@ chat-artifact table. Nothing writes it; it is not the store for
    lost commit outcome is reconciled from the envelope, never replayed.
    Without it, artifacts shared *with* a person are reachable by link only and
    are not listed in Artifacts › Everyone.
-2. **Access requests** (`nova_meta.studio_artifact_access_requests`): requester,
+2. **Access requests** (`lakespace_meta.studio_artifact_access_requests`): requester,
    artifact, requested access, state, decided by. Today they live in the
    envelope, so only the owner's next open of Share shows them; an index
    lets the owner be notified.

@@ -75,7 +75,7 @@ class PipeRepository:
         await self._bound()
         values = [Jsonb(data[field]) if field == "source" else data[field] for field in _CREATE]
         row = await self._one(
-            "INSERT INTO nova_meta.config_pipes (" + ",".join(_CREATE) + ") VALUES ("
+            "INSERT INTO lakespace_meta.config_pipes (" + ",".join(_CREATE) + ") VALUES ("
             + ",".join(["%s"] * len(_CREATE)) + ") RETURNING *",
             tuple(values),
         )
@@ -85,22 +85,22 @@ class PipeRepository:
     async def get_pipe(self, database: str, name: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_pipes WHERE database_name=%s AND name=%s",
+            "SELECT * FROM lakespace_meta.config_pipes WHERE database_name=%s AND name=%s",
             (database, name),
         )
 
     async def get_pipe_by_id(self, pipe_id: UUID | str) -> dict[str, Any] | None:
         await self._bound()
-        return await self._one("SELECT * FROM nova_meta.config_pipes WHERE id=%s", (pipe_id,))
+        return await self._one("SELECT * FROM lakespace_meta.config_pipes WHERE id=%s", (pipe_id,))
 
     async def list_pipes(self, database: str | None = None) -> list[dict[str, Any]]:
         await self._bound()
         if database is None:
             return await self._all(
-                "SELECT * FROM nova_meta.config_pipes ORDER BY database_name,name"
+                "SELECT * FROM lakespace_meta.config_pipes ORDER BY database_name,name"
             )
         return await self._all(
-            "SELECT * FROM nova_meta.config_pipes WHERE database_name=%s ORDER BY name",
+            "SELECT * FROM lakespace_meta.config_pipes WHERE database_name=%s ORDER BY name",
             (database,),
         )
 
@@ -114,7 +114,7 @@ class PipeRepository:
             raise ValueError("Unsupported pipe change")
         assignments = ",".join(f"{field}=%s" for field in changes)
         row = await self._one(
-            f"UPDATE nova_meta.config_pipes SET {assignments},revision=revision+1 "
+            f"UPDATE lakespace_meta.config_pipes SET {assignments},revision=revision+1 "
             "WHERE id=%s AND revision=%s RETURNING *",
             (*changes.values(), pipe_id, expected_revision),
         )
@@ -126,20 +126,21 @@ class PipeRepository:
         """Ask the next run (or the run in progress) for another pass."""
         await self._bound()
         await self.connection.execute(
-            "UPDATE nova_meta.config_pipes SET wake_count=wake_count+1 WHERE id=%s", (pipe_id,),
+            "UPDATE lakespace_meta.config_pipes SET wake_count=wake_count+1 WHERE "
+            "id=%s", (pipe_id,),
         )
 
     async def delete_pipe(self, pipe_id: UUID | str) -> bool:
         """Remove the pipe with its file records; loaded rows stay in the table."""
         await self._bound()
         await self.connection.execute(
-            "DELETE FROM nova_meta.pipe_files WHERE pipe_id=%s", (pipe_id,),
+            "DELETE FROM lakespace_meta.pipe_files WHERE pipe_id=%s", (pipe_id,),
         )
         await self.connection.execute(
-            "DELETE FROM nova_meta.pipe_batches WHERE pipe_id=%s", (pipe_id,),
+            "DELETE FROM lakespace_meta.pipe_batches WHERE pipe_id=%s", (pipe_id,),
         )
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.config_pipes WHERE id=%s", (pipe_id,),
+            "DELETE FROM lakespace_meta.config_pipes WHERE id=%s", (pipe_id,),
         )
         return cursor.rowcount == 1
 
@@ -147,7 +148,7 @@ class PipeRepository:
         """Move failed files back to the queue: every one, or every version of one file."""
         await self._bound()
         query = (
-            "UPDATE nova_meta.pipe_files SET load_state='UNLOADED',retry_count=retry_count+1 "
+            "UPDATE lakespace_meta.pipe_files SET load_state='UNLOADED',retry_count=retry_count+1 "
             "WHERE pipe_id=%s AND load_state='ERROR'"
         )
         params: tuple[Any, ...] = (pipe_id,)
@@ -162,7 +163,7 @@ class PipeRepository:
     ) -> list[str]:
         await self._bound()
         rows = await self._all(
-            "SELECT load_state FROM nova_meta.pipe_files WHERE pipe_id=%s AND file_name=%s",
+            "SELECT load_state FROM lakespace_meta.pipe_files WHERE pipe_id=%s AND file_name=%s",
             (pipe_id, file_name),
         )
         return [str(row["load_state"]) for row in rows]
@@ -175,7 +176,7 @@ class PipeRepository:
         if not ids:
             return []
         return await self._all(
-            "SELECT * FROM nova_meta.pipe_files WHERE pipe_id::text = ANY(%s) "
+            "SELECT * FROM lakespace_meta.pipe_files WHERE pipe_id::text = ANY(%s) "
             "ORDER BY pipe_id,staged_time,file_name,file_version LIMIT %s",
             (ids, limit),
         )
@@ -189,7 +190,7 @@ class PipeRepository:
         rows = await self._all(
             "SELECT pipe_id::text AS pipe_id, load_state, count(*) AS files, "
             "coalesce(sum(file_size),0) AS bytes, max(finish_load_time) AS last_finished "
-            "FROM nova_meta.pipe_files WHERE pipe_id::text = ANY(%s) "
+            "FROM lakespace_meta.pipe_files WHERE pipe_id::text = ANY(%s) "
             "GROUP BY pipe_id, load_state",
             (ids,),
         )
@@ -209,7 +210,7 @@ class PipeRepository:
         # Rows are counted per batch: a batch of several files reports one total.
         for row in await self._all(
             "SELECT pipe_id::text AS pipe_id, coalesce(sum(rows_loaded),0) AS rows "
-            "FROM nova_meta.pipe_batches WHERE pipe_id::text = ANY(%s) AND state='FINISHED' "
+            "FROM lakespace_meta.pipe_batches WHERE pipe_id::text = ANY(%s) AND state='FINISHED' "
             "GROUP BY pipe_id",
             (ids,),
         ):
@@ -227,14 +228,14 @@ class PipeRepository:
         totals = {
             str(row["load_state"]): int(row["files"])
             for row in await self._all(
-                "SELECT load_state,count(*) AS files FROM nova_meta.pipe_files "
+                "SELECT load_state,count(*) AS files FROM lakespace_meta.pipe_files "
                 "WHERE pipe_id=%s GROUP BY load_state",
                 (pipe_id,),
             )
         }
         days = await self._all(
             "SELECT (finish_load_time AT TIME ZONE %s)::date AS day,count(*) AS files "
-            "FROM nova_meta.pipe_files WHERE pipe_id=%s AND load_state='FINISHED' "
+            "FROM lakespace_meta.pipe_files WHERE pipe_id=%s AND load_state='FINISHED' "
             "AND finish_load_time>=%s GROUP BY 1 ORDER BY 1",
             (zone, pipe_id, since),
         )
@@ -242,24 +243,24 @@ class PipeRepository:
             "SELECT count(*) AS files,max(finish_load_time) AS last_file,"
             "percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM "
             "finish_load_time-start_load_time)) AS median_seconds "
-            "FROM nova_meta.pipe_files WHERE pipe_id=%s AND load_state='FINISHED' "
+            "FROM lakespace_meta.pipe_files WHERE pipe_id=%s AND load_state='FINISHED' "
             "AND finish_load_time>=%s",
             (pipe_id, since),
         )
         rows = await self._one(
-            "SELECT coalesce(sum(rows_loaded),0) AS rows FROM nova_meta.pipe_batches "
+            "SELECT coalesce(sum(rows_loaded),0) AS rows FROM lakespace_meta.pipe_batches "
             "WHERE pipe_id=%s AND state='FINISHED' AND finished_at>=%s",
             (pipe_id, since),
         )
         last_file = await self._one(
-            "SELECT max(finish_load_time) AS at FROM nova_meta.pipe_files "
+            "SELECT max(finish_load_time) AS at FROM lakespace_meta.pipe_files "
             "WHERE pipe_id=%s AND load_state='FINISHED'",
             (pipe_id,),
         )
         error = await self._one(
             "SELECT file_name,error_msg,"
             "coalesce(finish_load_time,start_load_time,staged_time) AS at "
-            "FROM nova_meta.pipe_files WHERE pipe_id=%s AND load_state='ERROR' "
+            "FROM lakespace_meta.pipe_files WHERE pipe_id=%s AND load_state='ERROR' "
             "ORDER BY coalesce(finish_load_time,start_load_time,staged_time) DESC LIMIT 1",
             (pipe_id,),
         )
@@ -286,7 +287,7 @@ class PipeRepository:
         """
         await self._bound()
         pipes = await self._all(
-            "SELECT id,name FROM nova_meta.config_pipes WHERE database_name=%s "
+            "SELECT id,name FROM lakespace_meta.config_pipes WHERE database_name=%s "
             "AND (target_table=%s OR target_table=%s) ORDER BY name",
             (database, table, f"{database}.{table}"),
         )
@@ -300,26 +301,26 @@ class PipeRepository:
             return result
         for row in await self._all(
             "SELECT floor(extract(epoch FROM finished_at-%s)/%s)::int AS bucket,"
-            "coalesce(sum(rows_loaded),0) AS rows FROM nova_meta.pipe_batches "
+            "coalesce(sum(rows_loaded),0) AS rows FROM lakespace_meta.pipe_batches "
             "WHERE pipe_id=ANY(%s) AND state='FINISHED' AND finished_at>=%s GROUP BY 1",
             (since, bucket_seconds, ids, since),
         ):
             result["buckets"][int(row["bucket"])] = int(row["rows"])
         today_rows = await self._one(
-            "SELECT coalesce(sum(rows_loaded),0) AS rows FROM nova_meta.pipe_batches "
+            "SELECT coalesce(sum(rows_loaded),0) AS rows FROM lakespace_meta.pipe_batches "
             "WHERE pipe_id=ANY(%s) AND state='FINISHED' AND finished_at>=%s",
             (ids, today),
         )
         result["rows_today"] = int((today_rows or {}).get("rows") or 0)
         waiting = await self._one(
             "SELECT count(*) AS files,min(staged_time) AS since,avg(file_size) AS bytes "
-            "FROM nova_meta.pipe_files WHERE pipe_id=ANY(%s) "
+            "FROM lakespace_meta.pipe_files WHERE pipe_id=ANY(%s) "
             "AND load_state IN ('UNLOADED','LOADING')",
             (ids,),
         )
         usual = await self._one(
             "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY file_size) AS bytes "
-            "FROM nova_meta.pipe_files WHERE pipe_id=ANY(%s) AND load_state='FINISHED' "
+            "FROM lakespace_meta.pipe_files WHERE pipe_id=ANY(%s) AND load_state='FINISHED' "
             "AND finish_load_time>=%s",
             (ids, usual_since),
         )
@@ -337,7 +338,7 @@ class PipeRepository:
         """Take the pipe when no live run holds it; ``None`` when another run does."""
         await self._bound()
         return await self._one(
-            "UPDATE nova_meta.config_pipes SET claim_token=%s,"
+            "UPDATE lakespace_meta.config_pipes SET claim_token=%s,"
             "claim_generation=claim_generation+1,"
             "claim_expires_at=clock_timestamp()+make_interval(secs=>%s) "
             "WHERE id=%s AND (claim_token IS NULL OR claim_expires_at<clock_timestamp()) "
@@ -349,7 +350,7 @@ class PipeRepository:
         """Lock the pipe row under this run's claim for the rest of the transaction."""
         await self._bound()
         row = await self._one(
-            "SELECT * FROM nova_meta.config_pipes WHERE id=%s AND claim_token=%s "
+            "SELECT * FROM lakespace_meta.config_pipes WHERE id=%s AND claim_token=%s "
             "AND claim_generation=%s FOR NO KEY UPDATE",
             (pipe_id, token, generation),
         )
@@ -362,7 +363,7 @@ class PipeRepository:
     ) -> None:
         await self.fence(pipe_id, token, generation)
         await self.connection.execute(
-            "UPDATE nova_meta.config_pipes SET "
+            "UPDATE lakespace_meta.config_pipes SET "
             "claim_expires_at=clock_timestamp()+make_interval(secs=>%s) WHERE id=%s",
             (seconds, pipe_id),
         )
@@ -370,7 +371,7 @@ class PipeRepository:
     async def release(self, pipe_id: UUID | str, token: UUID, generation: int) -> None:
         await self._bound()
         await self.connection.execute(
-            "UPDATE nova_meta.config_pipes SET claim_token=NULL,claim_expires_at=NULL "
+            "UPDATE lakespace_meta.config_pipes SET claim_token=NULL,claim_expires_at=NULL "
             "WHERE id=%s AND claim_token=%s AND claim_generation=%s",
             (pipe_id, token, generation),
         )
@@ -387,7 +388,7 @@ class PipeRepository:
         async with self.connection.cursor() as cursor:
             for name, version, size, modified in files:
                 await cursor.execute(
-                    "INSERT INTO nova_meta.pipe_files "
+                    "INSERT INTO lakespace_meta.pipe_files "
                     "(pipe_id,file_name,file_version,file_size,last_modified) "
                     "VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                     (pipe_id, name, version, size, modified),
@@ -398,7 +399,7 @@ class PipeRepository:
     async def files_in(self, pipe_id: UUID | str, state: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.pipe_files WHERE pipe_id=%s AND load_state=%s "
+            "SELECT * FROM lakespace_meta.pipe_files WHERE pipe_id=%s AND load_state=%s "
             "ORDER BY staged_time,file_name,file_version",
             (pipe_id, state),
         )
@@ -406,6 +407,6 @@ class PipeRepository:
     async def batch(self, pipe_id: UUID | str, label: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.pipe_batches WHERE pipe_id=%s AND label=%s",
+            "SELECT * FROM lakespace_meta.pipe_batches WHERE pipe_id=%s AND label=%s",
             (pipe_id, label),
         )

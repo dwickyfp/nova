@@ -113,7 +113,7 @@ def snapshot(directory: Path, records: dict, *, chunk_size=1):
 @pytest_asyncio.fixture
 async def target(environment):  # noqa: F811
     await environment.bootstrap()
-    config = environment.role_config("nova_meta_migrator")
+    config = environment.role_config("lakespace_meta_migrator")
     await migrate(config, app_version=OPERATOR.app_version)
     freeze = await execute(config, "freeze", OPERATOR, decide_freeze)
     assert freeze.committed
@@ -243,7 +243,8 @@ async def test_interrupted_import_resumes_exact_chunks_and_preserves_provenance(
             after_chunk=crash,
         )
     assert not validation.exists()
-    cursor = await env.admin.execute("SELECT count(*) AS n FROM nova_meta.metadata_import_chunks")
+    cursor = await env.admin.execute("SELECT count(*) AS n FROM "
+                                     "lakespace_meta.metadata_import_chunks")
     assert (await cursor.fetchone())["n"] == 1
     report = await import_snapshot(
         config,
@@ -254,24 +255,26 @@ async def test_interrupted_import_resumes_exact_chunks_and_preserves_provenance(
         validation_path=validation,
     )
     assert report["status"] == "VALIDATED" and len(report["tables"]) == len(load_contract().tables)
-    cursor = await env.admin.execute("SELECT id,record_id FROM nova_meta.ai_search_query_log")
+    cursor = await env.admin.execute("SELECT id,record_id FROM lakespace_meta.ai_search_query_log")
     duplicates = await cursor.fetchall()
     assert [r["id"] for r in duplicates] == ["duplicate", "duplicate"]
     assert len({r["record_id"] for r in duplicates}) == 2
-    cursor = await env.admin.execute("SELECT updated_at FROM nova_meta.config_user_preferences")
+    cursor = await env.admin.execute("SELECT updated_at FROM "
+                                     "lakespace_meta.config_user_preferences")
     assert all(
         r["updated_at"] == datetime(2026, 10, 1, 6, 20, 30, tzinfo=UTC)
         for r in await cursor.fetchall()
     )
     cursor = await env.admin.execute(
-        "SELECT started_at,payload::text,provenance,root_run_id FROM nova_meta.config_agent_runs"
+        "SELECT started_at,payload::text,provenance,root_run_id FROM "
+        "lakespace_meta.config_agent_runs"
     )
     run = await cursor.fetchone()
     assert run["started_at"] == datetime(2026, 10, 1, 13, 20, 30, tzinfo=UTC)
     assert "123456789012345678901234567890" in run["payload"]
     assert run["provenance"] == "imported" and run["root_run_id"] == "root"
     cursor = await env.admin.execute(
-        "SELECT ciphertext FROM nova_meta.config_ai_provider_credentials"
+        "SELECT ciphertext FROM lakespace_meta.config_ai_provider_credentials"
     )
     assert (await cursor.fetchone())["ciphertext"] == "enc:synthetic-import-ciphertext"
     assert "synthetic-import-ciphertext" not in validation.read_text()
@@ -355,7 +358,8 @@ async def test_unproven_timestamp_blocks_before_any_rows_or_receipts(target, tmp
             validation_path=tmp_path / "validated.json",
         )
     assert refused.value.reason == "timestamp_provenance"
-    cursor = await env.admin.execute("SELECT count(*) AS n FROM nova_meta.metadata_import_runs")
+    cursor = await env.admin.execute("SELECT count(*) AS n FROM "
+                                     "lakespace_meta.metadata_import_runs")
     assert (await cursor.fetchone())["n"] == 0
 
 
@@ -377,5 +381,6 @@ async def test_changed_chunk_cannot_be_resumed_as_a_verified_import(target, tmp_
             freeze_id=freeze,
             validation_path=tmp_path / "validated.json",
         )
-    cursor = await env.admin.execute("SELECT count(*) AS n FROM nova_meta.metadata_import_runs")
+    cursor = await env.admin.execute("SELECT count(*) AS n FROM "
+                                     "lakespace_meta.metadata_import_runs")
     assert (await cursor.fetchone())["n"] == 0

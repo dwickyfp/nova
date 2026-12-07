@@ -108,7 +108,7 @@ async def _rows_scanned(user: dict, window: tuple[datetime, datetime]) -> int | 
 async def _tokens(connection: Any, principal: str, window: tuple[datetime, datetime]) -> int:
     cursor = await connection.execute(
         "SELECT coalesce(sum(total_tokens),0)::bigint AS tokens "
-        "FROM nova_meta.config_assistant_messages "
+        "FROM lakespace_meta.config_assistant_messages "
         "WHERE user_name=%s AND role='assistant' AND created_at>=%s AND created_at<%s",
         (principal, window[0], window[1]),
     )

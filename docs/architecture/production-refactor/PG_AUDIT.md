@@ -1,6 +1,6 @@
 # Transactional audit storage
 
-Revision `0009_transactional_audit.sql` prepares `nova_meta.audit_log`. Live
+Revision `0009_transactional_audit.sql` prepares `lakespace_meta.audit_log`. Live
 audit writers and history readers still use StarRocks. This storage contract
 does not establish a completed audit migration or a production retention policy.
 The [verification packet](../../reports/production-refactor/WP-03/audit-commands.json)

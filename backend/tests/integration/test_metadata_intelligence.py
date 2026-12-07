@@ -42,7 +42,7 @@ class Intelligence:
     async def transaction(self, workload="web", *, name="iq-alice", role="ANALYST",
                           read_only=False):
         user = session(name, active=role)
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             actor = SecurityContext.from_session(user)
@@ -59,10 +59,10 @@ class Intelligence:
 @pytest_asyncio.fixture
 async def iq(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Intelligence(environment, epoch)
 
@@ -116,7 +116,7 @@ async def test_views_start_as_the_creators_draft_and_names_are_unique(iq):
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_semantic_views (catalog_name,database_name,"
+                "INSERT INTO lakespace_meta.config_semantic_views (catalog_name,database_name,"
                 "schema_name,name,id,owner_name,status) VALUES ('c','d','s','x','v-x',"
                 "'someone-else','DRAFT')")
 
@@ -150,7 +150,7 @@ async def test_publication_needs_a_validated_version_and_the_revision_read(iq):
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_semantic_view_versions SET status='ACTIVE' "
+                "UPDATE lakespace_meta.config_semantic_view_versions SET status='ACTIVE' "
                 "WHERE view_id=%s", (view["id"],))
     async with iq.transaction() as (repo, _):
         failing = await repo.record_validation(view["id"], 1, {"valid": False})
@@ -185,7 +185,7 @@ async def test_publication_needs_a_validated_version_and_the_revision_read(iq):
         assert (await repo.get_version(view["id"], 1))["status"] == "DEPRECATED"
         assert (await repo.get_version(view["id"], 2))["activated_at"] is not None
     audits = await iq.admin(
-        "SELECT action,object_name FROM nova_meta.audit_log WHERE metadata_table="
+        "SELECT action,object_name FROM lakespace_meta.audit_log WHERE metadata_table="
         "'config_semantic_views' ORDER BY log_id")
     assert [a["action"] for a in audits] == ["CREATE", "UPDATE", "UPDATE"]
 
@@ -200,14 +200,14 @@ async def test_published_versions_are_immutable(iq):
         with pytest.raises(refusal):
             async with iq.transaction() as (_, conn):
                 await conn.execute(
-                    f"UPDATE nova_meta.config_semantic_view_versions SET {change} "
+                    f"UPDATE lakespace_meta.config_semantic_view_versions SET {change} "
                     "WHERE view_id=%s AND version=1", (view["id"],))
     async with iq.transaction() as (repo, _):
         assert await repo.record_validation(view["id"], 1, {"valid": False}) is None
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_semantic_view_versions SET activated_at=now() "
+                "UPDATE lakespace_meta.config_semantic_view_versions SET activated_at=now() "
                 "WHERE view_id=%s", (view["id"],))
     # A view cannot point to a version that was never published.
     async with iq.transaction() as (repo, _):
@@ -215,17 +215,18 @@ async def test_published_versions_are_immutable(iq):
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_semantic_views SET active_version=2,"
+                "UPDATE lakespace_meta.config_semantic_views SET active_version=2,"
                 "metadata_revision=metadata_revision+1 WHERE id=%s", (view["id"],))
     # A raw change without the next revision is refused.
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_semantic_views SET visibility='PRIVATE' "
+            await conn.execute("UPDATE lakespace_meta.config_semantic_views SET "
+                               "visibility='PRIVATE' "
                                "WHERE id=%s", (view["id"],))
     # Versions only go with their view.
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
-            await conn.execute("DELETE FROM nova_meta.config_semantic_view_versions "
+            await conn.execute("DELETE FROM lakespace_meta.config_semantic_view_versions "
                                "WHERE view_id=%s", (view["id"],))
     async with iq.transaction() as (repo, _):
         retired = await repo.deprecate(view["id"], expected_revision=2)
@@ -309,7 +310,8 @@ async def test_revision_payload_must_match_its_row(iq, bad):
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_context_nodes (id,revision,operation_id,principal,"
+                "INSERT INTO lakespace_meta.config_context_nodes "
+                "(id,revision,operation_id,principal,"
                 "active_role,security_context_version,payload) VALUES (%s,%s,'op',%s,%s,%s,%s)",
                 (bad.get("payload_id", "n-1"), bad.get("payload_revision", 1),
                  bad.get("scope_principal", "iq-alice"), "ANALYST", VERSION,
@@ -319,8 +321,8 @@ async def test_revision_payload_must_match_its_row(iq, bad):
 async def test_revision_history_is_append_only(iq):
     async with iq.transaction() as (repo, _):
         await repo.save_record("nodes", record("n-2", name="Orders"))
-    for statement in ("UPDATE nova_meta.config_context_nodes SET payload='{}'::jsonb",
-                      "DELETE FROM nova_meta.config_context_nodes"):
+    for statement in ("UPDATE lakespace_meta.config_context_nodes SET payload='{}'::jsonb",
+                      "DELETE FROM lakespace_meta.config_context_nodes"):
         with pytest.raises(MetadataPermissionDenied):
             async with iq.transaction() as (_, conn):
                 await conn.execute(statement)
@@ -362,14 +364,14 @@ async def test_feedback_is_private_to_each_reader(iq):
         await repo.set_feedback("s-1", "dislike", {"metric": "revenue"})
     async with iq.transaction(name="iq-bob") as (repo, conn):
         assert await repo.feedback() == []
-        await conn.execute("DELETE FROM nova_meta.config_intelligence_story_feedback")
+        await conn.execute("DELETE FROM lakespace_meta.config_intelligence_story_feedback")
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (repo, _):
             await repo.set_feedback("s-2", "love")
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction(name="iq-bob") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_intelligence_story_feedback (user_name,story_id,"
+                "INSERT INTO lakespace_meta.config_intelligence_story_feedback (user_name,story_id,"
                 "reaction,features) VALUES ('iq-alice','s-3','like','{}')")
     async with iq.transaction() as (repo, _):
         rows = await repo.feedback()
@@ -432,11 +434,12 @@ async def test_a_builder_that_lost_its_claim_is_fenced(iq):
         assert await repo.claim_build("docs", 1) is None
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction("maintenance") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_ai_search_sync_state SET indexed_rows=1 "
+            await conn.execute("UPDATE lakespace_meta.config_ai_search_sync_state SET "
+                               "indexed_rows=1 "
                                "WHERE index_name='docs'")
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction("maintenance") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_ai_search_versions SET "
+            await conn.execute("UPDATE lakespace_meta.config_ai_search_versions SET "
                                "build_status='BUILDING' WHERE index_name='docs'")
     async with iq.transaction() as (repo, _):
         index = await repo.activate("docs", 1, expected_revision=1)
@@ -445,7 +448,7 @@ async def test_a_builder_that_lost_its_claim_is_fenced(iq):
         async with iq.transaction() as (repo, _):
             await repo.activate("docs", 1, expected_revision=1)
     actions = await iq.admin(
-        "SELECT metadata_table,action FROM nova_meta.audit_log WHERE metadata_table IN "
+        "SELECT metadata_table,action FROM lakespace_meta.audit_log WHERE metadata_table IN "
         "('config_ai_search_indexes','config_ai_search_versions') ORDER BY log_id")
     assert [(a["metadata_table"], a["action"]) for a in actions] == [
         ("config_ai_search_indexes", "CREATE"), ("config_ai_search_versions", "CREATE"),
@@ -460,26 +463,28 @@ async def test_search_logs_belong_to_their_user(iq):
     async with iq.transaction("agent") as (repo, conn):
         await repo.log_query(entry)
         await repo.log_query(entry)  # the source key is not unique
-        cursor = await conn.execute("SELECT user_name FROM nova_meta.ai_search_query_log")
+        cursor = await conn.execute("SELECT user_name FROM lakespace_meta.ai_search_query_log")
         assert [r["user_name"] for r in await cursor.fetchall()] == ["iq-alice", "iq-alice"]
     async with iq.transaction() as (repo, _):
         await repo.record_evaluation({"id": "ev-1", "index_name": "docs", "index_version": 1,
                                       "mode": "hybrid", "query_count": 2,
                                       "metrics": {"recall": 1.0}})
     async with iq.transaction(name="iq-bob") as (_, conn):
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.ai_search_query_log")
+        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.ai_search_query_log")
         assert (await cursor.fetchone())["n"] == 0
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.ai_search_query_log (id,index_name,index_version,"
+                "INSERT INTO lakespace_meta.ai_search_query_log (id,index_name,index_version,"
                 "user_name,mode,elapsed_ms,lexical_candidates,semantic_candidates,result_count,"
                 "status) VALUES ('q','docs',1,'iq-bob','hybrid',1,0,0,0,'SUCCESS')")
 
 
 # ── Workloads, maintenance and import ───────────────────────────────────────
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(iq, workload):
     view = await create_view(iq)
     await create_index(iq)
@@ -527,7 +532,7 @@ async def test_workload_privileges(iq, workload):
 
 async def test_maintenance_blocks_writes(iq):
     view = await create_view(iq)
-    await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with iq.transaction() as (repo, _):
             await repo.add_version(view["id"], DEFINITION, "a" * 64, expected_latest=1)
@@ -538,34 +543,36 @@ async def test_maintenance_blocks_writes(iq):
 async def test_import_is_maintenance_only_and_keeps_legacy_rows(iq):
     env = iq.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_intelligence_story_feedback (user_name,story_id,"
+                    "INSERT INTO lakespace_meta.config_intelligence_story_feedback "
+                    "(user_name,story_id,"
                     "reaction,features,updated_at) VALUES ('u','s','like','{}',now())")
-        await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             await conn.execute(
-                "INSERT INTO nova_meta.config_semantic_views (catalog_name,database_name,"
+                "INSERT INTO lakespace_meta.config_semantic_views (catalog_name,database_name,"
                 "schema_name,name,id,owner_name,visibility,active_version,status,created_at,"
                 "updated_at) VALUES ('default_catalog','shop','shop','legacy','legacy-view',"
                 "'iq-alice',NULL,1,'ACTIVE','2026-01-01','2026-01-01')")
             await conn.execute(
-                "INSERT INTO nova_meta.config_semantic_view_versions (view_id,version,definition,"
+                "INSERT INTO lakespace_meta.config_semantic_view_versions "
+                "(view_id,version,definition,"
                 "fingerprint,status,created_at) VALUES ('legacy-view',1,'{\"v\":1}','f','ACTIVE',"
                 "'2026-01-01')")
             # Two operations at one revision: an unreconciled source branch.
             for op in ("op-a", "op-b"):
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_intelligence_news (id,revision,operation_id,"
+                    "INSERT INTO lakespace_meta.config_intelligence_news (id,revision,operation_id,"
                     "principal,active_role,security_context_version,payload,created_at) "
                     "VALUES ('news-1',1,%s,'iq-alice','ANALYST',5,%s,'2026-01-01')",
                     (op, Jsonb(record("news-1", op=op))))
-        await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with iq.transaction() as (repo, _):
         legacy = await repo.get_view("legacy-view")
         assert (legacy["provenance"], legacy["visibility"], legacy["metadata_revision"]) == (
@@ -579,7 +586,7 @@ async def test_import_is_maintenance_only_and_keeps_legacy_rows(iq):
         # The imported published version keeps its proof; it can only be retired.
         retired = await repo.deprecate("legacy-view", expected_revision=1)
         assert retired["status"] == "DEPRECATED"
-    rows = await iq.admin("SELECT count(*) AS n FROM nova_meta.config_intelligence_news")
+    rows = await iq.admin("SELECT count(*) AS n FROM lakespace_meta.config_intelligence_news")
     assert rows[0]["n"] == 2
 
 
@@ -615,11 +622,11 @@ async def test_entities_are_owned_registered_once_and_only_retired(iq):
             await repo.create_entity({**ENTITY, "id": "entity-2"})
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_entities SET status='ACTIVE',"
+            await conn.execute("UPDATE lakespace_meta.config_entities SET status='ACTIVE',"
                                "metadata_revision=metadata_revision+1 WHERE id='entity-1'")
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_entities SET key_columns='[]' "
+            await conn.execute("UPDATE lakespace_meta.config_entities SET key_columns='[]' "
                                "WHERE id='entity-1'")
     ready = asyncio.Barrier(2)
 
@@ -633,7 +640,7 @@ async def test_entities_are_owned_registered_once_and_only_retired(iq):
     assert sum(isinstance(r, MetadataConflict) for r in results) == 1
     async with iq.transaction(read_only=True) as (repo, _):
         assert await repo.get_entity("entity-1") is None
-    actions = await iq.admin("SELECT action FROM nova_meta.audit_log WHERE metadata_table="
+    actions = await iq.admin("SELECT action FROM lakespace_meta.audit_log WHERE metadata_table="
                              "'config_entities' ORDER BY log_id")
     assert [a["action"] for a in actions] == ["CREATE", "UPDATE"]
 
@@ -656,7 +663,7 @@ async def test_a_sourceless_entity_needs_an_owner_role_and_keeps_its_keys(iq):
     # Neither the keys' types nor the owner role change after insert.
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_entities SET owner_role='OTHER' "
+            await conn.execute("UPDATE lakespace_meta.config_entities SET owner_role='OTHER' "
                                "WHERE id='entity-w'")
     async with iq.transaction() as (repo, _):
         await repo.create_feature_view(feature_view("stock", "entity-w"),
@@ -693,11 +700,11 @@ async def test_feature_view_versions_are_allocated_once_and_built_before_serving
             await repo.activate_feature_view("spend", 2, expected_revision=2)
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_feature_view_versions SET "
+            await conn.execute("UPDATE lakespace_meta.config_feature_view_versions SET "
                                "definition='{}' WHERE view_name='spend'")
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_feature_view_versions SET "
+            await conn.execute("UPDATE lakespace_meta.config_feature_view_versions SET "
                                "status='READY' WHERE view_name='spend' AND version=1")
 
 
@@ -724,9 +731,9 @@ async def test_a_pinned_feature_view_cannot_be_dropped(iq):
             await repo.drop_feature_view("spend", expected_revision=2)
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_feature_group_versions SET "
+            await conn.execute("UPDATE lakespace_meta.config_feature_group_versions SET "
                                "status='DEPRECATED' WHERE group_name='churn'")
-            await conn.execute("UPDATE nova_meta.config_feature_group_versions SET "
+            await conn.execute("UPDATE lakespace_meta.config_feature_group_versions SET "
                                "status='DRAFT' WHERE group_name='churn'")
     async with iq.transaction() as (repo, _):
         assert await repo.drop_feature_group("churn", expected_revision=2) is True
@@ -785,9 +792,9 @@ async def test_training_lineage_belongs_to_its_owner(iq):
                                    "group_version": 1, "lineage": {}})
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
-            await conn.execute("DELETE FROM nova_meta.config_feature_training_sets")
+            await conn.execute("DELETE FROM lakespace_meta.config_feature_training_sets")
     actions = await iq.admin(
-        "SELECT metadata_table FROM nova_meta.audit_log WHERE metadata_table IN "
+        "SELECT metadata_table FROM lakespace_meta.audit_log WHERE metadata_table IN "
         "('config_feature_training_sets','config_feature_ml_links') ORDER BY log_id")
     assert [a["metadata_table"] for a in actions] == [
         "config_feature_training_sets", "config_feature_ml_links"]
@@ -796,26 +803,27 @@ async def test_training_lineage_belongs_to_its_owner(iq):
 async def import_legacy_semantics(iq):
     env = iq.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
-        await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             await conn.execute(
-                "INSERT INTO nova_meta.config_semantic_models (semantic_model_id,owner_name,name,"
+                "INSERT INTO lakespace_meta.config_semantic_models "
+                "(semantic_model_id,owner_name,name,"
                 "ossie_version,definition,created_at,updated_at) VALUES ('sm-1','iq-alice',"
                 "'sales','0.1.0','{}','2026-01-01','2026-01-01')")
             await conn.execute(
-                "INSERT INTO nova_meta.config_semantic_verified_queries (verified_query_id,"
+                "INSERT INTO lakespace_meta.config_semantic_verified_queries (verified_query_id,"
                 "owner_name,semantic_model_id,model_fingerprint,question,semantic_plan,"
                 "verified_sql,verified_by,verified_at,usage_count,success_count) VALUES "
                 "('vq-1','iq-alice','sm-1','fp','Revenue?','{}','SELECT 1','iq-alice',"
                 "'2026-01-01',3,2)")
             await conn.execute(
-                "INSERT INTO nova_meta.audit_semantic_query_usage (usage_id,owner_name,"
+                "INSERT INTO lakespace_meta.audit_semantic_query_usage (usage_id,owner_name,"
                 "semantic_model_id,model_fingerprint,succeeded,created_at) VALUES "
                 "('u-legacy','iq-alice','sm-1','fp',true,'2026-01-01')")
-        await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def test_legacy_semantic_models_are_read_only_but_count_usage(iq):
@@ -843,19 +851,19 @@ async def test_legacy_semantic_models_are_read_only_but_count_usage(iq):
         # Another owner's counter is not visible, so nothing moves.
         await repo.record_semantic_usage({**usage, "usage_id": "u-bob"},
                                          verified_query_id="vq-1")
-    for statement in ("UPDATE nova_meta.config_semantic_verified_queries SET usage_count=0",
-                      "UPDATE nova_meta.config_semantic_verified_queries SET "
+    for statement in ("UPDATE lakespace_meta.config_semantic_verified_queries SET usage_count=0",
+                      "UPDATE lakespace_meta.config_semantic_verified_queries SET "
                       "success_count=success_count+5,usage_count=usage_count+1"):
         with pytest.raises(MetadataIntegrityViolation):
             async with iq.transaction("agent") as (_, conn):
                 await conn.execute(statement)
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_semantic_models SET name='x'")
+            await conn.execute("UPDATE lakespace_meta.config_semantic_models SET name='x'")
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction("agent") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.audit_semantic_query_usage (usage_id,owner_name,"
+                "INSERT INTO lakespace_meta.audit_semantic_query_usage (usage_id,owner_name,"
                 "semantic_model_id,model_fingerprint,succeeded,active_role,"
                 "security_context_version) VALUES ('u-x','iq-bob','sm-1','fp',true,'ANALYST',5)")
 
@@ -866,7 +874,9 @@ FEATURE_READERS = {"web", "maintenance"}
 ENTITY_READERS = {"web", "agent", "maintenance", "query", "task"}
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_feature_workload_privileges(iq, workload):
     async with iq.transaction() as (repo, _):
         await repo.create_entity(ENTITY)
@@ -909,41 +919,43 @@ async def test_feature_workload_privileges(iq, workload):
     if workload != "agent":
         with pytest.raises(MetadataPermissionDenied):
             async with iq.transaction(workload) as (_, conn):
-                await conn.execute("UPDATE nova_meta.config_semantic_verified_queries "
+                await conn.execute("UPDATE lakespace_meta.config_semantic_verified_queries "
                                    "SET usage_count=usage_count+1")
 
 
 async def test_feature_import_is_maintenance_only(iq):
     env = iq.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_semantic_models (semantic_model_id,owner_name,"
+                    "INSERT INTO lakespace_meta.config_semantic_models "
+                    "(semantic_model_id,owner_name,"
                     "name,ossie_version,created_at,updated_at) VALUES ('sm-x','u','n','0.1',"
                     "now(),now())")
-        await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             # A legacy view whose version is still BUILDING after an interrupted build.
             await conn.execute(
-                "INSERT INTO nova_meta.config_feature_views (name,id,entity_id,source_relation,"
+                "INSERT INTO lakespace_meta.config_feature_views "
+                "(name,id,entity_id,source_relation,"
                 "entity_keys,event_timestamp,feature_columns,freshness_seconds,ttl_seconds,"
                 "owner_name,status,created_at,updated_at) VALUES ('legacy','fv-legacy','e',"
                 "'shop.t','[\"k\"]','ts','[\"f\"]',1,1,'iq-alice','BUILDING','2026-01-01',"
                 "'2026-01-01')")
             await conn.execute(
-                "INSERT INTO nova_meta.config_feature_view_versions (view_name,version,"
+                "INSERT INTO lakespace_meta.config_feature_view_versions (view_name,version,"
                 "relation_name,definition,status,created_at) VALUES ('legacy',1,'r','{}',"
                 "'BUILDING','2026-01-01')")
-        await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with iq.transaction() as (repo, _):
         assert (await repo.get_feature_view("legacy"))["provenance"] == "imported"
         assert await repo.finish_feature_view_version("legacy", 1, row_count=None) is True
-    await iq.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await iq.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with iq.transaction() as (repo, _):
             await repo.create_entity(ENTITY)
@@ -977,12 +989,13 @@ async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
                 '{"every_minutes": 15, "daily_at": "02:00"}', '[]'):
         with pytest.raises(MetadataIntegrityViolation):
             async with iq.transaction() as (_, conn):
-                await conn.execute("UPDATE nova_meta.config_feature_views SET schedule=%s::jsonb,"
+                await conn.execute("UPDATE lakespace_meta.config_feature_views SET "
+                                   "schedule=%s::jsonb,"
                                    "metadata_revision=metadata_revision+1 WHERE name='spend'",
                                    (bad,))
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_feature_views SET owner_role='X' "
+            await conn.execute("UPDATE lakespace_meta.config_feature_views SET owner_role='X' "
                                "WHERE name='spend'")
 
     # The maintenance worker allocates only scheduled runs and records their outcome.
@@ -1005,16 +1018,16 @@ async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
     assert [run["version"] for run in runs] == [2, 1]
 
     # An outcome is written once, by the finishing transition only.
-    for statement in ("UPDATE nova_meta.config_feature_view_versions SET error='x' "
+    for statement in ("UPDATE lakespace_meta.config_feature_view_versions SET error='x' "
                       "WHERE view_name='spend' AND version=1",
-                      "UPDATE nova_meta.config_feature_view_versions SET column_stats='{}' "
+                      "UPDATE lakespace_meta.config_feature_view_versions SET column_stats='{}' "
                       "WHERE view_name='spend' AND version=2"):
         with pytest.raises((MetadataPermissionDenied, MetadataIntegrityViolation)):
             async with iq.transaction() as (_, conn):
                 await conn.execute(statement)
     with pytest.raises((MetadataPermissionDenied, MetadataIntegrityViolation)):
         async with iq.transaction() as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.config_feature_view_versions (view_name,"
+            await conn.execute("INSERT INTO lakespace_meta.config_feature_view_versions (view_name,"
                                "version,relation_name,definition,status,error) VALUES "
                                "('spend',3,'_NOVA_FEATURES.fv_spend_3','{}','BUILDING','x')")
     # A successful scheduled run is served at once by the maintenance worker.
@@ -1028,7 +1041,7 @@ async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
         served = await repo.activate_feature_view(
             "spend", 3, expected_revision=current["metadata_revision"])
     assert served["active_version"] == 3
-    actions = await iq.admin("SELECT count(*) AS n FROM nova_meta.audit_log WHERE "
+    actions = await iq.admin("SELECT count(*) AS n FROM lakespace_meta.audit_log WHERE "
                              "metadata_table='config_feature_views' AND object_name='spend'")
     assert actions[0]["n"] >= 4
 
@@ -1041,23 +1054,24 @@ async def test_stage_embeddings_are_default_deny_and_only_admin_mutable(iq):
             "stage-test", ProviderDefinition("stage-test", "openai", "https://example.test"),
         )
         await connection.execute(
-            "INSERT INTO nova_meta.stage_embedding_grants VALUES ('stage-test','DOCS_READ')"
+            "INSERT INTO lakespace_meta.stage_embedding_grants VALUES ('stage-test','DOCS_READ')"
         )
     for role, allowed in [("DOCS_READ", True), ("ANALYST", False)]:
         async with iq.transaction("maintenance", role=role) as (_, connection):
             cursor = await connection.execute(
-                "SELECT role_name FROM nova_meta.stage_embedding_grants"
+                "SELECT role_name FROM lakespace_meta.stage_embedding_grants"
             )
             assert bool(await cursor.fetchall()) is allowed
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, connection):
             await connection.execute(
-                "INSERT INTO nova_meta.stage_embedding_grants VALUES ('stage-test','ANALYST')"
+                "INSERT INTO lakespace_meta.stage_embedding_grants VALUES ('stage-test','ANALYST')"
             )
     async with iq.transaction(role="ACCOUNTADMIN") as (_, connection):
-        await connection.execute("DELETE FROM nova_meta.stage_embedding_grants")
+        await connection.execute("DELETE FROM lakespace_meta.stage_embedding_grants")
     async with iq.transaction("maintenance", role="DOCS_READ") as (_, connection):
-        cursor = await connection.execute("SELECT role_name FROM nova_meta.stage_embedding_grants")
+        cursor = await connection.execute("SELECT role_name FROM "
+                                          "lakespace_meta.stage_embedding_grants")
         assert not await cursor.fetchall()
 
 

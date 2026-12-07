@@ -32,13 +32,13 @@ async def engine_metadata(request, monkeypatch):
         return
     async with disposable_environment() as environment:
         await environment.bootstrap()
-        await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
         if "app" in request.fixturenames or "proxy_server" in request.fixturenames:
             # The seeded engine fixture's governed stage points at its synthetic
             # MinIO object. Registration belongs to PG after cutover.
             async with environment.importer() as connection:
                 await connection.execute(
-                    "INSERT INTO nova_meta.config_stages "
+                    "INSERT INTO lakespace_meta.config_stages "
                     "(id,name,database_name,schema_name,storage_connection,base_prefix,"
                     "created_by,namespace_kind) VALUES "
                     "('stage-products','products','NOVA_ANALYTICS','public','production',"
@@ -46,7 +46,7 @@ async def engine_metadata(request, monkeypatch):
                 )
         epoch = str(uuid4())
         await environment.admin.execute(
-            "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+            "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
             (epoch,),
         )
         parameters = conninfo_to_dict(environment.config.dsn)
@@ -59,8 +59,8 @@ async def engine_metadata(request, monkeypatch):
             "LAKESPACE_METADATA_PASSWORDS",
             json.dumps(
                 {
-                    "nova_meta_web": environment.credentials.passwords[
-                        "nova_meta_web"
+                    "lakespace_meta_web": environment.credentials.passwords[
+                        "lakespace_meta_web"
                     ].get_secret_value(),
                 }
             ),
@@ -77,7 +77,7 @@ async def engine_metadata(request, monkeypatch):
             # The proxy fixture opens and closes its pool on that owning loop.
             yield environment
             return
-        database = MetadataDatabase(environment.role_config("nova_meta_web"))
+        database = MetadataDatabase(environment.role_config("lakespace_meta_web"))
         await database.open(schema_version=len(load_migrations()), metadata_epoch=epoch)
         install_metadata_db(database)
         try:
@@ -103,8 +103,8 @@ async def run_workload(engine_metadata, tmp_path):
                 )
         worker_env["LAKESPACE_METADATA_PASSWORDS"] = json.dumps(
             {
-                "nova_meta_" + role: engine_metadata.credentials.passwords[
-                    "nova_meta_" + role
+                "lakespace_meta_" + role: engine_metadata.credentials.passwords[
+                    "lakespace_meta_" + role
                 ].get_secret_value(),
             }
         )
@@ -180,10 +180,10 @@ async def engine_workload(engine_metadata):
     async def role(workload):
         current = metadata_db()
         cursor = await engine_metadata.admin.execute(
-            "SELECT metadata_epoch FROM nova_meta.deployment_state WHERE singleton"
+            "SELECT metadata_epoch FROM lakespace_meta.deployment_state WHERE singleton"
         )
         epoch = str((await cursor.fetchone())["metadata_epoch"])
-        worker = MetadataDatabase(engine_metadata.role_config("nova_meta_" + workload))
+        worker = MetadataDatabase(engine_metadata.role_config("lakespace_meta_" + workload))
         await worker.open(schema_version=len(load_migrations()), metadata_epoch=epoch)
         uninstall_metadata_db(current)
         install_metadata_db(worker)

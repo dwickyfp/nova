@@ -1,7 +1,7 @@
 """Business metadata on securable ids: tags, comments, owners, classifications.
 
-* ``nova_meta.config_object_tags`` holds tags, one row per securable id and tag
-  key; ``nova_meta.catalog_annotations`` holds the business comment, the owner,
+* ``lakespace_meta.config_object_tags`` holds tags, one row per securable id and tag
+  key; ``lakespace_meta.catalog_annotations`` holds the business comment, the owner,
   and, for columns, the classification. The engine's own comment stays in the
   synced object and column rows; this comment is LakeSpace's.
 * Rows outlive the object they describe: a dropped securable keeps its metadata.

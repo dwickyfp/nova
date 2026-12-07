@@ -54,7 +54,9 @@ async metadata pool/UoW boundary.
 
 1. Add the next ordered migration; never edit an applied revision or its
    checksum. Preserve logical table names and opaque IDs; physical names are
-   lowercase in `nova_meta`. Define types, keys, references, uniqueness,
+   lowercase in `lakespace_meta`. Older revisions name the schema and roles
+   with the earlier prefix, which the installer reads as `lakespace_meta`; new
+   revisions use `lakespace_meta`. Define types, keys, references, uniqueness,
    revision/tombstone behavior, grants/RLS and audit with the owning semantics.
 2. Use the one-shot migrator. Pending DDL, ledger checksums and schema version
    commit atomically. Installation does not activate the metadata epoch. Keep

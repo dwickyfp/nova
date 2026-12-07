@@ -96,12 +96,13 @@ async def test_concurrent_version_reservation_promotes_only_ready(
     )
 
     rows = await metadata_inspect(
-        "SELECT current_version FROM nova_meta.ml_models WHERE model_id=%s",
+        "SELECT current_version FROM lakespace_meta.ml_models WHERE model_id=%s",
         (model_id,),
     )
     assert rows == [(10,)]
     rows = await metadata_inspect(
-        "SELECT version,status FROM nova_meta.ml_model_versions WHERE model_id=%s ORDER BY version",
+        "SELECT version,status FROM lakespace_meta.ml_model_versions WHERE model_id=%s ORDER BY "
+        "version",
         (model_id,),
     )
     assert [row[0] for row in rows] == list(range(1, 12))

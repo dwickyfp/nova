@@ -88,7 +88,7 @@ async def test_upsert_drops_credential_properties(recording_db):
         }
     )
     sql, params = recording_db.repo._one.await_args.args
-    assert sql.startswith("INSERT INTO nova_meta.catalog_catalogs")
+    assert sql.startswith("INSERT INTO lakespace_meta.catalog_catalogs")
     assert "LEAK" not in str(params)
     assert json.loads(params[-1]) == {"iceberg.catalog.warehouse": "s3://wh"}
 
@@ -558,7 +558,7 @@ async def test_retire_catalog_objects_marks_live_rows_and_deletes_columns(record
     calls = recording_db.connection.execute.await_args_list
     assert "dropped_at=clock_timestamp()" in calls[0].args[0]
     assert "catalog_name=%s AND dropped_at IS NULL" in calls[0].args[0]
-    assert "DELETE FROM nova_meta.catalog_columns" in calls[1].args[0]
+    assert "DELETE FROM lakespace_meta.catalog_columns" in calls[1].args[0]
     assert all(call.args[1] == ("lake",) for call in calls)
     recording_db.repo._fence.assert_awaited_once_with("lake", 5)
 

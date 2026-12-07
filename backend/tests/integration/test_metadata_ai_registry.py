@@ -34,16 +34,16 @@ READER = SecurityContext("registry-reader", "ANALYST")
 @pytest_asyncio.fixture
 async def registry(environment, monkeypatch):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="a" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     monkeypatch.setattr(crypto, "_fernet", Fernet(Fernet.generate_key()))
 
     @asynccontextmanager
     async def transaction(workload="web", actor=ADMIN, *, read_only=False, publish_functions=True):
-        database = MetadataDatabase(environment.role_config("nova_meta_" + workload))
+        database = MetadataDatabase(environment.role_config("lakespace_meta_" + workload))
         try:
             await database.open(schema_version=len(load_migrations()), metadata_epoch=epoch)
             async with database.transaction(actor, read_only=read_only) as connection:
@@ -105,11 +105,11 @@ async def test_unscoped_workload_connection_sees_no_registry_or_credentials(
     registry, environment,  # noqa: F811
 ):
     await create(registry)
-    config = environment.role_config("nova_meta_web")
+    config = environment.role_config("lakespace_meta_web")
     async with await psycopg.AsyncConnection.connect(config.dsn, autocommit=True) as connection:
         for table in ("config_ai_providers", "config_ai_provider_credentials", "config_ai_models"):
             cursor = await connection.execute(
-                psycopg.sql.SQL("SELECT count(*) FROM nova_meta.{}").format(
+                psycopg.sql.SQL("SELECT count(*) FROM lakespace_meta.{}").format(
                     psycopg.sql.Identifier(table),
                 )
             )
@@ -143,14 +143,14 @@ async def test_import_preserves_source_identity_ciphertext_json_and_null_timesta
     raw = '{ "rate" : 1.2500, "label" : "漢字" }'
     async with environment.admin.transaction():
         await environment.admin.execute(
-            "INSERT INTO nova_meta.config_ai_providers "
+            "INSERT INTO lakespace_meta.config_ai_providers "
             "(id,name,type,endpoint,default_params,is_active,created_at,created_by,"
             "metadata_revision,has_api_key,api_key_masked) "
             "VALUES ('Legacy-ID','Imported','openai_compatible','https://example.test',"
             "%s,true,NULL,NULL,17,true,%s)", (raw, crypto.mask_secret("synthetic-import-canary")),
         )
         await environment.admin.execute(
-            "INSERT INTO nova_meta.config_ai_provider_credentials VALUES ('Legacy-ID',17,%s)",
+            "INSERT INTO lakespace_meta.config_ai_provider_credentials VALUES ('Legacy-ID',17,%s)",
             (ciphertext,),
         )
     async with registry(read_only=True) as (repo, _):
@@ -222,13 +222,15 @@ async def test_provider_revision_and_credentials_have_one_concurrent_winner(regi
 
 
 @pytest.mark.parametrize("statement,error", [
-    ("UPDATE nova_meta.config_ai_providers SET name='no-revision'", MetadataIntegrityViolation),
-    ("UPDATE nova_meta.config_ai_providers SET created_by='forged'", MetadataPermissionDenied),
-    ("DELETE FROM nova_meta.config_ai_providers", MetadataPermissionDenied),
-    ("TRUNCATE nova_meta.config_ai_providers CASCADE", MetadataPermissionDenied),
-    ("UPDATE nova_meta.config_ai_provider_credentials SET ciphertext=NULL",
+    ("UPDATE lakespace_meta.config_ai_providers SET "
+     "name='no-revision'", MetadataIntegrityViolation),
+    ("UPDATE lakespace_meta.config_ai_providers SET created_by='forged'", MetadataPermissionDenied),
+    ("DELETE FROM lakespace_meta.config_ai_providers", MetadataPermissionDenied),
+    ("TRUNCATE lakespace_meta.config_ai_providers CASCADE", MetadataPermissionDenied),
+    ("UPDATE lakespace_meta.config_ai_provider_credentials SET ciphertext=NULL",
      MetadataIntegrityViolation),
-    ("UPDATE nova_meta.config_ai_providers SET metadata_revision=2", MetadataIntegrityViolation),
+    ("UPDATE lakespace_meta.config_ai_providers SET "
+     "metadata_revision=2", MetadataIntegrityViolation),
 ])
 async def test_raw_writes_cannot_break_revision_or_credential_pair(registry, statement, error):
     original = await create(registry)
@@ -244,10 +246,10 @@ async def test_credential_presence_must_match_public_projection_at_commit(regist
     with pytest.raises(MetadataIntegrityViolation):
         async with registry() as (_, connection):
             await connection.execute(
-                "UPDATE nova_meta.config_ai_providers SET metadata_revision=2"
+                "UPDATE lakespace_meta.config_ai_providers SET metadata_revision=2"
             )
             await connection.execute(
-                "UPDATE nova_meta.config_ai_provider_credentials "
+                "UPDATE lakespace_meta.config_ai_provider_credentials "
                 "SET metadata_revision=2,ciphertext=NULL"
             )
     async with registry(read_only=True) as (repo, _):
@@ -273,7 +275,7 @@ async def test_provider_delete_and_child_tombstones_rollback_together(registry):
         assert (await repo.model("model-1"))["is_deleted"]
         assert await repo.credential("provider-1") is None
         cursor = await connection.execute(
-            "SELECT ciphertext FROM nova_meta.config_ai_provider_credentials"
+            "SELECT ciphertext FROM lakespace_meta.config_ai_provider_credentials"
         )
         assert (await cursor.fetchone())["ciphertext"] is None
     with pytest.raises(MetadataConflict):
@@ -421,7 +423,7 @@ async def test_runtime_projection_refuses_user_and_noncanonical_service_actors(r
         with pytest.raises(MetadataPermissionDenied):
             async with registry(workload, service_actor("ai"), read_only=True) as (_, connection):
                 await connection.execute(
-                    "SELECT nova_meta.ai_runtime_credential('provider-1')",
+                    "SELECT lakespace_meta.ai_runtime_credential('provider-1')",
                 )
     async with registry("web", service_actor("ai"), read_only=True) as (repo, _):
         assert await repo.credential("provider-1") is None

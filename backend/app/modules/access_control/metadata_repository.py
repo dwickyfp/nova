@@ -82,14 +82,14 @@ class AccessControlMetadataRepository:
         if _revision(expected_revision) is None:
             columns = (key, *values)
             row = await self._one(
-                f"INSERT INTO nova_meta.{table} ({','.join(columns)}) VALUES ("
+                f"INSERT INTO lakespace_meta.{table} ({','.join(columns)}) VALUES ("
                 + ",".join(["%s"] * len(columns)) + ") RETURNING *",
                 (identity, *values.values()),
             )
         else:
             assignments = ",".join(f"{column}=%s" for column in values)
             row = await self._one(
-                f"UPDATE nova_meta.{table} SET {assignments},"
+                f"UPDATE lakespace_meta.{table} SET {assignments},"
                 f"metadata_revision=metadata_revision+1 WHERE {key}=%s "
                 "AND metadata_revision=%s RETURNING *",
                 (*values.values(), identity, expected_revision),
@@ -101,7 +101,7 @@ class AccessControlMetadataRepository:
     async def _delete(self, table: str, key: str, identity: str, expected_revision: int) -> None:
         await self._bound(administer=True)
         cursor = await self.connection.execute(
-            f"DELETE FROM nova_meta.{table} WHERE {key}=%s AND metadata_revision=%s",
+            f"DELETE FROM lakespace_meta.{table} WHERE {key}=%s AND metadata_revision=%s",
             (identity, _revision(expected_revision)),
         )
         if cursor.rowcount != 1:
@@ -112,7 +112,7 @@ class AccessControlMetadataRepository:
     async def get_role_projection(self, role: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_security_role_projections WHERE role_name=%s",
+            "SELECT * FROM lakespace_meta.config_security_role_projections WHERE role_name=%s",
             (role,),
         )
 
@@ -137,7 +137,7 @@ class AccessControlMetadataRepository:
     async def get_policy_state(self, name: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_security_policies WHERE policy_name=%s", (name,),
+            "SELECT * FROM lakespace_meta.config_security_policies WHERE policy_name=%s", (name,),
         )
 
     async def put_policy_state(
@@ -163,7 +163,7 @@ class AccessControlMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_data_scope_assignments WHERE assignment_id=%s",
+            "SELECT * FROM lakespace_meta.config_data_scope_assignments WHERE assignment_id=%s",
             (data_scope_assignment_id(principal, role, dimension),),
         )
 
@@ -187,9 +187,9 @@ class AccessControlMetadataRepository:
     async def health_counts(self) -> dict[str, int]:
         await self._bound()
         row = await self._one(
-            "SELECT (SELECT count(*) FROM nova_meta.config_security_policies "
+            "SELECT (SELECT count(*) FROM lakespace_meta.config_security_policies "
             "WHERE state IN ('PENDING','PROPAGATING')) AS pending_propagation,"
-            "(SELECT count(*) FROM nova_meta.config_security_role_projections "
+            "(SELECT count(*) FROM lakespace_meta.config_security_role_projections "
             "WHERE state='DRIFTED') AS drift_count", (),
         )
         assert row is not None
@@ -205,7 +205,7 @@ class AccessControlMetadataRepository:
         """
         await self._bound()
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.config_business_policies WHERE policy_key='default' "
+            "SELECT * FROM lakespace_meta.config_business_policies WHERE policy_key='default' "
             "ORDER BY revision DESC LIMIT 2", (),
         )
         rows = list(await cursor.fetchall())
@@ -234,7 +234,7 @@ class AccessControlMetadataRepository:
         ).hexdigest()[:32]
         try:
             row = await self._one(
-                "INSERT INTO nova_meta.config_business_policies (id,revision,definition) "
+                "INSERT INTO lakespace_meta.config_business_policies (id,revision,definition) "
                 "VALUES (%s,%s,%s) RETURNING *", ("default:" + digest, read + 1, Jsonb(stored)),
             )
         except psycopg.errors.CheckViolation as exc:

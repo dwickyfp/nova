@@ -28,7 +28,7 @@ async def add(viz, view_id, definition, **fields):  # noqa: F811
 
 async def test_the_database_records_the_author_and_keeps_the_note(viz):  # noqa: F811
     view_id = await semantic_view(viz)
-    first = await viz.inspect("SELECT created_by FROM nova_meta.config_semantic_view_versions "
+    first = await viz.inspect("SELECT created_by FROM lakespace_meta.config_semantic_view_versions "
                               "WHERE view_id=%s", (view_id,))
     assert first == [{"created_by": "owner"}]
     row = await add(viz, view_id, V2, change_note="Added x")
@@ -44,14 +44,15 @@ async def test_the_author_cannot_be_chosen_and_nothing_changes_later(viz):  # no
     with pytest.raises(MetadataPermissionDenied):
         async with connection(viz) as (conn, _):
             await conn.execute(
-                "INSERT INTO nova_meta.config_semantic_view_versions (view_id,version,definition,"
+                "INSERT INTO lakespace_meta.config_semantic_view_versions "
+                "(view_id,version,definition,"
                 "fingerprint,status,created_by) VALUES (%s,2,'{}','f','DRAFT','sara')", (view_id,))
     # A restore must copy an earlier version exactly.
     with pytest.raises((MetadataIntegrityViolation, psycopg.errors.CheckViolation)):
         await add(viz, view_id, {**V2, "description": "changed"}, restored_from=1)
     with pytest.raises((MetadataPermissionDenied, MetadataIntegrityViolation)):
         async with connection(viz) as (conn, _):
-            await conn.execute("UPDATE nova_meta.config_semantic_view_versions "
+            await conn.execute("UPDATE lakespace_meta.config_semantic_view_versions "
                                "SET change_note='rewritten' WHERE view_id=%s", (view_id,))
 
 

@@ -156,7 +156,7 @@ class AutopilotRepository:
         policy change moves it."""
         async with self._store(read_only=True) as store:
             cursor = await store.connection.execute(
-                "SELECT nova_meta.policy_store_revision() AS revision")
+                "SELECT lakespace_meta.policy_store_revision() AS revision")
             row = await cursor.fetchone()
         if not row or row["revision"] is None:
             raise ValueError("policy_store_revision_unavailable")

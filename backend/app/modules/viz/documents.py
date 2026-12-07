@@ -120,7 +120,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
     async def _permission(self, identity: UUID, permission: Permission) -> None:
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT nova_meta.viz_can(%s,%s) AS allowed", (identity, permission),
+            "SELECT lakespace_meta.viz_can(%s,%s) AS allowed", (identity, permission),
         )
         row = await cursor.fetchone()
         if not row or row["allowed"] is not True:
@@ -132,7 +132,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             await self._head(identity)
             await self._permission(identity, "edit")
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.viz_resources WHERE resource_id=%s"
+            "SELECT * FROM lakespace_meta.viz_resources WHERE resource_id=%s"
             + (" FOR UPDATE" if lock else ""), (identity,),
         )
         row = await cursor.fetchone()
@@ -164,7 +164,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
                 await self.require_runnable_revision(identity, revision)
         else:
             cursor = await self.connection.execute(
-                "SELECT revision FROM nova_meta.viz_publications WHERE publication_id=%s",
+                "SELECT revision FROM lakespace_meta.viz_publications WHERE publication_id=%s",
                 (head["current_publication_id"],),
             )
             publication = await cursor.fetchone()
@@ -181,7 +181,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
     async def require_runnable_revision(self, identity: UUID, revision: int) -> None:
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT 1 FROM nova_meta.viz_archival_publications WHERE resource_id=%s "
+            "SELECT 1 FROM lakespace_meta.viz_archival_publications WHERE resource_id=%s "
             "AND revision=%s LIMIT 1", (identity,revision),
         )
         if await cursor.fetchone():
@@ -192,7 +192,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
     async def rebind_window(self, window: UUID) -> dict[str, Any]:
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT deadline FROM nova_meta.viz_rebind_windows "
+            "SELECT deadline FROM lakespace_meta.viz_rebind_windows "
             "WHERE window_id=%s AND outcome IS NULL AND deadline>clock_timestamp()", (window,),
         )
         row = await cursor.fetchone()
@@ -206,7 +206,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
     ) -> None:
         await self._transaction()
         await self.connection.execute(
-            "INSERT INTO nova_meta.viz_rebind_receipts "
+            "INSERT INTO lakespace_meta.viz_rebind_receipts "
             " (window_id,dataset_id,revision,metadata_revision,proposal_digest,"
             "field_count,field_index,exact_match) "
             "SELECT %s,%s,%s,%s,%s,%s,i,e FROM jsonb_to_recordset(%s) AS f(i integer,e boolean) "
@@ -235,10 +235,10 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             "SELECT pin.dataset_id,pin.revision,v.definition->>'title' AS title "
             "FROM unnest(%s,%s) WITH ORDINALITY "
             "AS pin(dataset_id,revision,position) "
-            "LEFT JOIN nova_meta.viz_resources r ON r.resource_id=pin.dataset_id "
+            "LEFT JOIN lakespace_meta.viz_resources r ON r.resource_id=pin.dataset_id "
             "AND r.kind='dataset' AND r.deleted_at IS NULL "
-            "AND nova_meta.viz_can(r.resource_id,'edit') "
-            "LEFT JOIN nova_meta.viz_revisions v ON v.resource_id=r.resource_id "
+            "AND lakespace_meta.viz_can(r.resource_id,'edit') "
+            "LEFT JOIN lakespace_meta.viz_revisions v ON v.resource_id=r.resource_id "
             "AND v.revision=pin.revision ORDER BY pin.position",
             ([item.dataset_id for item in references], [item.revision for item in references]),
         )
@@ -270,12 +270,13 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             "r.metadata_revision,r.grants_revision,r.current_publication_id,"
             "v.revision,v.definition->>'title' AS title,"
             "CASE WHEN r.kind='dashboard' THEN " + WIDGET_COUNT_SQL + " END AS widget_count "
-            "FROM nova_meta.viz_resources r "
-            "LEFT JOIN nova_meta.viz_publications p ON p.publication_id=r.current_publication_id "
-            "JOIN nova_meta.viz_revisions v ON v.resource_id=r.resource_id AND "
+            "FROM lakespace_meta.viz_resources r "
+            "LEFT JOIN lakespace_meta.viz_publications p ON "
+            "p.publication_id=r.current_publication_id "
+            "JOIN lakespace_meta.viz_revisions v ON v.resource_id=r.resource_id AND "
             "v.revision=CASE WHEN %s THEN r.draft_revision ELSE p.revision END "
             "WHERE r.workspace_id=%s AND r.kind=%s AND r.deleted_at IS NULL "
-            "AND (NOT %s OR nova_meta.viz_can(r.resource_id,'edit'))"
+            "AND (NOT %s OR lakespace_meta.viz_can(r.resource_id,'edit'))"
             + cursor_filter + " ORDER BY r.updated_at DESC,r.resource_id DESC LIMIT %s",
             (*parameters, limit),
         )
@@ -296,8 +297,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         cursor = await self.connection.execute(
             "SELECT r.revision,r.schema_version,r.digest,r.author_name,r.author_kind,r.created_at,"
             "p.publication_id,p.published_at,coalesce(p.release_notes,'') AS release_notes "
-            "FROM nova_meta.viz_revisions r LEFT JOIN LATERAL ("
-            "SELECT publication_id,published_at,release_notes FROM nova_meta.viz_publications "
+            "FROM lakespace_meta.viz_revisions r LEFT JOIN LATERAL ("
+            "SELECT publication_id,published_at,release_notes FROM lakespace_meta.viz_publications "
             "WHERE resource_id=r.resource_id AND revision=r.revision "
             "ORDER BY published_at DESC,publication_id LIMIT 1) p ON true "
             "WHERE r.resource_id=%s"
@@ -324,7 +325,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._head(identity)
         await self._permission(identity, "view")
         cursor = await self.connection.execute(
-            f"SELECT {self._COMMENT_COLUMNS} FROM nova_meta.viz_comments "
+            f"SELECT {self._COMMENT_COLUMNS} FROM lakespace_meta.viz_comments "
             "WHERE resource_id=%s AND deleted_at IS NULL ORDER BY created_at,comment_id LIMIT 500",
             (identity,),
         )
@@ -347,7 +348,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
                              picture: Any) -> dict[str, Any]:
         await self.asset_target(identity)
         await self.connection.execute(
-            "INSERT INTO nova_meta.viz_assets (asset_id,resource_id,object_key,media_type,"
+            "INSERT INTO lakespace_meta.viz_assets (asset_id,resource_id,object_key,media_type,"
             "size_bytes,content_sha256,width,height,created_by) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,current_setting('nova.principal',true))",
             (asset_id, identity, object_key, picture.media_type, picture.size_bytes,
@@ -361,7 +362,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if head["kind"] != "dashboard":
             raise LakeSpaceException("Document not found", status_code=404)
         cursor = await self.connection.execute(
-            f"SELECT {self._ASSET_COLUMNS} FROM nova_meta.viz_assets "
+            f"SELECT {self._ASSET_COLUMNS} FROM lakespace_meta.viz_assets "
             "WHERE resource_id=%s AND asset_id=%s", (identity, asset_id),
         )
         row = await cursor.fetchone()
@@ -375,7 +376,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._permission(identity, "comment")
         # A retried post with the same id returns the comment it already saved.
         await self.connection.execute(
-            "INSERT INTO nova_meta.viz_comments "
+            "INSERT INTO lakespace_meta.viz_comments "
             "(comment_id,resource_id,page_id,widget_id,author,body) "
             "VALUES (%s,%s,%s,%s,current_setting('nova.principal',true),%s) "
             "ON CONFLICT (comment_id) DO NOTHING", (comment_id, identity, page_id, widget_id, body),
@@ -384,7 +385,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
 
     async def _comment(self, identity: UUID, comment_id: UUID) -> dict[str, Any]:
         cursor = await self.connection.execute(
-            f"SELECT {self._COMMENT_COLUMNS} FROM nova_meta.viz_comments "
+            f"SELECT {self._COMMENT_COLUMNS} FROM lakespace_meta.viz_comments "
             "WHERE resource_id=%s AND comment_id=%s AND deleted_at IS NULL", (identity, comment_id),
         )
         row = await cursor.fetchone()
@@ -397,7 +398,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._head(identity)
         await self._comment(identity, comment_id)
         await self.connection.execute(
-            "UPDATE nova_meta.viz_comments SET resolved_by=CASE WHEN %s "
+            "UPDATE lakespace_meta.viz_comments SET resolved_by=CASE WHEN %s "
             "THEN current_setting('nova.principal',true) END,"
             "resolved_at=CASE WHEN %s THEN clock_timestamp() END "
             "WHERE resource_id=%s AND comment_id=%s", (resolved, resolved, identity, comment_id),
@@ -408,7 +409,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._head(identity)
         await self._comment(identity, comment_id)
         await self.connection.execute(
-            "UPDATE nova_meta.viz_comments SET deleted_at=clock_timestamp() "
+            "UPDATE lakespace_meta.viz_comments SET deleted_at=clock_timestamp() "
             "WHERE resource_id=%s AND comment_id=%s", (identity, comment_id),
         )
 
@@ -417,7 +418,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         cursor = await self.connection.execute(
             "SELECT action FROM unnest(ARRAY['view','interact','comment','edit',"
             "'publish','manage','export']) AS actions(action) "
-            "WHERE nova_meta.viz_can(%s,action)", (identity,),
+            "WHERE lakespace_meta.viz_can(%s,action)", (identity,),
         )
         return [row["action"] for row in await cursor.fetchall()]
 
@@ -426,7 +427,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._permission(identity, "manage")
         cursor = await self.connection.execute(
             "SELECT subject_type,subject_id,permission,expires_at,granted_by,granted_at "
-            "FROM nova_meta.viz_acl_grants WHERE resource_id=%s "
+            "FROM lakespace_meta.viz_acl_grants WHERE resource_id=%s "
             "ORDER BY subject_type,subject_id,permission", (identity,),
         )
         return await cursor.fetchall()
@@ -435,7 +436,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._permission(identity, "manage")
         # The shared lock keeps the revision and ACL in one committed state.
         cursor = await self.connection.execute(
-            "SELECT grants_revision FROM nova_meta.viz_resources "
+            "SELECT grants_revision FROM lakespace_meta.viz_resources "
             "WHERE resource_id=%s FOR SHARE", (identity,),
         )
         head = await cursor.fetchone()
@@ -455,7 +456,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             parameters += (identity,)
         cursor = await self.connection.execute(
             "SELECT operation_id,resource_id,base_revision,new_revision,event_sequence,"
-            "committed_at FROM nova_meta.viz_operations WHERE operation_id=%s "
+            "committed_at FROM lakespace_meta.viz_operations WHERE operation_id=%s "
             "AND actor_name=%s AND actor_role=%s AND session_id=%s AND security_context_version=%s"
             + resource_filter, parameters,
         )
@@ -477,7 +478,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             raise MetadataConflict()
         cursor = await self.connection.execute(
             "SELECT event_id,operation_id,sequence,event_kind,created_at "
-            "FROM nova_meta.viz_outbox WHERE resource_id=%s AND sequence>%s AND sequence<=%s "
+            "FROM lakespace_meta.viz_outbox WHERE resource_id=%s AND sequence>%s AND sequence<=%s "
             "ORDER BY sequence LIMIT %s", (identity, after, through, limit),
         )
         rows = await cursor.fetchall()
@@ -486,7 +487,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
 
     async def _revision_payload(self, identity: UUID, revision: int) -> dict[str, Any]:
         cursor = await self.connection.execute(
-            "SELECT definition,digest FROM nova_meta.viz_revisions WHERE resource_id=%s "
+            "SELECT definition,digest FROM lakespace_meta.viz_revisions WHERE resource_id=%s "
             "AND revision=%s", (identity, revision),
         )
         row = await cursor.fetchone()
@@ -523,7 +524,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         payload = dataset_intent(request, workspace_id=workspace_id,
                                  expected_revision=expected_revision)
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.viz_operations WHERE operation_id=%s", (operation_id,),
+            "SELECT * FROM lakespace_meta.viz_operations WHERE operation_id=%s", (operation_id,),
         )
         row = await cursor.fetchone()
         if row is None:
@@ -554,7 +555,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._transaction()
         payload = dashboard_dataset_intent(identity, request, expected_revision)
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.viz_operations WHERE operation_id=%s", (operation_id,),
+            "SELECT * FROM lakespace_meta.viz_operations WHERE operation_id=%s", (operation_id,),
         )
         row = await cursor.fetchone()
         if row is None:
@@ -573,7 +574,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (str(operation_id),),
         )
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.viz_operations WHERE operation_id=%s", (operation_id,),
+            "SELECT * FROM lakespace_meta.viz_operations WHERE operation_id=%s", (operation_id,),
         )
         row = await cursor.fetchone()
         if row is not None:
@@ -597,7 +598,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         base_revision: int,
     ) -> dict[str, Any]:
         cursor = await self.connection.execute(
-            "INSERT INTO nova_meta.viz_operations "
+            "INSERT INTO lakespace_meta.viz_operations "
             "(operation_id,resource_id,request_digest,kind,base_revision,"
             "new_revision,event_sequence) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *",
@@ -607,7 +608,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         row = await cursor.fetchone()
         assert row is not None
         await self.connection.execute(
-            "INSERT INTO nova_meta.viz_outbox "
+            "INSERT INTO lakespace_meta.viz_outbox "
             "(event_id,operation_id,resource_id,sequence,event_kind) VALUES (%s,%s,%s,%s,%s)",
             (uuid4(), operation_id, head["resource_id"], head["metadata_revision"], kind),
         )
@@ -620,7 +621,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         document = parse_document(kind, document.model_dump(mode="json"))
         payload = canonical(document)
         await self.connection.execute(
-            "INSERT INTO nova_meta.viz_revisions "
+            "INSERT INTO lakespace_meta.viz_revisions "
             "(resource_id,revision,schema_version,definition,digest,author_kind) "
             "VALUES (%s,%s,%s,%s,%s,%s)",
             (identity, revision, 3 if kind == "dashboard" else 2,
@@ -749,7 +750,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         kind, identity = document_identity(document)
         await self._references(document, workspace_id)
         cursor = await self.connection.execute(
-            "INSERT INTO nova_meta.viz_resources(resource_id,workspace_id,kind) "
+            "INSERT INTO lakespace_meta.viz_resources(resource_id,workspace_id,kind) "
             "VALUES (%s,%s,%s) RETURNING *", (identity, workspace_id, kind),
         )
         head = await cursor.fetchone()
@@ -793,7 +794,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if head["draft_revision"] != expected_revision:
             raise MetadataConflict()
         cursor = await self.connection.execute(
-            "SELECT nova_meta.workspace_namespace_permission(%s) AS permission",
+            "SELECT lakespace_meta.workspace_namespace_permission(%s) AS permission",
             (head["workspace_namespace"],),
         )
         row = await cursor.fetchone()
@@ -832,7 +833,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         base = head["draft_revision"]
         await self._insert_revision(document, base + 1, author_kind=author_kind)
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.viz_resources SET draft_revision=draft_revision+1,"
+            "UPDATE lakespace_meta.viz_resources SET draft_revision=draft_revision+1,"
             "metadata_revision=metadata_revision+1 WHERE resource_id=%s AND draft_revision=%s "
             "RETURNING *", (head["resource_id"], base),
         )
@@ -879,7 +880,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self.require_runnable_revision(identity, head["draft_revision"])
         if references:
             archived = await self.connection.execute(
-                "SELECT 1 FROM nova_meta.viz_archival_publications a "
+                "SELECT 1 FROM lakespace_meta.viz_archival_publications a "
                 "JOIN jsonb_to_recordset(%s) AS refs(resource_id uuid,revision bigint) "
                 "USING (resource_id,revision) LIMIT 1",
                 (Jsonb([{"resource_id": str(i), "revision": r} for i, r in references]),),
@@ -888,19 +889,19 @@ class VizDocumentRepository(WorkspaceMetadataScope):
                 raise LakeSpaceException("A pinned source needs a reviewed rebind", status_code=409)
         publication_id = uuid4()
         await self.connection.execute(
-            "INSERT INTO nova_meta.viz_publications"
+            "INSERT INTO lakespace_meta.viz_publications"
             "(publication_id,resource_id,revision,release_notes)"
             " VALUES (%s,%s,%s,%s)",
             (publication_id, identity, head["draft_revision"], request.release_notes),
         )
         for reference, revision in references:
             await self.connection.execute(
-                "INSERT INTO nova_meta.viz_publication_references"
+                "INSERT INTO lakespace_meta.viz_publication_references"
                 "(publication_id,resource_id,revision) VALUES (%s,%s,%s)",
                 (publication_id, reference, revision),
             )
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.viz_resources SET current_publication_id=%s,"
+            "UPDATE lakespace_meta.viz_resources SET current_publication_id=%s,"
             "metadata_revision=metadata_revision+1 WHERE resource_id=%s RETURNING *",
             (publication_id, identity),
         )
@@ -921,7 +922,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if head["draft_revision"] != request.expected_revision:
             raise MetadataConflict()
         cursor = await self.connection.execute(
-            "SELECT revision FROM nova_meta.viz_publications WHERE publication_id=%s "
+            "SELECT revision FROM lakespace_meta.viz_publications WHERE publication_id=%s "
             "AND resource_id=%s", (request.publication_id, identity),
         )
         publication = await cursor.fetchone()
@@ -945,7 +946,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         if head["grants_revision"] != request.expected_revision:
             raise MetadataConflict()
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.viz_resources SET grants_revision=grants_revision+1,"
+            "UPDATE lakespace_meta.viz_resources SET grants_revision=grants_revision+1,"
             "metadata_revision=metadata_revision+1 WHERE resource_id=%s RETURNING *", (identity,),
         )
         updated = await cursor.fetchone()
@@ -960,8 +961,8 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         # One statement authorizes against the original ACL snapshot, including
         # when a manager removes their own grant. All effects still commit together.
         await self.connection.execute(
-            "WITH removed AS (DELETE FROM nova_meta.viz_acl_grants WHERE resource_id=%s "
-            "RETURNING resource_id) INSERT INTO nova_meta.viz_acl_grants "
+            "WITH removed AS (DELETE FROM lakespace_meta.viz_acl_grants WHERE resource_id=%s "
+            "RETURNING resource_id) INSERT INTO lakespace_meta.viz_acl_grants "
             "(resource_id,subject_type,subject_id,permission,expires_at) "
             "SELECT %s,g.subject_type,g.subject_id,g.permission,g.expires_at "
             "FROM jsonb_to_recordset(%s) AS g(subject_type text,subject_id text,"
@@ -993,7 +994,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         receipt = await self._record(request.operation_id, updated, digest, "delete",
                                      head["draft_revision"])
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.viz_resources SET deleted_at=clock_timestamp(),"
+            "UPDATE lakespace_meta.viz_resources SET deleted_at=clock_timestamp(),"
             "metadata_revision=metadata_revision+1 WHERE resource_id=%s AND draft_revision=%s",
             (identity, request.expected_revision),
         )

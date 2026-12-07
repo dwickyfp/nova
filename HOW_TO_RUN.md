@@ -293,7 +293,7 @@ autopilot 9109, maintenance 9110, outbox 9111. Override port memakai `LAKESPACE_
 dengan container worker pada stack yang sama.
 
 Outbox hanya memerlukan PG dan Redis. Untuk service container development,
-`LAKESPACE_METADATA_OUTBOX_PASSWORDS` berisi JSON dengan satu login `nova_meta_outbox`;
+`LAKESPACE_METADATA_OUTBOX_PASSWORDS` berisi JSON dengan satu login `lakespace_meta_outbox`;
 `LAKESPACE_METADATA_CERT_DIR` menyediakan `ca.crt`. Host, port, schema version dan
 epoch memakai pengaturan metadata deployment yang sudah tervalidasi. Tanpa
 schema/epoch tersebut startup menolak berjalan. Service ini tidak mendapat

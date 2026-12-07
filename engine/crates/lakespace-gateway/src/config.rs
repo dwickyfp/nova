@@ -322,7 +322,7 @@ fn default_queue_timeout_ms() -> u64 {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyStoreConfig {
-    /// libpq `key=value` settings for the `nova_meta_engine` login (0080),
+    /// libpq `key=value` settings for the `lakespace_meta_engine` login (0080),
     /// with `sslmode=verify-full` and `sslrootcert`. Never printed.
     pub db: String,
     /// The metadata epoch this deployment activated; the store refuses

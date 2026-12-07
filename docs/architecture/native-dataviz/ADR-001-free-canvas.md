@@ -211,7 +211,7 @@ toolbar menus are in `insert-menu.tsx` and the **Format and layers** panel in
 An image item (`ImageElement`) and a page background photo (`ImageFill`) refer
 to a dashboard picture by `asset_id`, never by URL.
 
-- **Registry.** Migration `0064_viz_assets.sql` adds `nova_meta.viz_assets`
+- **Registry.** Migration `0064_viz_assets.sql` adds `lakespace_meta.viz_assets`
   (asset, dashboard, object key, type, size, SHA-256, width, height, uploader).
   Row security admits `viz_can(resource, 'view')` for reads and
   `viz_can(resource, 'edit')` with `created_by` equal to the principal for

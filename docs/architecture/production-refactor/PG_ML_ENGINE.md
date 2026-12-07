@@ -1,7 +1,7 @@
 # ML engine metadata port
 
 Revision 0018 installed the canonical ML job, model, version, alias and run
-tables in `nova_meta`. The model registry and job services use
+tables in `lakespace_meta`. The model registry and job services use
 `MLMetadataRepository`. Artifact payloads stay with the artifact store.
 
 The frozen export recorded `ML_MODELS_PK`, `ML_MODEL_VERSIONS_PK` and

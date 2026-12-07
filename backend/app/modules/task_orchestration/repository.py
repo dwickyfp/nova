@@ -136,7 +136,7 @@ def graph_ids_from(edges: list[dict[str, Any]], tasks: list[dict[str, Any]]) -> 
 
 
 class TaskOrchestrationRepository:
-    """Task definitions, edges, runs and role bindings in ``nova_meta``."""
+    """Task definitions, edges, runs and role bindings in ``lakespace_meta``."""
 
     def __init__(
         self, actor: SecurityContext | None = None, *, connection: Connection | None = None,

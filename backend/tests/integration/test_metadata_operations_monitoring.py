@@ -15,12 +15,12 @@ async def test_operations_query_visibility_and_counter_projection(agents):  # no
     async with agents.transaction(name="rina") as (_, conn):
         for kind in ("query", "security"):
             await conn.execute(
-                "INSERT INTO nova_meta.audit_log (event_type,object_name) VALUES (%s,%s)",
+                "INSERT INTO lakespace_meta.audit_log (event_type,object_name) VALUES (%s,%s)",
                 (kind, "operations-test"),
             )
 
     counters = (
-        "SELECT * FROM nova_meta.operations_assistant_usage("
+        "SELECT * FROM lakespace_meta.operations_assistant_usage("
         "now() - interval '1 day', now() + interval '1 day', 100)"
     )
     async with agents.transaction(name="operator", active="OPS_ADMIN", read_only=True) as (_, conn):
@@ -40,18 +40,18 @@ async def test_operations_query_visibility_and_counter_projection(agents):  # no
             "active_role",
         }
         cursor = await conn.execute(
-            "SELECT content FROM nova_meta.config_assistant_messages WHERE thread_id=%s",
+            "SELECT content FROM lakespace_meta.config_assistant_messages WHERE thread_id=%s",
             (thread,),
         )
         assert not await cursor.fetchall()
         cursor = await conn.execute(
-            "SELECT event_type FROM nova_meta.audit_log WHERE object_name='operations-test'"
+            "SELECT event_type FROM lakespace_meta.audit_log WHERE object_name='operations-test'"
         )
         assert await cursor.fetchall() == [{"event_type": "query"}]
 
     async with agents.transaction(name="operator", active="ANALYST") as (_, conn):
         cursor = await conn.execute(
-            "SELECT event_type FROM nova_meta.audit_log WHERE object_name='operations-test'"
+            "SELECT event_type FROM lakespace_meta.audit_log WHERE object_name='operations-test'"
         )
         assert not await cursor.fetchall()
     with pytest.raises(MetadataPermissionDenied):
@@ -74,7 +74,8 @@ async def test_operational_rule_revision_audit_and_restoration(agents):  # noqa:
     }
     revised = {**definition, "threshold": 1000}
     insert = (
-        "INSERT INTO nova_meta.operational_alert_revisions(rule_id,revision,action,definition) "
+        "INSERT INTO "
+        "lakespace_meta.operational_alert_revisions(rule_id,revision,action,definition) "
         "VALUES (%s,%s,%s,%s) RETURNING action,definition,previous_definition,user_name,active_role"
     )
     async with agents.transaction(name="operator", active="OPS_ADMIN") as (_, conn):
@@ -94,7 +95,8 @@ async def test_operational_rule_revision_audit_and_restoration(agents):  # noqa:
             assert (row["user_name"], row["active_role"]) == ("operator", "OPS_ADMIN")
     async with agents.transaction(name="auditor", active="SECURITYADMIN") as (_, conn):
         cursor = await conn.execute(
-            "SELECT action,user_name,active_role FROM nova_meta.audit_log WHERE object_name=%s "
+            "SELECT action,user_name,active_role FROM lakespace_meta.audit_log WHERE "
+            "object_name=%s "
             "ORDER BY metadata_revision",
             (str(rule_id),),
         )
@@ -129,7 +131,7 @@ async def test_pending_transfer_freezes_graph_until_target_accepts(agents):  # n
             }
         )
     insert = (
-        "INSERT INTO nova_meta.task_owner_transfers"
+        "INSERT INTO lakespace_meta.task_owner_transfers"
             "(id,graph_id,root_id,task_ids,source_role,target_role) "
         "VALUES (%s,%s,%s,%s,'ANALYST','FINANCE_ETL')"
     )
@@ -142,20 +144,21 @@ async def test_pending_transfer_freezes_graph_until_target_accepts(agents):  # n
     with pytest.raises(MetadataOperationFailed):
         async with agents.transaction(name="creator", active="ANALYST") as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_tasks SET lifecycle_state='STARTED' WHERE id=%s",
+                "UPDATE lakespace_meta.config_tasks SET lifecycle_state='STARTED' WHERE id=%s",
                 (task["id"],),
             )
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="admin", active="ACCOUNTADMIN") as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.task_owner_transfers SET state='accepted' WHERE id=%s", (ident,)
+                "UPDATE lakespace_meta.task_owner_transfers SET state='accepted' WHERE "
+                "id=%s", (ident,)
             )
     async with agents.transaction(name="receiver", active="FINANCE_ETL") as (_, conn):
         await conn.execute(
-            "UPDATE nova_meta.task_owner_transfers SET state='accepted' WHERE id=%s", (ident,)
+            "UPDATE lakespace_meta.task_owner_transfers SET state='accepted' WHERE id=%s", (ident,)
         )
         cursor = await conn.execute(
-            "SELECT owner_role,lifecycle_state FROM nova_meta.config_tasks WHERE id=%s",
+            "SELECT owner_role,lifecycle_state FROM lakespace_meta.config_tasks WHERE id=%s",
             (task["id"],),
         )
         assert await cursor.fetchone() == {
@@ -164,7 +167,7 @@ async def test_pending_transfer_freezes_graph_until_target_accepts(agents):  # n
         }
     async with agents.transaction(name="admin", active="ACCOUNTADMIN") as (_, conn):
         cur = await conn.execute(
-            "SELECT action,active_role FROM nova_meta.audit_log "
+            "SELECT action,active_role FROM lakespace_meta.audit_log "
             "WHERE object_name=%s ORDER BY log_id",
             (graph_id,),
         )

@@ -229,7 +229,7 @@ async def _unit(connection, freeze_id: UUID):
 async def _columns(connection, contract: ImportContract) -> dict[str, dict[str, str]]:
     cursor = await connection.execute(
         "SELECT c.table_name,c.column_name,c.udt_name,c.is_nullable,c.column_default "
-        "FROM information_schema.columns c WHERE c.table_schema='nova_meta'"
+        "FROM information_schema.columns c WHERE c.table_schema='lakespace_meta'"
     )
     columns: dict[str, dict[str, str]] = {}
     required: dict[str, set[str]] = {}
@@ -285,7 +285,7 @@ async def _order(connection, contract: ImportContract) -> list[TableContract]:
         "JOIN pg_class child ON child.oid=c.conrelid "
         "JOIN pg_class parent ON parent.oid=c.confrelid "
         "JOIN pg_namespace n ON n.oid=child.relnamespace "
-        "WHERE n.nspname='nova_meta' AND c.contype='f'"
+        "WHERE n.nspname='lakespace_meta' AND c.contype='f'"
     )
     dependencies: dict[str, set[str]] = {name: set() for name in present}
     for row in await cursor.fetchall():
@@ -309,7 +309,7 @@ def _insert(table: TableContract):
     names.extend(_extra_columns(table))
     if table.record_id:
         names.append("record_id")
-    return sql.SQL("INSERT INTO nova_meta.{} ({}) VALUES ({})").format(
+    return sql.SQL("INSERT INTO lakespace_meta.{} ({}) VALUES ({})").format(
         sql.Identifier(table.target_table),
         sql.SQL(",").join(map(sql.Identifier, names)),
         sql.SQL(",").join(sql.Placeholder() for _ in names),
@@ -329,10 +329,10 @@ async def _target_digest(connection, table, columns, converters):
             fields[table.column_names.index(name)] = sql.Identifier("source_" + name + "_text")
     if _provider(table):
         fields[table.column_names.index("api_key")] = sql.SQL(
-            "(SELECT c.ciphertext FROM nova_meta.config_ai_provider_credentials c "
+            "(SELECT c.ciphertext FROM lakespace_meta.config_ai_provider_credentials c "
             "WHERE c.provider_id=config_ai_providers.id)"
         )
-    statement = sql.SQL("SELECT {} FROM nova_meta.{}").format(
+    statement = sql.SQL("SELECT {} FROM lakespace_meta.{}").format(
         sql.SQL(",").join(fields),
         sql.Identifier(table.target_table),
     )
@@ -388,7 +388,8 @@ async def import_snapshot(
             async with _unit(connection, freeze_id):
                 columns = await _columns(connection, contract)
                 ordered = await _order(connection, contract)
-                cursor = await connection.execute("SELECT * FROM nova_meta.metadata_import_runs")
+                cursor = await connection.execute("SELECT * FROM "
+                                                  "lakespace_meta.metadata_import_runs")
                 existing = await cursor.fetchall()
                 prior_run = None
                 if existing:
@@ -411,7 +412,8 @@ async def import_snapshot(
                         targets.add("config_ai_provider_credentials")
                     for name in sorted(targets):
                         cursor = await connection.execute(
-                            sql.SQL("SELECT EXISTS(SELECT 1 FROM nova_meta.{}) AS occupied").format(
+                            sql.SQL("SELECT EXISTS(SELECT 1 FROM lakespace_meta.{}) AS "
+                                    "occupied").format(
                                 sql.Identifier(name)
                             )
                         )
@@ -419,7 +421,8 @@ async def import_snapshot(
                         if occupancy is None or occupancy["occupied"]:
                             raise ImportRefused("target_not_empty")
                     await connection.execute(
-                        "INSERT INTO nova_meta.metadata_import_runs (id,snapshot_id,export_sha256,"
+                        "INSERT INTO lakespace_meta.metadata_import_runs "
+                        "(id,snapshot_id,export_sha256,"
                         "contract_sha256,provenance_sha256,ledger_sha256,"
                         "schema_version,freeze_operation_id) "
                         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
@@ -433,7 +436,8 @@ async def import_snapshot(
                     raw_rows = read_chunk(export.directory, chunk, len(table.columns))
                     async with _unit(connection, freeze_id):
                         cursor = await connection.execute(
-                            "SELECT chunk_sha256,row_count FROM nova_meta.metadata_import_chunks "
+                            "SELECT chunk_sha256,row_count FROM "
+                            "lakespace_meta.metadata_import_chunks "
                             "WHERE run_id=%s AND source_table=%s AND chunk_index=%s",
                             (run_id, name, index),
                         )
@@ -490,12 +494,12 @@ async def import_snapshot(
                             await cursor.executemany(_insert(table), parameters)
                             if credentials:
                                 await cursor.executemany(
-                                    "INSERT INTO nova_meta.config_ai_provider_credentials "
+                                    "INSERT INTO lakespace_meta.config_ai_provider_credentials "
                                     "(provider_id,ciphertext,metadata_revision) VALUES (%s,%s,1)",
                                     credentials,
                                 )
                         await connection.execute(
-                            "INSERT INTO nova_meta.metadata_import_chunks "
+                            "INSERT INTO lakespace_meta.metadata_import_chunks "
                             "(run_id,source_table,chunk_index,chunk_sha256,row_count) "
                             "VALUES (%s,%s,%s,%s,%s)",
                             (run_id, name, index, chunk["sha256"], len(raw_rows)),
@@ -556,7 +560,7 @@ async def import_snapshot(
                     "tables": tables,
                 }
                 cursor = await connection.execute(
-                    "SELECT status,validation_document FROM nova_meta.metadata_import_runs "
+                    "SELECT status,validation_document FROM lakespace_meta.metadata_import_runs "
                     "WHERE id=%s",
                     (run_id,),
                 )
@@ -570,7 +574,7 @@ async def import_snapshot(
                 else:
                     document = canonical_json(manifest)
                     await connection.execute(
-                        "UPDATE nova_meta.metadata_import_runs SET status='VALIDATED',"
+                        "UPDATE lakespace_meta.metadata_import_runs SET status='VALIDATED',"
                         "validation_sha256=%s,validation_document=%s,"
                         "validated_at=%s WHERE id=%s",
                         (sha256_bytes(document), document, datetime.now(UTC), run_id),

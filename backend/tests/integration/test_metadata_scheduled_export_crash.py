@@ -88,7 +88,7 @@ def export(viz, monkeypatch):  # noqa: F811
 
 
 async def lookup(viz, keys):  # noqa: F811
-    database = MetadataDatabase(viz.environment.role_config("nova_meta_maintenance"))
+    database = MetadataDatabase(viz.environment.role_config("lakespace_meta_maintenance"))
     await database.open(schema_version=viz.schema_version, metadata_epoch=viz.epoch)
     try:
         async with database.transaction(RECONCILER, read_only=True) as connection:

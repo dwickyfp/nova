@@ -45,7 +45,7 @@ no catalog: `provides_catalog = False`).
 - `SSL` uses the engine's trusted certificates. Client certificates and custom
   CA files are not supported (they are file paths on every BE).
 - A security admin chooses the roles that may load from it
-  (`nova_meta.catalog_connection_roles`, `PUT /api/v1/catalog/connections/{name}/roles`,
+  (`lakespace_meta.catalog_connection_roles`, `PUT /api/v1/catalog/connections/{name}/roles`,
   **Roles that can load** on the Connections page). Security-admin roles can
   always load. Dropping a connection with live jobs is refused.
 
@@ -140,11 +140,11 @@ same checks pass.
 
 ### Metadata (0057)
 
-- `nova_meta.catalog_connection_roles(connection_name, role_name, granted_by,
+- `lakespace_meta.catalog_connection_roles(connection_name, role_name, granted_by,
   granted_at)`: read by bound web/query/proxy/maintenance actors; insert and
   delete only by a bound USER actor in a security-admin role. Deleted with its
   connection.
-- `nova_meta.routine_load_jobs`: every signed-in USER actor reads which jobs
+- `lakespace_meta.routine_load_jobs`: every signed-in USER actor reads which jobs
   LakeSpace manages (so a non-owner's statement is refused, not passed through);
   insert only as yourself for your active role; update only by the owner role
   or administrators; the reconciler (`nova-routine-load` SERVICE actor on the

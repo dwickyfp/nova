@@ -32,7 +32,7 @@ def key(name):
 
 @asynccontextmanager
 async def connection(files, actor, workload, *, read_only=True):  # noqa: F811
-    db = MetadataDatabase(files.environment.role_config("nova_meta_" + workload))
+    db = MetadataDatabase(files.environment.role_config("lakespace_meta_" + workload))
     try:
         await db.open(schema_version=len(load_migrations()), metadata_epoch=files.epoch)
         async with db.transaction(actor, read_only=read_only) as conn:
@@ -77,7 +77,7 @@ async def test_the_reconciler_learns_only_which_keys_are_referenced(files):  # n
         with pytest.raises(MetadataPermissionDenied):
             async with connection(files, RECONCILER, "maintenance") as conn:
                 await conn.execute(
-                    f"SELECT {column} FROM nova_meta.config_workspace_entries LIMIT 1")
+                    f"SELECT {column} FROM lakespace_meta.config_workspace_entries LIMIT 1")
 
 
 async def test_any_other_identity_on_the_maintenance_login_learns_nothing(files):  # noqa: F811
@@ -90,8 +90,8 @@ async def test_any_other_identity_on_the_maintenance_login_learns_nothing(files)
 
 async def test_the_reconciler_never_writes_metadata(files):  # noqa: F811
     keys = await history(files)
-    for change in ("UPDATE nova_meta.config_workspace_entries SET object_key=object_key",
-                   "DELETE FROM nova_meta.config_workspace_file_versions"):
+    for change in ("UPDATE lakespace_meta.config_workspace_entries SET object_key=object_key",
+                   "DELETE FROM lakespace_meta.config_workspace_file_versions"):
         with pytest.raises(MetadataPermissionDenied):
             async with connection(files, RECONCILER, "maintenance", read_only=False) as conn:
                 await conn.execute(change)

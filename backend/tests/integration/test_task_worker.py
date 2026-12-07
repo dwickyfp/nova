@@ -647,7 +647,7 @@ class TestRestartSafety:
         )
         async with metadata_scope(repo.actor) as connection:
             await connection.execute(
-                "UPDATE nova_meta.config_task_runs "
+                "UPDATE lakespace_meta.config_task_runs "
                 "SET heartbeat_at = clock_timestamp() - interval '600 seconds' WHERE id = %s",
                 [node["id"]],
             )
@@ -688,7 +688,7 @@ class TestRestartSafety:
         # Move the stamp back and it becomes an abandonment candidate.
         async with metadata_scope(repo.actor) as connection:
             await connection.execute(
-                "UPDATE nova_meta.config_task_runs "
+                "UPDATE lakespace_meta.config_task_runs "
                 "SET heartbeat_at = clock_timestamp() - interval '600 seconds' WHERE id = %s",
                 [node["id"]],
             )

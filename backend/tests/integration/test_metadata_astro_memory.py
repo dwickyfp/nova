@@ -32,18 +32,18 @@ def _copy(directory, upto):
 
 async def _remember(connection, memory_id, agent_id, fact):
     await connection.execute(
-        "INSERT INTO nova_meta.config_agent_memories (memory_id,user_name,agent_id,role_name,"
+        "INSERT INTO lakespace_meta.config_agent_memories (memory_id,user_name,agent_id,role_name,"
         "fact_key,fact,source_quote,source_thread_id,revision) "
         "VALUES (%s,'alice',%s,'analyst','region',%s,'quote','t1',1)",
         (memory_id, agent_id, fact),
     )
     await connection.execute(
-        "INSERT INTO nova_meta.config_agent_memory_revisions (memory_id,revision,operation_id,"
+        "INSERT INTO lakespace_meta.config_agent_memory_revisions (memory_id,revision,operation_id,"
         "user_name,agent_id,role_name,payload) VALUES (%s,1,%s,'alice',%s,'analyst','{}')",
         (memory_id, uuid4().hex, agent_id),
     )
     await connection.execute(
-        "INSERT INTO nova_meta.config_agent_memory_evidence (memory_id,evidence_id,user_name,"
+        "INSERT INTO lakespace_meta.config_agent_memory_evidence (memory_id,evidence_id,user_name,"
         "agent_id,role_name,payload) VALUES (%s,%s,'alice',%s,'analyst','{}')",
         (memory_id, uuid4().hex, agent_id),
     )
@@ -54,7 +54,7 @@ async def test_the_memory_key_moves_and_reverts(environment, tmp_path):  # noqa:
     version = int(move.name[:4])
     _copy(tmp_path, version - 1)
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     async with environment.importer() as connection:
         await _remember(connection, "m-assistant-1", OLD_KEY, "Prefers EMEA")
@@ -65,7 +65,7 @@ async def test_the_memory_key_moves_and_reverts(environment, tmp_path):  # noqa:
         rows = {}
         for table in TABLES:
             cursor = await environment.admin.execute(
-                f"SELECT memory_id, agent_id FROM nova_meta.{table} ORDER BY memory_id")
+                f"SELECT memory_id, agent_id FROM lakespace_meta.{table} ORDER BY memory_id")
             rows[table] = [(row["memory_id"], row["agent_id"]) for row in await cursor.fetchall()]
         return rows
 
@@ -76,12 +76,12 @@ async def test_the_memory_key_moves_and_reverts(environment, tmp_path):  # noqa:
     assert await keys() == expected(OLD_KEY)
 
     _copy(tmp_path, version)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     result = await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     assert result.schema_version == version
     assert await keys() == expected("astro-assistant")
     cursor = await environment.admin.execute(
-        "SELECT fact FROM nova_meta.config_agent_memories ORDER BY memory_id")
+        "SELECT fact FROM lakespace_meta.config_agent_memories ORDER BY memory_id")
     assert [row["fact"] for row in await cursor.fetchall()] == [
         "Prefers EMEA", "Fiscal year starts April", "Quotes in EUR"]
 

@@ -5,7 +5,7 @@ Creates a disposable metadata deployment on the dedicated PG17 TLS fixture
 (the one the metadata boundary tests use: LAKESPACE_TEST_METADATA_ADMIN_DSN and
 LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged), bootstraps the logins, applies
 every migration, activates a new epoch, runs the tests as the
-nova_meta_engine login and removes the deployment again. No setting is
+lakespace_meta_engine login and removes the deployment again. No setting is
 printed.
 
     cd backend
@@ -40,15 +40,15 @@ async def main(binary: str) -> int:
         return 1
     async with disposable_environment() as env:
         await env.bootstrap()
-        await migrate(env.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(env.role_config("lakespace_meta_migrator"), app_version="e" * 40)
         epoch = str(uuid4())
         await env.admin.execute(
-            "UPDATE nova_meta.deployment_state SET metadata_epoch=%s, maintenance=false",
+            "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s, maintenance=false",
             (epoch,),
         )
         child = dict(
             os.environ,
-            LAKESPACE_POLICY_STORE_TEST_DSN=env.role_config("nova_meta_engine").dsn,
+            LAKESPACE_POLICY_STORE_TEST_DSN=env.role_config("lakespace_meta_engine").dsn,
             LAKESPACE_POLICY_STORE_TEST_ADMIN_DSN=os.environ["LAKESPACE_TEST_METADATA_ADMIN_DSN"],
             LAKESPACE_POLICY_STORE_TEST_EPOCH=epoch,
         )

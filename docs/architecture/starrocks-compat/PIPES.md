@@ -38,10 +38,10 @@ exact-type planner; `QueryService` has no pipe branch.
 
 | Table | Content | Writers |
 | --- | --- | --- |
-| `nova_meta.config_pipes` | definition (INSERT text, decoded source with stage id), properties, state, last error, owner role, `task_id`, revision (CAS), `wake_count`, claim token/generation/expiry | web/query (create, property/state CAS, wake, delete); task worker as SERVICE `nova-pipes` (state/last error CAS, claim columns, last poll) |
-| `nova_meta.pipe_files` | ledger per (pipe, file name, file version = ETag): size, modified, `UNLOADED/LOADING/FINISHED/ERROR`, batch label, rows, error, staged/start/finish times, retry count | worker inserts and moves states; web/query only `ERROR → UNLOADED` (retry) and delete with the pipe |
-| `nova_meta.pipe_batches` | load intent: label, file count, bytes, claim generation, outcome | worker only; a row is refused unless its generation is the pipe's current lease |
-| `nova_meta.config_tasks` (`handler='pipe.load'`) | the pipe's schedule, created/changed in the same transaction as the pipe | web/query; the task login may only set a `pipe.load` task to `SUSPENDED` |
+| `lakespace_meta.config_pipes` | definition (INSERT text, decoded source with stage id), properties, state, last error, owner role, `task_id`, revision (CAS), `wake_count`, claim token/generation/expiry | web/query (create, property/state CAS, wake, delete); task worker as SERVICE `nova-pipes` (state/last error CAS, claim columns, last poll) |
+| `lakespace_meta.pipe_files` | ledger per (pipe, file name, file version = ETag): size, modified, `UNLOADED/LOADING/FINISHED/ERROR`, batch label, rows, error, staged/start/finish times, retry count | worker inserts and moves states; web/query only `ERROR → UNLOADED` (retry) and delete with the pipe |
+| `lakespace_meta.pipe_batches` | load intent: label, file count, bytes, claim generation, outcome | worker only; a row is refused unless its generation is the pipe's current lease |
+| `lakespace_meta.config_tasks` (`handler='pipe.load'`) | the pipe's schedule, created/changed in the same transaction as the pipe | web/query; the task login may only set a `pipe.load` task to `SUSPENDED` |
 
 Forced RLS: web/query see pipes whose `owner_role` is the active role, or all
 pipes for administrators (`pipe_visible`); ledger rows follow their pipe. The

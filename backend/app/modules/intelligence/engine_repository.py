@@ -1,6 +1,6 @@
 """Scoped, revision-checked persistence for the Intelligence domain.
 
-Records live in the PostgreSQL control metadata (``nova_meta``). Every call
+Records live in the PostgreSQL control metadata (``lakespace_meta``). Every call
 runs in one actor-bound transaction: by default the actor is the record's
 scope, which services build from a validated session (or, for scheduled
 handlers, from the account the schedule runs for). Reads of another

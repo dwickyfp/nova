@@ -87,7 +87,7 @@ def process(monkeypatch, store):  # noqa: F811
 
     async def open_process_metadata(role: str) -> MetadataDatabase:
         # The web workload login, as the `all` role opens it in production.
-        database = MetadataDatabase(store.environment.role_config("nova_meta_web"))
+        database = MetadataDatabase(store.environment.role_config("lakespace_meta_web"))
         await database.open(schema_version=VERSION, metadata_epoch=store.epoch)
         install_metadata_db(database)
         return database

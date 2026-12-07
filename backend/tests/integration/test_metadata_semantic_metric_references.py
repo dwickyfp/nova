@@ -38,7 +38,7 @@ METRICS = ["net_revenue", "orders", "refund_rate"]
 @asynccontextmanager
 async def connection(viz, name="owner", role="ANALYST", workload="web"):  # noqa: F811
     user = session(name, active=role)
-    database = MetadataDatabase(viz.environment.role_config("nova_meta_" + workload))
+    database = MetadataDatabase(viz.environment.role_config("lakespace_meta_" + workload))
     await database.open(schema_version=len(load_migrations()), metadata_epoch=viz.epoch)
     try:
         async with database.transaction(SecurityContext.from_session(user)) as conn:
@@ -211,7 +211,7 @@ async def test_resaving_a_file_updates_and_deleting_objects_removes_rows(viz):  
     await delete_agent(viz, "own-agent")
     assert await counts(viz, view_id) == {"net_revenue": 0, "orders": 0, "refund_rate": 0}
     assert await viz.inspect(
-        "SELECT count(*) AS n FROM nova_meta.semantic_metric_references") == [{"n": 0}]
+        "SELECT count(*) AS n FROM lakespace_meta.semantic_metric_references") == [{"n": 0}]
 
 
 async def test_only_an_editor_writes_a_files_rows_and_only_the_web_process_counts(viz):  # noqa: F811
@@ -220,7 +220,7 @@ async def test_only_an_editor_writes_a_files_rows_and_only_the_web_process_count
     with pytest.raises(MetadataPermissionDenied):
         async with connection(viz, "viewer", "FINANCE") as (conn, _):
             await conn.execute(
-                "INSERT INTO nova_meta.semantic_metric_references "
+                "INSERT INTO lakespace_meta.semantic_metric_references "
                 "(view_id,metric_name,place_kind,place_id) VALUES (%s,'net_revenue','sql_file',%s)",
                 (view_id, entry["id"]))
     with pytest.raises(MetadataPermissionDenied):
@@ -235,20 +235,20 @@ async def test_files_saved_before_0083_are_indexed_once_in_maintenance(viz):  # 
     unreadable = await sql_file(viz, "SELECT orders FROM SEMANTIC sales_analytics",
                                 name="gone.sql")
     # As if both were saved before the index existed.
-    await viz.inspect("DELETE FROM nova_meta.semantic_metric_references RETURNING view_id")
+    await viz.inspect("DELETE FROM lakespace_meta.semantic_metric_references RETURNING view_id")
     texts = {saved["object_key"]: b"SELECT net_revenue, orders FROM SEMANTIC sales_analytics"}
 
     async def read_object(key):
         return texts[key]
 
     conn = await psycopg.AsyncConnection.connect(
-        viz.environment.role_config("nova_meta_migrator").dsn, autocommit=True,
+        viz.environment.role_config("lakespace_meta_migrator").dsn, autocommit=True,
         row_factory=dict_row)
     try:
         # Only while metadata is frozen for maintenance.
         with pytest.raises(MetadataPermissionDenied):
             await backfill(conn, read_object)
-        await viz.inspect("UPDATE nova_meta.deployment_state SET maintenance=true "
+        await viz.inspect("UPDATE lakespace_meta.deployment_state SET maintenance=true "
                           "RETURNING maintenance")
         summary = await backfill(conn, read_object)
         assert summary == {"files": 2, "indexed": 1, "references": 2,
@@ -257,7 +257,7 @@ async def test_files_saved_before_0083_are_indexed_once_in_maintenance(viz):  # 
         assert await backfill(conn, read_object) == summary
     finally:
         await conn.close()
-        await viz.inspect("UPDATE nova_meta.deployment_state SET maintenance=false "
+        await viz.inspect("UPDATE lakespace_meta.deployment_state SET maintenance=false "
                           "RETURNING maintenance")
     assert await counts(viz, view_id) == {"net_revenue": 1, "orders": 1, "refund_rate": 0}
 

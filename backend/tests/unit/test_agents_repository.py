@@ -43,14 +43,14 @@ _FORBIDDEN_COLUMNS = {
 
 
 def _pg_columns(table: str) -> set[str]:
-    """The columns the metadata migrations give ``nova_meta.<table>``: its
+    """The columns the metadata migrations give ``lakespace_meta.<table>``: its
     ``CREATE TABLE`` list plus every later ``ADD COLUMN``."""
     import re
 
     from app.core.metadata_schema import load_migrations
 
     sql = "\n".join(m.statement for m in load_migrations())
-    create = re.search(rf"CREATE TABLE nova_meta\.{table} \((.*?)\n\);", sql, re.S)
+    create = re.search(rf"CREATE TABLE lakespace_meta\.{table} \((.*?)\n\);", sql, re.S)
     assert create, table
     columns = {
         line.split()[0].strip('"').lower()
@@ -59,7 +59,7 @@ def _pg_columns(table: str) -> set[str]:
             ("PRIMARY", "UNIQUE", "CHECK", "CONSTRAINT", "FOREIGN", "EXCLUDE", "--", ")"))
     }
     columns |= {name.lower() for name in re.findall(
-        rf"ALTER TABLE nova_meta\.{table}\b[^;]*?ADD COLUMN (?:IF NOT EXISTS )?(\w+)", sql)}
+        rf"ALTER TABLE lakespace_meta\.{table}\b[^;]*?ADD COLUMN (?:IF NOT EXISTS )?(\w+)", sql)}
     return columns
 
 
@@ -174,7 +174,7 @@ def test_assistant_threads_pg_schema_preserves_agent_id() -> None:
     migration = next(
         item for item in load_migrations() if item.name == "0024_assistant_policy_bi.sql"
     )
-    section = migration.statement.split("CREATE TABLE nova_meta.config_assistant_threads", 1)[
+    section = migration.statement.split("CREATE TABLE lakespace_meta.config_assistant_threads", 1)[
         1
     ].split("CREATE TABLE", 1)[0]
     assert "agent_id varchar(64)" in section

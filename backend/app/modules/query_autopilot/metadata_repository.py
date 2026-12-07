@@ -105,14 +105,14 @@ class AutopilotMetadataRepository:
     ) -> tuple[dict[str, Any], bool]:
         columns = list(values)
         row = await self._one(
-            f"INSERT INTO nova_meta.{TABLES[kind]} ({','.join(columns)}) VALUES ("
+            f"INSERT INTO lakespace_meta.{TABLES[kind]} ({','.join(columns)}) VALUES ("
             + ",".join(["%s"] * len(columns)) + ") ON CONFLICT (id) DO NOTHING RETURNING *",
             tuple(values.values()),
         )
         if row is not None:
             return row, True
         existing = await self._one(
-            f"SELECT * FROM nova_meta.{TABLES[kind]} WHERE id=%s", (values["id"],),
+            f"SELECT * FROM lakespace_meta.{TABLES[kind]} WHERE id=%s", (values["id"],),
         )
         if existing is None:  # pragma: no cover - a row hidden by RLS is a refusal
             raise MetadataPermissionDenied()
@@ -123,7 +123,7 @@ class AutopilotMetadataRepository:
     async def get(self, kind: str, identifier: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            f"SELECT * FROM nova_meta.{_table(kind)} WHERE id=%s", (identifier,),
+            f"SELECT * FROM lakespace_meta.{_table(kind)} WHERE id=%s", (identifier,),
         )
 
     async def page(
@@ -155,7 +155,7 @@ class AutopilotMetadataRepository:
                 params.append(moment)
         params.append(max(1, min(int(limit), 1000)))
         cursor = await self.connection.execute(
-            f"SELECT * FROM nova_meta.{_table(kind)} WHERE {' AND '.join(clauses)} "
+            f"SELECT * FROM lakespace_meta.{_table(kind)} WHERE {' AND '.join(clauses)} "
             "ORDER BY id LIMIT %s", tuple(params),
         )
         return list(await cursor.fetchall())
@@ -163,7 +163,7 @@ class AutopilotMetadataRepository:
     async def count(self, kind: str) -> int:
         """How many rows of a collection this workload can see (the overview counts)."""
         await self._bound()
-        row = await self._one(f"SELECT count(*) AS n FROM nova_meta.{_table(kind)}", ())
+        row = await self._one(f"SELECT count(*) AS n FROM lakespace_meta.{_table(kind)}", ())
         return int(row["n"]) if row else 0
 
     # ── Governed definitions ──────────────────────────────────────────────
@@ -189,7 +189,7 @@ class AutopilotMetadataRepository:
                 raise MetadataConflict()
             return inserted
         row = await self._one(
-            f"UPDATE nova_meta.{table} SET payload=%s,version=%s "
+            f"UPDATE lakespace_meta.{table} SET payload=%s,version=%s "
             "WHERE id=%s AND version=%s RETURNING *",
             (Jsonb(data), version, identifier, _positive(expected_version)),
         )
@@ -228,7 +228,8 @@ class AutopilotMetadataRepository:
         clear = (",approved_by=NULL,approved_role=NULL,approved_context_version=NULL,"
                  "approval_digest=NULL,approval_expires_at=NULL") if withdraw_approval else ""
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_opportunities SET payload=%s,state=%s,version=%s,"
+            "UPDATE lakespace_meta.query_autopilot_opportunities SET "
+            "payload=%s,state=%s,version=%s,"
             f"metadata_revision=metadata_revision+1{clear} "
             "WHERE id=%s AND metadata_revision=%s RETURNING *",
             (Jsonb(data), data.get("state"), data.get("version"), identifier,
@@ -246,7 +247,7 @@ class AutopilotMetadataRepository:
         await self._bound()
         data = _payload(payload)
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_opportunities SET payload=%s,state='APPROVED',"
+            "UPDATE lakespace_meta.query_autopilot_opportunities SET payload=%s,state='APPROVED',"
             "version=%s,metadata_revision=metadata_revision+1,approval_digest=%s,"
             "approval_expires_at=%s WHERE id=%s AND metadata_revision=%s RETURNING *",
             (Jsonb(data), data.get("version"), approval_digest, expires_at, identifier,
@@ -285,7 +286,8 @@ class AutopilotMetadataRepository:
         """Start queued work under a new lease; returns its generation, or None if lost."""
         await self._bound()
         current = await self._one(
-            "SELECT payload FROM nova_meta.query_autopilot_jobs WHERE id=%s AND state='QUEUED' "
+            "SELECT payload FROM lakespace_meta.query_autopilot_jobs WHERE id=%s AND "
+            "state='QUEUED' "
             "AND version=%s FOR UPDATE", (identifier, _positive(expected_version)),
         )
         if current is None:
@@ -293,7 +295,7 @@ class AutopilotMetadataRepository:
         version = expected_version + 1
         data = {**current["payload"], "state": "RUNNING", "version": version}
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_jobs SET state='RUNNING',version=%s,payload=%s,"
+            "UPDATE lakespace_meta.query_autopilot_jobs SET state='RUNNING',version=%s,payload=%s,"
             "lease_generation=lease_generation+1 WHERE id=%s AND state='QUEUED' AND version=%s "
             "RETURNING lease_generation",
             (version, Jsonb(_payload(data)), identifier, expected_version),
@@ -304,7 +306,7 @@ class AutopilotMetadataRepository:
         """Retake an interrupted run for reconciliation; the old holder is fenced out."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_jobs SET lease_generation=lease_generation+1 "
+            "UPDATE lakespace_meta.query_autopilot_jobs SET lease_generation=lease_generation+1 "
             "WHERE id=%s AND state='RUNNING' AND coalesce(heartbeat_at,updated_at) < "
             "clock_timestamp() - make_interval(secs => %s) RETURNING lease_generation",
             (identifier, float(older_than_seconds)),
@@ -314,7 +316,7 @@ class AutopilotMetadataRepository:
     async def heartbeat_job(self, identifier: str, *, generation: int) -> bool:
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_jobs SET heartbeat_at=clock_timestamp() "
+            "UPDATE lakespace_meta.query_autopilot_jobs SET heartbeat_at=clock_timestamp() "
             "WHERE id=%s AND state='RUNNING' AND lease_generation=%s RETURNING id",
             (identifier, _positive(generation, "lease generation")),
         )
@@ -333,7 +335,7 @@ class AutopilotMetadataRepository:
         if data.get("state") not in (*TERMINAL_JOB, "QUEUED"):
             raise ValueError("A job finishes completed, blocked or queued")
         return await self._one(
-            "UPDATE nova_meta.query_autopilot_jobs SET state=%s,version=version+1,payload=%s "
+            "UPDATE lakespace_meta.query_autopilot_jobs SET state=%s,version=version+1,payload=%s "
             "WHERE id=%s AND state='RUNNING' AND lease_generation=%s "
             "AND version+1=%s RETURNING *",
             (data["state"], Jsonb(data), identifier,
@@ -347,7 +349,7 @@ class AutopilotMetadataRepository:
         await self._bound()
         data = _payload(payload)
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_jobs SET state='COMPLETED',version=version+1,"
+            "UPDATE lakespace_meta.query_autopilot_jobs SET state='COMPLETED',version=version+1,"
             "payload=%s WHERE id=%s AND state='RUNNING' AND version=%s RETURNING *",
             (Jsonb(data), identifier, _positive(expected_version)),
         )
@@ -360,7 +362,7 @@ class AutopilotMetadataRepository:
         await self._bound()
         data = _payload(payload)
         row = await self._one(
-            "INSERT INTO nova_meta.query_autopilot_jobs (id,family_id,cohort_id,version,state,"
+            "INSERT INTO lakespace_meta.query_autopilot_jobs (id,family_id,cohort_id,version,state,"
             "payload) VALUES (%s,'','',1,'CHECKPOINT',%s) ON CONFLICT (id) DO UPDATE SET "
             "payload=EXCLUDED.payload WHERE query_autopilot_jobs.state='CHECKPOINT' RETURNING *",
             (identifier, Jsonb(data)),
@@ -373,7 +375,7 @@ class AutopilotMetadataRepository:
         """Delete completed aggregate/cleanup jobs finished before ``before``."""
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.query_autopilot_jobs WHERE state='COMPLETED' "
+            "DELETE FROM lakespace_meta.query_autopilot_jobs WHERE state='COMPLETED' "
             "AND payload->>'kind' IN ('aggregate','cleanup') AND updated_at<%s", (before,),
         )
         return cursor.rowcount
@@ -387,7 +389,8 @@ class AutopilotMetadataRepository:
         """Write the experiment record while ``job_id`` holds ``generation``."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.query_autopilot_experiments (id,family_id,cohort_id,version,"
+            "INSERT INTO lakespace_meta.query_autopilot_experiments "
+            "(id,family_id,cohort_id,version,"
             "state,payload,job_id,job_generation) VALUES (%s,%s,%s,1,%s,%s,%s,%s) "
             "ON CONFLICT (id) DO UPDATE SET state=EXCLUDED.state,payload=EXCLUDED.payload,"
             "job_generation=EXCLUDED.job_generation RETURNING *",
@@ -426,7 +429,8 @@ class AutopilotMetadataRepository:
         await self._bound()
         data = _payload(payload)
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_actions SET state=%s,payload=%s,job_generation=%s "
+            "UPDATE lakespace_meta.query_autopilot_actions SET "
+            "state=%s,payload=%s,job_generation=%s "
             "WHERE id=%s AND job_id=%s AND state='APPLYING' RETURNING *",
             (data.get("state"), Jsonb(data), _positive(generation, "lease generation"),
              identifier, job_id),
@@ -434,7 +438,7 @@ class AutopilotMetadataRepository:
         if row is not None:
             return row
         existing = await self._one(
-            "SELECT * FROM nova_meta.query_autopilot_actions WHERE id=%s", (identifier,),
+            "SELECT * FROM lakespace_meta.query_autopilot_actions WHERE id=%s", (identifier,),
         )
         if existing is None or existing["job_id"] != job_id or existing["payload"] != data:
             raise MetadataConflict()
@@ -462,7 +466,7 @@ class AutopilotMetadataRepository:
         """Resolve a pending rollback on an outcome, once."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.query_autopilot_outcomes SET payload=jsonb_set(payload,"
+            "UPDATE lakespace_meta.query_autopilot_outcomes SET payload=jsonb_set(payload,"
             "'{rollback}',%s),job_generation=%s WHERE id=%s AND job_id=%s "
             "AND payload->>'rollback'='pending' RETURNING *",
             (Jsonb(rollback), _positive(generation, "lease generation"), identifier, job_id),
@@ -480,7 +484,7 @@ class AutopilotMetadataRepository:
         """Create or complete evidence; collected evidence can afterwards only expire."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.query_autopilot_evidence (id,family_id,cohort_id,version,"
+            "INSERT INTO lakespace_meta.query_autopilot_evidence (id,family_id,cohort_id,version,"
             "state,payload,expires_at) VALUES (%s,%s,%s,1,'',%s,%s) ON CONFLICT (id) DO UPDATE "
             "SET payload=EXCLUDED.payload,expires_at=EXCLUDED.expires_at RETURNING *",
             (identifier, family_id, cohort_id, Jsonb(_payload(payload)), expires_at),
@@ -491,7 +495,7 @@ class AutopilotMetadataRepository:
     async def delete_expired_evidence(self, identifier: str) -> bool:
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.query_autopilot_evidence WHERE id=%s "
+            "DELETE FROM lakespace_meta.query_autopilot_evidence WHERE id=%s "
             "AND payload->>'availability'='expired'", (identifier,),
         )
         return cursor.rowcount == 1
@@ -548,7 +552,7 @@ class AutopilotMetadataRepository:
             columns += ",created_at"
             values += (created_at,)
         row = await self._one(
-            f"INSERT INTO nova_meta.{table} ({columns}) VALUES ("
+            f"INSERT INTO lakespace_meta.{table} ({columns}) VALUES ("
             + ",".join(["%s"] * len(values)) + ") ON CONFLICT (id) DO UPDATE SET "
             "state=EXCLUDED.state,payload=EXCLUDED.payload RETURNING *",
             values,
@@ -561,6 +565,6 @@ class AutopilotMetadataRepository:
         await self._bound()
         table = _table(kind, RETAINED)
         cursor = await self.connection.execute(
-            f"DELETE FROM nova_meta.{table} WHERE created_at<%s", (before,),
+            f"DELETE FROM lakespace_meta.{table} WHERE created_at<%s", (before,),
         )
         return cursor.rowcount

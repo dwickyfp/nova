@@ -60,7 +60,7 @@ async def test_the_import_creates_users_once_without_a_password(store):  # noqa:
 
     stored = await store.inspect(
         "SELECT user_name, password_hash IS NULL AS no_hash, must_change_password, locked, "
-        "default_role FROM nova_meta.nova_users WHERE user_name IN ('ana','chief','boss') "
+        "default_role FROM lakespace_meta.nova_users WHERE user_name IN ('ana','chief','boss') "
         "ORDER BY user_name"
     )
     assert stored == [
@@ -72,7 +72,7 @@ async def test_the_import_creates_users_once_without_a_password(store):  # noqa:
          "locked": False, "default_role": "accountadmin"},
     ]
     roles = await store.inspect(
-        "SELECT user_name, role_name FROM nova_meta.nova_user_roles "
+        "SELECT user_name, role_name FROM lakespace_meta.nova_user_roles "
         "WHERE user_name IN ('ana','boss') ORDER BY 1, 2"
     )
     assert [(r["user_name"], r["role_name"]) for r in roles] == [
@@ -89,14 +89,14 @@ async def test_the_import_creates_users_once_without_a_password(store):  # noqa:
         "root": "skipped", "ana": "present", "chief": "present", "boss": "mismatch",
     }
     created = await store.inspect(
-        "SELECT object_name, user_name, active_role FROM nova_meta.audit_log "
+        "SELECT object_name, user_name, active_role FROM lakespace_meta.audit_log "
         "WHERE object_type='nova_user' AND action='CREATE_USER' "
         "AND object_name IN ('ana','chief') ORDER BY object_name"
     )
     assert [(r["object_name"], r["user_name"], r["active_role"]) for r in created] == [
         ("ana", "nova_admin", "ACCOUNTADMIN"), ("chief", "nova_admin", "ACCOUNTADMIN"),
     ]
-    text = json.dumps(await store.inspect("SELECT * FROM nova_meta.audit_log"), default=str)
+    text = json.dumps(await store.inspect("SELECT * FROM lakespace_meta.audit_log"), default=str)
     assert "$argon2" not in text and PASSWORD not in text
 
     # Verify reads the store back, read-only.
@@ -125,6 +125,6 @@ async def test_a_role_the_policy_store_lacks_holds_the_user(store):  # noqa: F81
         ("held", ["role_not_in_store"]),
     ]
     assert await store.inspect(
-        "SELECT user_name FROM nova_meta.nova_users WHERE user_name='ghosted' "
-        "UNION ALL SELECT role_name FROM nova_meta.nova_roles WHERE role_name='ghost'"
+        "SELECT user_name FROM lakespace_meta.nova_users WHERE user_name='ghosted' "
+        "UNION ALL SELECT role_name FROM lakespace_meta.nova_roles WHERE role_name='ghost'"
     ) == []

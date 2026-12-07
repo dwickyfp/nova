@@ -74,7 +74,7 @@ def test_a_database_secret_payload_is_a_username_password_pair():
 def test_schema_includes_connections_and_encrypted_credentials():
     schema = "\n".join(migration.statement for migration in load_migrations())
     for table in ("catalog_connections", "catalog_connection_credentials"):
-        assert f"nova_meta.{table}" in schema
+        assert f"lakespace_meta.{table}" in schema
     assert "username_enc" in schema and "password_enc" in schema
 
 

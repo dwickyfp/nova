@@ -36,7 +36,7 @@ async def test_files_are_saved_replaced_and_deleted_with_their_skill(agents):  #
         assert [row["name"] for row in await repo.skill_files("agent-owner")] == ["notes.md"]
     async with agents.transaction() as (repo, _):
         assert await repo.delete_skill(skill["skill_id"]) is True
-    assert await agents.admin("SELECT 1 FROM nova_meta.config_skill_files") == []
+    assert await agents.admin("SELECT 1 FROM lakespace_meta.config_skill_files") == []
 
 
 async def test_a_failed_save_keeps_the_previous_files(agents):  # noqa: F811
@@ -85,7 +85,8 @@ async def test_only_the_owner_writes_and_readers_follow_the_skill(agents):  # no
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="colleague") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_skill_files (skill_id,owner_name,name,media_type,"
+                "INSERT INTO lakespace_meta.config_skill_files "
+                "(skill_id,owner_name,name,media_type,"
                 "content) VALUES (%s,'agent-owner','x.csv','text/csv','a')",
                 (forecast["skill_id"],))
     with pytest.raises(MetadataPermissionDenied):
@@ -94,13 +95,14 @@ async def test_only_the_owner_writes_and_readers_follow_the_skill(agents):  # no
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_skill_files SET content='changed' WHERE skill_id=%s",
+                "UPDATE lakespace_meta.config_skill_files SET content='changed' WHERE skill_id=%s",
                 (forecast["skill_id"],))
     # A file cannot point at a skill its writer does not own.
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="colleague") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_skill_files (skill_id,owner_name,name,media_type,"
+                "INSERT INTO lakespace_meta.config_skill_files "
+                "(skill_id,owner_name,name,media_type,"
                 "content) VALUES (%s,'colleague','x.csv','text/csv','a')",
                 (forecast["skill_id"],))
 
@@ -108,11 +110,11 @@ async def test_only_the_owner_writes_and_readers_follow_the_skill(agents):  # no
 async def test_maintenance_refuses_file_writes(agents):  # noqa: F811
     async with agents.transaction() as (repo, _):
         skill = await repo.create_skill({"name": "retail-refunds", "body": "Count refunds."})
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(Exception, match="(?i)maintenance|read.only|epoch"):
         async with agents.transaction() as (repo, _):
             await repo.replace_skill_files(skill["skill_id"], [TABLE])
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, tmp_path):  # noqa: F811
@@ -122,15 +124,15 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
     for version in range(latest, 84, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
-        "SELECT count(*) AS n FROM information_schema.tables WHERE table_schema='nova_meta' "
+        "SELECT count(*) AS n FROM information_schema.tables WHERE table_schema='lakespace_meta' "
         "AND table_name='config_skill_files'")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \

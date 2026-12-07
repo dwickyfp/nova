@@ -77,7 +77,7 @@ class RoutineLoadRepository:
         """Record the intent to create an engine job (state ``CREATING``)."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.routine_load_jobs (" + ",".join(_CREATE) + ") VALUES ("
+            "INSERT INTO lakespace_meta.routine_load_jobs (" + ",".join(_CREATE) + ") VALUES ("
             + ",".join(["%s"] * len(_CREATE)) + ") RETURNING *",
             tuple(data[field] for field in _CREATE),
         )
@@ -88,7 +88,7 @@ class RoutineLoadRepository:
         """The job LakeSpace manages under this engine name, if any."""
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.routine_load_jobs WHERE database_name=%s AND job_name=%s "
+            "SELECT * FROM lakespace_meta.routine_load_jobs WHERE database_name=%s AND job_name=%s "
             "AND state = ANY(%s)",
             (database, job_name, list(LIVE_STATES)),
         )
@@ -97,19 +97,20 @@ class RoutineLoadRepository:
         """The newest row for this engine name, live or not."""
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.routine_load_jobs WHERE database_name=%s AND job_name=%s "
+            "SELECT * FROM lakespace_meta.routine_load_jobs WHERE database_name=%s AND job_name=%s "
             "ORDER BY created_at DESC LIMIT 1",
             (database, job_name),
         )
 
     async def get_job(self, job_id: UUID | str) -> dict[str, Any] | None:
         await self._bound()
-        return await self._one("SELECT * FROM nova_meta.routine_load_jobs WHERE id=%s", (job_id,))
+        return await self._one("SELECT * FROM lakespace_meta.routine_load_jobs WHERE "
+                               "id=%s", (job_id,))
 
     async def live_jobs(self) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.routine_load_jobs WHERE state = ANY(%s) "
+            "SELECT * FROM lakespace_meta.routine_load_jobs WHERE state = ANY(%s) "
             "ORDER BY database_name,job_name",
             (list(LIVE_STATES),),
         )
@@ -117,7 +118,7 @@ class RoutineLoadRepository:
     async def live_jobs_using(self, connection_name: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.routine_load_jobs WHERE connection_name=%s "
+            "SELECT * FROM lakespace_meta.routine_load_jobs WHERE connection_name=%s "
             "AND state = ANY(%s) ORDER BY database_name,job_name",
             (connection_name, list(LIVE_STATES)),
         )
@@ -141,7 +142,8 @@ class RoutineLoadRepository:
             assignments.append(f"{field}=%s")
             values.append(value)
         row = await self._one(
-            f"UPDATE nova_meta.routine_load_jobs SET {','.join(assignments)},revision=revision+1 "
+            f"UPDATE lakespace_meta.routine_load_jobs SET "
+            f"{','.join(assignments)},revision=revision+1 "
             "WHERE id=%s AND revision=%s RETURNING *",
             (*values, job_id, expected_revision),
         )
@@ -154,7 +156,7 @@ class RoutineLoadRepository:
     async def connection_roles(self, connection_name: str) -> list[str]:
         await self._bound()
         rows = await self._all(
-            "SELECT role_name FROM nova_meta.catalog_connection_roles "
+            "SELECT role_name FROM lakespace_meta.catalog_connection_roles "
             "WHERE connection_name=%s ORDER BY role_name",
             (connection_name,),
         )
@@ -167,13 +169,13 @@ class RoutineLoadRepository:
         wanted = set(roles)
         for role in sorted(current - wanted):
             await self.connection.execute(
-                "DELETE FROM nova_meta.catalog_connection_roles "
+                "DELETE FROM lakespace_meta.catalog_connection_roles "
                 "WHERE connection_name=%s AND role_name=%s",
                 (connection_name, role),
             )
         for role in sorted(wanted - current):
             await self.connection.execute(
-                "INSERT INTO nova_meta.catalog_connection_roles (connection_name,role_name) "
+                "INSERT INTO lakespace_meta.catalog_connection_roles (connection_name,role_name) "
                 "VALUES (%s,%s)",
                 (connection_name, role),
             )

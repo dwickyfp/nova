@@ -261,10 +261,10 @@ def parse_ipynb(text: str) -> NotebookDocument:
     ):
         raise NotebookFormatError("The file is not a Jupyter notebook (nbformat 4)")
     metadata = _as_dict(raw.get("metadata"))
-    nova_meta = _as_dict(metadata.get("nova"))
-    revision = nova_meta.get("revision", 0)
+    lakespace_meta = _as_dict(metadata.get("nova"))
+    revision = lakespace_meta.get("revision", 0)
     try:
-        database = validate_database(nova_meta.get("database"))
+        database = validate_database(lakespace_meta.get("database"))
     except NotebookFormatError:
         database = None
     document = NotebookDocument(
@@ -369,10 +369,10 @@ def to_ipynb(document: NotebookDocument) -> str:
         },
     )
     metadata.setdefault("language_info", {"name": "python"})
-    nova_meta: dict[str, Any] = {"revision": document.revision, "format": 1}
+    lakespace_meta: dict[str, Any] = {"revision": document.revision, "format": 1}
     if document.database:
-        nova_meta["database"] = document.database
-    metadata["nova"] = nova_meta
+        lakespace_meta["database"] = document.database
+    metadata["nova"] = lakespace_meta
     payload = {"nbformat": 4, "nbformat_minor": 5, "metadata": metadata, "cells": cells}
     text = json.dumps(payload, ensure_ascii=False, indent=1) + "\n"
     if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:

@@ -36,9 +36,9 @@ async def managed_file(label: str, database: str, table: str, user: dict) -> dic
     actor = actor_for(user)
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
-            "SELECT p.id,p.database_name,p.name,f.file_name FROM nova_meta.pipe_batches b "
-            "JOIN nova_meta.config_pipes p ON p.id=b.pipe_id "
-            "JOIN nova_meta.pipe_files f ON f.pipe_id=b.pipe_id AND f.batch_label=b.label "
+            "SELECT p.id,p.database_name,p.name,f.file_name FROM lakespace_meta.pipe_batches b "
+            "JOIN lakespace_meta.config_pipes p ON p.id=b.pipe_id "
+            "JOIN lakespace_meta.pipe_files f ON f.pipe_id=b.pipe_id AND f.batch_label=b.label "
             "WHERE b.label=%s AND b.state='FAILED' AND f.load_state='ERROR' "
             "AND p.owner_role=%s AND p.target_table=%s LIMIT 2",
             (label, actor.active_role, f"{database}.{table}"),

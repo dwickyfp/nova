@@ -9,7 +9,7 @@ from app.modules.ai_ml.repository import AIRegistryRepository, lock_ai_configura
 async def allowed_roles(provider_id: str, actor: SecurityContext) -> list[str]:
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
-            "SELECT role_name FROM nova_meta.stage_embedding_grants "
+            "SELECT role_name FROM lakespace_meta.stage_embedding_grants "
             "WHERE provider_id=%s ORDER BY role_name", (provider_id,),
         )
         return [row["role_name"] for row in await cursor.fetchall()]
@@ -24,10 +24,11 @@ async def change_allowance(
         if not provider or provider["is_deleted"]:
             return False
         statement = (
-            "INSERT INTO nova_meta.stage_embedding_grants (provider_id,role_name) "
+            "INSERT INTO lakespace_meta.stage_embedding_grants (provider_id,role_name) "
             "VALUES (%s,%s) ON CONFLICT DO NOTHING"
             if allow else
-            "DELETE FROM nova_meta.stage_embedding_grants WHERE provider_id=%s AND role_name=%s"
+            "DELETE FROM lakespace_meta.stage_embedding_grants WHERE provider_id=%s AND "
+            "role_name=%s"
         )
         cursor = await scope.connection.execute(statement, (provider_id, role))
         if cursor.rowcount:

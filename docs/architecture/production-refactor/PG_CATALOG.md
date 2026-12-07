@@ -1,6 +1,6 @@
 # Catalog metadata port
 
-Revision 0019 prepares the thirteen Catalog tables in `nova_meta`:
+Revision 0019 prepares the thirteen Catalog tables in `lakespace_meta`:
 `CATALOG_CATALOGS`, `CATALOG_OBJECTS`, `CATALOG_COLUMNS`, `CATALOG_SYNC_RUNS`,
 `CATALOG_CONNECTIONS`, `CATALOG_CONNECTION_CREDENTIALS`,
 `CATALOG_CONNECTION_WRITE_CREDENTIALS`, `CATALOG_SECURABLES`,

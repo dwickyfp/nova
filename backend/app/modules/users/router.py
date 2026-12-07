@@ -171,7 +171,7 @@ async def _directory_fields(users: list[dict], actor: SecurityContext) -> None:
         return
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
-            "SELECT user_name,pref_value FROM nova_meta.config_user_preferences "
+            "SELECT user_name,pref_value FROM lakespace_meta.config_user_preferences "
             "WHERE pref_key=%s AND NOT is_deleted AND user_name=ANY(%s)",
             (PREFERRED_NAME, [entry["username"] for entry in users]),
         )

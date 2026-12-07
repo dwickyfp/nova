@@ -38,7 +38,7 @@ class Store:
 
     @asynccontextmanager
     async def transaction(self, actor, *, workload="web"):
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             async with db.transaction(actor) as conn:
@@ -54,10 +54,10 @@ class Store:
 @pytest_asyncio.fixture
 async def store(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     store = Store(environment, epoch)
     async with store.transaction(store.person("admin", "ACCOUNTADMIN")) as (_, catalog):
@@ -89,7 +89,7 @@ async def test_only_security_admins_grant_connection_roles(store):
     async with store.transaction(store.person("admin", "SECURITYADMIN")) as (repo, _):
         await repo.set_connection_roles("events_kafka", ["MARKETING"])
     rows = await (await store.environment.admin.execute(
-        "SELECT role_name,granted_by FROM nova_meta.catalog_connection_roles")).fetchall()
+        "SELECT role_name,granted_by FROM lakespace_meta.catalog_connection_roles")).fetchall()
     assert [(r["role_name"], r["granted_by"]) for r in rows] == [("MARKETING", "admin")]
     for workload in ("web", "query", "proxy"):
         async with store.transaction(store.person(), workload=workload) as (repo, _):
@@ -100,7 +100,7 @@ async def test_only_security_admins_grant_connection_roles(store):
     async with store.transaction(store.person("admin", "ACCOUNTADMIN")) as (_, catalog):
         assert await catalog.delete_connection("events_kafka")
     rows = await (await store.environment.admin.execute(
-        "SELECT count(*) AS n FROM nova_meta.catalog_connection_roles")).fetchone()
+        "SELECT count(*) AS n FROM lakespace_meta.catalog_connection_roles")).fetchone()
     assert rows["n"] == 0
 
 
@@ -157,7 +157,7 @@ async def test_lifecycle_guard_and_compare_and_swap(store):
     with pytest.raises(REFUSED):
         async with store.transaction(store.person()) as (repo, _):
             await repo.connection.execute(
-                "UPDATE nova_meta.routine_load_jobs SET owner_role='FINANCE' WHERE id=%s",
+                "UPDATE lakespace_meta.routine_load_jobs SET owner_role='FINANCE' WHERE id=%s",
                 (row["id"],))
     # Only the owner (principal and role) renews the security-context version.
     with pytest.raises(REFUSED):
@@ -219,12 +219,12 @@ async def test_reconciler_pauses_and_records_through_the_maintenance_login(store
 
 async def test_writes_need_an_active_epoch(store):
     await store.environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET maintenance=true")
+        "UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(Exception):  # noqa: B017,PT011 - maintenance refusal category
         async with store.transaction(store.person()) as (repo, _):
             await repo.create_job(job())
     await store.environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET maintenance=false")
+        "UPDATE lakespace_meta.deployment_state SET maintenance=false")
     rows = await (await store.environment.admin.execute(
-        "SELECT count(*) AS n FROM nova_meta.routine_load_jobs")).fetchone()
+        "SELECT count(*) AS n FROM lakespace_meta.routine_load_jobs")).fetchone()
     assert rows["n"] == 0

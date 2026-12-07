@@ -62,7 +62,7 @@ class MetadataBranches(MetadataConflict):
 
 def _table(kind: str) -> str:
     try:
-        return "nova_meta." + TABLES[kind]
+        return "lakespace_meta." + TABLES[kind]
     except KeyError:
         raise ValueError("Unknown ontology kind") from None
 
@@ -103,7 +103,7 @@ class OntologyMetadataRepository:
     async def latest(self, kind: str, record_id: str, model: type[R]) -> R | None:
         await self._bound()
         rows = await self._rows(
-            f"SELECT r.payload,h.branches FROM nova_meta.config_ontology_heads h "
+            f"SELECT r.payload,h.branches FROM lakespace_meta.config_ontology_heads h "
             f"JOIN {_table(kind)} r ON r.id=h.id AND r.revision=h.revision "
             "WHERE h.kind=%s AND h.id=%s", (TABLES[kind], record_id),
         )
@@ -132,7 +132,7 @@ class OntologyMetadataRepository:
         records: dict[str, R] = {}
         for start in range(0, len(ids), LOOKUP_IDS):
             rows = await self._rows(
-                f"SELECT r.payload,h.branches FROM nova_meta.config_ontology_heads h "
+                f"SELECT r.payload,h.branches FROM lakespace_meta.config_ontology_heads h "
                 f"JOIN {_table(kind)} r ON r.id=h.id AND r.revision=h.revision "
                 "WHERE h.kind=%s AND h.id=ANY(%s)", (TABLES[kind], ids[start:start + LOOKUP_IDS]),
             )
@@ -156,7 +156,7 @@ class OntologyMetadataRepository:
         """The newest revision of every record of one kind."""
         await self._bound()
         rows = await self._rows(
-            f"SELECT r.payload,h.branches FROM nova_meta.config_ontology_heads h "
+            f"SELECT r.payload,h.branches FROM lakespace_meta.config_ontology_heads h "
             f"JOIN {_table(kind)} r ON r.id=h.id AND r.revision=h.revision "
             "WHERE h.kind=%s ORDER BY h.id,r.operation_id LIMIT %s",
             (TABLES[kind], MAX_CURRENT + 1),
@@ -176,15 +176,16 @@ class OntologyMetadataRepository:
         if kind == "eval_results" and field == "run_id":
             # The stored run_id column is indexed (config_ontology_eval_results_run).
             query = (
-                "SELECT r.payload,h.branches FROM nova_meta.config_ontology_eval_results r "
-                "JOIN nova_meta.config_ontology_heads h ON h.kind='config_ontology_eval_results' "
+                "SELECT r.payload,h.branches FROM lakespace_meta.config_ontology_eval_results r "
+                "JOIN lakespace_meta.config_ontology_heads h ON "
+                "h.kind='config_ontology_eval_results' "
                 "AND h.id=r.id AND h.revision=r.revision "
                 "WHERE r.run_id=%s ORDER BY r.id,r.operation_id LIMIT %s"
             )
             params: tuple[Any, ...] = (value, limit + 1)
         else:
             query = (
-                f"SELECT r.payload,h.branches FROM nova_meta.config_ontology_heads h "
+                f"SELECT r.payload,h.branches FROM lakespace_meta.config_ontology_heads h "
                 f"JOIN {_table(kind)} r ON r.id=h.id AND r.revision=h.revision "
                 "WHERE h.kind=%s AND r.payload->>%s=%s ORDER BY h.id,r.operation_id LIMIT %s"
             )
@@ -202,7 +203,7 @@ class OntologyMetadataRepository:
         """Records whose newest revision has several rows, for reconciliation."""
         await self._bound()
         return await self._rows(
-            "SELECT id,revision,branches FROM nova_meta.config_ontology_heads "
+            "SELECT id,revision,branches FROM lakespace_meta.config_ontology_heads "
             "WHERE kind=%s AND branches>1 ORDER BY id", (TABLES[kind],),
         )
 

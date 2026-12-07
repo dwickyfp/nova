@@ -822,7 +822,7 @@ def test_catalog_schema_is_owned_by_the_pg_migration():
     statement = "\n".join(item.statement for item in load_migrations())
     for table in ("catalog_securables", "config_object_tags", "catalog_annotations",
                   "catalog_lineage", "catalog_securable_links"):
-        assert f"CREATE TABLE nova_meta.{table}" in statement
+        assert f"CREATE TABLE lakespace_meta.{table}" in statement
 
 
 async def test_semantic_views_and_entities_relink_through_the_catalog(monkeypatch):

@@ -47,12 +47,12 @@ async def test_everyones_queries_are_counted_per_visible_view(iq):  # noqa: F811
 
     # Queries older than seven days are not counted.
     await iq.admin(
-        "ALTER TABLE nova_meta.audit_semantic_query_usage DISABLE TRIGGER USER")
+        "ALTER TABLE lakespace_meta.audit_semantic_query_usage DISABLE TRIGGER USER")
     await iq.admin(
-        "UPDATE nova_meta.audit_semantic_query_usage SET created_at=now()-interval '8 days' "
+        "UPDATE lakespace_meta.audit_semantic_query_usage SET created_at=now()-interval '8 days' "
         "WHERE owner_name='iq-bob'")
     await iq.admin(
-        "ALTER TABLE nova_meta.audit_semantic_query_usage ENABLE TRIGGER USER")
+        "ALTER TABLE lakespace_meta.audit_semantic_query_usage ENABLE TRIGGER USER")
     async with iq.transaction(read_only=True) as (repo, _):
         assert await repo.view_query_counts([sales]) == {sales: 3}
 
@@ -63,7 +63,7 @@ async def test_the_setting_opens_nothing_and_only_the_web_process_counts(iq):  #
     async with iq.transaction(name="iq-bob", read_only=True) as (_, conn):
         await conn.execute("SELECT set_config('nova.semantic_query_count','on',true)")
         cursor = await conn.execute(
-            "SELECT count(*) AS n FROM nova_meta.audit_semantic_query_usage")
+            "SELECT count(*) AS n FROM lakespace_meta.audit_semantic_query_usage")
         assert (await cursor.fetchall()) == [{"n": 0}]
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction("agent", read_only=True) as (repo, _):

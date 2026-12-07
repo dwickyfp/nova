@@ -91,7 +91,7 @@ class PreferenceRepository:
         self._validate(owner, keys)
         cursor = await self._connection.execute(
             "SELECT pref_key, pref_value, revision, is_deleted, updated_at "
-            "FROM nova_meta.config_user_preferences "
+            "FROM lakespace_meta.config_user_preferences "
             "WHERE user_name=%s AND pref_key=ANY(%s)",
             (owner, list(keys)),
         )
@@ -143,7 +143,7 @@ class PreferenceRepository:
             for key, change in sorted(changes.items()):
                 if change.expected_revision == 0:
                     cursor = await self._connection.execute(
-                        "INSERT INTO nova_meta.config_user_preferences "
+                        "INSERT INTO lakespace_meta.config_user_preferences "
                         "(user_name, pref_key, pref_value) VALUES (%s, %s, %s) "
                         "ON CONFLICT (user_name, pref_key) DO NOTHING "
                         "RETURNING pref_value, revision, is_deleted, updated_at",
@@ -151,7 +151,7 @@ class PreferenceRepository:
                     )
                 else:
                     cursor = await self._connection.execute(
-                        "UPDATE nova_meta.config_user_preferences SET pref_value=%s, "
+                        "UPDATE lakespace_meta.config_user_preferences SET pref_value=%s, "
                         "revision=revision+1, is_deleted=%s "
                         "WHERE user_name=%s AND pref_key=%s AND revision=%s "
                         "RETURNING pref_value, revision, is_deleted, updated_at",

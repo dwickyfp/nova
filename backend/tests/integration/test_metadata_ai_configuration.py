@@ -64,10 +64,10 @@ async def create(configuration, identity="alias-1", **changes):
 async def counts(configuration):
     async with configuration(read_only=True) as (_, _, connection):
         cursor = await connection.execute(
-            "SELECT (SELECT count(*) FROM nova_meta.ai_function_definitions) AS definitions, "
-            "(SELECT count(*) FROM nova_meta.ai_function_heads) AS heads, "
-            "(SELECT count(*) FROM nova_meta.job_queue) AS jobs, "
-            "(SELECT count(*) FROM nova_meta.outbox_events) AS outbox"
+            "SELECT (SELECT count(*) FROM lakespace_meta.ai_function_definitions) AS definitions, "
+            "(SELECT count(*) FROM lakespace_meta.ai_function_heads) AS heads, "
+            "(SELECT count(*) FROM lakespace_meta.job_queue) AS jobs, "
+            "(SELECT count(*) FROM lakespace_meta.outbox_events) AS outbox"
         )
         return await cursor.fetchone()
 
@@ -75,7 +75,7 @@ async def counts(configuration):
 async def alias_name(configuration, identity="alias-1"):
     async with configuration(read_only=True) as (_, _, connection):
         cursor = await connection.execute(
-            "SELECT alias_name FROM nova_meta.config_model_aliases WHERE id=%s", (identity,)
+            "SELECT alias_name FROM lakespace_meta.config_model_aliases WHERE id=%s", (identity,)
         )
         row = await cursor.fetchone()
         return row["alias_name"] if row else None
@@ -159,10 +159,10 @@ async def test_invalid_engine_parameters_are_refused_before_storage(configuratio
 @pytest.mark.parametrize(
     "statement",
     [
-        "UPDATE nova_meta.ai_function_definitions SET version=2",
-        "DELETE FROM nova_meta.ai_function_definitions",
-        "TRUNCATE nova_meta.ai_function_definitions CASCADE",
-        "DELETE FROM nova_meta.ai_function_heads",
+        "UPDATE lakespace_meta.ai_function_definitions SET version=2",
+        "DELETE FROM lakespace_meta.ai_function_definitions",
+        "TRUNCATE lakespace_meta.ai_function_definitions CASCADE",
+        "DELETE FROM lakespace_meta.ai_function_heads",
     ],
 )
 async def test_runtime_cannot_rewrite_definition_history(configuration, statement):
@@ -193,7 +193,7 @@ async def _intent_triggers(admin):
 async def test_the_migration_drops_the_intent_check_and_reverses(environment, tmp_path):  # noqa: F811
     directory = _directory(tmp_path, MIGRATION)
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="e" * 40, directory=directory)
     assert await _intent_triggers(environment.admin) == 0
     assert (await revert(migrator, version=MIGRATION, directory=directory)).schema_version == (

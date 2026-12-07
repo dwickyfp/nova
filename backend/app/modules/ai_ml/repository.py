@@ -99,7 +99,8 @@ async def lock_ai_configuration(connection: psycopg.AsyncConnection[dict[str, An
     if connection.info.transaction_status != TransactionStatus.INTRANS:
         raise ValueError("AI configuration requires an active metadata transaction")
     cursor = await connection.execute(
-        "SELECT current_user='nova_meta_web' AND nova_meta.actor_is_administrator() AS allowed"
+        "SELECT current_user='lakespace_meta_web' AND lakespace_meta.actor_is_administrator() AS "
+        "allowed"
     )
     row = await cursor.fetchone()
     if not row or not row["allowed"]:
@@ -210,7 +211,7 @@ class AIRegistryRepository:
     async def providers(self) -> list[dict[str, Any]]:
         self._require_transaction()
         cursor = await self._connection.execute(
-            f"SELECT {_PROVIDER_COLUMNS} FROM nova_meta.config_ai_providers "
+            f"SELECT {_PROVIDER_COLUMNS} FROM lakespace_meta.config_ai_providers "
             "WHERE NOT is_deleted ORDER BY name, id"
         )
         return await cursor.fetchall()
@@ -219,7 +220,7 @@ class AIRegistryRepository:
         self._require_transaction()
         _text(identity, 64)
         cursor = await self._connection.execute(
-            f"SELECT {_PROVIDER_COLUMNS} FROM nova_meta.config_ai_providers WHERE id=%s",
+            f"SELECT {_PROVIDER_COLUMNS} FROM lakespace_meta.config_ai_providers WHERE id=%s",
             (identity,),
         )
         return await cursor.fetchone()
@@ -229,11 +230,11 @@ class AIRegistryRepository:
         _text(identity, 64)
         cursor = await self._connection.execute(
             "SELECT " + ", ".join("p." + name.strip() for name in _PROVIDER_COLUMNS.split(","))
-            + ", c.ciphertext FROM nova_meta.config_ai_providers p "
-            "JOIN nova_meta.config_ai_provider_credentials c "
+            + ", c.ciphertext FROM lakespace_meta.config_ai_providers p "
+            "JOIN lakespace_meta.config_ai_provider_credentials c "
             "ON c.provider_id=p.id AND c.metadata_revision=p.metadata_revision "
             "WHERE p.id=%s AND NOT p.is_deleted AND (p.is_active IS TRUE "
-            "OR (current_user='nova_meta_web' AND nova_meta.actor_is_administrator()))",
+            "OR (current_user='lakespace_meta_web' AND lakespace_meta.actor_is_administrator()))",
             (identity,),
         )
         row = await cursor.fetchone()
@@ -247,8 +248,8 @@ class AIRegistryRepository:
         self._require_transaction()
         _text(identity, 64)
         cursor = await self._connection.execute(
-            f"SELECT {_PROVIDER_COLUMNS}, nova_meta.ai_runtime_credential(id) AS ciphertext "
-            "FROM nova_meta.config_ai_providers "
+            f"SELECT {_PROVIDER_COLUMNS}, lakespace_meta.ai_runtime_credential(id) AS ciphertext "
+            "FROM lakespace_meta.config_ai_providers "
             "WHERE id=%s AND is_active AND NOT is_deleted", (identity,),
         )
         row = await cursor.fetchone()
@@ -265,7 +266,7 @@ class AIRegistryRepository:
         async with self._connection.transaction():
             await lock_ai_configuration(self._connection)
             cursor = await self._connection.execute(
-                "INSERT INTO nova_meta.config_ai_providers "
+                "INSERT INTO lakespace_meta.config_ai_providers "
                 "(id,name,type,endpoint,default_params,is_active,has_api_key,api_key_masked,"
                 "agents_enabled,sql_functions_enabled) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING "
@@ -278,7 +279,7 @@ class AIRegistryRepository:
             if row is None:
                 raise MetadataConflict()
             await self._connection.execute(
-                "INSERT INTO nova_meta.config_ai_provider_credentials "
+                "INSERT INTO lakespace_meta.config_ai_provider_credentials "
                 "(provider_id,metadata_revision,ciphertext) VALUES (%s,1,%s)",
                 (identity, definition.encrypted_api_key),
             )
@@ -294,7 +295,7 @@ class AIRegistryRepository:
         async with self._connection.transaction():
             await lock_ai_configuration(self._connection)
             cursor = await self._connection.execute(
-                "UPDATE nova_meta.config_ai_providers SET name=%s,type=%s,endpoint=%s, "
+                "UPDATE lakespace_meta.config_ai_providers SET name=%s,type=%s,endpoint=%s, "
                 "default_params=%s,is_active=%s,has_api_key=%s,api_key_masked=%s, "
                 "agents_enabled=%s,sql_functions_enabled=%s, "
                 "metadata_revision=metadata_revision+1 "
@@ -314,7 +315,7 @@ class AIRegistryRepository:
 
     async def _replace_credential(self, identity: str, revision: int, value: str | None) -> None:
         cursor = await self._connection.execute(
-            "UPDATE nova_meta.config_ai_provider_credentials "
+            "UPDATE lakespace_meta.config_ai_provider_credentials "
             "SET ciphertext=%s,metadata_revision=metadata_revision+1 "
             "WHERE provider_id=%s AND metadata_revision=%s RETURNING provider_id",
             (value, identity, revision),
@@ -329,19 +330,19 @@ class AIRegistryRepository:
         async with self._connection.transaction():
             await lock_ai_configuration(self._connection)
             cursor = await self._connection.execute(
-                "SELECT id FROM nova_meta.config_ai_providers "
+                "SELECT id FROM lakespace_meta.config_ai_providers "
                 "WHERE id=%s AND metadata_revision=%s AND NOT is_deleted FOR UPDATE",
                 (identity, expected_revision),
             )
             if await cursor.fetchone() is None:
                 raise MetadataConflict()
             await self._connection.execute(
-                "UPDATE nova_meta.config_ai_models SET is_deleted=true,is_active=false, "
+                "UPDATE lakespace_meta.config_ai_models SET is_deleted=true,is_active=false, "
                 "metadata_revision=metadata_revision+1 WHERE provider_id=%s AND NOT is_deleted",
                 (identity,),
             )
             await self._connection.execute(
-                "UPDATE nova_meta.config_ai_providers SET is_deleted=true,is_active=false, "
+                "UPDATE lakespace_meta.config_ai_providers SET is_deleted=true,is_active=false, "
                 "has_api_key=false,api_key_masked=NULL,metadata_revision=metadata_revision+1 "
                 "WHERE id=%s", (identity,),
             )
@@ -352,7 +353,7 @@ class AIRegistryRepository:
         if provider_id is not None:
             _text(provider_id, 64)
         cursor = await self._connection.execute(
-            f"SELECT {_MODEL_COLUMNS} FROM nova_meta.config_ai_models "
+            f"SELECT {_MODEL_COLUMNS} FROM lakespace_meta.config_ai_models "
             "WHERE NOT is_deleted AND (%s::text IS NULL OR provider_id=%s) ORDER BY name, id",
             (provider_id, provider_id),
         )
@@ -362,13 +363,14 @@ class AIRegistryRepository:
         self._require_transaction()
         _text(identity, 64)
         cursor = await self._connection.execute(
-            f"SELECT {_MODEL_COLUMNS} FROM nova_meta.config_ai_models WHERE id=%s", (identity,),
+            f"SELECT {_MODEL_COLUMNS} FROM lakespace_meta.config_ai_models WHERE id=%s",
+            (identity,),
         )
         return await cursor.fetchone()
 
     async def _lock_provider(self, identity: str) -> None:
         cursor = await self._connection.execute(
-            "SELECT id FROM nova_meta.config_ai_providers "
+            "SELECT id FROM lakespace_meta.config_ai_providers "
             "WHERE id=%s AND NOT is_deleted FOR UPDATE",
             (identity,),
         )
@@ -382,7 +384,7 @@ class AIRegistryRepository:
             await lock_ai_configuration(self._connection)
             await self._lock_provider(definition.provider_id)
             cursor = await self._connection.execute(
-                "INSERT INTO nova_meta.config_ai_models "
+                "INSERT INTO lakespace_meta.config_ai_models "
                 "(id,provider_id,type," + ",".join(_MODEL_FIELDS) + ") VALUES ("
                 + ",".join(["%s"] * (3 + len(_MODEL_FIELDS))) + ") "
                 f"ON CONFLICT (id) DO NOTHING RETURNING {_MODEL_COLUMNS}",
@@ -404,7 +406,7 @@ class AIRegistryRepository:
             await lock_ai_configuration(self._connection)
             await self._lock_provider(definition.provider_id)
             cursor = await self._connection.execute(
-                "UPDATE nova_meta.config_ai_models SET "
+                "UPDATE lakespace_meta.config_ai_models SET "
                 + ",".join(f"{name}=%s" for name in _MODEL_FIELDS)
                 + ",metadata_revision=metadata_revision+1 WHERE id=%s AND provider_id=%s "
                 "AND type=%s AND metadata_revision=%s AND NOT is_deleted "
@@ -428,7 +430,7 @@ class AIRegistryRepository:
             await lock_ai_configuration(self._connection)
             await self._lock_provider(provider_id)
             cursor = await self._connection.execute(
-                "UPDATE nova_meta.config_ai_models SET is_deleted=true,is_active=false, "
+                "UPDATE lakespace_meta.config_ai_models SET is_deleted=true,is_active=false, "
                 "metadata_revision=metadata_revision+1 "
                 "WHERE id=%s AND provider_id=%s AND metadata_revision=%s AND NOT is_deleted "
                 "RETURNING id", (identity, provider_id, expected_revision),

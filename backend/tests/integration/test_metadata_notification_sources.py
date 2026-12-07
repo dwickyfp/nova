@@ -37,15 +37,15 @@ CAROL = "workspace-carol"
 async def importer(files):  # noqa: F811
     """Rows as an import writes them: the schema owner, in maintenance."""
     env = files.environment
-    await env.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await env.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     try:
         async with await psycopg.AsyncConnection.connect(
-            env.role_config("nova_meta_migrator").dsn, autocommit=True,
+            env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
         ) as conn, conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             yield conn
     finally:
-        await env.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await env.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def rows(files, user, query, params):  # noqa: F811
@@ -69,7 +69,7 @@ async def test_alerts_are_the_owners_open_ones_in_the_active_role(files):  # noq
             ("a-carol", 1, CAROL, "ANALYST", "open", 1),
         ]:
             await conn.execute(
-                "INSERT INTO nova_meta.config_intelligence_news (id,revision,operation_id,"
+                "INSERT INTO lakespace_meta.config_intelligence_news (id,revision,operation_id,"
                 "principal,active_role,security_context_version,payload,created_at) "
                 "VALUES (%s,%s,%s,%s,%s,5,%s,%s)",
                 (alert_id, revision, f"op-{alert_id}-{revision}", owner, role,
@@ -92,11 +92,12 @@ async def test_access_changes_name_only_their_member(files):  # noqa: F811
                                ("GRANT_ROLE", f"FINANCE:{CAROL}"),
                                ("GRANT_ROLE", f"FINANCE:{BOB}by")]:
             await conn.execute(
-                "INSERT INTO nova_meta.audit_log (event_type,action,object_type,object_name,"
+                "INSERT INTO lakespace_meta.audit_log (event_type,action,object_type,object_name,"
                 "status) VALUES ('security_admin',%s,'ROLE_MEMBERSHIP',%s,'SUCCESS')",
                 (action, member))
         await conn.execute(
-            "INSERT INTO nova_meta.audit_log (event_type,action,object_type,object_name,status) "
+            "INSERT INTO lakespace_meta.audit_log "
+            "(event_type,action,object_type,object_name,status) "
             "VALUES ('query','SELECT','TABLE','sales.orders','SUCCESS')")
     found = await rows(files, session(BOB), service._ACCESS, (BOB, BOB, 30))
     titles = sorted(service._access_item(row).title for row in found)
@@ -104,7 +105,7 @@ async def test_access_changes_name_only_their_member(files):  # noqa: F811
     # Bob reads none of the administrator's other audit rows, nor Carol's grant.
     async with files.transaction(session(BOB), read_only=True) as (_, conn):
         cursor = await conn.execute(
-            "SELECT object_name FROM nova_meta.audit_log WHERE user_name='sec-admin' "
+            "SELECT object_name FROM lakespace_meta.audit_log WHERE user_name='sec-admin' "
             "ORDER BY object_name")
         assert [row["object_name"] for row in await cursor.fetchall()] == [
             f"FINANCE:{BOB}", f"SALES:{BOB}"]
@@ -126,7 +127,8 @@ async def test_studio_runs_are_the_starters_long_or_failed_ones(files):  # noqa:
         ]:
             start = now - timedelta(hours=2)
             await conn.execute(
-                "INSERT INTO nova_meta.config_agent_runs (run_id,owner_name,agent_id,thread_id,"
+                "INSERT INTO lakespace_meta.config_agent_runs "
+                "(run_id,owner_name,agent_id,thread_id,"
                 "role_name,status,last_sequence,started_at,updated_at) "
                 "VALUES (%s,%s,'astro','t-1',%s,%s,0,%s,%s)",
                 (run_id, owner, role, status, start, start + timedelta(seconds=seconds)))
@@ -172,15 +174,15 @@ async def test_the_migration_reverts_and_reapplies(environment, tmp_path):  # no
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
     for version in range(latest, 92, -1):
         await revert(migrator, version=version, directory=tmp_path)
     assert (await revert(migrator, version=92, directory=tmp_path)).schema_version == 91
     policies = "SELECT policyname FROM pg_policies WHERE tablename='audit_log' ORDER BY 1"
-    personal = "SELECT nova_meta.preference_is_personal('sidebar.layout') AS sidebar"
+    personal = "SELECT lakespace_meta.preference_is_personal('sidebar.layout') AS sidebar"
     assert await (await environment.admin.execute(personal)).fetchall() == [{"sidebar": False}]
     assert "audit_role_member_read" not in [
         row["policyname"] for row in await (await environment.admin.execute(policies)).fetchall()]
@@ -210,7 +212,7 @@ def test_the_reversal_restores_the_0075_allowlist():
 
     def allowlist(sql: str) -> str:
         match = re.search(
-            r"FUNCTION nova_meta\.preference_is_personal\(key text\).*?\$body\$(.*?)\$body\$",
+            r"FUNCTION lakespace_meta\.preference_is_personal\(key text\).*?\$body\$(.*?)\$body\$",
             sql, re.S)
         assert match
         return match[1]

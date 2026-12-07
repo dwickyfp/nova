@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import sys
 from contextlib import asynccontextmanager
@@ -37,6 +38,7 @@ from app.core.metadata_db import (
 )
 from app.core.metadata_logging import logging_is_private
 from app.core.metadata_migrations import migrate
+from app.core.metadata_schema import LEGACY_SCHEMA, METADATA_SCHEMA
 
 pytestmark = pytest.mark.metadata_pg
 
@@ -81,19 +83,19 @@ class Environment:
     @asynccontextmanager
     async def importer(self):
         """Load a legacy fixture through the migrator's guarded maintenance path."""
-        cursor = await self.admin.execute("SELECT maintenance FROM nova_meta.deployment_state")
+        cursor = await self.admin.execute("SELECT maintenance FROM lakespace_meta.deployment_state")
         previous = (await cursor.fetchone())["maintenance"]
-        await self.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await self.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         try:
             async with await psycopg.AsyncConnection.connect(
-                self.role_config("nova_meta_migrator").dsn,
+                self.role_config("lakespace_meta_migrator").dsn,
                 autocommit=True, row_factory=dict_row,
             ) as connection, connection.transaction():
-                await connection.execute("SET LOCAL ROLE nova_meta_owner")
+                await connection.execute("SET LOCAL ROLE lakespace_meta_owner")
                 yield connection
         finally:
             await self.admin.execute(
-                "UPDATE nova_meta.deployment_state SET maintenance=%s", (previous,),
+                "UPDATE lakespace_meta.deployment_state SET maintenance=%s", (previous,),
             )
 
 
@@ -115,7 +117,7 @@ async def disposable_environment():
         assert admin.info.server_version // 10000 == 17
         cursor = await admin.execute(
             "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=ANY(%s)) "
-            "OR EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='nova_meta') AS occupied",
+            "OR EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='lakespace_meta') AS occupied",
             (list(ALL_ROLES),),
         )
         assert not (await cursor.fetchone())["occupied"], "Refusing pre-existing roles/schema"
@@ -150,13 +152,13 @@ async def disposable_environment():
             roles = await cursor.fetchall()
             assert all(row["marker"] == marker for row in roles), "Fixture role ownership changed"
             cursor = await admin.execute(
-                "SELECT r.rolname='nova_meta_owner' AS owned FROM pg_namespace n "
-                "JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname='nova_meta'"
+                "SELECT r.rolname='lakespace_meta_owner' AS owned FROM pg_namespace n "
+                "JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname='lakespace_meta'"
             ) if roles else None
             schema = await cursor.fetchone() if cursor else None
             if schema:
                 assert schema["owned"], "Fixture schema ownership changed"
-                await admin.execute("DROP SCHEMA nova_meta CASCADE")
+                await admin.execute("DROP SCHEMA lakespace_meta CASCADE")
             for row in roles:
                 await admin.execute(sql.SQL("DROP OWNED BY {}").format(
                     sql.Identifier(row["rolname"]),
@@ -205,40 +207,40 @@ async def test_fresh_roles_reapply_without_password_rotation_and_install_schema(
     )
     unchanged = before_rows == await after.fetchall()
     assert unchanged, "Reapplication changed a stored verifier"
-    await migrate(env.role_config("nova_meta_migrator"), app_version="b" * 40)
+    await migrate(env.role_config("lakespace_meta_migrator"), app_version="b" * 40)
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_readonly").dsn, autocommit=True,
+        env.role_config("lakespace_meta_readonly").dsn, autocommit=True,
     ) as reader:
         cursor = await reader.execute(
-            "SELECT maintenance,metadata_epoch FROM nova_meta.deployment_state"
+            "SELECT maintenance,metadata_epoch FROM lakespace_meta.deployment_state"
         )
         assert await cursor.fetchone() == (True, None)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            await reader.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+            await reader.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_backup").dsn, autocommit=True,
+        env.role_config("lakespace_meta_backup").dsn, autocommit=True,
     ) as backup:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            await backup.execute("SELECT * FROM nova_meta.deployment_state")
+            await backup.execute("SELECT * FROM lakespace_meta.deployment_state")
 
 
 @pytest.mark.parametrize("role", WORKLOAD_ROLES)
 async def test_workload_reads_deployment_state_but_cannot_change_authority(environment, role):
     env = environment
     await env.bootstrap()
-    await migrate(env.role_config("nova_meta_migrator"), app_version="b" * 40)
+    await migrate(env.role_config("lakespace_meta_migrator"), app_version="b" * 40)
     async with await psycopg.AsyncConnection.connect(
         env.role_config(role).dsn, autocommit=True,
     ) as app:
         cursor = await app.execute(
-            "SELECT maintenance,metadata_epoch FROM nova_meta.deployment_state"
+            "SELECT maintenance,metadata_epoch FROM lakespace_meta.deployment_state"
         )
         assert await cursor.fetchone() == (True, None)
         for statement in (
             "CREATE SCHEMA forbidden", "CREATE TEMP TABLE forbidden (id int)",
-            "UPDATE nova_meta.deployment_state SET maintenance=false",
-            "SET ROLE nova_meta_owner", "SET ROLE nova_meta_app",
-            "CREATE ROLE forbidden", "CREATE TABLE nova_meta.forbidden (id int)",
+            "UPDATE lakespace_meta.deployment_state SET maintenance=false",
+            "SET ROLE lakespace_meta_owner", "SET ROLE lakespace_meta_app",
+            "CREATE ROLE forbidden", "CREATE TABLE lakespace_meta.forbidden (id int)",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 await app.execute(statement)
@@ -276,8 +278,8 @@ async def test_other_deployment_cannot_adopt_roles(environment):
 async def test_partial_existing_role_is_not_adopted(environment):
     env = environment
     marker = f"nova-control-bootstrap:v1:{env.deployment_id}"
-    await env.admin.execute("CREATE ROLE nova_meta_app NOLOGIN")
-    await env.admin.execute(sql.SQL("COMMENT ON ROLE nova_meta_app IS {}").format(
+    await env.admin.execute("CREATE ROLE lakespace_meta_app NOLOGIN")
+    await env.admin.execute(sql.SQL("COMMENT ON ROLE lakespace_meta_app IS {}").format(
         sql.Literal(marker),
     ))
     with pytest.raises(MetadataSchemaMismatch):
@@ -285,7 +287,7 @@ async def test_partial_existing_role_is_not_adopted(environment):
     cursor = await env.admin.execute(
         "SELECT rolname,rolcanlogin FROM pg_roles WHERE rolname=ANY(%s)", (list(ALL_ROLES),),
     )
-    assert await cursor.fetchall() == [{"rolname": "nova_meta_app", "rolcanlogin": False}]
+    assert await cursor.fetchall() == [{"rolname": "lakespace_meta_app", "rolcanlogin": False}]
 
 
 async def test_existing_schema_is_not_adopted(environment):
@@ -336,7 +338,7 @@ async def test_ordinary_cli_verifies_without_secret_output(environment):
 async def test_wrong_replay_password_is_refused_without_rotation(environment):
     await environment.bootstrap()
     passwords = dict(environment.credentials.passwords)
-    passwords["nova_meta_web"] = SecretStr(secrets.token_urlsafe(32))
+    passwords["lakespace_meta_web"] = SecretStr(secrets.token_urlsafe(32))
     with pytest.raises(BootstrapVerificationFailed):
         await module.bootstrap(
             environment.config, BootstrapCredentials(passwords),
@@ -346,20 +348,20 @@ async def test_wrong_replay_password_is_refused_without_rotation(environment):
 
 
 @pytest.mark.parametrize("drift", [
-    "ALTER ROLE nova_meta_web SUPERUSER",
-    "GRANT nova_meta_owner TO nova_meta_agent",
+    "ALTER ROLE lakespace_meta_web SUPERUSER",
+    "GRANT lakespace_meta_owner TO lakespace_meta_agent",
     "GRANT TEMP ON DATABASE lakespace_control TO PUBLIC",
     "GRANT CONNECT ON DATABASE lakespace_control TO pg_monitor",
     "GRANT USAGE ON SCHEMA public TO PUBLIC",
-    "ALTER ROLE nova_meta_web SET statement_timeout=0",
-    "ALTER ROLE nova_meta_web IN DATABASE lakespace_control SET search_path=public",
-    "ALTER ROLE nova_meta_web RESET log_min_messages",
-    "ALTER ROLE nova_meta_web SET log_min_messages=error",
-    "ALTER ROLE nova_meta_web SET log_statement='all'",
-    "GRANT SET ON PARAMETER log_min_messages TO nova_meta_web",
-    "GRANT SET ON PARAMETER session_replication_role TO nova_meta_web",
-    "GRANT ALTER SYSTEM ON PARAMETER TimeZone TO nova_meta_web",
-    "ALTER ROLE nova_meta_web SET session_replication_role=replica",
+    "ALTER ROLE lakespace_meta_web SET statement_timeout=0",
+    "ALTER ROLE lakespace_meta_web IN DATABASE lakespace_control SET search_path=public",
+    "ALTER ROLE lakespace_meta_web RESET log_min_messages",
+    "ALTER ROLE lakespace_meta_web SET log_min_messages=error",
+    "ALTER ROLE lakespace_meta_web SET log_statement='all'",
+    "GRANT SET ON PARAMETER log_min_messages TO lakespace_meta_web",
+    "GRANT SET ON PARAMETER session_replication_role TO lakespace_meta_web",
+    "GRANT ALTER SYSTEM ON PARAMETER TimeZone TO lakespace_meta_web",
+    "ALTER ROLE lakespace_meta_web SET session_replication_role=replica",
 ])
 async def test_privilege_drift_is_refused_without_silently_repairing(environment, drift):
     await environment.bootstrap()
@@ -421,19 +423,19 @@ async def test_legacy_fixture_preserves_unpublished_epoch_maintenance(environmen
     from app.core.metadata_migrations import migrate
 
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     async with environment.importer() as connection:
         cursor = await connection.execute("SELECT current_user")
-        assert (await cursor.fetchone())["current_user"] == "nova_meta_owner"
+        assert (await cursor.fetchone())["current_user"] == "lakespace_meta_owner"
     cursor = await environment.admin.execute(
-        "SELECT metadata_epoch,maintenance FROM nova_meta.deployment_state"
+        "SELECT metadata_epoch,maintenance FROM lakespace_meta.deployment_state"
     )
     state = await cursor.fetchone()
     assert state["metadata_epoch"] is None and state["maintenance"] is True
 
 
 async def test_an_existing_deployment_gains_the_added_logins_and_nothing_else(environment):
-    """A deployment bootstrapped before nova_meta_engine existed (0080) gains
+    """A deployment bootstrapped before lakespace_meta_engine existed (0080) gains
     that login on its next bootstrap, with the same marker and CONNECT, and
     without touching the stored verifiers of its other logins."""
     env = environment
@@ -457,33 +459,245 @@ async def test_an_existing_deployment_gains_the_added_logins_and_nothing_else(en
     assert before == await cursor.fetchall(), "The upgrade changed a stored verifier"
     assert (await env.bootstrap()).added == ()
     # Anything else missing is still refused, never recreated.
-    await env.admin.execute("DROP OWNED BY nova_meta_outbox; DROP ROLE nova_meta_outbox")
+    await env.admin.execute("DROP OWNED BY lakespace_meta_outbox; DROP ROLE lakespace_meta_outbox")
     with pytest.raises(MetadataSchemaMismatch):
         await env.bootstrap()
-    cursor = await env.admin.execute("SELECT 1 FROM pg_roles WHERE rolname='nova_meta_outbox'")
+    cursor = await env.admin.execute("SELECT 1 FROM pg_roles WHERE rolname='lakespace_meta_outbox'")
     assert await cursor.fetchone() is None
 
 
 @pytest.mark.parametrize("role", ENGINE_ROLES)
 async def test_the_engine_login_holds_only_the_policy_store(environment, role):
-    """nova_meta_engine is not an app workload: no nova_meta_app, no app
+    """lakespace_meta_engine is not an app workload: no lakespace_meta_app, no app
     table; after 0080 it reads the deployment state and nothing else."""
     env = environment
     await env.bootstrap()
-    await migrate(env.role_config("nova_meta_migrator"), app_version="b" * 40)
+    await migrate(env.role_config("lakespace_meta_migrator"), app_version="b" * 40)
     async with await psycopg.AsyncConnection.connect(
         env.role_config(role).dsn, autocommit=True,
     ) as engine:
         cursor = await engine.execute(
-            "SELECT maintenance,metadata_epoch FROM nova_meta.deployment_state"
+            "SELECT maintenance,metadata_epoch FROM lakespace_meta.deployment_state"
         )
         assert await cursor.fetchone() == (True, None)
-        cursor = await engine.execute("SELECT pg_has_role(current_user,'nova_meta_app','USAGE')")
+        cursor = await engine.execute("SELECT "
+                                      "pg_has_role(current_user,'lakespace_meta_app','USAGE')")
         assert await cursor.fetchone() == (False,)
         for statement in (
-            "SELECT * FROM nova_meta.nova_users",
-            "UPDATE nova_meta.deployment_state SET maintenance=false",
-            "SET ROLE nova_meta_app", "CREATE TABLE nova_meta.forbidden (id int)",
+            "SELECT * FROM lakespace_meta.nova_users",
+            "UPDATE lakespace_meta.deployment_state SET maintenance=false",
+            "SET ROLE lakespace_meta_app", "CREATE TABLE lakespace_meta.forbidden (id int)",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 await engine.execute(statement)
+
+
+#: The SQL PostgreSQL keeps for the metadata schema, by name, with every name
+#: printed as the catalog holds it now (rebrand R7a).
+CATALOG = {
+    "functions": """
+        SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS key,
+               pg_get_functiondef(p.oid) || coalesce(p.proacl::text, '') AS value
+        FROM pg_proc p WHERE p.pronamespace = %(schema)s::regnamespace
+        AND p.prokind IN ('f', 'p')""",
+    "relations": """
+        SELECT c.relname AS key, concat_ws(' ', c.relkind, pg_get_userbyid(c.relowner),
+               c.relacl::text, c.reloptions::text, c.relrowsecurity, c.relforcerowsecurity,
+               CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid) END) AS value
+        FROM pg_class c WHERE c.relnamespace = %(schema)s::regnamespace""",
+    "columns": """
+        SELECT c.relname || '.' || a.attname AS key,
+               concat_ws(' ', format_type(a.atttypid, a.atttypmod), a.attacl::text,
+               pg_get_expr(d.adbin, d.adrelid)) AS value
+        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE c.relnamespace = %(schema)s::regnamespace AND a.attnum > 0
+        AND NOT a.attisdropped""",
+    "policies": """
+        SELECT c.relname || '.' || p.polname AS key,
+               concat_ws(' ', p.polcmd, p.polpermissive, p.polroles::regrole[]::text,
+               pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+               AS value
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE c.relnamespace = %(schema)s::regnamespace""",
+    "constraints": """
+        SELECT conrelid::regclass::text || '.' || conname AS key,
+               pg_get_constraintdef(oid) AS value
+        FROM pg_constraint WHERE connamespace = %(schema)s::regnamespace""",
+    "triggers": """
+        SELECT t.tgrelid::regclass::text || '.' || t.tgname AS key,
+               pg_get_triggerdef(t.oid) AS value
+        FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+        WHERE c.relnamespace = %(schema)s::regnamespace AND NOT t.tgisinternal""",
+    "comments": """
+        SELECT d.classoid::regclass::text || ':' || d.objoid || ':' || d.objsubid AS key,
+               d.description AS value
+        FROM pg_description d JOIN pg_class c ON c.oid = d.objoid
+        WHERE c.relnamespace = %(schema)s::regnamespace""",
+    "schema": """
+        SELECT nspname AS key, concat_ws(' ', pg_get_userbyid(nspowner), nspacl::text) AS value
+        FROM pg_namespace WHERE nspname = %(schema)s""",
+    "default_privileges": """
+        SELECT defaclobjtype::text AS key,
+               concat_ws(' ', pg_get_userbyid(defaclrole), defaclacl::text) AS value
+        FROM pg_default_acl WHERE defaclnamespace = %(schema)s::regnamespace""",
+    "roles": """
+        SELECT r.rolname AS key, concat_ws(' ', r.rolcanlogin, r.rolreplication,
+               (SELECT string_agg(g.rolname || ':' || m.inherit_option || m.set_option, ','
+                ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+                WHERE m.member = r.oid)) AS value
+        FROM pg_roles r WHERE r.rolname LIKE %(roles)s""",
+}
+
+
+async def catalog(admin, schema):
+    result = {}
+    for kind, query in CATALOG.items():
+        cursor = await admin.execute(query, {"schema": schema, "roles": schema + "\\_%"})
+        result[kind] = {row["key"]: row["value"] for row in await cursor.fetchall()}
+    return result
+
+
+CURRENT_NAME = re.compile(r"\blakespace_meta(?![a-z0-9])")
+
+
+async def make_legacy(admin):
+    """Give a fresh install the names an older release gave it: the schema,
+    the roles and every name in the SQL PostgreSQL stores as text."""
+    pattern = r"\mlakespace_meta(?![a-z0-9])"
+    await admin.execute(sql.SQL("ALTER SCHEMA {} RENAME TO {}").format(
+        sql.Identifier(METADATA_SCHEMA), sql.Identifier(LEGACY_SCHEMA),
+    ))
+    for role in ALL_ROLES:
+        await admin.execute(sql.SQL("ALTER ROLE {} RENAME TO {}").format(
+            sql.Identifier(role), sql.Identifier(module.legacy_role(role)),
+        ))
+    cursor = await admin.execute(
+        "SELECT pg_get_functiondef(oid) AS definition FROM pg_proc "
+        "WHERE pronamespace = %s::regnamespace AND prokind IN ('f', 'p')", (LEGACY_SCHEMA,),
+    )
+    for row in await cursor.fetchall():
+        if CURRENT_NAME.search(row["definition"]):
+            await admin.execute(
+                CURRENT_NAME.sub(LEGACY_SCHEMA, row["definition"]), prepare=False,
+            )
+    cursor = await admin.execute(
+        "SELECT p.polname, c.relname, pg_get_expr(p.polqual, p.polrelid) AS qual, "
+        "pg_get_expr(p.polwithcheck, p.polrelid) AS checks FROM pg_policy p "
+        "JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = %s::regnamespace",
+        (LEGACY_SCHEMA,),
+    )
+    for row in await cursor.fetchall():
+        clauses = [
+            f"{keyword} ({CURRENT_NAME.sub(LEGACY_SCHEMA, text)})"
+            for keyword, text in (("USING", row["qual"]), ("WITH CHECK", row["checks"]))
+            if text is not None
+        ]
+        await admin.execute(sql.SQL("ALTER POLICY {} ON {}.{} ").format(
+            sql.Identifier(row["polname"]), sql.Identifier(LEGACY_SCHEMA),
+            sql.Identifier(row["relname"]),
+        ) + sql.SQL(" ".join(clauses)), prepare=False)
+    cursor = await admin.execute(
+        "SELECT count(*) AS n FROM pg_proc WHERE pronamespace = %s::regnamespace "
+        "AND pg_get_functiondef(oid) ~ %s", (LEGACY_SCHEMA, pattern),
+    )
+    assert (await cursor.fetchone())["n"] == 0
+
+
+async def restore_current_names(admin):
+    """Leave the fixture's cleanup the names it removes, whatever failed."""
+    for role in ALL_ROLES:
+        cursor = await admin.execute(
+            "SELECT 1 FROM pg_roles WHERE rolname=%s", (module.legacy_role(role),),
+        )
+        if await cursor.fetchone():
+            await admin.execute(sql.SQL("ALTER ROLE {} RENAME TO {}").format(
+                sql.Identifier(module.legacy_role(role)), sql.Identifier(role),
+            ))
+    cursor = await admin.execute(
+        "SELECT 1 FROM pg_namespace WHERE nspname=%s", (LEGACY_SCHEMA,),
+    )
+    if await cursor.fetchone():
+        await admin.execute(sql.SQL("ALTER SCHEMA {} RENAME TO {}").format(
+            sql.Identifier(LEGACY_SCHEMA), sql.Identifier(METADATA_SCHEMA),
+        ))
+
+
+async def test_a_legacy_deployment_upgrades_to_the_catalog_of_a_fresh_install(environment):
+    """A deployment an older release installed under the legacy schema and
+    role names: the bootstrap renames the roles and the migrator, in maintenance
+    only, renames the schema and the names in its stored SQL. The result is
+    the catalog a fresh install has, with the same ledger, state, data and
+    passwords."""
+    env = environment
+    await env.bootstrap()
+    migrator = env.role_config("lakespace_meta_migrator")
+    await migrate(migrator, app_version="c" * 40)
+    await env.admin.execute(
+        "UPDATE lakespace_meta.deployment_state SET maintenance=false, "
+        "metadata_epoch=gen_random_uuid()"
+    )
+    fresh = await catalog(env.admin, METADATA_SCHEMA)
+    assert fresh["functions"] and fresh["policies"] and fresh["roles"]
+    cursor = await env.admin.execute(
+        "SELECT version, checksum FROM lakespace_meta.schema_migrations ORDER BY version"
+    )
+    ledger = await cursor.fetchall()
+    cursor = await env.admin.execute("SELECT * FROM lakespace_meta.deployment_state")
+    state = await cursor.fetchone()
+    try:
+        await make_legacy(env.admin)
+        legacy = await catalog(env.admin, LEGACY_SCHEMA)
+        assert legacy["functions"].keys() == fresh["functions"].keys()
+        assert legacy["functions"] != fresh["functions"]
+
+        renamed = await env.bootstrap()
+        assert renamed.renamed == tuple(sorted(ALL_ROLES, key=module.legacy_role))
+        assert (await env.bootstrap()).renamed == ()
+        # Writes are open: the schema is renamed only in maintenance.
+        with pytest.raises(MetadataSchemaMismatch):
+            await migrate(migrator, app_version="c" * 40)
+        await env.admin.execute(sql.SQL(
+            "UPDATE {}.deployment_state SET maintenance=true"
+        ).format(sql.Identifier(LEGACY_SCHEMA)))
+        result = await migrate(migrator, app_version="c" * 40)
+        assert result.applied_versions == ()
+        upgraded = await catalog(env.admin, METADATA_SCHEMA)
+        for kind in CATALOG:
+            assert upgraded[kind] == fresh[kind], kind
+        cursor = await env.admin.execute(
+            "SELECT version, checksum FROM lakespace_meta.schema_migrations ORDER BY version"
+        )
+        assert await cursor.fetchall() == ledger
+        cursor = await env.admin.execute("SELECT * FROM lakespace_meta.deployment_state")
+        after = await cursor.fetchone()
+        assert after["metadata_epoch"] == state["metadata_epoch"] and after["maintenance"]
+        cursor = await env.admin.execute(
+            "SELECT 1 FROM pg_namespace WHERE nspname=%s", (LEGACY_SCHEMA,),
+        )
+        assert await cursor.fetchone() is None
+        # Every login signs in with the password it had.
+        for role in LOGIN_ROLES:
+            async with await psycopg.AsyncConnection.connect(
+                env.role_config(role).dsn, autocommit=True,
+            ) as login:
+                assert login.info.user == role
+    finally:
+        await restore_current_names(env.admin)
+
+
+async def test_a_legacy_role_beside_its_current_name_is_refused(environment):
+    """The bootstrap renames only where the current name is free."""
+    env = environment
+    await env.bootstrap()
+    legacy = module.legacy_role("lakespace_meta_web")
+    marker = f"nova-control-bootstrap:v1:{env.deployment_id}"
+    await env.admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(legacy)))
+    try:
+        await env.admin.execute(sql.SQL("COMMENT ON ROLE {} IS {}").format(
+            sql.Identifier(legacy), sql.Literal(marker),
+        ))
+        with pytest.raises(MetadataSchemaMismatch):
+            await env.bootstrap()
+    finally:
+        await env.admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(legacy)))

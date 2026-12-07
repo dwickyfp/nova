@@ -27,7 +27,7 @@ class FunctionRegistrationRepository:
         if not isinstance(identity, UUID):
             raise ValueError("Invalid function definition identity")
         cursor = await self._connection.execute(
-            "SELECT * FROM nova_meta.ai_function_definitions WHERE id=%s",
+            "SELECT * FROM lakespace_meta.ai_function_definitions WHERE id=%s",
             (identity,),
         )
         return await cursor.fetchone()
@@ -36,7 +36,7 @@ class FunctionRegistrationRepository:
         self._require_transaction()
         ModelAliasRepository._validate_type(function_type)
         cursor = await self._connection.execute(
-            "SELECT * FROM nova_meta.ai_function_heads WHERE function_type=%s",
+            "SELECT * FROM lakespace_meta.ai_function_heads WHERE function_type=%s",
             (function_type,),
         )
         return await cursor.fetchone()

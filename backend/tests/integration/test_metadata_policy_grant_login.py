@@ -1,7 +1,7 @@
 """GRANT and REVOKE of privileges from the engine (migration 0078) on PG17.
 
-The gateway changes privileges through its own ``nova_meta_engine`` login
-(0080; the ``nova_meta_maintenance`` login until then),
+The gateway changes privileges through its own ``lakespace_meta_engine`` login
+(0080; the ``lakespace_meta_maintenance`` login until then),
 as the signed-in USER and its active role, as it transfers ownership (0071).
 The functions of 0069 stay the check: administrators grant anything, an
 object's owner and a holder with grant option grant on that object, and
@@ -44,7 +44,7 @@ async def test_a_user_on_the_engine_login_grants_as_on_the_web(store) -> None:  
         await store.create(role)
     owned, other = uuid4(), uuid4()
     await store.raw(
-        "INSERT INTO nova_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
+        "INSERT INTO lakespace_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
         "VALUES (%s,'builder','create','t')", (owned,))
     start = await store.revision()
 
@@ -93,28 +93,28 @@ async def test_the_migration_reverts_to_the_web_login_only(environment, tmp_path
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
 
     async def engine_may_grant():
         cursor = await environment.admin.execute(
-            "SELECT has_function_privilege('nova_meta_maintenance', "
-            "'nova_meta.grant_scope_privilege(text,text,text,text,text,text,boolean)', "
-            "'EXECUTE') AND has_function_privilege('nova_meta_maintenance', "
-            "'nova_meta.grant_object_privilege(uuid,text,text,text,boolean)', 'EXECUTE') "
-            "AS granted, (SELECT schema_version FROM nova_meta.deployment_state) AS version")
+            "SELECT has_function_privilege('lakespace_meta_maintenance', "
+            "'lakespace_meta.grant_scope_privilege(text,text,text,text,text,text,boolean)', "
+            "'EXECUTE') AND has_function_privilege('lakespace_meta_maintenance', "
+            "'lakespace_meta.grant_object_privilege(uuid,text,text,text,boolean)', 'EXECUTE') "
+            "AS granted, (SELECT schema_version FROM lakespace_meta.deployment_state) AS version")
         return await cursor.fetchone()
 
     assert await engine_may_grant() == {"granted": True, "version": 78}
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=true",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=true",
         (str(uuid4()),))
     assert (await revert(migrator, version=78, directory=tmp_path)).schema_version == 77
     assert await engine_may_grant() == {"granted": False, "version": 77}
     # The web login grants as in 0069.
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
-    async with environment.actor_transaction("nova_meta_web", ADMIN) as connection:
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
+    async with environment.actor_transaction("lakespace_meta_web", ADMIN) as connection:
         cursor = await connection.execute(
-            "SELECT nova_meta.grant_scope_privilege('database','sales',NULL,NULL,'USAGE',"
+            "SELECT lakespace_meta.grant_scope_privilege('database','sales',NULL,NULL,'USAGE',"
             "'accountadmin',false) AS outcome")
         assert (await cursor.fetchone())["outcome"] == "granted"

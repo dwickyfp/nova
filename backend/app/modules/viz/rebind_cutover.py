@@ -17,17 +17,17 @@ from app.core.metadata_db import MetadataPoolConfig
 
 _INVENTORY = """
 SELECT i.*, EXISTS (
-    SELECT 1 FROM nova_meta.viz_rebind_receipts a
+    SELECT 1 FROM lakespace_meta.viz_rebind_receipts a
     WHERE a.window_id=%s AND a.dataset_id=i.dataset_id AND a.revision=i.revision
       AND a.metadata_revision=r.metadata_revision AND a.actor_name=r.owner_name
     GROUP BY a.proposal_digest,a.field_count HAVING count(*)=a.field_count
 ) AS approved
-FROM nova_meta.viz_rebind_inventory i JOIN nova_meta.viz_resources r
+FROM lakespace_meta.viz_rebind_inventory i JOIN lakespace_meta.viz_resources r
 ON r.resource_id=i.dataset_id
 ORDER BY i.dataset_id,i.revision,i.resource_id,i.publication_id
 """
 _ARCHIVAL = """
-SELECT publication_id,resource_id,owner_name FROM nova_meta.viz_rebind_archival
+SELECT publication_id,resource_id,owner_name FROM lakespace_meta.viz_rebind_archival
 ORDER BY publication_id
 """
 
@@ -42,7 +42,7 @@ async def run(
     async with await _connect(config) as connection, connection.transaction():
         await _admit(connection)
         # The decision reads one inventory and receipt snapshot. Final routing stays frozen.
-        await connection.execute("LOCK TABLE nova_meta.viz_rebind_windows IN EXCLUSIVE MODE")
+        await connection.execute("LOCK TABLE lakespace_meta.viz_rebind_windows IN EXCLUSIVE MODE")
         if command == "open":
             if (
                 purpose not in {"rehearsal", "cutover"}
@@ -51,13 +51,13 @@ async def run(
             ):
                 raise ValueError("Opening a window requires its purpose and an absolute deadline")
             await connection.execute(
-                "INSERT INTO nova_meta.viz_rebind_windows(window_id,purpose,deadline) "
+                "INSERT INTO lakespace_meta.viz_rebind_windows(window_id,purpose,deadline) "
                 "VALUES(%s,%s,%s)",
                 (window, purpose, deadline),
             )
         cursor = await connection.execute(
             "SELECT purpose,deadline,outcome,deadline<=clock_timestamp() AS expired "
-            "FROM nova_meta.viz_rebind_windows WHERE window_id=%s FOR UPDATE",
+            "FROM lakespace_meta.viz_rebind_windows WHERE window_id=%s FOR UPDATE",
             (window,),
         )
         state = await cursor.fetchone()
@@ -65,8 +65,8 @@ async def run(
             raise ValueError("Unknown review window")
         # Wait for in-flight approvals and prevent a metadata revision change while deciding.
         await connection.execute(
-            "LOCK TABLE nova_meta.viz_rebind_receipts, nova_meta.viz_resources,"
-            "nova_meta.viz_publications IN SHARE MODE"
+            "LOCK TABLE lakespace_meta.viz_rebind_receipts, lakespace_meta.viz_resources,"
+            "lakespace_meta.viz_publications IN SHARE MODE"
         )
         rows = await (await connection.execute(_INVENTORY, (window,))).fetchall()
         archival = await (await connection.execute(_ARCHIVAL)).fetchall()
@@ -79,14 +79,14 @@ async def run(
             state["outcome"] = "rollback" if pending else "approved"
             if command == "step9" and not pending:
                 await connection.execute(
-                    "INSERT INTO nova_meta.viz_archival_publications "
+                    "INSERT INTO lakespace_meta.viz_archival_publications "
                     "(publication_id,resource_id,revision,window_id) "
                     "SELECT publication_id,resource_id,revision,%s "
-                    "FROM nova_meta.viz_rebind_archival ON CONFLICT DO NOTHING",
+                    "FROM lakespace_meta.viz_rebind_archival ON CONFLICT DO NOTHING",
                     (window,),
                 )
             await connection.execute(
-                "UPDATE nova_meta.viz_rebind_windows SET outcome=%s WHERE window_id=%s",
+                "UPDATE lakespace_meta.viz_rebind_windows SET outcome=%s WHERE window_id=%s",
                 (state["outcome"], window),
             )
         return {

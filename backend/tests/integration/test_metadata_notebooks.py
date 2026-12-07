@@ -40,7 +40,7 @@ class Notebooks:
     @asynccontextmanager
     async def transaction(self, name=ALICE, *, workload="notebook", read_only=False):
         user = session(name)
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             actor = SecurityContext.from_session(user)
@@ -57,10 +57,10 @@ class Notebooks:
 @pytest_asyncio.fixture
 async def notebooks(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Notebooks(environment, epoch)
 
@@ -91,7 +91,7 @@ async def test_people_sharing_a_notebook_keep_separate_manifests(notebooks):
             manifest, revision = await repo.packages(NOTEBOOK)
             assert manifest == [{"name": package}] and revision == 1
     events = await notebooks.admin(
-        "SELECT metadata_key,user_name FROM nova_meta.audit_log "
+        "SELECT metadata_key,user_name FROM lakespace_meta.audit_log "
         "WHERE metadata_table='config_notebook_packages' ORDER BY log_id")
     assert [(e["metadata_key"]["user_name"], e["user_name"]) for e in events] == [
         (ALICE, ALICE), (BOB, BOB)]
@@ -133,7 +133,7 @@ async def test_a_manifest_must_be_a_list_of_packages(notebooks, manifest):
     with pytest.raises(MetadataIntegrityViolation):
         async with notebooks.transaction(workload="web") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_notebook_packages "
+                "INSERT INTO lakespace_meta.config_notebook_packages "
                 "(notebook_id,user_name,requirements_json) VALUES (%s,%s,'{\"a\":1}')",
                 (NOTEBOOK, ALICE))
 
@@ -176,7 +176,8 @@ async def test_a_worker_cannot_write_another_persons_rows(notebooks):
     with pytest.raises(MetadataPermissionDenied):
         async with notebooks.transaction(BOB) as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_notebook_runtimes (id,notebook_id,user_name,status,"
+                "INSERT INTO lakespace_meta.config_notebook_runtimes "
+                "(id,notebook_id,user_name,status,"
                 "created_at) VALUES ('rt-forged',%s,%s,'READY',now())", (NOTEBOOK, ALICE))
 
 
@@ -192,10 +193,10 @@ async def test_executions_are_written_once_and_retries_are_idempotent(notebooks)
     with pytest.raises(MetadataPermissionDenied):
         async with notebooks.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_notebook_executions SET status='failed' WHERE id=%s",
+                "UPDATE lakespace_meta.config_notebook_executions SET status='failed' WHERE id=%s",
                 (row["id"],))
     rows = await notebooks.admin(
-        "SELECT count(*) AS n FROM nova_meta.audit_log "
+        "SELECT count(*) AS n FROM lakespace_meta.audit_log "
         "WHERE metadata_table='config_notebook_executions'")
     assert rows == [{"n": 0}]
 
@@ -226,7 +227,9 @@ async def test_latest_execution_per_cell_is_personal(notebooks):
         assert await repo.get_execution(NOTEBOOK, newest["id"]) is None
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(notebooks, workload):
     async with notebooks.transaction() as (repo, _):
         await repo.record_runtime(runtime())
@@ -244,7 +247,7 @@ async def test_workload_privileges(notebooks, workload):
 
 
 async def test_maintenance_blocks_writes_but_not_reads(notebooks):
-    await notebooks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await notebooks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with notebooks.transaction() as (repo, _):
             await repo.record_execution(execution())
@@ -255,30 +258,31 @@ async def test_maintenance_blocks_writes_but_not_reads(notebooks):
 async def test_import_preserves_legacy_rows_under_maintenance(notebooks):
     env = notebooks.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_notebook_packages "
+                    "INSERT INTO lakespace_meta.config_notebook_packages "
                     "(notebook_id,user_name,requirements_json) VALUES ('x','y','[]')")
-        await notebooks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await notebooks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             # The surviving source row of an overwritten manifest, and a legacy
             # runtime with a value the runtime guard would refuse today.
             await conn.execute(
-                "INSERT INTO nova_meta.config_notebook_packages "
+                "INSERT INTO lakespace_meta.config_notebook_packages "
                 "(notebook_id,user_name,requirements_json,updated_at) "
                 "VALUES (%s,%s,'not json',NULL)", (NOTEBOOK, ALICE))
             await conn.execute(
-                "INSERT INTO nova_meta.config_notebook_runtimes "
+                "INSERT INTO lakespace_meta.config_notebook_runtimes "
                 "(id,notebook_id,user_name,status,created_at) VALUES ('rt-old',%s,%s,'BUSY',NULL)",
                 (NOTEBOOK, ALICE))
-        await notebooks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await notebooks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with notebooks.transaction() as (repo, conn):
         assert await repo.packages(NOTEBOOK) == ([], 1)
         cursor = await conn.execute(
-            "SELECT status,created_at FROM nova_meta.config_notebook_runtimes WHERE id='rt-old'")
+            "SELECT status,created_at FROM lakespace_meta.config_notebook_runtimes WHERE "
+            "id='rt-old'")
         assert await cursor.fetchone() == {"status": "BUSY", "created_at": None}

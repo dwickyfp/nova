@@ -22,7 +22,7 @@ async def sample() -> None:
     metrics = await monitoring_repo.collect_alert_metrics()
     async with metadata_transaction(SAMPLER) as scope:
         await scope.connection.execute(
-            "INSERT INTO nova_meta.operational_health_samples"
+            "INSERT INTO lakespace_meta.operational_health_samples"
             "(disk_used_pct,query_latency_ms,query_error_ratio,compaction_failures) "
             "VALUES (%s,%s,%s,%s) ON CONFLICT(minute) DO NOTHING",
             (
@@ -33,7 +33,7 @@ async def sample() -> None:
             ),
         )
         await scope.connection.execute(
-            "DELETE FROM nova_meta.operational_health_samples "
+            "DELETE FROM lakespace_meta.operational_health_samples "
             "WHERE minute<clock_timestamp()-interval '8 days'"
         )
 
@@ -53,7 +53,7 @@ async def run(stop: asyncio.Event) -> None:
 async def observations(connection):
     cursor = await connection.execute(
         "SELECT minute,disk_used_pct,query_latency_ms,query_error_ratio,compaction_failures "
-        "FROM nova_meta.operational_health_samples WHERE minute>=now()-interval '7 days' "
+        "FROM lakespace_meta.operational_health_samples WHERE minute>=now()-interval '7 days' "
         "ORDER BY minute"
     )
     return list(await cursor.fetchall())

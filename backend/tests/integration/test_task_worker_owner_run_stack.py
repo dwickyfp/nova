@@ -106,7 +106,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-        "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
+        "policy_store": {"db": store.environment.role_config("lakespace_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
         # The policy store is the only source of grants: the configuration
@@ -156,7 +156,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
                 f"the {change.privilege} grant on {change.scope} was accepted",
             )
         granted = await store.call(
-            "SELECT nova_meta.grant_impersonation(%s,%s) AS outcome", ("alice", "task_role"))
+            "SELECT lakespace_meta.grant_impersonation(%s,%s) AS outcome", ("alice", "task_role"))
         assert granted["outcome"] == "granted"
 
         executor = DelegateExecutor(
@@ -189,7 +189,7 @@ async def test_a_scheduled_run_acts_as_the_owner_by_the_impersonate_grant(
             )
 
         revoked = await store.call(
-            "SELECT nova_meta.revoke_impersonation(%s,%s) AS outcome", ("alice", "task_role"))
+            "SELECT lakespace_meta.revoke_impersonation(%s,%s) AS outcome", ("alice", "task_role"))
         assert revoked["outcome"] == "revoked"
 
         async def refused() -> bool:

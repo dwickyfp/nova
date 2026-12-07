@@ -630,7 +630,7 @@ fit switch to compact notation.
 
 Authoring (P2, part 3) adds dashboard pictures: an **Image** tool, image
 description/fit/replace, and a page background photo with fit and darkening
-(`images.ts`, `picture.tsx`). Pictures are registered in `nova_meta.viz_assets`
+(`images.ts`, `picture.tsx`). Pictures are registered in `lakespace_meta.viz_assets`
 (migration 0064; 0082 admits rebuilt SVG drawings and 5 MB) by `backend/app/modules/viz/assets.py` and served per request
 to viewers of the dashboard by `assets_router.py`; the bytes are kept by the
 workspace storage owner under `.viz-assets/` and swept by the workspace object

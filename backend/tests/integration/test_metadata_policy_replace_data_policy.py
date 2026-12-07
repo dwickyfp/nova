@@ -48,7 +48,7 @@ ROWS_TWO = (
 
 
 def replace(name, kind, definition, arity):
-    return "nova_meta.replace_data_policy(%s,%s,%s,%s)", (name, kind, definition, arity)
+    return "lakespace_meta.replace_data_policy(%s,%s,%s,%s)", (name, kind, definition, arity)
 
 
 async def definitions(store, actor=ADMIN):  # noqa: F811
@@ -76,7 +76,7 @@ async def test_a_replacement_keeps_the_attachments(store):  # noqa: F811
     assert await store.revision() == start + 2
 
     events = await store.inspect(
-        "SELECT action, user_name, object_name, metadata_key FROM nova_meta.audit_log "
+        "SELECT action, user_name, object_name, metadata_key FROM lakespace_meta.audit_log "
         "WHERE object_type='nova_data_policy' ORDER BY log_id")
     assert [(e["action"], e["user_name"], e["object_name"]) for e in events] == [
         ("CREATE_POLICY", "nova_admin", "sales.public.rap_orders"),
@@ -137,21 +137,21 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
 
     async def state():
         cursor = await environment.admin.execute(
-            "SELECT to_regprocedure('nova_meta.replace_data_policy(text,text,text,integer)') "
+            "SELECT to_regprocedure('lakespace_meta.replace_data_policy(text,text,text,integer)') "
             "IS NOT NULL AS present, "
             "(SELECT tgtype FROM pg_trigger WHERE tgname='nova_data_policies_audit') AS events, "
-            "(SELECT schema_version FROM nova_meta.deployment_state) AS version")
+            "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version")
         return await cursor.fetchone()
 
     upgraded = await state()
     assert (upgraded["present"], upgraded["version"]) == (True, MIGRATION)
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=true",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=true",
         (str(uuid4()),))
     assert (await revert(migrator, version=MIGRATION, directory=tmp_path)).schema_version == (
         MIGRATION - 1)

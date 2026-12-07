@@ -52,8 +52,8 @@ ANNOTATION_FIELDS = ("comment", "owner_name", "owner_type", "classification")
 LINEAGE_RUN = "lineage:audit"
 _LINK_OWNERS = ("semantic_view", "entity")
 _CREDENTIAL_TABLES = {
-    False: "nova_meta.catalog_connection_credentials",
-    True: "nova_meta.catalog_connection_write_credentials",
+    False: "lakespace_meta.catalog_connection_credentials",
+    True: "lakespace_meta.catalog_connection_write_credentials",
 }
 
 #: The service principal of scheduled catalog maintenance: the refresher's
@@ -214,7 +214,7 @@ class CatalogMetadataRepository:
     async def list_catalogs(self, *, include_dropped: bool = False) -> list[dict[str, Any]]:
         await self._bound()
         rows = await self._all(
-            "SELECT * FROM nova_meta.catalog_catalogs"
+            "SELECT * FROM lakespace_meta.catalog_catalogs"
             + ("" if include_dropped else " WHERE dropped_at IS NULL") + " ORDER BY name",
         )
         return [row for row in map(_catalog, rows) if row is not None]
@@ -222,14 +222,14 @@ class CatalogMetadataRepository:
     async def get_catalog(self, name: str) -> dict[str, Any] | None:
         await self._bound()
         return _catalog(await self._one(
-            "SELECT * FROM nova_meta.catalog_catalogs WHERE name=%s", (name,),
+            "SELECT * FROM lakespace_meta.catalog_catalogs WHERE name=%s", (name,),
         ))
 
     async def create_catalog(self, data: dict[str, Any]) -> dict[str, Any]:
         """Register a catalog; an existing name is a conflict, never an overwrite."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.catalog_catalogs (name,kind,catalog_type,managed,source,"
+            "INSERT INTO lakespace_meta.catalog_catalogs (name,kind,catalog_type,managed,source,"
             "metastore_type,metastore_uri,storage_connection,comment,properties_json) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
             (data["name"], data["kind"], data["catalog_type"], bool(data.get("managed")),
@@ -261,7 +261,7 @@ class CatalogMetadataRepository:
         if revive:
             assignments.append("dropped_at=NULL")
         row = await self._one(
-            f"UPDATE nova_meta.catalog_catalogs SET {','.join(assignments)},"
+            f"UPDATE lakespace_meta.catalog_catalogs SET {','.join(assignments)},"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND metadata_revision=%s "
             "RETURNING *",
             (*values, name, _revision(expected_revision)),
@@ -274,7 +274,7 @@ class CatalogMetadataRepository:
         """Tombstone a catalog at ``expected_revision``; its business metadata stays."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.catalog_catalogs SET dropped_at=clock_timestamp(),"
+            "UPDATE lakespace_meta.catalog_catalogs SET dropped_at=clock_timestamp(),"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND metadata_revision=%s "
             "RETURNING *",
             (name, _revision(expected_revision)),
@@ -287,7 +287,7 @@ class CatalogMetadataRepository:
         """Take the catalog's next sync generation; waits for in-flight writes."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.catalog_catalogs SET sync_generation=sync_generation+1 "
+            "UPDATE lakespace_meta.catalog_catalogs SET sync_generation=sync_generation+1 "
             "WHERE name=%s RETURNING sync_generation", (name,),
         )
         return int(row["sync_generation"]) if row else None
@@ -301,7 +301,7 @@ class CatalogMetadataRepository:
             raise ValueError("A sync status is ok or error")
         await self._fence(name, generation)
         row = await self._one(
-            "UPDATE nova_meta.catalog_catalogs SET status=%s,last_sync_error=%s,"
+            "UPDATE lakespace_meta.catalog_catalogs SET status=%s,last_sync_error=%s,"
             "last_sync_at=clock_timestamp() WHERE name=%s AND sync_generation=%s RETURNING name",
             (status, error if status == "error" else None, name, generation),
         )
@@ -314,7 +314,7 @@ class CatalogMetadataRepository:
         self, catalog: str, database: str | None = None, *, include_dropped: bool = False,
     ) -> list[dict[str, Any]]:
         await self._bound()
-        query = "SELECT * FROM nova_meta.catalog_objects WHERE catalog_name=%s"
+        query = "SELECT * FROM lakespace_meta.catalog_objects WHERE catalog_name=%s"
         params: list[Any] = [catalog]
         if database is not None:
             query += " AND database_name=%s"
@@ -341,7 +341,8 @@ class CatalogMetadataRepository:
         await self._fence(catalog, generation)
         async with self.connection.cursor() as cursor:
             await cursor.executemany(
-                "INSERT INTO nova_meta.catalog_objects (id,catalog_name,database_name,object_name,"
+                "INSERT INTO lakespace_meta.catalog_objects "
+                "(id,catalog_name,database_name,object_name,"
                 "object_type,engine,comment,row_count,data_size,fingerprint) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE SET "
                 "object_type=EXCLUDED.object_type,engine=EXCLUDED.engine,"
@@ -356,7 +357,7 @@ class CatalogMetadataRepository:
         """Stored objects (databases and relations) by id, dropped ones included."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_objects WHERE id=ANY(%s) ORDER BY id",
+            "SELECT * FROM lakespace_meta.catalog_objects WHERE id=ANY(%s) ORDER BY id",
             (list(dict.fromkeys(ids)),),
         )
 
@@ -366,7 +367,7 @@ class CatalogMetadataRepository:
         await self._bound()
         await self._fence(catalog, generation)
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.catalog_objects SET dropped_at=clock_timestamp() "
+            "UPDATE lakespace_meta.catalog_objects SET dropped_at=clock_timestamp() "
             "WHERE catalog_name=%s AND id=ANY(%s) AND dropped_at IS NULL",
             (catalog, list(ids)),
         )
@@ -376,7 +377,8 @@ class CatalogMetadataRepository:
     async def catalogs_with_live_objects(self) -> set[str]:
         await self._bound()
         rows = await self._all(
-            "SELECT DISTINCT catalog_name FROM nova_meta.catalog_objects WHERE dropped_at IS NULL",
+            "SELECT DISTINCT catalog_name FROM lakespace_meta.catalog_objects WHERE dropped_at IS "
+            "NULL",
         )
         return {str(row["catalog_name"]) for row in rows}
 
@@ -389,11 +391,11 @@ class CatalogMetadataRepository:
         await self._bound()
         await self._fence(catalog, generation)
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.catalog_objects SET dropped_at=clock_timestamp() "
+            "UPDATE lakespace_meta.catalog_objects SET dropped_at=clock_timestamp() "
             "WHERE catalog_name=%s AND dropped_at IS NULL", (catalog,),
         )
         await self.connection.execute(
-            "DELETE FROM nova_meta.catalog_columns WHERE catalog_name=%s", (catalog,),
+            "DELETE FROM lakespace_meta.catalog_columns WHERE catalog_name=%s", (catalog,),
         )
         await self._unfence()
         return cursor.rowcount
@@ -401,7 +403,8 @@ class CatalogMetadataRepository:
     async def list_columns(self, catalog: str, database: str, obj: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_columns WHERE catalog_name=%s AND database_name=%s "
+            "SELECT * FROM lakespace_meta.catalog_columns WHERE catalog_name=%s AND "
+            "database_name=%s "
             "AND object_name=%s ORDER BY ordinal", (catalog, database, obj),
         )
 
@@ -417,7 +420,8 @@ class CatalogMetadataRepository:
         ]
         async with self.connection.cursor() as cursor:
             await cursor.executemany(
-                "INSERT INTO nova_meta.catalog_columns (id,catalog_name,database_name,object_name,"
+                "INSERT INTO lakespace_meta.catalog_columns "
+                "(id,catalog_name,database_name,object_name,"
                 "ordinal,column_name,data_type,is_nullable,column_comment) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE SET "
                 "column_name=EXCLUDED.column_name,data_type=EXCLUDED.data_type,"
@@ -434,7 +438,7 @@ class CatalogMetadataRepository:
         await self._bound()
         await self._fence(catalog, generation)
         await self.connection.execute(
-            "DELETE FROM nova_meta.catalog_columns WHERE catalog_name=%s AND database_name=%s "
+            "DELETE FROM lakespace_meta.catalog_columns WHERE catalog_name=%s AND database_name=%s "
             "AND object_name=%s", (catalog, database, obj),
         )
         count = await self._write_columns(
@@ -459,12 +463,12 @@ class CatalogMetadataRepository:
         await self._bound()
         pattern = like_pattern(term)
         objects = await self._all(
-            "SELECT id FROM nova_meta.catalog_objects WHERE lower(comment) LIKE %s LIMIT %s",
+            "SELECT id FROM lakespace_meta.catalog_objects WHERE lower(comment) LIKE %s LIMIT %s",
             (pattern, int(limit)),
         )
         columns = await self._all(
             "SELECT catalog_name,database_name,object_name,column_name "
-            "FROM nova_meta.catalog_columns WHERE lower(column_comment) LIKE %s LIMIT %s",
+            "FROM lakespace_meta.catalog_columns WHERE lower(column_comment) LIKE %s LIMIT %s",
             (pattern, int(limit)),
         )
         return [{"id": row["id"]} for row in objects] + columns
@@ -476,7 +480,7 @@ class CatalogMetadataRepository:
         await self._bound()
         generation = data.get("sync_generation")
         row = await self._one(
-            "INSERT INTO nova_meta.catalog_sync_runs (id,catalog_name,trigger,status,"
+            "INSERT INTO lakespace_meta.catalog_sync_runs (id,catalog_name,trigger,status,"
             "sync_generation) VALUES (%s,%s,%s,'running',%s) ON CONFLICT (id) DO NOTHING "
             "RETURNING *",
             (data["id"], data["catalog_name"], data["trigger"],
@@ -485,7 +489,7 @@ class CatalogMetadataRepository:
         if row is not None:
             return _run(row) or {}, True
         existing = await self._one(
-            "SELECT * FROM nova_meta.catalog_sync_runs WHERE id=%s", (data["id"],),
+            "SELECT * FROM lakespace_meta.catalog_sync_runs WHERE id=%s", (data["id"],),
         )
         if existing is None or existing["catalog_name"] != data["catalog_name"]:
             raise MetadataConflict()
@@ -500,7 +504,7 @@ class CatalogMetadataRepository:
         if status not in ("ok", "error"):
             raise ValueError("A finished run is ok or error")
         row = await self._one(
-            "UPDATE nova_meta.catalog_sync_runs SET status=%s,counts_json=%s,error=%s "
+            "UPDATE lakespace_meta.catalog_sync_runs SET status=%s,counts_json=%s,error=%s "
             "WHERE id=%s AND status='running' RETURNING id",
             (status, json.dumps(counts or {}, sort_keys=True, default=str), error, run_id),
         )
@@ -509,13 +513,13 @@ class CatalogMetadataRepository:
     async def get_sync_run(self, run_id: str) -> dict[str, Any] | None:
         await self._bound()
         return _run(await self._one(
-            "SELECT * FROM nova_meta.catalog_sync_runs WHERE id=%s", (run_id,),
+            "SELECT * FROM lakespace_meta.catalog_sync_runs WHERE id=%s", (run_id,),
         ))
 
     async def list_sync_runs(self, catalog: str, limit: int = 20) -> list[dict[str, Any]]:
         await self._bound()
         rows = await self._all(
-            "SELECT * FROM nova_meta.catalog_sync_runs WHERE catalog_name=%s "
+            "SELECT * FROM lakespace_meta.catalog_sync_runs WHERE catalog_name=%s "
             "ORDER BY started_at DESC NULLS LAST,id DESC LIMIT %s", (catalog, int(limit)),
         )
         return [row for row in map(_run, rows) if row is not None]
@@ -523,7 +527,7 @@ class CatalogMetadataRepository:
     async def lineage_watermark(self) -> datetime | None:
         await self._bound()
         row = await self._one(
-            "SELECT counts_json FROM nova_meta.catalog_sync_runs WHERE catalog_name=%s "
+            "SELECT counts_json FROM lakespace_meta.catalog_sync_runs WHERE catalog_name=%s "
             "AND status='ok' ORDER BY started_at DESC NULLS LAST LIMIT 1", (LINEAGE_RUN,),
         )
         value = _json_object(row["counts_json"]).get("watermark") if row else None
@@ -536,19 +540,19 @@ class CatalogMetadataRepository:
 
     async def list_connections(self) -> list[dict[str, Any]]:
         await self._bound()
-        rows = await self._all("SELECT * FROM nova_meta.catalog_connections ORDER BY name")
+        rows = await self._all("SELECT * FROM lakespace_meta.catalog_connections ORDER BY name")
         return [row for row in map(_connection, rows) if row is not None]
 
     async def get_connection(self, name: str) -> dict[str, Any] | None:
         await self._bound()
         return _connection(await self._one(
-            "SELECT * FROM nova_meta.catalog_connections WHERE name=%s", (name,),
+            "SELECT * FROM lakespace_meta.catalog_connections WHERE name=%s", (name,),
         ))
 
     async def create_connection(self, data: dict[str, Any]) -> dict[str, Any]:
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.catalog_connections (name,connector_type,host,port,"
+            "INSERT INTO lakespace_meta.catalog_connections (name,connector_type,host,port,"
             "database_name,options_json,secret_ref,comment) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
             "RETURNING *",
             (data["name"], data["connector_type"], data["host"], data.get("port"),
@@ -575,7 +579,7 @@ class CatalogMetadataRepository:
                 assignments.append(f"{field}=%s")
                 values.append(value)
         row = await self._one(
-            f"UPDATE nova_meta.catalog_connections SET {','.join(assignments)},"
+            f"UPDATE lakespace_meta.catalog_connections SET {','.join(assignments)},"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND metadata_revision=%s "
             "RETURNING *",
             (*values, name, _revision(expected_revision)),
@@ -587,10 +591,10 @@ class CatalogMetadataRepository:
     async def delete_connection(self, name: str) -> bool:
         """Remove a connection and both of its credentials together."""
         await self._bound()
-        for table in (*_CREDENTIAL_TABLES.values(), "nova_meta.catalog_connection_roles"):
+        for table in (*_CREDENTIAL_TABLES.values(), "lakespace_meta.catalog_connection_roles"):
             await self.connection.execute(f"DELETE FROM {table} WHERE connection_name=%s", (name,))
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.catalog_connections WHERE name=%s", (name,),
+            "DELETE FROM lakespace_meta.catalog_connections WHERE name=%s", (name,),
         )
         return cursor.rowcount == 1
 
@@ -617,7 +621,7 @@ class CatalogMetadataRepository:
             raise ValueError("A username and a password are required")
         if binding:
             current = await self._one(
-                "SELECT name FROM nova_meta.catalog_connections "
+                "SELECT name FROM lakespace_meta.catalog_connections "
                 "WHERE name=%s AND lower(connector_type)='postgres' AND lower(host)=%s "
                 "AND port=%s AND database_name=%s FOR UPDATE",
                 (name, binding.host, binding.port, binding.database),
@@ -654,8 +658,8 @@ class CatalogMetadataRepository:
         """Only decrypt the read credential recorded for this object and destination."""
         await self._bound()
         row = await self._one(
-            "SELECT r.username_enc,r.password_enc FROM nova_meta.catalog_connections c "
-            "JOIN nova_meta.catalog_connection_credentials r ON r.connection_name=c.name "
+            "SELECT r.username_enc,r.password_enc FROM lakespace_meta.catalog_connections c "
+            "JOIN lakespace_meta.catalog_connection_credentials r ON r.connection_name=c.name "
             "WHERE c.name=%s AND lower(c.connector_type)='postgres' AND c.secret_ref=%s "
             "AND r.gateway_connection_id=%s AND r.gateway_endpoint_revision=%s "
             "AND lower(c.host)=r.bound_host AND r.bound_host=%s "
@@ -695,28 +699,28 @@ class CatalogMetadataRepository:
     async def get_securables(self, ids: Sequence[str]) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_securables WHERE id=ANY(%s) ORDER BY id",
+            "SELECT * FROM lakespace_meta.catalog_securables WHERE id=ANY(%s) ORDER BY id",
             (list(dict.fromkeys(ids)),),
         )
 
     async def securable_children(self, parent_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_securables WHERE parent_id=%s "
+            "SELECT * FROM lakespace_meta.catalog_securables WHERE parent_id=%s "
             "ORDER BY ordinal NULLS LAST,column_name", (parent_id,),
         )
 
     async def securables_in_catalog(self, catalog: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_securables WHERE catalog_name=%s ORDER BY id",
+            "SELECT * FROM lakespace_meta.catalog_securables WHERE catalog_name=%s ORDER BY id",
             (catalog,),
         )
 
     async def securables_of_type(self, securable_type: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_securables WHERE securable_type=%s ORDER BY id",
+            "SELECT * FROM lakespace_meta.catalog_securables WHERE securable_type=%s ORDER BY id",
             (securable_type,),
         )
 
@@ -724,7 +728,7 @@ class CatalogMetadataRepository:
         await self._bound()
         pattern = like_pattern(term)
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_securables WHERE lower(object_name) LIKE %s "
+            "SELECT * FROM lakespace_meta.catalog_securables WHERE lower(object_name) LIKE %s "
             "OR lower(column_name) LIKE %s OR lower(database_name) LIKE %s "
             "OR lower(catalog_name) LIKE %s ORDER BY securable_type,catalog_name,"
             "database_name,object_name,ordinal NULLS LAST LIMIT %s",
@@ -745,7 +749,7 @@ class CatalogMetadataRepository:
         await self._fence(catalog, generation)
         async with self.connection.cursor() as cursor:
             await cursor.executemany(
-                "INSERT INTO nova_meta.catalog_securables (id,securable_type,catalog_name,"
+                "INSERT INTO lakespace_meta.catalog_securables (id,securable_type,catalog_name,"
                 "database_name,object_name,column_name,parent_id,data_type,ordinal) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE SET "
                 "securable_type=EXCLUDED.securable_type,column_name=EXCLUDED.column_name,"
@@ -763,12 +767,12 @@ class CatalogMetadataRepository:
         await self._fence(catalog, generation)
         if ids is None:
             cursor = await self.connection.execute(
-                "UPDATE nova_meta.catalog_securables SET dropped_at=clock_timestamp() "
+                "UPDATE lakespace_meta.catalog_securables SET dropped_at=clock_timestamp() "
                 "WHERE catalog_name=%s AND dropped_at IS NULL", (catalog,),
             )
         else:
             cursor = await self.connection.execute(
-                "UPDATE nova_meta.catalog_securables SET dropped_at=clock_timestamp() "
+                "UPDATE lakespace_meta.catalog_securables SET dropped_at=clock_timestamp() "
                 "WHERE catalog_name=%s AND id=ANY(%s) AND dropped_at IS NULL",
                 (catalog, list(ids)),
             )
@@ -780,7 +784,7 @@ class CatalogMetadataRepository:
     async def annotations_for(self, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         await self._bound()
         rows = await self._all(
-            "SELECT * FROM nova_meta.catalog_annotations WHERE securable_id=ANY(%s)",
+            "SELECT * FROM lakespace_meta.catalog_annotations WHERE securable_id=ANY(%s)",
             (list(dict.fromkeys(ids)),),
         )
         return {row["securable_id"]: row for row in rows}
@@ -797,14 +801,14 @@ class CatalogMetadataRepository:
         if _revision(expected_revision, allow_zero=True) == 0:
             values = {field: changes.get(field) for field in ANNOTATION_FIELDS}
             row = await self._one(
-                "INSERT INTO nova_meta.catalog_annotations (securable_id,securable_type,"
+                "INSERT INTO lakespace_meta.catalog_annotations (securable_id,securable_type,"
                 "comment,owner_name,owner_type,classification) VALUES (%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT (securable_id) DO NOTHING RETURNING *",
                 (securable_id, securable_type, *values.values()),
             )
         else:
             row = await self._one(
-                "UPDATE nova_meta.catalog_annotations SET "
+                "UPDATE lakespace_meta.catalog_annotations SET "
                 + ",".join(f"{field}=%s" for field in changes)
                 + ",metadata_revision=metadata_revision+1 WHERE securable_id=%s "
                 "AND securable_type=%s AND metadata_revision=%s RETURNING *",
@@ -818,7 +822,7 @@ class CatalogMetadataRepository:
         await self._bound()
         pattern = like_pattern(term)
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_annotations WHERE lower(comment) LIKE %s "
+            "SELECT * FROM lakespace_meta.catalog_annotations WHERE lower(comment) LIKE %s "
             "OR lower(owner_name) LIKE %s OR lower(classification) LIKE %s "
             "ORDER BY securable_id LIMIT %s", (pattern, pattern, pattern, int(limit)),
         )
@@ -827,7 +831,7 @@ class CatalogMetadataRepository:
         await self._bound()
         found: dict[str, list[dict[str, Any]]] = {}
         for row in await self._all(
-            "SELECT * FROM nova_meta.config_object_tags WHERE securable_id=ANY(%s) "
+            "SELECT * FROM lakespace_meta.config_object_tags WHERE securable_id=ANY(%s) "
             "ORDER BY securable_id,tag_key", (list(dict.fromkeys(ids)),),
         ):
             found.setdefault(row["securable_id"], []).append(row)
@@ -848,7 +852,7 @@ class CatalogMetadataRepository:
                 guard = " WHERE t.metadata_revision=%s"
                 params.append(expected_revision)
         row = await self._one(
-            "INSERT INTO nova_meta.config_object_tags AS t (securable_id,tag_key,tag_value,"
+            "INSERT INTO lakespace_meta.config_object_tags AS t (securable_id,tag_key,tag_value,"
             "securable_type) VALUES (%s,%s,%s,%s) ON CONFLICT (securable_id,tag_key) DO UPDATE "
             "SET tag_value=EXCLUDED.tag_value,metadata_revision=t.metadata_revision+1"
             + guard + " RETURNING *",
@@ -861,7 +865,7 @@ class CatalogMetadataRepository:
     async def delete_tag(self, securable_id: str, key: str) -> bool:
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.config_object_tags WHERE securable_id=%s AND tag_key=%s",
+            "DELETE FROM lakespace_meta.config_object_tags WHERE securable_id=%s AND tag_key=%s",
             (securable_id, key),
         )
         return cursor.rowcount == 1
@@ -885,7 +889,7 @@ class CatalogMetadataRepository:
             params.append(value.casefold())
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         return await self._all(
-            f"SELECT * FROM nova_meta.config_object_tags{where} "
+            f"SELECT * FROM lakespace_meta.config_object_tags{where} "
             "ORDER BY securable_id,tag_key LIMIT %s", (*params, int(limit)),
         )
 
@@ -894,7 +898,7 @@ class CatalogMetadataRepository:
     async def lineage_by_ids(self, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         await self._bound()
         rows = await self._all(
-            "SELECT * FROM nova_meta.catalog_lineage WHERE id=ANY(%s)", (list(ids),),
+            "SELECT * FROM lakespace_meta.catalog_lineage WHERE id=ANY(%s)", (list(ids),),
         )
         return {row["id"]: row for row in rows}
 
@@ -910,7 +914,7 @@ class CatalogMetadataRepository:
         ]
         async with self.connection.cursor() as cursor:
             await cursor.executemany(
-                "INSERT INTO nova_meta.catalog_lineage (id,source_id,target_id,source_name,"
+                "INSERT INTO lakespace_meta.catalog_lineage (id,source_id,target_id,source_name,"
                 "target_name,statement_kind,first_seen_at,last_seen_at,last_query_id) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO UPDATE SET "
                 "source_name=EXCLUDED.source_name,target_name=EXCLUDED.target_name,"
@@ -925,13 +929,13 @@ class CatalogMetadataRepository:
     async def links_for_securable(self, securable_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_securable_links WHERE securable_id=%s "
+            "SELECT * FROM lakespace_meta.catalog_securable_links WHERE securable_id=%s "
             "ORDER BY owner_type,owner_label,id", (securable_id,),
         )
 
     async def all_links(self) -> list[dict[str, Any]]:
         await self._bound()
-        return await self._all("SELECT * FROM nova_meta.catalog_securable_links ORDER BY id")
+        return await self._all("SELECT * FROM lakespace_meta.catalog_securable_links ORDER BY id")
 
     async def write_links(self, links: Iterable[dict[str, Any]]) -> int:
         await self._bound()
@@ -942,7 +946,7 @@ class CatalogMetadataRepository:
         ]
         async with self.connection.cursor() as cursor:
             await cursor.executemany(
-                "INSERT INTO nova_meta.catalog_securable_links (id,owner_type,owner_id,"
+                "INSERT INTO lakespace_meta.catalog_securable_links (id,owner_type,owner_id,"
                 "owner_label,securable_id,relation_name) VALUES (%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT (id) DO UPDATE SET owner_label=EXCLUDED.owner_label,"
                 "relation_name=EXCLUDED.relation_name",
@@ -953,7 +957,7 @@ class CatalogMetadataRepository:
     async def delete_links(self, ids: Sequence[str]) -> int:
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.catalog_securable_links WHERE id=ANY(%s)", (list(ids),),
+            "DELETE FROM lakespace_meta.catalog_securable_links WHERE id=ANY(%s)", (list(ids),),
         )
         return cursor.rowcount
 
@@ -969,11 +973,12 @@ class CatalogMetadataRepository:
                for link in wanted.values()):
             raise ValueError("Every link must belong to the owner being replaced")
         await self.connection.execute(
-            "DELETE FROM nova_meta.catalog_securable_links WHERE owner_type=%s AND owner_id=%s "
+            "DELETE FROM lakespace_meta.catalog_securable_links WHERE owner_type=%s AND "
+            "owner_id=%s "
             "AND id<>ALL(%s)", (owner_type, owner_id, list(wanted)),
         )
         await self.write_links(wanted.values())
         return await self._all(
-            "SELECT * FROM nova_meta.catalog_securable_links WHERE owner_type=%s "
+            "SELECT * FROM lakespace_meta.catalog_securable_links WHERE owner_type=%s "
             "AND owner_id=%s ORDER BY id", (owner_type, owner_id),
         )

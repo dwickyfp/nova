@@ -91,7 +91,7 @@ async def lookup(user: dict, identifier: str, name: Name | None) -> LineageRespo
     elif len(identifier) == 64:
         async with catalog_transaction(identity, read_only=True) as repo:
             cursor = await repo.connection.execute(
-                "SELECT nova_meta.catalog_lineage_pinned_id(%s) AS id",
+                "SELECT lakespace_meta.catalog_lineage_pinned_id(%s) AS id",
                 (identifier,),
             )
             row = await cursor.fetchone()
@@ -117,7 +117,7 @@ async def lookup(user: dict, identifier: str, name: Name | None) -> LineageRespo
             anchor_id = result.anchor.object_id
             async with catalog_transaction(identity, read_only=True) as repo:
                 cursor = await repo.connection.execute(
-                    "SELECT * FROM nova_meta.catalog_lineage_history(%s)",
+                    "SELECT * FROM lakespace_meta.catalog_lineage_history(%s)",
                     (anchor_id,),
                 )
                 history = await cursor.fetchall()

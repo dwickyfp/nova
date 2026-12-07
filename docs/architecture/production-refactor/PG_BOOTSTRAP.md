@@ -31,21 +31,21 @@ The deployment's actual Compose remains outside Git with restricted file access.
 
 ## Roles and grants
 
-- `nova_meta_owner` and `nova_meta_app` cannot log in. Only the owner receives
+- `lakespace_meta_owner` and `lakespace_meta_app` cannot log in. Only the owner receives
   database CREATE. The app group receives deployment-table reads from schema
   revision `0001`, not blanket access to future domain tables.
-- `nova_meta_migrator` can explicitly SET ROLE to the owner, without inheriting
+- `lakespace_meta_migrator` can explicitly SET ROLE to the owner, without inheriting
   it automatically or granting that membership onward.
-- `nova_meta_readonly` receives the explicit reads in schema migrations.
-- `nova_meta_backup` alone has REPLICATION. It receives no SQL table reads from
+- `lakespace_meta_readonly` receives the explicit reads in schema migrations.
+- `lakespace_meta_backup` alone has REPLICATION. It receives no SQL table reads from
   revision `0001`. Physical backup/PITR and replication HBA acceptance remain open.
-- Workload logins are `nova_meta_web`, `nova_meta_query`, `nova_meta_proxy`,
-  `nova_meta_agent`, `nova_meta_scheduler`, `nova_meta_task`,
-  `nova_meta_ingestion`, `nova_meta_ml`, `nova_meta_notebook`,
-  `nova_meta_automation`, `nova_meta_maintenance` and `nova_meta_outbox`.
+- Workload logins are `lakespace_meta_web`, `lakespace_meta_query`, `lakespace_meta_proxy`,
+  `lakespace_meta_agent`, `lakespace_meta_scheduler`, `lakespace_meta_task`,
+  `lakespace_meta_ingestion`, `lakespace_meta_ml`, `lakespace_meta_notebook`,
+  `lakespace_meta_automation`, `lakespace_meta_maintenance` and `lakespace_meta_outbox`.
   They inherit the app group's common reads but cannot SET ROLE to it or to the
   owner. Future domain migrations must grant each workload's reviewed access.
-- `nova_meta_engine` is the LakeSpace engine gateway's policy-store login. It
+- `lakespace_meta_engine` is the LakeSpace engine gateway's policy-store login. It
   is not an app workload and is not a member of the app group; migration
   0080 grants it the policy store alone ([POLICY_STORE.md](../native-engine/POLICY_STORE.md)).
   A deployment bootstrapped before it gains it on its next bootstrap.
@@ -62,8 +62,18 @@ roles, memberships, database grants and deployment markers together. A database
 with unexplained roles, schemas, objects, grants or a deployment marker is not
 adopted. A partial role set is refused rather than filled in around unknown state.
 The one exception is a login added in a later release (`ADDED_LOGINS`, today
-`nova_meta_engine`): a deployment with this marker and every other role gains
+`lakespace_meta_engine`): a deployment with this marker and every other role gains
 it on reapplication, and the result names it in `added_logins`.
+
+A deployment from before the `lakespace_meta` rename has the same roles under
+their earlier names. With its deployment marker on the database and on every
+one of those roles, reapplication renames them to the current names first and
+reports them in `renamed_roles`. It refuses if a current name already exists.
+A rename keeps each role's grants, memberships, ownership and SCRAM verifier,
+so the private configuration needs the current names as keys and the same
+passwords. The production `init-secrets.sh` renames the keys in an existing
+deployment's secret files. The [schema installer](PG_MIGRATIONS.md) then renames
+the schema.
 
 Passwords are converted to SCRAM verifiers through
 [libpq's password API exposed by psycopg](https://www.psycopg.org/psycopg3/docs/api/pq.html#psycopg.pq.PGconn.encrypt_password).

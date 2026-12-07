@@ -29,10 +29,10 @@ SHA = "a" * 64
 @pytest_asyncio.fixture
 async def files(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Files(environment, epoch)
 
@@ -91,14 +91,14 @@ async def test_people_and_roles_are_replaced_together_with_tombstones_and_audit(
                                   expected_revision=2)
     rows = await files.admin(
         "SELECT principal_kind,role_name,permission,is_deleted,metadata_revision,granted_by "
-        "FROM nova_meta.config_workspace_shares WHERE workspace_id=%s "
+        "FROM lakespace_meta.config_workspace_shares WHERE workspace_id=%s "
         "ORDER BY principal_kind,role_name", (space,))
     assert [tuple(r.values()) for r in rows] == [
         ("role", "TEAM", "edit", False, 2, "workspace-alice"),
         ("user", "workspace-bob", "edit", True, 2, "workspace-alice"),
         ("user", "workspace-carol", "view", False, 1, "workspace-alice")]
     events = await files.admin(
-        "SELECT object_name,metadata_key,action FROM nova_meta.audit_log "
+        "SELECT object_name,metadata_key,action FROM lakespace_meta.audit_log "
         "WHERE metadata_table='config_workspace_shares' ORDER BY log_id")
     assert [(e["object_name"], e["action"]) for e in events] == [
         (f"{space}/TEAM", "CREATE"), (f"{space}/user:workspace-bob", "CREATE"),
@@ -122,20 +122,20 @@ async def test_the_owner_and_malformed_people_are_refused(files):
     with pytest.raises(MetadataIntegrityViolation):
         async with sharing(files) as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_shares "
+                "INSERT INTO lakespace_meta.config_workspace_shares "
                 "(workspace_id,principal_kind,role_name,permission) "
                 "VALUES (%s,'user','workspace-alice','view')", (space,))
     with pytest.raises(MetadataIntegrityViolation):
         async with sharing(files) as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_shares "
+                "INSERT INTO lakespace_meta.config_workspace_shares "
                 "(workspace_id,principal_kind,role_name,permission) "
                 "VALUES (%s,'group','team','view')", (space,))
     space = await workspace(files, users={"workspace-bob": "view"})
     with pytest.raises(MetadataPermissionDenied):
         async with sharing(files) as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_workspace_shares SET principal_kind='role',"
+                "UPDATE lakespace_meta.config_workspace_shares SET principal_kind='role',"
                 "metadata_revision=metadata_revision+1 WHERE workspace_id=%s", (space,))
     # Someone with edit through a user share cannot change who it is shared with.
     with pytest.raises(MetadataPermissionDenied):
@@ -163,14 +163,14 @@ async def test_a_version_records_the_editor_and_role_from_the_actor_context(file
     with pytest.raises(MetadataPermissionDenied):
         async with files.transaction(bob) as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_file_versions "
+                "INSERT INTO lakespace_meta.config_workspace_file_versions "
                 "(id,entry_id,user_name,version,object_key,edited_by) "
                 "VALUES (%s,%s,%s,2,'k','workspace-alice')",
                 (str(uuid4()), entry["id"], namespace))
     with pytest.raises(MetadataPermissionDenied):
         async with files.transaction(bob) as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_workspace_file_versions SET edited_by='x' "
+                "UPDATE lakespace_meta.config_workspace_file_versions SET edited_by='x' "
                 "WHERE id=%s", (reserved["id"],))
 
 
@@ -212,18 +212,18 @@ async def test_members_see_each_others_preferred_names_and_no_one_else_does(file
         assert await repo.member_names(space) == {}
         # Nor can she, or a member, read another person's preferences directly.
         cursor = await conn.execute(
-            "SELECT user_name FROM nova_meta.config_user_preferences "
+            "SELECT user_name FROM lakespace_meta.config_user_preferences "
             "WHERE pref_key='studio.preferred_name' AND user_name<>'workspace-carol'")
         assert await cursor.fetchall() == []
     async with sharing(files) as (_, conn):
         cursor = await conn.execute(
-            "SELECT user_name FROM nova_meta.config_user_preferences WHERE user_name<>%s",
+            "SELECT user_name FROM lakespace_meta.config_user_preferences WHERE user_name<>%s",
             ("workspace-alice",))
         assert await cursor.fetchall() == []
     # Other workloads cannot call the function at all.
     with pytest.raises(MetadataPermissionDenied):
         async with files.transaction(session(), workload="query") as (_, conn):
-            await conn.execute("SELECT * FROM nova_meta.workspace_member_names(%s)", (space,))
+            await conn.execute("SELECT * FROM lakespace_meta.workspace_member_names(%s)", (space,))
 
 
 async def test_the_event_feed_records_renames_and_access_changes_for_members_only(files):
@@ -250,17 +250,17 @@ async def test_the_event_feed_records_renames_and_access_changes_for_members_onl
     async with files.transaction(session("workspace-carol", active="OTHER")) as (repo, _):
         assert await repo.events(namespace) == []
     for statement in (
-        "INSERT INTO nova_meta.config_workspace_events (namespace,event_type,actor) "
+        "INSERT INTO lakespace_meta.config_workspace_events (namespace,event_type,actor) "
         "VALUES ('~ws/" + space + "','renamed','workspace-alice')",
-        "UPDATE nova_meta.config_workspace_events SET actor='x'",
-        "DELETE FROM nova_meta.config_workspace_events",
+        "UPDATE lakespace_meta.config_workspace_events SET actor='x'",
+        "DELETE FROM lakespace_meta.config_workspace_events",
     ):
         with pytest.raises(MetadataPermissionDenied):
             async with files.transaction() as (_, conn):
                 await conn.execute(statement)
     with pytest.raises(MetadataPermissionDenied):
         async with files.transaction(session(), workload="query") as (_, conn):
-            await conn.execute("SELECT * FROM nova_meta.config_workspace_events")
+            await conn.execute("SELECT * FROM lakespace_meta.config_workspace_events")
 
 
 async def test_a_version_records_an_accepted_astro_edit(files):
@@ -277,7 +277,7 @@ async def test_a_version_records_an_accepted_astro_edit(files):
     with pytest.raises(MetadataPermissionDenied):
         async with files.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_workspace_file_versions SET edit_source='person',"
+                "UPDATE lakespace_meta.config_workspace_file_versions SET edit_source='person',"
                 "metadata_revision=metadata_revision+1 WHERE id=%s", (astro["id"],))
 
 
@@ -303,11 +303,11 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
     fixture = Files(environment, epoch)
     space = await workspace(fixture, roles={"TEAM": "view"}, users={"workspace-bob": "edit"})
 
@@ -317,7 +317,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
     with pytest.raises(MetadataSchemaMismatch):
         await revert(migrator, version=81, directory=tmp_path)  # not in maintenance
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     # Later migrations revert first: only the latest applied one can be reverted.
     latest = len(load_migrations(tmp_path))
     for version in range(latest, 81, -1):
@@ -325,26 +325,26 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
             == version - 1
     assert (await revert(migrator, version=81, directory=tmp_path)).schema_version == 80
     assert await inspect(
-        "SELECT role_name,permission FROM nova_meta.config_workspace_shares "
+        "SELECT role_name,permission FROM lakespace_meta.config_workspace_shares "
         "WHERE workspace_id=%s", (space,)) == [{"role_name": "TEAM", "permission": "view"}]
     assert await inspect(
-        "SELECT count(*) AS n FROM information_schema.columns WHERE table_schema='nova_meta' "
+        "SELECT count(*) AS n FROM information_schema.columns WHERE table_schema='lakespace_meta' "
         "AND column_name IN ('principal_kind','edited_by','edited_role','edit_source')") == [
         {"n": 0}]
     assert await inspect(
-        "SELECT to_regclass('nova_meta.config_workspace_events') AS events,"
-        "to_regprocedure('nova_meta.workspace_member_names(text)') AS names") == [
+        "SELECT to_regclass('lakespace_meta.config_workspace_events') AS events,"
+        "to_regprocedure('lakespace_meta.workspace_member_names(text)') AS names") == [
         {"events": None, "names": None}]
     assert await inspect(
-        "SELECT nova_meta.preference_is_personal('workspace.pinned_tabs') AS pinned") == [
+        "SELECT lakespace_meta.preference_is_personal('workspace.pinned_tabs') AS pinned") == [
         {"pinned": False}]
     # The grant and revocation history of the removed person share stays.
     assert await inspect(
-        "SELECT count(*) AS n FROM nova_meta.audit_log WHERE object_name=%s",
+        "SELECT count(*) AS n FROM lakespace_meta.audit_log WHERE object_name=%s",
         (f"{space}/user:workspace-bob",)) == [{"n": 1}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
         == tuple(range(81, latest + 1))
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with sharing(fixture, session("workspace-carol", active="TEAM")) as (repo, _):
         assert (await repo.get(space))["permission"] == "view"
 
@@ -353,7 +353,7 @@ def test_the_reversal_restores_every_function_the_migration_replaces():
     [migration] = [m for m in load_migrations() if m.name.startswith("0081_")]
     reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
     replaced = set(re.findall(
-        r"CREATE OR REPLACE FUNCTION (nova_meta\.[a-z_]+)", migration.statement))
+        r"CREATE OR REPLACE FUNCTION (lakespace_meta\.[a-z_]+)", migration.statement))
     restored = set(re.findall(
-        r"CREATE OR REPLACE FUNCTION (nova_meta\.[a-z_]+)", reversal))
+        r"CREATE OR REPLACE FUNCTION (lakespace_meta\.[a-z_]+)", reversal))
     assert replaced and replaced == restored

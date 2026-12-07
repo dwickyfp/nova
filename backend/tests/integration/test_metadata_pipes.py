@@ -39,7 +39,7 @@ class Pipes:
     @asynccontextmanager
     async def transaction(self, actor=None, *, workload="web"):
         actor = actor or SecurityContext.from_session(session("loader", active="LOADER"))
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             async with db.transaction(actor) as conn:
@@ -58,10 +58,10 @@ class Pipes:
 @pytest_asyncio.fixture
 async def pipes(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Pipes(environment, epoch)
 
@@ -122,9 +122,9 @@ async def test_property_changes_need_the_revision_they_read(pipes):
             await repo.update_pipe(row["id"], {"state": "SUSPENDED"}, expected_revision=1)
     # The definition and identity never change in place; a person cannot touch the lease.
     for statement in (
-        "UPDATE nova_meta.config_pipes SET definition='INSERT INTO t SELECT 1' WHERE id=%s",
-        "UPDATE nova_meta.config_pipes SET claim_generation=99 WHERE id=%s",
-        "UPDATE nova_meta.config_pipes SET owner_role='LOADER' WHERE id=%s",
+        "UPDATE lakespace_meta.config_pipes SET definition='INSERT INTO t SELECT 1' WHERE id=%s",
+        "UPDATE lakespace_meta.config_pipes SET claim_generation=99 WHERE id=%s",
+        "UPDATE lakespace_meta.config_pipes SET owner_role='LOADER' WHERE id=%s",
     ):
         with pytest.raises(MetadataPermissionDenied):
             async with pipes.transaction() as (_, conn):
@@ -132,7 +132,8 @@ async def test_property_changes_need_the_revision_they_read(pipes):
     with pytest.raises(MetadataIntegrityViolation):
         async with pipes.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_pipes SET state='SUSPENDED' WHERE id=%s", (row["id"],),
+                "UPDATE lakespace_meta.config_pipes SET state='SUSPENDED' WHERE "
+                "id=%s", (row["id"],),
             )
 
 
@@ -171,12 +172,12 @@ async def test_two_workers_on_one_pipe_have_one_winner(pipes):
     with pytest.raises(MetadataConflict):
         async with pipes.transaction(WORKER, workload="task") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.pipe_batches "
+                "INSERT INTO lakespace_meta.pipe_batches "
                 "(pipe_id,label,file_count,total_bytes,claim_generation) "
                 "VALUES (%s,'nova_pipe_stale',1,10,1)", (row["id"],),
             )
     assert await pipes.inspect(
-        "SELECT count(*) AS n FROM nova_meta.pipe_files WHERE pipe_id=%s", (row["id"],),
+        "SELECT count(*) AS n FROM lakespace_meta.pipe_files WHERE pipe_id=%s", (row["id"],),
     ) == [{"n": 2}]
 
 
@@ -189,13 +190,13 @@ async def test_only_the_worker_actor_reaches_the_ledger(pipes):
     for workload in ("scheduler", "notebook", "agent"):
         with pytest.raises(MetadataPermissionDenied):
             async with pipes.transaction(person, workload=workload) as (_, conn):
-                await conn.execute("SELECT 1 FROM nova_meta.config_pipes")
+                await conn.execute("SELECT 1 FROM lakespace_meta.config_pipes")
     with pytest.raises(MetadataPermissionDenied):
         async with pipes.transaction(WORKER, workload="task") as (_, conn):
-            await conn.execute("DELETE FROM nova_meta.config_pipes WHERE id=%s", (row["id"],))
+            await conn.execute("DELETE FROM lakespace_meta.config_pipes WHERE id=%s", (row["id"],))
     with pytest.raises(MetadataPermissionDenied):
         async with pipes.transaction(WORKER, workload="task") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_pipes SET poll_interval=5 "
+            await conn.execute("UPDATE lakespace_meta.config_pipes SET poll_interval=5 "
                                "WHERE id=%s", (row["id"],))
 
 
@@ -210,14 +211,14 @@ async def test_drop_removes_the_ledger_and_keeps_other_pipes(pipes):
     async with pipes.transaction() as (repo, _):
         assert await repo.delete_pipe(first["id"])
     remaining = await pipes.inspect(
-        "SELECT pipe_id FROM nova_meta.pipe_files UNION ALL "
-        "SELECT pipe_id FROM nova_meta.pipe_batches")
+        "SELECT pipe_id FROM lakespace_meta.pipe_files UNION ALL "
+        "SELECT pipe_id FROM lakespace_meta.pipe_batches")
     assert {item["pipe_id"] for item in remaining} == {second["id"]}
 
 
 async def test_the_worker_only_suspends_a_pipe_schedule(pipes):
     owner = pipes.person()
-    db = MetadataDatabase(pipes.environment.role_config("nova_meta_web"))
+    db = MetadataDatabase(pipes.environment.role_config("lakespace_meta_web"))
     tasks = {}
     try:
         await db.open(schema_version=len(load_migrations()), metadata_epoch=pipes.epoch)
@@ -233,15 +234,15 @@ async def test_the_worker_only_suspends_a_pipe_schedule(pipes):
     finally:
         await db.close()
     async with pipes.transaction(WORKER, workload="task") as (_, conn):
-        await conn.execute("UPDATE nova_meta.config_tasks SET lifecycle_state='SUSPENDED' "
+        await conn.execute("UPDATE lakespace_meta.config_tasks SET lifecycle_state='SUSPENDED' "
                            "WHERE id=%s", (tasks["pipe.load"]["id"],))
     for task, state in ((tasks["sql"], "SUSPENDED"), (tasks["pipe.load"], "STARTED")):
         with pytest.raises(MetadataPermissionDenied):
             async with pipes.transaction(WORKER, workload="task") as (_, conn):
-                await conn.execute("UPDATE nova_meta.config_tasks SET lifecycle_state=%s "
+                await conn.execute("UPDATE lakespace_meta.config_tasks SET lifecycle_state=%s "
                                    "WHERE id=%s", (state, task["id"]))
     assert await pipes.inspect(
-        "SELECT handler,lifecycle_state FROM nova_meta.config_tasks ORDER BY handler") == [
+        "SELECT handler,lifecycle_state FROM lakespace_meta.config_tasks ORDER BY handler") == [
         {"handler": "pipe.load", "lifecycle_state": "SUSPENDED"},
         {"handler": "sql", "lifecycle_state": "STARTED"},
     ]

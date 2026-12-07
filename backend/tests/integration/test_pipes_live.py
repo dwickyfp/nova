@@ -66,7 +66,7 @@ async def test_pipe_api_refuses_storage_urls_and_credentials_and_creates_no_engi
                                      params={"database": database})
         assert missing.status_code == 400 and "does not exist" in missing.json()["detail"]
         audits = await metadata_inspect(
-            "SELECT sql_text, rewritten_sql FROM nova_meta.audit_log "
+            "SELECT sql_text, rewritten_sql FROM lakespace_meta.audit_log "
             "WHERE user_name='nova_admin' AND sql_text LIKE %s",
             (f"%{database}%",),
         )

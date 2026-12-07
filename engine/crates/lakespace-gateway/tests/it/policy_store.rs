@@ -3,7 +3,7 @@
 //!
 //! Needs a prepared metadata database:
 //! - `LAKESPACE_POLICY_STORE_TEST_DSN`: libpq settings for the
-//!   `nova_meta_engine` login;
+//!   `lakespace_meta_engine` login;
 //! - `LAKESPACE_POLICY_STORE_TEST_ADMIN_DSN`: an administrator on the same
 //!   database, to switch maintenance and read what was written;
 //!   both with `sslmode=verify-full` and `sslrootcert`, as every metadata
@@ -62,7 +62,7 @@ fn id() -> String {
 async fn owner(admin: &tokio_postgres::Client, object: &str) -> Option<(String, String)> {
     admin
         .query_opt(
-            "SELECT owner_role, source FROM nova_meta.nova_object_ownership \
+            "SELECT owner_role, source FROM lakespace_meta.nova_object_ownership \
              WHERE object_id = $1::text::uuid",
             &[&object],
         )
@@ -145,7 +145,7 @@ async fn grants_once_pages_owners_and_retires() {
     // Every change was audited with the service actor.
     let events: Vec<String> = db
         .query(
-            "SELECT action FROM nova_meta.audit_log \
+            "SELECT action FROM lakespace_meta.audit_log \
              WHERE metadata_table = 'nova_object_ownership' AND object_name = $1 \
              ORDER BY log_id",
             &[&a],
@@ -167,7 +167,7 @@ async fn maintenance_holds_changes_and_a_foreign_epoch_is_refused() {
     let db = admin(&p).await;
     let object = id();
     db.execute(
-        "UPDATE nova_meta.deployment_state SET maintenance = true",
+        "UPDATE lakespace_meta.deployment_state SET maintenance = true",
         &[],
     )
     .await
@@ -177,7 +177,7 @@ async fn maintenance_holds_changes_and_a_foreign_epoch_is_refused() {
         .await;
     let read = store.revision().await;
     db.execute(
-        "UPDATE nova_meta.deployment_state SET maintenance = false",
+        "UPDATE lakespace_meta.deployment_state SET maintenance = false",
         &[],
     )
     .await
@@ -395,14 +395,14 @@ async fn transfer(db: &tokio_postgres::Client, object: &str, role: &str) {
     .unwrap();
     let revision: i64 = db
         .query_one(
-            "SELECT revision FROM nova_meta.nova_object_ownership WHERE object_id = $1::text::uuid",
+            "SELECT revision FROM lakespace_meta.nova_object_ownership WHERE object_id = $1::text::uuid",
             &[&object],
         )
         .await
         .unwrap()
         .get(0);
     db.execute(
-        "SELECT nova_meta.transfer_ownership($1::text::uuid, $2, $3)",
+        "SELECT lakespace_meta.transfer_ownership($1::text::uuid, $2, $3)",
         &[&object, &role, &revision],
     )
     .await
@@ -555,7 +555,7 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
     );
     let audited: i64 = db
         .query_one(
-            "SELECT count(*) FROM nova_meta.audit_log WHERE metadata_table = \
+            "SELECT count(*) FROM lakespace_meta.audit_log WHERE metadata_table = \
              'nova_object_ownership' AND object_name = $1 AND action = \
              'OWNERSHIP_TRANSFERRED' AND user_name = 'operator'",
             &[&id],

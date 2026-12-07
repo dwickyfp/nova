@@ -6,7 +6,7 @@ create, rename, read and delete goes through :data:`workspace_service`, so the
 existing metadata transaction, object receipts, digest checks and audit apply.
 
 Two small facts per file live in the person's own preference store
-(``nova_meta.config_user_preferences``), one key per file
+(``lakespace_meta.config_user_preferences``), one key per file
 (``studio.files.<entry id>``):
 
 - ``facts``: what the upload contained (rows and columns, pages, sheets or

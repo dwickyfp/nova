@@ -104,7 +104,7 @@ class MLMetadataRepository:
         """Queue a job for the bound actor once by id; a repeat returns the existing job."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.config_ml_jobs (id,actor,session_fingerprint,active_role,"
+            "INSERT INTO lakespace_meta.config_ml_jobs (id,actor,session_fingerprint,active_role,"
             "security_context_version,tenant,request_json,encrypted_sql,status) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'queued') ON CONFLICT (id) DO NOTHING "
             f"RETURNING {_JOB_COLUMNS}",
@@ -121,21 +121,21 @@ class MLMetadataRepository:
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            f"SELECT {_JOB_COLUMNS} FROM nova_meta.config_ml_jobs WHERE id=%s", (job_id,),
+            f"SELECT {_JOB_COLUMNS} FROM lakespace_meta.config_ml_jobs WHERE id=%s", (job_id,),
         )
 
     async def get_job_for_worker(self, job_id: str) -> dict[str, Any] | None:
         """The job with its encrypted SQL; only the ML worker may read it."""
         await self._bound()
         return await self._one(
-            f"SELECT {_JOB_COLUMNS},encrypted_sql FROM nova_meta.config_ml_jobs WHERE id=%s",
+            f"SELECT {_JOB_COLUMNS},encrypted_sql FROM lakespace_meta.config_ml_jobs WHERE id=%s",
             (job_id,),
         )
 
     async def queued_jobs(self, limit: int) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            f"SELECT {_JOB_COLUMNS} FROM nova_meta.config_ml_jobs WHERE status='queued' "
+            f"SELECT {_JOB_COLUMNS} FROM lakespace_meta.config_ml_jobs WHERE status='queued' "
             "AND NOT cancel_requested ORDER BY created_at,id LIMIT %s", (limit,),
         )
 
@@ -143,7 +143,7 @@ class MLMetadataRepository:
         """Start a queued job under a new lease; returns its generation, or None if lost."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_ml_jobs SET status='running',"
+            "UPDATE lakespace_meta.config_ml_jobs SET status='running',"
             "lease_generation=lease_generation+1 WHERE id=%s AND status='queued' "
             "AND NOT cancel_requested RETURNING lease_generation", (job_id,),
         )
@@ -154,7 +154,7 @@ class MLMetadataRepository:
         """Record liveness for the current lease. Returns (still held, cancel requested)."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_ml_jobs SET heartbeat_at=clock_timestamp(),progress=%s,"
+            "UPDATE lakespace_meta.config_ml_jobs SET heartbeat_at=clock_timestamp(),progress=%s,"
             "progress_reservation=%s "
             "WHERE id=%s AND status='running' AND lease_generation=%s "
             "RETURNING cancel_requested", (progress, operation, job_id, _generation(generation)),
@@ -166,7 +166,7 @@ class MLMetadataRepository:
     async def request_cancel(self, job_id: str) -> bool:
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_ml_jobs SET cancel_requested=true WHERE id=%s "
+            "UPDATE lakespace_meta.config_ml_jobs SET cancel_requested=true WHERE id=%s "
             "AND status IN ('queued','running') AND NOT cancel_requested RETURNING id",
             (job_id,),
         )
@@ -178,7 +178,8 @@ class MLMetadataRepository:
         """Fail a job no worker claimed, so a late worker does not train it."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_ml_jobs SET status='failed',error_kind=%s,error_message=%s "
+            "UPDATE lakespace_meta.config_ml_jobs SET "
+            "status='failed',error_kind=%s,error_message=%s "
             "WHERE id=%s AND status='queued' RETURNING id",
             (error_kind, error_message, job_id),
         )
@@ -195,7 +196,7 @@ class MLMetadataRepository:
         await self._bound()
         safe = SanitizingJSONResponse._sanitize(result) if result is not None else None
         row = await self._one(
-            "UPDATE nova_meta.config_ml_jobs SET status=%s,result_json=%s,error_kind=%s,"
+            "UPDATE lakespace_meta.config_ml_jobs SET status=%s,result_json=%s,error_kind=%s,"
             "error_message=%s WHERE id=%s AND status='running' AND lease_generation=%s "
             "RETURNING id",
             (status, _json(safe), error_kind, error_message, job_id, _generation(generation)),
@@ -205,7 +206,7 @@ class MLMetadataRepository:
     async def interrupt_stale_jobs(self, *, older_than_seconds: int = 120) -> list[str]:
         await self._bound()
         rows = await self._all(
-            "UPDATE nova_meta.config_ml_jobs SET status='interrupted',"
+            "UPDATE lakespace_meta.config_ml_jobs SET status='interrupted',"
             "error_kind='worker_interrupted' WHERE status='running' "
             "AND heartbeat_at < clock_timestamp() - make_interval(secs => %s) RETURNING id",
             (float(older_than_seconds),),
@@ -216,7 +217,7 @@ class MLMetadataRepository:
         """Delete jobs finished more than a day ago; interrupted jobs are kept."""
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.config_ml_jobs WHERE status IN ('succeeded','failed',"
+            "DELETE FROM lakespace_meta.config_ml_jobs WHERE status IN ('succeeded','failed',"
             "'cancelled') AND finished_at < clock_timestamp() - interval '1 day'",
         )
         return cursor.rowcount
@@ -227,7 +228,7 @@ class MLMetadataRepository:
         self, model_name: str, tenant: str, database: str | None, schema: str | None,
     ) -> dict[str, Any] | None:
         return await self._one(
-            "SELECT * FROM nova_meta.ml_models WHERE model_name=%s AND created_by=%s "
+            "SELECT * FROM lakespace_meta.ml_models WHERE model_name=%s AND created_by=%s "
             "AND tenant_name=%s AND coalesce(database_name,'')=coalesce(%s,'') "
             "AND coalesce(schema_name,'')=coalesce(%s,'') "
             "ORDER BY updated_at DESC,model_id LIMIT 1 FOR UPDATE",
@@ -263,7 +264,8 @@ class MLMetadataRepository:
         created = None
         if model is None:
             created = await self._one(
-                "INSERT INTO nova_meta.ml_models (model_id,model_name,database_name,schema_name,"
+                "INSERT INTO lakespace_meta.ml_models "
+                "(model_id,model_name,database_name,schema_name,"
                 "created_by,tenant_name," + ",".join(_MODEL_DEFINITION) + ") "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING "
                 "RETURNING model_id,current_version",
@@ -281,7 +283,7 @@ class MLMetadataRepository:
             assert model is not None
             # The row is locked: the revision read is the revision changed.
             changed = await self._one(
-                "UPDATE nova_meta.ml_models SET "
+                "UPDATE lakespace_meta.ml_models SET "
                 + ",".join(f"{field}=%s" for field in _MODEL_DEFINITION)
                 + ",metadata_revision=metadata_revision+1 WHERE model_id=%s "
                 "AND metadata_revision=%s RETURNING model_id",
@@ -290,14 +292,15 @@ class MLMetadataRepository:
             if changed is None:
                 raise MetadataConflict()
         latest = await self._one(
-            "SELECT coalesce(max(version),0) AS version FROM nova_meta.ml_model_versions "
+            "SELECT coalesce(max(version),0) AS version FROM lakespace_meta.ml_model_versions "
             "WHERE model_id=%s", (model["model_id"],),
         )
         version = max(int(latest["version"] if latest else 0),
                       int(model["current_version"] or 0)) + 1
         token = reservation_token or str(uuid4())
         await self.connection.execute(
-            "INSERT INTO nova_meta.ml_model_versions (model_id,version,status,reservation_token,"
+            "INSERT INTO lakespace_meta.ml_model_versions "
+            "(model_id,version,status,reservation_token,"
             "created_by) VALUES (%s,%s,'TRAINING',%s,%s)",
             (model["model_id"], version, token, self.actor.principal),
         )
@@ -317,13 +320,13 @@ class MLMetadataRepository:
             if values[name] is not None and not isinstance(values[name], str):
                 values[name] = json.dumps(values[name], default=str)
         model = await self._one(
-            "SELECT model_id,metadata_revision,current_version FROM nova_meta.ml_models "
+            "SELECT model_id,metadata_revision,current_version FROM lakespace_meta.ml_models "
             "WHERE model_id=%s FOR UPDATE", (model_id,),
         )
         if model is None:
             raise MetadataConflict()
         published = await self._one(
-            "UPDATE nova_meta.ml_model_versions SET status='READY',"
+            "UPDATE lakespace_meta.ml_model_versions SET status='READY',"
             + ",".join(f"{name}=%s" for name in _PUBLISHED)
             + " WHERE model_id=%s AND version=%s AND status='TRAINING' "
             "AND reservation_token=%s RETURNING *",
@@ -333,7 +336,7 @@ class MLMetadataRepository:
             raise MetadataConflict()
         current = max(int(model["current_version"] or 0), version)
         changed = await self._one(
-            "UPDATE nova_meta.ml_models SET feature_columns=%s,current_version=%s,"
+            "UPDATE lakespace_meta.ml_models SET feature_columns=%s,current_version=%s,"
             "metadata_revision=metadata_revision+1 WHERE model_id=%s AND metadata_revision=%s "
             "RETURNING model_id",
             (json.dumps(feature_columns), current, model_id, model["metadata_revision"]),
@@ -346,7 +349,7 @@ class MLMetadataRepository:
         """Fail an unpublished reservation; False when the version is already published."""
         await self._bound()
         failed = await self._one(
-            "UPDATE nova_meta.ml_model_versions SET status='FAILED',failure_reason=%s "
+            "UPDATE lakespace_meta.ml_model_versions SET status='FAILED',failure_reason=%s "
             "WHERE model_id=%s AND version=%s AND status='TRAINING' RETURNING version",
             (ABORT_REASON, model_id, version),
         )
@@ -354,7 +357,7 @@ class MLMetadataRepository:
             return True
         # Not training (any more): a concurrent publish wins, anything else is gone.
         row = await self._one(
-            "SELECT status FROM nova_meta.ml_model_versions WHERE model_id=%s AND version=%s",
+            "SELECT status FROM lakespace_meta.ml_model_versions WHERE model_id=%s AND version=%s",
             (model_id, version),
         )
         return row is None or row["status"] != "READY"
@@ -364,7 +367,7 @@ class MLMetadataRepository:
         await self._bound()
         return await self._one(
             "SELECT model_id,version,status,artifact_uri,artifact_sha256,artifact_size,"
-            "created_by FROM nova_meta.ml_model_versions WHERE reservation_token=%s "
+            "created_by FROM lakespace_meta.ml_model_versions WHERE reservation_token=%s "
             "ORDER BY model_id,version LIMIT 1", (reservation_token,),
         )
 
@@ -375,7 +378,7 @@ class MLMetadataRepository:
         await self._bound()
         return await self._one(
             "SELECT v.*,m.model_name,m.model_type,m.tenant_name "
-            "FROM nova_meta.ml_model_versions v JOIN nova_meta.ml_models m "
+            "FROM lakespace_meta.ml_model_versions v JOIN lakespace_meta.ml_models m "
             "ON m.model_id=v.model_id WHERE v.model_id=%s AND v.version=%s "
             "AND m.created_by=%s AND coalesce(m.database_name,'')=coalesce(%s,'') "
             "AND m.tenant_name=%s AND v.status='READY'",
@@ -387,7 +390,7 @@ class MLMetadataRepository:
     ) -> None:
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.ml_prediction_usage AS u "
+            "INSERT INTO lakespace_meta.ml_prediction_usage AS u "
             "(model_id,version,hour,mode,calls,predictions,duration_ms) "
             "VALUES (%s,%s,date_trunc('hour',now()),%s,1,%s,%s) "
             "ON CONFLICT (model_id,version,hour,mode) DO UPDATE SET "
@@ -410,7 +413,7 @@ class MLMetadataRepository:
             "round(sum(duration_ms) FILTER (WHERE hour>=bounds.start AND mode='endpoint') / "
             "nullif(sum(calls) FILTER (WHERE hour>=bounds.start AND mode='endpoint'),0))"
             "::bigint AS latency_ms "
-            "FROM nova_meta.ml_prediction_usage CROSS JOIN "
+            "FROM lakespace_meta.ml_prediction_usage CROSS JOIN "
             "(SELECT date_trunc('hour',now()) - interval '167 hours' AS start) bounds "
             "WHERE model_id=ANY(%s) AND hour>=bounds.start-interval '7 days' GROUP BY model_id",
             (model_ids,),
@@ -420,8 +423,8 @@ class MLMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT DISTINCT ON (v.model_id) v.model_id,v.version AS training_version,"
-            "j.progress AS training_percent FROM nova_meta.ml_model_versions v "
-            "LEFT JOIN nova_meta.config_ml_jobs j "
+            "j.progress AS training_percent FROM lakespace_meta.ml_model_versions v "
+            "LEFT JOIN lakespace_meta.config_ml_jobs j "
             "ON j.progress_reservation::text=v.reservation_token "
             "AND j.status='running' AND j.actor=v.created_by AND NOT j.cancel_requested "
             "WHERE v.model_id=ANY(%s) AND v.created_by=%s AND v.status='TRAINING' "
@@ -431,7 +434,7 @@ class MLMetadataRepository:
     async def training_history(self, model_id: str) -> dict:
         await self._bound()
         row = await self._one(
-            "SELECT telemetry FROM nova_meta.ml_runs WHERE owner_name=%s AND model_id=%s "
+            "SELECT telemetry FROM lakespace_meta.ml_runs WHERE owner_name=%s AND model_id=%s "
             "AND status='succeeded' ORDER BY updated_at DESC,run_id DESC LIMIT 1",
             (self.actor.principal, model_id),
         )
@@ -445,15 +448,16 @@ class MLMetadataRepository:
         return await self._all(
             "SELECT m.*,v.version AS latest_version,v.status AS latest_status,"
             "v.metrics AS latest_metrics,v.training_rows,v.algorithm AS algorithm, "
-            "(SELECT previous.metrics FROM nova_meta.ml_model_versions previous "
+            "(SELECT previous.metrics FROM lakespace_meta.ml_model_versions previous "
             "WHERE previous.model_id=m.model_id AND previous.version<v.version "
             "AND previous.status IN ('READY','ARCHIVED') ORDER BY previous.version DESC LIMIT 1) "
             "AS previous_metrics, "
-            "(SELECT completed.training_duration_ms FROM nova_meta.ml_model_versions completed "
+            "(SELECT completed.training_duration_ms FROM lakespace_meta.ml_model_versions "
+            "completed "
             "WHERE completed.model_id=m.model_id AND completed.status='READY' "
             "ORDER BY completed.ready_at DESC NULLS LAST,completed.version DESC LIMIT 1) "
             "AS latest_training_duration_ms "
-            "FROM nova_meta.ml_models m LEFT JOIN nova_meta.ml_model_versions v "
+            "FROM lakespace_meta.ml_models m LEFT JOIN lakespace_meta.ml_model_versions v "
             "ON m.model_id=v.model_id AND v.version=m.current_version "
             "WHERE m.created_by=%s AND m.tenant_name=%s "
             + ("AND coalesce(m.database_name,'')=coalesce(%s,'') " if scoped else "")
@@ -465,7 +469,7 @@ class MLMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT version,status,training_rows,metrics,artifact_uri,artifact_size,framework,"
-            "algorithm,created_at,created_by,artifact_sha256 FROM nova_meta.ml_model_versions "
+            "algorithm,created_at,created_by,artifact_sha256 FROM lakespace_meta.ml_model_versions "
             "WHERE model_id=%s ORDER BY version DESC", (model_id,),
         )
 
@@ -474,7 +478,8 @@ class MLMetadataRepository:
     ) -> bool:
         await self._bound()
         return await self._one(
-            "UPDATE nova_meta.ml_models SET description=%s,metadata_revision=metadata_revision+1 "
+            "UPDATE lakespace_meta.ml_models SET "
+            "description=%s,metadata_revision=metadata_revision+1 "
             "WHERE model_id=%s AND created_by=%s AND tenant_name=%s AND metadata_revision=%s "
             "RETURNING model_id", (description.strip() or None, model_id, self.actor.principal,
                                    tenant, expected_revision),
@@ -487,13 +492,13 @@ class MLMetadataRepository:
         """
         await self._bound()
         await self.connection.execute(
-            "DELETE FROM nova_meta.ml_model_aliases WHERE model_id=%s", (model_id,),
+            "DELETE FROM lakespace_meta.ml_model_aliases WHERE model_id=%s", (model_id,),
         )
         await self.connection.execute(
-            "DELETE FROM nova_meta.ml_model_versions WHERE model_id=%s", (model_id,),
+            "DELETE FROM lakespace_meta.ml_model_versions WHERE model_id=%s", (model_id,),
         )
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.ml_models WHERE model_id=%s", (model_id,),
+            "DELETE FROM lakespace_meta.ml_models WHERE model_id=%s", (model_id,),
         )
         return cursor.rowcount == 1
 
@@ -504,7 +509,7 @@ class MLMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.ml_model_aliases WHERE alias_name=%s AND owner_name=%s "
+            "SELECT * FROM lakespace_meta.ml_model_aliases WHERE alias_name=%s AND owner_name=%s "
             "AND database_name=%s",
             (alias, self.actor.principal, alias_scope(database_name, tenant)),
         )
@@ -518,13 +523,13 @@ class MLMetadataRepository:
         scope = alias_scope(database_name, tenant)
         if expected_revision is None:
             row = await self._one(
-                "INSERT INTO nova_meta.ml_model_aliases (alias_name,owner_name,database_name,"
+                "INSERT INTO lakespace_meta.ml_model_aliases (alias_name,owner_name,database_name,"
                 "model_id,version) VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING *",
                 (alias, self.actor.principal, scope, model_id, version),
             )
         else:
             row = await self._one(
-                "UPDATE nova_meta.ml_model_aliases SET model_id=%s,version=%s,"
+                "UPDATE lakespace_meta.ml_model_aliases SET model_id=%s,version=%s,"
                 "metadata_revision=metadata_revision+1 WHERE alias_name=%s AND owner_name=%s "
                 "AND database_name=%s AND metadata_revision=%s RETURNING *",
                 (model_id, version, alias, self.actor.principal, scope,
@@ -541,9 +546,10 @@ class MLMetadataRepository:
         return await self._one(
             "SELECT a.model_id,a.version,m.model_name,m.model_type,m.tenant_name,"
             "v.artifact_uri,v.artifact_sha256,v.artifact_size,v.model_binary "
-            "FROM nova_meta.ml_model_aliases a "
-            "JOIN nova_meta.ml_models m ON m.model_id=a.model_id "
-            "JOIN nova_meta.ml_model_versions v ON v.model_id=a.model_id AND v.version=a.version "
+            "FROM lakespace_meta.ml_model_aliases a "
+            "JOIN lakespace_meta.ml_models m ON m.model_id=a.model_id "
+            "JOIN lakespace_meta.ml_model_versions v ON v.model_id=a.model_id AND "
+            "v.version=a.version "
             "WHERE a.alias_name=%s AND a.owner_name=%s AND a.database_name=%s "
             "AND m.tenant_name=%s AND v.status='READY'",
             (alias, owner_name, alias_scope(database_name, tenant), tenant),
@@ -555,7 +561,8 @@ class MLMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT a.alias_name,a.model_id,a.version,a.created_at,a.metadata_revision,"
-            "m.model_name FROM nova_meta.ml_model_aliases a LEFT JOIN nova_meta.ml_models m "
+            "m.model_name FROM lakespace_meta.ml_model_aliases a LEFT JOIN "
+            "lakespace_meta.ml_models m "
             "ON m.model_id=a.model_id WHERE a.owner_name=%s AND a.database_name=%s "
             "ORDER BY a.alias_name",
             (owner_name, alias_scope(database_name, tenant)),
@@ -566,7 +573,7 @@ class MLMetadataRepository:
     ) -> bool:
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.ml_model_aliases WHERE alias_name=%s AND owner_name=%s "
+            "DELETE FROM lakespace_meta.ml_model_aliases WHERE alias_name=%s AND owner_name=%s "
             "AND database_name=%s",
             (alias, self.actor.principal, alias_scope(database_name, tenant)),
         )
@@ -581,7 +588,7 @@ class MLMetadataRepository:
         """Write or replace a descriptor within its scope; another scope's id conflicts."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.ml_ephemeral_runs (run_id,scope_key,fingerprint,"
+            "INSERT INTO lakespace_meta.ml_ephemeral_runs (run_id,scope_key,fingerprint,"
             "descriptor_json,expires_epoch) VALUES (%s,%s,%s,%s,%s) "
             "ON CONFLICT (run_id) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,"
             "descriptor_json=EXCLUDED.descriptor_json,expires_epoch=EXCLUDED.expires_epoch "
@@ -594,7 +601,7 @@ class MLMetadataRepository:
     async def get_ephemeral(self, run_id: str, scope_key: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.ml_ephemeral_runs WHERE run_id=%s AND scope_key=%s "
+            "SELECT * FROM lakespace_meta.ml_ephemeral_runs WHERE run_id=%s AND scope_key=%s "
             "AND expires_epoch>extract(epoch FROM clock_timestamp())", (run_id, scope_key),
         )
 
@@ -603,7 +610,7 @@ class MLMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.ml_ephemeral_runs WHERE fingerprint=%s AND scope_key=%s "
+            "SELECT * FROM lakespace_meta.ml_ephemeral_runs WHERE fingerprint=%s AND scope_key=%s "
             "AND expires_epoch>extract(epoch FROM clock_timestamp()) "
             "ORDER BY expires_epoch DESC LIMIT 1", (fingerprint, scope_key),
         )
@@ -611,7 +618,7 @@ class MLMetadataRepository:
     async def expired_ephemeral(self, limit: int = 100) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.ml_ephemeral_runs "
+            "SELECT * FROM lakespace_meta.ml_ephemeral_runs "
             "WHERE expires_epoch<=extract(epoch FROM clock_timestamp()) "
             "ORDER BY expires_epoch LIMIT %s", (limit,),
         )
@@ -619,7 +626,7 @@ class MLMetadataRepository:
     async def delete_expired_ephemeral(self, run_id: str, scope_key: str) -> bool:
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.ml_ephemeral_runs WHERE run_id=%s AND scope_key=%s "
+            "DELETE FROM lakespace_meta.ml_ephemeral_runs WHERE run_id=%s AND scope_key=%s "
             "AND expires_epoch<=extract(epoch FROM clock_timestamp())", (run_id, scope_key),
         )
         return cursor.rowcount == 1
@@ -627,7 +634,7 @@ class MLMetadataRepository:
     async def remove_ephemeral(self, run_id: str, scope_key: str) -> bool:
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.ml_ephemeral_runs WHERE run_id=%s AND scope_key=%s",
+            "DELETE FROM lakespace_meta.ml_ephemeral_runs WHERE run_id=%s AND scope_key=%s",
             (run_id, scope_key),
         )
         return cursor.rowcount == 1
@@ -643,7 +650,7 @@ class MLMetadataRepository:
             data.get("error_message"), float(ttl_seconds),
         )
         row = await self._one(
-            "INSERT INTO nova_meta.ml_runs (run_id,task,mode,status,owner_name,tenant_name,"
+            "INSERT INTO lakespace_meta.ml_runs (run_id,task,mode,status,owner_name,tenant_name,"
             "database_name,model_id,model_version,artifact_uri,fingerprint,telemetry,"
             "error_class,error_message,expires_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
             "%s,%s,%s,clock_timestamp()+make_interval(secs => %s)) "
@@ -654,7 +661,7 @@ class MLMetadataRepository:
         if row is not None:
             return row
         row = await self._one(
-            "UPDATE nova_meta.ml_runs SET status=%s,model_id=coalesce(%s,model_id),"
+            "UPDATE lakespace_meta.ml_runs SET status=%s,model_id=coalesce(%s,model_id),"
             "model_version=coalesce(%s,model_version),artifact_uri=coalesce(%s,artifact_uri),"
             "fingerprint=coalesce(%s,fingerprint),telemetry=coalesce(%s,telemetry),"
             "error_class=%s,error_message=%s,"
@@ -668,4 +675,4 @@ class MLMetadataRepository:
 
     async def get_run(self, run_id: str) -> dict[str, Any] | None:
         await self._bound()
-        return await self._one("SELECT * FROM nova_meta.ml_runs WHERE run_id=%s", (run_id,))
+        return await self._one("SELECT * FROM lakespace_meta.ml_runs WHERE run_id=%s", (run_id,))

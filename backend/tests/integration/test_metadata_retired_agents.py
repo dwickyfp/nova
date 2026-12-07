@@ -40,7 +40,7 @@ JSON_DOCUMENT = (
 @pytest_asyncio.fixture
 async def history(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="c" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="c" * 40)
     return environment
 
 
@@ -73,7 +73,7 @@ async def records(env, table):
     async with importer(env) as connection:
         set_json_loads(lambda data: json.loads(data, parse_float=Decimal), connection)
         cursor = await connection.execute(
-            sql.SQL("SELECT * FROM nova_meta.{}").format(sql.Identifier(table.lower()))
+            sql.SQL("SELECT * FROM lakespace_meta.{}").format(sql.Identifier(table.lower()))
         )
         return [
             dict(zip([d.name for d in cursor.description], row, strict=True))
@@ -85,7 +85,7 @@ async def records(env, table):
 async def test_historical_columns_owners_ids_json_precision_and_order_survive(history, table):
     cursor = await history.admin.execute(
         "SELECT column_name,data_type,character_maximum_length,is_nullable "
-        "FROM information_schema.columns WHERE table_schema='nova_meta' AND table_name=%s",
+        "FROM information_schema.columns WHERE table_schema='lakespace_meta' AND table_name=%s",
         (table.lower(),),
     )
     actual = {row["column_name"]: row for row in await cursor.fetchall()}
@@ -121,7 +121,9 @@ async def test_import_does_not_overwrite_an_existing_historical_identity(history
     assert await records(history, table) == [expected]
 
 
-@pytest.mark.parametrize("role", (*WORKLOAD_ROLES, "nova_meta_readonly", "nova_meta_backup"))
+@pytest.mark.parametrize(
+    "role", (*WORKLOAD_ROLES, "lakespace_meta_readonly", "lakespace_meta_backup"),
+)
 async def test_historical_owner_context_does_not_grant_any_runtime_sql_access(history, role):
     async with await psycopg.AsyncConnection.connect(
         history.role_config(role).dsn, autocommit=True
@@ -134,11 +136,11 @@ async def test_historical_owner_context_does_not_grant_any_runtime_sql_access(hi
         )
         for table in TABLES:
             for statement in (
-                "SELECT * FROM nova_meta.{}",
-                "INSERT INTO nova_meta.{} DEFAULT VALUES",
-                "UPDATE nova_meta.{} SET {key}={key}",
-                "DELETE FROM nova_meta.{}",
-                "TRUNCATE nova_meta.{}",
+                "SELECT * FROM lakespace_meta.{}",
+                "INSERT INTO lakespace_meta.{} DEFAULT VALUES",
+                "UPDATE lakespace_meta.{} SET {key}={key}",
+                "DELETE FROM lakespace_meta.{}",
+                "TRUNCATE lakespace_meta.{}",
             ):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     await connection.execute(
@@ -155,14 +157,14 @@ async def test_historical_import_and_readback_require_maintenance(history, table
     async with importer(history) as connection:
         await insert(connection, table, values)
     await history.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (uuid4(),)
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (uuid4(),)
     )
     assert await records(history, table) == []
     for statement in (
-        "INSERT INTO nova_meta.{} DEFAULT VALUES",
-        "UPDATE nova_meta.{} SET {key}={key}",
-        "DELETE FROM nova_meta.{}",
-        "TRUNCATE nova_meta.{}",
+        "INSERT INTO lakespace_meta.{} DEFAULT VALUES",
+        "UPDATE lakespace_meta.{} SET {key}={key}",
+        "DELETE FROM lakespace_meta.{}",
+        "TRUNCATE lakespace_meta.{}",
     ):
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with importer(history) as connection:
@@ -187,7 +189,7 @@ async def test_json_null_is_preserved_separately_from_sql_null(history, table, c
     async with importer(history) as connection:
         await insert(connection, table, values)
         cursor = await connection.execute(
-            sql.SQL("SELECT {column} IS NULL,jsonb_typeof({column}) FROM nova_meta.{}").format(
+            sql.SQL("SELECT {column} IS NULL,jsonb_typeof({column}) FROM lakespace_meta.{}").format(
                 sql.Identifier(table.lower()), column=sql.Identifier(column)
             )
         )
@@ -203,7 +205,7 @@ async def test_json_null_is_preserved_separately_from_sql_null(history, table, c
             await insert(connection, table, second)
             cursor = await connection.execute(
                 "SELECT payload IS NULL,jsonb_typeof(payload) "
-                "FROM nova_meta.config_agent_session_events WHERE event_id=%s",
+                "FROM lakespace_meta.config_agent_session_events WHERE event_id=%s",
                 (second["event_id"],),
             )
             assert await cursor.fetchone() == (True, None)
@@ -243,7 +245,7 @@ async def test_explicit_history_import_reset_remains_available_in_maintenance(hi
     assert len(await records(history, table)) == 1
     async with importer(history) as connection:
         await connection.execute(
-            sql.SQL("TRUNCATE nova_meta.{}").format(sql.Identifier(table.lower()))
+            sql.SQL("TRUNCATE lakespace_meta.{}").format(sql.Identifier(table.lower()))
         )
     assert await records(history, table) == []
 
@@ -252,30 +254,30 @@ async def test_revision_ten_upgrade_preserves_rows_ledger_and_existing_epoch(env
     await environment.bootstrap()
     for migration in load_migrations()[:10]:
         (tmp_path / migration.name).write_text(migration.statement)
-    configuration = environment.role_config("nova_meta_migrator")
+    configuration = environment.role_config("lakespace_meta_migrator")
     await migrate(configuration, app_version="a" * 40, directory=tmp_path)
     async with importer(environment) as connection:
         await insert(connection, "CONFIG_DASHBOARDS", {"id": "original", "name": "Original 界"})
     epoch = uuid4()
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,)
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,)
     )
     with pytest.raises(MetadataSchemaMismatch):
         await migrate(configuration, app_version="b" * 40)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     result = await migrate(configuration, app_version="b" * 40)
     assert result.applied_versions == tuple(m.version for m in load_migrations()[10:])
     cursor = await environment.admin.execute(
-        "SELECT name FROM nova_meta.config_dashboards WHERE id='original'"
+        "SELECT name FROM lakespace_meta.config_dashboards WHERE id='original'"
     )
     assert (await cursor.fetchone())["name"] == "Original 界"
     cursor = await environment.admin.execute(
-        "SELECT metadata_epoch,maintenance FROM nova_meta.deployment_state"
+        "SELECT metadata_epoch,maintenance FROM lakespace_meta.deployment_state"
     )
     state = await cursor.fetchone()
     assert state["metadata_epoch"] == epoch and state["maintenance"]
     cursor = await environment.admin.execute(
-        "SELECT version,checksum FROM nova_meta.schema_migrations ORDER BY version"
+        "SELECT version,checksum FROM lakespace_meta.schema_migrations ORDER BY version"
     )
     assert [(r["version"], r["checksum"]) for r in await cursor.fetchall()] == [
         (m.version, m.checksum) for m in load_migrations()

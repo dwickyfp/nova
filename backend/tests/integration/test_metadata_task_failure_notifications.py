@@ -89,7 +89,7 @@ async def test_events_cannot_be_invented_changed_or_deleted(tasks):  # noqa: F81
         await repo.replace_notifications(GRAPH, ["#revenue"])
     async with tasks.transaction("scheduler") as (repo, _):
         await repo.create_graph_run_once({"id": "run-live", "graph_id": GRAPH})
-    insert = ("INSERT INTO nova_meta.audit_task_failure_events "
+    insert = ("INSERT INTO lakespace_meta.audit_task_failure_events "
               "(graph_run_id,graph_id,target,channel,failed_at) VALUES (%s,%s,%s,'slack',now())")
     # A run that did not fail, and a target that is not configured, are refused.
     for run_id, target in (("run-live", "#revenue"), ("run-live", "#other")):
@@ -97,8 +97,8 @@ async def test_events_cannot_be_invented_changed_or_deleted(tasks):  # noqa: F81
             async with tasks.transaction("task") as (_, conn):
                 await conn.execute(insert, (run_id, GRAPH, target))
     await failed_run(tasks, "run-2")
-    for statement in ("UPDATE nova_meta.audit_task_failure_events SET target='#x'",
-                      "DELETE FROM nova_meta.audit_task_failure_events"):
+    for statement in ("UPDATE lakespace_meta.audit_task_failure_events SET target='#x'",
+                      "DELETE FROM lakespace_meta.audit_task_failure_events"):
         for workload in ("web", "task"):
             with pytest.raises(MetadataPermissionDenied):
                 async with tasks.transaction(workload) as (_, conn):
@@ -109,11 +109,11 @@ async def test_events_cannot_be_invented_changed_or_deleted(tasks):  # noqa: F81
 
 
 async def test_maintenance_blocks_target_changes(tasks):  # noqa: F811
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with tasks.transaction() as (repo, _):
             await repo.replace_notifications(GRAPH, ["#revenue"])
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, tmp_path):  # noqa: F811
@@ -123,15 +123,15 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
     for version in range(latest, 85, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
-        "SELECT count(*) AS n FROM pg_class WHERE relnamespace='nova_meta'::regnamespace "
+        "SELECT count(*) AS n FROM pg_class WHERE relnamespace='lakespace_meta'::regnamespace "
         "AND relname IN ('config_task_notifications','audit_task_failure_events')")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \

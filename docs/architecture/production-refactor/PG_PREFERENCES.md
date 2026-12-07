@@ -1,7 +1,7 @@
 # Preference storage before cutover
 
 Revision `0002_user_preferences.sql` installs the first domain table,
-`nova_meta.config_user_preferences`. The PG repository is
+`lakespace_meta.config_user_preferences`. The PG repository is
 `backend/app/common/preferences.py`. Both are tested using the production
 bootstrap and migrator on the existing disposable PG17 fixture. Revision
 `0003_password_flag_workloads.sql` corrects grants for both SQL consumers without

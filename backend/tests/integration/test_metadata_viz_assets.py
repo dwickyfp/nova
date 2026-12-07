@@ -67,7 +67,7 @@ async def test_a_viewer_cannot_register_and_a_stranger_learns_nothing(viz):  # n
     assert refused.value.status_code == 404
     # Row security alone hides the row, even from a direct query.
     async with viz.transaction(person("mallory")) as (_, conn):
-        cursor = await conn.execute("SELECT asset_id FROM nova_meta.viz_assets")
+        cursor = await conn.execute("SELECT asset_id FROM lakespace_meta.viz_assets")
         assert await cursor.fetchall() == []
 
 
@@ -88,16 +88,17 @@ async def test_the_uploader_cannot_be_forged_and_a_row_never_changes(viz):  # no
         async with viz.transaction(person("carol")) as (_, conn):
             other = uuid4()
             await conn.execute(
-                "INSERT INTO nova_meta.viz_assets (asset_id,resource_id,object_key,media_type,"
+                "INSERT INTO lakespace_meta.viz_assets (asset_id,resource_id,object_key,media_type,"
                 "size_bytes,content_sha256,width,height,created_by) "
                 "VALUES (%s,%s,%s,'image/png',1,%s,1,1,'owner')",
                 (other, board, object_key(board, other), "b" * 64))
-    for change in ("UPDATE nova_meta.viz_assets SET width=1 WHERE asset_id=%s",
-                   "DELETE FROM nova_meta.viz_assets WHERE asset_id=%s"):
+    for change in ("UPDATE lakespace_meta.viz_assets SET width=1 WHERE asset_id=%s",
+                   "DELETE FROM lakespace_meta.viz_assets WHERE asset_id=%s"):
         with pytest.raises(MetadataPermissionDenied):
             async with viz.transaction(OWNER_SESSION) as (_, conn):
                 await conn.execute(change, (asset,))
-    rows = await viz.inspect("SELECT width FROM nova_meta.viz_assets WHERE asset_id=%s", (asset,))
+    rows = await viz.inspect("SELECT width FROM lakespace_meta.viz_assets WHERE "
+                             "asset_id=%s", (asset,))
     assert rows == [{"width": 640}]
 
 
@@ -112,7 +113,7 @@ async def test_a_key_outside_the_image_folder_or_a_wrong_type_is_refused(viz):  
         with pytest.raises(MetadataIntegrityViolation):
             async with viz.transaction(person("carol")) as (repository, _):
                 await repository.register_asset(board, asset, object_key(board, asset), refused)
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_assets") == [{"n": 0}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_assets") == [{"n": 0}]
 
 
 async def register(viz, board, picture):  # noqa: F811
@@ -134,7 +135,7 @@ async def test_a_rebuilt_svg_and_a_five_megabyte_picture_are_registered(viz):  #
 
 CHECKS = (
     "SELECT conname, convalidated, pg_get_constraintdef(oid) AS definition "
-    "FROM pg_constraint WHERE conrelid='nova_meta.viz_assets'::regclass "
+    "FROM pg_constraint WHERE conrelid='lakespace_meta.viz_assets'::regclass "
     "AND conname IN ('viz_assets_media_type_check','viz_assets_size_bytes_check') "
     "ORDER BY conname")
 
@@ -146,10 +147,11 @@ async def _revert_above_0069(migrator) -> None:
 
 
 async def test_0069_reverts_in_maintenance_keeping_its_rows_and_reapplies(viz):  # noqa: F811
-    migrator = viz.environment.role_config("nova_meta_migrator")
+    migrator = viz.environment.role_config("lakespace_meta_migrator")
     board = await shared(viz, {"carol": ["view", "edit"]})
     kept = await register(viz, board, SVG)
-    await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await viz.environment.admin.execute("UPDATE lakespace_meta.deployment_state SET "
+                                        "maintenance=true")
     await _revert_above_0069(migrator)
     assert (await revert(migrator, version=82)).schema_version == 81
     checks = await viz.inspect(CHECKS)
@@ -157,21 +159,23 @@ async def test_0069_reverts_in_maintenance_keeping_its_rows_and_reapplies(viz): 
     assert [row["convalidated"] for row in checks] == [False, False]
     assert "image/svg+xml" not in checks[0]["definition"] and "2097152" in checks[1]["definition"]
     assert await viz.inspect(
-        "SELECT media_type FROM nova_meta.viz_assets WHERE asset_id=%s", (kept["asset_id"],)
+        "SELECT media_type FROM lakespace_meta.viz_assets WHERE asset_id=%s", (kept["asset_id"],)
     ) == [{"media_type": "image/svg+xml"}]
     assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
         range(82, len(load_migrations()) + 1)
     )
     assert [row["convalidated"] for row in await viz.inspect(CHECKS)] == [True, True]
-    await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await viz.environment.admin.execute("UPDATE lakespace_meta.deployment_state SET "
+                                        "maintenance=false")
     assert (await register(viz, board, SVG))["media_type"] == "image/svg+xml"
 
 
 async def test_0069_reverts_to_validated_checks_when_nothing_needs_it(viz):  # noqa: F811
-    migrator = viz.environment.role_config("nova_meta_migrator")
+    migrator = viz.environment.role_config("lakespace_meta_migrator")
     board = await shared(viz, {"carol": ["view", "edit"]})
     await register(viz, board, PICTURE)
-    await viz.environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await viz.environment.admin.execute("UPDATE lakespace_meta.deployment_state SET "
+                                        "maintenance=true")
     await _revert_above_0069(migrator)
     assert (await revert(migrator, version=82)).schema_version == 81
     checks = await viz.inspect(CHECKS)
@@ -186,7 +190,7 @@ async def test_every_registration_is_audited_without_the_picture(viz):  # noqa: 
     board = await shared(viz, {"carol": ["view", "edit"]})
     asset, _ = await uploaded(viz, board)
     rows = await viz.inspect(
-        "SELECT action, object_name, metadata_key FROM nova_meta.audit_log "
+        "SELECT action, object_name, metadata_key FROM lakespace_meta.audit_log "
         "WHERE object_type='viz_asset'")
     assert rows == [{"action": "UPLOAD_IMAGE", "object_name": str(board), "metadata_key": {
         "asset_id": str(asset), "media_type": "image/png", "size_bytes": 1234}}]
@@ -194,7 +198,7 @@ async def test_every_registration_is_audited_without_the_picture(viz):  # noqa: 
 
 @asynccontextmanager
 async def maintenance(viz, actor):  # noqa: F811
-    db = MetadataDatabase(viz.environment.role_config("nova_meta_maintenance"))
+    db = MetadataDatabase(viz.environment.role_config("lakespace_meta_maintenance"))
     try:
         await db.open(schema_version=len(load_migrations()), metadata_epoch=viz.epoch)
         async with db.transaction(actor, read_only=True) as conn:
@@ -211,7 +215,7 @@ async def test_the_reconciler_sees_image_keys_and_nothing_else(viz):  # noqa: F8
         assert await referenced_in(conn, [held, orphan]) == {held}
     with pytest.raises(MetadataPermissionDenied):
         async with maintenance(viz, RECONCILER) as conn:
-            await conn.execute("SELECT content_sha256 FROM nova_meta.viz_assets LIMIT 1")
+            await conn.execute("SELECT content_sha256 FROM lakespace_meta.viz_assets LIMIT 1")
     other = SecurityContext("catalog-refresher", "SECURITYADMIN", principal_type="SERVICE")
     async with maintenance(viz, other) as conn:
         assert await referenced_in(conn, [held]) == set()
@@ -222,6 +226,6 @@ async def test_other_workloads_cannot_touch_images(viz):  # noqa: F811
     for workload in ("query", "task"):
         with pytest.raises(MetadataPermissionDenied):
             async with viz.transaction(person("carol"), workload=workload) as (_, conn):
-                await conn.execute("SELECT 1 FROM nova_meta.viz_assets WHERE resource_id=%s",
+                await conn.execute("SELECT 1 FROM lakespace_meta.viz_assets WHERE resource_id=%s",
                                    (board,))
 

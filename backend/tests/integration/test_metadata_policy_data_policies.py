@@ -2,8 +2,8 @@
 
 Administrators create, attach, detach and drop policies through fixed
 functions, on the web login and, as the signed-in USER, on the engine's
-login (``nova_meta_engine`` since 0080); any other role or service changes nothing. The engine's
-policy reader lists the policies and their attachments with the store
+login (``lakespace_meta_engine`` since 0080); any other role or service changes
+nothing. The engine's policy reader lists the policies and their attachments with the store
 revision. Every change bumps the revision and is audited without the
 policy's body, and the migration reverses cleanly.
 """
@@ -44,26 +44,27 @@ async def outcome(store, sql, params, **kw):  # noqa: F811
 
 
 def create(name, kind, definition, if_not_exists=False):
-    return "nova_meta.create_data_policy(%s,%s,%s,%s)", (name, kind, definition, if_not_exists)
+    return "lakespace_meta.create_data_policy(%s,%s,%s,%s)", (name, kind, definition, if_not_exists)
 
 
 def attach(table, column, kind, name, bound):
-    return ("nova_meta.attach_data_policy(%s,%s,%s,%s,%s,%s,%s)",
+    return ("lakespace_meta.attach_data_policy(%s,%s,%s,%s,%s,%s,%s)",
             ("sales", "public", table, column, kind, name, bound))
 
 
 def detach(table, column, kind, name):
-    return ("nova_meta.detach_data_policy(%s,%s,%s,%s,%s,%s)",
+    return ("lakespace_meta.detach_data_policy(%s,%s,%s,%s,%s,%s)",
             ("sales", "public", table, column, kind, name))
 
 
 def drop(name, kind):
-    return "nova_meta.drop_data_policy(%s,%s)", (name, kind)
+    return "lakespace_meta.drop_data_policy(%s,%s)", (name, kind)
 
 
 async def listed(store, actor=ADMIN, workload="web"):  # noqa: F811
     async with store.transaction(actor, workload) as connection:
-        cursor = await connection.execute("SELECT * FROM nova_meta.policy_store_data_policies()")
+        cursor = await connection.execute("SELECT * FROM "
+                                          "lakespace_meta.policy_store_data_policies()")
         return await cursor.fetchall()
 
 
@@ -71,7 +72,7 @@ async def sqlstate(store, call, actor=ADMIN, workload="engine"):  # noqa: F811
     """The SQLSTATE a call raises, read past MetadataDatabase's categories."""
     sql, params = call
     with pytest.raises(psycopg.Error) as raised:
-        async with store.environment.actor_transaction("nova_meta_" + workload, actor) as conn:
+        async with store.environment.actor_transaction("lakespace_meta_" + workload, actor) as conn:
             await conn.execute(f"SELECT {sql}", params)
     return raised.value.sqlstate
 
@@ -113,7 +114,7 @@ async def test_an_administrator_records_attaches_and_drops_policies(store):  # n
     assert await store.revision() == start + 6
 
     events = await store.inspect(
-        "SELECT action, user_name, object_name, metadata_key FROM nova_meta.audit_log "
+        "SELECT action, user_name, object_name, metadata_key FROM lakespace_meta.audit_log "
         "WHERE object_type='nova_data_policy' ORDER BY log_id")
     assert [(e["action"], e["user_name"], e["object_name"]) for e in events] == [
         ("CREATE_POLICY", "nova_admin", "sales.public.rap_orders"),
@@ -181,20 +182,21 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
 
     async def present():
         cursor = await environment.admin.execute(
-            "SELECT to_regclass('nova_meta.nova_data_policies') IS NOT NULL AND "
-            "to_regclass('nova_meta.nova_policy_attachments') IS NOT NULL AND "
-            "to_regprocedure('nova_meta.policy_store_data_policies()') IS NOT NULL AS present, "
-            "(SELECT schema_version FROM nova_meta.deployment_state) AS version")
+            "SELECT to_regclass('lakespace_meta.nova_data_policies') IS NOT NULL AND "
+            "to_regclass('lakespace_meta.nova_policy_attachments') IS NOT NULL AND "
+            "to_regprocedure('lakespace_meta.policy_store_data_policies()') IS NOT NULL AS "
+            "present, "
+            "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version")
         return await cursor.fetchone()
 
     assert await present() == {"present": True, "version": 79}
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=true",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=true",
         (str(uuid4()),))
     assert (await revert(migrator, version=79, directory=tmp_path)).schema_version == 78
     assert await present() == {"present": False, "version": 78}

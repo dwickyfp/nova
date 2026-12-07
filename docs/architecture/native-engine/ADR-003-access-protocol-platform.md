@@ -28,7 +28,7 @@
 
 ### D1: LakeSpace policy engine
 
-1. **Privilege model.** Roles, role hierarchy, users' role grants and object privileges are LakeSpace control metadata in PostgreSQL (`lakespace_control.nova_meta`). They change through the `GRANT`/`REVOKE` and role statements of the LakeSpace dialect (ADR-002 v1). Each session keeps exactly one named active role, as in today's contract. Role activation fails closed on stale or ambiguous identity.
+1. **Privilege model.** Roles, role hierarchy, users' role grants and object privileges are LakeSpace control metadata in PostgreSQL (`lakespace_control.lakespace_meta`). They change through the `GRANT`/`REVOKE` and role statements of the LakeSpace dialect (ADR-002 v1). Each session keeps exactly one named active role, as in today's contract. Role activation fails closed on stale or ambiguous identity.
 2. **Enforcement point.** The LakeSpace planner resolves every object reference and checks privileges for the active role before execution. It applies row access policies as filters and masking policies as projections inside the plan, so no path through the engine reads unfiltered or unmasked data. Unauthorized or unbindable access fails closed.
 3. **Policy form.** The ADR-002 Q5 form stays: a `CASE` on `CURRENT_ROLE()`. Its target changes from "compiled to Ranger" to "evaluated by the LakeSpace policy engine". ADR-002 is amended to point here.
 4. **Second layer.** Polaris RBAC and short-lived, scope-limited storage credentials (credential vending) limit what the engine can touch on object storage. Engine processes never hold broad storage keys.

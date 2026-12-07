@@ -40,7 +40,7 @@ the timezone of production rows.
 There are no workload, readonly or backup SQL grants on these stores. Even a
 runtime connection with valid `ACCOUNTADMIN` actor context is refused. Every
 parent and leaf enables and forces RLS. Parent import policies apply only to
-the explicit `nova_meta_owner` role while deployment maintenance is active.
+the explicit `lakespace_meta_owner` role while deployment maintenance is active.
 The migrator login must explicitly select that role in its transaction.
 
 Statement triggers require this identity and maintenance state for INSERT,

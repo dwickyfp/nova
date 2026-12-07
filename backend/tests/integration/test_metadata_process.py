@@ -26,7 +26,7 @@ pytestmark = pytest.mark.metadata_pg
 
 
 def runtime_settings(test_environment, epoch):
-    connection = conninfo_to_dict(test_environment.role_config("nova_meta_web").dsn)
+    connection = conninfo_to_dict(test_environment.role_config("lakespace_meta_web").dsn)
     return MetadataRuntimeSettings(
         host=connection["host"],
         hostaddr=connection.get("hostaddr", ""),
@@ -50,17 +50,18 @@ def runtime_settings(test_environment, epoch):
 @pytest.mark.parametrize("role", PROCESS_WORKLOADS)
 async def test_process_admits_own_login_and_observes_maintenance(environment, role):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="c" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="c" * 40)
     epoch = uuid4()
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
         (epoch,),
     )
     database = await open_process_metadata(role, settings=runtime_settings(environment, epoch))
     try:
         assert database is not None and metadata_db() is database
         assert await check_metadata(database, role) == "read_write"
-        await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET "
+                                        "maintenance=true")
         assert await check_metadata(database, role) == "read_only"
     finally:
         await close_process_metadata(database, role)
@@ -68,7 +69,7 @@ async def test_process_admits_own_login_and_observes_maintenance(environment, ro
 
 async def test_unpublished_epoch_refuses_before_pool_installation(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="c" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="c" * 40)
     with pytest.raises(MetadataSchemaMismatch):
         await open_process_metadata("web", settings=runtime_settings(environment, uuid4()))
     from app.core.metadata_db import MetadataUnavailable

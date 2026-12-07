@@ -24,7 +24,7 @@ class StageRepository:
     ) -> list[dict[str, Any]]:
         self._transaction()
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.discover_stages(%s,%s,%s,%s)",
+            "SELECT * FROM lakespace_meta.discover_stages(%s,%s,%s,%s)",
             (identity, name, database, schema),
         )
         return list(await cursor.fetchall())
@@ -32,14 +32,15 @@ class StageRepository:
     async def get(self, identity: str) -> dict[str, Any] | None:
         self._transaction()
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.config_stages WHERE id=%s AND NOT is_deleted", (identity,),
+            "SELECT * FROM lakespace_meta.config_stages WHERE id=%s AND NOT "
+            "is_deleted", (identity,),
         )
         return await cursor.fetchone()
 
     async def in_scope(self) -> list[dict[str, Any]]:
         self._transaction()
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.config_stages WHERE NOT is_deleted ORDER BY name,id"
+            "SELECT * FROM lakespace_meta.config_stages WHERE NOT is_deleted ORDER BY name,id"
         )
         return list(await cursor.fetchall())
 
@@ -48,7 +49,7 @@ class StageRepository:
     ) -> dict[str, Any]:
         self._transaction()
         cursor = await self.connection.execute(
-            "INSERT INTO nova_meta.config_stages "
+            "INSERT INTO lakespace_meta.config_stages "
             "(id,name,database_name,schema_name,storage_connection,base_prefix,namespace_kind) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *",
             (identity, data["name"], data["database_name"], data["schema_name"],
@@ -63,7 +64,7 @@ class StageRepository:
         if type(expected_revision) is not int or not 1 <= expected_revision < 2**63 - 1:
             raise ValueError("A positive stage revision is required")
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.config_stages SET is_deleted=true,"
+            "UPDATE lakespace_meta.config_stages SET is_deleted=true,"
             "metadata_revision=metadata_revision+1 "
             "WHERE id=%s AND metadata_revision=%s AND NOT is_deleted RETURNING *",
             (identity, expected_revision),

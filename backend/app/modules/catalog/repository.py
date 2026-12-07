@@ -1,13 +1,13 @@
 """Identity and property helpers shared by the catalog store.
 
-Catalog control metadata lives in PostgreSQL (``nova_meta.catalog_*``) and is
+Catalog control metadata lives in PostgreSQL (``lakespace_meta.catalog_*``) and is
 read and written only through :class:`.metadata_repository.CatalogMetadataRepository`
 in an actor-bound transaction. This module keeps the two pure helpers the
 store, the import and the derived-identity checks agree on.
 
 Rows are keyed by a hash of their natural key: primary-key values stay short
 whatever the catalog, database, or table names are, and PostgreSQL recomputes
-the same hash (``nova_meta.catalog_row_id``) to refuse a spoofed id.
+the same hash (``lakespace_meta.catalog_row_id``) to refuse a spoofed id.
 """
 
 from __future__ import annotations

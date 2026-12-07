@@ -55,10 +55,10 @@ def user(name="alice", role="ANALYST", version=1):
 @pytest_asyncio.fixture
 async def jobs(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="c" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="c" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
         (epoch,),
     )
     databases = {}
@@ -66,7 +66,7 @@ async def jobs(environment):  # noqa: F811
     @asynccontextmanager
     async def transaction(role="web", identity=None):
         if role not in databases:
-            db = MetadataDatabase(environment.role_config("nova_meta_" + role))
+            db = MetadataDatabase(environment.role_config("lakespace_meta_" + role))
             await db.open(schema_version=len(load_migrations()), metadata_epoch=epoch)
             databases[role] = db
         actor = identity or (
@@ -118,9 +118,10 @@ async def test_submission_and_outbox_are_atomic_and_dedupe_is_permanent(jobs):
             await JobRepository(connection).enqueue(spec)
             raise RuntimeError("abort owning domain transaction")
     async with jobs() as connection:
-        assert not await (await connection.execute("SELECT * FROM nova_meta.job_queue")).fetchall()
+        assert not await (await connection.execute("SELECT * FROM "
+                                                   "lakespace_meta.job_queue")).fetchall()
         assert not await (
-            await connection.execute("SELECT * FROM nova_meta.outbox_events")
+            await connection.execute("SELECT * FROM lakespace_meta.outbox_events")
         ).fetchall()
 
     async def submit():
@@ -134,14 +135,14 @@ async def test_submission_and_outbox_are_atomic_and_dedupe_is_permanent(jobs):
         await call(jobs, "enqueue", replace(spec, definition_digest="d" * 64), role="web")
     async with jobs() as connection:
         events = await (
-            await connection.execute("SELECT * FROM nova_meta.outbox_events")
+            await connection.execute("SELECT * FROM lakespace_meta.outbox_events")
         ).fetchall()
         assert len(events) == 1 and events[0]["job_id"] == first["id"]
         assert first["owner_principal"] == "alice" and first["owner_role"] == "ANALYST"
         assert first["security_context_version"] == 1 and first["principal_type"] == "USER"
         with pytest.raises(Exception) as caught:
             async with connection.transaction():
-                await connection.execute("DELETE FROM nova_meta.job_queue")
+                await connection.execute("DELETE FROM lakespace_meta.job_queue")
         assert caught.value.sqlstate == "42501"
 
 
@@ -178,7 +179,7 @@ async def test_skip_locked_does_not_wait_for_another_workers_row(jobs):
     two = await enqueue(jobs)
     async with jobs("task") as connection:
         await connection.execute(
-            "SELECT id FROM nova_meta.job_queue WHERE id=%s FOR UPDATE", (one["id"],)
+            "SELECT id FROM lakespace_meta.job_queue WHERE id=%s FOR UPDATE", (one["id"],)
         )
         async with asyncio.timeout(2):
             taken = await claim(jobs)
@@ -236,7 +237,7 @@ async def test_verified_receipt_and_completion_survive_lost_ack(jobs):
         await advance(jobs, "complete", row)
     async with jobs("task") as connection:
         receipts = await (
-            await connection.execute("SELECT * FROM nova_meta.external_effect_receipts")
+            await connection.execute("SELECT * FROM lakespace_meta.external_effect_receipts")
         ).fetchall()
         assert len(receipts) == 1 and receipts[0]["evidence_ref"] == proof.evidence_ref
 
@@ -280,7 +281,7 @@ async def test_retry_requires_proven_absence_and_preserves_prior_intent(jobs):
     assert first_intent["operation_id"] != second_intent["operation_id"]
     async with jobs("task") as connection:
         events = await (
-            await connection.execute("SELECT * FROM nova_meta.outbox_events")
+            await connection.execute("SELECT * FROM lakespace_meta.outbox_events")
         ).fetchall()
         assert len(events) == 2
 
@@ -326,7 +327,7 @@ async def test_database_rejects_pending_job_without_outbox(jobs):
     with pytest.raises(MetadataIntegrityViolation):
         async with jobs() as connection:
             await connection.execute(
-                "INSERT INTO nova_meta.job_queue "
+                "INSERT INTO lakespace_meta.job_queue "
                 "(id,queue,kind,definition_ref,definition_version,definition_digest,"
                 "idempotency_key,resource_key,external_effect) "
                 "VALUES (%s,'task','sql.execute',%s,1,%s,%s,%s,true)",
@@ -348,7 +349,7 @@ async def test_receipt_and_outcome_rollback_with_the_domain_transaction(jobs):
             raise RuntimeError("owning domain update failed")
     assert (await call(jobs, "get", row["id"]))["state"] == "VERIFYING"
     async with jobs("task") as connection:
-        cursor = await connection.execute("SELECT * FROM nova_meta.external_effect_receipts")
+        cursor = await connection.execute("SELECT * FROM lakespace_meta.external_effect_receipts")
         assert not await cursor.fetchall()
 
 
@@ -370,10 +371,10 @@ async def test_outbox_concurrent_publishers_claim_each_event_once(jobs):
 @pytest.mark.parametrize(
     "statement",
     [
-        "UPDATE nova_meta.job_queue SET definition_digest=repeat('f',64)",
-        "DELETE FROM nova_meta.external_effect_intents",
-        "TRUNCATE nova_meta.job_queue CASCADE",
-        "UPDATE nova_meta.external_effect_receipts SET result_digest=repeat('e',64)",
+        "UPDATE lakespace_meta.job_queue SET definition_digest=repeat('f',64)",
+        "DELETE FROM lakespace_meta.external_effect_intents",
+        "TRUNCATE lakespace_meta.job_queue CASCADE",
+        "UPDATE lakespace_meta.external_effect_receipts SET result_digest=repeat('e',64)",
     ],
 )
 async def test_workloads_cannot_mutate_definition_or_erase_effect_history(jobs, statement):
@@ -392,7 +393,7 @@ async def test_direct_state_jump_cannot_bypass_receipts(jobs, target):
     with pytest.raises(MetadataIntegrityViolation):
         async with jobs("task") as connection:
             await connection.execute(
-                "UPDATE nova_meta.job_queue SET state=%s,revision=revision+1 WHERE id=%s",
+                "UPDATE lakespace_meta.job_queue SET state=%s,revision=revision+1 WHERE id=%s",
                 (target, row["id"]),
             )
     assert (await call(jobs, "get", row["id"]))["state"] == "VERIFYING"
@@ -446,7 +447,7 @@ async def test_maintenance_and_transaction_lifetime_block_job_mutations(jobs, en
         )
     with pytest.raises(ValueError):
         await outbox.claim(uuid4())
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         await enqueue(jobs)
 
@@ -456,10 +457,10 @@ async def publisher(jobs, environment):  # noqa: F811
     from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
 
     cursor = await environment.admin.execute(
-        "SELECT metadata_epoch FROM nova_meta.deployment_state"
+        "SELECT metadata_epoch FROM lakespace_meta.deployment_state"
     )
     epoch = str((await cursor.fetchone())["metadata_epoch"])
-    database = MetadataDatabase(environment.role_config("nova_meta_outbox"))
+    database = MetadataDatabase(environment.role_config("lakespace_meta_outbox"))
     try:
         await database.open(schema_version=len(load_migrations()), metadata_epoch=epoch)
         install_metadata_db(database)
@@ -490,7 +491,7 @@ async def test_publisher_retries_lost_redis_ack_without_advancing_job(jobs, publ
     assert await OutboxPublisher(client).publish_batch(asyncio.Event()) == 0
     async with jobs("outbox") as connection:
         cursor = await connection.execute(
-            "SELECT published_at,lease_holder FROM nova_meta.outbox_events"
+            "SELECT published_at,lease_holder FROM lakespace_meta.outbox_events"
         )
         row = await cursor.fetchone()
         assert row["published_at"] is None and row["lease_holder"] is None
@@ -546,5 +547,5 @@ async def test_publisher_claim_unknown_commit_never_sends_before_confirmed_commi
         await outbox.OutboxPublisher(client).publish_batch(asyncio.Event())
     client.xadd.assert_not_awaited()
     async with jobs() as connection:
-        cursor = await connection.execute("SELECT attempt,state FROM nova_meta.job_queue")
+        cursor = await connection.execute("SELECT attempt,state FROM lakespace_meta.job_queue")
         assert await cursor.fetchone() == {"attempt": 0, "state": "PENDING"}

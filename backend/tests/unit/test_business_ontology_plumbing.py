@@ -75,7 +75,7 @@ async def test_save_inserts_the_next_revision(sql):
     saved = await OntologyRepository().save("domains", _domain())
     assert saved.revision == 1
     statement, params = repo.connection.execute.call_args.args
-    assert statement.startswith("INSERT INTO nova_meta.config_ontology_domains")
+    assert statement.startswith("INSERT INTO lakespace_meta.config_ontology_domains")
     assert params[:2] == ("dom_1", 1)
     assert params[3].obj["actor"] == _domain().actor.model_dump(mode="json")
     assert params[3].obj["name"] == "Finance"

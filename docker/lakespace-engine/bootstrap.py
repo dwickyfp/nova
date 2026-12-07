@@ -426,14 +426,14 @@ def stage_vendor(lake_endpoint: str) -> dict[str, Any]:
 
 
 #: The metadata login the gateway reads the policy store as (migration 0080).
-POLICY_STORE_LOGIN = "nova_meta_engine"
+POLICY_STORE_LOGIN = "lakespace_meta_engine"
 
 
 def policy_store() -> dict[str, Any]:
     """The policy store section, when the deployment gives the store's DSN.
 
     ``LAKESPACE_POLICY_STORE_DSN`` holds libpq ``key=value`` settings for the
-    ``nova_meta_engine`` login with verified TLS; ``LAKESPACE_METADATA_EPOCH``
+    ``lakespace_meta_engine`` login with verified TLS; ``LAKESPACE_METADATA_EPOCH``
     is the epoch the app serves, which the store must carry. Without the DSN
     the gateway reads no store (the development stack). Errors name the
     setting, never its value.

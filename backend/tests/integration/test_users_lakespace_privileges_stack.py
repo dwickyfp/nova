@@ -76,7 +76,7 @@ async def _config(store: Any, database: str) -> dict[str, Any]:  # noqa: F811
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-        "policy_store": {"db": store.environment.role_config("nova_meta_engine").dsn,
+        "policy_store": {"db": store.environment.role_config("lakespace_meta_engine").dsn,
                          "epoch": store.epoch, "reconcile_secs": RECONCILE_SECS},
         "databases": [{"name": database, "iceberg": iceberg}],
         # Identities only: users and their roles are in the store.

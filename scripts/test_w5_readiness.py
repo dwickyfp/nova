@@ -60,17 +60,17 @@ AUDIT = textwrap.dedent("""\
 
 INVENTORY = textwrap.dedent("""\
     source_table,target_pg_table,cutover_status
-    A,nova_meta.config_a,PG_AUTHORITY_ACTIVE
-    B,nova_meta.config_b,PG_AUTHORITY_ACTIVE
+    A,lakespace_meta.config_a,PG_AUTHORITY_ACTIVE
+    B,lakespace_meta.config_b,PG_AUTHORITY_ACTIVE
     C,,RETIRED
     """)
 
 MIGRATIONS = {
-    "0001_a.sql": "CREATE TABLE nova_meta.config_a (id int);",
+    "0001_a.sql": "CREATE TABLE lakespace_meta.config_a (id int);",
     "0002_b.sql": textwrap.dedent("""\
         DO $$ BEGIN
         FOREACH tbl IN ARRAY ARRAY['config_b','config_c'] LOOP
-            EXECUTE format($ddl$CREATE TABLE nova_meta.%I (id int)$ddl$, tbl);
+            EXECUTE format($ddl$CREATE TABLE lakespace_meta.%I (id int)$ddl$, tbl);
         END LOOP; END $$;
         """),
 }
@@ -239,7 +239,7 @@ class EvidenceTest(unittest.TestCase):
 
     def test_an_inventory_row_that_is_not_final_or_has_no_table_holds_r10_open(self):
         inventory = INVENTORY.replace("C,,RETIRED", "C,,PG_SHADOW") + \
-            "D,nova_meta.config_missing,PG_AUTHORITY_ACTIVE\n"
+            "D,lakespace_meta.config_missing,PG_AUTHORITY_ACTIVE\n"
         make_repo(self.root, extra={w5.OWNERSHIP: inventory})
         row = by_id(w5.readiness(self.root, run_compose=False)[0])["R10"]
         self.assertEqual(row.status, w5.OPEN)
@@ -257,9 +257,9 @@ class EvidenceTest(unittest.TestCase):
     def test_tables_created_directly_or_in_loops(self):
         sql = (MIGRATIONS["0001_a.sql"] + MIGRATIONS["0002_b.sql"]
                + "FOR item IN SELECT * FROM (VALUES ('config_d','x'),('config_e','y')) "
-                 "AS t(tbl,w) LOOP EXECUTE format('CREATE TABLE nova_meta.%I ()', item.tbl); "
+                 "AS t(tbl,w) LOOP EXECUTE format('CREATE TABLE lakespace_meta.%I ()', item.tbl); "
                  "END LOOP; FOREACH t IN ARRAY ARRAY['config_grant_only'] LOOP "
-                 "EXECUTE format('GRANT SELECT ON nova_meta.%I TO r', t); END LOOP;")
+                 "EXECUTE format('GRANT SELECT ON lakespace_meta.%I TO r', t); END LOOP;")
         self.assertEqual(w5.created_tables(sql),
                          {"config_a", "config_b", "config_c", "config_d", "config_e"})
 

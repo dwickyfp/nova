@@ -96,7 +96,7 @@ class ModelAliasRepository:
         if function_type is not None:
             self._validate_type(function_type)
         cursor = await self._connection.execute(
-            f"SELECT {_COLUMNS} FROM nova_meta.config_model_aliases WHERE NOT is_deleted "
+            f"SELECT {_COLUMNS} FROM lakespace_meta.config_model_aliases WHERE NOT is_deleted "
             "AND (%s::text IS NULL OR function_type=%s) ORDER BY function_type,alias_name,id",
             (function_type, function_type),
         )
@@ -106,7 +106,7 @@ class ModelAliasRepository:
         self._require_transaction()
         _text(identity, 64)
         cursor = await self._connection.execute(
-            f"SELECT {_COLUMNS} FROM nova_meta.config_model_aliases WHERE id=%s",
+            f"SELECT {_COLUMNS} FROM lakespace_meta.config_model_aliases WHERE id=%s",
             (identity,),
         )
         return await cursor.fetchone()
@@ -122,7 +122,7 @@ class ModelAliasRepository:
         self._validate_type(function_type)
         # An inactive configured default must not silently select another provider.
         cursor = await self._connection.execute(
-            f"SELECT {_COLUMNS} FROM nova_meta.config_model_aliases WHERE function_type=%s "
+            f"SELECT {_COLUMNS} FROM lakespace_meta.config_model_aliases WHERE function_type=%s "
             "AND NOT is_deleted AND (is_default IS TRUE OR is_active IS TRUE) "
             "ORDER BY (is_default IS TRUE) DESC,alias_name,id LIMIT 1",
             (function_type,),
@@ -135,7 +135,7 @@ class ModelAliasRepository:
 
     async def _lock_definition(self, definition: AliasDefinition) -> None:
         cursor = await self._connection.execute(
-            "SELECT id FROM nova_meta.config_ai_providers "
+            "SELECT id FROM lakespace_meta.config_ai_providers "
             "WHERE id=%s AND NOT is_deleted FOR UPDATE",
             (definition.provider_id,),
         )
@@ -143,7 +143,7 @@ class ModelAliasRepository:
             raise MetadataConflict()
         if definition.model_id is not None:
             cursor = await self._connection.execute(
-                "SELECT id FROM nova_meta.config_ai_models WHERE id=%s AND provider_id=%s "
+                "SELECT id FROM lakespace_meta.config_ai_models WHERE id=%s AND provider_id=%s "
                 "AND type=%s AND NOT is_deleted FOR SHARE",
                 (
                     definition.model_id,
@@ -156,7 +156,7 @@ class ModelAliasRepository:
 
     async def _existing(self, identity: str, revision: int) -> dict[str, Any]:
         cursor = await self._connection.execute(
-            f"SELECT {_COLUMNS} FROM nova_meta.config_model_aliases "
+            f"SELECT {_COLUMNS} FROM lakespace_meta.config_model_aliases "
             "WHERE id=%s AND metadata_revision=%s AND NOT is_deleted FOR UPDATE",
             (identity, revision),
         )
@@ -167,7 +167,7 @@ class ModelAliasRepository:
 
     async def _clear_default(self, function_type: str, identity: str) -> None:
         await self._connection.execute(
-            "UPDATE nova_meta.config_model_aliases SET is_default=false, "
+            "UPDATE lakespace_meta.config_model_aliases SET is_default=false, "
             "metadata_revision=metadata_revision+1 WHERE function_type=%s AND id<>%s "
             "AND is_default IS TRUE AND NOT is_deleted",
             (function_type, identity),
@@ -182,7 +182,7 @@ class ModelAliasRepository:
             if definition.is_default:
                 await self._clear_default(definition.function_type, identity)
             cursor = await self._connection.execute(
-                "INSERT INTO nova_meta.config_model_aliases (id," + ",".join(_FIELDS) + ") "
+                "INSERT INTO lakespace_meta.config_model_aliases (id," + ",".join(_FIELDS) + ") "
                 "VALUES (" + ",".join(["%s"] * (len(_FIELDS) + 1)) + ") "
                 f"ON CONFLICT (id) DO NOTHING RETURNING {_COLUMNS}",
                 (identity, *(getattr(definition, name) for name in _FIELDS)),
@@ -209,7 +209,7 @@ class ModelAliasRepository:
             if definition.is_default:
                 await self._clear_default(definition.function_type, identity)
             cursor = await self._connection.execute(
-                "UPDATE nova_meta.config_model_aliases SET "
+                "UPDATE lakespace_meta.config_model_aliases SET "
                 + ",".join(f"{name}=%s" for name in _FIELDS)
                 + f",metadata_revision=metadata_revision+1 WHERE id=%s RETURNING {_COLUMNS}",
                 (*(getattr(definition, name) for name in _FIELDS), identity),
@@ -228,7 +228,7 @@ class ModelAliasRepository:
             await self.lock_mutations()
             previous = await self._existing(identity, expected_revision)
             cursor = await self._connection.execute(
-                "UPDATE nova_meta.config_model_aliases SET is_deleted=true,is_default=false, "
+                "UPDATE lakespace_meta.config_model_aliases SET is_deleted=true,is_default=false, "
                 "is_active=false,metadata_revision=metadata_revision+1 "
                 f"WHERE id=%s RETURNING {_COLUMNS}",
                 (identity,),
@@ -237,9 +237,10 @@ class ModelAliasRepository:
             assert row is not None
             if previous["is_default"]:
                 await self._connection.execute(
-                    "UPDATE nova_meta.config_model_aliases SET is_default=true, "
+                    "UPDATE lakespace_meta.config_model_aliases SET is_default=true, "
                     "metadata_revision=metadata_revision+1 WHERE id=(SELECT id "
-                    "FROM nova_meta.config_model_aliases WHERE function_type=%s AND NOT is_deleted "
+                    "FROM lakespace_meta.config_model_aliases WHERE function_type=%s AND NOT "
+                    "is_deleted "
                     "AND is_active IS TRUE ORDER BY alias_name,id LIMIT 1)",
                     (previous["function_type"],),
                 )

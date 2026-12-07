@@ -115,7 +115,7 @@ class JobRepository:
         self._require_transaction()
         _uuid(job_id)
         cursor = await self._connection.execute(
-            "SELECT * FROM nova_meta.job_queue WHERE id=%s",
+            "SELECT * FROM lakespace_meta.job_queue WHERE id=%s",
             (job_id,),
         )
         return await cursor.fetchone()
@@ -124,7 +124,7 @@ class JobRepository:
         self._require_transaction()
         async with self._connection.transaction():
             cursor = await self._connection.execute(
-                "INSERT INTO nova_meta.job_queue "
+                "INSERT INTO lakespace_meta.job_queue "
                 "(id, queue, kind, definition_ref, definition_version, definition_digest, "
                 "idempotency_key, resource_key, external_effect) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
@@ -144,7 +144,7 @@ class JobRepository:
             row = await cursor.fetchone()
             if row is None:
                 cursor = await self._connection.execute(
-                    "SELECT * FROM nova_meta.job_queue WHERE idempotency_key=%s "
+                    "SELECT * FROM lakespace_meta.job_queue WHERE idempotency_key=%s "
                     "AND owner_principal=current_setting('nova.principal') "
                     "AND owner_role=current_setting('nova.active_role') "
                     "AND principal_type=current_setting('nova.principal_type') "
@@ -173,7 +173,7 @@ class JobRepository:
 
     async def _wake(self, row: dict[str, Any]) -> None:
         await self._connection.execute(
-            "INSERT INTO nova_meta.outbox_events (id,job_id,ready_revision) VALUES (%s,%s,%s)",
+            "INSERT INTO lakespace_meta.outbox_events (id,job_id,ready_revision) VALUES (%s,%s,%s)",
             (uuid4(), row["id"], row["revision"]),
         )
 
@@ -196,13 +196,14 @@ class JobRepository:
             _identifier(kind)
         kind_clause = " AND kind=%s" if kind is not None else ""
         cursor = await self._connection.execute(
-            "WITH due AS (SELECT id FROM nova_meta.job_queue WHERE queue=%s" + kind_clause + " AND "
-            "nova_meta.job_worker(queue) AND ((state='PENDING' "
+            "WITH due AS (SELECT id FROM lakespace_meta.job_queue WHERE "
+            "queue=%s" + kind_clause + " AND "
+            "lakespace_meta.job_worker(queue) AND ((state='PENDING' "
             "AND next_attempt_at<=clock_timestamp()) "
             "OR (state IN ('LEASED','PREPARED','SUBMITTED','VERIFYING','BLOCKED','COMMITTED') "
             "AND lease_expires_at<=clock_timestamp())) "
             "ORDER BY next_attempt_at,created_at,id FOR UPDATE SKIP LOCKED LIMIT %s) "
-            "UPDATE nova_meta.job_queue j SET "
+            "UPDATE lakespace_meta.job_queue j SET "
             "state=CASE WHEN state IN ('PENDING','LEASED') THEN 'LEASED' "
             "WHEN state='COMMITTED' THEN 'COMMITTED' ELSE 'VERIFYING' END, "
             "attempt=attempt+CASE WHEN state IN ('PENDING','LEASED') THEN 1 ELSE 0 END, "
@@ -217,9 +218,10 @@ class JobRepository:
     async def _locked(self, lease: JobLease, states: tuple[str, ...]) -> dict[str, Any]:
         self._require_transaction()
         cursor = await self._connection.execute(
-            "SELECT * FROM nova_meta.job_queue WHERE id=%s AND lease_holder=%s "
+            "SELECT * FROM lakespace_meta.job_queue WHERE id=%s AND lease_holder=%s "
             "AND lease_token=%s AND revision=%s AND state=ANY(%s) "
-            "AND lease_expires_at>clock_timestamp() AND nova_meta.job_worker(queue) FOR UPDATE",
+            "AND lease_expires_at>clock_timestamp() AND lakespace_meta.job_worker(queue) FOR "
+            "UPDATE",
             (lease.job_id, lease.holder, lease.token, lease.revision, list(states)),
         )
         row = await cursor.fetchone()
@@ -236,7 +238,7 @@ class JobRepository:
         retryable: bool = False,
     ) -> dict[str, Any]:
         cursor = await self._connection.execute(
-            "UPDATE nova_meta.job_queue SET state=%s,revision=revision+1,"
+            "UPDATE lakespace_meta.job_queue SET state=%s,revision=revision+1,"
             "error_class=%s,retryable=%s "
             "WHERE id=%s RETURNING *",
             (state, error, retryable, job_id),
@@ -252,7 +254,7 @@ class JobRepository:
         async with self._connection.transaction():
             await self._locked(lease, ("LEASED", "PREPARED", "SUBMITTED", "VERIFYING", "COMMITTED"))
             cursor = await self._connection.execute(
-                "UPDATE nova_meta.job_queue SET revision=revision+1, "
+                "UPDATE lakespace_meta.job_queue SET revision=revision+1, "
                 "lease_expires_at=clock_timestamp()+%s*interval '1 second' WHERE id=%s RETURNING *",
                 (seconds, lease.job_id),
             )
@@ -281,7 +283,7 @@ class JobRepository:
                 raise MetadataConflict()
             row = await self._state(lease.job_id, "PREPARED")
             await self._connection.execute(
-                "INSERT INTO nova_meta.external_effect_intents "
+                "INSERT INTO lakespace_meta.external_effect_intents "
                 "(job_id,attempt,operation_id,participant,request_digest) VALUES (%s,%s,%s,%s,%s)",
                 (
                     job["id"],
@@ -298,7 +300,7 @@ class JobRepository:
         _uuid(job_id)
         _integer(attempt, 2**31 - 1)
         cursor = await self._connection.execute(
-            "SELECT * FROM nova_meta.external_effect_intents WHERE job_id=%s AND attempt=%s",
+            "SELECT * FROM lakespace_meta.external_effect_intents WHERE job_id=%s AND attempt=%s",
             (job_id, attempt),
         )
         return await cursor.fetchone()
@@ -346,7 +348,7 @@ class JobRepository:
         async with self._connection.transaction():
             job = await self._locked(lease, ("VERIFYING",))
             await self._connection.execute(
-                "INSERT INTO nova_meta.external_effect_receipts "
+                "INSERT INTO lakespace_meta.external_effect_receipts "
                 "(job_id,attempt,state,evidence_ref,result_digest) VALUES (%s,%s,%s,%s,%s)",
                 (
                     job["id"],
@@ -414,11 +416,11 @@ class JobRepository:
         self._require_transaction()
         async with self._connection.transaction():
             cursor = await self._connection.execute(
-                "UPDATE nova_meta.job_queue SET state='PENDING',revision=revision+1, "
+                "UPDATE lakespace_meta.job_queue SET state='PENDING',revision=revision+1, "
                 "lease_holder=NULL,lease_expires_at=NULL,retryable=false, "
                 "next_attempt_at=clock_timestamp()+%s*interval '1 second' "
                 "WHERE id=%s AND revision=%s AND state='FAILED' AND retryable "
-                "AND nova_meta.job_worker(queue) RETURNING *",
+                "AND lakespace_meta.job_worker(queue) RETURNING *",
                 (delay_seconds, job_id, revision),
             )
             row = await cursor.fetchone()
@@ -449,11 +451,11 @@ class OutboxRepository:
         _integer(seconds, 300)
         _integer(limit, 100)
         cursor = await self._connection.execute(
-            "WITH due AS (SELECT id FROM nova_meta.outbox_events WHERE published_at IS NULL "
+            "WITH due AS (SELECT id FROM lakespace_meta.outbox_events WHERE published_at IS NULL "
             "AND next_publish_at<=clock_timestamp() "
             "AND (lease_expires_at IS NULL OR lease_expires_at<=clock_timestamp()) "
             "ORDER BY next_publish_at,created_at,id FOR UPDATE SKIP LOCKED LIMIT %s) "
-            "UPDATE nova_meta.outbox_events e SET lease_holder=%s,lease_token=lease_token+1, "
+            "UPDATE lakespace_meta.outbox_events e SET lease_holder=%s,lease_token=lease_token+1, "
             "lease_expires_at=clock_timestamp()+%s*interval '1 second', "
             "publish_attempt=publish_attempt+1 FROM due WHERE e.id=due.id RETURNING e.*",
             (limit, holder, seconds),
@@ -463,7 +465,7 @@ class OutboxRepository:
     async def delivered(self, event: dict[str, Any]) -> None:
         self._require_transaction()
         cursor = await self._connection.execute(
-            "UPDATE nova_meta.outbox_events SET published_at=clock_timestamp() "
+            "UPDATE lakespace_meta.outbox_events SET published_at=clock_timestamp() "
             "WHERE id=%s AND lease_holder=%s AND lease_token=%s "
             "AND lease_expires_at>clock_timestamp() AND published_at IS NULL RETURNING id",
             (event["id"], event["lease_holder"], event["lease_token"]),
@@ -475,7 +477,7 @@ class OutboxRepository:
         self._require_transaction()
         _integer(delay_seconds, 3600)
         cursor = await self._connection.execute(
-            "UPDATE nova_meta.outbox_events "
+            "UPDATE lakespace_meta.outbox_events "
             "SET next_publish_at=clock_timestamp()+%s*interval '1 second', "
             "lease_holder=NULL,lease_expires_at=NULL "
             "WHERE id=%s AND lease_holder=%s AND lease_token=%s "

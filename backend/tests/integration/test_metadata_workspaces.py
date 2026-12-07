@@ -42,7 +42,7 @@ class WorkspaceFixture:
     @asynccontextmanager
     async def transaction(self, user=None, *, workload="web", read_only=False, bound=True):
         user = user or session()
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             actor = SecurityContext.from_session(user)
@@ -59,10 +59,10 @@ class WorkspaceFixture:
 @pytest_asyncio.fixture
 async def workspaces(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return WorkspaceFixture(environment, epoch)
 
@@ -75,7 +75,8 @@ async def create(workspaces):
 async def audit(workspaces):
     cursor = await workspaces.environment.admin.execute(
         "SELECT metadata_table,metadata_key,metadata_revision,action,user_name,active_role "
-        "FROM nova_meta.audit_log WHERE metadata_table LIKE 'config_workspace%' ORDER BY log_id"
+        "FROM lakespace_meta.audit_log WHERE metadata_table LIKE 'config_workspace%' ORDER BY "
+        "log_id"
     )
     return await cursor.fetchall()
 
@@ -106,7 +107,9 @@ async def test_assigned_inactive_roles_share_files_without_changing_data_role(wo
     assert {e["active_role"] for e in events} == {"ANALYST"}
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(workspaces, workload):
     row = await create(workspaces)
     if workload not in READERS:
@@ -136,7 +139,7 @@ async def test_shared_editor_cannot_manage_or_raw_update(workspaces):
             with pytest.raises(MetadataPermissionDenied):
                 await call()
         cursor = await conn.execute(
-            "UPDATE nova_meta.config_workspaces SET name='Stolen',"
+            "UPDATE lakespace_meta.config_workspaces SET name='Stolen',"
             "metadata_revision=metadata_revision+1 WHERE id=%s RETURNING id", (row["id"],),
         )
         assert await cursor.fetchall() == []
@@ -176,7 +179,7 @@ async def test_revocation_tombstone_and_regrant_are_revisioned(workspaces):
         assert await repo.get(row["id"]) is None
         assert await repo.shares(row["id"]) == []
     cursor = await workspaces.environment.admin.execute(
-        "SELECT is_deleted,metadata_revision FROM nova_meta.config_workspaces WHERE id=%s",
+        "SELECT is_deleted,metadata_revision FROM lakespace_meta.config_workspaces WHERE id=%s",
         (row["id"],),
     )
     assert await cursor.fetchone() == {"is_deleted": True, "metadata_revision": 5}
@@ -189,7 +192,7 @@ async def test_failed_replacement_and_audit_roll_back_together(workspaces, monke
 
         async def fail_share(query, params=None, **kwargs):
             if isinstance(query, str) and query.startswith(
-                "INSERT INTO nova_meta.config_workspace_shares"
+                "INSERT INTO lakespace_meta.config_workspace_shares"
             ):
                 raise RuntimeError("synthetic persistence failure")
             return await original(query, params, **kwargs)
@@ -279,13 +282,13 @@ async def test_raw_revision_and_hard_delete_guards(workspaces):
     with pytest.raises(MetadataIntegrityViolation):
         async with workspaces.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_workspaces SET name='No revision' WHERE id=%s",
+                "UPDATE lakespace_meta.config_workspaces SET name='No revision' WHERE id=%s",
                 (row["id"],),
             )
     for table in ("config_workspaces", "config_workspace_shares"):
         with pytest.raises(MetadataPermissionDenied):
             async with workspaces.transaction() as (_, conn):
-                await conn.execute(psycopg.sql.SQL("DELETE FROM nova_meta.{}").format(
+                await conn.execute(psycopg.sql.SQL("DELETE FROM lakespace_meta.{}").format(
                     psycopg.sql.Identifier(table),
                 ))
     assert len(await audit(workspaces)) == 1
@@ -305,7 +308,7 @@ async def test_cancelled_scope_rolls_back_mutation_and_clears_roles(workspaces):
 async def test_maintenance_blocks_runtime_mutation(workspaces):
     row = await create(workspaces)
     await workspaces.environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET maintenance=true"
+        "UPDATE lakespace_meta.deployment_state SET maintenance=true"
     )
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with workspaces.transaction() as (repo, _):
@@ -317,28 +320,29 @@ async def test_maintenance_blocks_runtime_mutation(workspaces):
 async def test_import_preserves_opaque_identity_null_dates_and_requires_maintenance(workspaces):
     env = workspaces.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_workspaces (id,name,owner) "
+                    "INSERT INTO lakespace_meta.config_workspaces (id,name,owner) "
                     "VALUES ('legacy','N','U')"
                 )
-        await env.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await env.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspaces (id,name,owner,created_at,updated_at) "
+                "INSERT INTO lakespace_meta.config_workspaces "
+                "(id,name,owner,created_at,updated_at) "
                 "VALUES ('legacy/id','Old name','workspace-alice',NULL,NULL)"
             )
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_shares "
+                "INSERT INTO lakespace_meta.config_workspace_shares "
                 "(workspace_id,role_name,permission,granted_by,granted_at) "
                 "VALUES ('legacy/id','TEAM','view',NULL,NULL)"
             )
-        await env.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await env.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with workspaces.transaction() as (repo, _):
         row = await repo.get("legacy/id")
         assert row["created_at"] is row["updated_at"] is None

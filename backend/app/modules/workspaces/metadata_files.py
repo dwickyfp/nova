@@ -77,7 +77,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
     async def list_entries(self, namespace: str) -> list[dict[str, Any]]:
         await self._transaction()
         cursor = await self.connection.execute(
-            f"SELECT * FROM nova_meta.config_workspace_entries WHERE user_name=%s AND {_LIVE} "
+            f"SELECT * FROM lakespace_meta.config_workspace_entries WHERE user_name=%s AND {_LIVE} "
             "ORDER BY parent_path,entry_type,name", (namespace,),
         )
         return [_with_path(row) for row in await cursor.fetchall()]
@@ -85,7 +85,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
     async def get_entry(self, namespace: str, entry_id: str) -> dict[str, Any] | None:
         await self._transaction()
         cursor = await self.connection.execute(
-            f"SELECT * FROM nova_meta.config_workspace_entries WHERE id=%s AND user_name=%s "
+            f"SELECT * FROM lakespace_meta.config_workspace_entries WHERE id=%s AND user_name=%s "
             f"AND {_LIVE}", (entry_id, namespace),
         )
         row = await cursor.fetchone()
@@ -95,7 +95,8 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         """The namespace of a live entry this actor may read; ``None`` otherwise."""
         await self._transaction()
         cursor = await self.connection.execute(
-            f"SELECT user_name FROM nova_meta.config_workspace_entries WHERE id=%s AND {_LIVE}",
+            f"SELECT user_name FROM lakespace_meta.config_workspace_entries WHERE id=%s AND "
+            f"{_LIVE}",
             (entry_id,),
         )
         row = await cursor.fetchone()
@@ -111,7 +112,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
             raise ValueError("Invalid workspace entry type")
         _digest(content_sha256, required=entry_type == "file")
         cursor = await self.connection.execute(
-            "INSERT INTO nova_meta.config_workspace_entries "
+            "INSERT INTO lakespace_meta.config_workspace_entries "
             "(id,user_name,parent_path,name,entry_type,object_key,size_bytes,etag,content_sha256) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
             (str(uuid4()), namespace, _parent(parent_path), _name(name), entry_type,
@@ -126,7 +127,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
     ) -> dict[str, Any]:
         _revision(expected_revision)
         cursor = await self.connection.execute(
-            f"SELECT * FROM nova_meta.config_workspace_entries WHERE id=%s AND user_name=%s "
+            f"SELECT * FROM lakespace_meta.config_workspace_entries WHERE id=%s AND user_name=%s "
             f"AND {_LIVE} FOR UPDATE", (entry_id, namespace),
         )
         row = await cursor.fetchone()
@@ -139,7 +140,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
     async def _refuse_readable(self, namespace: str, entry_id: str) -> None:
         """A row readable but not lockable for update is a view-only share."""
         cursor = await self.connection.execute(
-            f"SELECT 1 FROM nova_meta.config_workspace_entries WHERE id=%s AND user_name=%s "
+            f"SELECT 1 FROM lakespace_meta.config_workspace_entries WHERE id=%s AND user_name=%s "
             f"AND {_LIVE}", (entry_id, namespace),
         )
         if await cursor.fetchone() is not None:
@@ -157,7 +158,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
             if entry["entry_type"] != "file":
                 raise ValueError("Only files have content")
             cursor = await self.connection.execute(
-                "UPDATE nova_meta.config_workspace_entries SET object_key=%s,size_bytes=%s,"
+                "UPDATE lakespace_meta.config_workspace_entries SET object_key=%s,size_bytes=%s,"
                 "etag=%s,content_sha256=%s,metadata_revision=metadata_revision+1 "
                 "WHERE id=%s RETURNING *",
                 (object_key, size_bytes, etag, content_sha256, entry_id),
@@ -169,7 +170,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
     async def _subtree(self, namespace: str, path: str) -> list[dict[str, Any]]:
         # Prefix comparison avoids LIKE wildcards in user-chosen names.
         cursor = await self.connection.execute(
-            f"SELECT * FROM nova_meta.config_workspace_entries WHERE user_name=%s AND {_LIVE} "
+            f"SELECT * FROM lakespace_meta.config_workspace_entries WHERE user_name=%s AND {_LIVE} "
             "AND (parent_path=%s OR left(parent_path,char_length(%s)+1)=%s||'/') "
             "ORDER BY id FOR UPDATE", (namespace, path, path, path),
         )
@@ -210,7 +211,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
                     if item["object_key"] != key:
                         moves.append((item["object_key"], key))
                 cursor = await self.connection.execute(
-                    "UPDATE nova_meta.config_workspace_entries SET parent_path=%s,name=%s,"
+                    "UPDATE lakespace_meta.config_workspace_entries SET parent_path=%s,name=%s,"
                     "object_key=%s,metadata_revision=metadata_revision+1 WHERE id=%s "
                     "RETURNING *", (target_parent, target_name, key, item["id"]),
                 )
@@ -236,13 +237,13 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
                 items += await self._subtree(namespace, entry["path"])
             ids = [item["id"] for item in items]
             cursor = await self.connection.execute(
-                "UPDATE nova_meta.config_workspace_file_versions SET is_deleted=true,"
+                "UPDATE lakespace_meta.config_workspace_file_versions SET is_deleted=true,"
                 "metadata_revision=metadata_revision+1 WHERE entry_id=ANY(%s) AND user_name=%s "
                 "AND NOT is_deleted RETURNING object_key", (ids, namespace),
             )
             keys = [row["object_key"] for row in await cursor.fetchall()]
             await self.connection.execute(
-                "UPDATE nova_meta.config_workspace_entries SET is_deleted=true,"
+                "UPDATE lakespace_meta.config_workspace_entries SET is_deleted=true,"
                 "metadata_revision=metadata_revision+1 WHERE id=ANY(%s)", (ids,),
             )
             keys += [item["object_key"] for item in items if item["object_key"]]
@@ -259,7 +260,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         """
         await self._transaction()
         await self.connection.execute(
-            "DELETE FROM nova_meta.semantic_metric_references "
+            "DELETE FROM lakespace_meta.semantic_metric_references "
             "WHERE place_kind='sql_file' AND place_id=%s", (entry_id,),
         )
         if not references:
@@ -278,7 +279,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         await self._transaction()
         cursor = await self.connection.execute(
             "SELECT id,entry_id,event_type,actor,actor_role,detail,created_at "
-            "FROM nova_meta.config_workspace_events WHERE namespace=%s "
+            "FROM lakespace_meta.config_workspace_events WHERE namespace=%s "
             "AND (%s::text IS NULL OR entry_id=%s) ORDER BY created_at DESC,id DESC LIMIT %s",
             (namespace, entry_id, entry_id, max(1, min(int(limit), 500))),
         )
@@ -291,7 +292,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         await self._transaction()
         async with self.connection.transaction():
             cursor = await self.connection.execute(
-                f"SELECT entry_type FROM nova_meta.config_workspace_entries WHERE id=%s "
+                f"SELECT entry_type FROM lakespace_meta.config_workspace_entries WHERE id=%s "
                 f"AND user_name=%s AND {_LIVE} FOR UPDATE", (entry_id, namespace),
             )
             entry = await cursor.fetchone()
@@ -302,13 +303,13 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
                 raise ValueError("Only files have versions")
             cursor = await self.connection.execute(
                 "SELECT coalesce(max(version),0)+1 AS next FROM "
-                "nova_meta.config_workspace_file_versions WHERE entry_id=%s", (entry_id,),
+                "lakespace_meta.config_workspace_file_versions WHERE entry_id=%s", (entry_id,),
             )
             row = await cursor.fetchone()
             assert row is not None
             version = int(row["next"])
             cursor = await self.connection.execute(
-                "INSERT INTO nova_meta.config_workspace_file_versions "
+                "INSERT INTO lakespace_meta.config_workspace_file_versions "
                 "(id,entry_id,user_name,version,object_key) VALUES (%s,%s,%s,%s,%s) RETURNING *",
                 (str(uuid4()), entry_id, namespace, version, object_key_for(version)),
             )
@@ -341,7 +342,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         self, namespace: str, version_id: str, assignment: str, params: tuple[Any, ...],
     ) -> dict[str, Any]:
         cursor = await self.connection.execute(
-            f"UPDATE nova_meta.config_workspace_file_versions SET {assignment},"
+            f"UPDATE lakespace_meta.config_workspace_file_versions SET {assignment},"
             "metadata_revision=metadata_revision+1 WHERE id=%s AND user_name=%s "
             "AND state='reserved' AND NOT is_deleted RETURNING *",
             (*params, version_id, namespace),
@@ -355,7 +356,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         """Reservations without a receipt, for recovery to verify against storage."""
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.config_workspace_file_versions WHERE user_name=%s "
+            "SELECT * FROM lakespace_meta.config_workspace_file_versions WHERE user_name=%s "
             "AND state='reserved' AND NOT is_deleted ORDER BY created_at,id", (namespace,),
         )
         return list(await cursor.fetchall())
@@ -370,7 +371,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         ):
             raise ValueError("Invalid version page")
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.config_workspace_file_versions WHERE entry_id=%s "
+            "SELECT * FROM lakespace_meta.config_workspace_file_versions WHERE entry_id=%s "
             "AND user_name=%s AND state='published' AND NOT is_deleted "
             "ORDER BY version DESC,id LIMIT %s OFFSET %s", (entry_id, namespace, limit, offset),
         )
@@ -382,7 +383,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
         """One published version. Unreconciled imported duplicates are a conflict."""
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.config_workspace_file_versions WHERE entry_id=%s "
+            "SELECT * FROM lakespace_meta.config_workspace_file_versions WHERE entry_id=%s "
             "AND user_name=%s AND version=%s AND state='published' AND NOT is_deleted "
             "ORDER BY id LIMIT 2", (entry_id, namespace, version),
         )

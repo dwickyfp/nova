@@ -42,18 +42,18 @@ logger = logging.getLogger(__name__)
 #: single-process `all` role serves the web surface and uses the web login.
 #: The Autopilot worker shares the automation login (see PG_QUERY_AUTOPILOT.md).
 PROCESS_WORKLOADS: Mapping[str, str] = MappingProxyType({
-    "all": "nova_meta_web",
-    "web": "nova_meta_web",
-    "query": "nova_meta_query",
-    "proxy": "nova_meta_proxy",
-    "scheduler": "nova_meta_scheduler",
-    "task": "nova_meta_task",
-    "ml": "nova_meta_ml",
-    "notebook": "nova_meta_notebook",
-    "automation": "nova_meta_automation",
-    "autopilot": "nova_meta_automation",
-    "maintenance": "nova_meta_maintenance",
-    "outbox": "nova_meta_outbox",
+    "all": "lakespace_meta_web",
+    "web": "lakespace_meta_web",
+    "query": "lakespace_meta_query",
+    "proxy": "lakespace_meta_proxy",
+    "scheduler": "lakespace_meta_scheduler",
+    "task": "lakespace_meta_task",
+    "ml": "lakespace_meta_ml",
+    "notebook": "lakespace_meta_notebook",
+    "automation": "lakespace_meta_automation",
+    "autopilot": "lakespace_meta_automation",
+    "maintenance": "lakespace_meta_maintenance",
+    "outbox": "lakespace_meta_outbox",
 })
 MAX_PASSWORD_DOCUMENT = 16384
 

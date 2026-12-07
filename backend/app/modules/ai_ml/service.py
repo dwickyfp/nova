@@ -256,7 +256,7 @@ class AIService:
             if existing is None or existing["is_deleted"]:
                 return False
             cursor = await connection.execute(
-                "SELECT 1 FROM nova_meta.config_model_aliases "
+                "SELECT 1 FROM lakespace_meta.config_model_aliases "
                 "WHERE model_id=%s AND NOT is_deleted LIMIT 1",
                 (model_id,),
             )

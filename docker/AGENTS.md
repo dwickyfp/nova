@@ -63,7 +63,7 @@ deployment acceptance result.
   separated by privilege. Do not require `.env`, an override chain or opt-in
   profiles to start required production roles. Existing development overrides
   remain development tooling.
-- Use separate services for LakeSpace PG17 `lakespace_control.nova_meta`,
+- Use separate services for LakeSpace PG17 `lakespace_control.lakespace_meta`,
   critical/cache Redis and owning workloads. Keep analytical data
   and its transactional Stream journals in StarRocks, and payloads with their
   storage owner. Do not expose metadata PG through user connection settings.

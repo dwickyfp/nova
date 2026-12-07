@@ -28,7 +28,7 @@ OPERATOR = OperatorRequest("fresh-install-test", "First start", "e" * 40)
 
 async def installed(environment):  # noqa: F811
     await environment.bootstrap()
-    config = environment.role_config("nova_meta_migrator")
+    config = environment.role_config("lakespace_meta_migrator")
     await migrate(config, app_version=OPERATOR.app_version)
     return config
 
@@ -69,10 +69,10 @@ async def test_the_journal_refuses_an_initialization_that_keeps_maintenance(
 ):
     config = await installed(environment)
     async with await psycopg.AsyncConnection.connect(config.dsn) as conn:
-        await conn.execute("SET ROLE nova_meta_owner")
+        await conn.execute("SET ROLE lakespace_meta_owner")
         with pytest.raises(psycopg.errors.CheckViolation):
             await conn.execute(
-                "INSERT INTO nova_meta.cutover_operations (operation_id, operation, "
+                "INSERT INTO lakespace_meta.cutover_operations (operation_id, operation, "
                 "outcome, operator, reason, app_version, schema_version, epoch_after, "
                 "maintenance_before, maintenance_after) "
                 "VALUES (%s,'initialize_epoch','committed','x','y',%s,1,%s,true,true)",
