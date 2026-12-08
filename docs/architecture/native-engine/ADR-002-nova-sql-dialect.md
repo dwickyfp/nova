@@ -356,7 +356,7 @@ Rules:
   Iceberg catalog, a schema one namespace and a table one Iceberg v3 table,
   so DDL goes straight to the catalog and the change is visible to the
   next statement. The gateway records each table in the engine object
-  catalog (`nova_engine.engine_objects`): the creating role as owner, the
+  catalog (`lakespace_engine.engine_objects`): the creating role as owner, the
   comment and retention, and on DROP the last metadata file, which `UNDROP`
   registers again while the table's `RETENTION` lasts (1 day without one).
   Each table gets its own location (`<schema>/<name>_<id>`), so a table

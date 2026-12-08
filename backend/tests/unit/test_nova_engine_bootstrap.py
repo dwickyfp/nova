@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 SCRIPT = Path(__file__).resolve().parents[3] / "docker/lakespace-engine/bootstrap.py"
+ENGINE_DSN = "host=lakespace-catalog-db dbname=lakespace_engine"
 
 
 @pytest.fixture
@@ -176,7 +177,7 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
-    config = bootstrap.gateway_config(principals, "host=lakespace-catalog-db dbname=nova_engine")
+    config = bootstrap.gateway_config(principals, ENGINE_DSN)
     assert config["assertion_keys"] == {"compose-1": base64.b64encode(public).decode()}
     assert private not in json.dumps(config)  # only the public half
     assert config["tls"]["cert"].endswith("tls/gateway.crt")
@@ -257,7 +258,7 @@ def test_the_gateway_makes_internal_databases_as_the_catalog_administrator(
     monkeypatch.delenv("LAKESPACE_POLARIS_MANAGEMENT_URI", raising=False)
     principals = {name: f"{name}-id:{name}-secret"
                   for name in (*bootstrap.PRINCIPALS, bootstrap.CATALOG_ADMIN)}
-    config = bootstrap.gateway_config(principals, "host=lakespace-catalog-db dbname=nova_engine")
+    config = bootstrap.gateway_config(principals, ENGINE_DSN)
     internal = config["internal_catalog"]
     assert internal["template"] == config["databases"][0]["name"]
     assert internal["admin_credential"] == (
@@ -272,7 +273,7 @@ def test_the_gateway_makes_internal_databases_as_the_catalog_administrator(
 
     del principals[bootstrap.CATALOG_ADMIN]
     assert "internal_catalog" not in bootstrap.gateway_config(
-        principals, "host=lakespace-catalog-db dbname=nova_engine")
+        principals, ENGINE_DSN)
 
 
 def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict:
@@ -289,7 +290,7 @@ def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict
     monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
-    return bootstrap.gateway_config(principals, "host=lakespace-catalog-db dbname=nova_engine")
+    return bootstrap.gateway_config(principals, ENGINE_DSN)
 
 
 def test_the_production_template_sets_every_gateway_limit(bootstrap, monkeypatch) -> None:
@@ -379,3 +380,94 @@ def test_a_store_needs_the_deployments_epoch(bootstrap, monkeypatch, epoch) -> N
         monkeypatch.setenv("LAKESPACE_METADATA_EPOCH", epoch)
     with pytest.raises(SystemExit, match="LAKESPACE_METADATA_EPOCH"):
         bootstrap.policy_store()
+
+
+# ── the engine database's names (rebrand R7b) ─────────────────────────
+
+
+class _Result:
+    def __init__(self, rows: list[tuple]) -> None:
+        self.rows = rows
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+
+class _Catalog:
+    """Answers the bootstrap's name lookups from ``names``; records the rest."""
+
+    def __init__(self, names: set[str]) -> None:
+        self.names = names
+        self.statements: list[str] = []
+
+    def execute(self, query, params=None):
+        if params and isinstance(params[0], list):
+            return _Result([(name,) for name in params[0] if name in self.names])
+        self.statements.append(repr(query))
+        return _Result([])
+
+
+def test_applied_migrations_are_read_with_the_current_names(bootstrap):
+    old = "nova_engine"  # rebrand-r7b: keep
+    migration = (f"CREATE TABLE {old}.t (id int);\n"
+                 f"REVOKE ALL ON {old}.t FROM {old}_app;\n"
+                 f"ALTER TABLE {old}.t OWNER TO {old}_owner;\n"
+                 f"-- {old}_state and x{old} stay\n")
+    assert bootstrap.current_names(migration) == (
+        "CREATE TABLE lakespace_engine.t (id int);\n"
+        "REVOKE ALL ON lakespace_engine.t FROM lakespace_engine_app;\n"
+        "ALTER TABLE lakespace_engine.t OWNER TO lakespace_engine_owner;\n"
+        f"-- {old}_state and x{old} stay\n")
+
+
+@pytest.mark.parametrize(("existing", "expected"), [
+    (set(), "lakespace_engine"),
+    ({"nova_engine"}, "nova_engine"),  # rebrand-r7b: keep
+    ({"lakespace_engine"}, "lakespace_engine"),
+    ({"nova_engine", "lakespace_engine"}, "lakespace_engine"),  # rebrand-r7b: keep
+])
+def test_a_deployment_keeps_its_engine_database(bootstrap, monkeypatch, existing, expected):
+    monkeypatch.delenv("LAKESPACE_ENGINE_DB_NAME", raising=False)
+    assert bootstrap.database_name(_Catalog(existing)) == expected
+
+
+def test_the_engine_database_setting_wins_and_must_be_a_name(bootstrap, monkeypatch):
+    monkeypatch.setenv("LAKESPACE_ENGINE_DB_NAME", "branch_engine")
+    assert bootstrap.database_name(_Catalog({"lakespace_engine"})) == "branch_engine"
+    monkeypatch.setenv("LAKESPACE_ENGINE_DB_NAME", "Bad-Name")
+    with pytest.raises(SystemExit, match="lowercase"):
+        bootstrap.database_name(_Catalog(set()))
+
+
+def test_earlier_engine_logins_are_renamed_once(bootstrap):
+    old = "nova_engine"  # rebrand-r7b: keep
+    catalog = _Catalog({f"{old}_owner", f"{old}_app"})
+    assert bootstrap.rename_legacy_logins(catalog) == [
+        "lakespace_engine_owner", "lakespace_engine_app"]
+    assert len(catalog.statements) == 2
+    assert all("RENAME TO" in s and old in s for s in catalog.statements)
+    assert bootstrap.rename_legacy_logins(_Catalog({"lakespace_engine_owner"})) == []
+
+
+def test_an_engine_login_under_both_names_is_refused(bootstrap):
+    old = "nova_engine"  # rebrand-r7b: keep
+    catalog = _Catalog({f"{old}_owner", "lakespace_engine_owner"})
+    with pytest.raises(SystemExit, match="both"):
+        bootstrap.rename_legacy_logins(catalog)
+    assert catalog.statements == []
+
+
+def test_a_fresh_engine_schema_is_not_renamed(bootstrap):
+    assert bootstrap.rename_legacy_schema(_Catalog({"lakespace_engine"})) is False
+
+
+def test_an_engine_schema_under_both_names_is_refused(bootstrap):
+    old = "nova_engine"  # rebrand-r7b: keep
+    with pytest.raises(SystemExit, match="both"):
+        bootstrap.rename_legacy_schema(_Catalog({old, "lakespace_engine"}))

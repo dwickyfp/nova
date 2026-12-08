@@ -342,8 +342,8 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     let key = format!("explicit-append/query/{id}");
     let attempt_count: i32 = pg
         .query_one(
-            "SELECT jsonb_array_length(i.body->'attempts') FROM nova_engine.write_intents i
-             JOIN nova_engine.request_idempotency k USING (txn_id) WHERE k.idempotency_key=$1",
+            "SELECT jsonb_array_length(i.body->'attempts') FROM lakespace_engine.write_intents i
+             JOIN lakespace_engine.request_idempotency k USING (txn_id) WHERE k.idempotency_key=$1",
             &[&key],
         )
         .await
@@ -455,10 +455,10 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
     let uuid = table.metadata().uuid();
     let trigger = format!("reject_receipt_{suffix}");
     pg.batch_execute(&format!(
-        "CREATE FUNCTION nova_engine.{trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
+        "CREATE FUNCTION lakespace_engine.{trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$;
-        CREATE TRIGGER {trigger} BEFORE INSERT ON nova_engine.merge_query_receipts FOR EACH ROW
-        WHEN (NEW.table_uuid = '{uuid}'::uuid) EXECUTE FUNCTION nova_engine.{trigger}()"
+        CREATE TRIGGER {trigger} BEFORE INSERT ON lakespace_engine.merge_query_receipts FOR EACH ROW
+        WHEN (NEW.table_uuid = '{uuid}'::uuid) EXECUTE FUNCTION lakespace_engine.{trigger}()"
     ))
     .await
     .unwrap();
@@ -481,13 +481,13 @@ async fn explicit_append_commits_once_and_disconnect_rolls_back() {
         .unwrap()
         .to_str()
         .unwrap();
-    let row = pg.query_one("SELECT i.state, jsonb_array_length(i.body->'attempts') FROM nova_engine.write_intents i
-            JOIN nova_engine.request_idempotency k USING (txn_id) WHERE k.idempotency_key=$1", &[&format!("explicit-append/query/{id}")]).await.unwrap();
+    let row = pg.query_one("SELECT i.state, jsonb_array_length(i.body->'attempts') FROM lakespace_engine.write_intents i
+            JOIN lakespace_engine.request_idempotency k USING (txn_id) WHERE k.idempotency_key=$1", &[&format!("explicit-append/query/{id}")]).await.unwrap();
     assert_eq!(row.get::<_, String>(0), "ABORTED");
     assert_eq!(row.get::<_, i32>(1), 0);
     assert_eq!(posts(), before_posts);
     assert_eq!(snapshot().await, settled);
-    pg.batch_execute(&format!("DROP TRIGGER {trigger} ON nova_engine.merge_query_receipts; DROP FUNCTION nova_engine.{trigger}()")).await.unwrap();
+    pg.batch_execute(&format!("DROP TRIGGER {trigger} ON lakespace_engine.merge_query_receipts; DROP FUNCTION lakespace_engine.{trigger}()")).await.unwrap();
     for t in [&other, &target] {
         query(&mut observer, &format!("DROP TABLE {t}"))
             .await

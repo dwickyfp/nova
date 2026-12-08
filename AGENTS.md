@@ -191,8 +191,11 @@ that section is updated when the redesign branch is rebased.
   IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) stay
   until the W5 cutover window. The metadata database and schema are renamed
   (`lakespace_control`, `lakespace_meta`); applied migrations keep the earlier
-  names, which the installer reads as the new ones. The engine database,
-  catalog and Polaris principals keep theirs until R7 part 2.
+  names, which the installer reads as the new ones. The engine schema and
+  logins are renamed (`lakespace_engine`, `lakespace_engine_owner`,
+  `lakespace_engine_app`) the same way; an engine database keeps the name it
+  was created with. The catalog, realm and Polaris principals keep theirs
+  until R7c.
 - CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts, per area,
   the lines that still carry a name of a finished phase in
   `.github/rebrand-guard/phases.toml`; the count and its baseline may only go

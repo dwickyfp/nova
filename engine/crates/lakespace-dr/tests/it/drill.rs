@@ -239,7 +239,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
         "-d",
         engine_db,
         "-c",
-        "BEGIN; INSERT INTO nova_engine.schema_migrations(name) VALUES ('lakespace-gateway/9999_future.sql'); ALTER TABLE nova_engine.gateway_instances RENAME TO future_instances; COMMIT",
+        "BEGIN; INSERT INTO lakespace_engine.schema_migrations(name) VALUES ('lakespace-gateway/9999_future.sql'); ALTER TABLE lakespace_engine.gateway_instances RENAME TO future_instances; COMMIT",
     ]);
     assert!(migrated.status.success());
     let dump = pg(&["pg_dump", "-U", "catalog_admin", "-Fc", "-d", engine_db]);
@@ -255,11 +255,11 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     let num_migrations = ledger.len();
     let counts = upgraded["engine_db"]["row_counts"].as_object_mut().unwrap();
     counts.insert(
-        "nova_engine.schema_migrations".into(),
+        "lakespace_engine.schema_migrations".into(),
         num_migrations.into(),
     );
-    let instances = counts.remove("nova_engine.gateway_instances").unwrap();
-    counts.insert("nova_engine.future_instances".into(), instances);
+    let instances = counts.remove("lakespace_engine.gateway_instances").unwrap();
+    counts.insert("lakespace_engine.future_instances".into(), instances);
     upgraded["engine_db"]["bytes"] = dump.stdout.len().into();
     upgraded["engine_db"]["sha256"] = digest(&dump.stdout).into();
     std::fs::write(upgraded_dir.join("engine.dump"), dump.stdout).unwrap();
@@ -396,7 +396,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     let o = owner(&stack).await;
     let instance = uuid::Uuid::now_v7().to_string();
     o.execute(
-        "INSERT INTO nova_engine.gateway_instances (instance_id, name, epoch, state)
+        "INSERT INTO lakespace_engine.gateway_instances (instance_id, name, epoch, state)
          VALUES ($1::text::uuid, $2, 1, 'running')",
         &[&instance, &format!("lakespace-dr-it-{drill}")],
     )
@@ -404,7 +404,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     .unwrap();
     let refused = lakespace_dr::checkpoint(&dr, &scope, &scratch("gate")).await;
     o.execute(
-        "DELETE FROM nova_engine.gateway_instances WHERE instance_id = $1::text::uuid",
+        "DELETE FROM lakespace_engine.gateway_instances WHERE instance_id = $1::text::uuid",
         &[&instance],
     )
     .await
@@ -675,7 +675,7 @@ async fn stream_cursor_drill(
         lakespace_dr::discard(dr, drill).await.unwrap();
         std::fs::remove_dir_all(mixed).unwrap();
     }
-    owner(stack).await.execute("DELETE FROM nova_engine.engine_objects WHERE object_id IN ($1::text::uuid, $2::text::uuid)", &[&stream.id, &table.id]).await.unwrap();
+    owner(stack).await.execute("DELETE FROM lakespace_engine.engine_objects WHERE object_id IN ($1::text::uuid, $2::text::uuid)", &[&stream.id, &table.id]).await.unwrap();
     writer.drop_table(&sink_ident).await.unwrap();
     for dir in [before, claimed, after] {
         std::fs::remove_dir_all(dir).unwrap();

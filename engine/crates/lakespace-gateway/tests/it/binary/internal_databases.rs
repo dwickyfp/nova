@@ -225,7 +225,7 @@ async fn create_database_makes_an_internal_database_its_role_builds_in() {
     tokio::spawn(connection);
     let row = pg
         .query_one(
-            "SELECT warehouse, owner_role, state FROM nova_engine.internal_databases \
+            "SELECT warehouse, owner_role, state FROM lakespace_engine.internal_databases \
              WHERE database_name = $1",
             &[&db],
         )

@@ -225,6 +225,12 @@ scope = "The control-metadata schema nova_meta and its roles nova_meta_* become 
 names = ['\bnova_meta(?![a-z0-9])']
 
 [[phases]]
+id = "R7b"
+done = true
+scope = "The engine schema nova_engine and its logins nova_engine_owner and nova_engine_app become lakespace_engine, lakespace_engine_owner and lakespace_engine_app (scripts/rebrand/r7b-engine-schema.py). Applied engine migrations keep their bytes and are applied with the old names read as the new ones; the engine bootstrap renames an existing deployment's logins and schema, and the engine database keeps the name it was created with."
+names = ['\bnova_engine(?:_owner|_app)?\b']
+
+[[phases]]
 id = "R7"
 done = false
 scope = "W5 data cutover for physical PostgreSQL identifiers, Polaris, buckets, stored object names and StarRocks retirement."

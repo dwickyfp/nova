@@ -1,4 +1,4 @@
-//! The PostgreSQL intent store (`nova_engine.write_intents`) against the
+//! The PostgreSQL intent store (`lakespace_engine.write_intents`) against the
 //! catalog stack's database, as the engine's data-only login.
 //!
 //! Every update is a compare-and-swap: a stale copy can neither overwrite a
@@ -109,17 +109,17 @@ async fn intents_are_compare_and_swap_in_postgres() {
         .unwrap();
     tokio::spawn(conn);
     for sql in [
-        "CREATE TABLE nova_engine.not_allowed (a int)",
-        "ALTER TABLE nova_engine.write_intents ADD COLUMN x int",
-        "DROP TABLE nova_engine.write_intents",
-        "DELETE FROM nova_engine.schema_migrations",
+        "CREATE TABLE lakespace_engine.not_allowed (a int)",
+        "ALTER TABLE lakespace_engine.write_intents ADD COLUMN x int",
+        "DROP TABLE lakespace_engine.write_intents",
+        "DELETE FROM lakespace_engine.schema_migrations",
         "CREATE SCHEMA not_allowed",
     ] {
         assert!(client.batch_execute(sql).await.is_err(), "allowed: {sql}");
     }
     let applied: i64 = client
         .query_one(
-            "SELECT count(*) FROM nova_engine.write_intents WHERE txn_id = $1",
+            "SELECT count(*) FROM lakespace_engine.write_intents WHERE txn_id = $1",
             &[&id],
         )
         .await

@@ -2463,7 +2463,7 @@ mod iceberg_stack {
         async fn stored(pg: &tokio_postgres::Client, name: &str) -> Vec<String> {
             pg.query(
                 "SELECT connector_type, endpoint, secret_ref, owner_role \
-                 FROM nova_engine.engine_connections WHERE connection_name = $1",
+                 FROM lakespace_engine.engine_connections WHERE connection_name = $1",
                 &[&name],
             )
             .await
@@ -2580,7 +2580,7 @@ mod iceberg_stack {
         // The table refuses a credential even when written directly.
         let direct = pg
             .execute(
-                "UPDATE nova_engine.engine_connections SET secret_ref = 'hunter2-canary' \
+                "UPDATE lakespace_engine.engine_connections SET secret_ref = 'hunter2-canary' \
                  WHERE connection_name = $1",
                 &[&name],
             )
@@ -2682,8 +2682,8 @@ mod iceberg_stack {
                 "SELECT o.object_id::text, o.object_name, o.owner_role, o.revision::text, \
                    coalesce(s.path, '-'), coalesce(s.format_type, '-'), \
                    coalesce(s.header::text, '-'), coalesce(o.comment, '-') \
-                 FROM nova_engine.engine_objects o \
-                 JOIN nova_engine.engine_stages s ON s.stage_id = o.object_id \
+                 FROM lakespace_engine.engine_objects o \
+                 JOIN lakespace_engine.engine_stages s ON s.stage_id = o.object_id \
                  WHERE o.database_name = $1 AND o.dropped_at IS NULL",
                 &[&db],
             )
@@ -2825,7 +2825,7 @@ mod iceberg_stack {
         assert!(!rows[0].starts_with(first_id), "{rows:?}");
         let retired: i64 = pg
             .query_one(
-                "SELECT count(*) FROM nova_engine.engine_objects \
+                "SELECT count(*) FROM lakespace_engine.engine_objects \
                  WHERE object_id = $1::text::uuid AND dropped_at IS NOT NULL",
                 &[&first_id],
             )
@@ -2837,7 +2837,7 @@ mod iceberg_stack {
         // The table refuses a folder that leaves the stage.
         let e = pg
             .execute(
-                "UPDATE nova_engine.engine_stages SET path = '../other' \
+                "UPDATE lakespace_engine.engine_stages SET path = '../other' \
                  WHERE stage_id = $1::text::uuid",
                 &[&rows[0].split('|').next().unwrap()],
             )
@@ -2934,8 +2934,8 @@ mod iceberg_stack {
                    o.revision::text, array_to_string(f.parameter_names, ','), \
                    array_to_string(f.parameter_types, ','), f.return_type, f.body, \
                    coalesce(o.comment, '-') \
-                 FROM nova_engine.engine_objects o \
-                 JOIN nova_engine.engine_functions f ON f.function_id = o.object_id \
+                 FROM lakespace_engine.engine_objects o \
+                 JOIN lakespace_engine.engine_functions f ON f.function_id = o.object_id \
                  WHERE o.database_name = $1 AND o.dropped_at IS NULL",
                 &[&db],
             )
@@ -3157,7 +3157,7 @@ mod iceberg_stack {
         let id_of = async |name: &str| -> (String, i64) {
             let row = pg
                 .query_one(
-                    "SELECT object_id::text, revision FROM nova_engine.engine_objects \
+                    "SELECT object_id::text, revision FROM lakespace_engine.engine_objects \
                      WHERE database_name = $1 AND object_name = $2 AND kind = 'stage' \
                        AND dropped_at IS NULL",
                     &[&db, &name],
@@ -3410,8 +3410,8 @@ mod iceberg_stack {
         let records: Vec<String> = pg
             .query(
                 "SELECT concat_ws('|', q.principal, q.role, q.state, q.error_code, q.reason) \
-                 FROM nova_engine.gateway_queries q \
-                 JOIN nova_engine.gateway_instances i USING (instance_id) \
+                 FROM lakespace_engine.gateway_queries q \
+                 JOIN lakespace_engine.gateway_instances i USING (instance_id) \
                  WHERE i.name = $1",
                 &[&db],
             )
@@ -5398,7 +5398,7 @@ mod iceberg_stack {
     async fn await_run(pg: &tokio_postgres::Client, id: &str) -> (String, Option<String>) {
         tokio::time::timeout(std::time::Duration::from_secs(45), async {
             loop {
-                let sql = "SELECT state, error_code FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid";
+                let sql = "SELECT state, error_code FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid";
                 let row = pg.query_one(sql, &[&id]).await.unwrap();
                 let state: String = row.get(0);
                 if state != "pending" && state != "running" {
@@ -5492,8 +5492,8 @@ mod iceberg_stack {
             .query_one(
                 "SELECT o.object_id::text, t.owner_principal, t.run_role, t.state, \
                         t.every_seconds, t.body[1] \
-                   FROM nova_engine.engine_objects o \
-                   JOIN nova_engine.engine_tasks t ON t.task_id = o.object_id \
+                   FROM lakespace_engine.engine_objects o \
+                   JOIN lakespace_engine.engine_tasks t ON t.task_id = o.object_id \
                   WHERE o.database_name = $1 AND o.object_name = 'feed' AND o.kind = 'pipe' \
                     AND o.dropped_at IS NULL",
                 &[&db],
@@ -5534,7 +5534,7 @@ mod iceberg_stack {
             .unwrap();
         let run: String = pg
             .query_one(
-                "SELECT run_id::text FROM nova_engine.engine_task_runs \
+                "SELECT run_id::text FROM lakespace_engine.engine_task_runs \
                   WHERE task_id = $1::text::uuid AND trigger = 'execute'",
                 &[&id],
             )
@@ -5545,7 +5545,7 @@ mod iceberg_stack {
         assert!(state != "interrupted" && state != "cancelled", "{state}");
         let who = pg
             .query_one(
-                "SELECT owner_principal, run_role, requested_by FROM nova_engine.engine_task_runs \
+                "SELECT owner_principal, run_role, requested_by FROM lakespace_engine.engine_task_runs \
                   WHERE run_id = $1::text::uuid",
                 &[&run],
             )
@@ -5682,7 +5682,7 @@ mod iceberg_stack {
         .unwrap();
         let row = pg
             .query_one(
-                "SELECT object_id::text, revision FROM nova_engine.engine_objects \
+                "SELECT object_id::text, revision FROM lakespace_engine.engine_objects \
                  WHERE database_name = $1 AND object_name = 'drop' AND kind = 'stage' \
                    AND dropped_at IS NULL",
                 &[&db],
@@ -5771,8 +5771,8 @@ mod iceberg_stack {
                 .unwrap();
             let run: String = pg
                 .query_one(
-                    "SELECT r.run_id::text FROM nova_engine.engine_task_runs r \
-                       JOIN nova_engine.engine_objects o ON o.object_id = r.task_id \
+                    "SELECT r.run_id::text FROM lakespace_engine.engine_task_runs r \
+                       JOIN lakespace_engine.engine_objects o ON o.object_id = r.task_id \
                       WHERE o.database_name = $1 AND o.object_name = 'feed' AND o.kind = 'pipe' \
                       ORDER BY r.created_at DESC, r.run_id DESC LIMIT 1",
                     &[&db],
@@ -5786,7 +5786,7 @@ mod iceberg_stack {
         assert_eq!(count(&mut mia, &piped).await, "3");
         let task_id: String = pg
             .query_one(
-                "SELECT object_id::text FROM nova_engine.engine_objects
+                "SELECT object_id::text FROM lakespace_engine.engine_objects
                  WHERE database_name=$1 AND kind='task' AND object_name='consume'",
                 &[&db],
             )
@@ -5797,7 +5797,7 @@ mod iceberg_stack {
             // Bring this task's daily occurrence due on the gateway scheduler.
             let updated = pg
                 .execute(
-                    "UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp()
+                    "UPDATE lakespace_engine.engine_tasks SET next_run_at=clock_timestamp()
                      WHERE task_id=$1::text::uuid",
                     &[&task_id],
                 )
@@ -5808,7 +5808,7 @@ mod iceberg_stack {
                 loop {
                     let run = pg
                         .query_opt(
-                            "SELECT run_id::text FROM nova_engine.engine_task_runs
+                            "SELECT run_id::text FROM lakespace_engine.engine_task_runs
                              WHERE task_id=$1::text::uuid AND trigger='schedule'
                              ORDER BY created_at, run_id OFFSET $2",
                             &[&task_id, &previous_runs],
@@ -6134,8 +6134,8 @@ mod iceberg_stack {
         // Each EXECUTE TASK is one run, and a suspended task has no other.
         let runs: i64 = pg
             .query_one(
-                "SELECT count(*) FROM nova_engine.engine_task_runs WHERE task_id=\
-                 (SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)",
+                "SELECT count(*) FROM lakespace_engine.engine_task_runs WHERE task_id=\
+                 (SELECT task_id FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid)",
                 &[&id],
             )
             .await
@@ -6168,10 +6168,10 @@ mod iceberg_stack {
             assert!(description.contains(&row.to_owned()), "{description:?}");
         }
         // Bring this fixture's one occurrence due without waiting for the next calendar day.
-        pg.execute("UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&id]).await.unwrap();
+        pg.execute("UPDATE lakespace_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&id]).await.unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(45), async {
             loop {
-                let done: bool = pg.query_one("SELECT EXISTS(SELECT 1 FROM nova_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state='succeeded')", &[&id]).await.unwrap().get(0);
+                let done: bool = pg.query_one("SELECT EXISTS(SELECT 1 FROM lakespace_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state='succeeded')", &[&id]).await.unwrap().get(0);
                 if done {
                     break;
                 }
@@ -6198,7 +6198,7 @@ mod iceberg_stack {
             .unwrap();
         let failed = run[0].split('|').next_back().unwrap();
         assert_eq!(await_run(&pg, failed).await.0, "failed");
-        let position: i32 = pg.query_one("SELECT failed_statement FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid", &[&failed]).await.unwrap().get(0);
+        let position: i32 = pg.query_one("SELECT failed_statement FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid", &[&failed]).await.unwrap().get(0);
         assert_eq!(position, 1);
 
         // Restart with the creator's recorded role revoked. The operator can
@@ -6219,10 +6219,10 @@ mod iceberg_stack {
         query(&mut operator, &format!("ALTER TASK {name} RESUME"))
             .await
             .unwrap();
-        pg.execute("UPDATE nova_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
+        pg.execute("UPDATE lakespace_engine.engine_tasks SET next_run_at=clock_timestamp() WHERE task_id=(SELECT task_id FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
         let denied = tokio::time::timeout(std::time::Duration::from_secs(45), async {
             loop {
-                let row = pg.query_opt("SELECT state, error_code FROM nova_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state NOT IN ('pending','running') AND created_at > (SELECT created_at FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
+                let row = pg.query_opt("SELECT state, error_code FROM lakespace_engine.engine_task_runs WHERE task_id=(SELECT task_id FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid) AND trigger='schedule' AND state NOT IN ('pending','running') AND created_at > (SELECT created_at FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid)", &[&failed]).await.unwrap();
                 if let Some(row) = row {
                     return (row.get::<_, String>(0), row.get::<_, Option<String>>(1));
                 }
@@ -6282,9 +6282,9 @@ mod iceberg_stack {
                 tokio::spawn(connection);
                 let status="SELECT d.lifecycle,d.visible_snapshot,r.state,r.error_code,r.target_uuid IS NOT NULL,
                            w.state,jsonb_array_length(w.body->'attempts')
-                    FROM nova_engine.engine_objects o JOIN nova_engine.engine_dynamic_tables d USING(object_id)
-                    LEFT JOIN nova_engine.engine_dynamic_refreshes r USING(object_id)
-                    LEFT JOIN nova_engine.write_intents w ON w.txn_id=r.write_txn_id
+                    FROM lakespace_engine.engine_objects o JOIN lakespace_engine.engine_dynamic_tables d USING(object_id)
+                    LEFT JOIN lakespace_engine.engine_dynamic_refreshes r USING(object_id)
+                    LEFT JOIN lakespace_engine.write_intents w ON w.txn_id=r.write_txn_id
                     WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL
                     ORDER BY r.created_at DESC LIMIT 1";
                 let last = db.query_one(status, &[&target]).await.unwrap();
@@ -6588,8 +6588,8 @@ mod iceberg_stack {
         let refresh = format!("ALTER DYNAMIC TABLE {target} REFRESH");
         let read = format!("SELECT value FROM {target} ORDER BY value");
         let receipt="SELECT r.run_id::text,r.state,r.refresh_mode,r.published_snapshot,r.source_snapshots,r.error_code,d.visible_snapshot
-            FROM nova_engine.engine_dynamic_refreshes r JOIN nova_engine.engine_objects o ON r.object_id=o.object_id
-            JOIN nova_engine.engine_dynamic_tables d ON d.object_id=o.object_id
+            FROM lakespace_engine.engine_dynamic_refreshes r JOIN lakespace_engine.engine_objects o ON r.object_id=o.object_id
+            JOIN lakespace_engine.engine_dynamic_tables d ON d.object_id=o.object_id
             WHERE o.database_name||'.'||o.schema_name||'.'||o.object_name=$1 AND o.dropped_at IS NULL
             ORDER BY r.created_at DESC,r.run_id DESC LIMIT 1";
 
@@ -6738,7 +6738,7 @@ mod iceberg_stack {
             let id = rows[0].split('|').next_back().unwrap();
             let states = tokio::time::timeout(std::time::Duration::from_secs(45),async {
                 loop {
-                    let rows = pg.query("SELECT o.object_name,r.state FROM nova_engine.engine_task_runs r JOIN nova_engine.engine_objects o ON o.object_id=r.task_id WHERE graph_run_id=$1::text::uuid ORDER BY o.object_name",&[&id]).await.unwrap();
+                    let rows = pg.query("SELECT o.object_name,r.state FROM lakespace_engine.engine_task_runs r JOIN lakespace_engine.engine_objects o ON o.object_id=r.task_id WHERE graph_run_id=$1::text::uuid ORDER BY o.object_name",&[&id]).await.unwrap();
                     let states: Vec<(String,String)> = rows.iter().map(|r|(r.get(0),r.get(1))).collect();
                     if states.len()==5 && states.iter().all(|(_,s)|s!="running" && s!="pending"){break states;}
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -6754,7 +6754,7 @@ mod iceberg_stack {
                 expected
             );
             if !fail {
-                let valid:bool=pg.query_one("SELECT bool_and(p.finished_at <= r.started_at) FROM nova_engine.engine_task_runs r JOIN nova_engine.engine_task_runs p ON p.graph_run_id=r.graph_run_id AND p.task_id=ANY(r.required_tasks) WHERE r.graph_run_id=$1::text::uuid",&[&id]).await.unwrap().get(0);
+                let valid:bool=pg.query_one("SELECT bool_and(p.finished_at <= r.started_at) FROM lakespace_engine.engine_task_runs r JOIN lakespace_engine.engine_task_runs p ON p.graph_run_id=r.graph_run_id AND p.task_id=ANY(r.required_tasks) WHERE r.graph_run_id=$1::text::uuid",&[&id]).await.unwrap().get(0);
                 assert!(valid);
             }
         }
@@ -6768,7 +6768,7 @@ mod iceberg_stack {
         await_run(pg, id).await;
         let row = pg
             .query_one(
-                "SELECT state, reason FROM nova_engine.engine_task_runs WHERE run_id=$1::text::uuid",
+                "SELECT state, reason FROM lakespace_engine.engine_task_runs WHERE run_id=$1::text::uuid",
                 &[&id],
             )
             .await
@@ -6858,8 +6858,8 @@ mod iceberg_stack {
             // was admitted.
             let apart: bool = pg
                 .query_one(
-                    "SELECT a.finished_at <= b.scheduled_at FROM nova_engine.engine_task_runs a, \
-                     nova_engine.engine_task_runs b WHERE a.run_id=$1::text::uuid AND b.run_id=$2::text::uuid",
+                    "SELECT a.finished_at <= b.scheduled_at FROM lakespace_engine.engine_task_runs a, \
+                     lakespace_engine.engine_task_runs b WHERE a.run_id=$1::text::uuid AND b.run_id=$2::text::uuid",
                     &[&first, &second],
                 )
                 .await
@@ -7518,7 +7518,7 @@ fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
         let db = engine_db().await;
         let r = db
             .query_one(
-                "SELECT state, reason FROM nova_engine.gateway_queries
+                "SELECT state, reason FROM lakespace_engine.gateway_queries
                  WHERE query_id = $1::text::uuid",
                 &[&left_open],
             )
@@ -7526,7 +7526,7 @@ fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
             .unwrap();
         let epochs = db
             .query(
-                "SELECT epoch, state FROM nova_engine.gateway_instances
+                "SELECT epoch, state FROM lakespace_engine.gateway_instances
                  WHERE name = $1 ORDER BY epoch",
                 &[&name],
             )
@@ -7563,7 +7563,7 @@ fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
         let db = engine_db().await;
         let states = db
             .query(
-                "SELECT state FROM nova_engine.gateway_instances WHERE name = $1 ORDER BY epoch",
+                "SELECT state FROM lakespace_engine.gateway_instances WHERE name = $1 ORDER BY epoch",
                 &[&name],
             )
             .await
@@ -7572,7 +7572,7 @@ fn a_restart_closes_what_a_killed_gateway_left_open_and_fences_it() {
             .map(|r| r.get(0))
             .collect();
         db.execute(
-            "DELETE FROM nova_engine.gateway_instances WHERE name = $1",
+            "DELETE FROM lakespace_engine.gateway_instances WHERE name = $1",
             &[&name],
         )
         .await

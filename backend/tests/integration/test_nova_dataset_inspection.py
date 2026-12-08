@@ -66,7 +66,7 @@ def catalog_config(directory: Path) -> dict:
         "storage": {"s3.region": "us-east-1", "s3.path-style-access": "true"},
         "engine_db": (
             f"host={values['LAKESPACE_ENGINE_DB_HOST']} port={values['LAKESPACE_ENGINE_DB_PORT']} "
-            "dbname=nova_engine user=nova_engine_app "
+            "dbname=lakespace_engine user=lakespace_engine_app "
             f"password={values['LAKESPACE_ENGINE_DB_APP_PASSWORD']}"
         ),
     }

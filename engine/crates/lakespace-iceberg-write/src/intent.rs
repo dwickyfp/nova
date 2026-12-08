@@ -6,7 +6,7 @@
 //! a lease loss) gets an error and must reload, never overwrite.
 //!
 //! Two stores share this contract. PostgreSQL ([`IntentStore::postgres`],
-//! schema `nova_engine`, NOVA-TXN-002 §5) is the durable store; the JSON-file
+//! schema `lakespace_engine`, NOVA-TXN-002 §5) is the durable store; the JSON-file
 //! store ([`IntentStore::open`]) is for single-process tests.
 
 use std::collections::BTreeMap;
@@ -558,7 +558,7 @@ fn sync_dir(dir: &Path) -> Result<()> {
     File::open(dir).and_then(|d| d.sync_all()).map_err(io)
 }
 
-/// Intents in PostgreSQL (`nova_engine.write_intents`).
+/// Intents in PostgreSQL (`lakespace_engine.write_intents`).
 #[derive(Clone)]
 pub struct PgIntentStore {
     client: crate::pg_connection::PgConnection,
@@ -598,7 +598,7 @@ impl PgIntentStore {
             .map_err(pg)?;
         Ok(Self {
             client,
-            schema: "nova_engine".into(),
+            schema: "lakespace_engine".into(),
             gate_ttl: DEFAULT_GATE_TTL,
         })
     }

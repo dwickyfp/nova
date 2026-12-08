@@ -123,7 +123,7 @@ impl Stack {
         self.env
             .get("LAKESPACE_ENGINE_DB_NAME")
             .cloned()
-            .unwrap_or_else(|| "nova_engine".into())
+            .unwrap_or_else(|| "lakespace_engine".into())
     }
 
     /// Databases a restore must never target.
@@ -131,7 +131,9 @@ impl Stack {
         vec![
             self.engine_db(),
             POLARIS_DB.into(),
-            "nova_engine".into(),
+            "lakespace_engine".into(),
+            // The engine database of a deployment from before rebrand R7b.
+            "nova_engine".into(), // rebrand-r7b: keep
             self.env
                 .get("LAKESPACE_METADATA_DATABASE")
                 .cloned()
@@ -160,7 +162,7 @@ impl Stack {
     pub(crate) async fn engine_owner(&self) -> Result<tokio_postgres::Client> {
         connect(&self.settings(
             &self.engine_db(),
-            "nova_engine_owner",
+            "lakespace_engine_owner",
             "LAKESPACE_ENGINE_DB_OWNER_PASSWORD",
         )?)
         .await

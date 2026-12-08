@@ -62,7 +62,7 @@ pub mod txn;
 pub mod values;
 
 /// The engine database migrations of this crate, by the name
-/// `catalog-stack/bootstrap.sh` records in `nova_engine.schema_migrations`
+/// `catalog-stack/bootstrap.sh` records in `lakespace_engine.schema_migrations`
 /// (`<crate>/<file>`). A drift test keeps it equal to `migrations/`.
 pub const MIGRATIONS: &[&str] = &[
     "lakespace-iceberg-write/0001_write_intents.sql",
