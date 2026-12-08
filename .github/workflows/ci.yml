@@ -621,7 +621,7 @@ jobs:
             else
               failed=$((failed+1)); echo "run $i: FAILED"; grep -E "^(E |FAILED)" "$base.out" | cut -c1-600 | head -8
             fi
-            grep -rhoE "policy store[^\"]{0,160}" "$base" 2>/dev/null | sort | uniq -c | sed "s/^/  run $i log: /"
+            grep -rhoE "TEMP-REPRO.{0,160}" "$base" 2>/dev/null | sort | uniq -c | sed "s/^/  run $i log: /"
           done
           echo "failed runs: $failed of 12"
           test "$failed" -eq 0
