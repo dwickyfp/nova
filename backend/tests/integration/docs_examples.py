@@ -3,9 +3,12 @@
 Every ``sql`` fence of a listed page is one worksheet script, run in page
 order on one session context: the pages of a section build on each other
 (the task guides start from "Prepare the task examples"). A fence whose info
-string says ``no-run`` is not run: a syntax outline, or an administrator's
-statement the example user does not run. ``fails=CODE`` expects the engine's
-error code instead of success.
+string says ``no-run`` is not run: a syntax outline, an administrator's
+statement the example user does not run, or a statement that needs a service
+the test gateway does not have (model training). ``fails=CODE`` expects the
+engine's error code instead of success, and ``waits`` runs the fence again for
+up to a minute until it succeeds (a dynamic table's first refresh, a time
+travel point the table has reached).
 
 The page list is the set of guides whose examples must run on the engine
 built from this commit (project rule: a docs example ships only after a live
@@ -22,7 +25,9 @@ CONTENT = (
     Path(__file__).resolve().parents[3] / "frontend/src/features/docs/content"
 )
 
-#: Section → (schema the examples select, pages in reading order).
+#: Section → (schema the examples select, as ``schema`` in ``lake`` or
+#: ``database.schema``; pages in reading order). A page that builds on
+#: another's tables comes after it.
 SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "sql": (
         "sql_demo",
@@ -32,8 +37,15 @@ SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
             "sql/04-changing-data.md",
             "sql/05-views-and-materialized-views.md",
             "sql/08-lakespace-sql-reference.md",
+            "sql/01-sql-workspace.md",
+            "sql/09-mysql-clients.md",
+            "sql/10-user-defined-functions.md",
+            "administration/04-backup-and-restore.md",
+            "notebooks/03-lakespace.md",
+            "ai-ml/10-machine-learning-sql.md",
         ),
     ),
+    "iceberg": ("iceberg_demo.sales", ("data/05-iceberg-catalogs.md",)),
     "tasks": (
         "task_demo",
         (
@@ -111,21 +123,46 @@ def queues_work(sql: str) -> bool:
     return bool(_QUEUES_WORK.search(sql))
 
 
-_CREATES = re.compile(
-    r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(TABLE|STREAM|STAGE|TASK|PIPE|VIEW|DYNAMIC\s+TABLE)\s+"
-    r"(?:IF\s+NOT\s+EXISTS\s+)?([\w.]+)",
+_STATEMENT = re.compile(
+    r"\bUSE\s+(?P<use>SCHEMA|DATABASE)\s+(?P<used>[\w.]+)"
+    r"|\bCREATE\s+(?:OR\s+REPLACE\s+)?"
+    r"(?P<kind>DATABASE|SCHEMA|TABLE|STREAM|STAGE|TASK|PIPE|VIEW|DYNAMIC\s+TABLE|FUNCTION)\s+"
+    r"(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>[\w.]+)"
+    r"|\bALTER\s+(?P<renamed>TABLE|VIEW)\s+[\w.]+\s+RENAME\s+TO\s+(?P<target>[\w.]+)",
     re.I,
 )
-_RENAMES = re.compile(r"\bALTER\s+(TABLE|VIEW)\s+[\w.]+\s+RENAME\s+TO\s+([\w.]+)", re.I)
 
 
-def created_objects(sql: str, schema: str) -> list[tuple[str, str]]:
-    """``(kind, lake.<schema>.<name>)`` of each table, view, dynamic table,
-    stream, stage, task and pipe a script creates or renames a table to.
-    ``kind`` is lowercase with ``_`` for a space (``dynamic_table``)."""
+def section_scope(section: str) -> tuple[str, str]:
+    """``(database, schema)`` a section's examples select: its schema is
+    ``schema`` in ``lake`` or ``database.schema``."""
+    qualified = SECTIONS[section][0].lower()
+    database, _, schema = qualified.rpartition(".")
+    return database or "lake", schema
+
+
+def created_objects(sql: str, database: str, schema: str) -> list[tuple[str, str]]:
+    """``(kind, name)`` of each database, schema, table, view, dynamic table,
+    stream, stage, task, pipe and function a script creates, or renames a
+    table or view to, read in order from the current ``database.schema``
+    (``USE`` in the script moves it). Names are fully qualified and lower
+    case; ``kind`` is lowercase with ``_`` for a space (``dynamic_table``)."""
     found = []
-    for kind, name in _CREATES.findall(sql) + _RENAMES.findall(sql):
-        kind = "_".join(kind.split())
-        parts = name.lower().split(".")
-        found.append((kind.lower(), ".".join((["lake", schema, *parts])[-3:])))
+    current = [database.lower(), schema.lower()]
+    for match in _STATEMENT.finditer(sql):
+        if match["use"]:
+            parts = match["used"].lower().split(".")
+            if match["use"].upper() == "DATABASE":
+                current = [parts[-1], "public"]
+            else:
+                current = [*current[: 2 - len(parts)], *parts][-2:]
+            continue
+        kind = "_".join((match["kind"] or match["renamed"]).lower().split())
+        parts = (match["name"] or match["target"]).lower().split(".")
+        if kind == "database":
+            found.append((kind, parts[-1]))
+        elif kind == "schema":
+            found.append((kind, ".".join([current[0], *parts][-2:])))
+        else:
+            found.append((kind, ".".join([*current, *parts][-3:])))
     return found
