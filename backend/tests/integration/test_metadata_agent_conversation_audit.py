@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.assistant.metadata_repository import AssistantMetadataRepository
 from tests.integration.test_metadata_agents import agents, runtime_registry  # noqa: F401
@@ -204,7 +204,7 @@ async def test_each_open_of_another_persons_conversation_is_audited(agents, runt
 
 def test_rollback_reverses_the_migration():
     [migration] = [m for m in load_migrations() if m.name.startswith("0094_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in (
         "agent_conversation_list",
         "agent_conversation_messages",

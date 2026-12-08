@@ -69,7 +69,8 @@ keeps function bodies, row policies and views as text, so the installer
 rewrites the ones that name the old schema or a role. If the earlier name is
 still in a function, policy, view, constraint, default, trigger or comment
 afterwards, it refuses and rolls everything back. The upgraded catalog matches
-a fresh install. The ledger, epoch, data and passwords stay as they were.
+a fresh install, except that PostgreSQL prints a rewritten row policy in its
+normalized form, which means the same. The ledger, epoch, data and passwords stay as they were.
 The earlier release cannot run against the renamed roles, so rolling back the
 release after this upgrade needs a restore from backup.
 

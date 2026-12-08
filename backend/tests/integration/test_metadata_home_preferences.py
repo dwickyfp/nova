@@ -11,7 +11,7 @@ import pytest_asyncio
 from app.common.preferences import PreferenceChange
 from app.core.metadata_db import MetadataPermissionDenied, MetadataSchemaMismatch
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_workspace_files import Files
 from tests.integration.test_metadata_workspace_people import _Preferences
@@ -110,7 +110,7 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
 def test_the_reversal_restores_the_0068_allowlist():
     [migration] = [m for m in load_migrations() if m.name.startswith("0083_")]
     [previous] = [m for m in load_migrations() if m.name.startswith("0081_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
 
     def allowlist(sql: str) -> str:
         match = re.search(

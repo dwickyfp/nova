@@ -7,7 +7,7 @@ import re
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_agents import agents  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -99,7 +99,7 @@ async def test_deleting_a_skill_removes_its_sharing(agents):  # noqa: F811
 
 def test_the_reversal_drops_exactly_what_0077_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0090_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("config_skill_roles", "skill_role_guard", "config_agent_skills_share_check",
                  "config_agent_skills_read"):
         assert re.search(rf"\b{name}\b", migration.statement)

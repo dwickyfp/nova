@@ -13,7 +13,7 @@ from app.core.metadata_db import (
     MetadataOperationFailed,
     MetadataPermissionDenied,
 )
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_agents import agents, create_agent  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -150,7 +150,7 @@ async def test_tool_use_is_counted_for_admins_only(agents):  # noqa: F811
 
 def test_the_reversal_drops_exactly_what_0078_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0091_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("agent_usage_detail", "config_tool_policies", "tool_policy_guard",
                  "tool_usage_stats", "config_agents_tool_stats",
                  "config_assistant_messages_tool_stats", "config_agents_usage_detail",

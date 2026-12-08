@@ -23,7 +23,7 @@ from app.core.metadata_db import (
     MetadataTimeout,
 )
 from app.core.metadata_migrations import migrate
-from app.core.metadata_schema import load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
 from app.modules.access_control.security_context import SecurityContext
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -517,7 +517,9 @@ async def test_password_policy_upgrade_preserves_existing_preference_rows(enviro
     await environment.bootstrap()
     for revision in load_migrations():
         if revision.version <= 2:
-            (tmp_path / revision.name).write_text(revision.statement)
+            (tmp_path / revision.name).write_bytes(
+                (MIGRATION_DIRECTORY / revision.name).read_bytes(),
+            )
     result = await migrate(
         environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
         directory=tmp_path,

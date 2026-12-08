@@ -12,7 +12,7 @@ from app.core.metadata_db import (
     MetadataPermissionDenied,
 )
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_intelligence import Intelligence, iq  # noqa: F401
 
@@ -90,7 +90,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 def test_the_reversal_drops_exactly_what_0074_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0087_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("asked_via", "asked_via_id", "audit_semantic_query_usage_asked_via_id"):
         assert re.search(rf"\b{name}\b", migration.statement)
         assert re.search(rf"\b{name}\b", reversal)

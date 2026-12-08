@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_intelligence import Intelligence, create_view, iq  # noqa: F401
 
@@ -72,7 +72,7 @@ async def test_the_setting_opens_nothing_and_only_the_web_process_counts(iq):  #
 
 def test_rollback_reverses_the_migration():
     [migration] = [m for m in load_migrations() if m.name.startswith("0095_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("semantic_view_query_counts", "semantic_view_counted",
                  "audit_semantic_query_usage_view_counts", "config_semantic_views_query_counts"):
         assert name in migration.statement and name in reversal

@@ -33,7 +33,7 @@ from app.core.metadata_db import (
     MetadataPermissionDenied,
 )
 from app.core.metadata_migrations import migrate
-from app.core.metadata_schema import load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.intelligence.metadata_repository import IntelligenceMetadataRepository
 from app.modules.viz import document_service
@@ -1006,7 +1006,7 @@ async def test_dependency_upgrade_backfills_exact_revision_pins(
     await environment.bootstrap()
     previous = tuple(m for m in load_migrations() if m.version <= 49)
     for migration in previous:
-        (tmp_path / migration.name).write_text(migration.statement)
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
     await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
                   directory=tmp_path)
     epoch = str(uuid4())
@@ -1047,7 +1047,7 @@ async def test_canvas_upgrade_keeps_schema_2_revisions_and_reads_them_as_canvas(
     await environment.bootstrap()
     previous = tuple(m for m in load_migrations() if m.version <= 62)
     for migration in previous:
-        (tmp_path / migration.name).write_text(migration.statement)
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
     await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
                   directory=tmp_path)
     epoch = str(uuid4())
@@ -1103,7 +1103,7 @@ async def test_dashboard_dataset_dependency_upgrade_from_51_preserves_history(
     await environment.bootstrap()
     previous = tuple(m for m in load_migrations() if m.version <= 51)
     for migration in previous:
-        (tmp_path / migration.name).write_text(migration.statement)
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
     await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
                   directory=tmp_path)
     epoch = str(uuid4())

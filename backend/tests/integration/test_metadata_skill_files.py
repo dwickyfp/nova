@@ -8,7 +8,7 @@ import pytest
 
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from tests.integration.test_metadata_agents import Agents, agents, create_agent  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -141,7 +141,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 def test_the_reversal_drops_exactly_what_0072_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0085_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("config_skill_files", "skill_file_guard"):
         assert re.search(rf"\b{name}\b", migration.statement)
         assert re.search(rf"\b{name}\b", reversal)

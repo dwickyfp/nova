@@ -10,7 +10,7 @@ import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from app.modules.catalog.repository import row_id
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_catalog import Catalogs, catalogs  # noqa: F401
@@ -105,7 +105,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 def test_the_reversal_drops_exactly_what_0071_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0084_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("catalog_annotations_classified_at", "classified_at"):
         assert re.search(rf"\b{name}\b", migration.statement)
         assert re.search(rf"\b{name}\b", reversal)

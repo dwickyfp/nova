@@ -17,7 +17,7 @@ from app.core.metadata_db import (
     MetadataReadOnlyMaintenance,
 )
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_tasks import Tasks, tasks  # noqa: F401
 
@@ -144,7 +144,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 def test_the_reversal_drops_exactly_what_0073_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0086_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("config_task_notifications", "audit_task_failure_events",
                  "task_notification_guard", "task_run_failure_events",
                  "config_task_graph_runs_failure_events"):

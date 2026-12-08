@@ -17,7 +17,7 @@ from app.core.metadata_bootstrap import WORKLOAD_ROLES
 from app.core.metadata_db import METADATA_DEPLOYMENT_LOCK, MetadataSchemaMismatch
 from app.core.metadata_import import ImportColumn, target_type
 from app.core.metadata_migrations import migrate
-from app.core.metadata_schema import load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_retained_legacy import (
     SOURCE,
@@ -253,7 +253,7 @@ async def test_explicit_history_import_reset_remains_available_in_maintenance(hi
 async def test_revision_ten_upgrade_preserves_rows_ledger_and_existing_epoch(environment, tmp_path):  # noqa: F811
     await environment.bootstrap()
     for migration in load_migrations()[:10]:
-        (tmp_path / migration.name).write_text(migration.statement)
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
     configuration = environment.role_config("lakespace_meta_migrator")
     await migrate(configuration, app_version="a" * 40, directory=tmp_path)
     async with importer(environment) as connection:

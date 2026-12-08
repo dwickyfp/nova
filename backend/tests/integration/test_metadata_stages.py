@@ -23,7 +23,7 @@ from app.core.metadata_db import (
     MetadataReadOnlyMaintenance,
 )
 from app.core.metadata_migrations import migrate
-from app.core.metadata_schema import load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.access_control.service import access_control_service
 from app.modules.stages import metadata_service as module
@@ -650,7 +650,7 @@ async def test_names_are_exact_case_and_sql_filters_are_parameterized(stages):
 async def test_revision_eleven_upgrade_preserves_history_and_epoch(environment, tmp_path):  # noqa: F811
     await environment.bootstrap()
     for migration in load_migrations()[:11]:
-        (tmp_path / migration.name).write_text(migration.statement)
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
     config = environment.role_config("lakespace_meta_migrator")
     await migrate(config, app_version="a" * 40, directory=tmp_path)
     async with await psycopg.AsyncConnection.connect(config.dsn) as connection:

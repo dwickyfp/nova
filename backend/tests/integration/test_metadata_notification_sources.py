@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from app.common.preferences import PreferenceChange
 from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from app.modules.navigation import service as navigation
 from app.modules.notifications import service
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -208,7 +208,7 @@ async def test_the_sidebar_layout_is_the_callers_own(files):  # noqa: F811
 def test_the_reversal_restores_the_0075_allowlist():
     [migration] = [m for m in load_migrations() if m.name.startswith("0092_")]
     [previous] = [m for m in load_migrations() if m.name.startswith("0088_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
 
     def allowlist(sql: str) -> str:
         match = re.search(

@@ -16,7 +16,7 @@ from app.core.metadata_db import (
     MetadataSchemaMismatch,
 )
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from app.modules.workspaces.metadata_sharing import WorkspaceSharingRepository
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_workspace_files import Files, create_file, key
@@ -351,7 +351,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 def test_the_reversal_restores_every_function_the_migration_replaces():
     [migration] = [m for m in load_migrations() if m.name.startswith("0081_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     replaced = set(re.findall(
         r"CREATE OR REPLACE FUNCTION (lakespace_meta\.[a-z_]+)", migration.statement))
     restored = set(re.findall(

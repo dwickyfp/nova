@@ -331,7 +331,8 @@ async def test_ordinary_cli_verifies_without_secret_output(environment):
     assert process.returncode == 0, "Bootstrap CLI failed; output withheld for credential safety"
     assert json.loads(stdout) == {
         "status": "IDENTITIES_VERIFIED", "created": True,
-        "login_count": 16, "added_logins": [], "metadata_epoch_published": False,
+        "login_count": 16, "added_logins": [], "renamed_roles": [],
+        "metadata_epoch_published": False,
     }
 
 
@@ -561,6 +562,31 @@ async def catalog(admin, schema):
 CURRENT_NAME = re.compile(r"\blakespace_meta(?![a-z0-9])")
 
 
+async def rewrite_policies(admin, schema, name):
+    """Re-create each row policy in ``schema`` that names the current schema
+    or a role, with that name as ``name``. PostgreSQL prints a policy it reads
+    back in a normalized form (an array of casts becomes a cast array), so a
+    fresh install's policies go through this once, as the upgrade's do."""
+    cursor = await admin.execute(
+        "SELECT p.polname, c.relname, pg_get_expr(p.polqual, p.polrelid) AS qual, "
+        "pg_get_expr(p.polwithcheck, p.polrelid) AS checks FROM pg_policy p "
+        "JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = %s::regnamespace",
+        (schema,),
+    )
+    for row in await cursor.fetchall():
+        texts = (("USING", row["qual"]), ("WITH CHECK", row["checks"]))
+        if not any(text and CURRENT_NAME.search(text) for _, text in texts):
+            continue
+        clauses = [
+            f"{keyword} ({CURRENT_NAME.sub(name, text)})"
+            for keyword, text in texts if text is not None
+        ]
+        await admin.execute(sql.SQL("ALTER POLICY {} ON {}.{} ").format(
+            sql.Identifier(row["polname"]), sql.Identifier(schema),
+            sql.Identifier(row["relname"]),
+        ) + sql.SQL(" ".join(clauses)), prepare=False)
+
+
 async def make_legacy(admin):
     """Give a fresh install the names an older release gave it: the schema,
     the roles and every name in the SQL PostgreSQL stores as text."""
@@ -581,22 +607,7 @@ async def make_legacy(admin):
             await admin.execute(
                 CURRENT_NAME.sub(LEGACY_SCHEMA, row["definition"]), prepare=False,
             )
-    cursor = await admin.execute(
-        "SELECT p.polname, c.relname, pg_get_expr(p.polqual, p.polrelid) AS qual, "
-        "pg_get_expr(p.polwithcheck, p.polrelid) AS checks FROM pg_policy p "
-        "JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = %s::regnamespace",
-        (LEGACY_SCHEMA,),
-    )
-    for row in await cursor.fetchall():
-        clauses = [
-            f"{keyword} ({CURRENT_NAME.sub(LEGACY_SCHEMA, text)})"
-            for keyword, text in (("USING", row["qual"]), ("WITH CHECK", row["checks"]))
-            if text is not None
-        ]
-        await admin.execute(sql.SQL("ALTER POLICY {} ON {}.{} ").format(
-            sql.Identifier(row["polname"]), sql.Identifier(LEGACY_SCHEMA),
-            sql.Identifier(row["relname"]),
-        ) + sql.SQL(" ".join(clauses)), prepare=False)
+    await rewrite_policies(admin, LEGACY_SCHEMA, LEGACY_SCHEMA)
     cursor = await admin.execute(
         "SELECT count(*) AS n FROM pg_proc WHERE pronamespace = %s::regnamespace "
         "AND pg_get_functiondef(oid) ~ %s", (LEGACY_SCHEMA, pattern),
@@ -637,6 +648,7 @@ async def test_a_legacy_deployment_upgrades_to_the_catalog_of_a_fresh_install(en
         "UPDATE lakespace_meta.deployment_state SET maintenance=false, "
         "metadata_epoch=gen_random_uuid()"
     )
+    await rewrite_policies(env.admin, METADATA_SCHEMA, METADATA_SCHEMA)
     fresh = await catalog(env.admin, METADATA_SCHEMA)
     assert fresh["functions"] and fresh["policies"] and fresh["roles"]
     cursor = await env.admin.execute(

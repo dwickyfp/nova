@@ -6,7 +6,7 @@ import psycopg
 import pytest
 
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.intelligence.metadata_repository import IntelligenceMetadataRepository
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -58,7 +58,7 @@ async def test_the_author_cannot_be_chosen_and_nothing_changes_later(viz):  # no
 
 def test_rollback_reverses_the_migration():
     [migration] = [m for m in load_migrations() if m.name.startswith("0097_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("created_by", "change_note", "restored_from", "semantic_version_author",
                  "config_semantic_view_versions_author"):
         assert name in migration.statement and name in reversal

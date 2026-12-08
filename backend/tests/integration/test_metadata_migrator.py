@@ -34,7 +34,7 @@ from app.core.metadata_db import (
 )
 from app.core.metadata_logging import provision_role_logging
 from app.core.metadata_migrations import migrate
-from app.core.metadata_schema import SchemaManifestError, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, SchemaManifestError, load_migrations
 from app.modules.access_control.security_context import SecurityContext
 
 pytestmark = pytest.mark.metadata_pg
@@ -107,7 +107,9 @@ async def migration_environment(tmp_path):
                 ))
             created = True
             for migration in load_migrations():
-                (tmp_path / migration.name).write_text(migration.statement)
+                (tmp_path / migration.name).write_bytes(
+                    (MIGRATION_DIRECTORY / migration.name).read_bytes(),
+                )
             yield MigrationEnvironment(
                 admin,
                 MetadataPoolConfig(make_conninfo(
@@ -213,7 +215,9 @@ async def test_upgrade_from_deployment_only_schema_preserves_first_revision(migr
     assert result.schema_version == 1 and result.applied_versions == (1,)
     first = (await ledger(env))[0]
     for migration in pending:
-        (env.directory / migration.name).write_text(migration.statement)
+        (env.directory / migration.name).write_bytes(
+            (MIGRATION_DIRECTORY / migration.name).read_bytes(),
+        )
     result = await install(env)
     assert result.applied_versions == tuple(m.version for m in pending)
     assert (await ledger(env))[0] == first

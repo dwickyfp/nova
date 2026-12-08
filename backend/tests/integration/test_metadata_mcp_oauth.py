@@ -17,7 +17,7 @@ from app.core.metadata_db import (
     MetadataOperationFailed,
     MetadataPermissionDenied,
 )
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_agents import agents  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -178,7 +178,7 @@ async def test_an_admin_sets_how_a_server_is_signed_in_to(agents):  # noqa: F811
 
 def test_the_reversal_drops_exactly_what_0080_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0093_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("config_mcp_oauth_tokens", "config_mcp_oauth_pending", "auth_mode",
                  "oauth_config", "oauth_client_secret", "mcp_oauth_forget_user",
                  "mcp_oauth_write_guard"):

@@ -16,7 +16,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from app.core.metadata_db import MetadataDatabase, MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.metadata_repository import AgentMetadataRepository
 from app.modules.intelligence.metadata_repository import IntelligenceMetadataRepository
@@ -273,7 +273,7 @@ def test_sql_text_references():
 
 def test_rollback_reverses_the_migration():
     [migration] = [m for m in load_migrations() if m.name.startswith("0096_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("semantic_metric_references", "semantic_metric_reference_counts",
                  "semantic_metric_places", "semantic_agent_references",
                  "semantic_dashboard_references", "semantic_file_references_removed",
@@ -283,6 +283,6 @@ def test_rollback_reverses_the_migration():
 
 def test_impact_rollback_reverses_its_migration():
     [migration] = [m for m in load_migrations() if m.name.startswith("0098_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     assert "semantic_metric_dashboard_impact" in migration.statement
     assert "semantic_metric_dashboard_impact" in reversal
