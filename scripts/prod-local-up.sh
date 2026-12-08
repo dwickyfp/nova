@@ -444,10 +444,14 @@ in_helper() { docker run --rm --network none -v "$dir:/deploy" "$helper" sh -euc
 snapshot_secrets() {
   [[ -e $dir/secrets.before ]] &&
     die "$dir/secrets.before is left from an upgrade that did not finish; run restore-secrets first"
-  [[ -d $dir/secrets && -n $(ls -A "$dir/secrets") ]] || return 0
-  in_helper 'mkdir -m 700 /deploy/secrets.before
+  # secrets/ is root's with mode 700 on a Linux host, so only the helper
+  # can see whether it holds files.
+  [[ -d $dir/secrets ]] || return 0
+  in_helper '[ -n "$(ls -A /deploy/secrets)" ] || exit 0
+    mkdir -m 700 /deploy/secrets.before
     for f in /deploy/secrets/*; do ln "$f" /deploy/secrets.before/; done
     cd /deploy/secrets && stat -c "%u %g %a %n" * >/deploy/secrets.before/.modes'
+  [[ -d $dir/secrets.before ]] || return 0
   secrets_snapshot=true
   trap on_exit EXIT
 }
