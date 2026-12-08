@@ -10,6 +10,11 @@
 #   scripts/prod-local-up.sh stop      stop every container; data stays
 #   scripts/prod-local-up.sh start     start the stopped stack again
 #   scripts/prod-local-up.sh destroy --yes   remove the containers AND their volumes
+#   scripts/prod-local-up.sh restore-secrets put back secrets/ from an interrupted upgrade
+#
+# up and upgrade refuse images built from another commit than this script
+# when the images' build inputs differ between the two (see
+# check_image_commit); --allow-image-commit-mismatch runs them anyway.
 #
 # The deployment lives outside Git, in $LAKESPACE_LOCAL_DIR (default
 # ~/.local/share/lakespace/prod-local, mode 700): the rendered compose.yaml,
@@ -30,7 +35,7 @@
 # LAKESPACE_LOCAL_MIN_FREE_GIB (10: refuse to load or build below this).
 set -euo pipefail
 
-repo=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 dir=${LAKESPACE_LOCAL_DIR:-$HOME/.local/share/lakespace/prod-local}
 host=${LAKESPACE_LOCAL_HOST:-lakespace.localhost}
 https_port=${LAKESPACE_LOCAL_HTTPS_PORT:-8443}
@@ -110,8 +115,9 @@ load_images() {
 }
 
 build_images() {
-  local tag image
+  local tag image revision
   tag=$(git -C "$repo" rev-parse --short=12 HEAD)
+  revision="org.opencontainers.image.revision=$(git -C "$repo" rev-parse HEAD)"
   for image in $images; do
     docker image inspect "lakespace-$image:$tag" >/dev/null 2>&1 && continue
     case $image in
@@ -121,11 +127,12 @@ build_images() {
     esac
     say "building lakespace-$image:$tag"
     if [[ $image == notebook-runtime ]]; then
-      DOCKER_BUILDKIT=1 docker build -t "lakespace-$image:$tag" "$repo/docker/notebook-runtime"
+      DOCKER_BUILDKIT=1 docker build --label "$revision" -t "lakespace-$image:$tag" \
+        "$repo/docker/notebook-runtime"
     else
       local file=docker/$image.Dockerfile
       [[ $image == gateway ]] && file=docker/lakespace-gateway.Dockerfile
-      DOCKER_BUILDKIT=1 docker build -f "$repo/$file" -t "lakespace-$image:$tag" "$repo"
+      DOCKER_BUILDKIT=1 docker build --label "$revision" -f "$repo/$file" -t "lakespace-$image:$tag" "$repo"
     fi
     docker builder prune --force >/dev/null
     docker image prune --force >/dev/null
@@ -366,6 +373,126 @@ migrate_object_store() {
   say "object store moved; $old is kept until you remove it (docker volume rm $old)"
 }
 
+# ── image commit ──────────────────────────────────────────────────────
+
+# The images' build inputs: the push paths of the Release images workflow,
+# as git pathspecs (`backend/**` becomes `backend/`).
+image_inputs() {
+  sed -n '/^    paths:/,/^  [^ ]/s/^      - \(.*\)$/\1/p' "$repo/.github/workflows/images.yml" |
+    sed 's#/\*\*$#/#'
+}
+
+# The script, the template and init-secrets.sh must belong to the images they
+# run: a newer script can rename secrets or expect migrations that older
+# images do not have. The images' commit is their
+# org.opencontainers.image.revision label. Images from another commit pass
+# only when no build input changed between that commit and this script's, so
+# a commit that touches only deploy/ or scripts/ needs no new images.
+check_image_commit() {  # allow: true runs mismatched images with a warning
+  local allow=$1 tag image commit built= script changed
+  tag=$(state TAG)
+  for image in $images; do
+    commit=$(docker image inspect "lakespace-$image:$tag" \
+      --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null) || commit=
+    [[ -n $commit && $commit != "<no value>" ]] || {
+      image_mismatch "$allow" "lakespace-$image:$tag has no org.opencontainers.image.revision label"
+      return
+    }
+    [[ -z $built || $built == "$commit" ]] || {
+      image_mismatch "$allow" "the images with tag $tag come from different commits (${built:0:12}, ${commit:0:12})"
+      return
+    }
+    built=$commit
+  done
+  script=$(git -C "$repo" rev-parse HEAD 2>/dev/null) || {
+    image_mismatch "$allow" "$repo is not a git checkout, so the script's commit is unknown"
+    return
+  }
+  [[ $built == "$script" ]] && return
+  git -C "$repo" cat-file -e "$built^{commit}" 2>/dev/null || {
+    image_mismatch "$allow" "the images come from ${built:0:12}, which this checkout does not have (git fetch, then run again)"
+    return
+  }
+  changed=$(git -C "$repo" diff --name-only "$built" "$script" -- $(image_inputs) | head -5)
+  if [[ -z $changed ]]; then
+    say "images from ${built:0:12}; their build inputs are the same at ${script:0:12}"
+    return
+  fi
+  image_mismatch "$allow" "the images come from ${built:0:12}, but this script is at ${script:0:12} and their build inputs changed: $(tr '\n' ' ' <<<"$changed")"
+}
+image_mismatch() {  # allow reason
+  if $1; then
+    say "WARNING: $2; running anyway (--allow-image-commit-mismatch)"
+    return
+  fi
+  die "refusing: $2. Use images from this script's commit (a Release images run for it, LAKESPACE_IMAGES_RUN, or --build), or check out the images' commit. --allow-image-commit-mismatch runs them anyway."
+}
+
+# ── secrets rollback ──────────────────────────────────────────────────
+
+# An upgrade can rewrite secret files: init-secrets.sh renames the metadata
+# logins, and the metadata bootstrap renames the roles to match. If
+# init-secrets.sh, the bootstrap or the migration fails, the files go back to
+# what they were. The snapshot is hard links to the files as they were
+# (init-secrets.sh always writes a new file and renames it over the old one),
+# so restoring brings back the very files running containers have mounted.
+# A hard link shares its file's owner and mode, which init-secrets.sh may also
+# change in place, so the snapshot records them too. Every step runs as root
+# in a throwaway container, like init-secrets.sh.
+secrets_snapshot=false
+in_helper() { docker run --rm --network none -v "$dir:/deploy" "$helper" sh -euc "$1"; }
+snapshot_secrets() {
+  [[ -e $dir/secrets.before ]] &&
+    die "$dir/secrets.before is left from an upgrade that did not finish; run restore-secrets first"
+  [[ -d $dir/secrets && -n $(ls -A "$dir/secrets") ]] || return 0
+  in_helper 'mkdir -m 700 /deploy/secrets.before
+    for f in /deploy/secrets/*; do ln "$f" /deploy/secrets.before/; done
+    cd /deploy/secrets && stat -c "%u %g %a %n" * >/deploy/secrets.before/.modes'
+  secrets_snapshot=true
+  trap on_exit EXIT
+}
+restore_secrets() {
+  # Files the failed step added go; every earlier file comes back by rename.
+  in_helper 's=/deploy/secrets b=/deploy/secrets.before
+    for f in "$s"/* "$s"/.[!.]*; do
+      [ -e "$f" ] || continue
+      [ -e "$b/${f##*/}" ] || rm -f "$f"
+    done
+    for f in "$b"/*; do
+      [ -e "$f" ] || continue
+      n=${f##*/}
+      if [ -e "$s/$n" ] && [ "$(stat -c %i "$f")" = "$(stat -c %i "$s/$n")" ]; then
+        rm -f "$f"
+      else
+        mv -f "$f" "$s/$n"
+      fi
+    done
+    if [ -e "$b/.modes" ]; then
+      while read -r uid gid mode n; do
+        [ -e "$s/$n" ] && chown "$uid:$gid" "$s/$n" && chmod "$mode" "$s/$n"
+      done <"$b/.modes"
+      rm -f "$b/.modes"
+    fi
+    rmdir "$b"'
+}
+commit_secrets() {
+  $secrets_snapshot || return 0
+  in_helper 'rm -rf /deploy/secrets.before'
+  secrets_snapshot=false
+}
+on_exit() {
+  local status=$?
+  if $secrets_snapshot; then
+    secrets_snapshot=false
+    if restore_secrets; then
+      say "the upgrade failed; the secret files are back as they were before it"
+    else
+      say "the upgrade failed and the secret files could not be restored; the earlier files are in $dir/secrets.before (run restore-secrets)"
+    fi
+  fi
+  exit "$status"
+}
+
 # ── checks ────────────────────────────────────────────────────────────
 
 check() {
@@ -409,17 +536,28 @@ PY
 # ── commands ──────────────────────────────────────────────────────────
 
 up() {
-  local build=false
-  [[ ${1:-} == --build ]] && build=true
+  local build=false allow=false
+  while (($#)); do
+    case $1 in
+      --build) build=true ;;
+      --allow-image-commit-mismatch) allow=true ;;
+      *) die "unknown option $1" ;;
+    esac
+    shift
+  done
   command -v docker >/dev/null && command -v python3 >/dev/null || die "docker and python3 are required"
   mkdir -p "$dir" && chmod 700 "$dir"
   if $build; then build_images; else load_images; fi
+  check_image_commit "$allow"
   render
+  snapshot_secrets
   init_secrets
   compose up lakespace-config --exit-code-from lakespace-config >/dev/null
   migrate_object_store
   compose up -d --wait lakespace-metadata-db
   migrate_schema
+  # The bootstrap and the migration have renamed the roles the files name.
+  commit_secrets
   publish_epoch
   # --remove-orphans stops and removes containers of services the new
   # release no longer defines (their volumes stay), so none keeps running
@@ -437,15 +575,21 @@ upgrade() {
   up "$@"
 }
 
+# Sourced (deploy/production/local/check-upgrade-guards.sh): functions only.
+if (return 0 2>/dev/null); then return 0; fi
+
 case ${1:-} in
   up) shift; up "$@" ;;
   upgrade) shift; upgrade "$@" ;;
   status) compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Status}}' ;;
   check) check ;;
+  restore-secrets)
+    [[ -d $dir/secrets.before ]] || die "no $dir/secrets.before to restore"
+    restore_secrets && say "secrets/ is back as it was before the unfinished upgrade" ;;
   stop) compose stop ;;
   start) compose up -d --wait --wait-timeout 900 ;;
   destroy)
     [[ ${2:-} == --yes ]] || die "destroy removes every volume of the stack; run: destroy --yes"
     compose down -v --remove-orphans ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac

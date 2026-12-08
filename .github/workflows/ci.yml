@@ -958,7 +958,8 @@ jobs:
     # it resolves without .env, passes the static rules (published ports,
     # internal networks, limits, users, secrets), refuses to start without
     # secrets or with __REQUIRED__ left in it, and its infrastructure starts
-    # healthy from generated secrets. Its own throwaway Compose project.
+    # healthy from generated secrets. Its own throwaway Compose project. The
+    # local upgrade guards run against throwaway files.
     name: Production Compose
     needs: [changes]
     if: needs.changes.outputs.deploy == 'true'
@@ -977,6 +978,8 @@ jobs:
         run: docker compose -f compose.yaml config --format json | python3 check-compose.py
       - name: Fails fast without secrets; infrastructure starts with them
         run: bash deploy/production/check-startup.sh
+      - name: Local upgrade guards (secret rollback, image commit)
+        run: bash deploy/production/local/check-upgrade-guards.sh
 
   production-full-stack:
     name: Production full-stack startup and gateway AI
