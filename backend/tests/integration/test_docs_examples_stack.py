@@ -11,8 +11,10 @@ every task and pipe run of the section has finished without failing.
 The gateway runs on the disposable catalog stack with its stage vendor, so
 stage files are real objects and tasks run on the gateway's own scheduler.
 Its static policy gives the reader's role what the pages say it needs:
-``CREATE`` on the database and the create privileges and ownership of the
-section schema and of each object the examples create.
+``CREATE DATABASE`` on the account, ``CREATE`` on ``lake`` and the create
+privileges and ownership of the section schema and of each database, schema
+and object the examples create. An internal catalog on the stack's Polaris
+serves the databases ``CREATE DATABASE`` makes, as a deployment's does.
 """
 
 from __future__ import annotations
@@ -32,7 +34,13 @@ from app.modules.access_control.security_context import SecurityContext
 from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
-from .docs_examples import SECTIONS, created_objects, queues_work, section_examples
+from .docs_examples import (
+    SECTIONS,
+    created_objects,
+    queues_work,
+    section_examples,
+    section_scope,
+)
 from .test_nova_dataset_inspection import catalog_config
 from .test_nova_gateway_e2e import KEY, _studio_user, running_gateway
 
@@ -44,40 +52,107 @@ _OPEN = {"pending", "running"}
 _FINE = {"succeeded", "skipped"}
 
 
-def _stack_values(stack: Path) -> dict[str, str]:
+def _stack_values(stack: Path, name: str = ".env") -> dict[str, str]:
     return dict(
-        line.split("=", 1) for line in (stack / ".env").read_text().splitlines() if "=" in line
+        line.split("=", 1) for line in (stack / name).read_text().splitlines() if "=" in line
     )
+
+
+#: What the reader role holds on each schema it creates or selects.
+_SCHEMA_PRIVILEGES = (
+    "create", "ownership", "create task", "create stage", "create pipe",
+    "create dynamic table", "create function",
+)
+
+
+def _created(section: str) -> list[tuple[str, str]]:
+    """``(kind, name)`` of everything the section's runnable examples create,
+    in page order, without repeats."""
+    database, schema = section_scope(section)
+    found: dict[tuple[str, str], None] = {}
+    for example in section_examples(section):
+        if example.run:
+            found.update(dict.fromkeys(created_objects(example.sql, database, schema)))
+    return list(found)
+
+
+def _schemas(section: str) -> list[str]:
+    """The section's schema and every schema its examples create."""
+    database, schema = section_scope(section)
+    names = [f"{database}.{schema}"]
+    names += [name for kind, name in _created(section) if kind == "schema"]
+    return list(dict.fromkeys(names))
 
 
 def _privileges(section: str) -> tuple[list[dict], list[dict]]:
     """The reader role's table grants and privileges for one section."""
-    schema, _ = SECTIONS[section]
-    qualified = f"lake.{schema}"
-    privileges = [{"privilege": "create", "on": "lake"}] + [
-        {"privilege": privilege, "on": qualified}
-        for privilege in (
-            "create", "ownership", "create task", "create stage", "create pipe",
-            "create dynamic table",
-        )
+    privileges = [
+        {"privilege": "create database", "on": "account"},
+        {"privilege": "create", "on": "lake"},
+    ]
+    privileges += [
+        {"privilege": privilege, "on": name}
+        for name in _schemas(section)
+        for privilege in _SCHEMA_PRIVILEGES
     ]
     grants = []
-    objects = {
-        found
-        for example in section_examples(section)
-        if example.run
-        for found in created_objects(example.sql, schema)
-    }
-    for kind, name in sorted(objects):
-        if kind in ("table", "view", "stream"):
+    for kind, name in _created(section):
+        if kind == "database":
+            privileges += [{"privilege": p, "on": name} for p in ("create", "usage")]
+        elif kind == "schema":
+            continue
+        elif kind in ("table", "view", "stream"):
             grants.append({"table": name})
             privileges.append({"privilege": "ownership", "on": name})
         elif kind == "dynamic_table":
             privileges += [{"kind": kind, "privilege": p, "on": name}
                            for p in ("ownership", "select")]
+        elif kind == "function":
+            privileges += [{"kind": kind, "privilege": p, "on": name}
+                           for p in ("ownership", "usage")]
         else:
             privileges.append({"kind": kind, "privilege": "ownership", "on": name})
     return grants, privileges
+
+
+def _internal_catalog(values: dict[str, str]) -> dict:
+    """An internal catalog on the stack's Polaris, as the gateway's
+    ``internal_databases`` binary test configures it: new databases get
+    their own Polaris catalog under ``databases/`` and the principals of
+    ``lake``."""
+    listing = ["NAMESPACE_LIST", "TABLE_LIST", "NAMESPACE_READ_PROPERTIES",
+               "TABLE_READ_PROPERTIES"]
+    management = values["LAKESPACE_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
+    return {
+        "template": "lake",
+        "management_uri": management + "/api/management/v1",
+        "admin_credential": "root:" + values["POLARIS_ROOT_SECRET"],
+        "realm": values["LAKESPACE_POLARIS_REALM"],
+        "lake_root": f"s3://{values['LAKE_BUCKET']}/databases",
+        "storage_config": {
+            "storageType": "S3",
+            "endpoint": values["LAKESPACE_CATALOG_S3_ENDPOINT"],
+            "endpointInternal": "http://object-store:9000",
+            "stsEndpoint": "http://object-store:9000",
+            "stsUnavailable": False,
+            "pathStyleAccess": True,
+            "roleArn": "arn:aws:iam::000000000000:role/lakespace-lake",
+            "kmsUnavailable": True,
+            "region": "us-east-1",
+        },
+        "catalog_roles": [
+            {"catalog_role": "engine_plan", "principal_role": "lakespace_planner",
+             "privileges": ["TABLE_READ_DATA", *listing]},
+            {"catalog_role": "engine_write", "principal_role": "lakespace_writer",
+             "privileges": [
+                 "TABLE_WRITE_DATA", "TABLE_CREATE", "TABLE_DROP", "TABLE_MANAGE_STRUCTURE",
+                 "TABLE_WRITE_PROPERTIES", "NAMESPACE_CREATE", "NAMESPACE_DROP",
+                 "NAMESPACE_WRITE_PROPERTIES", *listing,
+             ]},
+            {"catalog_role": "engine_maintain", "principal_role": "lakespace_maintenance",
+             "privileges": ["TABLE_WRITE_DATA", "TABLE_REMOVE_SNAPSHOTS", *listing]},
+        ],
+    }
 
 
 @pytest.fixture
@@ -94,6 +169,14 @@ def gateway(request, tmp_path, monkeypatch):
     secret.touch(mode=0o600)
     secret.write_text(values["LAKESPACE_STAGE_VENDOR_SECRET_KEY"])
     iceberg = catalog_config(stack)
+    # Table maintenance statements and SHOW TABLE HEALTH need a maintenance
+    # principal; no worker runs here, so a maintenance job stays queued.
+    principals = _stack_values(stack, "principals.env")
+    iceberg["maintenance_credential"] = (
+        principals["LAKESPACE_MAINTENANCE_CLIENT_ID"] + ":"
+        + principals["LAKESPACE_MAINTENANCE_CLIENT_SECRET"]
+    )
+    iceberg["maintenance_workers"] = 0
     iceberg["stage_vendor"] = {
         "sts_endpoint": values["LAKESPACE_CATALOG_S3_ENDPOINT"],
         "s3_endpoint": values["LAKESPACE_CATALOG_S3_ENDPOINT"],
@@ -109,6 +192,7 @@ def gateway(request, tmp_path, monkeypatch):
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "databases": [{"name": "lake", "iceberg": iceberg}],
+        "internal_catalog": _internal_catalog(values),
         "users": [{"name": "reader", "roles": ["author"]}],
         "roles": [{"name": "author", "grants": grants, "privileges": privileges}],
     }
@@ -123,36 +207,42 @@ def gateway(request, tmp_path, monkeypatch):
             engine._client.close()
 
 
-async def _run(sql: str, schema: str | None) -> list:
+async def _run(sql: str, scope: tuple[str, str] | None) -> list:
+    """Run one worksheet script in ``scope`` (database, schema), or in
+    ``lake`` with no schema selected."""
     from app.modules.query.worksheet import run_worksheet
 
+    database, schema = scope or ("lake", None)
     reader = SecurityContext.from_session(_studio_user("reader", "author"))
     entries = await run_worksheet(
-        sql, reader, database="lake", schema=schema,
+        sql, reader, database=database, schema=schema,
         max_rows=200, confirm=True, allow_stage_export=True,
     )
     assert isinstance(entries, list), "an example changed the role"
     return [entry.result for entry in entries]
 
 
-async def _runs(schema: str) -> list[dict]:
-    [result] = await _run(f"SHOW TASK RUNS IN SCHEMA lake.{schema} LIMIT 200", schema)
+async def _runs(scope: tuple[str, str]) -> list[dict]:
+    database, schema = scope
+    [result] = await _run(
+        f"SHOW TASK RUNS IN SCHEMA {database}.{schema} LIMIT 200", scope
+    )
     assert result.success, result.error
     return [dict(zip(result.columns, row, strict=True)) for row in result.rows]
 
 
-async def _wait_for_runs(schema: str) -> None:
+async def _wait_for_runs(scope: tuple[str, str]) -> None:
     for _ in range(90):
-        if not any(run["state"] in _OPEN for run in await _runs(schema)):
+        if not any(run["state"] in _OPEN for run in await _runs(scope)):
             return
         await asyncio.sleep(1)
-    raise AssertionError(f"runs in lake.{schema} did not finish: {await _runs(schema)}")
+    raise AssertionError(f"runs in {'.'.join(scope)} did not finish: {await _runs(scope)}")
 
 
 @pytest.mark.parametrize("gateway", sorted(SECTIONS), indirect=True)
 async def test_every_docs_example_runs_on_the_engine(gateway) -> None:
     section = gateway
-    schema, _ = SECTIONS[section]
+    scope = section_scope(section)
     failures = []
     # The section's first example creates its schema; the later ones start in it.
     current = None
@@ -161,7 +251,7 @@ async def test_every_docs_example_runs_on_the_engine(gateway) -> None:
             if not example.run:
                 continue
             results = await _run(example.sql, current)
-            current = schema
+            current = scope
             for _ in range(60 if example.waits else 0):
                 if results[-1].success:
                     break
@@ -176,10 +266,12 @@ async def test_every_docs_example_runs_on_the_engine(gateway) -> None:
                 failures += [f"{example.label}: {r.error_code} {r.error}"
                              for r in results if not r.success]
             if queues_work(example.sql):
-                await _wait_for_runs(schema)
-        await _wait_for_runs(schema)
-        failed = [run for run in await _runs(schema) if run["state"] not in _FINE]
+                await _wait_for_runs(scope)
+        await _wait_for_runs(scope)
+        failed = [run for run in await _runs(scope) if run["state"] not in _FINE]
         assert not failures, "\n".join(failures)
         assert not failed, failed
     finally:
-        await _run(f"DROP SCHEMA IF EXISTS lake.{schema} CASCADE", None)
+        # A database cannot be dropped (DDL grammar §2); its schemas can.
+        for name in reversed(_schemas(section)):
+            await _run(f"DROP SCHEMA IF EXISTS {name} CASCADE", None)

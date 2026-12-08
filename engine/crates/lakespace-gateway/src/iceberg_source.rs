@@ -232,6 +232,9 @@ impl Writer {
 /// How long a reader waits for a table being replaced, in steps.
 const REPLACE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 const REPLACE_WAITS: u32 = 20;
+/// How long `DROP DYNAMIC TABLE` waits for a refresh of the table that is
+/// already running before it reports the conflict.
+const DROP_WAITS_FOR_REFRESH: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub struct IcebergSource {
     database: String,
@@ -2025,7 +2028,21 @@ impl TableDdl for IcebergDdl {
             }
             DynamicChange::Suspend(pause) => writer.objects.suspend_dynamic(&o, pause).await?,
             DynamicChange::Drop => {
-                let uuid = writer.objects.reserve_dynamic_drop(&o).await?;
+                // A refresh that is already running finishes first: the
+                // drop waits for it, for at most DROP_WAITS_FOR_REFRESH,
+                // rather than refusing a statement that follows a REFRESH.
+                let deadline = tokio::time::Instant::now() + DROP_WAITS_FOR_REFRESH;
+                let uuid = loop {
+                    match writer.objects.reserve_dynamic_drop(&o).await {
+                        Err(e)
+                            if crate::objects::is_refreshing(&e)
+                                && tokio::time::Instant::now() < deadline =>
+                        {
+                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                        }
+                        reserved => break reserved?,
+                    }
+                };
                 match writer.catalog.load_table(&ident).await {
                     Ok(t)
                         if t.metadata()

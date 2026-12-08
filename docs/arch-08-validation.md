@@ -158,8 +158,8 @@ containing both sample agent results. Cancellation after root completion no
 longer emits a conflicting terminal event; deletion blocks late event writes.
 
 The smoke creates temporary Finance and Marketing sample agents, a temporary
-role/user, and a Studio thread, then removes them. Run it with
-`STARROCKS_FE_MYSQL_PORT=29030 .venv/bin/python -m scripts.smoke_auto_two_agents` from `backend/` on a configured local stack.
+role/user, and a Studio thread, then removes them. It was run with
+`STARROCKS_FE_MYSQL_PORT=29030 .venv/bin/python -m scripts.smoke_auto_two_agents` from `backend/` on a configured local stack. The smoke and the probes below were removed on 8 December 2026 with the StarRocks sign-in path they used; this section is their historical record.
 
 The isolated worker-loss probe used `scripts.probe_auto_worker_kill` with the API
 up and no competing Auto worker. It killed the process with `SIGKILL` after a

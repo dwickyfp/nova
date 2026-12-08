@@ -35,14 +35,18 @@ under **Error code**. **Copy error** copies the whole error as shown above.
 The code stays the same in every version, so search for it when you need
 help. Messages never contain the values from your data.
 
-## Schemas, tables and views
+## Databases, schemas, tables and views
 
 | Statement | More |
 | --- | --- |
+| `CREATE DATABASE [IF NOT EXISTS] <name>`, `SHOW DATABASES`, `USE DATABASE <name>` | [Create a database](/docs/data/iceberg-catalogs#create-a-database) |
 | `CREATE SCHEMA`, `DROP SCHEMA [CASCADE]`, `SHOW SCHEMAS`, `USE SCHEMA <database>.<schema>` | [Create schemas and tables](/docs/sql/databases-and-tables#create-a-schema) |
 | `CREATE [OR REPLACE] TABLE <name> (<columns>) [PARTITION BY (...)] [COMMENT = ...] [RETENTION = <n> DAYS]` | [Create a table](/docs/sql/databases-and-tables#create-a-table) |
 | `CREATE TABLE <name> [(<columns>)] AS <query>` | [Create a table from a query](/docs/sql/databases-and-tables#create-a-table-from-a-query) |
 | `ALTER TABLE ... ADD COLUMN`, `DROP COLUMN`, `RENAME COLUMN`, `ALTER COLUMN ... SET DATA TYPE`, `SET COMMENT` | [Change a table](/docs/sql/databases-and-tables#change-a-table) |
+| `ALTER TABLE ... SET RETENTION = <n> DAYS`, `... AT (...)`, `... BEFORE (...)` | [Protect and restore data](/docs/administration/backup-and-restore) |
+| `ALTER TABLE ... OPTIMIZE`, `EXPIRE SNAPSHOTS`, `SHOW TABLE HEALTH` | [Keep tables fast](/docs/data/iceberg-catalogs#keep-tables-fast) |
+| `CREATE [OR REPLACE] FUNCTION`, `SHOW USER FUNCTIONS`, `DROP FUNCTION` | [Create your own functions](/docs/sql/user-defined-functions) |
 | `DROP TABLE`, `UNDROP TABLE` | [Remove and restore tables](/docs/sql/databases-and-tables#remove-and-restore-tables) |
 | `SHOW TABLES`, `SHOW COLUMNS IN TABLE <name>`, `information_schema` views | [Look at what exists](/docs/sql/databases-and-tables#look-at-what-exists) |
 | `CREATE [OR REPLACE] VIEW`, `DESCRIBE VIEW`, `SHOW VIEWS`, `DROP VIEW` | [Views and dynamic tables](/docs/sql/views-and-materialized-views) |
@@ -115,14 +119,13 @@ LakeSpace statement instead:
 
 | You wrote | Message | Write instead |
 | --- | --- | --- |
-| `CREATE DATABASE` | `CREATE DATABASE is not served: a database is a catalog the deployment configures` | Ask your administrator for a database; create schemas in it. |
 | `DUPLICATE KEY`, `DISTRIBUTED BY`, `PROPERTIES (...)` | `duplicate is not a LakeSpace table clause` | The columns and `PARTITION BY (...)`. |
 | `CREATE MATERIALIZED VIEW` | `there is no materialized view` | `CREATE DYNAMIC TABLE`. |
 | `TRUNCATE TABLE` | `TRUNCATE is not a LakeSpace statement` | `DELETE FROM <table>`. |
 | `USE <database>` | `USE names the kind` | `USE SCHEMA <database>.<schema>` or `USE DATABASE <database>`. |
 | `DESC <table>` | `LAKESPACE_SYNONYM_NOT_ALLOWED` | `DESCRIBE <kind> <name>`, or `SHOW COLUMNS IN TABLE <name>`. |
-| `LOAD LABEL ...` (Broker Load) | `load is not a LakeSpace statement` | `COPY INTO <table> FROM @<stage>`, or a pipe. |
-| `BACKUP`, `RESTORE`, `CREATE REPOSITORY` | `backup is not a LakeSpace statement` | Not available. Dropped tables can be restored with `UNDROP TABLE`. |
+| `LOAD LABEL ...` (Broker Load) | `load is not a LakeSpace statement` | `COPY INTO <table> FROM @<stage>`, or a pipe; see [Moving from Broker Load](/docs/sql/load-files-with-broker-load). |
+| `BACKUP`, `RESTORE`, `CREATE REPOSITORY` | `backup is not a LakeSpace statement` | `UNDROP TABLE` and time travel; see [Protect and restore data](/docs/administration/backup-and-restore). |
 | `CREATE ROUTINE LOAD` | `Routine load is retired on the LakeSpace engine` | `COPY INTO` or a pipe. |
 | `INSERT INTO FILES(...)`, `SELECT ... INTO OUTFILE`, `EXPORT TABLE` | | `COPY INTO @<stage>/<folder>/`. |
 | `SELECT ... FROM FILES(...)` | | `SELECT ... FROM @<stage>/<path> (FORMAT => (...))`. |

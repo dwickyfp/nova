@@ -6395,6 +6395,11 @@ mod iceberg_stack {
             .await
             .unwrap();
         visible(owner, &read, "9223372036854775851").await;
+        // A drop right after a REFRESH waits for that refresh, if it is
+        // running, instead of reporting a conflict (docs example sql/05 #8).
+        query(owner, &format!("ALTER DYNAMIC TABLE {target} REFRESH"))
+            .await
+            .unwrap();
         query(owner, &format!("DROP DYNAMIC TABLE {target}"))
             .await
             .unwrap();

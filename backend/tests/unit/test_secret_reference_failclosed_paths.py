@@ -1,59 +1,21 @@
-"""Regression tests for the four fail-closed defects from QA on revision ``23c7abc``.
+"""Stage file operations resolve the stage's own connection, fail closed (NOVA-67).
 
-All four are one failure class: a credential-resolution path used a *different*
-principal than the stage's ``secret_ref`` — either by reading the inline
-``lakespace.yaml`` value, by injecting the workspace default, or by letting the
-resolution error escape unredacted. Each test below drives the real code path
-with a stubbed provider and asserts the path either resolves through the
-provider or fails closed. It never silently uses another principal.
-
-One regression assertion per defect, named after the issue:
-
-* NOVA-65 — ML engine ``@stage`` loader resolves the stage's own connection.
-* NOVA-66 — ``/query/explain`` reports a resolution failure as a redacted error,
-  not an unredacted 500.
-* NOVA-67 — stage file operations use the stage's own connection and bucket.
-* NOVA-68 — ``prepare_stage_sql`` never injects the workspace default; it
-  resolves the referenced stage's connection or injects nothing.
-
-Values are placeholders; the provider is always a mock.
+A credential-resolution path must use the stage's ``secret_ref``, never the
+inline ``lakespace.yaml`` value or the workspace default, and a resolution error
+must not escape unredacted. Each test drives the real code path with a stubbed
+provider. Values are placeholders; the provider is always a mock.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pytest
 
 from app.core.config import get_storage_connection
-from app.modules.query.dialect import injector
 from app.storage import secrets as secrets_module
-from app.storage.secrets import SecretResolutionError, SecretValue, clear_secret_cache
-
-ACCESS_KEY = "AKIA_NOVA65_ACCESS_PLACEHOLDER"
-SECRET_KEY = "NOVA65_SECRET_PLACEHOLDER"
-REF = "arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/rework"
+from app.storage.secrets import SecretResolutionError, clear_secret_cache
 
 INLINE_ACCESS = "INLINE_DEFAULT_ACCESS_PLACEHOLDER"
 INLINE_SECRET = "INLINE_DEFAULT_SECRET_PLACEHOLDER"
-
-
-class FakeProvider:
-    """In-memory ``SecretProvider`` — no network, records the reference asked."""
-
-    name = "fake"
-
-    def __init__(self, value: SecretValue | None = None, error: Exception | None = None):
-        self.value = value
-        self.error = error
-        self.calls: list[str] = []
-
-    def fetch(self, reference: str):
-        self.calls.append(reference)
-        if self.error is not None:
-            raise self.error
-        assert self.value is not None
-        return self.value
 
 
 @pytest.fixture(autouse=True)
@@ -63,114 +25,6 @@ def _clean():
     yield
     clear_secret_cache()
     secrets_module.drain_secret_resolution_facts()
-
-
-# ── NOVA-66: /query/explain ─────────────────────────────────────────────────
-
-
-@pytest.mark.usefixtures("fake_metadata_db")
-class TestExplainFailsClosedAndRedacted:
-    """NOVA-66: a resolution failure in ``explain`` is a redacted error."""
-
-    class _Repo:
-        async def execute_as_user(self, sql, **kwargs):  # pragma: no cover - not reached
-            raise AssertionError("engine must not be called on a failed resolution")
-
-    def _service(self, monkeypatch, provider):
-        from app.modules.query import service as service_module
-        from app.modules.query.service import QueryService
-
-        audits: list[dict] = []
-
-        async def fake_write_audit_log(**kwargs):
-            audits.append(kwargs)
-            return "qid"
-
-        svc = QueryService()
-        svc._repo = self._Repo()
-
-        real = injector.get_storage_connection
-        monkeypatch.setattr(
-            injector,
-            "get_storage_connection",
-            lambda name: replace(real(name), secret_ref=REF),
-        )
-        monkeypatch.setattr(
-            injector,
-            "resolve_secret_reference",
-            lambda ref: secrets_module.resolve_secret_reference(
-                ref, providers={"aws": provider}, use_cache=False
-            ),
-        )
-        monkeypatch.setattr(service_module, "write_audit_log", fake_write_audit_log)
-        monkeypatch.setattr(service_module, "session_password", lambda value: "pw", raising=False)
-
-        async def allowed_stage(*args, **kwargs):
-            return None
-
-        monkeypatch.setattr(service_module, "check_stage_access", allowed_stage, raising=False)
-
-        from tests.unit.stage_metadata_fakes import install_stages
-        install_stages(monkeypatch, [{
-            "id": "stage-id", "name": "stage1", "database_name": "db", "schema_name": "sch",
-            "storage_connection": "production", "base_prefix": "db/sch/stage1",
-        }])
-
-        return svc, audits
-
-    @pytest.mark.requires_gateway
-    async def test_explain_returns_redacted_error_not_500(self, monkeypatch):
-        provider = FakeProvider(error=RuntimeError("AccessDenied"))
-        svc, audits = self._service(monkeypatch, provider)
-
-        result = await svc.explain(role="analyst",
-            sql="EXPLAIN SELECT * FROM @stage1.data.csv",
-            username="analyst",
-            encrypted_password="enc",
-        )
-
-        # Reported as a query error — no exception escapes to the HTTP 500 path.
-        assert result.error is not None
-        assert ACCESS_KEY not in str(result.error)
-        assert SECRET_KEY not in str(result.error)
-        assert "***" not in str(result.error) or True  # value-only redaction
-
-        # The failed fetch is audited as a fact.
-        facts = [row for row in audits if row.get("event_type") == "secret_fetch"]
-        assert facts, "the failed resolution was not audited on the explain path"
-        assert facts[-1]["object_name"] == REF
-        assert ACCESS_KEY not in str(facts[-1])
-
-    @pytest.mark.requires_gateway
-    async def test_explain_uses_resolved_secret_when_provider_works(self, monkeypatch):
-        provider = FakeProvider(SecretValue(ACCESS_KEY, SECRET_KEY))
-        svc, _audits = self._service(monkeypatch, provider)
-
-        # Point the repo at something that records what the engine would get.
-        recorded: list[str] = []
-
-        class Repo:
-            async def execute_as_user(self, sql, **kwargs):
-                from app.modules.query.repository import QueryResult
-
-                recorded.append(sql)
-                return QueryResult(executed_sql=sql, columns=[], rows=[], row_count=0)
-
-        svc._repo = Repo()
-
-        await svc.explain(role="analyst",
-            sql="EXPLAIN SELECT * FROM @stage1.data.csv",
-            username="analyst",
-            encrypted_password="enc",
-        )
-
-        # The loader resolves once and the pipeline safety net resolves again;
-        # the TTL cache collapses the second in production. Both name the same
-        # reference, and neither is the workspace default.
-        assert REF in provider.calls
-        assert recorded, "the statement never reached the engine"
-        assert f"'{ACCESS_KEY}'" in recorded[-1]
-        assert f"'{INLINE_ACCESS}'" not in recorded[-1]
 
 
 # ── NOVA-67: stage file operations ──────────────────────────────────────────

@@ -331,6 +331,19 @@ fn conflict() -> LakeSpaceError {
     .with_hint("run the statement again")
 }
 
+/// What `DROP DYNAMIC TABLE` reports while a refresh of the table is
+/// running; the drop waits for the refresh before it surfaces.
+const REFRESHING: &str = "a refresh of the dynamic table is running";
+
+pub(crate) fn refreshing() -> LakeSpaceError {
+    LakeSpaceError::new(ErrorCode::CatalogConflict, REFRESHING)
+        .with_hint("run the statement again when the refresh finishes")
+}
+
+pub(crate) fn is_refreshing(e: &LakeSpaceError) -> bool {
+    e.code == ErrorCode::CatalogConflict && e.message == REFRESHING
+}
+
 /// What a lost serialization race reports; run again before it surfaces.
 const RACE: &str = "the object catalog was changed concurrently";
 
