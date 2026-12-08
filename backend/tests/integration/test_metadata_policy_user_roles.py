@@ -34,12 +34,12 @@ async def user_roles(fixture, actor=READER, workload="engine"):
 async def user(fixture, name, roles, *, locked=False):
     """A user of the user store holding ``roles``; written as a fixture."""
     await fixture.raw(
-        "INSERT INTO lakespace_meta.nova_users "
+        "INSERT INTO lakespace_meta.lakespace_users "
         "(user_name,default_role,locked,created_by,updated_by) "
         "VALUES (%s,%s,%s,'t','t')", (name, roles[0], locked))
     for role in roles:
         await fixture.raw(
-            "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
+            "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) "
             "VALUES (%s,%s,'t')", (name, role))
 
 

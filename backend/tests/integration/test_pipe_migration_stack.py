@@ -269,7 +269,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                     # no live record is left out of SHOW GRANTS.
                     stored = await (await env.admin.execute(
                         "SELECT object_id::text, object_kind, privilege "
-                        "FROM lakespace_meta.nova_object_privileges WHERE grantee_role = %s",
+                        "FROM lakespace_meta.lakespace_object_privileges WHERE grantee_role = %s",
                         ("sales_etl",))).fetchall()
                     async with await psycopg.AsyncConnection.connect(
                             iceberg["engine_db"], autocommit=True) as pg:

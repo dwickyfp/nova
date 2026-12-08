@@ -228,6 +228,24 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   are R8f; StarRocks names stay until W5 B2; ticket IDs stay. The guard's
   phase R8a blocks `test_nova_*` names under `backend/tests`. Backend unit and
   eval suites pass locally; integration suites run in CI.
+- R8f: the policy store's objects in `lakespace_meta` are `lakespace_*`
+  (migration 0130, `scripts/rebrand/r8f-metadata-tables.py`): the user store
+  (`lakespace_users`, `lakespace_user_roles`), roles, grants, ownership,
+  privileges, data policies, impersonation and the store revision, with their
+  indexes, constraints, row policies, triggers and functions, and the audit
+  object types the triggers write. The migration rewrites function bodies and
+  refuses to apply while any stored SQL names an old object; its rollback
+  restores the earlier names. The app, the gateway and the tests use the new
+  names. The first CI run (8 December) failed at setup in every PG job:
+  the engine login's audit insert policy (migration 0080) lists the audit
+  object types, so the refusal check fired. The migration (first numbered
+  0129, now 0130 after main's 0129) and its rollback rewrite row policy
+  expressions too; apply, revert and re-apply were run on a disposable PG17.
+  The second and third runs passed setup; eight tests that migrate to an
+  earlier revision (0065, 0066, 0068, 0069, 0079, 0080, 0118, 0120) and
+  revert it had been renamed to the new names, which exist only from 0130 on. They now name the objects as
+  they are at that revision. Open: the `nova.*` session settings the store's
+  functions read and the `nova.*` preference keys are R8f2.
 
 ## Implementation order from this checkpoint
 

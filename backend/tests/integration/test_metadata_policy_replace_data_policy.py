@@ -38,6 +38,8 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 )
 
 pytestmark = pytest.mark.metadata_pg
+# The prefix the policy store's objects had before migration 0130.
+EARLIER = "nova_"  # rebrand-r8f: keep
 
 MIGRATION = 120
 ROWS_SOUTH = ROWS.replace("'north'", "'south'")
@@ -77,7 +79,7 @@ async def test_a_replacement_keeps_the_attachments(store):  # noqa: F811
 
     events = await store.inspect(
         "SELECT action, user_name, object_name, metadata_key FROM lakespace_meta.audit_log "
-        "WHERE object_type='nova_data_policy' ORDER BY log_id")
+        "WHERE object_type='lakespace_data_policy' ORDER BY log_id")
     assert [(e["action"], e["user_name"], e["object_name"]) for e in events] == [
         ("CREATE_POLICY", "nova_admin", "sales.public.rap_orders"),
         ("ATTACH_POLICY", "nova_admin", "sales.public.orders"),
@@ -144,7 +146,9 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
         cursor = await environment.admin.execute(
             "SELECT to_regprocedure('lakespace_meta.replace_data_policy(text,text,text,integer)') "
             "IS NOT NULL AS present, "
-            "(SELECT tgtype FROM pg_trigger WHERE tgname='nova_data_policies_audit') AS events, "
+            # Before 0130 the trigger keeps its earlier name.
+            f"(SELECT tgtype FROM pg_trigger WHERE tgname='{EARLIER}data_policies_audit') AS "
+            "events, "
             "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version")
         return await cursor.fetchone()
 

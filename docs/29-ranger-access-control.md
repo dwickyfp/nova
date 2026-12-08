@@ -55,7 +55,7 @@ docker compose --env-file docker/.env \
   python scripts/verify_ranger_e2e.py
 ```
 
-It verifies connection-time `nova_role`, role switching, row filtering,
+It verifies connection-time `lakespace_role`, role switching, row filtering,
 masking, a client transaction that keeps its role and refuses a role switch,
 invalid-role rejection, the public `root` guard, and LakeStudio's
 `query_execute` tool against the live Ranger and patched FE.
@@ -102,11 +102,11 @@ Drivers that support custom MySQL connection attributes can select another
 assigned role during the handshake:
 
 ```text
-nova_role=finance
+lakespace_role=finance
 ```
 
 For MySQL Connector/J, add a driver property named `connectionAttributes` with
-the value `nova_role:finance`. In DBeaver, add the same property under Driver
+the value `lakespace_role:finance`. In DBeaver, add the same property under Driver
 Properties. An invalid or unassigned role rejects the connection before login
 completes; LakeSpace does not fall back to the default.
 
@@ -234,7 +234,7 @@ authorization period.
 | Symptom | Meaning | Action |
 |---|---|---|
 | role not assigned | Requested marker role is absent | Assign it, then reconnect |
-| no default role | Login omitted `nova_role` and no explicit default exists | Set one explicit default |
+| no default role | Login omitted `lakespace_role` and no explicit default exists | Set one explicit default |
 | projection drift | Ranger and marker role disagree | Run `verify-ranger`, reconcile before activation |
 | Ranger unavailable | Control-plane calls exceeded bounded retry budget | Restore Ranger; writes fail closed |
 | policy propagating | Ranger accepted the write but FE refresh is pending | Wait for the configured poll interval and verify |

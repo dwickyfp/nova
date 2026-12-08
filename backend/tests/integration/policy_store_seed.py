@@ -21,12 +21,12 @@ async def user(store: Any, name: str, roles: list[str]) -> None:
     """A user of the user store holding ``roles``, the first its default.
     Written as a fixture: the import and the users page own real writes."""
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_users "
+        "INSERT INTO lakespace_meta.lakespace_users "
         "(user_name,default_role,locked,created_by,updated_by) "
         "VALUES (%s,%s,false,'t','t')", (name, roles[0]))
     for role in roles:
         await store.raw(
-            "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
+            "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) "
             "VALUES (%s,%s,'t')", (name, role))
 
 

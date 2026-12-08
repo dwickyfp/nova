@@ -40,13 +40,23 @@ FUNCTIONS = (
     "lakespace_meta.detach_data_policy(text,text,text,text,text,text)",
     "lakespace_meta.policy_store_data_policies()",
 )
-TABLES = ("lakespace_meta.nova_object_ownership", "lakespace_meta.nova_policy_revision")
-POLICIES = ("nova_object_ownership_read", "nova_policy_revision_read",
-            "nova_policy_revision_reader")
+TABLES = ("lakespace_meta.lakespace_object_ownership", "lakespace_meta.lakespace_policy_revision")
+POLICIES = ("lakespace_object_ownership_read", "lakespace_policy_revision_read",
+            "lakespace_policy_revision_reader")
+# The same objects' names before migration 0130 renamed them.
+PREFIX = "nova_"  # rebrand-r8f: keep
+EARLIER = {
+    name: name.replace("lakespace_meta.lakespace_", "lakespace_meta." + PREFIX)
+    if "." in name else PREFIX + name.removeprefix("lakespace_")
+    for name in (*TABLES, *POLICIES)
+}
 
 
-async def holder(environment, login):  # noqa: F811
-    """What ``login`` holds of the policy store: functions, tables, policies."""
+async def holder(environment, login, *, earlier=False):  # noqa: F811
+    """What ``login`` holds of the policy store: functions, tables, policies;
+    ``earlier`` looks under the names the store had before 0130."""
+    tables_ = tuple(EARLIER[t] for t in TABLES) if earlier else TABLES
+    policies_ = tuple(EARLIER[p] for p in POLICIES) if earlier else POLICIES
     cursor = await environment.admin.execute(
         "SELECT bool_and(has_function_privilege(%s, f, 'EXECUTE')) AS functions, "
         "bool_or(has_function_privilege(%s, f, 'EXECUTE')) AS any_function "
@@ -54,17 +64,18 @@ async def holder(environment, login):  # noqa: F811
     functions = await cursor.fetchone()
     cursor = await environment.admin.execute(
         "SELECT bool_and(has_table_privilege(%s, t, 'SELECT')) AS tables "
-        "FROM unnest(%s::text[]) AS t", (login, list(TABLES)))
+        "FROM unnest(%s::text[]) AS t", (login, list(tables_)))
     tables = await cursor.fetchone()
     # Only the policy store's row policies: maintenance keeps its others.
     cursor = await environment.admin.execute(
         "SELECT array_agg(policyname ORDER BY policyname) AS policies FROM pg_policies "
         "WHERE schemaname='lakespace_meta' AND %s = ANY(roles) AND policyname = ANY(%s)",
-        (login, list(POLICIES)))
+        (login, list(policies_)))
     policies = await cursor.fetchone()
     return {
         "functions": functions["functions"], "any_function": functions["any_function"],
-        "tables": tables["tables"], "policies": tuple(policies["policies"] or ()),
+        "tables": tables["tables"],
+        "policies": tuple(POLICIES[policies_.index(p)] for p in policies["policies"] or ()),
     }
 
 
@@ -95,8 +106,8 @@ async def test_the_engine_login_holds_the_store_and_maintenance_nothing(environm
     for version in range(head, 80, -1):
         assert (await revert(migrator, version=version)).schema_version == version - 1
     assert (await revert(migrator, version=80)).schema_version == 79
-    assert await holder(environment, "lakespace_meta_maintenance") == ALL
-    assert await holder(environment, "lakespace_meta_engine") == NOTHING
+    assert await holder(environment, "lakespace_meta_maintenance", earlier=True) == ALL
+    assert await holder(environment, "lakespace_meta_engine", earlier=True) == NOTHING
     cursor = await environment.admin.execute(
         "SELECT count(*) AS n FROM pg_policies WHERE policyname='audit_engine_trigger_insert'")
     assert (await cursor.fetchone())["n"] == 0
@@ -114,8 +125,8 @@ async def test_the_engine_login_writes_only_its_triggers_audit_records(store):  
     [event] = await store.events(table)
     assert (event["action"], event["user_name"], event["writer_role"]) == (
         "OWNERSHIP_GRANTED", "nova-object-ownership", "lakespace_meta_engine")
-    for object_type, table_name in (("engine_object", "nova_object_ownership"),
-                                    ("nova_role", "nova_roles"), ("query", None)):
+    for object_type, table_name in (("engine_object", "lakespace_object_ownership"),
+                                    ("lakespace_role", "lakespace_roles"), ("query", None)):
         with pytest.raises(MetadataPermissionDenied):
             await store.call(
                 "INSERT INTO lakespace_meta.audit_log (query_id,event_type,object_type,action,"

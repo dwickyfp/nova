@@ -28,6 +28,8 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 )
 
 pytestmark = pytest.mark.metadata_pg
+# The prefix the policy store's objects had before migration 0130.
+EARLIER = "nova_"  # rebrand-r8f: keep
 
 ROWS = (
     'CREATE ROW ACCESS POLICY "sales"."public"."rap_orders" ON (region VARCHAR) '
@@ -115,7 +117,7 @@ async def test_an_administrator_records_attaches_and_drops_policies(store):  # n
 
     events = await store.inspect(
         "SELECT action, user_name, object_name, metadata_key FROM lakespace_meta.audit_log "
-        "WHERE object_type='nova_data_policy' ORDER BY log_id")
+        "WHERE object_type='lakespace_data_policy' ORDER BY log_id")
     assert [(e["action"], e["user_name"], e["object_name"]) for e in events] == [
         ("CREATE_POLICY", "nova_admin", "sales.public.rap_orders"),
         ("CREATE_POLICY", "sec", "sales.public.mask_email"),
@@ -187,8 +189,9 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
 
     async def present():
         cursor = await environment.admin.execute(
-            "SELECT to_regclass('lakespace_meta.nova_data_policies') IS NOT NULL AND "
-            "to_regclass('lakespace_meta.nova_policy_attachments') IS NOT NULL AND "
+            # At 0079 the store keeps the names it had before 0130.
+            f"SELECT to_regclass('lakespace_meta.{EARLIER}data_policies') IS NOT NULL AND "
+            f"to_regclass('lakespace_meta.{EARLIER}policy_attachments') IS NOT NULL AND "
             "to_regprocedure('lakespace_meta.policy_store_data_policies()') IS NOT NULL AS "
             "present, "
             "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version")

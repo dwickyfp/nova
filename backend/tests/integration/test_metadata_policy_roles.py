@@ -31,6 +31,8 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 pytestmark = pytest.mark.metadata_pg
 
 VERSION = len(load_migrations())
+# The prefix the policy store's objects had before migration 0130.
+EARLIER = "nova_"  # rebrand-r8f: keep
 ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec", "SECURITYADMIN", session_id="login-sec")
 #: The app's service roles, built in by 0118.
@@ -97,12 +99,12 @@ class Store:
 
     async def revision(self):
         return (await self.inspect(
-            "SELECT revision FROM lakespace_meta.nova_policy_revision"))[0]["revision"]
+            "SELECT revision FROM lakespace_meta.lakespace_policy_revision"))[0]["revision"]
 
     async def events(self, name):
         return await self.inspect(
             "SELECT action, user_name, metadata_table, metadata_key FROM lakespace_meta.audit_log "
-            "WHERE object_type='nova_role' AND object_name=%s ORDER BY log_id", (name,))
+            "WHERE object_type='lakespace_role' AND object_name=%s ORDER BY log_id", (name,))
 
     async def raw(self, statement, params=()):
         """A row written as the superuser, triggers off: fixtures for other stores."""
@@ -150,7 +152,7 @@ async def test_accountadmin_is_built_in_and_roles_fold_to_lowercase(store):
     assert roles["analyst"]["store_revision"] == start + 1
     [event] = await store.events("analyst")
     assert (event["action"], event["user_name"], event["metadata_table"]) == (
-        "CREATE_ROLE", "nova_admin", "nova_roles")
+        "CREATE_ROLE", "nova_admin", "lakespace_roles")
 
 
 async def test_bad_names_are_refused(store):
@@ -182,12 +184,12 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
 
     # No login reads or writes the tables directly.
     for statement in (
-        "SELECT * FROM lakespace_meta.nova_roles",
-        "SELECT * FROM lakespace_meta.nova_role_grants",
-        "INSERT INTO lakespace_meta.nova_roles (role_name,created_by,updated_by) VALUES "
+        "SELECT * FROM lakespace_meta.lakespace_roles",
+        "SELECT * FROM lakespace_meta.lakespace_role_grants",
+        "INSERT INTO lakespace_meta.lakespace_roles (role_name,created_by,updated_by) VALUES "
         "('x','x','x')",
-        "DELETE FROM lakespace_meta.nova_roles WHERE role_name='analyst'",
-        "INSERT INTO lakespace_meta.nova_role_grants (grantee_role,granted_role,granted_by) "
+        "DELETE FROM lakespace_meta.lakespace_roles WHERE role_name='analyst'",
+        "INSERT INTO lakespace_meta.lakespace_role_grants (grantee_role,granted_role,granted_by) "
         "VALUES ('analyst','builder','x')",
     ):
         for workload in ("web", "engine", "maintenance"):
@@ -206,10 +208,12 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
         "syntax_analysis"]
     # The reader also reads the store revision, and nothing else of the store.
     async with store.transaction(READER, "engine") as conn:
-        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.nova_policy_revision")
+        cursor = await conn.execute(
+            "SELECT count(*) AS n FROM "
+            "lakespace_meta.lakespace_policy_revision")
         assert (await cursor.fetchone())["n"] == 1
         cursor = await conn.execute("SELECT count(*) AS n FROM "
-                                    "lakespace_meta.nova_object_ownership")
+                                    "lakespace_meta.lakespace_object_ownership")
         assert (await cursor.fetchone())["n"] == 0
 
 
@@ -286,15 +290,16 @@ async def test_dropping_a_role_checks_its_revision_and_dependants(store):
 
     # Held by a user (0065) or owning an object (0066): refused.
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.lakespace_users (user_name,default_role,created_by,updated_by) "
         "VALUES ('alice','reader','t','t')")
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) "
         "VALUES ('alice','reader','t')")
     with pytest.raises(MetadataIntegrityViolation):
         await store.drop("reader", 1)
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_object_ownership "
+        "(object_id,owner_role,source,granted_by) "
         "VALUES (%s,'builder','create','t')", (uuid4(),))
     with pytest.raises(MetadataIntegrityViolation):
         await store.drop("builder", 1)
@@ -348,20 +353,21 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
         cursor = await environment.admin.execute(sql)
         return await cursor.fetchall()
 
+    # At 0068 the store keeps the names it had before 0130 renamed them.
     before = (await inspect("SELECT revision FROM "
-                            "lakespace_meta.nova_policy_revision"))[0]["revision"]
+                            f"lakespace_meta.{EARLIER}policy_revision"))[0]["revision"]
     with pytest.raises(MetadataSchemaMismatch):
         await revert(migrator, version=68, directory=tmp_path)  # not in maintenance
     await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     result = await revert(migrator, version=68, directory=tmp_path)
     assert result.schema_version == 67
     assert await inspect(
-        "SELECT to_regclass('lakespace_meta.nova_roles') AS roles, "
-        "to_regclass('lakespace_meta.nova_role_grants') AS edges, "
+        f"SELECT to_regclass('lakespace_meta.{EARLIER}roles') AS roles, "
+        f"to_regclass('lakespace_meta.{EARLIER}role_grants') AS edges, "
         "to_regprocedure('lakespace_meta.create_role(text,text)') AS create_fn, "
-        "(SELECT revision FROM lakespace_meta.nova_policy_revision) AS revision, "
+        f"(SELECT revision FROM lakespace_meta.{EARLIER}policy_revision) AS revision, "
         "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version, "
-        "(SELECT count(*) FROM lakespace_meta.audit_log WHERE object_type='nova_role') AS "
+        f"(SELECT count(*) FROM lakespace_meta.audit_log WHERE object_type='{EARLIER}role') AS "
         "kept_audit"
     ) == [{"roles": None, "edges": None, "create_fn": None, "revision": before,
            "version": 67, "kept_audit": 1}]
@@ -370,5 +376,5 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     assert reapplied.applied_versions == (68,)
     assert await inspect(
         "SELECT (SELECT schema_version FROM lakespace_meta.deployment_state) AS version, "
-        "(SELECT array_agg(role_name::text) FROM lakespace_meta.nova_roles) AS roles"
+        f"(SELECT array_agg(role_name::text) FROM lakespace_meta.{EARLIER}roles) AS roles"
     ) == [{"version": 68, "roles": ["accountadmin"]}]

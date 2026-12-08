@@ -28,6 +28,8 @@ from app.modules.access_control.security_context import SecurityContext
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
+# The prefix the policy store's objects had before migration 0130.
+EARLIER = "nova_"  # rebrand-r8f: keep
 
 VERSION = len(load_migrations())
 OWNERSHIP = SecurityContext("nova-object-ownership", "NOVA_WORKER", principal_type="SERVICE")
@@ -78,18 +80,18 @@ class Store:
 
     async def owner(self, object_id):
         rows = await self.inspect(
-            "SELECT owner_role, source, revision FROM lakespace_meta.nova_object_ownership "
+            "SELECT owner_role, source, revision FROM lakespace_meta.lakespace_object_ownership "
             "WHERE object_id=%s", (object_id,))
         return rows[0] if rows else None
 
     async def revision(self):
         return (await self.inspect(
-            "SELECT revision FROM lakespace_meta.nova_policy_revision"))[0]["revision"]
+            "SELECT revision FROM lakespace_meta.lakespace_policy_revision"))[0]["revision"]
 
     async def events(self, object_id):
         return await self.inspect(
             "SELECT action, user_name, writer_role, metadata_key, metadata_revision "
-            "FROM lakespace_meta.audit_log WHERE metadata_table='nova_object_ownership' "
+            "FROM lakespace_meta.audit_log WHERE metadata_table='lakespace_object_ownership' "
             "AND object_name=%s ORDER BY log_id", (str(object_id),))
 
     async def close(self):
@@ -160,7 +162,7 @@ async def test_only_the_ownership_service_on_the_engine_login_may_act(store):
             await store.grant(table, "builder", workload=workload)
         with pytest.raises(MetadataPermissionDenied):
             async with store.transaction(OWNERSHIP, workload) as conn:
-                await conn.execute("SELECT * FROM lakespace_meta.nova_object_ownership")
+                await conn.execute("SELECT * FROM lakespace_meta.lakespace_object_ownership")
     assert await store.owner(table) is None
 
     await store.grant(table, "builder")
@@ -168,22 +170,25 @@ async def test_only_the_ownership_service_on_the_engine_login_may_act(store):
     # actor on the same login sees nothing.
     async with store.transaction() as conn:
         cursor = await conn.execute(
-            "SELECT owner_role FROM lakespace_meta.nova_object_ownership WHERE object_id=%s",
+            "SELECT owner_role FROM lakespace_meta.lakespace_object_ownership WHERE object_id=%s",
             (table,))
         assert await cursor.fetchall() == [{"owner_role": "builder"}]
-        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.nova_policy_revision")
+        cursor = await conn.execute(
+            "SELECT count(*) AS n FROM "
+            "lakespace_meta.lakespace_policy_revision")
         assert (await cursor.fetchone())["n"] == 1
     async with store.transaction(person("alice", "ACCOUNTADMIN")) as conn:
         cursor = await conn.execute("SELECT count(*) AS n FROM "
-                                    "lakespace_meta.nova_object_ownership")
+                                    "lakespace_meta.lakespace_object_ownership")
         assert (await cursor.fetchone())["n"] == 0
     # No login writes the tables directly.
     for statement in (
-        "INSERT INTO lakespace_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_object_ownership "
+        "(object_id,owner_role,source,granted_by) "
         "VALUES (gen_random_uuid(),'x','create','x')",
-        "UPDATE lakespace_meta.nova_object_ownership SET owner_role='x'",
-        "DELETE FROM lakespace_meta.nova_object_ownership",
-        "UPDATE lakespace_meta.nova_policy_revision SET revision=revision+1",
+        "UPDATE lakespace_meta.lakespace_object_ownership SET owner_role='x'",
+        "DELETE FROM lakespace_meta.lakespace_object_ownership",
+        "UPDATE lakespace_meta.lakespace_policy_revision SET revision=revision+1",
     ):
         with pytest.raises(MetadataPermissionDenied):
             async with store.transaction() as conn:
@@ -280,12 +285,12 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     result = await revert(migrator, version=66, directory=tmp_path)
     assert result.schema_version == 65
     assert await inspect(
-        "SELECT to_regclass('lakespace_meta.nova_object_ownership') AS owners, "
-        "to_regclass('lakespace_meta.nova_policy_revision') AS revision, "
+        f"SELECT to_regclass('lakespace_meta.{EARLIER}object_ownership') AS owners, "
+        f"to_regclass('lakespace_meta.{EARLIER}policy_revision') AS revision, "
         "to_regprocedure('lakespace_meta.grant_ownership_if_unowned(uuid,text,text)') AS grant_fn, "
         "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version, "
         "(SELECT count(*) FROM lakespace_meta.audit_log "
-        " WHERE metadata_table='nova_object_ownership') AS kept_audit"
+        f" WHERE metadata_table='{EARLIER}object_ownership') AS kept_audit"
     ) == [{"owners": None, "revision": None, "grant_fn": None, "version": 65, "kept_audit": 1}]
 
     # Reapplied as an upgrade, still in maintenance.
@@ -293,6 +298,6 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     assert reapplied.applied_versions == (66,)
     assert await inspect(
         "SELECT (SELECT schema_version FROM lakespace_meta.deployment_state) AS version, "
-        "(SELECT count(*) FROM lakespace_meta.nova_object_ownership) AS owners, "
-        "(SELECT revision FROM lakespace_meta.nova_policy_revision) AS revision"
+        f"(SELECT count(*) FROM lakespace_meta.{EARLIER}object_ownership) AS owners, "
+        f"(SELECT revision FROM lakespace_meta.{EARLIER}policy_revision) AS revision"
     ) == [{"version": 66, "owners": 0, "revision": 1}]

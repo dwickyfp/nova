@@ -53,11 +53,11 @@ UPDATE lakespace_meta.deployment_state SET metadata_epoch='$epoch', maintenance=
 -- check's identity and the store holds its role, written before the gateway
 -- starts, as a fixture (triggers off, so no audit event or principal).
 SET session_replication_role=replica;
-INSERT INTO lakespace_meta.nova_roles (role_name,created_by,updated_by)
+INSERT INTO lakespace_meta.lakespace_roles (role_name,created_by,updated_by)
 VALUES ('checker','compose-check','compose-check');
-INSERT INTO lakespace_meta.nova_users (user_name,default_role,locked,created_by,updated_by)
+INSERT INTO lakespace_meta.lakespace_users (user_name,default_role,locked,created_by,updated_by)
 VALUES ('compose_check','checker',false,'compose-check','compose-check');
-INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by)
+INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by)
 VALUES ('compose_check','checker','compose-check');
 SET session_replication_role=origin;
 SQL

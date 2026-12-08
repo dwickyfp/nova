@@ -49,16 +49,16 @@ async def impersonations(fixture, actor=ADMIN, workload="web"):
 async def events(fixture):
     return await fixture.inspect(
         "SELECT action, object_name, metadata_key FROM lakespace_meta.audit_log "
-        "WHERE object_type='nova_impersonation' ORDER BY log_id")
+        "WHERE object_type='lakespace_impersonation' ORDER BY log_id")
 
 
 async def user(fixture, name, role):
     """A user of the user store holding ``role``; written as a fixture."""
     await fixture.raw(
-        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.lakespace_users (user_name,default_role,created_by,updated_by) "
         "VALUES (%s,%s,'t','t')", (name, role))
     await fixture.raw(
-        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) "
         "VALUES (%s,%s,'t')", (name, role))
 
 
@@ -156,9 +156,9 @@ async def test_the_migration_reverts_and_reapplies(environment, store):  # noqa:
     result = await revert(migrator, version=MIGRATION)
     assert result.schema_version == MIGRATION - 1
     assert await store.inspect(
-        "SELECT to_regclass('lakespace_meta.nova_impersonation_grants') AS grants, "
+        "SELECT to_regclass('lakespace_meta.lakespace_impersonation_grants') AS grants, "
         "(SELECT count(*) FROM lakespace_meta.audit_log "
-        " WHERE object_type='nova_impersonation') AS kept_audit"
+        " WHERE object_type='lakespace_impersonation') AS kept_audit"
     ) == [{"grants": None, "kept_audit": 1}]
     reapplied = await migrate(migrator, app_version="d" * 40)
     assert reapplied.applied_versions == tuple(versions)

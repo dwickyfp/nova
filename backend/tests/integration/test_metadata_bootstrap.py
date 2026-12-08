@@ -485,7 +485,7 @@ async def test_the_engine_login_holds_only_the_policy_store(environment, role):
                                       "pg_has_role(current_user,'lakespace_meta_app','USAGE')")
         assert await cursor.fetchone() == (False,)
         for statement in (
-            "SELECT * FROM lakespace_meta.nova_users",
+            "SELECT * FROM lakespace_meta.lakespace_users",
             "UPDATE lakespace_meta.deployment_state SET maintenance=false",
             "SET ROLE lakespace_meta_app", "CREATE TABLE lakespace_meta.forbidden (id int)",
         ):
