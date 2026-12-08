@@ -1236,12 +1236,10 @@ fn the_owner_in_the_policy_store_holds_ownership() {
         "alter table t expire snapshots retain last 3",
     );
     assert_ne!(code(&out), Some(ErrorCode::PermissionDenied), "{out:?}");
-    // Another role, and an object without an owner, are refused before the
-    // hook is asked.
+    // Another role is refused before the hook is asked.
     for (role, sql) in [
         ("reader", "alter table t add column m INT"),
         ("reader", "drop table t"),
-        ("owner", "drop table if exists x"),
     ] {
         let (out, _, calls) = run_as(policy.clone(), role, sql);
         assert_eq!(
@@ -1251,6 +1249,12 @@ fn the_owner_in_the_policy_store_holds_ownership() {
         );
         assert!(calls.is_empty(), "{role}: {sql}: {calls:?}");
     }
+    // IF EXISTS on a table that does not exist drops nothing for a role
+    // that uses its schema: no refusal, and the hook is not asked.
+    let (out, notice, calls) = run_as(policy.clone(), "owner", "drop table if exists x");
+    out.unwrap();
+    assert!(notice.unwrap().contains("does not exist"));
+    assert!(calls.is_empty(), "{calls:?}");
     // The schema's owner creates in it (grammar/governance.md section 2),
     // with USAGE on its database; another role does not.
     let (out, _, calls) = run_as(policy.clone(), "owner", "create table y (n INT)");
