@@ -241,10 +241,12 @@ fn drop_schema_needs_drop_on_the_schema_and_keeps_public() {
     assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     assert!(e.message.contains("only with its database"), "{e}");
     assert!(calls.is_empty());
-    // Without the privilege, IF EXISTS does not say whether it exists.
-    let (out, notice, _) = run("builder", "drop schema if exists nova.staging_old");
-    assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
-    assert_eq!(notice, None);
+    // IF EXISTS on a schema that does not exist drops nothing for a role
+    // that uses the database, and the hook is not asked.
+    let (out, notice, calls) = run("builder", "drop schema if exists nova.staging_old");
+    out.unwrap();
+    assert!(notice.unwrap().contains("does not exist"));
+    assert!(calls.is_empty());
 }
 
 #[test]

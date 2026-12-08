@@ -2157,6 +2157,110 @@ impl LakeSpaceSession {
         .with_hint("use a role that is granted the privilege"))
     }
 
+    /// `privilege` on `object` for a `DROP`. With `IF EXISTS`, a refusal on
+    /// an object that does not exist (`exists` answers `false`) is no
+    /// refusal for a role with `USAGE` on the object's database and schema:
+    /// `Ok(false)`, and nothing is dropped. An object that exists still
+    /// needs `privilege`, and a role without that `USAGE` keeps the refusal,
+    /// so it learns nothing of what the schema holds.
+    async fn authorize_drop(
+        &self,
+        privilege: policy::Privilege,
+        object: &policy::Securable,
+        if_exists: bool,
+        exists: impl std::future::Future<Output = Result<bool>>,
+    ) -> Result<bool> {
+        let refused = match self.authorize(privilege, object).await {
+            Ok(()) => return Ok(true),
+            Err(e) if if_exists && e.code == ErrorCode::PermissionDenied => e,
+            Err(e) => return Err(e),
+        };
+        if exists.await? || !self.uses_parent(object).await? {
+            return Err(refused);
+        }
+        Ok(false)
+    }
+
+    /// Whether the active role holds `USAGE` on `object`'s database (or may
+    /// create schemas in it) and, for an object in a schema, `USAGE` on the
+    /// schema (an owned schema counts).
+    async fn uses_parent(&self, object: &policy::Securable) -> Result<bool> {
+        let (Some(provider), Some(role)) = (&self.policy, self.role.as_deref()) else {
+            return Ok(false);
+        };
+        let parents = match object {
+            policy::Securable::Schema { database, .. } => {
+                vec![policy::Securable::Database(database.clone())]
+            }
+            policy::Securable::Table(t)
+            | policy::Securable::Task(t)
+            | policy::Securable::Pipe(t)
+            | policy::Securable::DynamicTable(t)
+            | policy::Securable::Stage(t)
+            | policy::Securable::Function(t) => match (t.catalog(), t.schema()) {
+                (Some(database), Some(schema)) => vec![
+                    policy::Securable::Database(database.to_owned()),
+                    policy::Securable::Schema {
+                        database: database.to_owned(),
+                        schema: schema.to_owned(),
+                    },
+                ],
+                _ => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        for parent in &parents {
+            let usable = policy::holds(provider.as_ref(), role, policy::Privilege::Usage, parent).await?
+                    // A role that may create schemas in a database uses it.
+                    || (matches!(parent, policy::Securable::Database(_))
+                        && policy::holds(provider.as_ref(), role, policy::Privilege::Create, parent)
+                            .await?);
+            if !usable {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether `database` records `kind` `name` in `schema`, or (for a
+    /// table or view) the session resolves a table of that name: a table
+    /// that has no record yet still exists.
+    async fn object_exists(
+        &self,
+        kind: ddl::RecordKind,
+        reference: &datafusion::common::TableReference,
+    ) -> Result<bool> {
+        let (Some(database), Some(schema)) = (reference.catalog(), reference.schema()) else {
+            return Ok(false);
+        };
+        let resolved = match kind {
+            // A catalog may serve a schema provider for any name; its listed
+            // schemas are the ones that exist.
+            ddl::RecordKind::Schema => self
+                .ctx
+                .catalog(database)
+                .is_some_and(|c| c.schema_names().iter().any(|s| s == schema)),
+            ddl::RecordKind::Table | ddl::RecordKind::View => {
+                self.ctx.table_provider(reference.clone()).await.is_ok()
+            }
+            _ => false,
+        };
+        if resolved {
+            return Ok(true);
+        }
+        let Some(hook) = &self.table_ddl else {
+            return Ok(false);
+        };
+        Ok(hook.objects(database).await?.iter().any(|o| {
+            o.kind == kind
+                && match kind {
+                    // A schema's record names the schema itself.
+                    ddl::RecordKind::Schema => o.name == schema,
+                    _ => o.schema == schema && o.name == reference.table(),
+                }
+        }))
+    }
+
     /// The served databases the active role holds `USAGE` on, granted or
     /// through ownership, in name order. A session without a policy
     /// provider lists none here: `SHOW DATABASES` then shows the databases
@@ -2679,12 +2783,28 @@ impl LakeSpaceSession {
                 )
                 .await?
             }
-            ddl::Planned::Drop { .. } => {
-                self.authorize(
-                    policy::Privilege::Drop,
-                    &policy::Securable::Table(reference.clone()),
-                )
-                .await?
+            ddl::Planned::Drop {
+                if_exists, view, ..
+            } => {
+                let (kind, noun) = if *view {
+                    (ddl::RecordKind::View, "view")
+                } else {
+                    (ddl::RecordKind::Table, "table")
+                };
+                if !self
+                    .authorize_drop(
+                        policy::Privilege::Drop,
+                        &policy::Securable::Table(reference.clone()),
+                        *if_exists,
+                        self.object_exists(kind, &reference),
+                    )
+                    .await?
+                {
+                    self.leave_notice(format!(
+                        "{noun} {reference} does not exist; nothing was dropped"
+                    ));
+                    return Ok(());
+                }
             }
         }
         let Some(hook) = &self.table_ddl else {

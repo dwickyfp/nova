@@ -559,11 +559,26 @@ impl LakeSpaceSession {
     /// `DROP STREAM [IF EXISTS] s`.
     pub(crate) async fn drop_stream(&self, d: &Drop) -> Result<()> {
         let reference = self.full_name(&d.name)?;
-        self.authorize(
-            policy::Privilege::Drop,
-            &policy::Securable::Table(reference.clone()),
-        )
-        .await?;
+        let exists = async {
+            Ok(match &self.table_ddl {
+                Some(hook) => hook.stream(&reference).await?.is_some(),
+                None => false,
+            })
+        };
+        if !self
+            .authorize_drop(
+                policy::Privilege::Drop,
+                &policy::Securable::Table(reference.clone()),
+                d.if_exists,
+                exists,
+            )
+            .await?
+        {
+            self.leave_notice(format!(
+                "stream {reference} does not exist; nothing was dropped"
+            ));
+            return Ok(());
+        }
         let hook = self.table_ddl.clone().ok_or_else(|| no_ddl(&reference))?;
         match hook.drop_stream(&reference).await {
             Err(e) if e.code == ErrorCode::ObjectNotFound && d.if_exists => {

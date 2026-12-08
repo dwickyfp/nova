@@ -129,3 +129,73 @@ async def test_an_owner_writes_tracks_and_loads_its_own_objects(
         # A role with no grant on the table is still refused.
         with pytest.raises(Exception, match="(?i)denied|cannot|not hold|refused"):
             await _as(editor, editor_role)(f"CREATE STREAM {schema}.theirs ON TABLE {table}")
+
+
+async def test_drop_if_exists_of_a_missing_object_is_a_no_op_for_a_schema_user(
+    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    """``DROP ... IF EXISTS`` of an object that does not exist drops nothing
+    and succeeds for a role with ``USAGE`` on its database and schema, for
+    every kind. Before the fix it was refused: the ``DROP`` privilege was
+    checked before whether the object exists. An object that exists still
+    needs ``DROP``, and a role without ``USAGE`` on the schema is refused
+    either way, so it learns nothing of what the schema holds."""
+    suffix = uuid4().hex[:12]
+    database = f"drp_{suffix}"
+    space = f"s_{suffix}"
+    schema = f"{database}.{space}"
+    builder_role, visitor_role = f"builder_{suffix[:8]}", f"visitor_{suffix[:8]}"
+    passer_role = f"passer_{suffix[:8]}"
+    builder, visitor, passer = f"bld_{suffix[:8]}", f"vis_{suffix[:8]}", f"pas_{suffix[:8]}"
+
+    await seed.roles(store, builder_role, visitor_role, passer_role)
+    await seed.user(store, builder, [builder_role])
+    await seed.user(store, visitor, [visitor_role])
+    await seed.user(store, passer, [passer_role])
+    config = await _config(store, database)
+    await seed.on_database(store, database, builder_role, "USAGE", "CREATE SCHEMA")
+    await seed.on_database(store, database, visitor_role, "USAGE")
+    # USAGE on the database only, not on the schema.
+    await seed.on_database(store, database, passer_role, "USAGE")
+
+    async with AsyncExitStack() as cleanup:
+        address = cleanup.enter_context(
+            running_gateway(config, tmp_path, tmp_path / "audit.log")
+        )
+        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
+        monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
+        cleanup.callback(engine._client.close)
+        own, visit, passing = (
+            _as(builder, builder_role), _as(visitor, visitor_role), _as(passer, passer_role))
+
+        await seed.until_accepted(own, f"CREATE SCHEMA {schema}")
+        table, stream = f"{schema}.orders", f"{schema}.orders_changes"
+        await _step(own, f"CREATE TABLE {table} (id BIGINT NOT NULL)")
+        cleanup.push_async_callback(own, f"DROP TABLE {table}")
+        await _step(own, f"CREATE STREAM {stream} ON TABLE {table}")
+        cleanup.push_async_callback(own, f"DROP STREAM {stream}")
+        await _step(own, f"GRANT USAGE ON SCHEMA {schema} TO ROLE {visitor_role}")
+
+        missing = [f"{kind} IF EXISTS {schema}.missing_{n}" for n, kind in enumerate([
+            "TABLE", "VIEW", "STREAM", "TASK", "PIPE", "DYNAMIC TABLE", "STAGE", "FUNCTION",
+        ])]
+        # The USAGE grant reaches the gateway's snapshot at its next pass.
+        await seed.until_accepted(visit, f"DROP {missing[0]}")
+        for statement in missing[1:]:
+            await _step(visit, f"DROP {statement}")
+        await _step(visit, f"DROP SCHEMA IF EXISTS {database}.missing_{suffix}")
+        # A role with USAGE on the database drops a missing schema as nothing.
+        await _step(passing, f"DROP SCHEMA IF EXISTS {database}.gone_{suffix}")
+
+        # Objects that exist still need DROP.
+        for statement in (f"TABLE IF EXISTS {table}", f"STREAM IF EXISTS {stream}",
+                          f"SCHEMA IF EXISTS {schema}"):
+            with pytest.raises(Exception, match="does not hold DROP"):
+                await visit(f"DROP {statement}")
+        # Without USAGE on the schema, a missing object is refused as before.
+        for statement in missing[:3]:
+            with pytest.raises(Exception, match="does not hold DROP"):
+                await passing(f"DROP {statement}")
+        # The objects are still there.
+        counted = await _step(own, f"SELECT count(*) AS n FROM {table}")
+        assert str(counted[0]["n"]) == "0"

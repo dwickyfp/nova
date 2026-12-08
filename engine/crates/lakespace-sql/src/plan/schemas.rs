@@ -139,14 +139,24 @@ impl LakeSpaceSession {
             return Err(not_a_database_statement("DROP DATABASE"));
         }
         let (database, schema) = self.schema_name(&d.name)?;
-        self.authorize(
-            policy::Privilege::Drop,
-            &policy::Securable::Schema {
-                database: database.clone(),
-                schema: schema.clone(),
-            },
-        )
-        .await?;
+        let named = datafusion::common::TableReference::full(database.clone(), schema.clone(), "");
+        if !self
+            .authorize_drop(
+                policy::Privilege::Drop,
+                &policy::Securable::Schema {
+                    database: database.clone(),
+                    schema: schema.clone(),
+                },
+                d.if_exists,
+                self.object_exists(super::ddl::RecordKind::Schema, &named),
+            )
+            .await?
+        {
+            self.leave_notice(format!(
+                "schema {database}.{schema} does not exist; nothing was dropped"
+            ));
+            return Ok(());
+        }
         if schema == PUBLIC {
             return Err(LakeSpaceError::new(
                 ErrorCode::FeatureUnsupported,

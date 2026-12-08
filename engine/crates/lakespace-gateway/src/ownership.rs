@@ -617,6 +617,21 @@ pub async fn with_store_owners(
         grants = grants.store_only();
     }
     let grants = Arc::new(grants);
+    // The users and grants are read before the gateway serves, so a caller's
+    // first statement is not refused for a snapshot not read yet. A read that
+    // still fails (a store changing under it) is left to the refresh.
+    for attempt in 1..=5 {
+        match reader.read().await {
+            Ok(read) => {
+                grants.load(read).await;
+                break;
+            }
+            Err(e) if attempt == 5 => {
+                log::warn!("policy store grants not read at start: {}", e.message)
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+        }
+    }
     let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
     Ok(StoreBacked {
         provider: Arc::new(WithOwners {

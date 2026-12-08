@@ -211,8 +211,26 @@ impl LakeSpaceSession {
             DynamicChange::Drop => policy::Privilege::Ownership,
             _ => policy::Privilege::Operate,
         };
-        self.authorize(privilege, &policy::Securable::DynamicTable(target.clone()))
-            .await?;
+        let exists = async {
+            Ok(match &self.table_ddl {
+                Some(hook) => !hook
+                    .dynamic_status(target.catalog().unwrap_or_default(), Some(&target))
+                    .await?
+                    .is_empty(),
+                None => false,
+            })
+        };
+        if !self
+            .authorize_drop(
+                privilege,
+                &policy::Securable::DynamicTable(target.clone()),
+                if_exists && matches!(change, DynamicChange::Drop),
+                exists,
+            )
+            .await?
+        {
+            return Ok(());
+        }
         let hook = self
             .table_ddl
             .as_ref()

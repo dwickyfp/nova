@@ -264,6 +264,22 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                     except Exception as e:  # noqa: BLE001 - part of the diagnosis
                         grants = [{"error": str(e)}]
                     logged = (tmp_path / "audit.log").read_text(errors="replace")
+                    # The store's object grants to the role and the
+                    # database's schema records: a grant whose object is
+                    # no live record is left out of SHOW GRANTS.
+                    stored = await (await env.admin.execute(
+                        "SELECT object_id::text, object_kind, privilege "
+                        "FROM lakespace_meta.nova_object_privileges WHERE grantee_role = %s",
+                        ("sales_etl",))).fetchall()
+                    async with await psycopg.AsyncConnection.connect(
+                            iceberg["engine_db"], autocommit=True) as pg:
+                        records = await (await pg.execute(
+                            "SELECT object_id::text, schema_name, kind, created_at::text, "
+                            "dropped_at::text FROM lakespace_engine.engine_objects "
+                            "WHERE database_name = %s AND kind = 'schema' ORDER BY created_at",
+                            (database,))).fetchall()
+                    result["refusal"] += (f"; stored object grants {stored!r}; "
+                                          f"schema records {records!r}")
                     result["refusal"] += (f"; grants to sales_etl {grants!r}; "
                                           f"gateway stderr {logged.splitlines()[-15:]!r}")
                 assert (result["state"], result["owner"], result["role"]) == (
