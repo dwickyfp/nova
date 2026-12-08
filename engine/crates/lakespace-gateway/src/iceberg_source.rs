@@ -2726,7 +2726,29 @@ impl TableDdl for IcebergDdl {
         };
         match writer.catalog.namespace_exists(&ns).await {
             Ok(false) => {}
-            Ok(true) => return Err(exists()),
+            Ok(true) => {
+                // The namespace is in the catalog (made outside LakeSpace, or
+                // by another database on the same catalog) but this database
+                // has no record of it: record it, with no owner, so a grant on
+                // the schema names an object.
+                if writer.objects.schema(database, schema).await?.is_none() {
+                    let record = NewObject {
+                        name: lakespace_objects::ObjectName::new(database, schema, schema),
+                        kind: NewKind::Schema,
+                        owner_role: None,
+                        comment: None,
+                        retention_days: None,
+                        created_at: None,
+                    };
+                    match writer.objects.create(&record).await {
+                        Ok(_) => {}
+                        // Recorded at the same time by another statement.
+                        Err(e) if e.code == ErrorCode::ObjectExists => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                return Err(exists());
+            }
             Err(_) => return Err(unavailable("read the schema")),
         }
         let mut properties = HashMap::new();

@@ -506,8 +506,11 @@ impl Store {
             return Err(unavailable());
         };
         let tx = client.transaction().await.map_err(pg)?;
+        // A read sees one snapshot of the store: its statements cannot see
+        // different revisions, so a change committed while it runs never
+        // fails it (READ COMMITTED gives each statement its own snapshot).
         if !write {
-            tx.batch_execute("SET TRANSACTION READ ONLY")
+            tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 .await
                 .map_err(pg)?;
         }
