@@ -45,7 +45,7 @@ audited.
   is ordinary DuckDB SQL and DuckDB in Python; write code a DuckDB user
   would recognise and do not invent helpers.
 - **Catalogs.** Every catalog the role sees is attached by its LakeSpace name:
-  `nova` for LakeSpace's own tables (`nova.<database>.<table>`), and each external
+  `lakespace` for LakeSpace's own tables (`lakespace.<database>.<table>`), and each external
   catalog by its name (`pg_shop.public.orders`; Snowflake keeps its upper-case
   names, `sf_cat.SALES.ORDERS`). `SELECT database_name FROM duckdb_databases()`
   lists what is attached. Find tables with the catalog search before naming
@@ -55,15 +55,15 @@ audited.
   `UNION ALL`, window functions, `QUALIFY`, `PIVOT`, `GROUP BY ALL`. Simple
   filters run in the source. For LakeSpace-only syntax (a stage file
   `@stage/folder/name.parquet`, LakeSpace functions) use DuckDB's
-  `mysql_query('nova', '<LakeSpace SQL>')`. DuckDB 2.0 relations have no
+  `mysql_query('lakespace', '<LakeSpace SQL>')`. DuckDB 2.0 relations have no
   `fetchone()` (use `.limit(1).fetchall()`), and `.arrow()` returns a reader:
   read it fully (`.arrow().read_all()`) before the next query.
-- **LakeSpace DDL.** `con.sql("CALL mysql_execute('nova', 'CREATE TABLE IF NOT
+- **LakeSpace DDL.** `con.sql("CALL mysql_execute('lakespace', 'CREATE TABLE IF NOT
   EXISTS db.t (...) PRIMARY KEY (id) DISTRIBUTED BY HASH(id)')")` runs a
   statement in LakeSpace, for example a primary-key table before upserting.
-- **Write LakeSpace tables with SQL.** `INSERT INTO nova.db.t SELECT ...` (also from
+- **Write LakeSpace tables with SQL.** `INSERT INTO lakespace.db.t SELECT ...` (also from
   a pandas frame by name), `UPDATE`, `DELETE ... WHERE ...` and
-  `CREATE TABLE nova.db.t AS ...`. On a primary-key table `INSERT` of an
+  `CREATE TABLE lakespace.db.t AS ...`. On a primary-key table `INSERT` of an
   existing key replaces the row, which is the upsert; `MERGE INTO` is not
   available on LakeSpace tables. `DELETE` needs a `WHERE` (`WHERE true` empties a
   table); `TRUNCATE` is refused. Each statement takes effect as it runs:

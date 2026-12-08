@@ -23,14 +23,16 @@ con.sql('SELECT 42').fetchall()
 
 It returns `[(42,)]`. SQL cells and `duckdb.sql(...)` use the same connection.
 
-LakeSpace is attached under the catalog name `nova`. Connected sources
+LakeSpace is attached under the catalog name `lakespace`. Connected sources
 appear under their connection names. DuckDB lists them:
 
 ```python
 con.sql("SELECT database_name FROM duckdb_databases() WHERE type = 'mysql' ORDER BY 1").fetchall()
 ```
 
-The result includes `('nova',)`.
+The result includes `('lakespace',)`. Notebooks written before LakeSpace
+was renamed may still read tables as `nova.<database>.<table>`; that earlier
+name is read-only, so change those cells to `lakespace` before they write.
 
 ## Before you start
 
@@ -45,24 +47,24 @@ CREATE TABLE lake.notebook_demo.orders (id INT NOT NULL, amount INT);
 
 ## Run LakeSpace SQL
 
-`mysql_query('nova', '<LakeSpace SQL>')` runs a query in LakeSpace and
+`mysql_query('lakespace', '<LakeSpace SQL>')` runs a query in LakeSpace and
 returns its rows to DuckDB. Name LakeSpace tables in full, as
 `database.schema.table`. Filters, joins and aggregates in the LakeSpace SQL
 run in LakeSpace, so only the result comes back:
 
 ```python
-con.sql("SELECT * FROM mysql_query('nova', 'SELECT CURRENT_ROLE()')").fetchall()
+con.sql("SELECT * FROM mysql_query('lakespace', 'SELECT CURRENT_ROLE()')").fetchall()
 ```
 
 The result contains your active role.
 
-`mysql_execute('nova', '<LakeSpace SQL>')` runs a statement that returns no
+`mysql_execute('lakespace', '<LakeSpace SQL>')` runs a statement that returns no
 rows, such as an `INSERT`, `UPDATE`, `DELETE` or `MERGE INTO`. It runs as
 you, under your active role:
 
 ```python
-con.sql("CALL mysql_execute('nova', 'INSERT INTO lake.notebook_demo.orders VALUES (1, 100), (2, 200)')")
-con.sql("SELECT * FROM mysql_query('nova', 'SELECT id, amount FROM lake.notebook_demo.orders ORDER BY id')").fetchall()
+con.sql("CALL mysql_execute('lakespace', 'INSERT INTO lake.notebook_demo.orders VALUES (1, 100), (2, 200)')")
+con.sql("SELECT * FROM mysql_query('lakespace', 'SELECT id, amount FROM lake.notebook_demo.orders ORDER BY id')").fetchall()
 ```
 
 This returns `[(1, 100), (2, 200)]`.
@@ -75,7 +77,7 @@ queries, `GROUP BY ALL`, `PIVOT`, window functions with `QUALIFY`, macros,
 `SUMMARIZE`, the relational API and `COPY ... TO` a local file. For example:
 
 ```python
-orders = con.sql("SELECT * FROM mysql_query('nova', 'SELECT id, amount FROM lake.notebook_demo.orders')")
+orders = con.sql("SELECT * FROM mysql_query('lakespace', 'SELECT id, amount FROM lake.notebook_demo.orders')")
 orders.aggregate("sum(amount) AS total").fetchall()
 ```
 
@@ -87,9 +89,9 @@ Write the change in LakeSpace SQL and run it with `mysql_execute`. A
 readable table is not necessarily writable: your role decides.
 
 ```python
-con.sql("CALL mysql_execute('nova', 'UPDATE lake.notebook_demo.orders SET amount = 120 WHERE id = 1')")
-con.sql("CALL mysql_execute('nova', 'DELETE FROM lake.notebook_demo.orders WHERE id = 2')")
-con.sql("SELECT * FROM mysql_query('nova', 'SELECT id, amount FROM lake.notebook_demo.orders ORDER BY id')").fetchall()
+con.sql("CALL mysql_execute('lakespace', 'UPDATE lake.notebook_demo.orders SET amount = 120 WHERE id = 1')")
+con.sql("CALL mysql_execute('lakespace', 'DELETE FROM lake.notebook_demo.orders WHERE id = 2')")
+con.sql("SELECT * FROM mysql_query('lakespace', 'SELECT id, amount FROM lake.notebook_demo.orders ORDER BY id')").fetchall()
 ```
 
 This returns `[(1, 120)]`.
@@ -97,7 +99,7 @@ This returns `[(1, 120)]`.
 To keep a result as a new LakeSpace table, create it from a query:
 
 ```python
-con.sql("CALL mysql_execute('nova', 'CREATE TABLE lake.notebook_demo.big_orders AS SELECT * FROM lake.notebook_demo.orders WHERE amount >= 100')")
+con.sql("CALL mysql_execute('lakespace', 'CREATE TABLE lake.notebook_demo.big_orders AS SELECT * FROM lake.notebook_demo.orders WHERE amount >= 100')")
 ```
 
 ## Limits and errors

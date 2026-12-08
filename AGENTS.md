@@ -197,7 +197,8 @@ that section is updated when the redesign branch is rebased.
   was created with. The Polaris principals are renamed in place
   (`lakespace_planner` and the rest); the Polaris realm and lake catalog are
   `lakespace` on a new install and keep the name a deployment was created
-  with.
+  with. Notebooks attach LakeSpace's tables as `lakespace`; the earlier
+  `nova` stays attached read-only for saved notebooks until R8.
 - CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts, per area,
   the lines that still carry a name of a finished phase in
   `.github/rebrand-guard/phases.toml`; the count and its baseline may only go

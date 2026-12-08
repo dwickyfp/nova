@@ -57,7 +57,7 @@ Probe: DuckDB 2.0 `mysql` extension in the runtime image, to the dev proxy on 44
 | `ATTACH '' AS nova (TYPE mysql, READ_ONLY)` metadata (schemata, tables) | Pass | Pass |
 | `START TRANSACTION READ ONLY` (sent for `READ_ONLY` attach) | **Fail**: the Nova SQL frontend rejects it | Pass: answered by the proxy |
 | Table scan `SELECT * FROM nova."NOVA_DEMO"."order_items"` | **Fail**: returns `-1`; the scanner binds result columns at prepare time and the proxy announced none | Pass: rows returned |
-| `mysql_query('nova', …)` full pushdown | **Fail**: `-1` | Pass: `[('ACCOUNTADMIN', 2)]`; runs as the session's active role |
+| `mysql_query('nova', …)` full pushdown | **Fail**: `-1` | Pass: `[('ACCOUNTADMIN', 2)]`; runs as the session's active role | <!-- rebrand-r7d: keep (recorded with the earlier name) -->
 | Secret visibility | — | `duckdb_secrets()` shows `password=redacted` |
 
 Proxy changes, with tests in `backend/tests/unit/test_mysql_proxy_readonly_and_describe.py`:
