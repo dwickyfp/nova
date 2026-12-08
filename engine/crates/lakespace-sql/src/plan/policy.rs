@@ -254,6 +254,24 @@ pub trait GrantLookup: Send + Sync + Debug {
         ))
     }
 
+    /// Grants `role`, the active role of `actor` that just created the
+    /// internal `database`, `USAGE` and `CREATE SCHEMA` on it. The store
+    /// checks who may: `actor`'s active role is `role` and holds `CREATE
+    /// DATABASE` on the account, and nothing is granted on `database` yet. A
+    /// store that cannot record changes refuses.
+    async fn grant_database_creator(
+        &self,
+        database: &str,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let _ = (database, role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "a database creator's grants need the policy store",
+        ))
+    }
+
     /// Records a change to a row access or masking policy, or to where one
     /// is attached, as `actor`. The store checks who may: an administrator
     /// role. A store that cannot record changes refuses.

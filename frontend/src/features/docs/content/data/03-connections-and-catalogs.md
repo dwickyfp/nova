@@ -74,10 +74,12 @@ database**. Type a **Database name**, such as `analytics`, and click
 **Create database**. Tables in it are queried as `catalog.database.table`,
 for example `sales.analytics.orders`.
 
-Adding a catalog needs a role that holds `CREATE DATABASE` on the account;
-ask an administrator to grant it. The role that adds the catalog can then
-create databases in it. Creating a database needs `CREATE SCHEMA` on the
-catalog.
+Adding a catalog needs a role that holds `CREATE DATABASE` on the account.
+`ACCOUNTADMIN` holds it; for another role, ask an administrator to grant it.
+The role that adds the catalog receives `USAGE` and `CREATE SCHEMA` on it, so
+it sees the catalog and can create databases in it. Other roles need those
+privileges granted. If LakeSpace adds the catalog but cannot grant them, a
+message says so; ask an administrator to grant them.
 
 In SQL, the same catalog is `CREATE DATABASE sales`, and a database in it
 is `CREATE SCHEMA sales.analytics`.

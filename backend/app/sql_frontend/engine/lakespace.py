@@ -185,6 +185,10 @@ def _rows(batch: pa.RecordBatch) -> list[list]:
     return [list(row) for row in zip(*columns, strict=True)] if columns else []
 
 
+#: The schema metadata key of the gateway's notice on a statement.
+_NOTICE = b"lakespace.warning"
+
+
 class LakeSpaceCursor:
     """A DB-API shaped cursor over one gateway session (``EngineCursor``)."""
 
@@ -336,6 +340,20 @@ class LakeSpaceSession:
 
     async def _update(self, sql: str) -> int:
         return await self._run(partial(GatewaySession.update, sql=sql))
+
+    async def run_with_notice(self, sql: str) -> str | None:
+        """Run a statement without rows and return the notice the gateway left.
+
+        The statement runs as a query, whose schema carries the gateway's
+        notice (``lakespace.warning``): a statement that succeeded but did not
+        do all it meant to, such as a ``CREATE DATABASE`` whose creator could
+        not be granted its use. An update returns a row count only.
+        """
+        result = await self._query(sql)
+        while await _next_batch(result.batches) is not None:
+            pass
+        raw = (result.schema.metadata or {}).get(_NOTICE)
+        return raw.decode("utf-8", "replace") if raw else None
 
     async def catalog_lineage(self, request: dict[str, Any]) -> dict[str, Any]:
         return await self._run(partial(GatewaySession.catalog_lineage, request=request))

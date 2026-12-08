@@ -423,6 +423,20 @@ pub trait PrivilegeWriter: Send + Sync {
 
     async fn read(&self) -> Result<StoredPrivileges>;
 
+    /// Grants a new internal database's creator its privileges (0128).
+    async fn grant_database_creator(
+        &self,
+        database: &str,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let _ = (database, role, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "a database creator's grants need the policy store",
+        ))
+    }
+
     /// Records a policy change as the signed-in user (0079).
     async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
         let _ = (change, actor);
@@ -453,6 +467,15 @@ impl PrivilegeWriter for PgPrivileges {
 
     async fn read(&self) -> Result<StoredPrivileges> {
         PgPrivileges::read(self).await
+    }
+
+    async fn grant_database_creator(
+        &self,
+        database: &str,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        PgPrivileges::grant_database_creator(self, database, role, actor).await
     }
 }
 
@@ -766,6 +789,28 @@ impl GrantLookup for StoreGrants {
                 actor,
             )
             .await?;
+        match writer.read().await {
+            Ok(read) => self.load(read).await,
+            Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
+        }
+        Ok(())
+    }
+
+    /// Grants a new internal database's creator its privileges as `actor`,
+    /// then reads the store again so the next statement applies them.
+    async fn grant_database_creator(
+        &self,
+        database: &str,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "a database creator's grants need the policy store",
+            )
+        })?;
+        writer.grant_database_creator(database, role, actor).await?;
         match writer.read().await {
             Ok(read) => self.load(read).await,
             Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),

@@ -673,8 +673,12 @@ export function AddCatalogDialog({
     const catalog = name.trim()
     setSubmitting(true)
     try {
-      await createInternalCatalog({ name: catalog })
-      toast.success(`Catalog "${catalog}" added`)
+      const created = await createInternalCatalog({ name: catalog })
+      if (created?.warning) {
+        toast.warning(`Catalog "${catalog}" added`, { description: created.warning })
+      } else {
+        toast.success(`Catalog "${catalog}" added`)
+      }
       onOpenChange(false)
       onCreated?.(catalog)
     } catch (err) {

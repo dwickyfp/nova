@@ -581,3 +581,204 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e:?}");
 }
+
+/// The policy store's tables, by their physical names.
+const ROLES: &str = "nova_roles"; // rebrand-r2: keep (a PG table name until W5)
+const ROLE_GRANTS: &str = "nova_role_grants"; // rebrand-r2: keep (a PG table name until W5)
+const SCOPE_GRANTS: &str = "nova_scope_privileges"; // rebrand-r2: keep (a PG table name until W5)
+
+/// Adds `roles` to the store as an administrator's setup would, with
+/// `holds` as `(grantee, granted)` role grants. Test setup only: the store's
+/// triggers are off for these rows.
+async fn seed_roles(db: &tokio_postgres::Client, roles: &[&str], holds: &[(&str, &str)]) {
+    db.batch_execute("BEGIN; SET LOCAL session_replication_role = replica")
+        .await
+        .unwrap();
+    for role in roles {
+        db.execute(
+            &format!(
+                "INSERT INTO lakespace_meta.{ROLES} (role_name,created_by,updated_by) \
+                 VALUES ($1,'test','test') ON CONFLICT DO NOTHING"
+            ),
+            &[role],
+        )
+        .await
+        .unwrap();
+    }
+    for (grantee, granted) in holds {
+        db.execute(
+            &format!(
+                "INSERT INTO lakespace_meta.{ROLE_GRANTS} \
+                 (grantee_role,granted_role,granted_by) \
+                 VALUES ($1,$2,'test') ON CONFLICT DO NOTHING"
+            ),
+            &[grantee, granted],
+        )
+        .await
+        .unwrap();
+    }
+    db.batch_execute("COMMIT").await.unwrap();
+}
+
+async fn database_grants(db: &tokio_postgres::Client, database: &str) -> Vec<(String, String)> {
+    db.query(
+        &format!(
+            "SELECT privilege, grantee_role FROM lakespace_meta.{SCOPE_GRANTS} \
+             WHERE scope = 'database' AND database_name = $1 ORDER BY privilege"
+        ),
+        &[&database],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| (r.get(0), r.get(1)))
+    .collect()
+}
+
+async fn store_revision(db: &tokio_postgres::Client) -> i64 {
+    db.query_one(
+        "SELECT revision FROM lakespace_meta.nova_policy_revision",
+        &[],
+    )
+    .await
+    .unwrap()
+    .get(0)
+}
+
+/// The creator of an internal database may use it (0128): a role that is
+/// not an administrator and holds `CREATE DATABASE` on the account, here
+/// through the role hierarchy, receives `USAGE` and `CREATE SCHEMA` on the
+/// database it created, audited and bumping the store revision, where a
+/// `GRANT` on a database by that role is refused. Only for itself, only
+/// with `CREATE DATABASE`, and only on a database nothing is granted on
+/// yet. `accountadmin` holds `CREATE DATABASE` on the account.
+#[tokio::test]
+#[ignore = "needs a prepared PostgreSQL 17 metadata database (module docs)"]
+async fn the_creator_of_a_database_is_granted_its_use() {
+    use lakespace_gateway::policy_store::{PgPrivileges, StoreTarget};
+
+    let _serial = SERIAL.lock().await;
+    let p = prepared();
+    let db = admin(&p).await;
+    let store = PgPrivileges::new(&p.dsn, &p.epoch).unwrap();
+    let suffix = uuid::Uuid::now_v7().simple().to_string();
+    let (maker, creators, bystander) = (
+        format!("maker_{suffix}"),
+        format!("creators_{suffix}"),
+        format!("bystander_{suffix}"),
+    );
+    let database = format!("internal_{suffix}");
+    let actor = |user: &str, role: &str| Actor {
+        user: user.into(),
+        role: role.into(),
+    };
+    seed_roles(
+        &db,
+        &[&maker, &creators, &bystander],
+        &[(&maker, &creators)],
+    )
+    .await;
+
+    // The migration's seed: accountadmin may create databases.
+    let seeded: i64 = db
+        .query_one(
+            &format!(
+                "SELECT count(*) FROM lakespace_meta.{SCOPE_GRANTS} WHERE scope = \
+                 'account' AND privilege = 'CREATE DATABASE' AND grantee_role = 'accountadmin'"
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(seeded, 1);
+
+    // An administrator grants CREATE DATABASE to the parent role.
+    store
+        .change(
+            true,
+            false,
+            &["CREATE DATABASE".to_owned()],
+            &StoreTarget::Scope {
+                scope: "account",
+                database: None,
+                schema: None,
+                kind: None,
+            },
+            &creators,
+            &actor("operator", "accountadmin"),
+        )
+        .await
+        .unwrap();
+
+    // Before 0128 the creator granted itself by name, which only an
+    // administrator role may do.
+    let by_name = StoreTarget::Scope {
+        scope: "database",
+        database: Some(database.clone()),
+        schema: None,
+        kind: None,
+    };
+    let e = store
+        .change(
+            true,
+            false,
+            &["USAGE".to_owned()],
+            &by_name,
+            &maker,
+            &actor("cy", &maker),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+
+    // A role without CREATE DATABASE, and a creator naming another role.
+    for (role, grantee) in [(&bystander, &bystander), (&maker, &bystander)] {
+        let e = store
+            .grant_database_creator(&database, grantee, &actor("cy", role))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    }
+    assert!(database_grants(&db, &database).await.is_empty());
+
+    let start = store_revision(&db).await;
+    store
+        .grant_database_creator(&database, &maker.to_uppercase(), &actor("cy", &maker))
+        .await
+        .unwrap();
+    assert_eq!(
+        database_grants(&db, &database).await,
+        [
+            ("CREATE SCHEMA".to_owned(), maker.clone()),
+            ("USAGE".to_owned(), maker.clone()),
+        ]
+    );
+    assert_eq!(store_revision(&db).await, start + 1);
+    let audited: i64 = db
+        .query_one(
+            "SELECT count(*) FROM lakespace_meta.audit_log WHERE metadata_table = $2 \
+             AND object_name = $1 AND action = 'GRANT_PRIVILEGE' AND user_name = 'cy'",
+            &[&database, &SCOPE_GRANTS],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(audited, 2);
+    let read = store.read().await.unwrap();
+    assert!(
+        read.grants.iter().any(|g| g.scope == "database"
+            && g.database.as_deref() == Some(database.as_str())
+            && g.privilege == "USAGE"
+            && g.role == maker),
+        "the gateway reads the creator's grants"
+    );
+
+    // A database that already has grants gets no creator grants again.
+    let e = store
+        .grant_database_creator(&database, &maker, &actor("cy", &maker))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    assert_eq!(store_revision(&db).await, start + 1);
+}

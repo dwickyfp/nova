@@ -43,6 +43,8 @@ pub const USER_ROLES_SCHEMA_VERSION: i64 = 77;
 pub const TRANSFER_SCHEMA_VERSION: i64 = 71;
 /// GRANT and REVOKE of privileges as the signed-in user (0078).
 pub const GRANT_SCHEMA_VERSION: i64 = 78;
+/// A new internal database's creator grants (0128).
+pub const DATABASE_CREATOR_SCHEMA_VERSION: i64 = 128;
 /// Row access and masking policies and their attachments (0079).
 pub const DATA_POLICIES_SCHEMA_VERSION: i64 = 79;
 /// `replace_data_policy` (0120), for `CREATE OR REPLACE` of a stored policy.
@@ -976,6 +978,40 @@ impl PgPrivileges {
                         };
                         done.map_err(change_refused)?;
                     }
+                    Ok(())
+                })
+            })
+            .await
+    }
+}
+
+impl PgPrivileges {
+    /// Grants `role` `USAGE` and `CREATE SCHEMA` on the internal `database`
+    /// it just created, as `actor` (0128). The store's function checks who
+    /// may: `actor`'s active role is `role` and holds `CREATE DATABASE` on
+    /// the account, and nothing is granted on `database` yet. Audited, and
+    /// it bumps the store revision.
+    pub async fn grant_database_creator(
+        &self,
+        database: &str,
+        role: &str,
+        actor: &Actor,
+    ) -> Result<()> {
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        let (database, role) = (database.to_owned(), role.to_owned());
+        self.store
+            .acting(true, &acting, DATABASE_CREATOR_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    tx.execute(
+                        "SELECT lakespace_meta.grant_database_creator($1, $2)",
+                        &[&database, &role],
+                    )
+                    .await
+                    .map_err(change_refused)?;
                     Ok(())
                 })
             })

@@ -96,6 +96,13 @@ export function createForeignCatalog(input: CreateForeignCatalogInput) {
 }
 
 /** A LakeSpace (internal) catalog: a name only; the server holds the storage. */
+export interface CreatedInternalCatalog {
+  success: boolean
+  name: string
+  /** What the engine could not do, such as grant the creating role its use. */
+  warning?: string | null
+}
+
 export function createInternalCatalog(input: { name: string }) {
-  return api.post<unknown>('/explorer/catalogs', input)
+  return api.post<CreatedInternalCatalog>('/explorer/catalogs', input)
 }

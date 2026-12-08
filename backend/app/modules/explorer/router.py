@@ -90,14 +90,14 @@ async def create_catalog(
     deployment's own Iceberg catalog and lake storage serve: the request
     carries a name only, and nothing about storage or credentials. The
     engine decides who may (``CREATE DATABASE`` on the account) and grants
-    the creating role ``USAGE`` and ``CREATE SCHEMA`` on it.
+    the creating role ``USAGE`` and ``CREATE SCHEMA`` on it; the engine's
+    notice, when it could not, is returned as ``warning``.
     """
     name = body.name
     if not _CATALOG_NAME.fullmatch(name):
         raise HTTPException(status_code=400, detail=_CATALOG_NAME_HINT)
     try:
-        async with conn.cursor() as cur:
-            await cur.execute(f"CREATE DATABASE {_quoted(name)}")
+        warning = await conn.run_with_notice(f"CREATE DATABASE {_quoted(name)}")
     except Exception as exc:  # noqa: BLE001 - surfaced as a 400 with the engine message
         await _audit_create_catalog(
             user=user, name=name, status="ERROR", error_message=str(exc)
@@ -109,7 +109,9 @@ async def create_catalog(
     await _audit_create_catalog(user=user, name=name, status="SUCCESS")
     # Cached tree listings predate the catalog.
     await catalog_visibility.bump()
-    return {"success": True, "name": name}
+    # The catalog exists either way; a warning says what the engine could not
+    # do, such as grant the creating role its use.
+    return {"success": True, "name": name, "warning": warning}
 
 
 async def _audit_create_catalog(
