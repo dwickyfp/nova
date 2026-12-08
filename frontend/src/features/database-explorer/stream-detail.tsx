@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, History, MessageSquare, Table, Terminal, UserCog, Workflow } from 'lucide-react'
+import { AlertCircle, History, MessageSquare, Table, Terminal, Workflow } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAssistant } from '@/features/assistant'
@@ -172,7 +172,6 @@ export function StreamDetail({ node, onQuery }: { node: ExplorerNode; onQuery?: 
   const facts: Fact[] = [
     { icon: Table, label: `On ${data.source}` },
     { icon: History, label: `${mode.charAt(0).toUpperCase()}${mode.slice(1)} mode` },
-    ...(data.owner_role ? [{ icon: UserCog, label: `Owner ${data.owner_role}` }] : []),
     ...(last ? [{ dot: 'success' as const, label: `Consumed ${formatRelativeTime(last.at)}` }] : []),
   ]
 

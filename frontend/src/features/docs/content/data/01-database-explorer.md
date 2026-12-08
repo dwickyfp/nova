@@ -47,6 +47,14 @@ which role you are browsing as.
 Each object's **...** button, next to its name, has **Copy name** (for example
 `lake.sales.orders`).
 
+Under the name, the header of every catalog, database and object shows
+**Owner** and the role that owns it: the role that created it, or the role it
+was later given to with `GRANT OWNERSHIP`. Click the role to open it under
+**Roles**, for example to see who to ask for access. A Semantic View shows the
+person who owns it. A dash means LakeSpace has no owner recorded, such as for
+a catalog read from a connected database or the deployment's own `lake`
+catalog.
+
 Right-click a table, view or materialized view in the tree for a menu:
 
 | Action | What it does |

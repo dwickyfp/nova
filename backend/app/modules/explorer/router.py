@@ -18,6 +18,7 @@ Endpoints:
   GET /databases/{db}/tables/{t}/usage   → top statements, roles, people, writes, changes
   GET /databases/{db}/tables/{t}/access  → role grants and mask/row-filter rules
   GET /databases/{db}/tables/{t}/history → commits from the Iceberg snapshot log
+  GET /owner                             → the owner role of one object (object header)
 """
 
 import logging
@@ -32,6 +33,7 @@ from app.core.deps import get_current_user, get_user_connection
 from app.modules.access_control.service import AccessControlError
 from app.modules.catalog import visibility as catalog_visibility
 
+from .ownership import ObjectKind, ObjectOwnerResponse
 from .schemas import (
     CreateCatalogRequest,
     CreateDatabaseRequest,
@@ -212,6 +214,33 @@ async def _audit_create_database(
         )
     except Exception:  # noqa: BLE001 - audit is best-effort
         log.exception("Could not write create-database audit entry")
+
+
+# ── Object owner (object header) ───────────────────────────────
+
+
+@router.get("/owner", response_model=ObjectOwnerResponse)
+async def get_object_owner(
+    user: CurrentUser,
+    kind: ObjectKind,
+    catalog: str,
+    name: str,
+    database: str | None = None,
+):
+    """The role that owns one object the caller's role sees, for its header.
+
+    ``catalog`` and ``database`` are the tree's (a gateway database and one
+    of its schemas). An owner LakeSpace does not know, or an object the role
+    cannot see, is an empty answer rather than an error.
+    """
+    from .ownership import object_owner
+    from .service import _is_internal
+
+    if kind not in ("catalog", "database") and not database:
+        raise HTTPException(status_code=400, detail="A database is required for this kind")
+    return await object_owner(
+        user, kind, catalog, database, name, internal=await _is_internal(catalog)
+    )
 
 
 # ── Database objects ───────────────────────────────────────────

@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { Columns3, Copy, FileCode, HardDrive, Info, MessageSquare, Rows3, Terminal, Table, UserCog } from 'lucide-react'
+import { Columns3, Copy, FileCode, HardDrive, Info, MessageSquare, Rows3, Terminal, Table } from 'lucide-react'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -66,7 +66,6 @@ export function TableDetail({
   const facts: Fact[] = [
     { icon: Table, label: kind },
     ...(sourceLabel ? [{ icon: HardDrive, label: sourceLabel }] : []),
-    ...(!isSourceRelation && standing.owner ? [{ icon: UserCog, label: `Owner ${standing.owner}` }] : []),
     ...(tableDetail.row_count != null ? [{ icon: Rows3, label: `${compactCount(tableDetail.row_count, true)} rows` }] : []),
     ...(!isSourceRelation && tableDetail.data_size ? [{ icon: HardDrive, label: formatBytes(tableDetail.data_size) }] : []),
     { icon: Columns3, label: `${tableDetail.columns.length} columns` },

@@ -752,9 +752,14 @@ impl LakeSpaceSession {
         let registered = match self.listed_objects(&infos).await {
             Ok(listed) => match self.readable_tables().await {
                 Ok(tables) => match self.info_schemas(&infos).await {
-                    Ok(schemas) => {
-                        discovery::register(&self.ctx, &infos, &tables, listed, &schemas)
-                    }
+                    Ok(schemas) => discovery::register(
+                        &self.ctx,
+                        &infos,
+                        &tables,
+                        listed,
+                        &schemas,
+                        &self.internal_database_owners(),
+                    ),
                     Err(e) => Err(e),
                 },
                 Err(e) => Err(e),
@@ -1621,6 +1626,11 @@ impl LakeSpaceSession {
                 } else {
                     vec![]
                 };
+                let owners = if show.kind == ["DATABASES"] {
+                    self.internal_database_owners()
+                } else {
+                    vec![]
+                };
                 let (database, schema) = self.current();
                 let batch = discovery::show(
                     show,
@@ -1628,6 +1638,7 @@ impl LakeSpaceSession {
                     &tables,
                     &usable,
                     &schemas,
+                    &owners,
                     self.show_limit,
                 )
                 .map_err(|e| e.at_if_unset(Some(stmt.position)))?;

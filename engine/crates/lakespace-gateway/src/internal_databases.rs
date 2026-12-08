@@ -6,8 +6,9 @@
 //! only the folder `<lake_root>/<d>`, and read, written and maintained by
 //! the principals of the configured template database, which are given the
 //! configured catalog roles on it. Its row in
-//! `lakespace_engine.internal_databases` holds its name, catalog and owner role:
-//! no address, storage setting or credential.
+//! `lakespace_engine.internal_databases` holds its name, catalog and owner role
+//! (the role that created it, which `SHOW DATABASES` reports): no address,
+//! storage setting or credential.
 //!
 //! A create writes the row in state `creating` before it touches Polaris,
 //! makes the catalog and its roles (each step accepts what exists, so a
@@ -67,6 +68,8 @@ pub struct InternalCatalog {
     table: String,
     served: Sources,
     names: std::sync::RwLock<Vec<String>>,
+    /// The role that created each internal database, by name.
+    owners: std::sync::RwLock<BTreeMap<String, String>>,
     added: AddedProfiles,
     profiles: Arc<StorageProfiles>,
     readable: Arc<Readable>,
@@ -174,6 +177,7 @@ impl InternalCatalog {
             table: "lakespace_engine.internal_databases".to_owned(),
             served,
             names: std::sync::RwLock::new(vec![]),
+            owners: std::sync::RwLock::new(BTreeMap::new()),
             added,
             profiles,
             readable,
@@ -200,7 +204,7 @@ impl InternalCatalog {
     /// Serves every `ready` internal database not served yet.
     pub async fn refresh(&self) {
         let sql = format!(
-            "SELECT database_name, warehouse FROM {} WHERE state = 'ready' ORDER BY 1",
+            "SELECT database_name, warehouse, owner_role FROM {} WHERE state = 'ready' ORDER BY 1",
             self.table
         );
         let rows = match self.client.lock().await.query(&sql, &[]).await {
@@ -216,6 +220,9 @@ impl InternalCatalog {
             else {
                 continue;
             };
+            if let Ok(Some(owner)) = row.try_get::<_, Option<String>>(2) {
+                self.record_owner(&name, &owner);
+            }
             if self.is_internal(&name) {
                 continue;
             }
@@ -244,6 +251,12 @@ impl InternalCatalog {
                 maintenance_workers: 0,
                 stage_vendor: None,
             },
+        }
+    }
+
+    fn record_owner(&self, name: &str, owner: &str) {
+        if let Ok(mut owners) = self.owners.write() {
+            owners.insert(name.to_owned(), owner.to_owned());
         }
     }
 
@@ -463,7 +476,9 @@ impl InternalDatabases for InternalCatalog {
         }
         self.make_catalog(database, &warehouse).await?;
         self.serve(database, &warehouse).await?;
-        self.ready(database).await
+        self.ready(database).await?;
+        self.record_owner(database, owner_role);
+        Ok(())
     }
 
     fn served(&self) -> Vec<(String, Arc<dyn CatalogProvider>)> {
@@ -483,6 +498,10 @@ impl InternalDatabases for InternalCatalog {
         self.names
             .read()
             .is_ok_and(|names| names.iter().any(|n| n == database))
+    }
+
+    fn owner(&self, database: &str) -> Option<String> {
+        self.owners.read().ok()?.get(database).cloned()
     }
 }
 

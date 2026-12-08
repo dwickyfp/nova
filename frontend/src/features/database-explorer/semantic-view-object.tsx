@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink, GitBranch, LayoutDashboard, Layers, MessageSquare, Shapes, Sigma, Sparkles, Table, Terminal, UserCog, type LucideIcon } from 'lucide-react'
+import { ExternalLink, GitBranch, LayoutDashboard, Layers, MessageSquare, Shapes, Sigma, Sparkles, Table, Terminal, type LucideIcon } from 'lucide-react'
 import { useAssistant } from '@/features/assistant'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
@@ -79,7 +79,6 @@ export function SemanticViewObject({ node }: { node: ExplorerNode }) {
         { icon: Sigma, label: plural(data.metrics.length, 'metric') },
         { icon: Shapes, label: plural(data.dimensions.length, 'dimension') },
         { icon: Table, label: plural(data.table_count, 'table') },
-        ...(data.owner ? [{ icon: UserCog, label: `Owner ${data.owner}` }] : []),
         ...(data.version != null ? [{ icon: GitBranch, label: `Version ${data.version}` }] : []),
         ...(data.popularity > 0 ? [{ label: 'Popularity', after: <PopularityBars level={data.popularity} /> }] : []),
       ]

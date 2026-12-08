@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, Eye, Folder, HardDrive, Info, MessageSquare, Pencil, Plus, Shapes, Table, Trash2, UserCog, Waypoints, type LucideIcon } from 'lucide-react'
+import { ChevronRight, Eye, Folder, HardDrive, Info, MessageSquare, Pencil, Plus, Shapes, Table, Trash2, Waypoints, type LucideIcon } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -9,7 +9,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { formatRelativeTime } from '@/features/dashboard/home-data'
 import { StateBadge } from '@/components/ui/status-badge'
 import { statusTone } from '@/components/ui/status-tone'
-import { resolveSecurable } from './catalog-metadata-api'
 import { formatBytes, getNodeIcon, OBJECT_GROUP_DEFS } from './helpers'
 import { ObjectBody, ObjectHeader } from './object-header'
 import { AccessTab, InsightCard, Quiet, RankedBars, shortDate } from './table-insights'
@@ -38,19 +37,6 @@ export function useDatabaseUsage(database: string, enabled = true) {
     staleTime: 60_000,
     retry: false,
   })
-}
-
-/** The database's owner from the LakeSpace Catalog, when it records one. */
-export function useDatabaseOwner(catalog: string, database: string, enabled = true) {
-  const epoch = useAuthStore((state) => state.securityEpoch)
-  const securable = useQuery({
-    queryKey: ['explorer', 'securable', epoch, catalog, database, null],
-    queryFn: () => resolveSecurable(catalog, database),
-    enabled,
-    staleTime: 60_000,
-    retry: false,
-  })
-  return securable.data?.owner_name ?? null
 }
 
 /** Header facts for frame 04h: objects, total size and the newest write. */
@@ -244,7 +230,6 @@ export function SchemaHeader({
   external: boolean
   onQuery?: (sql: string) => void
 }) {
-  const owner = useDatabaseOwner(catalog, database, !external)
   return (
     <ObjectHeader
       node={node}
@@ -254,7 +239,6 @@ export function SchemaHeader({
       name={database}
       facts={[
         { icon: Folder, label: 'Database (schema)' },
-        ...(owner ? [{ icon: UserCog, label: `Owner ${owner}` }] : []),
         ...(totals ? [{ icon: Shapes, label: `${totals.count} objects` }] : []),
         ...(totals?.size ? [{ icon: HardDrive, label: formatBytes(totals.size) }] : []),
         ...(totals?.lastWrite ? [{ dot: 'success' as const, label: `Last write ${formatRelativeTime(totals.lastWrite)}` }] : []),

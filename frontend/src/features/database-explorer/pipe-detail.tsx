@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { CirclePause, Code, HardDrive, MessageSquare, Play, RefreshCw, Split, Table, UserCog } from 'lucide-react'
+import { CirclePause, Code, HardDrive, MessageSquare, Play, RefreshCw, Split, Table } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAssistant } from '@/features/assistant'
@@ -120,7 +120,6 @@ export function PipeDetail({ node, detail }: { node: ExplorerNode; detail: PipeD
   const facts: Fact[] = [
     ...(data?.path ? [{ icon: HardDrive, label: data.path, mono: true }] : []),
     ...(target ? [{ icon: Table, label: `Into ${target}` }] : []),
-    ...(data?.owner_role ? [{ icon: UserCog, label: `Owner ${data.owner_role}` }] : []),
     ...(data?.last_file_at ? [{ dot: 'success' as const, label: `Last file ${formatRelativeTime(data.last_file_at)}` }] : []),
   ]
   const error = data?.last_error
