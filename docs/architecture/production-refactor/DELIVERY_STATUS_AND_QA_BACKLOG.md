@@ -184,6 +184,25 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   job now runs with the default metadata database name. Open: an upgrade of
   prod-local has not been run; the Polaris realm, principals, role ARN and
   catalog name are R7c.
+- R7c: the Polaris engine principals are `lakespace_planner`,
+  `lakespace_executor`, `lakespace_writer`, `lakespace_maintenance` and
+  `lakespace_policy_admin`, their catalog-stack credential settings
+  `LAKESPACE_<PRINCIPAL>_CLIENT_ID/SECRET`, and the lake's role ARN
+  `role/lakespace-lake` (`scripts/rebrand/r7c-polaris-names.py`). The realm
+  is the setting `LAKESPACE_POLARIS_REALM` (a Compose anchor in production,
+  rendered by prod-local from its state) and the lake catalog is found by the
+  engine bootstrap; both are `lakespace` on a new install and keep `nova` on
+  an existing one, since Polaris renames neither. The engine and catalog-stack
+  bootstraps grant the current principals every catalog role the earlier ones
+  held, in every catalog, then remove the earlier principals and their
+  credentials ([Polaris names](../../../docker/lakespace-engine/README.md#polaris-names)).
+  CI's engine Compose profile job starts with the earlier realm and catalog,
+  writes rows, installs the earlier release's principals with that release's
+  own bootstrap and engine database names, upgrades and reads the rows back.
+  Unit tests cover catalog detection, the realm setting and the principal
+  move, including internal database catalogs. Open: prod-local has not been
+  upgraded; the dev profile's default bucket and the notebook runtime's
+  catalog alias keep the earlier name.
 
 ## Implementation order from this checkpoint
 

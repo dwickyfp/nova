@@ -2,12 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from urllib.request import Request, urlopen
+from pathlib import Path
 from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
@@ -21,7 +21,7 @@ def main(tool, stack_dir, checkpoint):
     uri = env["LAKESPACE_CATALOG_POLARIS_URI"]
     base = uri.removesuffix("/api/catalog") + "/api/management/v1/principals"
     name = "dr_reader_" + uuid4().hex
-    headers = {"Polaris-Realm": "nova"}
+    headers = {"Polaris-Realm": env["LAKESPACE_POLARIS_REALM"]}
     auth = urlencode(
         {
             "grant_type": "client_credentials",
@@ -64,9 +64,9 @@ def main(tool, stack_dir, checkpoint):
             with open(
                 path, "w", opener=lambda p, flags: os.open(p, flags, 0o600)
             ) as out:
-                out.write("NOVA_PLANNER_CLIENT_ID=" + credentials["clientId"] + "\n")
+                out.write("LAKESPACE_PLANNER_CLIENT_ID=" + credentials["clientId"] + "\n")
                 out.write(
-                    "NOVA_PLANNER_CLIENT_SECRET=" + credentials["clientSecret"] + "\n"
+                    "LAKESPACE_PLANNER_CLIENT_SECRET=" + credentials["clientSecret"] + "\n"
                 )
 
         def restore(status):
@@ -111,7 +111,7 @@ def main(tool, stack_dir, checkpoint):
             manage(
                 "PUT",
                 f"/{name}/principal-roles",
-                {"principalRole": {"name": "nova_planner"}},
+                {"principalRole": {"name": "lakespace_planner"}},
             )
             use(principal["credentials"])
             restore("VERIFIED")

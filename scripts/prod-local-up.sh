@@ -152,6 +152,23 @@ metadata_database() {
   printf '%s' "$name"
 }
 
+# The Polaris realm, kept for the life of the deployment: a new install
+# creates lakespace; a stack whose catalog volume predates the setting keeps
+# nova. Polaris cannot rename a realm.
+polaris_realm() {
+  local name
+  name=$(state LAKESPACE_POLARIS_REALM)
+  if [[ -z $name ]]; then
+    if docker volume inspect "${project}_catalog_db" >/dev/null 2>&1; then
+      name=nova  # rebrand-r7c: keep
+    else
+      name=lakespace
+    fi
+    set_state LAKESPACE_POLARIS_REALM "$name"
+  fi
+  printf '%s' "$name"
+}
+
 init_secrets() {
   # As root in a throwaway container: init-secrets.sh gives each file to its
   # container user, which the host user cannot do. It never replaces a file.
@@ -212,7 +229,8 @@ render() {
     --tag "$tag" --host "$host" --https-port "$https_port" --schema "$schema" \
     --epoch "$(state EPOCH)" --deployment-id "$(state DEPLOYMENT_ID)" \
     --release "$(git -C "$repo" rev-parse HEAD)" --worker "$worker" --cpus "$cpus" \
-    --notebook-proxy-address "$gateway_ip" --metadata-database "$(metadata_database)"
+    --notebook-proxy-address "$gateway_ip" --metadata-database "$(metadata_database)" \
+    --polaris-realm "$(polaris_realm)"
   chmod 600 "$dir/compose.yaml"
 }
 

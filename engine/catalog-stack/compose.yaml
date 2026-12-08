@@ -109,9 +109,10 @@ services:
       QUARKUS_DATASOURCE_USERNAME: polaris_owner
       QUARKUS_DATASOURCE_PASSWORD: ${POLARIS_OWNER_PASSWORD}
       POLARIS_ROOT_SECRET: ${POLARIS_ROOT_SECRET:?run ./init-env.sh}
+      LAKESPACE_POLARIS_REALM: ${LAKESPACE_POLARIS_REALM:?run ./init-env.sh}
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
+      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r "$${LAKESPACE_POLARIS_REALM}" -c "$${LAKESPACE_POLARIS_REALM},root,$${POLARIS_ROOT_SECRET}"
     logging: *logging
     networks: [catalog]
 
@@ -125,7 +126,7 @@ services:
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://catalog-db:5432/polaris?currentSchema=polaris_schema
       QUARKUS_DATASOURCE_USERNAME: polaris_app
       QUARKUS_DATASOURCE_PASSWORD: ${POLARIS_APP_PASSWORD}
-      POLARIS_REALM_CONTEXT_REALMS: nova
+      POLARIS_REALM_CONTEXT_REALMS: ${LAKESPACE_POLARIS_REALM:?run ./init-env.sh}
       # Tokens are signed and verified by this process only.
       POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE: symmetric-key
       POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET: ${POLARIS_TOKEN_KEY:?run ./init-env.sh}

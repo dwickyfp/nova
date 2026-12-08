@@ -66,8 +66,11 @@ api = os.environ["LAKESPACE_CATALOG_POLARIS_URI"].removesuffix("/api/catalog")
 cat = os.environ["LAKESPACE_CATALOG_NAME"]
 bucket = os.environ["LAKE_BUCKET"]
 # One location per catalog: Polaris refuses catalogs whose locations
-# overlap. The `nova` catalog keeps the location it was created with.
-warehouse = f"s3://{bucket}/warehouse" if cat == "nova" else f"s3://{bucket}/{cat}"
+# overlap. The stack's own catalog (`lakespace`, or the earlier name an
+# existing stack keeps) is at warehouse/.
+own = cat in ("lakespace", "nova")  # rebrand-r7c: keep
+warehouse = f"s3://{bucket}/warehouse" if own else f"s3://{bucket}/{cat}"
+realm = os.environ["LAKESPACE_POLARIS_REALM"]
 
 for _ in range(120):
     try:
@@ -79,7 +82,7 @@ else:
     raise SystemExit("polaris did not become ready")
 
 def call(method, path, body=None, token=None, form=None, ok=(200, 201, 204)):
-    data, headers = None, {"Polaris-Realm": "nova"}
+    data, headers = None, {"Polaris-Realm": realm}
     if form is not None:
         data = urllib.parse.urlencode(form).encode()
         headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -121,7 +124,7 @@ if status == 404:
             "pathStyleAccess": True,
             # The object store's AssumeRole narrows Polaris's own user by the
             # session policy Polaris sends; the role ARN is required by the API only.
-            "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
+            "roleArn": "arn:aws:iam::000000000000:role/lakespace-lake",
             # Lake objects are not KMS-encrypted, so session policies carry no
             # AWS KMS statements.
             "kmsUnavailable": True,
@@ -132,19 +135,19 @@ if status == 404:
 READ = ["TABLE_READ_DATA"]
 LIST = ["NAMESPACE_LIST", "TABLE_LIST", "NAMESPACE_READ_PROPERTIES", "TABLE_READ_PROPERTIES"]
 ROLES = {
-    "nova_planner": ("engine_plan", READ + LIST),
-    "nova_executor": ("engine_scan", READ),
-    "nova_writer": ("engine_write", ["TABLE_WRITE_DATA", "TABLE_CREATE", "TABLE_DROP",
+    "lakespace_planner": ("engine_plan", READ + LIST),
+    "lakespace_executor": ("engine_scan", READ),
+    "lakespace_writer": ("engine_write", ["TABLE_WRITE_DATA", "TABLE_CREATE", "TABLE_DROP",
         "TABLE_MANAGE_STRUCTURE", "TABLE_WRITE_PROPERTIES", "NAMESPACE_CREATE",
         "NAMESPACE_DROP", "NAMESPACE_WRITE_PROPERTIES"] + LIST),
-    "nova_maintenance": ("engine_maintain", ["TABLE_WRITE_DATA", "TABLE_REMOVE_SNAPSHOTS",
+    "lakespace_maintenance": ("engine_maintain", ["TABLE_WRITE_DATA", "TABLE_REMOVE_SNAPSHOTS",
         "TABLE_SET_SNAPSHOT_REF", "TABLE_REMOVE_SNAPSHOT_REF", "TABLE_SET_STATISTICS",
         "TABLE_REMOVE_STATISTICS"] + LIST),
     # Not an engine function: the catalog content administrator who writes
     # and attaches maintenance policies (M4-002); no engine principal can.
     # Polaris 1.9 grants attaching to a table or namespace only per object
     # (TABLE_ATTACH_POLICY, POLICY_ATTACH), or with CATALOG_MANAGE_CONTENT.
-    "nova_policy_admin": ("policy_admin", ["CATALOG_MANAGE_CONTENT"]),
+    "lakespace_policy_admin": ("policy_admin", ["CATALOG_MANAGE_CONTENT"]),
 }
 
 saved = {}
@@ -176,6 +179,28 @@ for principal, (catalog_role, privileges) in ROLES.items():
         saved[f"{key}_CLIENT_SECRET"] = creds["clientSecret"]
     call("PUT", f"{M}/principals/{principal}/principal-roles", token=T,
          body={"principalRole": {"name": principal}})
+
+# Rebrand R7c: an earlier stack's principals hand every catalog role they
+# hold, in any catalog, to the current ones, and are removed with their
+# credentials. Idempotent.
+_, listed = call("GET", f"{M}/catalogs", token=T)
+catalogs = [c["name"] for c in (listed or {}).get("catalogs", [])]
+for principal in ROLES:
+    legacy = "nova_" + principal.removeprefix("lakespace_")  # rebrand-r7c: keep
+    status, _ = call("GET", f"{M}/principal-roles/{legacy}", token=T, ok=(404,))
+    if status != 404:
+        for name in catalogs:
+            _, held = call("GET", f"{M}/principal-roles/{legacy}/catalog-roles/{name}",
+                           token=T, ok=(404,))
+            for role in (held or {}).get("roles", []):
+                call("PUT", f"{M}/principal-roles/{principal}/catalog-roles/{name}",
+                     token=T, body={"catalogRole": {"name": role["name"]}})
+        call("DELETE", f"{M}/principal-roles/{legacy}", token=T, ok=(404,))
+    status, _ = call("DELETE", f"{M}/principals/{legacy}", token=T, ok=(404,))
+    if status != 404:
+        print(f"polaris: moved {legacy} to {principal}")
+    for suffix in ("_CLIENT_ID", "_CLIENT_SECRET"):
+        saved.pop(legacy.upper() + suffix, None)
 
 with open("principals.env.tmp", "w") as f:
     for k in sorted(saved):

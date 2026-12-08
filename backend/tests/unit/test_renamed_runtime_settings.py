@@ -67,7 +67,7 @@ def test_deployment_file_mode_renames_keys_only_and_keeps_permissions(tmp_path):
         "      - NOVA_PROCESS_ROLE=web\n"  # rebrand-r5a: keep
         '      "NOVA_METADATA_PORT": "5432"\n'  # rebrand-r5a: keep
         "      LAKE: ${NOVA_LAKE_BUCKET:-lake}\n"  # rebrand-r5a: keep
-        "      NOVA_PLANNER_CLIENT_ID: keep\n"
+        "      NOVA_PLANNER_CLIENT_ID: keep\n"  # rebrand-r7c: keep
     )
     deployment.chmod(0o600)
     result = subprocess.run(
@@ -79,7 +79,7 @@ def test_deployment_file_mode_renames_keys_only_and_keeps_permissions(tmp_path):
     assert "- LAKESPACE_PROCESS_ROLE=web" in text
     assert '"LAKESPACE_METADATA_PORT": "5432"' in text
     assert "${LAKESPACE_LAKE_BUCKET:-lake}" in text
-    assert "NOVA_PLANNER_CLIENT_ID: keep" in text
+    assert "NOVA_PLANNER_CLIENT_ID: keep" in text  # rebrand-r7c: keep
     assert stat.S_IMODE(deployment.stat().st_mode) == 0o600
     assert secret not in result.stdout and "web" not in result.stdout
     assert "renamed 4 setting name(s)" in result.stdout

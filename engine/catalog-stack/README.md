@@ -15,7 +15,7 @@ Its own Compose project (`nova-engine-catalog`). It never touches the LakeSpace
 | Service | Role |
 |---|---|
 | `catalog-db` | PostgreSQL 17. `db-init.sh` creates the `polaris_schema` schema, the `polaris_owner` login that owns it and the `polaris_app` login with data privileges only. `bootstrap.sh` adds the engine's database (below) |
-| `polaris-bootstrap` | One-shot `polaris-admin-tool bootstrap` as `polaris_owner`: creates the Polaris tables and the `nova` realm with its root principal. Idempotent |
+| `polaris-bootstrap` | One-shot `polaris-admin-tool bootstrap` as `polaris_owner`: creates the Polaris tables and the realm (`LAKESPACE_POLARIS_REALM`) with its root principal. Idempotent |
 | `polaris` | The REST catalog, running as the image's non-root `polaris` user and logging in as `polaris_app`. Signs and verifies its own access tokens (one-hour lifetime) |
 | `object-store`, `object-store-init` | RustFS (S3 with STS), pinned by version and digest. The init uses the `rc` client of the same image to create the lake bucket, Polaris's storage user (the only long-lived key for tables) and the gateway's stage vendor `lakespace_stage_vendor`, whose policy covers only `warehouse/_stages/` |
 
@@ -26,26 +26,33 @@ service has memory and CPU limits, rotated logs and a health check.
 
 ## Engine principals
 
-`bootstrap.sh` creates the catalog named by `LAKESPACE_CATALOG_NAME`
-(`nova` by default) and one Polaris principal per engine function, each
-with its own principal role and catalog role. Each catalog gets its own
-location in the lake bucket, `warehouse/` for `nova` and `<catalog>/` for
-any other, because Polaris refuses catalogs whose locations overlap; run
-`bootstrap.sh` once per catalog, for example once per migrated database
-(W5).
+`bootstrap.sh` creates the catalog named by `LAKESPACE_CATALOG_NAME` and one
+Polaris principal per engine function, each with its own principal role and
+catalog role. Each catalog gets its own location in the lake bucket,
+`warehouse/` for the stack's own catalog and `<catalog>/` for any other,
+because Polaris refuses catalogs whose locations overlap; run `bootstrap.sh`
+once per catalog, for example once per migrated database (W5).
+
+A new `.env` names the realm and the catalog `lakespace` and the bucket
+`lakespace-lake`. A stack created before keeps its realm, catalog and bucket,
+since Polaris renames neither a realm nor a catalog: `init-env.sh` adds the
+earlier realm to an existing `.env` that lacks the setting. The engine
+principals had the `nova_` prefix before; `bootstrap.sh` grants the current
+ones every catalog role the earlier ones held, in every catalog, then
+removes the earlier principals and their lines in `principals.env`.
 
 | Principal | Catalog role | Privileges (catalog-wide) |
 |---|---|---|
-| `nova_planner` | `engine_plan` | read data; list and read properties of namespaces and tables |
-| `nova_executor` | `engine_scan` | read data |
-| `nova_writer` | `engine_write` | write data; create, drop and alter tables and namespaces; list and read |
-| `nova_maintenance` | `engine_maintain` | write data; remove snapshots and refs; set snapshot refs and statistics; list and read |
+| `lakespace_planner` | `engine_plan` | read data; list and read properties of namespaces and tables |
+| `lakespace_executor` | `engine_scan` | read data |
+| `lakespace_writer` | `engine_write` | write data; create, drop and alter tables and namespaces; list and read |
+| `lakespace_maintenance` | `engine_maintain` | write data; remove snapshots and refs; set snapshot refs and statistics; list and read |
 
 Polaris bounds what each engine process can touch. Who may read or change
 which object stays in the LakeSpace policy engine (ADR-003 D1); LakeSpace roles are not
 copied into Polaris.
 
-`nova_policy_admin` (catalog role `policy_admin`) is not an engine
+`lakespace_policy_admin` (catalog role `policy_admin`) is not an engine
 principal: it stands for the catalog content administrator who writes and
 attaches Polaris maintenance policies (`system.data-compaction`,
 `system.metadata-compaction`, `system.snapshot-expiry`,
@@ -53,7 +60,7 @@ attaches Polaris maintenance policies (`system.data-compaction`,
 namespace or table only per object (`NAMESPACE_ATTACH_POLICY`,
 `TABLE_ATTACH_POLICY`, `POLICY_ATTACH`) or through `CATALOG_MANAGE_CONTENT`,
 which this role holds. No engine principal can create or attach a policy;
-`nova_maintenance` reads the policies that apply to a table, and LakeSpace resolves
+`lakespace_maintenance` reads the policies that apply to a table, and LakeSpace resolves
 them within its own safety floors (`lakespace-iceberg-write` `policy`, M4-002).
 
 ## Engine database

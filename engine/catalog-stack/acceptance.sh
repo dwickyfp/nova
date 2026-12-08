@@ -22,7 +22,7 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (f" ({detail})" if detail else ""))
 
 def call(method, path, body=None, token=None, form=None, headers=None):
-    data, h = None, {"Polaris-Realm": "nova", **(headers or {})}
+    data, h = None, {"Polaris-Realm": os.environ["LAKESPACE_POLARIS_REALM"], **(headers or {})}
     if form is not None:
         data = urllib.parse.urlencode(form).encode()
         h["Content-Type"] = "application/x-www-form-urlencoded"
@@ -93,7 +93,7 @@ s, _ = call("GET", f"/api/management/v1/catalogs/{cat}", token=root)
 check("catalog survives a Polaris restart", s == 200, f"HTTP {s}")
 
 planner, executor, writer, maint = (principal(p) for p in
-    ("nova_planner", "nova_executor", "nova_writer", "nova_maintenance"))
+    ("lakespace_planner", "lakespace_executor", "lakespace_writer", "lakespace_maintenance"))
 check("every engine principal authenticates", all((planner, executor, writer, maint)))
 
 # ---- Per-function privileges ----
@@ -120,7 +120,7 @@ s, _ = call("DELETE", f"{C}/namespaces/{ns}/tables/u", token=maint)
 check("maintenance cannot drop a table", s == 403, f"HTTP {s}")
 
 # ---- Maintenance policies (M4-002) ----
-padmin = principal("nova_policy_admin")
+padmin = principal("lakespace_policy_admin")
 P = C.replace("/api/catalog/v1/", "/api/catalog/polaris/v1/")
 policy = {"name": "expiry", "type": "system.snapshot-expiry", "content": json.dumps(
     {"version": "2025-02-03", "enable": True, "config": {"min_snapshot_to_keep": 2}})}

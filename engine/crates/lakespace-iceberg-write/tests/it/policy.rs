@@ -1,6 +1,6 @@
 //! Effective maintenance policy (M4-002) against the catalog stack.
 //!
-//! The catalog content administrator (`nova_policy_admin`) writes and
+//! The catalog content administrator (`lakespace_policy_admin`) writes and
 //! attaches Polaris policies; LakeSpace resolves them as the maintenance
 //! principal.
 //! - Without policies, a table's own properties win over LakeSpace's defaults.
@@ -42,7 +42,7 @@ use lakespace_testkit::write_support::*;
 use serde_json::json;
 
 const LAKE: &str = "lake";
-const POLICY_ADMIN: &str = "nova_policy_admin";
+const POLICY_ADMIN: &str = "lakespace_policy_admin";
 const DAY_MS: u64 = 86_400_000;
 
 /// Polaris's policy API as the policy administrator.
