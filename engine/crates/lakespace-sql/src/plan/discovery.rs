@@ -27,8 +27,10 @@
 //!
 //! `owner_role`, `created_at` and `comment` of a table come from the LakeSpace
 //! object catalog ([`ListedTable`]); they are `NULL` for a table it has no
-//! record of, and for databases and schemas until it records those. A
-//! column's `comment` is its documentation in the table format.
+//! record of, and for databases and schemas until it records those. `SHOW
+//! DATABASES` returns an internal database's creating role as its
+//! `owner_role` ([`super::internal::InternalDatabases::owner`]). A column's
+//! `comment` is its documentation in the table format.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -537,14 +539,29 @@ fn add_schemas(rows: &mut Vec<Row>, within: &Within, schemas: &[(String, super::
     rows.sort_by(|a, b| (&a.database, &a.name).cmp(&(&b.database, &b.name)));
 }
 
+/// Sets the `owner_role` of database rows to the role that created each
+/// internal database (`owners`), where the row names none.
+fn add_database_owners(rows: &mut [Row], owners: &[(String, String)]) {
+    for row in rows {
+        if row.owner_role.is_none() {
+            row.owner_role = owners
+                .iter()
+                .find(|(database, _)| database == &row.name)
+                .map(|(_, owner)| owner.clone());
+        }
+    }
+}
+
 /// Registers the statement's `information_schema` views. `schemas` are the
-/// recorded schemas the role owns or uses, by database (see [`show`]).
+/// recorded schemas the role owns or uses, by database, and `owners` the
+/// creating role of each internal database (see [`show`]).
 pub(crate) fn register(
     ctx: &datafusion::prelude::SessionContext,
     found: &[InfoRef],
     tables: &[ListedTable],
     listed: Vec<Option<RecordBatch>>,
     schemas: &[(String, super::ddl::ObjectInfo)],
+    owners: &[(String, String)],
 ) -> Result<()> {
     let schema = super::travel::scratch_schema(ctx, CATALOG, SCHEMA);
     for (n, (info, listed)) in found.iter().zip(listed).enumerate() {
@@ -557,6 +574,9 @@ pub(crate) fn register(
                     .collect();
                 if view == View::Schemata {
                     add_schemas(&mut rows, &within, schemas);
+                }
+                if view == View::Databases {
+                    add_database_owners(&mut rows, owners);
                 }
                 batch(view, &rows)?
             }
@@ -590,13 +610,16 @@ pub(crate) fn clear(ctx: &datafusion::prelude::SessionContext) {
 /// `usable` the databases the role holds `USAGE` on, which `SHOW DATABASES`
 /// lists even when the role reads no table in them (a new, empty database);
 /// `schemas` the recorded schemas, by database, the role uses or owns, which
-/// `SHOW SCHEMAS` lists even when they hold no table the role reads.
+/// `SHOW SCHEMAS` lists even when they hold no table the role reads;
+/// `owners` the role that created each internal database, which `SHOW
+/// DATABASES` returns as its `owner_role`.
 pub(crate) fn show(
     show: &Show,
     current: (&str, &str),
     tables: &[ListedTable],
     usable: &[String],
     schemas: &[(String, super::ddl::ObjectInfo)],
+    owners: &[(String, String)],
     server_limit: usize,
 ) -> Result<RecordBatch> {
     let kind = show.kind.join(" ");
@@ -627,6 +650,7 @@ pub(crate) fn show(
             }
         }
         rows.sort_by(|a, b| a.name.cmp(&b.name));
+        add_database_owners(&mut rows, owners);
     }
     if view == View::Schemata {
         add_schemas(&mut rows, &within, schemas);

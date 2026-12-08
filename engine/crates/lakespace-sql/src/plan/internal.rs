@@ -37,6 +37,14 @@ pub trait InternalDatabases: Send + Sync {
     fn is_internal(&self, database: &str) -> bool {
         self.served().iter().any(|(name, _)| name == database)
     }
+
+    /// The role that created the internal `database` with `CREATE DATABASE`,
+    /// which `SHOW DATABASES` reports as its `owner_role`; `None` when it is
+    /// not recorded.
+    fn owner(&self, database: &str) -> Option<String> {
+        let _ = database;
+        None
+    }
 }
 
 impl LakeSpaceSession {
@@ -54,6 +62,18 @@ impl LakeSpaceSession {
                 self.ctx.register_catalog(name, catalog);
             }
         }
+    }
+
+    /// The creating role of each internal database served now, by name.
+    pub(super) fn internal_database_owners(&self) -> Vec<(String, String)> {
+        let Some(internal) = &self.internal_databases else {
+            return vec![];
+        };
+        internal
+            .served()
+            .into_iter()
+            .filter_map(|(name, _)| internal.owner(&name).map(|owner| (name, owner)))
+            .collect()
     }
 
     /// `CREATE DATABASE [IF NOT EXISTS] d`.

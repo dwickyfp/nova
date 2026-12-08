@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { toast } from 'sonner'
-import { Check, Copy, Ellipsis, type LucideIcon } from 'lucide-react'
+import { Check, Copy, Ellipsis, UserCog, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { qualifiedNameOf } from './helpers'
+import { useObjectOwner, type ObjectOwnerResponse } from './object-owner'
 import type { ExplorerNode } from './types'
 
 export type Tone = 'lake' | 'green' | 'amber' | 'rose' | 'teal' | 'slate'
@@ -57,10 +59,44 @@ export function IconTile({ icon: Icon, tone = 'lake', size = 28 }: { icon: Lucid
   )
 }
 
+const factText = 'type-caption tabular-nums text-ink-secondary'
+
+/**
+ * The header's Owner fact: the role that owns the object, linked to its page
+ * under Governance › Roles, or a Semantic View's owning user. An owner
+ * LakeSpace does not know is a dash.
+ */
+function OwnerFact({ owner }: { owner: ObjectOwnerResponse | null }) {
+  return (
+    <li className='flex h-5 items-center gap-[5px]'>
+      <UserCog aria-hidden='true' className='size-[13px] text-muted-foreground' />
+      <span className={factText}>Owner</span>
+      {owner?.owner && owner.owner_type === 'role' ? (
+        <Link
+          to='/roles/$name'
+          params={{ name: owner.owner }}
+          title={`Open role ${owner.owner}`}
+          className={cn(factText, 'rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none')}
+        >
+          {owner.owner}
+        </Link>
+      ) : owner?.owner ? (
+        <span className={factText}>{owner.owner}</span>
+      ) : (
+        <span className='type-caption text-muted-foreground' aria-label='No owner recorded'>
+          —
+        </span>
+      )}
+    </li>
+  )
+}
+
 /**
  * The explorer's object header (design kit `exHeader`): padding 14 20 10 20,
  * a 28 px icon tile, the path in Title/Page with muted parents, the ⋯ menu and
  * at most two actions, then one row of facts indented 38 px under the title.
+ * Every object's facts name its owner after the first fact (RULES: kind,
+ * owner, size, freshness); a group of objects has none.
  */
 export function ObjectHeader({
   node,
@@ -100,6 +136,8 @@ export function ObjectHeader({
     }
   }
   const hasMenu = !!qualified || !!menuItems
+  const owner = useObjectOwner(node)
+  const showsOwner = node.type !== 'group'
 
   return (
     <div data-slot='object-header' className='flex flex-col gap-2 px-5 pt-3.5 pb-2.5'>
@@ -139,21 +177,25 @@ export function ObjectHeader({
           {actions}
         </div>
       </div>
-      {facts.length > 0 ? (
+      {facts.length > 0 || showsOwner ? (
         <ul aria-label='Facts' className='flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 ps-[38px]'>
-          {facts.map((fact) => (
-            <li key={fact.label} className='flex h-5 items-center gap-[5px]'>
-              {fact.dot ? (
-                <span aria-hidden='true' className={cn('size-1.5 rounded-full', dotClass[fact.dot])} />
-              ) : fact.icon ? (
-                <fact.icon aria-hidden='true' className='size-[13px] text-muted-foreground' />
-              ) : null}
-              <span className={cn('tabular-nums text-ink-secondary', fact.mono ? 'type-mono' : 'type-caption')}>
-                {fact.label}
-              </span>
-              {fact.after}
-            </li>
+          {facts.map((fact, index) => (
+            <Fragment key={fact.label}>
+              <li className='flex h-5 items-center gap-[5px]'>
+                {fact.dot ? (
+                  <span aria-hidden='true' className={cn('size-1.5 rounded-full', dotClass[fact.dot])} />
+                ) : fact.icon ? (
+                  <fact.icon aria-hidden='true' className='size-[13px] text-muted-foreground' />
+                ) : null}
+                <span className={cn('tabular-nums text-ink-secondary', fact.mono ? 'type-mono' : 'type-caption')}>
+                  {fact.label}
+                </span>
+                {fact.after}
+              </li>
+              {showsOwner && index === 0 ? <OwnerFact owner={owner} /> : null}
+            </Fragment>
           ))}
+          {showsOwner && facts.length === 0 ? <OwnerFact owner={owner} /> : null}
         </ul>
       ) : null}
     </div>

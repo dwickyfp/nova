@@ -25,7 +25,8 @@ use lakespace_sql::plan::internal::InternalDatabases;
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
 /// `builder` may create databases and schemas in `nova`, drop
-/// `nova.staging` and use the empty database `lake`; `reader` holds no DDL
+/// `nova.staging` and use the empty database `lake` and the internal
+/// database `sales` when it is made; `reader` holds no DDL
 /// privilege. Every role reads
 /// every table.
 #[derive(Debug)]
@@ -56,7 +57,10 @@ impl PolicyProvider for Grants {
         Ok(match (role, privilege) {
             ("builder", Privilege::Create) => object == &Securable::Database("nova".into()),
             ("builder", Privilege::Drop) => object == &staging || object == &public,
-            ("builder", Privilege::Usage) => object == &Securable::Database("lake".into()),
+            ("builder", Privilege::Usage) => {
+                object == &Securable::Database("lake".into())
+                    || object == &Securable::Database("sales".into())
+            }
             ("builder", Privilege::CreateDatabase) => object == &Securable::Account,
             _ => false,
         })
@@ -344,6 +348,15 @@ impl InternalDatabases for Internal {
             })
             .collect()
     }
+
+    fn owner(&self, database: &str) -> Option<String> {
+        self.made
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(name, _)| name == database)
+            .map(|(_, owner)| owner.clone())
+    }
 }
 
 /// The result, the notice, the databases made (with their owner role) and
@@ -448,6 +461,28 @@ fn internal_databases_attach_to_open_sessions_and_stay() {
     let e = out.unwrap_err();
     assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     assert!(e.message.contains("not served yet"), "{e}");
+}
+
+/// `SHOW DATABASES` reports the role that created an internal database as
+/// its `owner_role`; a database the deployment configures has none recorded.
+#[test]
+fn show_databases_reports_the_creator_of_an_internal_database() {
+    let (out, _, _, _) = run_with_internal("builder", "show databases", &["sales"]);
+    let batches = out.unwrap();
+    let batch = arrow::compute::concat_batches(&batches[0].schema(), &batches).unwrap();
+    let text = |n: &str| {
+        let c = batch.column_by_name(n).unwrap();
+        c.as_any().downcast_ref::<StringArray>().unwrap().clone()
+    };
+    let (names, owners) = (text("name"), text("owner_role"));
+    let owner = |database: &str| {
+        let i = (0..names.len())
+            .find(|&i| names.value(i) == database)
+            .unwrap_or_else(|| panic!("{database} is not listed"));
+        (!owners.is_null(i)).then(|| owners.value(i).to_owned())
+    };
+    assert_eq!(owner("sales").as_deref(), Some("builder"));
+    assert_eq!(owner("lake"), None);
 }
 
 #[test]

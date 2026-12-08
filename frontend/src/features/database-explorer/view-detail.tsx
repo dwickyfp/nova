@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Eye, Info, LayoutDashboard, MessageSquare, Table, Terminal, UserCog, Workflow, type LucideIcon } from 'lucide-react'
+import { Eye, Info, LayoutDashboard, MessageSquare, Table, Terminal, Workflow, type LucideIcon } from 'lucide-react'
 import { useAssistant } from '@/features/assistant'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -72,13 +72,11 @@ export function ViewDetail({
       .filter((item) => item.status === 'live')
       .map((item) => ({ key: item.id, label: item.full_name, kind: lineageCaption(item), icon: lineageIcon(item.statement_kind) })),
   ].filter((item, index, all) => all.findIndex((other) => other.label === item.label) === index)
-  const owner = securable.data?.owner_name ?? null
   const columns = securable.data?.columns.length ?? 0
   const data = usage.data
 
   const facts: Fact[] = [
     { icon: Eye, label: detail.security_type ? `View · ${detail.security_type.toLowerCase()} security` : 'View' },
-    ...(owner ? [{ icon: UserCog, label: `Owner ${owner}` }] : detail.definer ? [{ icon: UserCog, label: `Definer ${detail.definer}` }] : []),
     ...(columns ? [{ icon: Table, label: `${columns} columns` }] : []),
     ...(lineage.data ? [{ icon: Table, label: `Reads ${upstream.length} ${upstream.length === 1 ? 'table' : 'tables'}` }] : []),
   ]

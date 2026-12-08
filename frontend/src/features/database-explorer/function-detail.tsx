@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Code, Eye, Info, Layers, Pencil, Sigma, Terminal, UserCog, Users, Workflow, type LucideIcon } from 'lucide-react'
+import { Code, Eye, Info, Layers, Pencil, Sigma, Terminal, Users, Workflow, type LucideIcon } from 'lucide-react'
 import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,7 @@ import { ObjectBody, ObjectHeader, PropertyList, type Fact } from './object-head
 import { Figures, InsightsHeading, ItemRow, Spark } from './object-insights'
 import { functionLanguage, parameterNames, usageCount } from './helpers'
 import { SqlCodeBlock } from './sql-code-block'
-import { AccessTab, Figure, InsightCard, PopularityBars, Quiet, shortDate, useSecurable } from './table-insights'
+import { AccessTab, Figure, InsightCard, PopularityBars, Quiet, shortDate } from './table-insights'
 import type { ExplorerNode, FunctionDetailResponse, FunctionInsightsResponse, TableAccessResponse } from './types'
 
 type FunctionTab = 'insights' | 'definition' | 'access' | 'details'
@@ -61,8 +61,6 @@ export function FunctionDetail({
     staleTime: 60_000,
     retry: false,
   })
-  const securable = useSecurable(catalog, detail.database, detail.name)
-  const owner = securable.data?.owner_name ?? detail.definer
   const callers = (access.data?.grants ?? []).filter((grant) => grant.privileges.includes('USAGE')).map((grant) => grant.role)
   const ddl = detail.create_ddl ?? (detail.definition ? `${detail.signature ?? qualified}\n${detail.definition}` : null)
   const data = insights.data
@@ -70,7 +68,6 @@ export function FunctionDetail({
 
   const facts: Fact[] = [
     { icon: Code, label: `${functionLanguage(detail)}${detail.return_type ? ` · returns ${detail.return_type}` : ''}` },
-    ...(owner ? [{ icon: UserCog, label: `Owner ${owner}` }] : []),
     ...(callers.length ? [{ icon: Users, label: `Callable by ${callers.join(', ')}` }] : []),
     ...(detail.last_altered || detail.created ? [{ dot: 'success' as const, label: `Edited ${shortDate(detail.last_altered ?? detail.created ?? '')}` }] : []),
     ...(data && data.popularity > 0 ? [{ label: 'Popularity', after: <PopularityBars level={data.popularity} /> }] : []),
