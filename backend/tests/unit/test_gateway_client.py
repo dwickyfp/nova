@@ -107,6 +107,8 @@ class FakeGateway(flight.FlightServerBase):
         self.sessions: set[str] = set()
         # Session numbers; concurrent handshakes each take their own.
         self.numbers = itertools.count(1)
+        # Every statement takes the next number; a query's handle is its
+        # number, so handles stay unique when callers run at the same time.
         self.handles = itertools.count(1)
         self.accepted_assertion = "signed.assertion.value"
         self.statements: list[tuple[str, str]] = []
@@ -129,6 +131,7 @@ class FakeGateway(flight.FlightServerBase):
     def get_flight_info(self, context, descriptor):
         kind, query = _unpack(descriptor.command)
         self.statements.append((kind, query))
+        number = next(self.handles)
         if query.startswith("SELEC "):
             call = context.get_middleware("calls")
             call.reply.update({
@@ -143,7 +146,7 @@ class FakeGateway(flight.FlightServerBase):
             # Statuses such as UNIMPLEMENTED reach the client as Arrow errors.
             raise pa.ArrowNotImplementedError("the session does not run show statements yet")
         table = pa.table({"n": pa.array([1, 2, 3], pa.int64())})
-        handle = f"q-{next(self.handles)}".encode()
+        handle = f"q-{number}".encode()
         self.results[handle] = table
         return flight.FlightInfo(
             table.schema, descriptor, [flight.FlightEndpoint(handle, [])],
@@ -157,6 +160,7 @@ class FakeGateway(flight.FlightServerBase):
     def do_put(self, context, descriptor, reader, writer):
         kind, query = _unpack(descriptor.command)
         self.statements.append((kind, query))
+        next(self.handles)
         reader.read_all()
         writer.write(pa.py_buffer(bytes([0x08, 0x05])))  # DoPutUpdateResult{record_count: 5}
 
