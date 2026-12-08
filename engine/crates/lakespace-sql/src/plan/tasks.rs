@@ -624,8 +624,21 @@ impl LakeSpaceSession {
         let kind = TaskKind::of(d.kind).unwrap_or_default();
         let reference = self.full_name(&d.name)?;
         let id = self.task_id(&reference, kind).await?;
-        self.authorize(policy::Privilege::Drop, &kind.securable(reference.clone()))
-            .await?;
+        if !self
+            .authorize_drop(
+                policy::Privilege::Drop,
+                &kind.securable(reference.clone()),
+                d.if_exists,
+                std::future::ready(Ok(id.is_some())),
+            )
+            .await?
+        {
+            self.leave_notice(format!(
+                "{} {reference} does not exist; nothing was dropped",
+                kind.noun()
+            ));
+            return Ok(());
+        }
         let hook = self
             .table_ddl
             .clone()

@@ -205,6 +205,16 @@ DROP TABLE big_orders;
 UNDROP TABLE big_orders;
 ```
 
+With `IF EXISTS`, dropping something that is not there does nothing and
+reports that nothing was dropped, if your role may use the schema. This holds
+for every kind of object: `DROP TABLE`, `VIEW`, `STREAM`, `TASK`, `PIPE`,
+`DYNAMIC TABLE`, `STAGE`, `FUNCTION` and `SCHEMA`. To drop something that does
+exist, your role still needs `DROP` on it or must own it:
+
+```sql
+DROP TABLE IF EXISTS old_orders;
+```
+
 To remove every row and keep the table, use `DELETE FROM orders` or
 `INSERT OVERWRITE INTO`; see
 [Add, change, and delete rows](/docs/sql/changing-data). Only run the next

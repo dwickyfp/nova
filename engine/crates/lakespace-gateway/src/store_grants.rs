@@ -505,10 +505,21 @@ impl StoreGrants {
         self.install(read, data);
     }
 
+    /// Installs `read` unless the grants installed already come from a later
+    /// store revision. The periodic refresh may have read the store before a
+    /// `GRANT` through this gateway committed and finish after that grant's
+    /// own read: installing it then would take the grant away until the
+    /// next refresh. The store's revision only grows.
     fn install(&self, read: StoredPrivileges, data: DataPolicies) {
         let mut policy = StorePolicy::new(read);
         policy.data = data;
         if let Ok(mut loaded) = self.loaded.write() {
+            if loaded
+                .as_ref()
+                .is_some_and(|l| l.policy.revision() > policy.revision())
+            {
+                return;
+            }
             *loaded = Some(Loaded {
                 policy: Arc::new(policy),
                 at: Instant::now(),
@@ -998,6 +1009,33 @@ pub(crate) mod tests {
         assert!(principals.principal("lee").is_none());
         std::thread::sleep(Duration::from_millis(80));
         assert!(principals.principal("ana").is_none());
+    }
+
+    /// A refresh that read the store before a grant committed, and finishes
+    /// after the grant's own read, does not take the grant away: a read of
+    /// an older revision is not installed over a newer one.
+    #[test]
+    fn an_older_read_does_not_replace_a_newer_snapshot() {
+        let store = StoreGrants::new(Arc::new(Catalog), Duration::from_secs(30));
+        let read = |revision, granted: bool| StoredPrivileges {
+            revision,
+            roles: vec![("reader".into(), vec![])],
+            grants: if granted {
+                vec![on_object(TABLE_ID, "table", "SELECT", "reader")]
+            } else {
+                vec![]
+            },
+            users: vec![],
+            ..Default::default()
+        };
+        store.replace(read(8, true));
+        store.replace(read(7, false));
+        let current = store.current().expect("fresh");
+        assert_eq!(current.revision(), 8);
+        assert_eq!(current.granted_to("reader").count(), 1);
+        // The same or a later revision is installed.
+        store.replace(read(9, false));
+        assert_eq!(store.current().expect("fresh").revision(), 9);
     }
 
     #[test]
