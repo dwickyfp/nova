@@ -68,9 +68,12 @@ class StarRocksError(LakeSpaceException):
     CAPACITY_CODES = frozenset({1040, 1203})
 
     def __init__(self, message: str, status_code: int = 400, *, engine_code: int | None = None,
-                 overloaded: bool = False):
+                 overloaded: bool = False, engine_error: dict | None = None):
         super().__init__(message, status_code=status_code)
         self.engine_code = engine_code
+        #: The LakeSpace engine's structured error (``code``, ``sqlstate``,
+        #: ``message``, ``hint``, ``line``, ``column``), when it sent one.
+        self.engine_error = engine_error
         #: The engine answered, but only that it could not plan or run the
         #: statement in time or memory. Set from the engine's own message,
         #: before a caller replaces that message with a private one.

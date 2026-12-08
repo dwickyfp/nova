@@ -1,138 +1,139 @@
 ---
 title: Load data from files
-description: Copy rows from files in a stage into a table with COPY INTO or INSERT ... SELECT, and get results out of LakeSpace.
+description: Copy rows from files in a stage into a table with COPY INTO or INSERT ... SELECT, and check what was loaded.
 ---
 
 ## What it is
 
 **Loading** means copying rows from files into a table, so you can query them
-quickly and change them later. In LakeSpace the files first go into a
-[stage](/docs/data/stages); then one SQL statement copies them into a table.
+quickly and change them later. In LakeSpace the files are in a
+[stage](/docs/data/stages); one SQL statement copies them into a table.
 
 ## Before you start
 
-- Upload the [sample files](/docs/sql/query-files-in-stages#prepare-the-sample-files) to a stage, or substitute files with the same columns.
-- Create the target table. Its columns should match the file's columns.
-- Your active role needs access to the stage's database and permission to
-  insert into the table.
+- Run the examples on [Stages](/docs/data/stages) first. They put CSV files
+  in `@landing/orders/` and Parquet files in `@landing/prices/`, in
+  `lake.stage_demo`.
+- Create the target table. Its columns should match the files' columns.
+- Your active role needs `READ` on the stage and `INSERT` on the table.
 
-## Load a whole file with COPY INTO
+## Load files with COPY INTO
 
-`COPY INTO` copies every column of the file into the table, **in order**: the
-file's first column goes into the table's first column, and so on.
-
-The file `new_orders.csv` has the same columns, in the same order, as the
-`orders` table:
-
-```text
-order_id,customer_id,order_date,amount,status
-201,1,2026-06-01,55.00,new
-202,2,2026-06-02,18.75,new
-203,3,2026-06-02,99.90,shipped
-```
+`COPY INTO` copies the files' columns into the table **in order**: the file's
+first column goes into the table's first column, and so on. CSV values are
+read as text and converted to the column's type.
 
 ```sql
-COPY INTO orders FROM @docs_qa_sql_files/new_orders.csv;
+USE SCHEMA lake.stage_demo;
+
+CREATE TABLE loaded_orders (
+  order_id INT,
+  customer_id INT,
+  order_date DATE,
+  amount DECIMAL(10,2),
+  status VARCHAR(20)
+);
+
+COPY INTO loaded_orders
+  FROM @landing/orders/
+  FORMAT = (TYPE = CSV HEADER = TRUE);
 ```
 
-The result shows `Affected rows: 3`.
+The result has one row per file: `file`, `status` (`LOADED`,
+`PARTIALLY_LOADED`, `LOAD_FAILED` or `SKIPPED`), `rows_loaded`,
+`rows_skipped` and `note`.
 
-Load several files at once with a wildcard:
+LakeSpace remembers which files a table loaded. Running the same `COPY INTO`
+again skips them (`SKIPPED`, note `already loaded`), so new files can be loaded
+without copying old ones twice. Add `FORCE = TRUE` to load them again.
 
 ```sql
-COPY INTO orders FROM @docs_qa_sql_files.incoming.*.csv;
+COPY INTO loaded_orders
+  FROM @landing/orders/
+  FORMAT = (TYPE = CSV HEADER = TRUE);
+```
+
+### Choose files and columns
+
+| Option | What it does |
+| --- | --- |
+| `FORMAT = (TYPE = ...)` | How the files are written. Without it, the stage's `FORMAT` applies. |
+| `PATTERN = '<regular expression>'` | Load only files whose path below the stage matches, for example `PATTERN = 'orders/.*[.]csv'`. |
+| `MATCH_BY_NAME = TRUE` | Match the files' columns to the table's by name, ignoring case, instead of by position. For Parquet and JSON files. |
+| `ON_ERROR = ABORT` | The default. The first bad value stops the load and nothing is saved. |
+| `ON_ERROR = SKIP_FILE` | Leave out each file that has a bad value; load the others. |
+| `ON_ERROR = CONTINUE` | Leave out each row with a bad value; load the rest. |
+| `FORCE = TRUE` | Load files again even if this table loaded them before. |
+
+Load Parquet files by column name:
+
+```sql
+CREATE TABLE prices (amount DECIMAL(10,2), order_id INT);
+
+COPY INTO prices
+  FROM @landing
+  PATTERN = 'prices/.*[.]parquet'
+  FORMAT = (TYPE = PARQUET)
+  MATCH_BY_NAME = TRUE;
 ```
 
 ## Pick and convert columns with INSERT ... SELECT
 
-When the file's columns are in a different order, or you want only some of
-them, use `INSERT ... SELECT` and name the columns:
+When you want only some columns, a different order, or a calculation, use
+`INSERT ... SELECT` over the files:
 
 ```sql
-INSERT INTO orders (order_id, customer_id, order_date, amount)
-SELECT order_id, customer_id, order_date, amount
-FROM @docs_qa_sql_files/incoming/more_orders.csv;
+INSERT INTO loaded_orders (order_id, amount, status)
+SELECT CAST($1 AS INT), CAST($4 AS DECIMAL(10,2)), UPPER($5)
+FROM @landing/orders/ (FORMAT => (TYPE = CSV HEADER = TRUE));
 ```
 
-You can filter, join, and transform in the `SELECT` like any other query.
+You can filter, join and transform in the `SELECT` like any other query.
 
 ## Load into a new table
 
-Create the table and fill it from a file in one statement:
+Create the table and fill it from files in one statement:
 
 ```sql
-CREATE TABLE june_orders AS
-SELECT * FROM @docs_qa_sql_files/new_orders.csv;
+CREATE TABLE june_prices AS
+SELECT * FROM @landing/prices/ (FORMAT => (TYPE = PARQUET));
 ```
 
-LakeSpace guesses each column's type from the file. In this example `order_date`
-and `status` became long text columns. When types matter, create the table
-first with the types you want and load it with `COPY INTO` or
-`INSERT ... SELECT`.
-
-## Load many files as one job
-
-For many files or tables loaded all or nothing, column mapping and filters,
-JSON files, or a tolerance for bad rows, start a Broker Load job:
-
-```sql
-LOAD LABEL label_8
-(
-    DATA INFILE("@compat_w4_stage/w4/all/*")
-    INTO TABLE table1
-    COLUMNS TERMINATED BY ","
-    FORMAT AS "CSV"
-);
-```
-
-Every clause and property is described in
-[Load files with Broker Load](/docs/sql/load-files-with-broker-load).
+The new table takes the column names and types of the Parquet files. For CSV
+files, create the table first with the types you want and load it with
+`COPY INTO`.
 
 ## Check what was loaded
 
-```sql
-SELECT order_id, amount FROM orders WHERE order_id >= 200 ORDER BY order_id;
-```
-
-Loads you run in the worksheet appear in its **History** tab like any other
-query.
-
-## Get results out of LakeSpace
-
-- In the worksheet, click **Export** above a result to download it as an
-  Excel file.
-- Write results to files in a stage with `INSERT INTO FILES`,
-  `SELECT ... INTO OUTFILE`, `EXPORT TABLE`, or `COPY INTO @stage`. Your active
-  role needs write access to the stage, and the worksheet asks you to confirm.
-  For example:
+`SHOW LOADS` lists recent loads into tables, newest first, with the rows they
+loaded and rejected:
 
 ```sql
-INSERT INTO FILES(
-    "path" = "@compat_unload_w2/daily/",
-    "format" = "parquet",
-    "compression" = "zstd"
-)
-SELECT * FROM sales_records;
+SHOW LOADS LIKE 'loaded_orders' IN SCHEMA lake.stage_demo LIMIT 5;
 ```
 
-  Every form and option is described in
-  [Unload data to a stage](/docs/sql/unload-data-to-stages).
-- From a MySQL-compatible tool, run the query and save the output there. See
-  [Connect with a MySQL client](/docs/sql/mysql-clients).
+Each load has its `state` (`loaded`, `partially_loaded` or `load_failed`),
+`files_loaded`, `rows_loaded`, `rows_rejected`, and for the first rejected row
+its file, row number, column and reason, such as `does not cast to
+DECIMAL(10,2)`. The values themselves are never shown. The same rows are in
+`information_schema.loads`.
+
+## Load new files as they arrive
+
+A [pipe](/docs/sql/pipes) runs a `COPY INTO` every minute and loads each new
+file once.
 
 ## Limits and errors
 
-- `COPY INTO` matches columns by position, not by name. If the file has extra
-  columns or a different order, use `INSERT ... SELECT` with column names.
-- JSON files cannot be read with `SELECT`, `COPY INTO` or `INSERT ... SELECT`.
-  See [Query files in a stage](/docs/sql/query-files-in-stages#limits-and-errors).
-  Load them with [Broker Load](/docs/sql/load-files-with-broker-load#json).
-- `No files were found matching the pattern(s) or path(s)` means the path is
-  wrong or the folder is empty. Check it with `LIST @stage`.
-- Writing to a stage (`COPY INTO @stage`, `INSERT INTO @stage`,
-  `INSERT INTO FILES`, `INTO OUTFILE`, `EXPORT TABLE`) works only into a
-  stage, never a storage address, and only from the worksheet after you
-  confirm. `Stage access denied` means your active role may not write to that
-  stage. MySQL clients get messages such as
-  `INTO @stage exports query results and is not read-only.` See
-  [Unload data to a stage](/docs/sql/unload-data-to-stages#limits-and-errors).
+| Message | What it means |
+| --- | --- |
+| `COPY INTO needs a FORMAT, from the statement or the stage` | Add `FORMAT = (TYPE = ...)`, or give the stage a `FORMAT`. |
+| `file_format is not a LakeSpace property` | Write `FORMAT`, not `FILE_FORMAT`. |
+| `load is not a LakeSpace statement` | Broker Load (`LOAD LABEL ...`) is not LakeSpace SQL. Use `COPY INTO` or a pipe. |
+
+- At most 1000 files load in one `COPY INTO`. Use `PATTERN` or a folder to load
+  fewer at a time.
+- Loading from a query over a stage (`COPY INTO t FROM (SELECT ... FROM @stage)`),
+  and `AVRO` or `ORC` files, are not available yet. Use `INSERT ... SELECT`
+  instead.
+- One `COPY INTO` saves all its rows at once or none of them.

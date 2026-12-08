@@ -570,7 +570,7 @@ DIRECTORY = (
 
 
 async def test_a_signed_in_person_can_look_up_names_to_share_with(store):
-    """0125: names only, for anyone signed in; the tables stay closed to them."""
+    """0126: names only, for anyone signed in; the tables stay closed to them."""
     await store.create("alice", ["analyst"], "analyst")
     await store.create("bob", ["analyst", "reader"], "reader")
     alice = person("alice")
@@ -611,20 +611,20 @@ async def test_other_workloads_and_service_actors_cannot_read_the_directory(stor
                 await conn.execute(statement)
 
 
-async def test_0125_reverts_and_reapplies(store):
+async def test_0126_reverts_and_reapplies(store):
     deployment = store.environment
     migrator = deployment.role_config("lakespace_meta_migrator")
     await deployment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
-    for version in range(VERSION, 125, -1):
+    for version in range(VERSION, 126, -1):
         assert (await revert(migrator, version=version)).schema_version == version - 1
-    assert (await revert(migrator, version=125)).schema_version == 124
+    assert (await revert(migrator, version=126)).schema_version == 125
     assert await store.inspect(
         "SELECT to_regprocedure('lakespace_meta.directory_users()') AS users, "
         "to_regprocedure('lakespace_meta.directory_roles()') AS roles, "
         "to_regprocedure('lakespace_meta.directory_user_roles(text)') AS user_roles") == [
         {"users": None, "roles": None, "user_roles": None}]
     assert (await migrate(migrator, app_version="d" * 40)).applied_versions == tuple(
-        range(125, VERSION + 1))
+        range(126, VERSION + 1))
     assert await store.inspect(
         "SELECT to_regprocedure('lakespace_meta.directory_users()') IS NOT NULL AS back") == [
         {"back": True}]

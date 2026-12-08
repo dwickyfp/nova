@@ -556,6 +556,13 @@ privileges, users' roles and row access and masking policies:
   asked by the planner before it treats the table as owned); owning the
   schema does not grant `USAGE`, as owning it does not grant `CREATE`. No
   grant, or a grant in another database, reads nothing.
+- **Listings.** `SHOW SCHEMAS`, `SHOW TABLES`, the `information_schema`
+  views and Flight SQL `GetTables` walk every Iceberg table the catalog
+  lists; the session's policy, answered by the store, keeps the tables the
+  active role may read. The configuration's grants, which are empty here, do
+  not prefilter them (`static_policy::build`). A catalog that refuses a
+  listing lists nothing and the gateway logs the error's kind on stderr.
+  Test: `test_gateway_listing_policy_store_stack.py`.
 - **Without `policy_store`** (the development stack, the gateway's end-to-end
   fixtures and the offline Ranger equivalence and apply gate, which compare
   against Ranger on StarRocks), the static configuration or a governance

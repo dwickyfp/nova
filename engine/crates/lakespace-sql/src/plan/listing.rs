@@ -4,6 +4,9 @@
 //! A listing shows what a read would allow and nothing more: a table is
 //! listed when the policy provider grants the active role a policy on it,
 //! with the schema a `SELECT *` of it would return under that policy.
+//! As for a read, a table the provider refuses is still listed when the
+//! policy store names the active role its owner or grants it `SELECT`
+//! (`policy::owned_reads`).
 //! A table the provider refuses (`LAKESPACE_PERMISSION_DENIED`) is left out;
 //! any other provider error, or a provider without an active role, fails
 //! the whole listing. A database or schema is listed only when it holds a
@@ -124,9 +127,20 @@ impl LakeSpaceSession {
                     .map_err(engine_error)?;
                     let plan = match (&self.policy, &role) {
                         (Some(provider), Some(role)) => {
+                            // As a read decides (`govern`): a table the
+                            // provider refuses is still listed when the
+                            // policy store names the role its owner, or
+                            // grants it SELECT with USAGE on the way.
+                            let reads = policy::owned_reads(
+                                &plan,
+                                provider.as_ref(),
+                                role,
+                                (&database, &schema_name),
+                            )
+                            .await?;
                             match policy::apply(
                                 plan,
-                                provider.as_ref(),
+                                &reads,
                                 role,
                                 (&database, &schema_name),
                                 self.time_zone().as_deref().unwrap_or("UTC"),

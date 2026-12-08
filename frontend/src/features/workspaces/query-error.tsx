@@ -59,6 +59,39 @@ export function parseEngineProblem(message: string | null | undefined, sql = "")
   return null;
 }
 
+/**
+ * Where a failed statement stopped: the engine's own position when it sent
+ * one, else what its message says.
+ */
+export function resultProblem(result: QueryResponse): EngineProblem | null {
+  const engine = result.engine_error;
+  if (engine?.line && engine.column) {
+    return {
+      line: engine.line,
+      column: engine.column,
+      endLine: engine.line,
+      endColumn: engine.column + 1,
+      column_ref: null,
+      table_ref: null,
+      table_schema: null,
+      code: null,
+    };
+  }
+  return parseEngineProblem(result.error ?? queryErrorMessages(result)[0], result.original_sql ?? "");
+}
+
+/** The engine's error as copied: code, SQLSTATE, position, message and hint. */
+export function engineErrorText(result: QueryResponse): string | null {
+  const engine = result.engine_error;
+  if (!engine) return null;
+  // The engine's own error format (ADR-002 §5).
+  const state = engine.sqlstate ? ` (${engine.sqlstate})` : "";
+  const where = engine.line && engine.column ? ` at line ${engine.line}, column ${engine.column}` : "";
+  return [`${engine.code}${state}${where}: ${engine.message}`, engine.hint ? `  hint: ${engine.hint}` : null]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** The table an alias (or a bare table name) stands for in `FROM`/`JOIN` clauses. */
 export function tableForAlias(sql: string, alias: string): string | null {
   const pattern = /\b(?:FROM|JOIN)\s+([\w.`"]+)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?/gi;
@@ -128,6 +161,8 @@ export function useColumnSuggestion(
 
 /** Plain words for the engine's message: "Column 'o.ammount' was not found in sales_db.orders". */
 export function problemTitle(result: QueryResponse, problem: EngineProblem | null, table: string | null): string {
+  // A LakeSpace engine error is shown in the engine's own words.
+  if (result.engine_error?.message) return result.engine_error.message;
   if (problem?.column_ref)
     return `Column '${problem.column_ref}' was not found${table ? ` in ${table}` : ""}`;
   if (problem?.table_ref) {
@@ -139,8 +174,8 @@ export function problemTitle(result: QueryResponse, problem: EngineProblem | nul
 
 /**
  * A failed statement (frame 02p): one danger card that says what failed, where
- * and the likely fix, then the run's identity. The engine's own message stays
- * available through Copy error.
+ * and the likely fix, then the run's identity. A LakeSpace engine error shows
+ * the engine's own message, fix and code; Copy error adds its SQLSTATE.
  */
 export function QueryErrorView({
   result,
@@ -168,8 +203,15 @@ export function QueryErrorView({
   onRunFrom?: () => void;
 }) {
   const messages = queryErrorMessages(result);
+  const engine = result.engine_error ?? null;
   const where = problem ? `Line ${problem.line}, column ${problem.column}.` : null;
-  const hint = [where, suggestion ? `Did you mean ${suggestion}?` : null].filter(Boolean).join(" ");
+  const hint = [
+    where,
+    suggestion ? `Did you mean ${suggestion}?` : null,
+    engine?.hint ? `Hint: ${engine.hint}` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
   // A Run all failure (02z) names the database it ran in; a single run (02p) the error code.
   const database = problem?.table_schema ?? result.context_schema ?? null;
   const facts: Array<[string, string, boolean]> = [
@@ -177,9 +219,12 @@ export function QueryErrorView({
     ["Run as", role || "No role", true],
     ...(context && database
       ? ([["Database", database, true]] as Array<[string, string, boolean]>)
-      : problem?.code || result.error_code
-        ? ([["Error code", errorCode(problem?.code ?? null, result.error_code ?? null, problem), false]] as Array<[string, string, boolean]>)
-        : []),
+      : engine
+        ? // The engine's code exactly as it sent it, so it can be searched in the docs.
+          ([["Error code", engine.code, true]] as Array<[string, string, boolean]>)
+        : problem?.code || result.error_code
+          ? ([["Error code", errorCode(problem?.code ?? null, result.error_code ?? null, problem), false]] as Array<[string, string, boolean]>)
+          : []),
   ];
   return (
     // A Run all failure (02z) uses ws_astro's spacing: 10 px gaps, 12/14 px padding.
@@ -213,7 +258,7 @@ export function QueryErrorView({
               size="sm"
               variant="ghost"
               onClick={() => {
-                void navigator.clipboard.writeText(messages.join("\n"));
+                void navigator.clipboard.writeText(engineErrorText(result) ?? messages.join("\n"));
                 toast.success("Error copied");
               }}
             >

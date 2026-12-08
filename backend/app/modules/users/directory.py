@@ -1,9 +1,9 @@
-"""The names a signed-in person may look up: people and roles (migration 0125).
+"""The names a signed-in person may look up: people and roles (migration 0126).
 
 Sharing a workspace or a dashboard, the LakeStudio role picker and agent
 transfer check that a person or a role exists, show how many people hold a
 shared role and check which roles a transfer recipient holds. They read the
-user store and the policy store through the 0125 directory functions in the
+user store and the policy store through the 0126 directory functions in the
 caller's own metadata transaction; no password material, lock state, default
 role or grant is returned.
 

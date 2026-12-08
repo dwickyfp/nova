@@ -318,7 +318,7 @@ PREFERRED_NAME = "studio.preferred_name"
 
 
 async def _member_counts(actor: SecurityContext, roles: list[str]) -> dict[str, int]:
-    """People granted each role directly, from the user store's directory (0125)."""
+    """People granted each role directly, from the user store's directory (0126)."""
     if not roles:
         return {}
     try:

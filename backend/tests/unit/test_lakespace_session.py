@@ -680,6 +680,22 @@ def test_an_outage_is_unavailable_and_a_refusal_is_not(failure, unavailable) -> 
     assert lakespace._engine_error(failure).engine_unavailable is unavailable
 
 
+def test_a_gateway_error_keeps_its_code_message_hint_and_position() -> None:
+    failure = gateway.GatewayFailure(
+        "unknown property file_format",
+        {"code": "LAKESPACE_INVALID_PROPERTY", "sqlstate": "22023", "hint": "use FORMAT",
+         "line": "2", "column": "7"},
+    )
+    assert lakespace._engine_error(failure).engine_error == {
+        "code": "LAKESPACE_INVALID_PROPERTY", "sqlstate": "22023",
+        "message": "unknown property file_format", "hint": "use FORMAT", "line": 2, "column": 7,
+    }
+    # An outage or an error without a code has no engine error to show.
+    outage = gateway.GatewayFailure("x", unreachable=True)
+    assert lakespace._engine_error(outage).engine_error is None
+    assert lakespace._engine_error(gateway.GatewayFailure("x")).engine_error is None
+
+
 # ── service principals (W5 R7) ─────────────────────────────────────────
 
 

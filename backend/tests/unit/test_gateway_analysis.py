@@ -471,5 +471,50 @@ async def test_a_routine_load_the_gateway_refuses_is_named_retired(monkeypatch, 
     assert result.error_code == "LAKESPACE_SYNTAX_ERROR"
     assert (result.error == RETIRED) is retired
     if not retired:
-        assert result.error == f"Worksheet refused {command} at line 1, column 8"
+        # The engine's own message, code and position, not a generic refusal.
+        assert result.error == "expected a statement"
+        assert result.engine_error == {
+            "code": "LAKESPACE_SYNTAX_ERROR", "sqlstate": "42601",
+            "message": "expected a statement", "hint": None, "line": 1, "column": 8,
+        }
     session.execute_worksheet.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_worksheet_shows_the_engines_execution_error(monkeypatch):
+    """A statement the engine fails while running shows the engine's own
+    message, code and hint, not the executor's wrapped text."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+    from app.sql_frontend.engine import lakespace
+    from app.sql_frontend.engine.gateway import GatewayFailure
+
+    sql, payload = golden()
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+    session.execute_worksheet.side_effect = lakespace._engine_error(
+        GatewayFailure(
+            "a stage unload needs an explicit format",
+            {"code": "LAKESPACE_INVALID_PROPERTY", "sqlstate": "22023",
+             "hint": "add FORMAT = PARQUET", "line": "1", "column": "1"},
+        )
+    )
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    monkeypatch.setattr(worksheet, "_execute", session.execute_worksheet)
+    results = await worksheet.run_worksheet(
+        sql, SecurityContext("alice", "analyst"), database=None, schema=None,
+        max_rows=10, confirm=True, allow_stage_export=True,
+    )
+    result = results[0].result
+    assert result.error == "a stage unload needs an explicit format"
+    assert result.error_code == "LAKESPACE_INVALID_PROPERTY"
+    assert result.engine_error["hint"] == "add FORMAT = PARQUET"
+    assert (result.engine_error["line"], result.engine_error["column"]) == (1, 1)

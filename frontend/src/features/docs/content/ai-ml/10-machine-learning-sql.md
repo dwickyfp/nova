@@ -9,6 +9,11 @@ Use a SQL worksheet and a database where your active role can create tables.
 The training query runs with your data permissions. These invented rows are
 for learning the commands, not for evaluating a real business model.
 
+> **Note:** The examples before
+> [Train a model on the LakeSpace engine](#train-a-model-on-the-lakespace-engine)
+> are from the earlier engine; `CREATE DATABASE`, for one, is refused on the
+> LakeSpace engine. Follow that section instead.
+
 Create a separate example database and select it in the worksheet:
 
 ```sql

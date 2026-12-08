@@ -123,7 +123,28 @@ def _engine_error(failure: GatewayFailure) -> StarRocksError:
     # An unreachable gateway or one asking for a retry is unavailable: callers
     # answer 503, never a refusal that reads as "not permitted".
     unavailable = failure.unreachable or failure.retryable == "yes"
-    return StarRocksError(message, overloaded=unavailable)
+    return StarRocksError(
+        message, overloaded=unavailable, engine_error=engine_error_fields(failure)
+    )
+
+
+def engine_error_fields(failure: GatewayFailure) -> dict | None:
+    """The gateway's own error, as the worksheet shows it; None without a code."""
+    if failure.unreachable or not failure.code:
+        return None
+
+    def number(name: str) -> int | None:
+        value = failure.fields.get(name)
+        return int(value) if value and value.isdigit() else None
+
+    return {
+        "code": failure.code,
+        "sqlstate": failure.sqlstate,
+        "message": failure.message,
+        "hint": failure.hint,
+        "line": number("line"),
+        "column": number("column"),
+    }
 
 
 async def _next_batch(batches: Iterator[pa.RecordBatch]) -> pa.RecordBatch | None:

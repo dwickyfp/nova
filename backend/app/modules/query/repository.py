@@ -105,6 +105,10 @@ class QueryResult:
     destructive: bool | None = None
     needs_confirmation: bool = False
     error_code: str | None = None
+    #: The LakeSpace engine's own error, when it refused or failed the
+    #: statement: ``code``, ``sqlstate``, ``message``, ``hint``, ``line`` and
+    #: ``column``. The engine never puts literals or secrets in its message.
+    engine_error: dict | None = None
     statement_kind: str | None = None
     effects: dict[str, bool] | None = None
     execution_failure: dict | None = None
@@ -129,6 +133,11 @@ class QueryResult:
         self.executed_sql = redact_sql_credentials(self.executed_sql)
         if self.error:
             self.error = redact_sql_credentials(self.error)
+        if self.engine_error:
+            self.engine_error = {
+                key: redact_sql_credentials(value) if isinstance(value, str) else value
+                for key, value in self.engine_error.items()
+            }
         self.redact_metadata()
 
     def redact_metadata(self) -> None:

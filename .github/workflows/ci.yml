@@ -490,7 +490,7 @@ jobs:
         env:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
-        run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py tests/integration/test_nova_worksheet_stack.py tests/integration/test_nova_functions_stack.py tests/integration/test_nova_monitoring_stack.py tests/integration/test_intelligence_gateway_stack.py tests/integration/test_streams_gateway_stack.py tests/integration/test_stage_get_stack.py -m gateway -v -rs
+        run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py tests/integration/test_nova_worksheet_stack.py tests/integration/test_nova_functions_stack.py tests/integration/test_nova_monitoring_stack.py tests/integration/test_intelligence_gateway_stack.py tests/integration/test_streams_gateway_stack.py tests/integration/test_stage_get_stack.py tests/integration/test_docs_examples_stack.py -m gateway -v -rs
 
       - name: MySQL client disconnect rollback through Flight SQL
         working-directory: backend
@@ -523,7 +523,7 @@ jobs:
         run: |
           LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
           export LAKESPACE_TEST_METADATA_ADMIN_DSN
-          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py tests/integration/test_access_control_policy_store_stack.py tests/integration/test_task_worker_owner_run_stack.py -m gateway -v -rs
+          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py tests/integration/test_access_control_policy_store_stack.py tests/integration/test_task_worker_owner_run_stack.py tests/integration/test_gateway_listing_policy_store_stack.py -m gateway -v -rs
 
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh

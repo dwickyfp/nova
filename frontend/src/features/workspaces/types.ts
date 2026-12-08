@@ -83,6 +83,8 @@ export type QueryResponse = {
   /** Engine or pipeline error text when `success` is false. */
   error?: string | null;
   error_code?: string | null;
+  /** The LakeSpace engine's own error when it refused or failed the statement. */
+  engine_error?: EngineError | null;
   statement_kind?: string | null;
   effects?: Record<string, boolean> | null;
   execution_failure?: {
@@ -92,6 +94,16 @@ export type QueryResponse = {
     outcome: string;
     partial_effects_possible: boolean;
   } | null;
+};
+
+/** The engine's code (`LAKESPACE_INVALID_PROPERTY`), SQLSTATE, message, fix and position. */
+export type EngineError = {
+  code: string;
+  sqlstate?: string | null;
+  message: string;
+  hint?: string | null;
+  line?: number | null;
+  column?: number | null;
 };
 
 export type SchemaResponse = {

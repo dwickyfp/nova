@@ -11,52 +11,51 @@ You will save an `INSERT` statement as a task with `CREATE TASK`, run it with
 ## Before you start
 
 - [Prepare the task examples](/docs/tasks/example-tables) if you want to copy
-  the SQL on this page. It creates `orders` and `order_log`.
+  the SQL on this page. It creates `orders` and `order_log` in
+  `lake.task_demo`.
 - You need a SQL worksheet. Open **Workspaces** in the sidebar and open or
   create a SQL worksheet.
-- Your active role needs permission to write to the table the task fills.
-  The task will run with this role (its **owner role**).
-- A task lives in a database. Either choose the database in the database
-  selector at the top of the worksheet, or give the task a full name:
-  `database.schema.task_name`. LakeSpace databases have one schema, `default`.
+- Your active role needs `CREATE TASK` on the schema, and permission to read
+  and write the tables the task uses. The task runs with this role (its
+  **owner role**).
+- A task lives in a schema. Either select the schema at the top of the
+  worksheet, or give the task a full name: `database.schema.task_name`, for
+  example `lake.task_demo.log_orders`.
 
 ## Steps
 
-1. In the worksheet, choose the database that holds your tables.
-2. Type a `CREATE TASK` statement. This one adds a row to `order_log` with
-   the number of orders and their total each time it runs:
+1. In the worksheet, select `lake.task_demo`.
+2. Type a `CREATE TASK` statement. Every task that is not part of a
+   [task graph](/docs/tasks/task-graphs) needs a `SCHEDULE`, a stream
+   condition (`WHEN`), or both. This one adds a row to `order_log` with the
+   number of orders and their total, every hour:
 
    ```sql
    CREATE TASK log_orders
-   AS INSERT INTO order_log SELECT NOW(), COUNT(*), SUM(amount) FROM orders;
+     SCHEDULE = EVERY 1 HOUR
+   AS INSERT INTO order_log SELECT CURRENT_TIMESTAMP, COUNT(*), SUM(amount) FROM orders;
    ```
 
-3. Run the statement. The result shows the new task: its name, database,
-   schema, schedule and overlap policy. A note under the result says the task
-   was saved and has not run yet.
-4. Run the task once:
+3. Run the statement. The task is saved **suspended**: its schedule does not
+   start until you resume it (see [Schedules](/docs/tasks/schedules)).
+4. Run the task once now, without waiting for the schedule:
 
    ```sql
    EXECUTE TASK log_orders;
    ```
 
-   The result shows the run with state `pending` and trigger `manual`, and the
-   note "Task run queued. Follow its progress in Tasks."
+   The result shows the task and the ID of the run it queued (`run_id`).
+   A manual run works while the task is suspended.
 5. Open **Tasks** in the sidebar. Find `log_orders` in the list. After a few
-   seconds the badge next to its name changes to `success` (or `failed`), and
-   **Runs** and **Succeeded** count the run.
-6. Click the row to open the task. In the step on the right, open **Runs**
-   and click **Open all runs**. The **Run history** panel at the bottom lists
-   the run. Click the run to see each step, its state, who it ran as,
-   and how long it took.
-7. Check the table the task wrote to:
+   seconds its last run changes to **Succeeded** (or **Failed**).
+6. Check the table the task wrote to:
 
    ```sql
    SELECT * FROM order_log;
    ```
 
-You can also run a task from the **Tasks** page with the **Run** button on its
-row. It does the same as `EXECUTE TASK`.
+You can also run a task from the **Tasks** page with **Run now** in its row's
+**⋯** menu. It does the same as `EXECUTE TASK`.
 
 ## What a task body can be
 
@@ -64,39 +63,43 @@ The part after `AS` is the **body**. It can be:
 
 | Body | Example |
 | --- | --- |
-| One `INSERT ... SELECT` | `AS INSERT INTO order_log SELECT NOW(), COUNT(*), SUM(amount) FROM orders` |
-| One `INSERT ... VALUES` | `AS INSERT INTO step_log VALUES ('values', NOW())` |
-| Several statements run in order | `AS BEGIN UPDATE ...; INSERT ...; END` (see [Multi-statement and Python tasks](/docs/tasks/multi-statement-and-python-tasks)) |
-| A Python script | `LANGUAGE PYTHON AS $$ ... $$` (see the same page) |
+| One `INSERT ... SELECT` | `AS INSERT INTO order_log SELECT CURRENT_TIMESTAMP, COUNT(*), SUM(amount) FROM orders` |
+| One `INSERT ... VALUES` | `AS INSERT INTO step_log VALUES ('values', CURRENT_TIMESTAMP)` |
+| Several statements run in order | `AS BEGIN INSERT ...; INSERT ...; END` (see [Multi-statement tasks](/docs/tasks/multi-statement-and-python-tasks)) |
 
-A body that is only a `SELECT` is refused, because a task has nowhere to show
-results. Write the results into a table with `INSERT INTO ... SELECT`.
+Use `CURRENT_TIMESTAMP` for the current time. `NOW()` is not LakeSpace SQL and
+is refused.
 
 ## Change a task
 
-`ALTER TASK` only resumes and suspends tasks. To change what a task does,
-drop it and create it again:
+`ALTER TASK` changes a task's properties, such as its schedule:
 
 ```sql
-DROP TASK log_orders;
-CREATE TASK log_orders
-AS INSERT INTO order_log SELECT NOW(), COUNT(*), SUM(amount) FROM orders;
+ALTER TASK log_orders SET SCHEDULE = EVERY 2 HOURS;
 ```
 
-`DROP TASK` asks you to confirm. The run history of the old task is kept and
-shows under the new task with the same name.
+To change what a task does, replace it:
+
+```sql
+CREATE OR REPLACE TASK log_orders
+  SCHEDULE = EVERY 1 HOUR
+AS INSERT INTO order_log SELECT CURRENT_TIMESTAMP, COUNT(*), SUM(amount) FROM orders;
+```
+
+A replaced task starts suspended again.
 
 ## Limits and errors
 
 | Message | What it means |
 | --- | --- |
-| `CREATE TASK needs a database: select one, or name the task database.schema.task` | No database is selected. Choose one in the worksheet, or use the full name, for example `CREATE TASK sales.default.log_orders ...`. |
-| `Task <name> already exists; drop it first with DROP TASK` | Task names are unique within a database. Drop the old task or pick another name. |
-| `Invalid SQL: ... Unexpected or missing SQL token near 'SELECT'` | The body is a bare `SELECT`. Use `INSERT INTO ... SELECT`. |
+| `a root task needs SCHEDULE, WHEN or both` | Add a `SCHEDULE` or a stream condition, or make the task run `AFTER` another task. |
+| `object lake.task_demo.log_orders already exists` | Task names are unique within a schema. Use `CREATE OR REPLACE TASK`, drop the old task, or pick another name. |
+| `table lake.task_demo.no_such_table does not exist` | The tables in the body are checked when you create the task. Create the table first, or fix its name. |
+| `now is not LakeSpace SQL` | Use `CURRENT_TIMESTAMP` instead of `NOW()`. |
+| `role ... does not hold CREATE TASK on schema ...` | Your active role may not create tasks in that schema. Ask an administrator for `CREATE TASK` on it. |
 
-> **Note:** LakeSpace checks the task's text when you create it, but tables are
-> checked when it runs. A task that writes to a table that does not exist is
-> saved, and its run fails with "Table ... is not found".
+Every error shows its code, such as `LAKESPACE_INVALID_PROPERTY`, under the
+message in the worksheet's result panel.
 
 ## Create from Tasks
 
