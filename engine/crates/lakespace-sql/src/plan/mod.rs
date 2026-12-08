@@ -2234,11 +2234,12 @@ impl LakeSpaceSession {
             return Ok(false);
         };
         let resolved = match kind {
+            // A catalog may serve a schema provider for any name; its listed
+            // schemas are the ones that exist.
             ddl::RecordKind::Schema => self
                 .ctx
                 .catalog(database)
-                .and_then(|c| c.schema(schema))
-                .is_some(),
+                .is_some_and(|c| c.schema_names().iter().any(|s| s == schema)),
             ddl::RecordKind::Table | ddl::RecordKind::View => {
                 self.ctx.table_provider(reference.clone()).await.is_ok()
             }
