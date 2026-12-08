@@ -275,7 +275,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                             iceberg["engine_db"], autocommit=True) as pg:
                         records = await (await pg.execute(
                             "SELECT object_id::text, schema_name, kind, created_at::text, "
-                            "dropped_at::text FROM nova_engine.engine_objects "
+                            "dropped_at::text FROM lakespace_engine.engine_objects "
                             "WHERE database_name = %s AND kind = 'schema' ORDER BY created_at",
                             (database,))).fetchall()
                     result["refusal"] += (f"; stored object grants {stored!r}; "
