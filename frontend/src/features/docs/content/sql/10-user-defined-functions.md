@@ -38,7 +38,7 @@ CREATE FUNCTION with_tax(amount DECIMAL(10,2), rate DECIMAL(4,2))
 
 CREATE FUNCTION order_label(order_id BIGINT, status VARCHAR)
   RETURNS VARCHAR
-  AS '''#'' || TO_VARCHAR(order_id) || '' ('' || COALESCE(status, ''none'') || '')''';
+  AS 'CONCAT(''#'', CAST(order_id AS VARCHAR), '' ('', COALESCE(status, ''none''), '')'')';
 ```
 
 - The formula is one expression of the arguments. It can use built-in
