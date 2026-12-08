@@ -64,7 +64,8 @@ def stack_values(directory: Path) -> dict[str, str]:
 
 def iceberg_config(values: dict[str, str]) -> dict[str, Any]:
     def credential(role: str) -> str:
-        return values[f"NOVA_{role}_CLIENT_ID"] + ":" + values[f"NOVA_{role}_CLIENT_SECRET"]
+        key = f"LAKESPACE_{role}_CLIENT"
+        return values[f"{key}_ID"] + ":" + values[f"{key}_SECRET"]
 
     return {
         "uri": values["LAKESPACE_CATALOG_POLARIS_URI"],

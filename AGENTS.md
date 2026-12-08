@@ -194,8 +194,10 @@ that section is updated when the redesign branch is rebased.
   names, which the installer reads as the new ones. The engine schema and
   logins are renamed (`lakespace_engine`, `lakespace_engine_owner`,
   `lakespace_engine_app`) the same way; an engine database keeps the name it
-  was created with. The catalog, realm and Polaris principals keep theirs
-  until R7c.
+  was created with. The Polaris principals are renamed in place
+  (`lakespace_planner` and the rest); the Polaris realm and lake catalog are
+  `lakespace` on a new install and keep the name a deployment was created
+  with.
 - CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts, per area,
   the lines that still carry a name of a finished phase in
   `.github/rebrand-guard/phases.toml`; the count and its baseline may only go

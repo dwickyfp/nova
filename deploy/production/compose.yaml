@@ -753,9 +753,13 @@ services:
     restart: "no"
     entrypoint: ["sh", "/lakespace/secret-env.sh", "sh", "-c"]
     command:
-      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
+      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r "$${LAKESPACE_POLARIS_REALM}" -c "$${LAKESPACE_POLARIS_REALM},root,$${POLARIS_ROOT_SECRET}"
     environment:
       HOME: /tmp
+      # The Polaris realm, set here once for Polaris, its bootstrap and the
+      # engine bootstrap. A deployment keeps the realm it was created with
+      # (one created before this setting: nova); a realm cannot be renamed.
+      LAKESPACE_POLARIS_REALM: &polaris-realm lakespace
       POLARIS_PERSISTENCE_TYPE: relational-jdbc
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://lakespace-catalog-db:5432/polaris?currentSchema=polaris_schema
       QUARKUS_DATASOURCE_USERNAME: polaris_owner
@@ -782,7 +786,7 @@ services:
       POLARIS_PERSISTENCE_TYPE: relational-jdbc
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://lakespace-catalog-db:5432/polaris?currentSchema=polaris_schema
       QUARKUS_DATASOURCE_USERNAME: polaris_app
-      POLARIS_REALM_CONTEXT_REALMS: nova
+      POLARIS_REALM_CONTEXT_REALMS: *polaris-realm
       POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE: symmetric-key
       POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION: PT1H
       POLARIS_STORAGE_AWS_ACCESS_KEY: lakespace-polaris
@@ -827,6 +831,7 @@ services:
       LAKESPACE_METADATA_DATABASE: *metadata-database
       LAKESPACE_ENGINE_STATE: /lakespace-engine
       LAKESPACE_ENGINE_DB_HOST: lakespace-catalog-db
+      LAKESPACE_POLARIS_REALM: *polaris-realm
       LAKESPACE_POLARIS_URI: http://lakespace-polaris:8181/api/catalog
       LAKESPACE_POLARIS_MANAGEMENT_URI: http://lakespace-polaris:8181
       LAKESPACE_POLARIS_HEALTH_URI: http://lakespace-polaris:8182

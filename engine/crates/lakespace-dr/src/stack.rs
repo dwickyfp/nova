@@ -16,7 +16,7 @@ pub(crate) const DB_ADMIN: &str = "catalog_admin";
 /// The catalog's database (compose `POSTGRES_DB`).
 pub(crate) const POLARIS_DB: &str = "polaris";
 /// The catalog principal that lists and reads every table.
-const READER: &str = "nova_planner";
+const READER: &str = "lakespace_planner";
 /// Labels of the catalog stack's PostgreSQL container.
 const COMPOSE_PROJECT: &str = "nova-engine-catalog";
 const COMPOSE_SERVICE: &str = "catalog-db";
@@ -179,8 +179,8 @@ impl Stack {
         let references = [
             "LAKESPACE_ENGINE_DB_OWNER_PASSWORD",
             "POLARIS_OWNER_PASSWORD",
-            "NOVA_PLANNER_CLIENT_ID",
-            "NOVA_PLANNER_CLIENT_SECRET",
+            "LAKESPACE_PLANNER_CLIENT_ID",
+            "LAKESPACE_PLANNER_CLIENT_SECRET",
             "POLARIS_TOKEN_KEY",
             "POLARIS_S3_ACCESS_KEY",
             "POLARIS_S3_SECRET_KEY",
@@ -404,7 +404,7 @@ mod tests {
                 "NOVA_CATALOG_NAME",      // rebrand-r1: keep
                 "NOVA_CATALOG_CONFLICT",  // rebrand-r1: keep
                 "NOVA_DR_CHECKPOINT_DIR", // rebrand-r1: keep
-                "NOVA_PLANNER_CLIENT_ID",
+                "LAKESPACE_PLANNER_CLIENT_ID",
                 "NOVA_ENGINE_DB_HOST", // rebrand-r1: keep
             ]),
             [

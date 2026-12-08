@@ -231,6 +231,12 @@ scope = "The engine schema nova_engine and its logins nova_engine_owner and nova
 names = ['\bnova_engine(?:_owner|_app)?\b']
 
 [[phases]]
+id = "R7c"
+done = true
+scope = "The Polaris engine principals nova_planner, nova_executor, nova_writer, nova_maintenance and nova_policy_admin, their NOVA_<PRINCIPAL>_CLIENT_ID/SECRET settings and the role ARN role/nova-lake become lakespace_* (scripts/rebrand/r7c-polaris-names.py). The bootstraps move an existing deployment's principal grants to the new principals. The realm and lake catalog are settings that keep an existing deployment's names."
+names = ['\bnova_(?:planner|executor|writer|maintenance|policy_admin)\b', '\bNOVA_(?:PLANNER|EXECUTOR|WRITER|MAINTENANCE|POLICY_ADMIN)_CLIENT_(?:ID|SECRET)\b', '\brole/nova-lake\b']
+
+[[phases]]
 id = "R7"
 done = false
 scope = "W5 data cutover for physical PostgreSQL identifiers, Polaris, buckets, stored object names and StarRocks retirement."

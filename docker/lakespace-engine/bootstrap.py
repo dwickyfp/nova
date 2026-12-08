@@ -252,16 +252,35 @@ READ = ["TABLE_READ_DATA"]
 LIST = ["NAMESPACE_LIST", "TABLE_LIST", "NAMESPACE_READ_PROPERTIES", "TABLE_READ_PROPERTIES"]
 #: Engine functions (ADR-003 D1.4, M1 decision Q1), as in the catalog stack.
 PRINCIPALS = {
-    "nova_planner": ("engine_plan", READ + LIST),
-    "nova_writer": ("engine_write", [
+    "lakespace_planner": ("engine_plan", READ + LIST),
+    "lakespace_writer": ("engine_write", [
         "TABLE_WRITE_DATA", "TABLE_CREATE", "TABLE_DROP", "TABLE_MANAGE_STRUCTURE",
         "TABLE_WRITE_PROPERTIES", "NAMESPACE_CREATE", "NAMESPACE_DROP",
         "NAMESPACE_WRITE_PROPERTIES", *LIST]),
-    "nova_maintenance": ("engine_maintain", [
+    "lakespace_maintenance": ("engine_maintain", [
         "TABLE_WRITE_DATA", "TABLE_REMOVE_SNAPSHOTS", "TABLE_SET_SNAPSHOT_REF",
         "TABLE_REMOVE_SNAPSHOT_REF", "TABLE_SET_STATISTICS", "TABLE_REMOVE_STATISTICS",
         *LIST]),
 }
+
+
+#: Each engine principal's name before rebrand R7c. The bootstrap moves an
+#: earlier deployment's grants to the current principals and removes these.
+LEGACY_PRINCIPALS = {
+    name: "nova_" + name.removeprefix("lakespace_")  # rebrand-r7c: keep
+    for name in PRINCIPALS
+}
+#: The Polaris catalog an earlier deployment was created with. A catalog
+#: cannot be renamed; such a deployment keeps it (``catalog_name``).
+LEGACY_CATALOG = "nova"  # rebrand-r7c: keep
+CATALOG = "lakespace"
+
+
+def realm() -> str:
+    """The Polaris realm: ``LAKESPACE_POLARIS_REALM``, as the Polaris server
+    and its bootstrap have it. A deployment keeps the realm it was created
+    with, since a realm cannot be renamed."""
+    return os.environ.get("LAKESPACE_POLARIS_REALM", "") or "lakespace"
 
 
 #: The principal the gateway creates internal databases' catalogs as: it holds
@@ -273,7 +292,7 @@ def storage_config(lake_endpoint: str) -> dict[str, Any]:
     """A lake catalog's `storageConfigInfo`, without its allowed locations."""
     return {"storageType": "S3", "endpoint": lake_endpoint, "endpointInternal": lake_endpoint,
             "stsEndpoint": lake_endpoint, "stsUnavailable": False, "pathStyleAccess": True,
-            "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
+            "roleArn": "arn:aws:iam::000000000000:role/lakespace-lake",
             "kmsUnavailable": True, "region": "us-east-1"}
 
 
@@ -294,12 +313,13 @@ def update_lake_endpoints(catalog: dict, put) -> None:
             print(f"polaris: updated {field} from {OLD_LAKE_ENDPOINT} to {LAKE_ENDPOINT}")
 
 
-def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[str, str]:
-    """The catalog and the engine principals; ``client_id:client_secret`` by name."""
+def polaris(api: str, warehouse: str, lake_endpoint: str) -> tuple[str, dict[str, str]]:
+    """The catalog and the engine principals: the catalog's name and
+    ``client_id:client_secret`` by principal name."""
 
     def call(method: str, path: str, body: Any = None, token: str = "",
              form: dict | None = None, ok: tuple[int, ...] = (200, 201, 204)):
-        data, headers = None, {"Polaris-Realm": "nova"}
+        data, headers = None, {"Polaris-Realm": realm()}
         if form is not None:
             data = urllib.parse.urlencode(form).encode()
             headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -323,6 +343,8 @@ def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[
         "client_secret": env("POLARIS_ROOT_SECRET"), "scope": "PRINCIPAL_ROLE:ALL"})
     bearer = token["access_token"]
     management = "/api/management/v1"
+    catalog = catalog_name(
+        lambda name: call("GET", f"{management}/catalogs/{name}", token=bearer, ok=(404,))[0])
     catalog_path = f"{management}/catalogs/{catalog}"
     status, existing = call("GET", catalog_path, token=bearer, ok=(404,))
     if status == 404:
@@ -364,12 +386,56 @@ def polaris(api: str, catalog: str, warehouse: str, lake_endpoint: str) -> dict[
         credentials(principal)
         call("PUT", f"{management}/principals/{principal}/principal-roles", token=bearer,
              body={"principalRole": {"name": principal}})
+    replace_legacy_principals(call, bearer, saved, lambda: write_private(
+        saved_path, json.dumps(saved).encode()))
     # Internal databases: each is a catalog of its own, made by the gateway.
     credentials(CATALOG_ADMIN)
     call("PUT", f"{management}/principals/{CATALOG_ADMIN}/principal-roles", token=bearer,
          body={"principalRole": {"name": "service_admin"}})
     print(f"polaris: catalog {catalog} ready with {len(PRINCIPALS)} engine principals")
-    return saved
+    return catalog, saved
+
+
+def catalog_name(status: Any) -> str:
+    """``LAKESPACE_CATALOG_NAME``, else the lake catalog this deployment
+    already has: one created before rebrand R7c keeps its earlier name, a new
+    one is ``lakespace``. ``status(name)`` is the HTTP status of its GET."""
+    named = os.environ.get("LAKESPACE_CATALOG_NAME", "")
+    if named:
+        return named
+    if status(CATALOG) != 404:
+        return CATALOG
+    return LEGACY_CATALOG if status(LEGACY_CATALOG) != 404 else CATALOG
+
+
+def replace_legacy_principals(call: Any, bearer: str, saved: dict[str, str],
+                              save: Any) -> None:
+    """Move an earlier deployment's engine principals to the current ones.
+
+    Every catalog role an earlier principal role holds, in the lake catalog
+    and in each internal database's catalog, is granted to the current
+    principal role; then the earlier principal and its role are removed and
+    their credentials dropped. The gateway of the earlier release loses its
+    catalog access here, until the new gateway replaces it. Idempotent."""
+    management = "/api/management/v1"
+    _, listed = call("GET", f"{management}/catalogs", token=bearer)
+    catalogs = [entry["name"] for entry in (listed or {}).get("catalogs", [])]
+    for principal, legacy in LEGACY_PRINCIPALS.items():
+        status, _ = call("GET", f"{management}/principal-roles/{legacy}", token=bearer,
+                         ok=(404,))
+        if status != 404:
+            for name in catalogs:
+                _, held = call("GET", f"{management}/principal-roles/{legacy}/catalog-roles/"
+                               f"{name}", token=bearer, ok=(404,))
+                for role in (held or {}).get("roles", []):
+                    call("PUT", f"{management}/principal-roles/{principal}/catalog-roles/"
+                         f"{name}", token=bearer, body={"catalogRole": {"name": role["name"]}})
+            call("DELETE", f"{management}/principal-roles/{legacy}", token=bearer, ok=(404,))
+        status, _ = call("DELETE", f"{management}/principals/{legacy}", token=bearer, ok=(404,))
+        if status != 404:
+            print(f"polaris: moved {legacy} to {principal}")
+        if saved.pop(legacy, None) is not None:
+            save()
 
 
 # ── 3. TLS ───────────────────────────────────────────────────────────
@@ -633,8 +699,7 @@ def limits(settings: dict[str, tuple[str, int]]) -> dict[str, int]:
     return {key: count(name, default) for key, (name, default) in settings.items()}
 
 
-def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]:
-    catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
+def gateway_config(principals: dict[str, str], engine_db: str, catalog: str) -> dict[str, Any]:
     lake_endpoint = os.environ.get("LAKESPACE_LAKE_ENDPOINT", LAKE_ENDPOINT)
     ai_endpoint = os.environ.get("LAKESPACE_AI_ENDPOINT")
     # The app's internal API answers AI functions, FORECAST and PREDICT with
@@ -659,12 +724,12 @@ def gateway_config(principals: dict[str, str], engine_db: str) -> dict[str, Any]
             "iceberg": {
                 "uri": os.environ.get("LAKESPACE_POLARIS_URI", "http://lakespace-polaris:8181/api/catalog"),
                 "warehouse": catalog,
-                "credential": principals["nova_planner"],
+                "credential": principals["lakespace_planner"],
                 "lake_root": f"s3://{env('LAKE_BUCKET')}/warehouse",
                 "storage": {"s3.region": "us-east-1", "s3.endpoint": lake_endpoint,
                             "s3.path-style-access": "true"},
-                "ddl_credential": principals["nova_writer"],
-                "maintenance_credential": principals["nova_maintenance"],
+                "ddl_credential": principals["lakespace_writer"],
+                "maintenance_credential": principals["lakespace_maintenance"],
                 "engine_db": engine_db,
                 **stage_vendor(lake_endpoint),
             },
@@ -687,7 +752,7 @@ def internal_catalog(principals: dict[str, str], lake_endpoint: str) -> dict[str
         "template": os.environ.get("LAKESPACE_ENGINE_DATABASE", "lake"),
         "management_uri": f"{management}/api/management/v1",
         "admin_credential": principals[CATALOG_ADMIN],
-        "realm": "nova",
+        "realm": realm(),
         "lake_root": f"s3://{env('LAKE_BUCKET')}/databases",
         "storage_config": storage_config(lake_endpoint),
         "catalog_roles": [
@@ -714,7 +779,6 @@ def main() -> int:
                   *host_names("LAKESPACE_PROXY_TLS_NAMES")],
     })
     engine_db = engine_database()
-    catalog = os.environ.get("LAKESPACE_CATALOG_NAME", "nova")
     api = os.environ.get("LAKESPACE_POLARIS_MANAGEMENT_URI", "http://lakespace-polaris:8181")
     for _ in range(120):
         try:
@@ -726,10 +790,10 @@ def main() -> int:
             time.sleep(2)
     else:
         raise SystemExit("polaris did not become ready")
-    principals = polaris(api, catalog, f"s3://{env('LAKE_BUCKET')}/warehouse",
-                         os.environ.get("LAKESPACE_LAKE_ENDPOINT", LAKE_ENDPOINT))
+    catalog, principals = polaris(api, f"s3://{env('LAKE_BUCKET')}/warehouse",
+                                  os.environ.get("LAKESPACE_LAKE_ENDPOINT", LAKE_ENDPOINT))
     write_private(STATE / "gateway.json",
-                  json.dumps(gateway_config(principals, engine_db), indent=2).encode(),
+                  json.dumps(gateway_config(principals, engine_db, catalog), indent=2).encode(),
                   owner=GATEWAY_UID)
     print("gateway: configuration written")
     return 0

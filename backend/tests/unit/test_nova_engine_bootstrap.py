@@ -177,7 +177,7 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
-    config = bootstrap.gateway_config(principals, ENGINE_DSN)
+    config = bootstrap.gateway_config(principals, ENGINE_DSN, "lakespace")
     assert config["assertion_keys"] == {"compose-1": base64.b64encode(public).decode()}
     assert private not in json.dumps(config)  # only the public half
     assert config["tls"]["cert"].endswith("tls/gateway.crt")
@@ -185,7 +185,8 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     assert config["metrics_listen"].startswith("127.0.0.1:")
     assert config["users"] == [] and config["roles"] == []
     lake = config["databases"][0]["iceberg"]
-    assert lake["credential"] == "nova_planner-id:nova_planner-secret"
+    assert lake["credential"] == "lakespace_planner-id:lakespace_planner-secret"
+    assert lake["warehouse"] == "lakespace"
     assert lake["lake_root"] == "s3://nova-lake/warehouse"
 
 
@@ -258,22 +259,24 @@ def test_the_gateway_makes_internal_databases_as_the_catalog_administrator(
     monkeypatch.delenv("LAKESPACE_POLARIS_MANAGEMENT_URI", raising=False)
     principals = {name: f"{name}-id:{name}-secret"
                   for name in (*bootstrap.PRINCIPALS, bootstrap.CATALOG_ADMIN)}
-    config = bootstrap.gateway_config(principals, ENGINE_DSN)
+    config = bootstrap.gateway_config(principals, ENGINE_DSN, "lakespace")
     internal = config["internal_catalog"]
     assert internal["template"] == config["databases"][0]["name"]
     assert internal["admin_credential"] == (
         "lakespace_catalog_admin-id:lakespace_catalog_admin-secret")
     assert internal["management_uri"] == "http://lakespace-polaris:8181/api/management/v1"
+    assert internal["realm"] == "lakespace"
+    assert internal["storage_config"]["roleArn"].endswith(":role/lakespace-lake")
     # Outside the lake catalog's folder: Polaris refuses overlapping catalogs.
     assert internal["lake_root"] == "s3://nova-lake/databases"
     assert "allowedLocations" not in internal["storage_config"]
     assert {r["principal_role"] for r in internal["catalog_roles"]} == set(bootstrap.PRINCIPALS)
-    writer = next(r for r in internal["catalog_roles"] if r["principal_role"] == "nova_writer")
+    writer = next(r for r in internal["catalog_roles"] if r["principal_role"] == "lakespace_writer")
     assert "TABLE_CREATE" in writer["privileges"] and "NAMESPACE_CREATE" in writer["privileges"]
 
     del principals[bootstrap.CATALOG_ADMIN]
     assert "internal_catalog" not in bootstrap.gateway_config(
-        principals, ENGINE_DSN)
+        principals, ENGINE_DSN, "lakespace")
 
 
 def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict:
@@ -290,7 +293,7 @@ def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict
     monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
-    return bootstrap.gateway_config(principals, ENGINE_DSN)
+    return bootstrap.gateway_config(principals, ENGINE_DSN, "lakespace")
 
 
 def test_the_production_template_sets_every_gateway_limit(bootstrap, monkeypatch) -> None:
@@ -471,3 +474,84 @@ def test_an_engine_schema_under_both_names_is_refused(bootstrap):
     old = "nova_engine"  # rebrand-r7b: keep
     with pytest.raises(SystemExit, match="both"):
         bootstrap.rename_legacy_schema(_Catalog({old, "lakespace_engine"}))
+
+
+# ── Polaris names (rebrand R7c) ──────────────────────────────────────
+
+
+@pytest.mark.parametrize(("catalogs", "expected"), [
+    (set(), "lakespace"),
+    ({"nova"}, "nova"),  # rebrand-r7c: keep
+    ({"lakespace"}, "lakespace"),
+    ({"nova", "lakespace"}, "lakespace"),  # rebrand-r7c: keep
+])
+def test_a_deployment_keeps_its_lake_catalog(bootstrap, monkeypatch, catalogs, expected):
+    monkeypatch.delenv("LAKESPACE_CATALOG_NAME", raising=False)
+    assert bootstrap.catalog_name(lambda name: 200 if name in catalogs else 404) == expected
+    monkeypatch.setenv("LAKESPACE_CATALOG_NAME", "branch")
+    assert bootstrap.catalog_name(lambda name: 404) == "branch"
+
+
+def test_the_realm_is_a_setting(bootstrap, monkeypatch):
+    monkeypatch.delenv("LAKESPACE_POLARIS_REALM", raising=False)
+    assert bootstrap.realm() == "lakespace"
+    monkeypatch.setenv("LAKESPACE_POLARIS_REALM", "earlier")
+    assert bootstrap.realm() == "earlier"
+
+
+class _Polaris:
+    """Principal roles and the catalog roles they hold, by catalog."""
+
+    def __init__(self, held: dict[str, dict[str, list[str]]]) -> None:
+        self.held = held
+        self.principals = set(held)
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, method, path, body=None, token="", ok=(200, 201, 204)):
+        self.calls.append((method, path))
+        parts = path.removeprefix("/api/management/v1/").split("/")
+        if method == "GET" and parts == ["catalogs"]:
+            names = {c for roles in self.held.values() for c in roles}
+            return 200, {"catalogs": [{"name": n} for n in sorted(names)]}
+        if parts[0] == "principal-roles":
+            role = parts[1]
+            if method == "GET" and len(parts) == 2:
+                return (200, {}) if role in self.held else (404, None)
+            if method == "GET":
+                return 200, {"roles": [{"name": r} for r in self.held[role].get(parts[3], [])]}
+            if method == "PUT":
+                self.held.setdefault(role, {}).setdefault(parts[3], []).append(
+                    body["catalogRole"]["name"])
+                return 204, None
+            if method == "DELETE":
+                return (204, None) if self.held.pop(role, None) is not None else (404, None)
+        if parts[0] == "principals" and method == "DELETE":
+            if parts[1] in self.principals:
+                self.principals.discard(parts[1])
+                return 204, None
+            return 404, None
+        raise AssertionError((method, path))
+
+
+def test_earlier_principals_hand_their_grants_to_the_current_ones(bootstrap):
+    old = "nova"  # rebrand-r7c: keep
+    polaris = _Polaris({
+        f"{old}_planner": {old: ["engine_plan"], "sales": ["engine_plan"]},
+        f"{old}_writer": {old: ["engine_write"], "sales": ["engine_write"]},
+        f"{old}_maintenance": {old: ["engine_maintain"]},
+    })
+    saved = {f"{old}_planner": "a:b", f"{old}_writer": "c:d", "lakespace_planner": "e:f"}
+    saves = []
+    bootstrap.replace_legacy_principals(polaris, "token", saved, lambda: saves.append(dict(saved)))
+    assert polaris.held == {
+        "lakespace_planner": {old: ["engine_plan"], "sales": ["engine_plan"]},
+        "lakespace_writer": {old: ["engine_write"], "sales": ["engine_write"]},
+        "lakespace_maintenance": {old: ["engine_maintain"]},
+    }
+    assert not polaris.principals
+    assert saved == {"lakespace_planner": "e:f"} and saves[-1] == saved
+
+    before = len(polaris.calls)
+    bootstrap.replace_legacy_principals(polaris, "token", saved, saves.append)
+    assert all(method in {"GET", "DELETE"} for method, _ in polaris.calls[before:])
+    assert saves[-1] == saved

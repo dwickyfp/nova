@@ -16,10 +16,10 @@ use lakespace_iceberg::StorageProfile;
 use lakespace_iceberg::catalog::RestCatalogConfig;
 
 /// Engine principals created by `bootstrap.sh`.
-pub const PLANNER: &str = "nova_planner";
-pub const EXECUTOR: &str = "nova_executor";
-pub const WRITER: &str = "nova_writer";
-pub const MAINTENANCE: &str = "nova_maintenance";
+pub const PLANNER: &str = "lakespace_planner";
+pub const EXECUTOR: &str = "lakespace_executor";
+pub const WRITER: &str = "lakespace_writer";
+pub const MAINTENANCE: &str = "lakespace_maintenance";
 
 pub struct CatalogStack {
     env: HashMap<String, String>,
@@ -81,6 +81,11 @@ impl CatalogStack {
         format!("s3://{}/warehouse", self.get("LAKE_BUCKET"))
     }
 
+    /// The Polaris realm (`LAKESPACE_POLARIS_REALM`).
+    pub fn realm(&self) -> String {
+        self.get("LAKESPACE_POLARIS_REALM")
+    }
+
     /// The lake bucket.
     pub fn bucket(&self) -> String {
         self.get("LAKE_BUCKET")
@@ -111,7 +116,7 @@ impl CatalogStack {
             "stsEndpoint": "http://object-store:9000",
             "stsUnavailable": false,
             "pathStyleAccess": true,
-            "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
+            "roleArn": "arn:aws:iam::000000000000:role/lakespace-lake",
             "kmsUnavailable": true,
             "region": "us-east-1"
         })
@@ -143,7 +148,7 @@ impl CatalogStack {
         )
     }
 
-    /// The catalog as one engine principal (`nova_planner`, ...).
+    /// The catalog as one engine principal (`lakespace_planner`, ...).
     pub fn catalog_config(&self, principal: &str) -> RestCatalogConfig {
         let key = principal.to_uppercase();
         RestCatalogConfig {

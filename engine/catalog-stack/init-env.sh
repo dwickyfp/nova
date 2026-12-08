@@ -14,19 +14,28 @@ if [ -f .env ] && grep -q '^MINIO_ROOT_' .env; then
 fi
 if [ -f .env ]; then
   # Settings added since the file was written; existing values stay.
+  kept=yes
   if ! grep -q '^LAKESPACE_STAGE_VENDOR_SECRET_KEY=' .env; then
     printf 'LAKESPACE_STAGE_VENDOR_ACCESS_KEY=lakespace_stage_vendor\nLAKESPACE_STAGE_VENDOR_SECRET_KEY=%s\n' "$(r 40)" >> .env
     echo ".env exists; added the stage vendor key (run docker compose up -d object-store-init)"
-  else
-    echo ".env exists; keeping it"
+    kept=
   fi
+  # A stack from before the realm setting keeps the realm it was created
+  # with: Polaris cannot rename one.
+  if ! grep -q '^LAKESPACE_POLARIS_REALM=' .env; then
+    echo 'LAKESPACE_POLARIS_REALM=nova' >> .env  # rebrand-r7c: keep
+    echo ".env exists; kept the stack's Polaris realm"
+    kept=
+  fi
+  [ -z "$kept" ] || echo ".env exists; keeping it"
   exit 0
 fi
 cat > .env <<E
 LAKESPACE_CATALOG_POLARIS_URI=http://127.0.0.1:28201/api/catalog
 LAKESPACE_CATALOG_S3_ENDPOINT=http://127.0.0.1:29120
-LAKESPACE_CATALOG_NAME=nova
-LAKE_BUCKET=nova-lake
+LAKESPACE_POLARIS_REALM=lakespace
+LAKESPACE_CATALOG_NAME=lakespace
+LAKE_BUCKET=lakespace-lake
 CATALOG_DB_ADMIN_PASSWORD=$(r 32)
 POLARIS_OWNER_PASSWORD=$(r 32)
 POLARIS_APP_PASSWORD=$(r 32)

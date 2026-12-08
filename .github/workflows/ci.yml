@@ -1019,7 +1019,8 @@ jobs:
   nova-engine-compose:
     # The `lakespace-engine` Compose profile (docker/lakespace-engine/README.md): the
     # Rust gateway, Polaris, the lake and the engine database start from a
-    # fresh volume, the bootstrap reruns idempotently, and the app signs in to
+    # fresh volume, the bootstrap reruns idempotently, a stack from before
+    # rebrand R7 upgrades in place and keeps its rows, and the app signs in to
     # the gateway over the profile's runtime TLS by identity assertion.
     # Its own Compose project; secrets are generated per run and masked.
     name: LakeSpace engine Compose profile
@@ -1053,10 +1054,58 @@ jobs:
               value=$(r 16); echo "::add-mask::$value" >&2; echo "$name=$value"
             done
           } 2>&1 >> "$GITHUB_ENV" | cat
-          # One user and role, no grants: enough to sign in and run SELECT 1.
-          printf '{"users":[{"name":"compose_check","roles":["checker"]}],"roles":[{"name":"checker","grants":[]}]}' \
+          # One user and role that owns one table: it signs in, writes rows
+          # before the upgrade and reads them after it.
+          printf '%s' '{"users":[{"name":"compose_check","roles":["checker"]}],"roles":[{"name":"checker",
+            "grants":[{"table":"lake.upgrade.kept"}],
+            "privileges":[{"privilege":"create","on":"lake"},{"privilege":"create","on":"lake.upgrade"},
+              {"privilege":"ownership","on":"lake.upgrade"},{"privilege":"ownership","on":"lake.upgrade.kept"}]}]}' \
             > "$RUNNER_TEMP/policy.json"
           echo "LAKESPACE_ENGINE_POLICY_FILE=$RUNNER_TEMP/policy.json" >> "$GITHUB_ENV"
+          # The stack starts as one created before rebrand R7 would be: the
+          # realm and the lake catalog keep the earlier name (a deployment
+          # keeps both; the realm stays a setting, the catalog is found).
+          {
+            echo "LAKESPACE_POLARIS_REALM=nova"  # rebrand-r7c: keep
+            echo "LAKESPACE_CATALOG_NAME=nova"  # rebrand-r7c: keep
+          } >> "$GITHUB_ENV"
+
+      - name: Write the gateway check
+        run: |
+          cat > "$RUNNER_TEMP/gateway_check.py" <<'PY'
+          """Sign in over TLS by identity assertion; `write` also creates the
+          rows the upgrade must keep. Both read them back."""
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "/opt/lakespace/backend")
+          from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
+          from app.sql_frontend.engine.gateway import GatewayClient
+
+          mode = sys.argv[1]
+          key = load_assertion_key(os.environ["LAKESPACE_ASSERTION_SIGNING_KEY"],
+                                   os.environ["LAKESPACE_ASSERTION_KEY_ID"])
+          client = GatewayClient("grpc+tls://lakespace-gateway:32010",
+                                 tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
+          session = client.open_session(sign_assertion(
+              key, principal="compose_check", role="checker", security_context_version=1,
+              session=f"compose-ci-{mode}"))
+
+          def rows(sql):
+              return [row for batch in session.query(sql).batches for row in batch.to_pylist()]
+
+          if mode == "write":
+              rows("CREATE SCHEMA lake.upgrade")
+              rows("CREATE TABLE lake.upgrade.kept (id INT, name VARCHAR)")
+              rows("INSERT INTO lake.upgrade.kept VALUES (1, 'before'), (2, 'upgrade')")
+          assert rows("SELECT 1 AS one") == [{"one": 1}]
+          kept = rows("SELECT id, name FROM lake.upgrade.kept ORDER BY id")
+          assert kept == [{"id": 1, "name": "before"}, {"id": 2, "name": "upgrade"}], kept
+          session.close()
+          print(f"{mode}: signed in over TLS and read the kept rows")
+          PY
+          echo "GATEWAY_CHECK=$COMPOSE run --rm -T --no-deps -e LAKESPACE_ASSERTION_SIGNING_KEY -e LAKESPACE_ASSERTION_KEY_ID -v $RUNNER_TEMP/gateway_check.py:/tmp/gateway_check.py:ro --entrypoint python lakespace-engine-bootstrap -I /tmp/gateway_check.py" >> "$GITHUB_ENV"
 
       - name: Start the profile from fresh volumes
         run: |
@@ -1067,12 +1116,18 @@ jobs:
       - name: The bootstrap reruns without changes
         run: $COMPOSE run --rm lakespace-engine-bootstrap
 
-      - name: An engine database from before rebrand R7b upgrades in place
-        # The earlier release named the database, the schema, the logins and
-        # the lineage function's body with an earlier prefix. The bootstrap keeps the
-        # database's name, renames the rest, and the result is the fresh
-        # install's schema with the same ledger.
+      - name: Write rows the upgrade must keep
+        run: $GATEWAY_CHECK write
+
+      - name: A stack from before rebrand R7 upgrades in place
+        # The earlier release named the engine database, its schema, logins
+        # and lineage function's body with an earlier prefix (R7b), and made
+        # the Polaris principals with its own bootstrap (R7c, run here from
+        # the last commit before R7). The bootstrap keeps the database, realm
+        # and catalog names, renames the rest, moves the principals' grants,
+        # and the result is the fresh install's schema with the same ledger.
         run: |
+          export LAKESPACE_CATALOG_NAME=  # the catalog is found, not set
           old=nova_engine  # rebrand-r7b: keep
           sql() { $COMPOSE exec -T lakespace-catalog-db psql -qtA -v ON_ERROR_STOP=1 -U catalog_admin -d "$1"; }
           dump() {
@@ -1094,43 +1149,71 @@ jobs:
           { cat "$RUNNER_TEMP/legacy-function.sql"; echo ";"; } | sql "$old"
           test "$(echo "SELECT count(*) FROM pg_proc WHERE prosrc ~ '$old'" | sql "$old")" = 1
 
+          # The earlier release's Polaris principals, from its own bootstrap,
+          # in place of the current ones.
+          earlier=563c2addd7208d833f0528040b2a8a0bc3a62959
+          git fetch -q --depth=1 origin "$earlier"
+          git show "$earlier:docker/lakespace-engine/bootstrap.py" > "$RUNNER_TEMP/earlier_bootstrap.py"
+          $COMPOSE run --rm -T --no-deps -v "$RUNNER_TEMP/earlier_bootstrap.py:/tmp/earlier.py:ro" \
+            --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
+          import importlib.util
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          spec = importlib.util.spec_from_file_location("earlier", "/tmp/earlier.py")
+          earlier = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(earlier)
+          old = "nova"  # rebrand-r7c: keep
+          earlier.polaris("http://lakespace-polaris:8181", old,
+                          f"s3://{os.environ['LAKE_BUCKET']}/warehouse", "http://lakespace-lake:9000")
+          api = "http://lakespace-polaris:8181"
+
+          def call(method, path, form=None, token=None):
+              headers = {"Polaris-Realm": old}
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              data = urllib.parse.urlencode(form).encode() if form else None
+              request = urllib.request.Request(api + path, data=data, method=method, headers=headers)
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  raw = response.read()
+                  return json.loads(raw) if raw else None
+
+          token = call("POST", "/api/catalog/v1/oauth/tokens", form={
+              "grant_type": "client_credentials", "client_id": "root",
+              "client_secret": os.environ["POLARIS_ROOT_SECRET"],
+              "scope": "PRINCIPAL_ROLE:ALL"})["access_token"]
+          current = [f"lakespace_{name}" for name in ("planner", "writer", "maintenance")]
+          for name in current:
+              call("DELETE", f"/api/management/v1/principal-roles/{name}", token=token)
+              call("DELETE", f"/api/management/v1/principals/{name}", token=token)
+          saved_path = earlier.STATE / "principals.json"
+          saved = {k: v for k, v in json.loads(saved_path.read_text()).items() if k not in current}
+          earlier.write_private(saved_path, json.dumps(saved).encode())
+          expected = [f"{old}_{n}" for n in ("planner", "writer", "maintenance")]
+          assert sorted(saved) == sorted([*expected, "lakespace_catalog_admin"]), sorted(saved)
+          print("the earlier release's principals replace the current ones")
+          PY
+
           $COMPOSE run --rm lakespace-engine-bootstrap | tee "$RUNNER_TEMP/upgrade.log"
           grep -q "$old: renamed the logins to lakespace_engine_owner, lakespace_engine_app" "$RUNNER_TEMP/upgrade.log"
           grep -q "$old: renamed the schema to lakespace_engine" "$RUNNER_TEMP/upgrade.log"
           grep -q "$old: 0 migration(s) applied" "$RUNNER_TEMP/upgrade.log"
+          for function in planner writer maintenance; do
+            grep -q "polaris: moved nova_$function to lakespace_$function" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep
+          done
+          grep -q "polaris: catalog nova ready" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep
           $COMPOSE up -d --wait lakespace-gateway
           dump "$old" | diff "$RUNNER_TEMP/fresh.sql" -
           ledger "$old" | diff "$RUNNER_TEMP/fresh-ledger" -
           test "$(echo "SELECT count(*) FROM pg_roles WHERE rolname LIKE '${old}%'" | sql polaris)" = 0
           # A rerun changes nothing.
           $COMPOSE run --rm lakespace-engine-bootstrap | tee "$RUNNER_TEMP/rerun.log"
-          ! grep -q renamed "$RUNNER_TEMP/rerun.log"
+          ! grep -q -e renamed -e moved "$RUNNER_TEMP/rerun.log"
 
-      - name: Sign in to the gateway over TLS by identity assertion
-        run: |
-          $COMPOSE run --rm -T --no-deps -e LAKESPACE_ASSERTION_SIGNING_KEY -e LAKESPACE_ASSERTION_KEY_ID \
-            --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
-          import os
-          import sys
-          from pathlib import Path
-
-          sys.path.insert(0, "/opt/lakespace/backend")
-          from app.sql_frontend.engine.assertion import load_assertion_key, sign_assertion
-          from app.sql_frontend.engine.gateway import GatewayClient
-
-          key = load_assertion_key(os.environ["LAKESPACE_ASSERTION_SIGNING_KEY"],
-                                   os.environ["LAKESPACE_ASSERTION_KEY_ID"])
-          client = GatewayClient("grpc+tls://lakespace-gateway:32010",
-                                 tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
-          session = client.open_session(sign_assertion(
-              key, principal="compose_check", role="checker", security_context_version=1,
-              session="compose-ci"))
-          rows = [row for batch in session.query("SELECT 1 AS one").batches
-                  for row in batch.to_pylist()]
-          assert rows == [{"one": 1}], rows
-          session.close()
-          print("signed in over TLS and ran SELECT 1 on the gateway")
-          PY
+      - name: Sign in to the upgraded gateway over TLS and read the kept rows
+        run: $GATEWAY_CHECK read
 
       - name: Gateway logs
         if: failure()
