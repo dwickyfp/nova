@@ -117,7 +117,7 @@ def test_a_policy_file_gains_the_apps_service_principals_with_their_roles(
                                            {**AI_SEARCH, "roles": ["ai_search"]}]
 
 
-STORE_DSN = ("host=lakespace-control-pg dbname=nova_control user=lakespace_meta_engine "
+STORE_DSN = ("host=lakespace-control-pg dbname=lakespace_control user=lakespace_meta_engine "
              "sslmode=verify-full sslrootcert=/run/secrets/metadata_tls_ca")
 
 
@@ -341,8 +341,8 @@ def test_a_limit_that_is_not_a_number_stops_the_bootstrap(bootstrap, monkeypatch
             "LAKESPACE_AI_MAX_TOKENS": "1e6"})
 
 
-STORE_DSN = ("host=lakespace-metadata-db port=5432 dbname=nova_control user=lakespace_meta_engine "
-             "password=synthetic-store-password sslmode=verify-full "
+STORE_DSN = ("host=lakespace-metadata-db port=5432 dbname=lakespace_control "
+             "user=lakespace_meta_engine password=synthetic-store-password sslmode=verify-full "
              "sslrootcert=/run/secrets/metadata_tls_ca")
 EPOCH = "0190a0b1-0000-7000-8000-000000000001"
 

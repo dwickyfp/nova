@@ -2,11 +2,13 @@
 
 ``con = lakespace.connect()`` is the only LakeSpace call. It returns the kernel's
 DuckDB 2.0 connection (the same one SQL cells and ``duckdb.sql`` use) with
-every catalog your role sees attached under its LakeSpace name: ``nova`` for LakeSpace's
-own tables, then ``pg_shop``, ``sf_sales`` and so on. From there everything is
-ordinary DuckDB: ``con.sql("SELECT * FROM nova.sales.orders")``,
-``INSERT``/``UPDATE``/``DELETE`` on ``nova.*`` tables, and DuckDB's
-``mysql_query('nova', ...)`` / ``mysql_execute('nova', ...)`` for LakeSpace SQL.
+every catalog your role sees attached under its LakeSpace name: ``lakespace`` for
+LakeSpace's own tables, then ``pg_shop``, ``sf_sales`` and so on. From there
+everything is ordinary DuckDB: ``con.sql("SELECT * FROM lakespace.sales.orders")``,
+``INSERT``/``UPDATE``/``DELETE`` on ``lakespace.*`` tables, and DuckDB's
+``mysql_query('lakespace', ...)`` / ``mysql_execute('lakespace', ...)`` for LakeSpace
+SQL. Notebooks saved before the rename can still read LakeSpace's tables under
+their earlier name, which is attached read-only.
 Reads and writes run as you, under your active role: Ranger decides what you
 may see and change, and every write is audited.
 
@@ -28,6 +30,8 @@ import uuid
 from typing import Any
 
 import duckdb
+
+from .kernel import LAKESPACE_ALIAS, LEGACY_ALIAS
 
 RPC_DIR = "/tmp/nova/rpc"
 _FORMATS = {".parquet": "parquet", ".csv": "csv", ".json": "json"}
@@ -70,7 +74,7 @@ class LakeSpaceConnection:
         """Run LakeSpace SQL in LakeSpace (full pushdown) and return the result as a relation."""
         if not self._state.nova_attached:
             raise LakeSpaceError(self._state.nova_error or "LakeSpace data is not available here")
-        return self._con.sql("SELECT * FROM mysql_query('nova', ?)", params=[sql])
+        return self._con.sql("SELECT * FROM mysql_query('lakespace', ?)", params=[sql])
 
     # ── Writing ──────────────────────────────────────────────────────
 
@@ -118,10 +122,17 @@ class LakeSpaceConnection:
     def _table(self, target: str) -> dict[str, str]:
         parts = [part.strip().strip('"`') for part in str(target).split(".")]
         if len(parts) == 2:
-            parts = ["nova", *parts]
+            parts = [LAKESPACE_ALIAS, *parts]
         if len(parts) != 3 or not all(parts):
-            raise ValueError('Name the table as "catalog.schema.table", e.g. "nova.sales.orders"')
+            raise ValueError(
+                'Name the table as "catalog.schema.table", e.g. "lakespace.sales.orders"'
+            )
         alias, schema, table = parts
+        if alias == LEGACY_ALIAS and self._state.legacy_alias:
+            raise LakeSpaceError(
+                f"{alias} is the earlier, read-only name of LakeSpace's tables; "
+                f"write to {LAKESPACE_ALIAS}.{schema}.{table}"
+            )
         catalog = next(
             (item["name"] for item in self._state.catalogs
              if alias in {item["alias"], item["name"]}),

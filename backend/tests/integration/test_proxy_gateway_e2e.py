@@ -127,14 +127,14 @@ class Proxy:
             env={"PROBE_PASSWORD": password},
         )
 
-    async def sandbox(self, user: str, token: str, sql: str):
+    async def sandbox(self, user: str, token: str, sql: str, alias: str = "lakespace"):
         """Attach LakeSpace through the notebook runtime's own code, as a sandbox does."""
         credential = {
             "host": "127.0.0.1", "port": self.server.bound_port, "user": user,
             "token": token, "tls_ca": Path(self.ca).read_text(),
         }
         return await _run(
-            _sandbox_python(), "-I", str(SANDBOX_PROBE), str(RUNTIME), sql,
+            _sandbox_python(), "-I", str(SANDBOX_PROBE), str(RUNTIME), sql, alias,
             env={"PROBE_CREDENTIAL": json.dumps(credential)},
         )
 
@@ -311,6 +311,10 @@ async def test_a_notebook_sandbox_reads_through_the_gateway_with_its_token(
             ttl=300, max_per_principal=4, subject="rt-2",
         )
         code, output = await proxy.sandbox("alice", issued.token, QUERY)
+        assert code == 0, output
+        assert output.splitlines() == EXPECTED
+        # A notebook saved before the rename reads through the earlier name.
+        code, output = await proxy.sandbox("alice", issued.token, QUERY, "nova")
         assert code == 0, output
         assert output.splitlines() == EXPECTED
         # DuckDB opens a connection to attach and another to query; each is

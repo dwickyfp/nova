@@ -137,13 +137,13 @@ build_images() {
 
 # The metadata database's name, kept for the life of the deployment: a new
 # install creates lakespace_control; a stack whose metadata volume predates
-# the setting keeps nova_control. An upgrade never renames or drops it.
+# the setting keeps nova_control. An upgrade never renames or drops it.  rebrand-r7: keep
 metadata_database() {
   local name
   name=$(state LAKESPACE_METADATA_DATABASE)
   if [[ -z $name ]]; then
     if docker volume inspect "${project}_metadata_db" >/dev/null 2>&1; then
-      name=nova_control
+      name=nova_control  # rebrand-r7: keep
     else
       name=lakespace_control
     fi

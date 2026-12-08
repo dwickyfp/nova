@@ -238,9 +238,15 @@ names = ['\bnova_(?:planner|executor|writer|maintenance|policy_admin)\b', '\bNOV
 
 [[phases]]
 id = "R7"
-done = false
-scope = "W5 data cutover for physical PostgreSQL identifiers, Polaris, buckets, stored object names and StarRocks retirement."
-names = ['\bnova_(?:control|engine|planner)\b']
+done = true
+scope = "W5 data cutover for physical PostgreSQL identifiers, Polaris, buckets and stored object names, delivered as R7a to R7d, which list their own names. R7 itself names the metadata database nova_control: a new install creates lakespace_control, and a deployment created before the setting keeps nova_control (lines marked rebrand-r7: keep)."
+names = ['\bnova_control\b']
+
+[[phases]]
+id = "R7d"
+done = true
+scope = "The notebook kernel attaches LakeSpace's own tables as lakespace (lakespace.<database>.<table>, mysql_query('lakespace', ...)); docs, assistant prompts and exported notebooks use that name. The earlier name nova stays attached read-only so notebooks saved before still read their tables (allowlist, removed in R8)."
+names = ["mysql_(?:query|execute)\\(\\s*'nova'"]
 
 [[phases]]
 id = "R8"

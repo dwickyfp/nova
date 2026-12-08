@@ -176,9 +176,9 @@ reason = "The gap analysis describes the removed StarRocks grammar and its drift
 removed_in = "never"
 
 [[tokens]]
-pattern = '\bnova\.(?:<database>|(?:notebook_examples|DOCS_QA_\w+)\b)'
-reason = "The physical catalog name in notebook and task SQL examples; it becomes lakespace with the R7 physical names."
-removed_in = "R7"
+pattern = '\bLEGACY_ALIAS = "nova"|\bnova\.<database>'
+reason = "Notebooks saved before R7d still read LakeSpace's tables as nova.<database>: the kernel attaches that name read-only beside lakespace."
+removed_in = "R8"
 
 [[tokens]]
 pattern = 'nova-openui-\d+'

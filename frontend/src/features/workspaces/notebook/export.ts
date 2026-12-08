@@ -98,7 +98,7 @@ export function notebookTaskSql(fileName: string, cells: NotebookCell[], package
     } else {
       const query =
         cell.engine === "nova"
-          ? `con.sql("SELECT * FROM mysql_query('nova', ?)", params=[${tripleQuoted(cell.source)}])`
+          ? `con.sql("SELECT * FROM mysql_query('lakespace', ?)", params=[${tripleQuoted(cell.source)}])`
           : `con.sql(${tripleQuoted(cell.source)})`;
       lines.push(cell.name ? `${cell.name} = ${query}` : `${query}.show()`);
     }

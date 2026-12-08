@@ -203,6 +203,20 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   move, including internal database catalogs. Open: prod-local has not been
   upgraded; the dev profile's default bucket and the notebook runtime's
   catalog alias keep the earlier name.
+- R7d: the notebook kernel attaches LakeSpace's own tables as `lakespace`
+  (`lakespace.<database>.<table>`, `mysql_query('lakespace', ...)`, the
+  database search path and the default for two-part names in `con.write`).
+  The earlier name `nova` stays attached read-only from the same credential,
+  so notebooks saved before still read their tables; `con.write` and
+  `con.merge_into` refuse it with the new name, and **Add to Dataviz** maps
+  either name to `default_catalog`. The notebook docs, the notebook skill and
+  tool text, exported notebooks and the tour notebook use `lakespace`. The
+  allowlist keeps the read-only name until R8 decides its removal. R7 is done:
+  test and example connection strings name `lakespace_control`, and lines that
+  describe a deployment's kept `nova_control` carry `rebrand-r7: keep`. The
+  kernel tests in the notebook runtime image cover both names. Open: the dev
+  profile's default bucket keeps the earlier name; prod-local has not been
+  upgraded.
 
 ## Implementation order from this checkpoint
 

@@ -137,12 +137,12 @@ def test_nova_engine_without_nova_data_says_so(shell):
 
 def test_the_notebook_database_resolves_names_after_local_tables(shell, monkeypatch):
     con = shell.user_ns["duckdb"].default_connection()
-    # An in-memory stand-in for the governed ``nova`` attach.
-    con.execute("ATTACH ':memory:' AS nova")
+    # An in-memory stand-in for the governed ``lakespace`` attach.
+    con.execute("ATTACH ':memory:' AS lakespace")
     try:
-        con.execute("CREATE SCHEMA nova.ml_db")
-        con.execute("CREATE TABLE nova.ml_db.plans AS SELECT 'pro' AS plan")
-        con.execute("CREATE TABLE nova.ml_db.t AS SELECT 'remote' AS n")
+        con.execute("CREATE SCHEMA lakespace.ml_db")
+        con.execute("CREATE TABLE lakespace.ml_db.plans AS SELECT 'pro' AS plan")
+        con.execute("CREATE TABLE lakespace.ml_db.t AS SELECT 'remote' AS n")
         monkeypatch.setattr(lakespace_runtime.kernel._STATE, "nova_attached", True)
 
         lakespace_runtime.begin(json.dumps({"execution_id": "db1", "database": "ml_db"}))
@@ -165,7 +165,7 @@ def test_the_notebook_database_resolves_names_after_local_tables(shell, monkeypa
         assert "plans" in out["error"]["message"]
     finally:
         con.execute("SET search_path = ''")
-        con.execute("DETACH nova")
+        con.execute("DETACH lakespace")
 
 
 def test_displays_are_captured_in_order_and_returned_by_end(shell):
@@ -260,9 +260,10 @@ def lakespace_con(shell, monkeypatch):
     from lakespace_runtime import kernel
 
     monkeypatch.setattr(kernel._STATE, "catalogs", [
-        {"name": "default_catalog", "alias": "nova", "type": "Internal", "attached": True},
+        {"name": "default_catalog", "alias": "lakespace", "type": "Internal", "attached": True},
         {"name": "pg_shop", "alias": "pg_shop", "type": "Jdbc", "attached": True},
     ])
+    monkeypatch.setattr(kernel._STATE, "legacy_alias", True)
     monkeypatch.setattr(kernel._STATE, "request_timeout", 5.0)
     return lakespace.connect()
 
@@ -301,7 +302,7 @@ def _answer_requests(result: dict, seen: list):
 def test_lakespace_is_the_notebook_connection(lakespace_con, shell):
     assert lakespace_con.duckdb is shell.user_ns["db"].duckdb
     assert lakespace_con.sql("SELECT 41 + 1").fetchall() == [(42,)]
-    assert [c["alias"] for c in lakespace_con.catalogs()] == ["nova", "pg_shop"]
+    assert [c["alias"] for c in lakespace_con.catalogs()] == ["lakespace", "pg_shop"]
 
 
 def test_lakespace_needs_no_import(shell):
@@ -339,7 +340,7 @@ def test_merge_into_sends_the_rows_and_the_resolved_target(lakespace_con):
     assert rows == [{"id": 1, "v": "a"}, {"id": 2, "v": "b"}]
 
 
-def test_write_maps_nova_and_two_part_names_to_the_default_catalog(lakespace_con):
+def test_write_maps_lakespace_and_two_part_names_to_the_default_catalog(lakespace_con):
     import pyarrow.parquet  # noqa: F401
 
     seen: list = []
@@ -357,7 +358,7 @@ def test_a_refused_request_raises_with_novas_message(lakespace_con):
     seen: list = []
     thread = _answer_requests({"ok": False, "error": "Role analyst may not INSERT"}, seen)
     with pytest.raises(lakespace.LakeSpaceError, match="may not INSERT"):
-        lakespace_con.write(pl.DataFrame({"a": [1]}), "nova.s.t")
+        lakespace_con.write(pl.DataFrame({"a": [1]}), "lakespace.s.t")
     thread.join()
 
 
@@ -382,7 +383,9 @@ def test_put_saves_in_the_format_the_name_says_and_copies_files(lakespace_con, t
     [
         (lambda con: con.write("SELECT 1", "nowhere.s.t"), "not a catalog"),
         (lambda con: con.write("SELECT 1", "t"), "catalog.schema.table"),
-        (lambda con: con.write("SELECT 1", "nova.s.t", mode="upsert"), "append"),
+        (lambda con: con.write("SELECT 1", "lakespace.s.t", mode="upsert"), "append"),
+        # The earlier name stays readable for saved notebooks but takes no writes.
+        (lambda con: con.write("SELECT 1", "nova.s.t"), "read-only name"),
         (lambda con: con.put("SELECT 1", "landing/x.parquet"), "@stage"),
         (lambda con: con.put("SELECT 1", "@landing/x.xlsx"), ".parquet"),
     ],
@@ -392,14 +395,16 @@ def test_bad_requests_are_refused_in_the_kernel(lakespace_con, call, message):
         call(lakespace_con)
 
 
-def test_a_query_over_nova_catalogs_becomes_nova_sql(lakespace_con):
+@pytest.mark.parametrize("alias", ["lakespace", "nova"])
+def test_a_query_over_lakespace_catalogs_becomes_lakespace_sql(lakespace_con, alias):
     from lakespace_runtime.kernel import nova_sql_candidate
 
-    sql = ("SELECT r.region, n.total FROM \"nova\".sales.orders n "
-           "JOIN pg_shop.public.regions r ON n.rid = r.id WHERE n.note <> 'nova.x' -- nova.y")
+    # ``nova`` is the earlier name, still read by notebooks saved before the rename.
+    sql = (f"SELECT r.region, n.total FROM \"{alias}\".sales.orders n "
+           f"JOIN pg_shop.public.regions r ON n.rid = r.id WHERE n.note <> '{alias}.x' -- x.y")
     assert nova_sql_candidate(sql) == (
         "SELECT r.region, n.total FROM default_catalog.sales.orders n "
-        "JOIN pg_shop.public.regions r ON n.rid = r.id WHERE n.note <> 'nova.x' -- nova.y"
+        f"JOIN pg_shop.public.regions r ON n.rid = r.id WHERE n.note <> '{alias}.x' -- x.y"
     )
     assert nova_sql_candidate("SELECT * FROM t") is None  # a local table
     assert nova_sql_candidate("SELECT * FROM read_csv('missing.csv')") is None
@@ -506,3 +511,45 @@ def test_the_proxy_is_attached_over_tls_when_the_worker_sends_its_ca(monkeypatch
         assert "SSL_MODE 'verify_ca', SSL_CA '/tmp/nova/proxy-ca.pem'" in secret
         with open("/tmp/nova/proxy-ca.pem", encoding="ascii") as handle:
             assert handle.read() == tls_ca
+
+
+def test_lakespace_tables_attach_as_lakespace_and_read_only_as_nova(monkeypatch):
+    from lakespace_runtime import kernel
+
+    statements: list[str] = []
+    attached: set[str] = set()
+
+    def run(_con, sql, params=None):
+        statements.append(sql)
+        return [(name,) for name in sorted(attached)] if "duckdb_databases" in sql else []
+
+    monkeypatch.setattr(kernel, "_exec", run)
+    for name in ("catalogs", "legacy_alias", "nova_attached", "nova_error"):
+        monkeypatch.setattr(kernel._STATE, name, getattr(kernel._STATE, name))
+    monkeypatch.setattr(kernel._STATE, "catalogs", [])
+    monkeypatch.setattr(kernel._STATE, "legacy_alias", False)
+    credential = {"host": "proxy", "port": 9030, "user": "alice", "token": "t", "catalogs": [
+        {"name": "default_catalog", "type": "Internal"}, {"name": "pg_shop", "type": "Jdbc"}]}
+    kernel._attach_nova(None, credential)
+    attaches = [sql for sql in statements if sql.startswith("ATTACH")]
+    assert attaches == [
+        "ATTACH '' AS \"lakespace\" (TYPE mysql, SECRET __nova_secret_0)",
+        "ATTACH '' AS \"nova\" (TYPE mysql, SECRET __nova_secret_0, READ_ONLY)",
+        "ATTACH '' AS \"pg_shop\" (TYPE mysql, SECRET __nova_secret_1)",
+    ]
+    assert [c["alias"] for c in kernel._STATE.catalogs] == ["lakespace", "pg_shop"]
+    assert kernel._STATE.legacy_alias is True
+
+    # A renewal detaches both names of LakeSpace's tables before attaching again.
+    statements.clear()
+    attached.update({"lakespace", "nova", "pg_shop"})
+    kernel._attach_nova(None, credential)
+    detaches = [sql for sql in statements if sql.startswith("DETACH")]
+    assert detaches == ['DETACH "lakespace"', 'DETACH "pg_shop"', 'DETACH "nova"']
+
+    # An external catalog that is itself named nova keeps that name.
+    statements.clear()
+    kernel._attach_nova(None, {**credential, "catalogs": [
+        {"name": "default_catalog", "type": "Internal"}, {"name": "nova", "type": "Jdbc"}]})
+    assert not any("READ_ONLY" in sql for sql in statements)
+    assert kernel._STATE.legacy_alias is False
