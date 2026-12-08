@@ -2181,8 +2181,9 @@ impl LakeSpaceSession {
         Ok(false)
     }
 
-    /// Whether the active role holds `USAGE` on `object`'s database and, for
-    /// an object in a schema, on the schema (an owned schema counts).
+    /// Whether the active role holds `USAGE` on `object`'s database (or may
+    /// create schemas in it) and, for an object in a schema, `USAGE` on the
+    /// schema (an owned schema counts).
     async fn uses_parent(&self, object: &policy::Securable) -> Result<bool> {
         let (Some(provider), Some(role)) = (&self.policy, self.role.as_deref()) else {
             return Ok(false);
@@ -2209,7 +2210,12 @@ impl LakeSpaceSession {
             _ => return Ok(false),
         };
         for parent in &parents {
-            if !policy::holds(provider.as_ref(), role, policy::Privilege::Usage, parent).await? {
+            let usable = policy::holds(provider.as_ref(), role, policy::Privilege::Usage, parent).await?
+                    // A role that may create schemas in a database uses it.
+                    || (matches!(parent, policy::Securable::Database(_))
+                        && policy::holds(provider.as_ref(), role, policy::Privilege::Create, parent)
+                            .await?);
+            if !usable {
                 return Ok(false);
             }
         }
