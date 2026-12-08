@@ -1933,6 +1933,18 @@ impl LakeSpaceSession {
                     stream: Box::pin(futures::stream::iter([Ok(batch)])),
                 })
             }
+            // The LakeSpace app answers system procedures: its statement
+            // path reads the analysis's `procedure` detail and runs it as
+            // the caller (ddl.md §12).
+            Statement::Call(c) => Err(LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                format!("{} on this connection", c.procedure.sql_name()),
+            )
+            .with_hint(
+                "run CALL in a LakeStudio worksheet or over the MySQL connection, \
+                 where LakeSpace answers system procedures",
+            )
+            .at(stmt.position)),
             other => Err(LakeSpaceError::new(
                 ErrorCode::FeatureUnsupported,
                 format!(
@@ -2387,6 +2399,24 @@ impl LakeSpaceSession {
         let (database, schema) = self.current();
         self.authorize(
             policy::Privilege::CreateModel,
+            &policy::Securable::Schema {
+                database: database.clone(),
+                schema: schema.clone(),
+            },
+        )
+        .await?;
+        Ok((database, schema))
+    }
+
+    /// Whether the active role may create a semantic view in the current
+    /// schema: `CREATE SEMANTIC VIEW` on it, granted or through its
+    /// ownership. Semantic views are kept by the LakeSpace app, which asks
+    /// here before it stores one (`SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML`);
+    /// the answer is the schema checked, or `LAKESPACE_PERMISSION_DENIED`.
+    pub async fn authorize_create_semantic_view(&self) -> Result<(String, String)> {
+        let (database, schema) = self.current();
+        self.authorize(
+            policy::Privilege::CreateSemanticView,
             &policy::Securable::Schema {
                 database: database.clone(),
                 schema: schema.clone(),

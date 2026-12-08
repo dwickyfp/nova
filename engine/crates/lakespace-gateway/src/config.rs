@@ -1075,9 +1075,10 @@ impl GatewayConfig {
                         | "create stage"
                         | "create pipe"
                         | "create function" => parts == 2 && in_database,
-                        // A model is stored by the LakeSpace app, not in the
-                        // catalog: its schema is one the gateway serves.
-                        "create model" => {
+                        // A model or a semantic view is stored by the LakeSpace
+                        // app, not in the catalog: its schema is one the
+                        // gateway serves.
+                        "create model" | "create semantic view" => {
                             parts == 2
                                 && (in_database
                                     || tables.iter().any(|t| {

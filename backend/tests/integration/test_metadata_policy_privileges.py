@@ -131,7 +131,9 @@ async def test_only_privileges_of_the_kind_are_stored(store):  # noqa: F811
             await grant(store, uuid4(), kind, privilege, "analyst")
     for kind, privilege in (("schema", "create dynamic table"), ("dynamic_table", "OPERATE"),
                             ("stage", "write"), ("masking_policy", "APPLY"),
-                            ("model", "USAGE"), ("stream", "SELECT")):
+                            ("model", "USAGE"), ("stream", "SELECT"),
+                            # 0129: semantic views are created in a schema.
+                            ("schema", "CREATE SEMANTIC VIEW")):
         assert await grant(store, uuid4(), kind, privilege, "analyst") == "granted"
     # One object has one kind; the grantee must exist; a privilege is named.
     table = uuid4()

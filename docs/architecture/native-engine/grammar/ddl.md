@@ -14,6 +14,7 @@ statement ::= create_stmt | alter_stmt | drop_stmt | undrop_stmt
             | query | dml_stmt | transaction_stmt            -- query.md, dml.md
             | grant_stmt | revoke_stmt                       -- governance.md
             | copy_stmt | list_stmt | remove_stmt | get_stmt | execute_task_stmt  -- pipelines.md
+            | call_stmt                                     -- section 12
 
 -- [v1] general form; each kind below narrows it
 create_stmt ::= CREATE [ OR REPLACE ] kind [ IF NOT EXISTS ] object_name
@@ -591,3 +592,42 @@ way as who may read a view.
   `ALTER FUNCTION`, `DESCRIBE FUNCTION`, and calls from a query that runs on
   the distributed runtime. `DROP FUNCTION` takes the name without its
   argument types.
+
+## 12. System procedures: CALL `[v1]`
+
+```ebnf
+call_stmt ::= CALL system_procedure '(' [ list(call_argument) ] ')'
+system_procedure ::= SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML   -- (schema, yaml [, validate_only])
+                   | SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW     -- (semantic view)
+call_argument ::= string_literal | dollar_string | TRUE | FALSE
+```
+
+- **What.** `CALL` runs a system procedure. The two procedures create a
+  semantic view from an Apache Ossie (incubating; formerly Open Semantic
+  Interchange) semantic model and read one back as Ossie YAML, as
+  Snowflake's procedures of the same names do. LakeSpace accepts Ossie
+  `0.1.1`, the stable release.
+- **Why.** Semantic views are LakeSpace's semantic layer. Following the open
+  standard lets a model written for another tool, or exported from one, be
+  used as is, and lets a LakeSpace view move to any tool that reads Ossie.
+- **How.** The parser checks the procedure and its signature: the schema is
+  a string `'<database>.<schema>'`, the YAML a string (`$$...$$` keeps it
+  readable), `validate_only` `TRUE` or `FALSE` (default `FALSE`); the view a
+  string `'<database>.<schema>.<view>'`. Any other procedure is
+  `LAKESPACE_FEATURE_UNSUPPORTED`; a wrong argument is a syntax error at it.
+  The LakeSpace app keeps semantic views, so it answers the call as the
+  caller, from the statement analysis's `procedure` detail
+  (`{"name", "arguments"}`), as it trains a `CREATE MODEL`. A create asks the
+  gateway's `AuthorizeCreateSemanticView` action first: the active role needs
+  `CREATE SEMANTIC VIEW` on the schema (granted, or through the schema's
+  ownership) with `USAGE` on its database and the schema
+  ([governance.md](governance.md) section 2). The app then checks that the
+  role reads every dataset's source table, and the creator owns the view.
+  `validate_only => TRUE` runs every check and stores nothing.
+- **Results.** A create returns one row, `status`; a read returns one row,
+  `ossie_yaml`. The statement analysis reports a create as changing the
+  schema, and a check or a read as reading only.
+- **Not served here.** A Flight SQL or ADBC client is refused with a hint to
+  a LakeStudio worksheet or the MySQL connection, where the app answers
+  system procedures. User procedures (`CREATE PROCEDURE`) are not LakeSpace
+  SQL.

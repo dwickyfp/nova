@@ -241,7 +241,8 @@ impl Validator<'_> {
             | Statement::List(_)
             | Statement::Remove(_)
             | Statement::Get(_)
-            | Statement::CancelQuery(_) => Ok(()),
+            | Statement::CancelQuery(_)
+            | Statement::Call(_) => Ok(()),
         }
     }
 

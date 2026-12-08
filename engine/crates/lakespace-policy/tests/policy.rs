@@ -1319,6 +1319,33 @@ fn model_creation_needs_create_model_on_the_schema() {
     assert!(!policy.may_ddl("modeler", "CREATE MODEL", &other));
 }
 
+/// `CREATE SEMANTIC VIEW` is asked on a schema like `CREATE MODEL`: granted
+/// there or held as the schema's owner, with `USAGE` on the database and the
+/// schema. `CREATE MODEL`, `CREATE TABLE` or reading a table is not enough.
+#[test]
+fn semantic_view_creation_needs_create_semantic_view_on_the_schema() {
+    let policy = Governance::load(
+        "CREATE ROLE modeler; CREATE ROLE owner; CREATE ROLE builder; CREATE ROLE stranger;
+        GRANT USAGE ON DATABASE sales TO ROLE modeler; GRANT USAGE ON DATABASE sales TO ROLE owner;
+        GRANT USAGE ON DATABASE sales TO ROLE builder;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE modeler;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE owner;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE builder;
+        GRANT CREATE SEMANTIC VIEW ON SCHEMA sales.public TO ROLE modeler;
+        GRANT CREATE SEMANTIC VIEW ON SCHEMA sales.public TO ROLE stranger;
+        GRANT OWNERSHIP ON SCHEMA sales.public TO ROLE owner;
+        GRANT CREATE TABLE, CREATE MODEL ON SCHEMA sales.public TO ROLE builder;",
+    )
+    .unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    assert!(policy.may_ddl("modeler", "CREATE SEMANTIC VIEW", &schema));
+    assert!(policy.may_ddl("owner", "CREATE SEMANTIC VIEW", &schema));
+    assert!(!policy.may_ddl("builder", "CREATE SEMANTIC VIEW", &schema));
+    assert!(!policy.may_ddl("stranger", "CREATE SEMANTIC VIEW", &schema));
+    let other = Object::Schema("sales".into(), "staging".into());
+    assert!(!policy.may_ddl("modeler", "CREATE SEMANTIC VIEW", &other));
+}
+
 /// The Ranger migration's plan for an engineer who may create tables in
 /// `sales` and an analyst who only reads `sales.orders`
 /// (`test_model_creation_follows_create_table` writes the same file): the

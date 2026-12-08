@@ -25,6 +25,7 @@ mod pipes;
 mod plan_shape;
 mod planner;
 mod policy;
+mod procedures;
 mod progress;
 mod queries;
 mod row_change;

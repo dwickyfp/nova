@@ -121,6 +121,7 @@ statement ::= create_stmt | alter_stmt | drop_stmt | undrop_stmt
             | query | dml_stmt | transaction_stmt            -- query.md, dml.md
             | grant_stmt | revoke_stmt                       -- governance.md
             | copy_stmt | list_stmt | remove_stmt | get_stmt | execute_task_stmt  -- pipelines.md
+            | call_stmt                                     -- section 12
 
 -- source: ddl.md#1-common-object-forms
 -- [v1] general form; each kind below narrows it
@@ -315,6 +316,16 @@ drop_function   ::= DROP FUNCTION [ IF EXISTS ] object_name
 -- source: ddl.md#10-sql-function-v1
 show_functions  ::= SHOW USER FUNCTIONS [ LIKE string_literal ]
                     [ IN ( ACCOUNT | DATABASE database_name | SCHEMA schema_name ) ]
+
+-- source: ddl.md#12-system-procedures-call-v1
+call_stmt ::= CALL system_procedure '(' [ list(call_argument) ] ')'
+
+-- source: ddl.md#12-system-procedures-call-v1
+system_procedure ::= SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML   -- (schema, yaml [, validate_only])
+                   | SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW     -- (semantic view)
+
+-- source: ddl.md#12-system-procedures-call-v1
+call_argument ::= string_literal | dollar_string | TRUE | FALSE
 
 -- source: dml.md#1-insert-v1
 dml_stmt     ::= insert_stmt | update_stmt | delete_stmt | merge_stmt

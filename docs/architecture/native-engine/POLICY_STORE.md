@@ -510,6 +510,16 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   policy store" job). Reverse with
   `rollback/0128_database_creator_grant.sql` (`--revert 128`); grants
   already made stay.
+- **CREATE SEMANTIC VIEW (0129).** A schema privilege, granted with `GRANT
+  CREATE SEMANTIC VIEW ON SCHEMA d.s TO ROLE r` and held through the
+  schema's ownership like `CREATE MODEL`. Semantic views are kept by the
+  app: `SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML` asks the gateway's
+  `AuthorizeCreateSemanticView` (grammar/ddl.md section 12) before it stores
+  one. 0129 adds the privilege to `policy_store_privilege_valid`. Tests:
+  `semantic_view_creation_needs_create_semantic_view_on_the_schema`
+  (lakespace-policy) and `test_only_privileges_of_the_kind_are_stored`
+  (PG17). Reverse with `rollback/0129_create_semantic_view_privilege.sql`
+  (`--revert 129`) after revoking those grants.
 - **SHOW GRANTS TO ROLE.** `SHOW GRANTS TO ROLE r` lists the privileges
   granted to `r` directly, from the same snapshot (fresh, or
   `LAKESPACE_STORAGE_UNAVAILABLE`): `privilege`, `granted_on` (`account`,

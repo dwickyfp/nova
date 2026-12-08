@@ -22,7 +22,7 @@
 //!
 //! Never in a record: a password, a token, an assertion, a statement's text
 //! as written or a value it reads or writes. Events: `sign_in`, `statement`, `session_closed`,
-//! `authorize_create_model`, `analyze_statements`, `analyze_audit_text`, `execute_task` (a manual
+//! `authorize_create_model`, `authorize_create_semantic_view`, `analyze_statements`, `analyze_audit_text`, `execute_task` (a manual
 //! task run queued: `principal` and `role` are the requester and its active
 //! role, `owner` the task's owner role, `object` the task and `task` the
 //! run ID).

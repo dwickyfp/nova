@@ -76,6 +76,89 @@ pub enum Statement {
     Get(StageRef),
     /// `CANCEL QUERY '<query id>'`.
     CancelQuery(String),
+    /// `CALL SYSTEM$<procedure>(<arguments>)` (ddl.md §12): a system
+    /// procedure the LakeSpace app answers as the caller.
+    Call(Call),
+}
+
+/// The system procedures `CALL` names (ddl.md §12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SystemProcedure {
+    /// `SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML('<db>.<schema>',
+    /// '<yaml>' [, <validate_only>])`.
+    CreateSemanticViewFromOssieYaml,
+    /// `SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW('<db>.<schema>.<view>')`.
+    ReadOssieYamlFromSemanticView,
+}
+
+impl SystemProcedure {
+    pub const ALL: [SystemProcedure; 2] = [
+        SystemProcedure::CreateSemanticViewFromOssieYaml,
+        SystemProcedure::ReadOssieYamlFromSemanticView,
+    ];
+
+    /// The name as written, upper case.
+    pub fn sql_name(self) -> &'static str {
+        match self {
+            SystemProcedure::CreateSemanticViewFromOssieYaml => {
+                "SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML"
+            }
+            SystemProcedure::ReadOssieYamlFromSemanticView => {
+                "SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW"
+            }
+        }
+    }
+
+    /// The procedure of a name, in any case.
+    pub fn of(name: &str) -> Option<SystemProcedure> {
+        SystemProcedure::ALL
+            .into_iter()
+            .find(|p| p.sql_name().eq_ignore_ascii_case(name))
+    }
+}
+
+/// One argument of a `CALL`: a string or a boolean literal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallArgument {
+    String(String),
+    Boolean(bool),
+}
+
+/// `CALL <procedure>(<arguments>)`, its arguments checked against the
+/// procedure's signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub procedure: SystemProcedure,
+    pub arguments: Vec<CallArgument>,
+}
+
+impl Call {
+    /// Whether the call only checks and changes nothing: a create whose
+    /// `validate_only` argument is `TRUE`, or a read.
+    pub fn changes_nothing(&self) -> bool {
+        match self.procedure {
+            SystemProcedure::CreateSemanticViewFromOssieYaml => {
+                matches!(self.arguments.get(2), Some(CallArgument::Boolean(true)))
+            }
+            SystemProcedure::ReadOssieYamlFromSemanticView => true,
+        }
+    }
+}
+
+impl fmt::Display for Call {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CALL {}(", self.procedure.sql_name())?;
+        for (i, a) in self.arguments.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            match a {
+                CallArgument::String(s) => f.write_str(&quote_string(s))?,
+                CallArgument::Boolean(b) => f.write_str(if *b { "TRUE" } else { "FALSE" })?,
+            }
+        }
+        f.write_str(")")
+    }
 }
 
 impl Statement {
@@ -125,6 +208,7 @@ impl Statement {
             Statement::Remove(_) => "remove".into(),
             Statement::Get(_) => "get".into(),
             Statement::CancelQuery(_) => "cancel query".into(),
+            Statement::Call(_) => "call".into(),
         }
     }
 }
@@ -1289,6 +1373,7 @@ impl fmt::Display for Statement {
             }
             Statement::Get(stage) => write!(f, "GET {stage}"),
             Statement::CancelQuery(id) => write!(f, "CANCEL QUERY {}", quote_string(id)),
+            Statement::Call(c) => write!(f, "{c}"),
         }
     }
 }
