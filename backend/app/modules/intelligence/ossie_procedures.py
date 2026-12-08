@@ -51,8 +51,8 @@ def caller(security: SecurityContext, session_id: str | None) -> dict[str, Any]:
     }
 
 
-def _refusal(result: dict[str, Any]) -> ProcedureRefused:
-    problems = result.get("errors") or []
+def _listed(problems: list[dict[str, Any]]) -> str:
+    """``path: message`` for up to :data:`MAX_LISTED_PROBLEMS` problems."""
     listed = [
         f"{p['path']}: {p['message']}" if p.get("path") else str(p.get("message"))
         for p in problems[:MAX_LISTED_PROBLEMS]
@@ -60,7 +60,20 @@ def _refusal(result: dict[str, Any]) -> ProcedureRefused:
     more = len(problems) - len(listed)
     if more > 0:
         listed.append(f"and {more} more")
-    return ProcedureRefused("; ".join(listed) or str(result.get("status")))
+    return "; ".join(listed)
+
+
+def _refusal(result: dict[str, Any]) -> ProcedureRefused:
+    return ProcedureRefused(_listed(result.get("errors") or []) or str(result.get("status")))
+
+
+def _status(result: dict[str, Any]) -> str:
+    """The status row; warnings (kept but unused fields) are named after it,
+    since a SQL caller sees nothing else."""
+    warnings = result.get("warnings") or []
+    if not warnings:
+        return str(result["status"])
+    return f"{result['status']} Warnings: {_listed(warnings)}"
 
 
 async def run_procedure(
@@ -78,7 +91,7 @@ async def run_procedure(
         )
         if not result["valid"] and not result["created"]:
             raise _refusal(result)
-        return ["status"], [[result["status"]]]
+        return ["status"], [[_status(result)]]
     if call.name == READ:
         try:
             exported = await semantic_view_service.export_ossie_by_name(

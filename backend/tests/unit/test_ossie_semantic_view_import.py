@@ -191,3 +191,16 @@ def test_the_analysis_carries_the_procedure_detail():
 
     with pytest.raises(AnalysisFormatError):
         _detail({"procedure": {"name": "x", "arguments": [1]}})
+
+
+def test_a_sql_caller_sees_the_warnings_after_the_status():
+    result = {"status": "Semantic view a.b.c was successfully created from Ossie YAML.",
+              "warnings": [{"path": "semantic_model[0].custom_extensions[0]",
+                            "message": "The SNOWFLAKE extension is kept but not used"}]}
+    assert ossie_procedures._status(result) == (
+        "Semantic view a.b.c was successfully created from Ossie YAML. Warnings: "
+        "semantic_model[0].custom_extensions[0]: The SNOWFLAKE extension is kept but not used")
+    assert ossie_procedures._status({"status": "Done.", "warnings": []}) == "Done."
+    many = {"errors": [{"path": f"p{i}", "message": "m"} for i in range(23)]}
+    refused = str(ossie_procedures._refusal(many))
+    assert refused.startswith("p0: m; p1: m") and refused.endswith("p19: m; and 3 more")
