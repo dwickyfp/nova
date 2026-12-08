@@ -19,8 +19,8 @@ name such as `orders` is enough.
   schema needs `CREATE` on the database; creating a table needs `CREATE` on
   the schema. If you are refused, ask an administrator for them, or for a
   schema you may use.
-- Databases are set up by your administrator. `CREATE DATABASE` is not
-  available in SQL.
+- To make a database of your own, see
+  [Create a database](/docs/data/iceberg-catalogs#create-a-database).
 - Run the examples in a SQL file in **Workspaces**, in page order. See
   [Use the SQL worksheet](/docs/sql/sql-workspace). The next SQL guides use
   the same tables.
@@ -219,7 +219,6 @@ DROP SCHEMA lake.sql_demo CASCADE;
 
 | Message | What it means |
 | --- | --- |
-| `CREATE DATABASE is not served: a database is a catalog the deployment configures` | Ask your administrator for a database, or create a schema in one you may use. |
 | `duplicate is not a LakeSpace table clause` | `DUPLICATE KEY`, `UNIQUE KEY`, `AGGREGATE KEY`, `DISTRIBUTED BY`, `BUCKETS` and `PROPERTIES (...)` are not LakeSpace SQL. Write the columns and `PARTITION BY (...)`. |
 | `PRIMARY KEY is not served yet` | Leave the key out; `UPDATE`, `DELETE` and `MERGE` work on every table. |
 | `a column DEFAULT is not served yet` | Leave the default out and give the value in each `INSERT`. |

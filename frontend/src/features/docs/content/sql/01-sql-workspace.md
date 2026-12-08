@@ -145,31 +145,31 @@ the groups sit side by side or are joined.
   unqualified table names are looked up. **Search catalogs and databases**
   filters both lists, and only databases your role can read are listed. Each
   tab remembers its own database.
-- Running `USE <database>` in a tab changes that tab's database too.
-- On the LakeSpace engine, the **Schemas** picker and the **Tables** and
-  **Views** under each schema show only what your active role may read. A
-  table's card lists the columns a query returns under your role, so a masked
-  column is shown as your role sees it. Stages and tasks are not listed under
-  a schema there; run `SHOW STAGES` or `SHOW TASKS` instead.
+- Running `USE DATABASE` or `USE SCHEMA` in a tab changes that tab's
+  database and schema too.
+- The **Schemas** picker and the **Tables** and **Views** under each schema
+  show only what your active role may read. A table's card lists the columns
+  a query returns under your role, so a masked column is shown as your role
+  sees it. Stages and tasks are not listed under a schema there; run
+  `SHOW STAGES` or `SHOW TASKS` instead.
 
-> **Note:** `USE <database>` and `DATABASE()` are not LakeSpace SQL. Run
-> `USE SCHEMA <database>.<schema>`, as in
-> [Create schemas and tables](/docs/sql/databases-and-tables#create-a-schema),
-> or name a table in full as `database.schema.table`. The example below is
-> from the earlier engine.
+Choose a schema in SQL, and check where you are. The examples on this page
+use the tables from
+[Create schemas and tables](/docs/sql/databases-and-tables); run those first:
 
 ```sql
-USE DOCS_QA_SQL;
-SELECT DATABASE();
+USE SCHEMA lake.sql_demo;
+SELECT CURRENT_DATABASE() AS database_name, CURRENT_SCHEMA() AS schema_name;
 ```
 
 ```text
-DATABASE()
-DOCS_QA_SQL
+database_name  schema_name
+lake           sql_demo
 ```
 
-You can always name a table in full instead, as `database.table`, or
-`catalog.database.table` for a table in a connected source.
+`USE` always names its kind: `USE DATABASE lake`, `USE SCHEMA lake.sql_demo`
+or `USE ROLE analyst`. You can always name a table in full instead, as
+`database.schema.table`, such as `lake.sql_demo.orders`.
 
 ## Run SQL
 
@@ -350,17 +350,24 @@ Agents in LakeStudio work differently: they act without asking. See
 
 Put `EXPLAIN` in front of a query, or choose **Explain plan** under
 **More ways to run** (**Cmd+E**), to see how LakeSpace will run it. The plan
-appears in the **Results** tab with an **Explain** label. **Estimate cost** in
-the same menu runs `EXPLAIN COSTS` for the statement under your cursor.
+appears in the **Results** tab with an **Explain** label.
 
 ```sql
-EXPLAIN SELECT c.city, SUM(o.amount)
+EXPLAIN SELECT c.city, SUM(o.amount) AS total
 FROM orders o JOIN customers c ON c.customer_id = o.customer_id
 GROUP BY c.city;
 ```
 
-`EXPLAIN COSTS` adds estimated costs, and `EXPLAIN ANALYZE` runs the query and
-reports what actually happened.
+The result has a `plan_type` and a `plan` column. When a row filter or a
+masking policy applies to your role, a `lakespace_policy` row names the
+table, never the policy's expression.
+
+- `EXPLAIN LOGICAL`, `EXPLAIN PHYSICAL` and `EXPLAIN DISTRIBUTED` show one
+  stage of the plan.
+- `EXPLAIN ANALYZE` runs the query and reports what actually happened.
+- `EXPLAIN` works on queries only; it never changes data.
+- **Estimate cost** in the same menu is not available on the LakeSpace engine
+  yet.
 
 ## Format and version history
 
@@ -413,11 +420,11 @@ Before a statement that can change or remove existing data runs, LakeSpace asks
 you to confirm. A dialog titled **Run destructive query?** appears. Click
 **Run query** to go ahead or **Cancel** to run nothing.
 
-Statements that need confirmation include `UPDATE`, `DELETE`, `MERGE INTO`,
-`TRUNCATE TABLE`, `DROP ...`, `ALTER TABLE ... DROP COLUMN`, and the partition
-changes `ALTER TABLE ... TRUNCATE PARTITION`, `ALTER TABLE ... REPLACE PARTITION`
-and `ALTER TABLE ... SWAP WITH`. Adding data with `INSERT` or creating objects
-does not ask.
+Statements that need confirmation include `UPDATE`, `DELETE`, `MERGE INTO`
+when it updates or deletes, `INSERT OVERWRITE`, `DROP ...`,
+`ALTER TABLE ... DROP COLUMN`, `COPY INTO @stage`, `REMOVE` and the table
+maintenance that deletes history (`EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES`).
+Adding data with `INSERT` or creating objects does not ask.
 
 When you run a script, LakeSpace checks the whole script first. If any statement
 needs confirmation, nothing runs until you confirm.
@@ -428,230 +435,78 @@ needs confirmation, nothing runs until you confirm.
 
 ## Switch role from SQL
 
-```sql
-USE ROLE stream_lab_role;
+```sql no-run
+USE ROLE analyst;
 ```
 
-```text
-CURRENT_ROLE()   SECURITY_CONTEXT_VERSION
-stream_lab_role  2
-```
+- Run `USE ROLE` on its own. Mixing it with other statements in one run
+  returns `Run USE ROLE on its own`.
+- The new role applies to your whole session, in every tab, as when you
+  switch it from the pill.
+- You can only switch to roles you have. `SHOW ROLES` lists them, and
+  `DESCRIBE SESSION` shows the role you are using now.
 
-- Run `USE ROLE` (or `SET ROLE`) on its own. Mixing it with other statements
-  in one run returns `Run USE ROLE or SET ROLE on its own, then run the other
-  statements`.
-- `USE ROLE DEFAULT` goes back to your default role.
-- You can only switch to roles you have. `SHOW AVAILABLE ROLES` lists them,
-  and `SHOW CURRENT ACCESS` shows the role you are using now.
+## Session settings
 
-## Session settings and variables
-
-> **Note:** Session settings, user variables and `SET_VAR` hints are not
-> available on the LakeSpace engine: `SET` statements are refused. Put the
-> values in the query itself. The rest of this section describes the earlier
-> engine.
-
-A worksheet keeps a **session**, like a MySQL client connection does: session
-settings and user variables you set in a SQL file stay in effect for later runs
-of that same file, until you clear them, switch role, or sign out.
-
-When a run contains `SET`, `SET @variable`, `BEGIN`, `COMMIT` or `ROLLBACK`, or
-the file already has settings kept from an earlier run, LakeSpace runs every
-statement of that run on one connection, as you and with your active role.
-Other runs work as before.
-
-### Change a session setting
-
-`SET <setting> = <value>` changes an engine setting for this SQL file. The
-setting applies to the statements after it in the same run and to every later
-run of the file.
+`ALTER SESSION SET` changes a setting for the statements after it in the
+same run:
 
 ```sql
-SET time_zone = 'Asia/Shanghai';
-SELECT now(), @@time_zone;
+ALTER SESSION SET TIMEZONE = 'Asia/Jakarta';
+DESCRIBE SESSION;
 ```
 
-```text
-now()                @@time_zone
-2026-11-16 22:25:17  Asia/Shanghai
-```
+`DESCRIBE SESSION` lists your user, your active role, the current database
+and schema, and each session setting.
 
-Run `SELECT @@time_zone;` again later in the same file and it still returns
-`Asia/Shanghai`. The same query in another SQL file returns the default time
-zone, because each file has its own session.
-
-Expressions are allowed, and several settings can go in one run:
-
-```sql
-SET query_mem_limit = 10 * 1024 * 1024 * 1024;
-SET sql_mode = 'PIPES_AS_CONCAT';
-SELECT @@query_mem_limit, 'LakeSpace' || ' SQL' AS joined;
-```
-
-```text
-@@query_mem_limit  joined
-10737418240        LakeSpace SQL
-```
-
-Other settings from the StarRocks documentation work the same way, for example
-`SET enable_profile = true` or `SET dynamic_overwrite = true`. `SET SESSION
-<setting> = <value>` and `SET @@session.<setting> = <value>` mean the same.
-
-To change a setting for one query only, without keeping it, use a hint:
-
-```sql
-SELECT /*+ SET_VAR(query_timeout = 600) */ COUNT(*) FROM information_schema.tables;
-```
-
-### Clear a setting
-
-Set it back to `DEFAULT`. LakeSpace stops applying it to later runs.
-
-```sql
-SET time_zone = DEFAULT;
-SELECT @@time_zone;
-```
-
-You can clear several at once:
-`SET query_mem_limit = DEFAULT, sql_mode = DEFAULT, enable_profile = DEFAULT;`.
-
-### Use variables
-
-A user variable holds a value you name with `@`. Set it with `SET`, then use it
-in later statements, in this run or a later run of the same file.
-
-```sql
-SET @v1 = 1, @v2 = 2;
-SELECT @v1 + @v2 AS total;
-```
-
-```text
-total
-3
-```
-
-A variable can hold text, such as a JSON document you want to inspect:
-
-```sql
-SET @file = '{"Person": {"Name": "Ann", "Age": 30, "Pets": ["dog", "cat"]}}';
-SELECT json_length(@file) AS top_level, json_length(@file, '$.Person') AS person_fields;
-```
-
-```text
-top_level  person_fields
-1          3
-```
-
-The value can also come from a query or an expression. LakeSpace keeps the value
-the variable had at the end of the run, not the query, so a later run does not
-run the query again:
-
-```sql
-SET @total = (SELECT COUNT(*) FROM information_schema.tables);
-SET @start = DATE '2026-01-01';
-SELECT @start, DATE_ADD(@start, INTERVAL 1 MONTH) AS next_month;
-```
-
-To clear a variable, set it to `NULL`: `SET @v1 = NULL;`. A variable that was
-never set, or was cleared, reads as `NULL`.
-
-### What is kept between runs
-
-| Kept for later runs of the same file | Applies to the current run only |
+| Setting | What it changes |
 | --- | --- |
-| Engine settings set with `SET <setting> = <value>` | `SET NAMES ...` and `SET TRANSACTION ...` |
-| Variables holding numbers, text, dates, times, `true`/`false` and JSON | Variables holding an `ARRAY`, `MAP` or `STRUCT` value. The run shows the note `@tags holds an ARRAY, MAP or STRUCT value, which is kept for this run only.` |
-| | An open transaction (see below) |
+| `TIMEZONE` | The time zone of `TIMESTAMPTZ` values and `CURRENT_TIMESTAMP`. |
+| `QUERY_TAG` | A label recorded with each statement. |
+| `STATEMENT_TIMEOUT` | How long a statement may run. |
+| `DATE_OUTPUT_FORMAT`, `TIMESTAMP_OUTPUT_FORMAT`, `BINARY_OUTPUT_FORMAT` | How results show dates, times and bytes. |
 
-Kept settings and variables are cleared when you:
-
-- set them to `DEFAULT` (a setting) or `NULL` (a variable);
-- switch role, from the account menu or with `USE ROLE`. Running a group
-  under its own role (see **Two files side by side**) switches your session
-  role for that run, so it clears them too;
-- sign out.
-
-They belong to you and to one SQL file. They never apply to another file, to
-another person, to another of your roles, or to a MySQL client connection. A
-file keeps at most 64 settings and 64 variables.
-
-> **Note:** Query **History** shows a variable's value as `?`, for example
-> `SET @token = ?`, because a variable can hold data. The value is stored
-> encrypted.
+- Each run starts a new session with your defaults. A tab keeps only its
+  database and schema between runs, so put `ALTER SESSION SET` at the top of
+  the statements that need it.
+- `ALTER SESSION UNSET TIMEZONE` goes back to the default.
+- `SET name = value`, user variables such as `@total`, and hints such as
+  `SET_VAR` are not LakeSpace SQL. Put the value in the query itself.
 
 ## Use a transaction
 
-> **Note:** On the LakeSpace engine write `BEGIN`; `START TRANSACTION` is
-> refused. A transaction changes one table, and its statements see its
-> earlier changes. See
-> [Group changes in a transaction](/docs/sql/changing-data#group-changes-in-a-transaction).
-
 A transaction groups changes so that they are all kept or none are. In the
-worksheet, a transaction lives inside **one run**: start it with `BEGIN` (or
-`START TRANSACTION`) and end it with `COMMIT` or `ROLLBACK` in the same run.
-Select all of its statements and click **Run**, or use **Run all**: a file
-that contains `BEGIN`, `COMMIT` or `ROLLBACK` is sent as one run instead of
-one statement at a time.
+worksheet, a transaction lives inside **one run**: start it with `BEGIN` and
+end it with `COMMIT` or `ROLLBACK` in the same run. Select all of its
+statements and click **Run**, or use **Run all**: a file that contains
+`BEGIN`, `COMMIT` or `ROLLBACK` is sent as one run instead of one statement
+at a time.
 
 ```sql
 BEGIN;
-INSERT INTO notes VALUES (1, 'draft');
+INSERT INTO orders (order_id, customer_id, order_date, amount)
+VALUES (900, 1, DATE '2026-06-01', 9.00);
 ROLLBACK;
-SELECT COUNT(*) FROM notes;
+SELECT COUNT(*) AS kept FROM orders WHERE order_id = 900;
 ```
 
 ```text
-COUNT(*)
+kept
 0
 ```
 
-Commit changes to several tables together:
-
-```sql
-BEGIN;
-INSERT INTO notes VALUES (1, 'first'), (2, 'second');
-INSERT INTO note_log VALUES (1, 'added two');
-COMMIT;
-```
-
-- If a run ends with the transaction still open, LakeSpace rolls it back and the
-  last result says `The run ended with a transaction still open, so LakeSpace rolled
-  it back and kept none of its changes. End the transaction with COMMIT in the
-  same run to keep them.`
-- If a statement inside the transaction fails, the run stops there and LakeSpace
-  rolls the transaction back. The failed result adds `A statement failed inside
-  a transaction, so LakeSpace rolled the transaction back and kept none of its
-  changes.`
-- Inside one transaction, each table can be written by one statement only, and
-  a `SELECT` cannot read a table changed earlier in the same transaction. The
-  engine refuses these with `NOT allowed to read or write tables that have been
-  subjected to DML operations before` or `SELECT cannot read table ... modified
-  earlier in the same transaction`. Put the rows of one table in one `INSERT`,
-  and check the result after `COMMIT`.
-
-## Show a result one record per block
-
-> **Note:** `now()` and `SHOW PROCESSLIST` are not LakeSpace SQL. Use
-> `CURRENT_TIMESTAMP` and `SHOW QUERIES`.
-
-End a statement with `\G` instead of `;` to see its result vertically, as the
-MySQL command line does: one block per row, with each column name beside its
-value. This helps with wide results.
-
-```sql
-SELECT now(), now(1)\G
-```
-
-```text
-Row 1
- now()  2026-11-16T21:25:38
-now(1)  2026-11-16T21:25:38.500000
-```
-
-`SHOW PROCESSLIST\G` and `SHOW CREATE TABLE <table>\G` work the same way.
-LakeSpace removes `\G` before it runs the statement; a `\G` inside quotes, such as
-`SELECT 'a\Gb'`, is left alone. Paging and right-click copy work as in the
-normal table; sorting by column is only in the normal table.
+- If a run ends with the transaction still open, LakeSpace rolls it back and
+  the last result says `The run ended with a transaction still open, so
+  LakeSpace rolled it back and kept none of its changes. End the transaction
+  with COMMIT in the same run to keep them.`
+- If a statement inside the transaction fails, the run stops there and
+  LakeSpace rolls the transaction back. The failed result adds `A statement
+  failed inside a transaction, so LakeSpace rolled the transaction back and
+  kept none of its changes.`
+- A transaction changes one table, and its statements see its earlier
+  changes. See
+  [Group changes in a transaction](/docs/sql/changing-data#group-changes-in-a-transaction).
+- `START TRANSACTION` is not LakeSpace SQL; write `BEGIN`.
 
 ## Share files with your team
 
@@ -689,27 +544,24 @@ whoever runs it.
 
 ## Limits and errors
 
+When a statement fails, the result shows the engine's own message, with the
+error code, the line and column, and a hint when there is one. In a script,
+nothing runs until every statement is valid.
+
 | Message | What it means |
 | --- | --- |
-| `Access denied; you need (at least one of) the SELECT privilege(s) ...` | Your active role may not read that table or column. Switch role or ask for access. |
-| `Unknown table 'DB.name'` | The table does not exist in the selected database, or the name is misspelled. |
-| `an object the statement names does not exist or the active role may not use it` | On the LakeSpace engine: a table or other object in the statement is missing, misspelled, or your active role may not use it. LakeSpace gives the same message for each, so it never reveals an object your role cannot see. Nothing ran. Check the name, or switch role or ask for access. |
-| `Invalid SQL: 1:13 Unexpected or missing SQL token ...` | A syntax error. The numbers are the line and column. In a script, nothing runs until every statement is valid. |
+| `an object the statement names does not exist or the active role may not use it` | A table or other object in the statement is missing, misspelled, or your active role may not use it. LakeSpace gives the same message for each, so it never reveals an object your role cannot see. Nothing ran. Check the name, or switch role or ask for access. |
+| `role ... cannot read table ...` | Your active role may not read that table. Switch role or ask for access. |
+| `... is not LakeSpace SQL` | The statement uses a word from another SQL dialect. The hint names the LakeSpace form; see [LakeSpace SQL reference](/docs/sql/lakespace-sql-reference). |
 | `The run ended with a transaction still open, so LakeSpace rolled it back ...` | Add `COMMIT` (or `ROLLBACK`) at the end of the same run. |
-| `The remembered setting <name> could not be applied again and was cleared.` | A setting kept from an earlier run is no longer accepted by the engine. Set it again if you still need it. |
 | `This file's stored contents do not match what was saved, so it was not opened. ...` | LakeSpace checks every file and saved version against what was saved. The stored copy was changed or damaged outside LakeSpace, so it is not shown. Ask an administrator to restore it. Other versions of the file may still open. |
 
-- Some statements are always refused, for example dropping the `root` user or
-  changing the protected `ACCOUNTADMIN` role. Writing query results to files
-  works only into a stage you may write to, after you confirm; see
+- Some statements are always refused, for example changing the protected
+  `ACCOUNTADMIN` role. Writing query results to files works only into a
+  stage you may write to, after you confirm; see
   [Unload data to a stage](/docs/sql/unload-data-to-stages).
-- `SET sql_dialect` to anything other than StarRocks is refused.
-- One `SET` cannot change a server-wide (`GLOBAL`) setting and a session
-  setting together: `Run SET GLOBAL on its own: one SET cannot change a
-  server-wide setting and this worksheet's session together`.
-- `USE ROLE` and `SET ROLE` must run on their own, as described above. A role
-  switch clears the settings and variables kept by your SQL files.
-
-On the native engine, a worksheet checks the whole script before running its first statement. Confirm a destructive change or a stage export before submitting it. If the worksheet refuses a command, its message identifies the command. Run a role switch on its own. Changing the active role takes effect on the next worksheet request.
-
-In a native worksheet, connection commands such as `SHOW CONNECTIONS` use the account’s native connection catalog. Manage existing catalog imports through their catalog interface until migration.
+- `USE ROLE` must run on its own, as described above.
+- Ending a statement with `\G` to show one record per block is not
+  available on the LakeSpace engine.
+- Connection statements such as `SHOW CONNECTIONS` list the account's
+  connections your role may use.
