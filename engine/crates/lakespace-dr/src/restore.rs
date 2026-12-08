@@ -379,7 +379,7 @@ async fn verify(
         checks,
         "catalog reader access",
         catalog.is_some(),
-        "nova_planner",
+        "lakespace_planner",
     );
     let mut unreachable = Vec::new();
     let mut files = 0usize;

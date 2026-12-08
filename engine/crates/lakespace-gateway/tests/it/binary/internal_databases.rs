@@ -63,7 +63,7 @@ async fn create_database_makes_an_internal_database_its_role_builds_in() {
         "template": lake,
         "management_uri": stack.management_uri(),
         "admin_credential": stack.root_credential(),
-        "realm": "nova",
+        "realm": stack.realm(),
         "lake_root": format!("s3://{}/databases", stack.bucket()),
         "storage_config": stack.storage_config(),
         "catalog_roles": [

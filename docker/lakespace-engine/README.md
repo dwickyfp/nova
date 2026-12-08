@@ -123,6 +123,35 @@ gateway replaces it, which the Compose upgrade does right after the
 bootstrap. A recovery checkpoint taken before the upgrade holds the earlier
 names; take a new one after the upgrade.
 
+## Polaris names
+
+A new install's Polaris realm and lake catalog are both `lakespace`, and the
+engine principals are `lakespace_planner`, `lakespace_writer` and
+`lakespace_maintenance`. Polaris can rename neither a realm nor a catalog,
+so a deployment keeps the ones it was created with:
+
+- The realm is `LAKESPACE_POLARIS_REALM`, read by Polaris, its bootstrap and
+  the engine bootstrap. A profile created before the setting sets it to
+  `nova`.
+- The lake catalog is `LAKESPACE_CATALOG_NAME` when set. Otherwise the
+  bootstrap uses `lakespace` if it exists, then `nova` if that exists, and
+  creates `lakespace` on a new install.
+
+An earlier deployment's principals had the `nova_` prefix. The bootstrap
+creates the current principals, grants each the catalog roles its earlier
+principal role held, in the lake catalog and in every internal database's
+catalog, then removes the earlier principal and its role and drops its
+credentials from the state volume. The earlier gateway loses catalog access
+at that point, until the new gateway replaces it. New catalogs name the role
+ARN `role/lakespace-lake`; an existing catalog keeps its storage
+configuration.
+
+CI's "LakeSpace engine Compose profile" job starts the profile with the
+earlier realm and catalog, writes rows, gives the stack the earlier
+release's engine database names and its principals (made by that release's
+own bootstrap), upgrades it and reads the rows back through the new
+principals.
+
 ## Not in this profile
 
 - Data migration from StarRocks to Iceberg v3 (D4) and the Ranger policy

@@ -22,7 +22,24 @@ export function explainPlanFromResult(result: QueryResponse): string | null {
     firstKeyword === "EXPLAIN" ||
     (result.columns.length === 1 && /explain/i.test(result.columns[0] ?? ""));
   if (!looksLikePlan) return null;
+  // The LakeSpace engine returns plan_type and plan columns: the plan text is
+  // in plan, and each lakespace_policy row's plan names a governed table.
+  const planColumn = Math.max(0, result.columns.findIndex((name) => name.toLowerCase() === "plan"));
   return result.rows
-    .map((row) => String(row[0] ?? "").replace(ANSI_COLOR, ""))
+    .map((row) => String(row[planColumn] ?? "").replace(ANSI_COLOR, ""))
     .join("\n");
 }
+
+/**
+ * The EXPLAIN statement for the statement at the cursor, in the form the
+ * LakeSpace engine serves: `EXPLAIN statement`, which returns the optimized
+ * plan. The engine has no cost form (no `EXPLAIN COSTS`), and
+ * `EXPLAIN ANALYZE` would run the query.
+ * A statement that already is an EXPLAIN or DESCRIBE is sent as written.
+ */
+export function explainSql(statement: string): string | null {
+  const text = statement.replace(/;\s*$/, "").trim();
+  if (!text) return null;
+  return /^(explain|desc|describe)\b/i.test(text) ? text : `EXPLAIN ${text}`;
+}
+

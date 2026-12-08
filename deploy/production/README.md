@@ -77,6 +77,14 @@ file:
 
 Its secrets already name that database, and nothing renames it.
 
+A deployment created before `LAKESPACE_POLARIS_REALM` existed has its catalog
+in the Polaris realm `nova`, which cannot be renamed. Set that name on the
+setting's line in the new file, or Polaris starts an empty realm:
+
+```yaml
+      LAKESPACE_POLARIS_REALM: &polaris-realm nova
+```
+
 A release that brings new metadata revisions migrates only in maintenance
 ([PG_MIGRATIONS.md](../../docs/architecture/production-refactor/PG_MIGRATIONS.md));
 on a published deployment the migrator otherwise refuses with
@@ -113,6 +121,13 @@ name, renames its two logins and its schema, and the new gateway starts on
 them; the old gateway fails from the rename until it is replaced
 ([engine database names](../../docker/lakespace-engine/README.md#engine-database-names)).
 The previous release cannot run on the renamed schema either.
+
+The Polaris engine principals need no step either. The engine bootstrap
+creates the current ones (`lakespace_planner`, `lakespace_writer`,
+`lakespace_maintenance`), grants each the catalog roles its earlier principal
+held in every catalog, removes the earlier principals and drops their
+credentials. The lake catalog keeps its name: the bootstrap finds the one the
+deployment has ([Polaris names](../../docker/lakespace-engine/README.md#polaris-names)).
 
 Keep the original Compose project name. Each volume declares its physical name from
 that project name and its original suffix. Compare the resolved volume definitions
@@ -163,6 +178,7 @@ environment still holds one exits with code 78 and names the variable.
 | `NOTEBOOK_PROXY_ADDRESS` | `x-app-environment` | The IP notebook runtimes reach the edge's port 4406 at: Docker's host gateway as a container sees it (`docker run --rm --add-host h:host-gateway alpine getent hosts h`). Not a name: a sandbox's network policy refuses names |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
 | `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (the epoch three times: the app, the outbox worker and `lakespace-engine-bootstrap`, the same value in all three) | `x-app-environment`, `lakespace-outbox-worker`, `lakespace-engine-bootstrap` | The metadata schema revision and the epoch this release serves; the gateway's policy store refuses any other epoch. See [First start](#first-start) |
+| `LAKESPACE_POLARIS_REALM` | `lakespace-polaris-bootstrap` (`&polaris-realm`) | The Polaris realm, `lakespace` by default. Polaris, its bootstrap and the engine bootstrap take it from this line. A deployment keeps the realm it was created with: changing it later starts an empty one. A deployment created before this setting keeps `nova` |
 | `LAKESPACE_METADATA_DATABASE` | `x-app-environment` (`&metadata-database`) | The metadata database's name, `lakespace_control` by default. Set once: every service that reaches the database, its `POSTGRES_DB` and the connection strings `init-secrets.sh` writes take it from this line, so run `init-secrets.sh` after it is set. A deployment keeps the name it was created with; changing it later does not rename the database. A deployment created before this setting keeps `nova_control` |
 | `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
 | `LAKESPACE_RELEASE` | `lakespace-metadata-migrate` | The release commit, recorded with the schema |
@@ -307,8 +323,9 @@ What `up` does:
   `local-ca/` with a local CA and the self-signed edge certificate it
   signs, `local.state` (image tag, epoch, deployment ID and the metadata
   database name: `lakespace_control` for a new install, `nova_control` for a
-  stack created before the setting, kept on every upgrade) and
-  `admin-password`.
+  stack created before the setting; the Polaris realm: `lakespace` for a new
+  install, `nova` for a stack created before the setting; both kept on every
+  upgrade) and `admin-password`.
 - The rendered file ([`local/render.py`](local/render.py)) fills every
   `__REQUIRED__`, publishes the edge on `127.0.0.1` only (HTTPS on 8443,
   `LAKESPACE_LOCAL_HTTPS_PORT`, and MySQL on 4406), caps each service's CPUs

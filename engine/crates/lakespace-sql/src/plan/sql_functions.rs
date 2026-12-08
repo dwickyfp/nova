@@ -241,6 +241,30 @@ impl ScalarUDFImpl for SqlFunction {
         Ok(self.returns.data_type().clone())
     }
 
+    /// Each argument is converted to its declared type when it fits without
+    /// loss (grammar/ddl.md §10): `0.11` (`DECIMAL(2,2)`) is a
+    /// `DECIMAL(4,2)` argument, `50` a `DECIMAL(10,2)` one. A value that
+    /// does not fit at run time (an integer too large for its `DECIMAL`) is
+    /// an error, never a wrapped or rounded value; a type that can lose
+    /// information on every value (a `DOUBLE` for a `DECIMAL`, a scale that
+    /// would be rounded away, text for a number) is refused when the call is
+    /// planned.
+    fn coerce_types(&self, arg_types: &[DataType]) -> DfResult<Vec<DataType>> {
+        let declared: Vec<&DataType> = self.input.fields().iter().map(|f| f.data_type()).collect();
+        if arg_types.len() == declared.len()
+            && arg_types
+                .iter()
+                .zip(&declared)
+                .all(|(given, want)| converts_without_loss(given, want))
+        {
+            return Ok(declared.into_iter().cloned().collect());
+        }
+        datafusion::common::plan_err!(
+            "the arguments of {} do not fit the types it declares",
+            self.name
+        )
+    }
+
     fn return_field_from_args(&self, _args: ReturnFieldArgs) -> DfResult<FieldRef> {
         Ok(self.returns.clone())
     }
@@ -259,6 +283,37 @@ impl ScalarUDFImpl for SqlFunction {
         )?;
         let out = self.body.evaluate(&batch)?.into_array(rows)?;
         Ok(ColumnarValue::Array(out))
+    }
+}
+
+/// Whether a value of type `given` becomes a `want` argument without losing
+/// information. Numbers widen within their kind; an exact number (an
+/// integer or a `DECIMAL`) becomes a `DECIMAL` whose scale keeps every
+/// digit after the point; any number becomes a `DOUBLE`; text stays text;
+/// a `DATE` becomes a `TIMESTAMP`; `NULL` becomes anything. Whether the
+/// digits before the point fit is checked per value when the call runs.
+pub(crate) fn converts_without_loss(given: &DataType, want: &DataType) -> bool {
+    use DataType as D;
+    let integer = |t: &DataType| t.is_integer();
+    let text = |t: &DataType| matches!(t, D::Utf8 | D::LargeUtf8 | D::Utf8View);
+    if given == want || matches!(given, D::Null) {
+        return true;
+    }
+    match (given, want) {
+        (g, w) if integer(g) && integer(w) => true,
+        (g, D::Decimal128(_, _) | D::Decimal256(_, _)) if integer(g) => true,
+        (
+            D::Decimal32(_, from)
+            | D::Decimal64(_, from)
+            | D::Decimal128(_, from)
+            | D::Decimal256(_, from),
+            D::Decimal128(_, to) | D::Decimal256(_, to),
+        ) => from <= to,
+        (g, D::Float64) => g.is_numeric(),
+        (g, D::Float32) => matches!(g, D::Float16 | D::Int8 | D::Int16 | D::UInt8 | D::UInt16),
+        (g, w) if text(g) && text(w) => true,
+        (D::Date32 | D::Date64, D::Timestamp(_, _)) => true,
+        _ => false,
     }
 }
 
@@ -786,15 +841,12 @@ impl LakeSpaceSession {
                     .clone()
                     .with_name(registered.clone()),
             );
-            let types: Vec<DataType> = input
-                .fields()
-                .iter()
-                .map(|f| f.data_type().clone())
-                .collect();
-            let signature = if types.is_empty() {
+            // A call's arguments are converted to the input's types by
+            // `coerce_types`.
+            let signature = if input.fields().is_empty() {
                 Signature::nullary(Volatility::Volatile)
             } else {
-                Signature::exact(types, Volatility::Volatile)
+                Signature::user_defined(Volatility::Volatile)
             };
             Ok(ScalarUDF::new_from_impl(SqlFunction {
                 name: registered,

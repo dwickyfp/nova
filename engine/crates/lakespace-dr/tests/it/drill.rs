@@ -185,7 +185,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|v| v == "NOVA_PLANNER_CLIENT_SECRET")
+            .any(|v| v == "LAKESPACE_PLANNER_CLIENT_SECRET")
     );
     let cleanup = lakespace_dr::discard(&dr, drill);
     assert_eq!(r["status"], "VERIFIED", "{r:#}");

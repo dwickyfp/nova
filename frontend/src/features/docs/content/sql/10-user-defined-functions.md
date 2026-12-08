@@ -31,10 +31,10 @@ it returns, and the formula as text after `AS`:
 ```sql
 USE SCHEMA lake.sql_demo;
 
-CREATE FUNCTION with_tax(amount DECIMAL(10,2))
+CREATE FUNCTION with_tax(amount DECIMAL(10,2), rate DECIMAL(4,2))
   RETURNS DECIMAL(12,2)
-  COMMENT = 'Amount with 11% tax added'
-  AS 'amount + amount * 0.11';
+  COMMENT = 'Amount with tax added'
+  AS 'amount * (1 + rate)';
 
 CREATE FUNCTION order_label(order_id BIGINT, status VARCHAR)
   RETURNS VARCHAR
@@ -46,16 +46,24 @@ CREATE FUNCTION order_label(order_id BIGINT, status VARCHAR)
 - Inside the quoted formula, write each single quote twice, as in
   `''none''` above.
 - The result is converted to the `RETURNS` type.
-- A call must pass values of the declared argument types. Pass a column
-  of that type, or cast the value, for example
-  `with_tax(CAST(50 AS DECIMAL(10,2)))`.
+- A call's values are converted to the declared argument types when they
+  fit without loss: `0.11` is a `DECIMAL(4,2)`, and a whole number or an
+  `INT` column fits a `DECIMAL`. A value that would lose digits, such as
+  `0.115` for `DECIMAL(4,2)` or a `DOUBLE`, is refused; cast it yourself,
+  for example `CAST(rate AS DECIMAL(4,2))`.
+
+On the **Functions** page, **New function** opens a form for the name,
+database, schema, arguments, return type, formula and the roles that may call
+it. **Test with sample values** runs the formula once without creating
+anything. **Create function** opens a SQL file with the `CREATE FUNCTION` and
+`GRANT USAGE` statements for you to run.
 
 ## Use a function
 
 Call it like any other function:
 
 ```sql
-SELECT order_id, amount, with_tax(amount) AS total,
+SELECT order_id, amount, with_tax(amount, 0.11) AS total,
        order_label(order_id, status) AS label
 FROM orders
 ORDER BY order_id;
@@ -68,7 +76,7 @@ order_id  amount  total   label
 ```
 
 From another schema, name the function in full, such as
-`lake.sql_demo.with_tax(amount)`. A built-in function of the same name
+`lake.sql_demo.with_tax(amount, 0.11)`. A built-in function of the same name
 always wins over a short name: to call your own, write its schema in front.
 
 ## List your functions
@@ -92,10 +100,10 @@ on its **Built-in** tab.
 use the new formula from their next run:
 
 ```sql
-CREATE OR REPLACE FUNCTION with_tax(amount DECIMAL(10,2))
+CREATE OR REPLACE FUNCTION with_tax(amount DECIMAL(10,2), rate DECIMAL(4,2))
   RETURNS DECIMAL(12,2)
-  COMMENT = 'Amount with 12% tax added'
-  AS 'amount + amount * 0.12';
+  COMMENT = 'Amount with tax added, rounded to cents'
+  AS 'ROUND(amount * (1 + rate), 2)';
 ```
 
 ## Let another role call a function
@@ -129,7 +137,7 @@ you to run.
 | --- | --- |
 | `function ... does not exist` | Check the name, and that your active role holds `USAGE` on the function. |
 | `role ... does not hold CREATE FUNCTION on schema ...` | Ask an administrator for it, or create the function in a schema you may change. |
-| `operand types do not fit` on a call | A value does not have the argument's declared type. Cast it, for example `CAST(0.5 AS DECIMAL(10,2))`. |
+| `the arguments of a function call do not fit the types it declares` | A value would lose digits or has another kind of type than the argument, such as text for a number. Cast it, for example `CAST(x AS DECIMAL(10,2))`. |
 | `LAKESPACE_FEATURE_UNSUPPORTED` at `CREATE` | The formula reads a table, holds a subquery, or uses an aggregate, a window function or an AI function. Use a view for formulas that read tables. |
 
 - Functions are written in SQL. Python, Java and JavaScript functions,

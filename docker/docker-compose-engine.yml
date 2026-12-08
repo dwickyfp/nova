@@ -425,9 +425,12 @@ services:
       QUARKUS_DATASOURCE_USERNAME: polaris_owner
       QUARKUS_DATASOURCE_PASSWORD: ${LAKESPACE_POLARIS_OWNER_PASSWORD:-}
       POLARIS_ROOT_SECRET: ${LAKESPACE_POLARIS_ROOT_SECRET:-}
+      # The Polaris realm. A profile created before the setting keeps its
+      # realm (set LAKESPACE_POLARIS_REALM=nova): a realm cannot be renamed.
+      LAKESPACE_POLARIS_REALM: ${LAKESPACE_POLARIS_REALM:-lakespace}
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r nova -c "nova,root,$${POLARIS_ROOT_SECRET}"
+      - exec java -jar /deployments/polaris-admin-tool.jar bootstrap -r "$${LAKESPACE_POLARIS_REALM}" -c "$${LAKESPACE_POLARIS_REALM},root,$${POLARIS_ROOT_SECRET}"
     networks:
       - lakespace
 
@@ -443,7 +446,7 @@ services:
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://lakespace-catalog-db:5432/polaris?currentSchema=polaris_schema
       QUARKUS_DATASOURCE_USERNAME: polaris_app
       QUARKUS_DATASOURCE_PASSWORD: ${LAKESPACE_POLARIS_APP_PASSWORD:-}
-      POLARIS_REALM_CONTEXT_REALMS: nova
+      POLARIS_REALM_CONTEXT_REALMS: ${LAKESPACE_POLARIS_REALM:-lakespace}
       POLARIS_AUTHENTICATION_TOKEN_BROKER_TYPE: symmetric-key
       POLARIS_AUTHENTICATION_TOKEN_BROKER_SYMMETRIC_KEY_SECRET: ${LAKESPACE_POLARIS_TOKEN_KEY:-}
       POLARIS_AUTHENTICATION_TOKEN_BROKER_MAX_TOKEN_GENERATION: PT1H
@@ -482,6 +485,9 @@ services:
       LAKESPACE_ENGINE_DB_APP_PASSWORD: ${LAKESPACE_ENGINE_DB_APP_PASSWORD:-}
       POLARIS_ROOT_SECRET: ${LAKESPACE_POLARIS_ROOT_SECRET:-}
       LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}
+      LAKESPACE_POLARIS_REALM: ${LAKESPACE_POLARIS_REALM:-lakespace}
+      # Empty: the lake catalog this deployment has, else lakespace.
+      LAKESPACE_CATALOG_NAME: ${LAKESPACE_CATALOG_NAME:-}
       LAKESPACE_ASSERTION_SIGNING_KEY: ${LAKESPACE_ASSERTION_SIGNING_KEY:-}
       LAKESPACE_ASSERTION_KEY_ID: ${LAKESPACE_ASSERTION_KEY_ID:-}
       LAKESPACE_ENGINE_POLICY: /opt/lakespace-engine/policy.json

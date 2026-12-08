@@ -4,7 +4,7 @@ import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 import { api, ApiError } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
-import { buildFunctionSql, NewFunctionDialog, sampleSql, type NewFunction } from './new-function-dialog'
+import { buildFunctionSql, functionProblem, NewFunctionDialog, sampleSql, type NewFunction } from './new-function-dialog'
 
 vi.mock('@/lib/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api-client')>()),
@@ -14,37 +14,46 @@ vi.mock('@/lib/api-client', async (importOriginal) => ({
 const fiscalWeek: NewFunction = {
   name: 'fiscal_week',
   database: 'finance_db',
-  language: 'sql',
+  schema: 'public',
   args: [
     { name: 'd', type: 'DATE', sample: '2026-11-30' },
     { name: 'week_start', type: 'VARCHAR', sample: "MON'" },
   ],
   returns: 'VARCHAR',
   callers: ['ANALYST', 'FINANCE'],
-  body: "CONCAT('FY', YEAR(d))",
+  body: "CONCAT('FY', TO_VARCHAR(DATE_PART(YEAR, d)))",
 }
 
 describe('function statements', () => {
-  it('writes CREATE FUNCTION and one GRANT USAGE per role', () => {
+  it('writes CREATE FUNCTION in LakeSpace SQL and one GRANT USAGE per role', () => {
     expect(buildFunctionSql(fiscalWeek)).toBe(
       [
-        "CREATE FUNCTION finance_db.fiscal_week(d DATE, week_start VARCHAR(65533))\nRETURNS CAST((\n  CONCAT('FY', YEAR(d))\n) AS VARCHAR(65533));",
-        'GRANT USAGE ON FUNCTION finance_db.fiscal_week(DATE, VARCHAR(65533)) TO ROLE ANALYST;',
-        'GRANT USAGE ON FUNCTION finance_db.fiscal_week(DATE, VARCHAR(65533)) TO ROLE FINANCE;',
+        "CREATE FUNCTION finance_db.public.fiscal_week(d DATE, week_start VARCHAR)\nRETURNS VARCHAR\nAS $$CONCAT('FY', TO_VARCHAR(DATE_PART(YEAR, d)))$$;",
+        'GRANT USAGE ON FUNCTION finance_db.public.fiscal_week TO ROLE ANALYST;',
+        'GRANT USAGE ON FUNCTION finance_db.public.fiscal_week TO ROLE FINANCE;',
       ].join('\n\n'),
     )
   })
 
-  it('writes a Python function inline', () => {
-    const sql = buildFunctionSql({ ...fiscalWeek, language: 'python', callers: [], body: 'def fiscal_week(d, week_start):\n    return "FY"' })
-    expect(sql).toContain('CREATE FUNCTION finance_db.fiscal_week(DATE, VARCHAR(65533))\nRETURNS VARCHAR(65533)')
-    expect(sql).toContain('"symbol" = "fiscal_week", "type" = "Python", "file" = "inline"')
-    expect(sql).toMatch(/AS \$\$\ndef fiscal_week[\s\S]*\n\$\$;$/)
+  it('never writes the old RETURNS CAST or Python forms', () => {
+    const sql = buildFunctionSql({ ...fiscalWeek, returns: 'DECIMAL', args: [{ name: 'at', type: 'TIMESTAMP', sample: '' }] })
+    expect(sql).toContain('(at TIMESTAMP)\nRETURNS DECIMAL(38,9)\nAS $$')
+    expect(sql).not.toMatch(/RETURNS CAST|PROPERTIES|DATETIME|VARCHAR\(65533\)/)
+  })
+
+  it('quotes a body that holds $$ as a string with its quotes doubled', () => {
+    const sql = buildFunctionSql({ ...fiscalWeek, callers: [], body: "CONCAT('$$', d)" })
+    expect(sql).toBe("CREATE FUNCTION finance_db.public.fiscal_week(d DATE, week_start VARCHAR)\nRETURNS VARCHAR\nAS 'CONCAT(''$$'', d)';")
+  })
+
+  it('refuses a schema name that is not an identifier', () => {
+    expect(functionProblem({ ...fiscalWeek, schema: 'a b' })).toBe('Name the schema with letters, numbers and underscores.')
+    expect(functionProblem(fiscalWeek)).toBeNull()
   })
 
   it('tests the body on the sample values with quotes escaped', () => {
     expect(sampleSql(fiscalWeek)).toBe(
-      "SELECT CAST((CONCAT('FY', YEAR(d))) AS VARCHAR(65533)) AS result\nFROM (SELECT CAST('2026-11-30' AS DATE) AS d, CAST('MON''' AS VARCHAR(65533)) AS week_start) AS sample",
+      "SELECT CAST((CONCAT('FY', TO_VARCHAR(DATE_PART(YEAR, d)))) AS VARCHAR) AS result\nFROM (SELECT CAST('2026-11-30' AS DATE) AS d, CAST('MON''' AS VARCHAR) AS week_start) AS sample",
     )
   })
 })
@@ -77,7 +86,9 @@ describe('NewFunctionDialog', () => {
     await expect.element(page.getByText("'text'")).toBeVisible()
 
     await page.getByRole('button', { name: 'Create function' }).click()
-    expect(onOpenSql.mock.calls[0][0]).toContain('GRANT USAGE ON FUNCTION sales_db.net_value(VARCHAR(65533)) TO ROLE FINANCE;')
+    expect(onOpenSql.mock.calls[0][0]).toBe(
+      'CREATE FUNCTION sales_db.public.net_value(value VARCHAR)\nRETURNS VARCHAR\nAS $$value$$;\n\nGRANT USAGE ON FUNCTION sales_db.public.net_value TO ROLE FINANCE;',
+    )
   })
 
   it('offers no roles when the active role cannot grant', async () => {

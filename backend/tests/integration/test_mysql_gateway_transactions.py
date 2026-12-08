@@ -76,7 +76,8 @@ def lake(tmp_path, monkeypatch):
     )
 
     def credential(role):
-        return values[f"NOVA_{role}_CLIENT_ID"] + ":" + values[f"NOVA_{role}_CLIENT_SECRET"]
+        key = f"LAKESPACE_{role}_CLIENT"
+        return values[f"{key}_ID"] + ":" + values[f"{key}_SECRET"]
 
     database = (
         f"host={values['LAKESPACE_ENGINE_DB_HOST']} port={values['LAKESPACE_ENGINE_DB_PORT']} "
@@ -127,14 +128,15 @@ def lake(tmp_path, monkeypatch):
     with running_gateway(config, tmp_path, tmp_path / "gateway.log") as address:
         engine = RecordingNovaEngine(f"grpc://{address}")
         monkeypatch.setattr(selection, "_ENGINE", engine)
-        with httpx.Client(base_url=uri + "/", headers={"Polaris-Realm": "nova"}) as rest:
+        realm = {"Polaris-Realm": values["LAKESPACE_POLARIS_REALM"]}
+        with httpx.Client(base_url=uri + "/", headers=realm) as rest:
             token = rest.post(
                 "v1/oauth/tokens",
                 data={
                     "grant_type": "client_credentials",
                     "scope": "PRINCIPAL_ROLE:ALL",
-                    "client_id": values["NOVA_PLANNER_CLIENT_ID"],
-                    "client_secret": values["NOVA_PLANNER_CLIENT_SECRET"],
+                    "client_id": values["LAKESPACE_PLANNER_CLIENT_ID"],
+                    "client_secret": values["LAKESPACE_PLANNER_CLIENT_SECRET"],
                 },
             )
             token.raise_for_status()

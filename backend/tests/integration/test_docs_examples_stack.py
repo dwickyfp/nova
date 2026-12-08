@@ -127,7 +127,7 @@ def _internal_catalog(values: dict[str, str]) -> dict:
         "template": "lake",
         "management_uri": management + "/api/management/v1",
         "admin_credential": "root:" + values["POLARIS_ROOT_SECRET"],
-        "realm": "nova",
+        "realm": values["LAKESPACE_POLARIS_REALM"],
         "lake_root": f"s3://{values['LAKE_BUCKET']}/databases",
         "storage_config": {
             "storageType": "S3",
@@ -136,20 +136,20 @@ def _internal_catalog(values: dict[str, str]) -> dict:
             "stsEndpoint": "http://object-store:9000",
             "stsUnavailable": False,
             "pathStyleAccess": True,
-            "roleArn": "arn:aws:iam::000000000000:role/nova-lake",
+            "roleArn": "arn:aws:iam::000000000000:role/lakespace-lake",
             "kmsUnavailable": True,
             "region": "us-east-1",
         },
         "catalog_roles": [
-            {"catalog_role": "engine_plan", "principal_role": "nova_planner",
+            {"catalog_role": "engine_plan", "principal_role": "lakespace_planner",
              "privileges": ["TABLE_READ_DATA", *listing]},
-            {"catalog_role": "engine_write", "principal_role": "nova_writer",
+            {"catalog_role": "engine_write", "principal_role": "lakespace_writer",
              "privileges": [
                  "TABLE_WRITE_DATA", "TABLE_CREATE", "TABLE_DROP", "TABLE_MANAGE_STRUCTURE",
                  "TABLE_WRITE_PROPERTIES", "NAMESPACE_CREATE", "NAMESPACE_DROP",
                  "NAMESPACE_WRITE_PROPERTIES", *listing,
              ]},
-            {"catalog_role": "engine_maintain", "principal_role": "nova_maintenance",
+            {"catalog_role": "engine_maintain", "principal_role": "lakespace_maintenance",
              "privileges": ["TABLE_WRITE_DATA", "TABLE_REMOVE_SNAPSHOTS", *listing]},
         ],
     }
@@ -173,8 +173,8 @@ def gateway(request, tmp_path, monkeypatch):
     # principal; no worker runs here, so a maintenance job stays queued.
     principals = _stack_values(stack, "principals.env")
     iceberg["maintenance_credential"] = (
-        principals["NOVA_MAINTENANCE_CLIENT_ID"] + ":"
-        + principals["NOVA_MAINTENANCE_CLIENT_SECRET"]
+        principals["LAKESPACE_MAINTENANCE_CLIENT_ID"] + ":"
+        + principals["LAKESPACE_MAINTENANCE_CLIENT_SECRET"]
     )
     iceberg["maintenance_workers"] = 0
     iceberg["stage_vendor"] = {

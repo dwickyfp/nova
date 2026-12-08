@@ -88,3 +88,21 @@ def split_vertical_script(statements: list[str]) -> tuple[list[str], list[bool]]
             sql.append(piece)
             vertical.append(is_vertical)
     return sql, vertical
+
+
+def vertical_as_semicolons(sql: str) -> tuple[str, list[int]]:
+    """The script with every ``\\G`` terminator written as ``; ``, for the engine.
+
+    Also returns the UTF-8 byte offset of each terminator. ``; `` has the
+    same byte length as ``\\G``, so the statement spans the engine reports for
+    the rewritten script hold for the original: a statement whose span ends
+    at or before a terminator, with no other statement starting before it,
+    ended with ``\\G``. A script without ``\\G`` comes back unchanged.
+    """
+    if "\\G" not in sql:
+        return sql, []
+    offsets = _terminators(sql)
+    chars = list(sql)
+    for offset in offsets:
+        chars[offset : offset + 2] = [";", " "]
+    return "".join(chars), [len(sql[:offset].encode("utf-8")) for offset in offsets]
