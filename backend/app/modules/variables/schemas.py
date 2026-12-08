@@ -1,9 +1,9 @@
-"""Variables & settings schemas — session/global browse + ``SET`` validation.
+"""Settings schemas: the engine's parameters, browsed and set.
 
-The engine is the source of truth for variable names and values: LakeSpace reads
-them back with ``SHOW [GLOBAL] VARIABLES`` and writes them with
-``SET [SESSION|GLOBAL]``. These schemas only shape the request/response and
-validate the inputs LakeSpace interpolates into the ``SET`` statement.
+The engine is the source of truth for parameter names and values: LakeSpace
+reads them with ``DESCRIBE SESSION`` and writes them with ``ALTER SESSION``
+or ``ALTER ACCOUNT``. These schemas only shape the request and response and
+bound the inputs LakeSpace renders into those statements.
 """
 
 from __future__ import annotations
@@ -43,14 +43,16 @@ class VariableListResponse(BaseModel):
     limit: int
     offset: int
     scope: VariableScope
+    #: Why a scope lists nothing, when the engine cannot report it.
+    note: str | None = None
 
 
 class VariableSetRequest(BaseModel):
-    """``SET [SESSION|GLOBAL] <name> = <value>``.
+    """``ALTER SESSION|ACCOUNT SET <name> = <value>``.
 
     ``global`` is a Python keyword, so the field is named ``scope``. ``value``
-    is a string; the service renders it as a bare token or a quoted literal.
-    ``reset`` issues ``SET <name> = DEFAULT`` and ignores ``value``.
+    is a string; the service renders it as the literal the parameter takes.
+    ``reset`` issues ``ALTER SESSION UNSET <name>`` and ignores ``value``.
     """
 
     scope: VariableScope = VariableScope.SESSION

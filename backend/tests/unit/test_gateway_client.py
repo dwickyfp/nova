@@ -11,10 +11,12 @@ credentials, as the identity assertion contract requires.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import shutil
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 import pyarrow as pa
 import pyarrow.flight as flight
@@ -81,7 +83,7 @@ class _Calls(flight.ServerMiddlewareFactory):
             # handler runs: a refusal's LakeSpace fields are set up front.
             call.reply.update(self.server.action_reply)
         if info.method == flight.FlightMethod.HANDSHAKE:
-            token = f"token-{len(self.server.sessions) + 1}"
+            token = f"token-{next(self.server.numbers)}"
             self.server.sessions.add(token)
             call.reply["authorization"] = f"Bearer {token}"
         return call
@@ -103,6 +105,9 @@ class FakeGateway(flight.FlightServerBase):
         self._directory = tempfile.mkdtemp(prefix="nova-flight-")
         self.uri = "grpc+unix://" + os.path.join(self._directory, "gateway.sock")
         self.sessions: set[str] = set()
+        # Session numbers; concurrent handshakes each take their own.
+        self.numbers = itertools.count(1)
+        self.handles = itertools.count(1)
         self.accepted_assertion = "signed.assertion.value"
         self.statements: list[tuple[str, str]] = []
         self.closed: list[str] = []
@@ -138,7 +143,7 @@ class FakeGateway(flight.FlightServerBase):
             # Statuses such as UNIMPLEMENTED reach the client as Arrow errors.
             raise pa.ArrowNotImplementedError("the session does not run show statements yet")
         table = pa.table({"n": pa.array([1, 2, 3], pa.int64())})
-        handle = f"q-{len(self.statements)}".encode()
+        handle = f"q-{next(self.handles)}".encode()
         self.results[handle] = table
         return flight.FlightInfo(
             table.schema, descriptor, [flight.FlightEndpoint(handle, [])],
@@ -212,6 +217,47 @@ def test_a_session_opens_with_the_assertion_and_streams_a_query(server, client) 
         assert server.statements == [("CommandStatementQuery", "SELECT n FROM t")]
         assert "token" not in repr(session)
     assert server.closed == ["token-1"] and not server.sessions
+
+
+class _Watched:
+    """The statement client, recording whether anything signs in on it."""
+
+    def __init__(self, inner: flight.FlightClient) -> None:
+        self.inner = inner
+        self.authenticated = 0
+
+    def authenticate(self, *args, **kwargs):
+        self.authenticated += 1
+        return self.inner.authenticate(*args, **kwargs)
+
+    def __getattr__(self, name: str):
+        return getattr(self.inner, name)
+
+
+def test_the_statement_client_never_holds_an_auth_handler(server, client) -> None:
+    # Arrow's authenticate() replaces the client's auth handler, which every
+    # call on that client reads; doing it while other threads call crashed
+    # the web process (std::bad_alloc). Sign-ins use their own client.
+    watched = _Watched(client._flight)
+    client._flight = watched
+    with client.open_session(server.accepted_assertion) as session:
+        assert list(session.query("SELECT n FROM t").batches)
+    assert watched.authenticated == 0
+
+
+def test_concurrent_sign_ins_and_statements_each_keep_their_own_session(server, client) -> None:
+    # The Access page opens one session per role at once, while other
+    # requests run statements: every caller gets its own token and rows.
+    def work(_: int) -> tuple[str, int]:
+        with client.open_session(server.accepted_assertion) as session:
+            rows = sum(batch.num_rows for batch in session.query("SELECT n FROM t").batches)
+            return session._token, rows
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(work, range(64)))
+    assert len({token for token, _ in results}) == 64
+    assert all(rows == 3 for _, rows in results)
+    assert sorted(server.closed) == sorted(token for token, _ in results)
 
 
 def test_an_update_returns_its_row_count(server, client) -> None:

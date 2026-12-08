@@ -74,7 +74,8 @@ providers, use **Search providers or models** and the type filter to find one.
 6. Click **Test connection**. On success it says how long the provider took
    to answer and how many models it offers, for example *Connected in 412 ms ·
    3 models available*. On failure it says why, for example *Cannot connect to
-   ... check endpoint URL and network*.
+   ... check endpoint URL and network*. See
+   [Endpoint refusals](#endpoint-refusals) for the other reasons.
 7. Click **Continue**. **Models to add** lists the models the test found, all
    ticked. Untick the ones you do not want. They are added as text models
    (LLM); change a model's type or limits from the provider afterwards.
@@ -159,6 +160,24 @@ does not confirm that the latest update succeeded.
 - Removing the **Web search key** turns off web search for every agent that
   uses it.
 
+
+## Endpoint refusals
+
+LakeSpace checks a custom endpoint before it calls or saves it, and says which
+rule refused it:
+
+| Message starts with | What to do |
+| --- | --- |
+| *The endpoint must start with http:// or https://* | Type the whole address, for example `http://localhost:11434/v1`. |
+| *The endpoint has no host name* or *The endpoint's port is not a valid number* | Write the address as `http://host:port/path`. |
+| *The LakeSpace server could not find the endpoint's host name* | Use a name the LakeSpace server can reach, not one only your computer knows. |
+| *Only an administrator can use an endpoint on this machine or the local network* | Switch to an administrator role, such as `ACCOUNTADMIN`, or use an endpoint on the internet. |
+| *The endpoint points at a reserved or link-local address* | LakeSpace never calls these addresses, such as a cloud metadata service. Use another address. |
+| *Nothing answered at localhost on the LakeSpace server* | Here `localhost` is the server, not your computer. Use the address the server reaches your model at. |
+
+On a LakeSpace your administrator runs on their own computer, `localhost`
+means that computer, so a model server started there, for example on
+`http://localhost:11434/v1`, works as typed.
 
 ## Allow a role to send stage files for embedding
 

@@ -43,6 +43,7 @@ import { IconTile, Segmented, Toolbar, ToolbarSearch, ToolbarSpacer } from '@/fe
 import { PropertyList, RowMenu } from '@/features/monitoring/components/lake-overlays'
 import { GroupPager, type PageSize } from './group-table'
 import { StageUploadDialog } from './stage-upload-dialog'
+import { stageUrl } from './stage-url'
 import { formatBytes } from './helpers'
 import { readersFact, type StageAccess } from './insight-format'
 import { ObjectHeader, type Fact } from './object-header'
@@ -132,6 +133,8 @@ export function StageFilesPanel({
   const queryClient = useQueryClient()
   const stageName = node.label.replace(/^@/, '')
   const database = node.database || ''
+  const catalog = node.catalog ?? null
+  const stageRef = { catalog, database, name: stageName }
 
   const [uploadOpen, setUploadOpen] = useState(false)
   const [currentPath, setCurrentPath] = useState<string[]>([])
@@ -157,25 +160,21 @@ export function StageFilesPanel({
     error: filesError,
     refetch: refetchFiles,
   } = useQuery<{ files: StageFile[]; count: number }>({
-    queryKey: ['explorer-stage-files', database, stageName, pathPrefix],
-    queryFn: () =>
-      api.get(
-        `/explorer/databases/${database}/stages/${stageName}/files${pathPrefix ? `?prefix=${encodeURIComponent(pathPrefix)}` : ''}`,
-      ),
+    queryKey: ['explorer-stage-files', catalog, database, stageName, pathPrefix],
+    queryFn: () => api.get(stageUrl(stageRef, 'files', { prefix: pathPrefix })),
     enabled: !!database && !!stageName,
   })
 
-  const stagePath = `/explorer/databases/${encodeURIComponent(database)}/stages/${encodeURIComponent(stageName)}`
   const insights = useQuery({
-    queryKey: ['explorer', 'stage-insights', epoch, database, stageName],
-    queryFn: () => api.get<StageInsights>(`${stagePath}/insights?days=30`),
+    queryKey: ['explorer', 'stage-insights', epoch, catalog, database, stageName],
+    queryFn: () => api.get<StageInsights>(stageUrl(stageRef, 'insights', { days: 30 })),
     enabled: !!database && !!stageName,
     staleTime: 60_000,
     retry: false,
   })
   const access = useQuery({
-    queryKey: ['explorer', 'stage-access', epoch, database, stageName],
-    queryFn: () => api.get<StageAccess>(`${stagePath}/access`),
+    queryKey: ['explorer', 'stage-access', epoch, catalog, database, stageName],
+    queryFn: () => api.get<StageAccess>(stageUrl(stageRef, 'access')),
     enabled: !!database && !!stageName,
     staleTime: 60_000,
     retry: false,
@@ -193,14 +192,14 @@ export function StageFilesPanel({
   const handleDelete = useCallback(async (filename: string) => {
     try {
       const targetName = currentPath.length > 0 ? `${currentPath.join('/')}/${filename}` : filename
-      await api.delete(`/explorer/databases/${database}/stages/${stageName}/files/${targetName}`)
+      await api.delete(stageUrl(stageRef, `files/${targetName.split('/').map(encodeURIComponent).join('/')}`))
       toast.success(`Deleted "${filename}"`)
-      queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', database, stageName] })
+      queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', catalog, database, stageName] })
     } catch (err) {
       toast.error(`Delete failed: ${String(err)}`)
     }
     setDeleteTarget(null)
-  }, [database, stageName, queryClient, currentPath])
+  }, [catalog, database, stageName, queryClient, currentPath])
 
   const formatOf = (name: string) => FORMATS.find((format) => format.ext.test(name))?.label ?? null
   const needle = search.trim().toLowerCase()
@@ -224,7 +223,7 @@ export function StageFilesPanel({
   const activePath = active ? [...currentPath, active.name].join('/') : null
   const inspection = useQuery({
     queryKey: ['explorer', 'stage-inspect', epoch, database, stageName, activePath],
-    queryFn: () => api.get<FileInspection>(`${stagePath}/inspect?path=${encodeURIComponent(activePath ?? '')}`),
+    queryFn: () => api.get<FileInspection>(stageUrl(stageRef, 'inspect', { path: activePath ?? '' })),
     enabled: !!activePath,
     staleTime: 60_000,
     retry: false,
@@ -619,11 +618,12 @@ export function StageFilesPanel({
       <StageUploadDialog
         open={uploadOpen}
         onOpenChange={setUploadOpen}
+        catalog={catalog}
         database={database}
         stage={stageName}
         folder={currentPath}
         subfolders={files.filter((file) => file.is_dir).map((file) => file.name)}
-        onUploaded={() => void queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', database, stageName] })}
+        onUploaded={() => void queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', catalog, database, stageName] })}
       />
 
       {/* Delete Confirmation Dialog */}

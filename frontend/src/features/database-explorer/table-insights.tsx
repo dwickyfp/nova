@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Eye, EyeOff, ExternalLink, Filter, HardDrive, Info, Layers, Table, Table2, UserCog, type LucideIcon } from 'lucide-react'
-import { api } from '@/lib/api-client'
+import { api, ApiError } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/features/monitoring/components/lake-kit'
@@ -470,6 +470,19 @@ function LineageLinks({ from, to, height }: { from: number; to: number; height: 
   )
 }
 
+/**
+ * Why the Lineage tab has nothing to draw. A 404 means the catalog has no
+ * record of the table yet (lineage hangs off that record), which says nothing
+ * about the caller's role; any other refusal carries the server's own reason.
+ */
+export function lineageFailure(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) {
+    return 'The catalog has no record of this table yet, so its lineage cannot be shown. It appears once the catalog lists the table.'
+  }
+  if (error instanceof ApiError && error.status < 500 && error.message) return `Lineage could not be read: ${error.message}`
+  return 'Lineage could not be read right now. Try again in a moment.'
+}
+
 /** Frame 04c: one hop up and down, from query history the catalog recorded. */
 /** The relation a Lineage or Access tab describes; views and materialized views pass only what they have. */
 export type RelationRef = Pick<TableDetailResponse, 'database' | 'name'> &
@@ -502,7 +515,7 @@ export function LineageTab({ catalog, detail, kind = 'Table' }: { catalog: strin
         ) : securable.isLoading || lineage.isLoading ? (
           <Quiet>Loading lineage…</Quiet>
         ) : securable.isError || lineage.isError ? (
-          <Quiet>Lineage could not be read for your role.</Quiet>
+          <Quiet>{lineageFailure(securable.error ?? lineage.error)}</Quiet>
         ) : upstream.length === 0 && downstream.length === 0 ? (
           <Quiet>No statement has read from or written to this table yet.</Quiet>
         ) : (

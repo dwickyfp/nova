@@ -106,6 +106,8 @@ def _stage(row: dict[str, Any]) -> dict[str, Any]:
         "base_prefix": _text(row.get("path")),
         "created_at": created if isinstance(created, datetime) else None,
         "created_by": None,
+        # The role that owns the stage reads and writes it without a grant.
+        "owner_role": _text(row.get("owner_role")),
     }
 
 
@@ -121,6 +123,56 @@ async def find_stage(stage_id: str, actor: SecurityContext) -> dict[str, Any] | 
         if stage["id"] == stage_id:
             return stage
     return None
+
+
+async def find_by_name(
+    actor: SecurityContext, schema: str, name: str, database: str | None = None
+) -> dict[str, Any] | None:
+    """The one stage ``name`` in schema ``schema`` the role may see, else ``None``.
+
+    The Database Explorer names a stage by its schema and name; ``database``
+    picks one when two databases hold a schema and stage of the same names.
+    """
+    def same(left: str, right: str) -> bool:
+        return left.casefold() == right.casefold()
+
+    found = [
+        stage for stage in await list_stages(actor)
+        if same(stage["schema_name"], schema) and same(stage["name"], name)
+        and (database is None or same(stage["database_name"], database))
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+async def scan_files(
+    stage: dict[str, Any], actor: SecurityContext, limit: int
+) -> tuple[list[dict[str, Any]], bool]:
+    """Every file below the stage, named by its path from the stage's root.
+
+    At most ``limit`` files; the flag says the listing stopped there.
+    """
+    rows = await _run(f"LIST @{_qualified(stage)}", actor)
+    files = []
+    for row in rows:
+        modified = row.get("last_modified")
+        files.append(
+            {
+                "name": _text(row.get("name")),
+                "size": int(row.get("size") or 0),
+                "last_modified": modified.isoformat() if isinstance(modified, datetime) else None,
+            }
+        )
+    return files[:limit], len(files) > limit
+
+
+async def file_size(stage: dict[str, Any], path: str, actor: SecurityContext) -> int:
+    """The size of the file at ``path``; ``LookupError`` when there is none."""
+    path = stage_path(path, "path")
+    rows = await _run(f"LIST @{_qualified(stage)} LIKE {_string(path)}", actor)
+    entry = next((row for row in rows if _text(row.get("name")) == path), None)
+    if entry is None:
+        raise LookupError(f"File '{path}' not found")
+    return int(entry.get("size") or 0)
 
 
 def _configured_storage(name: str) -> bool:

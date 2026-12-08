@@ -14,7 +14,7 @@ export type VariableScope = 'session' | 'global'
 export type VariableItem = {
   name: string
   value: string
-  /** The engine's default, when this build of StarRocks reports one. */
+  /** The engine's default, when it reports one. */
   default: string | null
   scope: VariableScope
 }
@@ -26,6 +26,8 @@ export type VariableListResponse = {
   limit: number
   offset: number
   scope: VariableScope
+  /** Why the list is empty when the engine cannot report this scope. */
+  note?: string | null
 }
 
 export type VariableSetRequest = {

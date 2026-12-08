@@ -387,6 +387,47 @@ async def get_pipe_insights(
 
 
 # ── Stage files ───────────────────────────────────────────────
+#
+# A stage is the gateway's (``stages.gateway``): it is found by schema and
+# name with ``SHOW STAGES`` in the caller's session, and its files are listed
+# with ``LIST``, read with ``GET`` and removed with ``REMOVE``, each checked by
+# the gateway under the active role. ``catalog`` is the stage's database.
+
+
+def _stage_refusal(exc: Exception) -> HTTPException:
+    """The gateway's refusal of a stage statement, with its own message."""
+    from app.modules.stages.gateway import GatewayStageError
+
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail=exc.args[0] if exc.args else "Not found")
+    status = exc.status_code if isinstance(exc, GatewayStageError) else 400
+    return HTTPException(status_code=status, detail=str(exc))
+
+
+async def _gateway_stage(
+    database: str, stage: str, user: dict, catalog: str | None = None
+) -> dict:
+    """The stage ``stage`` of schema ``database`` the active role may see (404 otherwise)."""
+    from app.core.metadata_scope import actor_for
+    from app.modules.stages import gateway
+
+    try:
+        found = await gateway.find_by_name(actor_for(user), database, stage, catalog)
+    except gateway.GatewayStageError as exc:
+        raise _stage_refusal(exc) from exc
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"Stage '{stage}' not found in {database}")
+    return found
+
+
+def _stage_relative(value: str, field: str) -> str:
+    """``value`` as a path the gateway's ``@stage/path`` can name (400 otherwise)."""
+    from app.modules.stages.gateway import GatewayStageError, stage_path
+
+    try:
+        return stage_path(value, field)
+    except GatewayStageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/databases/{database}/stages/{stage}/files")
@@ -395,30 +436,19 @@ async def get_stage_files(
     stage: str,
     user: CurrentUser,
     prefix: str = "",
+    catalog: str | None = None,
 ):
-    """List files in a stage by name + database."""
-    from app.modules.stages.router import _authorized_stage
-    from app.modules.stages.service import StagePathError, stage_service
+    """The files and folders directly under ``prefix`` in a stage."""
+    from app.core.metadata_scope import actor_for
+    from app.modules.stages import gateway
 
-    # Lookup stage ID by name + database
-    stage_id = await explorer_service.get_stage_id(database, stage, user)
-    if not stage_id:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Stage '{stage}' not found in {database}",
-        )
+    if prefix.strip("/"):
+        _stage_relative(prefix, "prefix")
+    found = await _gateway_stage(database, stage, user, catalog)
     try:
-        if prefix:
-            stage_service._safe_relative_path(prefix, field="prefix")
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    stage_row = await _authorized_stage(stage_id, user, "read")
-    try:
-        files = await stage_service.list_files(stage_row, prefix=prefix)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+        files = await gateway.list_files(found, prefix, actor_for(user))
+    except gateway.GatewayStageError as exc:
+        raise _stage_refusal(exc) from exc
     return {"files": files, "prefix": prefix, "count": len(files)}
 
 
@@ -429,34 +459,14 @@ async def upload_stage_file(
     file: UploadFile,
     user: CurrentUser,
     filename: str | None = Form(None),
+    catalog: str | None = None,
 ):
-    """Upload a file to a stage by name + database."""
-    from app.modules.stages.router import _authorized_stage, _stage_mutation_audit
-    from app.modules.stages.service import StagePathError, stage_service
+    """Refused: the gateway has no statement that uploads a file to a stage."""
+    from app.modules.stages import gateway
 
-    stage_id = await explorer_service.get_stage_id(database, stage, user)
-    if not stage_id:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Stage '{stage}' not found in {database}",
-        )
-    # Use custom filename (with folder prefix) if provided, else original filename
-    target_name = filename or file.filename or "unnamed"
-    try:
-        stage_service._safe_relative_path(target_name)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    stage_row = await _authorized_stage(stage_id, user, "write")
-    try:
-        async with _stage_mutation_audit(
-            stage_row, user, "UPLOAD_STAGE_FILE", f"{stage_id}/{target_name}"
-        ):
-            result = await stage_service.upload_stream(stage_row, target_name, file.file)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {"success": True, "filename": target_name, "size": result["size"]}
+    _stage_relative(filename or file.filename or "unnamed", "filename")
+    await _gateway_stage(database, stage, user, catalog)
+    raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
 
 
 @router.delete("/databases/{database}/stages/{stage}/files/{filename:path}")
@@ -465,31 +475,22 @@ async def delete_stage_file(
     stage: str,
     filename: str,
     user: CurrentUser,
+    catalog: str | None = None,
 ):
-    """Delete a file from a stage by name + database."""
-    from app.modules.stages.router import _authorized_stage, _stage_mutation_audit
-    from app.modules.stages.service import StagePathError, stage_service
+    """Remove a file (a folder: every file below it) with ``REMOVE``."""
+    from app.core.metadata_scope import actor_for
+    from app.modules.stages import gateway
+    from app.modules.stages.router import _stage_mutation_audit
 
-    stage_id = await explorer_service.get_stage_id(database, stage, user)
-    if not stage_id:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Stage '{stage}' not found in {database}",
-        )
-    try:
-        stage_service._safe_relative_path(filename)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    stage_row = await _authorized_stage(stage_id, user, "delete")
+    _stage_relative(filename, "filename")
+    found = await _gateway_stage(database, stage, user, catalog)
     try:
         async with _stage_mutation_audit(
-            stage_row, user, "DELETE_STAGE_FILE", f"{stage_id}/{filename}"
+            found, user, "DELETE_STAGE_FILE", f"{found['id']}/{filename}"
         ):
-            await stage_service.delete_file(stage_row, filename)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+            await gateway.remove_file(found, filename, actor_for(user))
+    except (gateway.GatewayStageError, LookupError) as exc:
+        raise _stage_refusal(exc) from exc
     return {"success": True, "filename": filename}
 
 
@@ -625,60 +626,55 @@ async def get_catalog_access(catalog: str, user: CurrentUser):
         raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
 
 
-async def _readable_stage(database: str, stage: str, user: dict) -> dict:
-    """The stage registration after the stage gate allowed the caller to read it."""
-    from app.modules.stages.router import _authorized_stage
-
-    stage_id = await explorer_service.get_stage_id(database, stage, user)
-    if not stage_id:
-        raise HTTPException(status_code=404, detail=f"Stage '{stage}' not found in {database}")
-    return await _authorized_stage(stage_id, user, "read")
-
-
 @router.get("/databases/{database}/stages/{stage}/insights")
 async def get_stage_insights(
     database: str,
     stage: str,
     user: CurrentUser,
     days: Annotated[int, Query(ge=1, le=90)] = 30,
+    catalog: str | None = None,
 ):
     """Files, most read paths, reading roles and loading pipes of a stage (frame 06)."""
+    from app.modules.stages.gateway import GatewayStageError
+
     from .stage_insights import StageInsightsResponse, stage_insights
 
-    stage_row = await _readable_stage(database, stage, user)
-    result: StageInsightsResponse = await stage_insights(user, stage_row, database, stage, days)
+    found = await _gateway_stage(database, stage, user, catalog)
+    try:
+        result: StageInsightsResponse = await stage_insights(user, found, database, stage, days)
+    except GatewayStageError as exc:
+        raise _stage_refusal(exc) from exc
     return result
 
 
 @router.get("/databases/{database}/stages/{stage}/access")
-async def get_stage_access(database: str, stage: str, user: CurrentUser):
-    """Roles that may read or write the stage, from Data Access rules (frame 06)."""
+async def get_stage_access(
+    database: str, stage: str, user: CurrentUser, catalog: str | None = None
+):
+    """Roles that may read or write the stage, from the policy store (frame 06)."""
     from .stage_insights import StageAccessResponse, stage_access
 
-    stage_row = await _readable_stage(database, stage, user)
+    found = await _gateway_stage(database, stage, user, catalog)
     try:
-        result: StageAccessResponse = await stage_access(user, stage_row)
+        result: StageAccessResponse = await stage_access(user, found)
     except AccessControlError as exc:
         raise HTTPException(status_code=503, detail="Data Access rules are unavailable") from exc
     return result
 
 
 @router.get("/databases/{database}/stages/{stage}/inspect")
-async def inspect_stage_file(database: str, stage: str, path: str, user: CurrentUser):
+async def inspect_stage_file(
+    database: str, stage: str, path: str, user: CurrentUser, catalog: str | None = None
+):
     """Layout of one file: header, delimiter, rows, Iceberg snapshot (frame 06 inspector)."""
-    from app.modules.stages.service import StagePathError, stage_service
+    from app.modules.stages.gateway import GatewayStageError
 
     from .stage_insights import StageFileInspection, inspect_file
 
+    path = _stage_relative(path, "path")
+    found = await _gateway_stage(database, stage, user, catalog)
     try:
-        path = stage_service._safe_relative_path(path, field="path")
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    stage_row = await _readable_stage(database, stage, user)
-    try:
-        result: StageFileInspection = await inspect_file(user, stage_row, database, stage, path)
-    except StagePathError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - a missing or unreadable object
-        raise HTTPException(status_code=404, detail=f"File '{path}' not found") from exc
+        result: StageFileInspection = await inspect_file(user, found, database, stage, path)
+    except (GatewayStageError, LookupError) as exc:
+        raise _stage_refusal(exc) from exc
     return result

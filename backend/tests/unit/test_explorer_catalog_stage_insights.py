@@ -169,17 +169,22 @@ def test_summarize_counts_formats_paths_and_roles():
 # ── 06: access ────────────────────────────────────────────────────────────
 
 
-def test_stage_grants_follow_the_stage_gate():
-    stage = {"database_name": "sales_db", "schema_name": "crm"}
+STAGE = {"name": "raw_stage", "database_name": "sales_db", "schema_name": "crm",
+         "owner_role": "loader"}
+
+
+def test_stage_grants_follow_the_gateways_stage_privileges():
+    # The gateway gates LIST/GET on READ and REMOVE on WRITE on the stage; a
+    # table or schema privilege grants neither.
     grants = [
-        grant("INSERT", "ALL TABLE", "sales_db", "crm", grantee="data_eng"),
-        grant("SELECT", "DATABASE", "sales_db", "crm", grantee="analyst"),
-        grant("SELECT", "TABLE", "sales_db", "crm", "orders", grantee="sales"),
-        grant("SELECT", "DATABASE", "sales_db", "other", grantee="other"),
-        grant("DROP", "DATABASE", "sales_db", "crm", grantee="audit"),
+        grant("READ", "STAGE", "sales_db", "crm", "raw_stage", grantee="analyst"),
+        grant("ALL", "ALL STAGES", "sales_db", "crm", grantee="data_eng"),
+        grant("INSERT", "ALL TABLE", "sales_db", "crm", grantee="table_writer"),
+        grant("USAGE", "DATABASE", "sales_db", "crm", grantee="schema_user"),
+        grant("READ", "STAGE", "sales_db", "other", "raw_stage", grantee="other"),
     ]
-    assert [(g.role, g.read, g.write) for g in stage_grants(grants, {}, stage)] == [
-        ("analyst", True, False), ("data_eng", True, True)]
+    assert [(g.role, g.read, g.write) for g in stage_grants(grants, {}, STAGE)] == [
+        ("analyst", True, False), ("data_eng", True, True), ("loader", True, True)]
 
 
 async def test_stage_access_is_own_role_for_anyone_else(monkeypatch):
@@ -187,14 +192,13 @@ async def test_stage_access_is_own_role_for_anyone_else(monkeypatch):
     from app.modules.explorer import access
 
     monkeypatch.setattr(access_control_service, "visible_grants", AsyncMock(return_value=[
-        grant("SELECT", "DATABASE", "sales_db", "s", grantee=role)
+        grant("READ", "STAGE", "sales_db", "crm", "raw_stage", grantee=role)
         for role in ("analyst", "data_eng")]))
     monkeypatch.setattr(access_control_service, "list_roles", AsyncMock(return_value=[]))
     monkeypatch.setattr(access, "_is_security_admin", lambda user: False)
     user = {"username": "ana", "active_role": "ANALYST", "assigned_roles": ["ANALYST"],
             "session_id": "s1", "security_context_version": 1}
-    result = await stage_insights.stage_access(
-        user, {"database_name": "sales_db", "schema_name": "s"})
+    result = await stage_insights.stage_access(user, STAGE)
     assert result.scope == "own" and [g.role for g in result.grants] == ["analyst"]
 
 
@@ -237,78 +241,40 @@ def test_iceberg_metadata_reads_the_current_snapshot():
     assert iceberg_metadata(b"not json") is None
 
 
-async def test_inspect_reads_only_the_first_bytes_of_a_csv(monkeypatch):
-    from app.modules.stages.service import stage_service
+async def test_inspect_sniffs_only_the_first_bytes_of_a_csv(monkeypatch):
+    from app.modules.stages import gateway
 
-    reads = []
+    body = b"id,name\n" + b"".join(f"{i},n{i}\n".encode() for i in range(20000))
+    sniffed = []
+    real = stage_insights.sniff_delimited
 
-    async def read_range(stage, path, start, length):
-        reads.append((start, length))
-        return b"id,name\n1,a\n2,b\n"
+    def sniff(sample, size):
+        sniffed.append(len(sample))
+        return real(sample, size)
 
-    monkeypatch.setattr(stage_service, "file_size", AsyncMock(return_value=10_000_000))
-    monkeypatch.setattr(stage_service, "read_range", read_range)
+    monkeypatch.setattr(stage_insights, "actor_for", lambda user: user)
+    monkeypatch.setattr(gateway, "file_size", AsyncMock(return_value=len(body)))
+    monkeypatch.setattr(stage_insights, "_read", AsyncMock(return_value=body))
+    monkeypatch.setattr(stage_insights, "sniff_delimited", sniff)
     monkeypatch.setattr(stage_insights, "stage_pipes", AsyncMock(return_value=[
         stage_insights.StagePipe(name="orders_pipe", path="crm/*.csv"),
         stage_insights.StagePipe(name="json_pipe", path="crm/*.json")]))
-    result = await stage_insights.inspect_file({}, {}, "sales_db", "raw_stage", "crm/a.csv")
-    assert reads == [(0, stage_insights.SAMPLE_BYTES)]
+    result = await stage_insights.inspect_file({}, STAGE, "sales_db", "raw_stage", "crm/a.csv")
+    assert sniffed == [stage_insights.SAMPLE_BYTES]
     assert (result.format, result.header, result.delimiter) == ("CSV", True, "Comma")
     assert result.loaded_by == ["orders_pipe"]
 
 
-# ── routes: refused before anything is read ───────────────────────────────
+async def test_inspect_does_not_get_a_file_over_the_gateways_limit(monkeypatch):
+    from app.modules.stages import attachments
 
-
-@pytest.mark.parametrize("route", ["insights", "access", "inspect"])
-async def test_stage_routes_refuse_before_storage_or_rules(monkeypatch, route):
-    from fastapi import HTTPException
-
-    from app.modules.explorer import router as explorer
-    from app.modules.stages import router as stages
-    from app.modules.stages.service import stage_service
-
-    monkeypatch.setattr(explorer.explorer_service, "get_stage_id",
-                        AsyncMock(return_value="stage-id"))
-    monkeypatch.setattr(stages, "_authorized_stage", AsyncMock(
-        side_effect=HTTPException(status_code=403, detail="Stage access denied")))
-    scan, read = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(stage_service, "scan_files", scan)
-    monkeypatch.setattr(stage_service, "read_range", read)
-    with pytest.raises(HTTPException) as denied:
-        if route == "insights":
-            await explorer.get_stage_insights("db", "raw", {"active_role": "X"}, days=30)
-        elif route == "access":
-            await explorer.get_stage_access("db", "raw", {"active_role": "X"})
-        else:
-            await explorer.inspect_stage_file("db", "raw", "crm/a.csv", {"active_role": "X"})
-    assert denied.value.status_code == 403
-    scan.assert_not_awaited()
+    monkeypatch.setattr(stage_insights, "actor_for", lambda user: user)
+    monkeypatch.setattr(attachments, "availability", AsyncMock(
+        return_value={"available": True, "max_bytes": 100, "reason": None}))
+    read = AsyncMock()
+    monkeypatch.setattr(attachments, "read_gateway", read)
+    assert await stage_insights._read({}, STAGE, "crm/a.csv", 101) is None
     read.assert_not_awaited()
-
-
-async def test_inspect_rejects_an_escaping_path_before_authorization(monkeypatch):
-    from fastapi import HTTPException
-
-    from app.modules.explorer import router as explorer
-
-    lookup = AsyncMock()
-    monkeypatch.setattr(explorer.explorer_service, "get_stage_id", lookup)
-    with pytest.raises(HTTPException) as rejected:
-        await explorer.inspect_stage_file("db", "raw", "../other/x.csv", {})
-    assert rejected.value.status_code == 400
-    lookup.assert_not_awaited()
-
-
-async def test_a_stage_another_role_cannot_list_is_not_found(monkeypatch):
-    from fastapi import HTTPException
-
-    from app.modules.explorer import router as explorer
-
-    monkeypatch.setattr(explorer.explorer_service, "get_stage_id", AsyncMock(return_value=None))
-    with pytest.raises(HTTPException) as missing:
-        await explorer.get_stage_insights("db", "raw", {}, days=30)
-    assert missing.value.status_code == 404
 
 
 @pytest.mark.parametrize("route", ["insights", "access"])

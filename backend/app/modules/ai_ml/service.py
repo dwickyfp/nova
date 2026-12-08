@@ -24,7 +24,9 @@ from app.common.crypto import EncryptionError, decrypt, encrypt
 from app.common.metadata_actors import metadata_scope, service_actor
 from app.common.ssrf_guard import (
     BlockedEndpointError,
+    endpoint_refusal,
     guarded_async_client,
+    is_loopback_host,
     resolve_and_validate_url,
 )
 from app.core.config import settings
@@ -38,6 +40,14 @@ from app.modules.ai_ml.repository import (
 from app.modules.ai_ml.schemas import AIModelCreate
 
 logger = logging.getLogger(__name__)
+
+#: A connection to localhost failed where localhost is the LakeSpace server.
+LOOPBACK_IS_THE_SERVER = (
+    "Nothing answered at localhost on the LakeSpace server. Here localhost is "
+    "the server itself, not your computer: use the host name or address the "
+    "server reaches your model at, such as host.docker.internal when LakeSpace "
+    "runs in Docker on the same computer."
+)
 
 #: The SERVICE actor for metadata reads that have no calling user.
 REGISTRY_READER = service_actor("ai")
@@ -356,24 +366,17 @@ class AIService:
 
         # Reject blocked targets before the request is built. Loopback and
         # private addresses pass only when the caller may store a provider.
-        # The message is fixed and carries no resolved address.
+        # The message says which rule refused it and carries no resolved address.
         try:
             resolve_and_validate_url(
                 url, allow_private_network=allow_private_network
             )
-        except BlockedEndpointError:
+        except BlockedEndpointError as blocked:
             logger.warning(
-                "Blocked test-connection to a non-public endpoint (provider=%s)",
-                provider_type,
+                "Blocked test-connection to an endpoint (provider=%s, kind=%s)",
+                provider_type, blocked.kind,
             )
-            return {
-                "success": False,
-                "message": (
-                    "Endpoint is not allowed: use an http(s) URL on the internet "
-                    "or your local network"
-                ),
-                "models": [],
-            }
+            return {"success": False, "message": endpoint_refusal(blocked), "models": []}
 
         try:
             async with guarded_async_client(
@@ -425,27 +428,23 @@ class AIService:
             }
 
         except httpx.ConnectError:
+            host = httpx.URL(url).host
+            if is_loopback_host(host) and not settings.AI_PROVIDER_LOOPBACK_HOST:
+                # In a container, localhost is the LakeSpace server itself.
+                return {"success": False, "message": LOOPBACK_IS_THE_SERVER, "models": []}
             return {
                 "success": False,
                 "message": f"Cannot connect to {url} — check endpoint URL and network",
                 "models": [],
             }
-        except BlockedEndpointError:
+        except BlockedEndpointError as blocked:
             # A redirect (or a rebound DNS answer) landed on a non-public
             # address. Same public message as the pre-check; no address leaked.
             logger.warning(
-                "Blocked test-connection redirect to a non-public endpoint "
-                "(provider=%s)",
-                provider_type,
+                "Blocked test-connection redirect to an endpoint (provider=%s, kind=%s)",
+                provider_type, blocked.kind,
             )
-            return {
-                "success": False,
-                "message": (
-                    "Endpoint is not allowed: use an http(s) URL on the internet "
-                    "or your local network"
-                ),
-                "models": [],
-            }
+            return {"success": False, "message": endpoint_refusal(blocked), "models": []}
         except httpx.TimeoutException:
             return {
                 "success": False,

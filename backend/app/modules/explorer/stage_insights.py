@@ -1,21 +1,24 @@
 """A stage's insights, access and file inspection (LakeSpace frame 06).
 
-Every function here takes a stage registration the caller has already been
-authorized to read (``stages.router._authorized_stage``): files are listed and
-read through the stage service after the caller's active role was allowed.
+Every function here takes a gateway stage the caller's role can see
+(``stages.gateway.find_by_name``). Files are listed with ``LIST`` and read
+with ``GET`` in the caller's own gateway session, which checks ``READ`` on the
+stage under the active role.
 
 * **Insights**: the stage's files (a bounded recursive listing), the files the
   caller's statement audit reads most (``@stage/path``, own statements or all
   for an administration role), the roles behind those statements, and the
   pipes of the caller's active role that load from the stage.
-* **Access**: the roles the caller's grants allow to read and to write
-  the stage, with the same privilege mapping the stage gate uses
-  (``stages.access.check_stage_access``). A security administration role sees
-  every role; anyone else only their own.
+* **Access**: the roles the policy store lets read and write the stage, as
+  the gateway decides it: ``READ``/``WRITE``/``ALL`` on the stage or on all
+  stages of its schema, and the stage's owner role. A security administration
+  role sees every role; anyone else only their own.
 * **Inspection**: CSV header and delimiter from the first bytes of the file,
   a row estimate from the bytes per line; a Parquet row count from its footer;
   Iceberg table metadata (data files, size, records, snapshot) from a
-  ``*.metadata.json`` file. Only bounded byte ranges are read, never the file.
+  ``*.metadata.json`` file. The file is read with ``GET`` only when the
+  gateway serves it and the file is within its size limit; otherwise only its
+  size and format are shown.
 """
 
 from __future__ import annotations
@@ -46,8 +49,8 @@ SAMPLE_BYTES = 64 * 1024
 #: The largest Parquet footer or Iceberg metadata file read.
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 
-_READ = frozenset({"SELECT", "INSERT", "ALL"})
-_WRITE = frozenset({"INSERT", "ALL"})
+_READ = frozenset({"READ", "WRITE", "ALL", "OWNERSHIP"})
+_WRITE = frozenset({"WRITE", "ALL", "OWNERSHIP"})
 _DELIMITERS = {",": "Comma", "\t": "Tab", ";": "Semicolon", "|": "Pipe"}
 _FORMATS = (
     ("CSV", re.compile(r"\.(csv|tsv|txt)(\.gz)?$", re.IGNORECASE)),
@@ -216,10 +219,10 @@ async def stage_insights(
     user: dict, stage_row: dict, database: str, stage: str, days: int,
     now: datetime | None = None,
 ) -> StageInsightsResponse:
-    from app.modules.stages.service import stage_service
+    from app.modules.stages import gateway
 
     since = (now or datetime.now(UTC)) - timedelta(days=days)
-    files, truncated = await stage_service.scan_files(stage_row, MAX_FILES)
+    files, truncated = await gateway.scan_files(stage_row, actor_for(user), MAX_FILES)
     rows = await _statements(user, stage, since)
     return StageInsightsResponse(
         days=days,
@@ -236,18 +239,22 @@ async def stage_insights(
 def stage_grants(
     grants: list[dict[str, Any]], members: dict[str, int], stage_row: dict
 ) -> list[StageGrant]:
-    """Roles the stage gate lets read or write: privileges on the stage's
-    schema, or on all tables in it (as ``effective_access`` answers it)."""
-    from app.modules.access_control.service import access_control_service
-
+    """Roles the gateway lets read or write the stage: a privilege on the stage
+    itself or on all stages of its schema, and the stage's owner role."""
     database, schema = str(stage_row["database_name"]), str(stage_row["schema_name"])
+    name = str(stage_row["name"])
     found: dict[str, set[str]] = {}
     for grant in grants:
-        raw = {"granted_on": grant["GRANTED_ON"], "database": grant["OBJECT_CATALOG"],
-               "schema": grant["OBJECT_DATABASE"]}
-        if access_control_service._grant_covers(raw, database, schema):
+        kind = str(grant.get("OBJECT_TYPE") or "").upper()
+        in_schema = (roles.folded(grant.get("OBJECT_CATALOG")) == roles.folded(database)
+                     and roles.folded(grant.get("OBJECT_DATABASE")) == roles.folded(schema))
+        on_stage = kind == "STAGE" and roles.folded(grant.get("OBJECT_NAME")) == roles.folded(name)
+        if in_schema and (on_stage or kind in {"ALL STAGE", "ALL STAGES"}):
             found.setdefault(str(grant["GRANTEE"]), set()).add(
                 str(grant["PRIVILEGE_TYPE"]).upper())
+    owner = roles.folded(stage_row.get("owner_role"))
+    if owner:
+        found.setdefault(owner, set()).add("OWNERSHIP")
     result = [
         StageGrant(role=role, privileges=sorted(privileges),
                    read=bool(privileges & _READ), write=bool(privileges & _WRITE),
@@ -361,31 +368,44 @@ def iceberg_metadata(raw: bytes) -> IcebergMetadata | None:
     )
 
 
+async def _read(user: dict, stage_row: dict, path: str, size: int) -> bytes | None:
+    """The whole file with ``GET``, or ``None`` when the gateway does not
+    serve it to this caller or the file is over its limit."""
+    from app.modules.stages import attachments
+
+    actor = actor_for(user)
+    served = await attachments.availability(actor)
+    if not served["available"] or size > int(served["max_bytes"] or 0):
+        return None
+    try:
+        return await attachments.read_gateway(stage_row, path, actor, int(served["max_bytes"]))
+    except attachments.StageAttachmentError:
+        return None
+
+
 async def inspect_file(
     user: dict, stage_row: dict, database: str, stage: str, path: str
 ) -> StageFileInspection:
-    from app.modules.stages.service import stage_service
+    from app.modules.stages import gateway
 
-    size = await stage_service.file_size(stage_row, path)
+    size = await gateway.file_size(stage_row, path, actor_for(user))
     kind = file_format(path)
     result = StageFileInspection(path=path, format=kind, size=size)
     if path.endswith(".metadata.json") and size <= MAX_METADATA_BYTES:
         result.format = "Iceberg metadata"
-        result.iceberg = iceberg_metadata(
-            await stage_service.read_range(stage_row, path, 0, size)
-        )
+        raw = await _read(user, stage_row, path, size)
+        result.iceberg = iceberg_metadata(raw) if raw is not None else None
         if result.iceberg is not None:
             result.rows_estimate = result.iceberg.records
     elif kind == "CSV" and not path.lower().endswith(".gz") and size:
-        sample = await stage_service.read_range(stage_row, path, 0, min(size, SAMPLE_BYTES))
-        result.header, result.delimiter, result.rows_estimate = sniff_delimited(sample, size)
+        raw = await _read(user, stage_row, path, size)
+        if raw is not None:
+            result.header, result.delimiter, result.rows_estimate = sniff_delimited(
+                raw[:SAMPLE_BYTES], size)
     elif kind == "Parquet" and size > 12:
-        tail = await stage_service.read_range(stage_row, path, -min(size, 64 * 1024), 0)
-        if len(tail) >= 8 and tail[-4:] == b"PAR1":
-            (length,) = struct.unpack("<I", tail[-8:-4])
-            if len(tail) < length + 8 and length + 12 <= min(size, MAX_METADATA_BYTES):
-                tail = await stage_service.read_range(stage_row, path, -(length + 8), 0)
-        result.rows_estimate = parquet_rows(tail, size)
+        raw = await _read(user, stage_row, path, size)
+        if raw is not None:
+            result.rows_estimate = parquet_rows(raw[-MAX_METADATA_BYTES:], size)
     result.loaded_by = [
         pipe.name for pipe in await stage_pipes(user, database, stage) if loads(pipe.path, path)
     ]

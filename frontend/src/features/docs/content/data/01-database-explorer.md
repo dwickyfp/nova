@@ -238,7 +238,7 @@ An approved external source shows **Mapped to** beside its native table name. Ea
 ## Stages in the tree
 
 Each database can have **Stages**: named folders of files. Click a stage to
-see its files, upload new ones, and delete old ones. Search the files or show
+see its files and delete old ones. Search the files or show
 only **CSV**, **Parquet** or **JSON** files; click a folder to open it and the
 path on the right to go back. **All** and the row count under the list count
 the files in every folder of the stage, not only the open one. Click a file to see its path, size and a query
@@ -255,8 +255,10 @@ whether their own role can read it.
 
 When you click a CSV file, the panel also shows **Rows (est.)**, whether the
 first line is a **Header**, the **Delimiter** (Comma, Tab, Semicolon or Pipe)
-and the pipe it is **Loaded by**. LakeSpace reads only the first part of the
-file to work these out, so the row count is an estimate. A Parquet file shows
+and the pipe it is **Loaded by**. LakeSpace works these out from the first
+part of the file, so the row count is an estimate. They are shown only when
+your role may read files from stages and the file is within the size that
+reading allows; otherwise the panel shows the path and size only. A Parquet file shows
 its exact row count. An Iceberg `metadata.json` file shows the table's data
 files, size and latest snapshot.
 
@@ -264,8 +266,9 @@ files, size and latest snapshot.
   size per format), **Most queried files**, **Top roles reading this stage**
   and the pipes that load from it under **Loaded by**. Query counts come from
   your own queries, or from everyone's if you are an administrator.
-- **Access** lists the roles that can read or write the stage, from Data
-  Access rules. It is read only; change rules in Data Access.
+- **Access** lists the roles that can read or write the stage: roles granted
+  `READ` or `WRITE` on the stage or on all stages of its database, and the
+  role that owns it. It is read only; change grants in Data Access.
 
 ## Catalogs
 
@@ -309,6 +312,12 @@ editor.
   the filter.
 - `<name> is not listed for your role in <database>` after a search means the
   object exists but your active role cannot see it.
+- **Upload** on a stage is refused: files reach a stage with `COPY INTO @stage`.
+  See [Stages](/docs/data/stages).
+- A stage your role cannot see answers *Stage '<name>' not found in <database>*.
+- **Lineage** on a table the catalog has not recorded yet says *The catalog
+  has no record of this table yet*. Any other refusal shows its reason after
+  *Lineage could not be read:*.
 - A catalog whose source cannot be reached shows a sync error and no
   databases. Ask the owner of the connection to check its address and
   credentials.

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatBytes } from './helpers'
+import { stageUrl } from './stage-url'
 
 type UploadState = 'uploading' | 'done' | 'error'
 
@@ -49,6 +50,7 @@ const iconFor = (name: string) =>
 export function StageUploadDialog({
   open,
   onOpenChange,
+  catalog = null,
   database,
   stage,
   folder,
@@ -57,6 +59,7 @@ export function StageUploadDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  catalog?: string | null
   database: string
   stage: string
   /** The folder the stage is showing; files land in it unless another is chosen. */
@@ -96,7 +99,7 @@ export function StageUploadDialog({
       form.append('filename', upload.target)
       api
         .uploadWithProgress(
-          `/explorer/databases/${encodeURIComponent(database)}/stages/${encodeURIComponent(stage)}/files`,
+          stageUrl({ catalog, database, name: stage }, 'files'),
           form,
           (loaded) => patch(upload.id, { loaded }),
           controller.signal,
@@ -114,7 +117,7 @@ export function StageUploadDialog({
         })
         .finally(() => controllers.current.delete(upload.id))
     },
-    [database, stage, onUploaded],
+    [catalog, database, stage, onUploaded],
   )
 
   const add = (files: globalThis.File[]) => {

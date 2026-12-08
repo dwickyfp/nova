@@ -30,6 +30,13 @@ GATEWAY = {
     "LAKESPACE_GATEWAY_POOL_MAX_CONCURRENT": "4",
 }
 
+#: Settings only a stack on one's own computer takes; the production template
+#: leaves them unset. Docker Desktop, which runs this stack on a laptop,
+#: resolves host.docker.internal in every container.
+LOCAL_ENVIRONMENT = {
+    "AI_PROVIDER_LOOPBACK_HOST": "host.docker.internal",
+}
+
 
 def render(text: str, args: argparse.Namespace) -> str:
     def sub(pattern: str, replacement: str, count: int = 0) -> None:
@@ -56,6 +63,10 @@ def render(text: str, args: argparse.Namespace) -> str:
     sub(r"&polaris-realm lakespace$", f"&polaris-realm {args.polaris_realm}")
     sub(r'- "443:8443"', f'- "127.0.0.1:{args.https_port}:8443"', 1)
     sub(r'- "4406:4406"', '- "127.0.0.1:4406:4406"', 1)
+    # An AI provider at localhost is a model server on this computer, not
+    # the container: provider calls go to the host (LOCAL_ENVIRONMENT).
+    for name, value in LOCAL_ENVIRONMENT.items():
+        sub(r"^(x-app-environment: &app-environment\n)", rf"\1  {name}: {value}\n", 1)
 
     def cap(match: re.Match[str]) -> str:
         return f"{match.group(1)}{min(float(match.group(2)), args.cpus):.2f}"

@@ -107,6 +107,35 @@ describe('Admin Settings', () => {
     await expect.element(screen.getByText('The change is recorded in', { exact: false })).toBeVisible()
   })
 
+  it('shows why the Global tab is empty and saves only for the session when the engine cannot report the account', async () => {
+    const note = 'The engine has no statement that reads the account parameter values on their own.'
+    mocks.get.mockImplementation(async (path: string) => {
+      const scope = new URLSearchParams(path.split('?')[1]).get('scope') ?? 'session'
+      const all = scope === 'global' ? [] : variables('session')
+      return {
+        variables: all, count: all.length, total: all.length, limit: 1000, offset: 0, scope,
+        note: scope === 'global' ? note : null,
+      }
+    })
+    await page.viewport(1280, 720)
+    const screen = await mount()
+    await expect.element(screen.getByText('session_variable_00')).toBeVisible()
+    await expect.element(screen.getByText('A value set here does not carry over to your later queries.')).toBeVisible()
+    expect(screen.getByText('use Global for a lasting change', { exact: false }).query()).toBeNull()
+
+    await screen.getByRole('button', { name: 'Actions for session_variable_00' }).click()
+    await screen.getByRole('menuitem', { name: 'Edit value' }).click()
+    await expect.element(screen.getByRole('dialog', { name: 'Edit session_variable_00' })).toBeVisible()
+    expect(screen.getByRole('radio', { name: /^Everyone/ }).query()).toBeNull()
+    await expect.element(screen.getByRole('button', { name: 'Save for my session' })).toBeVisible()
+    await screen.getByRole('button', { name: 'Cancel' }).click()
+
+    await screen.getByRole('tab', { name: 'Global' }).click()
+    await expect.element(screen.getByText('No global values to show')).toBeVisible()
+    await expect.element(screen.getByText(note)).toBeVisible()
+    expect(screen.getByText('Could not load variables').query()).toBeNull()
+  })
+
   it('fits a phone screen without sideways scrolling', async () => {
     await page.viewport(390, 844)
     const screen = await mount()
