@@ -9,8 +9,10 @@ names the built binary in ``LAKESPACE_GATEWAY_BIN``; the plain unit run leaves
 them out (see ``conftest.py``).
 
 The gateway runs on loopback for the whole session with the syntax analysis
-principal only: its role holds no grant, so it may analyse SQL and read
-nothing. Sessions open by identity assertion with a key made for this run.
+principal and one plain user that analyses statements for the caller-session
+fake (``caller_session_fake.py``): their roles hold no grant, so they may
+analyse SQL and read nothing. Sessions open by identity assertion with a key
+made for this run.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ from cryptography.hazmat.primitives.serialization import (
     PrivateFormat,
     PublicFormat,
 )
+
+from tests.unit.caller_session_fake import gateway_users
 
 MARKER = "requires_gateway"
 KEY_ID = "unit-syntax"
@@ -75,6 +79,7 @@ def syntax_gateway(binary: Path) -> Iterator[tuple[str, str]]:
     private = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
     principal = settings.LAKESPACE_SYNTAX_ANALYSIS_PRINCIPAL
     role = settings.LAKESPACE_SYNTAX_ANALYSIS_ROLE
+    caller_users, caller_roles = gateway_users()
     config = {
         "listen": "127.0.0.1:0",
         "tables": [],
@@ -82,8 +87,9 @@ def syntax_gateway(binary: Path) -> Iterator[tuple[str, str]]:
         "users": [
             {"name": principal, "kind": "service", "purposes": ["syntax_analysis"],
              "roles": [role]},
+            *caller_users,
         ],
-        "roles": [{"name": role, "grants": []}],
+        "roles": [{"name": role, "grants": []}, *caller_roles],
     }
     with tempfile.TemporaryDirectory(prefix="lakespace-unit-gateway-") as directory:
         path = Path(directory) / "gateway.json"

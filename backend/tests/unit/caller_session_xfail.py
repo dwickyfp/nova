@@ -1,27 +1,28 @@
 """Gateway unit and eval tests that open a caller session (single-engine follow-up).
 
-The unit gateway (``tests/unit/gateway_syntax.py``) serves syntax analysis as
-``svc_syntax`` only, so a test that also opens a caller session there is
-refused the caller's identity (``EngineIdentityRefused``) or reports its
-effect (a refused sign-in, an unchecked statement, an unavailable source).
-Some also still patch a helper that R11 removed; the follow-up replaces those
-patches when it gives the test a caller session. Each is an expected failure,
-not strict because it fails only with ``LAKESPACE_GATEWAY_BIN``, until it gets
-a caller-session fake. Node IDs come from CI runs 47784954471, 47791115411
-and 47794337290 (the gateway job's requires_gateway unit and eval steps);
-parameters are left out, so every case of a listed test is marked. The eval
-conftest reuses this hook, so eval tests are listed here too.
+The unit gateway (``tests/unit/gateway_syntax.py``) serves syntax analysis and
+holds no tables. Each test in ``CALLER_SESSION_TESTS`` runs with the recording
+caller-session fake (``caller_session_fake.py``): its statements are analysed
+on the unit gateway and recorded, not run. Those in ``STILL_FAILING`` still fail
+that way and are expected failures, not strict because they fail only with
+``LAKESPACE_GATEWAY_BIN``; the run's summary names why ("caller-session tests
+still failing"). A test leaves ``STILL_FAILING`` once it passes with the fake,
+or moves to the gateway end-to-end tests when it needs real data, sign-in or a
+role switch. The follow-up gives each test the ``caller_sessions`` fixture
+itself and deletes this file. Names are ``<file>::<test>`` or
+``<file>::<Class>.<test>``, without parameters, so every case of a listed test
+is included. The eval conftest reuses this hook, so eval tests are listed too.
 """
 
 import pytest
 
 caller_session_on_syntax_gateway = pytest.mark.xfail(
-    reason="Opens a caller session on the syntax-only unit gateway; give it a "
-    "caller-session fake (single-engine follow-up)",
+    reason="Still fails with the recording caller-session fake (single-engine "
+    "follow-up)",
     strict=False,
 )
 
-#: ``<file>::<test>`` or ``<file>::<Class>.<test>``, without parameters.
+#: Tests that run with the recording caller-session fake.
 CALLER_SESSION_TESTS = frozenset({
     "test_agent_rule_proposals.py::test_rule_preview_executes_both_versions_under_active_role",
     "test_agent_rule_proposals.py::test_rule_preview_is_checked_by_the_engine_as_the_caller",
@@ -41,25 +42,13 @@ CALLER_SESSION_TESTS = frozenset({
     "test_assistant_stage_c.py::test_show_views_returns_scoped_repair_without_engine_call",
     "test_assistant_stage_c.py::test_unredactable_warning_is_withheld_not_leaked",
     "test_astro_sql_copilot.py::test_password_flag_cannot_bypass_admin_or_user_checks",
-    "test_audit_credential_redaction.py::TestAuditRowIsRedacted.test_audit_row_still_documents_what_ran",
-    "test_audit_credential_redaction.py::TestAuditRowIsRedacted.test_error_path_audit_has_no_credentials",
-    "test_audit_credential_redaction.py::TestAuditRowIsRedacted.test_success_path_audit_has_no_credentials",
-    "test_audit_credential_redaction.py::TestAuditRowIsRedacted.test_success_path_audit_keeps_redaction_marker",
-    "test_audit_credential_redaction.py::TestEngineStillGetsRealCredentials.test_engine_receives_unredacted_credentials",
-    "test_audit_credential_redaction.py::TestEngineStillGetsRealCredentials.test_engine_sql_is_not_the_redacted_form",
-    "test_audit_credential_redaction.py::TestResponseIsRedacted.test_executed_sql_exposes_no_credentials",
-    "test_audit_credential_redaction.py::TestResponseIsRedacted.test_executed_sql_keeps_credential_param_names",
     "test_audit_credential_redaction.py::TestResponseIsRedacted.test_original_sql_redacts_explicit_credentials",
-    "test_audit_credential_redaction.py::TestStagePipelineEndToEnd.test_error_path_on_stage_query_also_redacted",
-    "test_audit_credential_redaction.py::TestStagePipelineEndToEnd.test_nothing_credential_bearing_leaves_the_process",
-    "test_audit_credential_redaction.py::TestStagePipelineEndToEnd.test_original_sql_is_the_user_stage_reference",
     "test_automatic_investigation.py::test_time_context_is_durable_before_query",
     "test_business_ontology_trajectory.py::test_a_grounded_question_is_answered_with_the_official_metric",
     "test_business_ontology_trajectory.py::test_a_word_describing_the_asked_metric_does_not_block_the_answer",
     "test_catalog_connections.py::test_a_connection_in_use_cannot_be_dropped",
     "test_catalog_connections.py::test_a_connection_of_a_retired_type_cannot_back_a_new_catalog",
     "test_catalog_connections.py::test_a_write_credential_is_kept_apart_and_never_shown",
-    "test_catalog_connections.py::test_catalog_ddl_runs_through_query_service_and_proxy",
     "test_catalog_connections.py::test_duplicate_connection_is_an_error_unless_if_not_exists",
     "test_catalog_connections.py::test_engine_refusal_is_audited_and_nothing_is_recorded",
     "test_catalog_connections.py::test_foreign_catalog_needs_entered_credentials",
@@ -84,8 +73,6 @@ CALLER_SESSION_TESTS = frozenset({
     "test_iteration_cap_partial.py::test_without_verified_results_the_limit_adds_no_claim",
     "test_ml_engine_training_sql.py::TestNoCredentialMaterialEscapes.test_persistence_stores_the_redacted_form",
     "test_ml_model_ddl.py::test_query_service_execute_statements_continues_until_error",
-    "test_ml_model_ddl.py::test_query_service_records_password_change_requirement",
-    "test_ml_model_ddl.py::test_query_service_regular_sql_still_uses_repository",
     "test_ml_training_jobs.py::test_training_stays_local_without_the_worker_or_without_a_session",
     "test_multilingual_primary_plan.py::test_japanese_top_three_runs_the_planned_query_and_answers_once",
     "test_native_viz_semantic.py::test_authoritative_projection_must_match_compiled_names",
@@ -104,7 +91,6 @@ CALLER_SESSION_TESTS = frozenset({
     "test_pipes.py::test_every_pipe_operation_preserves_caller",
     "test_pipes.py::test_http_routes_propagate_authenticated_session",
     "test_pipes.py::test_invisible_pipe_does_not_query_file_metadata",
-    "test_pipes_gateway.py::test_starrocks_pipes_have_no_schema",
     "test_published_view_agent_trajectory.py::test_bound_published_view_trajectory_uses_consent_and_finishes",
     "test_query_active_role.py::test_use_role_inside_a_script_is_refused_before_anything_runs",
     "test_query_create_task_interception.py::TestNonTaskStatementsAreUnaffected.test_native_submit_task_never_reaches_the_engine",
@@ -125,10 +111,6 @@ CALLER_SESSION_TESTS = frozenset({
     "test_query_explain_success_contract.py::TestFieldSemantics.test_response_keeps_the_fields_the_frontend_reads",
     "test_query_guard_placement.py::TestExecuteStatementsPath.test_clean_script_executes_every_statement",
     "test_query_guard_placement.py::TestExecuteStatementsPath.test_destructive_statement_in_script_requires_confirmation",
-    "test_query_guard_placement.py::TestMultiStatementDestructiveIsBlocked.test_delete_in_second_statement_requires_confirmation",
-    "test_query_guard_placement.py::TestMultiStatementDestructiveIsBlocked.test_second_statement_drop_not_executed_without_confirmation",
-    "test_query_guard_placement.py::TestMultiStatementDestructiveIsBlocked.test_second_statement_drop_requires_confirmation",
-    "test_query_guard_placement.py::TestMultiStatementDestructiveIsBlocked.test_truncate_in_second_statement_requires_confirmation",
     "test_query_guard_placement.py::TestSingleStatementBehaviourUnchanged.test_confirmed_single_drop_executes",
     "test_query_guard_placement.py::TestSingleStatementBehaviourUnchanged.test_leading_drop_still_requires_confirmation",
     "test_query_guard_placement.py::TestSingleStatementBehaviourUnchanged.test_plain_select_executes",
@@ -138,21 +120,7 @@ CALLER_SESSION_TESTS = frozenset({
     "test_query_pre_engine_audit.py::TestEnginePathsStillAuditExactlyOnce.test_multi_statement_script_audits_the_refused_statement",
     "test_query_pre_engine_audit.py::TestEnginePathsStillAuditExactlyOnce.test_success_writes_one_row_and_no_extra",
     "test_query_pre_engine_audit.py::TestGuardRejectionIsAudited.test_destructive_without_confirmation_is_audited",
-    "test_query_pre_engine_audit.py::TestPreEngineRowShape.test_no_credential_reaches_the_row",
-    "test_query_pre_engine_audit.py::TestResolvedCredentialsNeverReachTheAuditRow.test_error_row_carries_no_credential",
-    "test_query_pre_engine_audit.py::TestResolvedCredentialsNeverReachTheAuditRow.test_refused_files_read_row_carries_no_credential",
-    "test_query_pre_engine_audit.py::TestResolvedCredentialsNeverReachTheAuditRow.test_success_row_carries_no_credential",
-    "test_query_pre_engine_audit.py::TestResolvedCredentialsNeverReachTheAuditRow.test_unredactable_error_message_does_not_mask_the_original",
-    "test_query_pre_engine_audit.py::TestTranslationFailureIsAudited.test_audit_failure_does_not_swallow_the_translation_error",
-    "test_query_pre_engine_audit.py::TestTranslationFailureIsAudited.test_the_result_contract_is_unchanged",
-    "test_query_pre_engine_audit.py::TestTranslationFailureIsAudited.test_unknown_stage_writes_one_error_row",
     "test_query_success_contract.py::TestFailureIsReportedAsFailure.test_failed_statement_is_marked_with_its_own_reason",
-    "test_query_success_contract.py::TestSuccessfulAtStageDmlStaysSuccessful.test_copy_into_from_stage_reports_success_true",
-    "test_secret_reference_failclosed_paths.py::TestExplainFailsClosedAndRedacted.test_explain_returns_redacted_error_not_500",
-    "test_secret_reference_failclosed_paths.py::TestExplainFailsClosedAndRedacted.test_explain_uses_resolved_secret_when_provider_works",
-    "test_secret_references.py::TestStageQueryEndToEnd.test_engine_receives_resolved_secret",
-    "test_secret_references.py::TestStageQueryEndToEnd.test_provider_failure_is_reported_not_fallback",
-    "test_secret_references.py::TestStageQueryEndToEnd.test_reference_resolves_per_connection_not_workspace_default",
     "test_semantic_benchmark_round1.py::test_an_empty_combination_answers_without_the_filter_that_emptied_it",
     "test_semantic_benchmark_round1.py::test_the_answer_is_told_to_say_the_named_source_is_unavailable",
     "test_semantic_clarification_trajectory.py::test_a_compound_turn_that_answers_with_a_question_is_sent_to_query_its_parts",
@@ -207,45 +175,86 @@ CALLER_SESSION_TESTS = frozenset({
     "test_semantic_view_regression.py::test_semantic_regression_ignores_row_order_when_results_match",
     "test_sql_copilot_trajectory.py::test_draft_repairs_syntax_without_consent_or_execution",
     "test_sql_frontend_parameters.py::test_query_service_preserves_actor_and_separates_parameters_from_telemetry",
-    "test_stage_broker_load.py::test_a_load_reads_and_needs_no_stage_write_access",
-    "test_stage_broker_load.py::test_backup_statements_need_accountadmin_before_any_stage_or_secret",
-    "test_stage_broker_load.py::test_create_repository_checks_stage_write_before_secrets",
-    "test_stage_broker_load.py::test_create_repository_output_and_audit_hide_location_and_credentials",
-    "test_stage_broker_load.py::test_load_errors_name_the_stage",
-    "test_stage_broker_load.py::test_load_runs_after_read_authorization_and_returns_only_stage_paths",
-    "test_stage_broker_load.py::test_load_without_read_access_is_refused_before_any_secret",
-    "test_stage_broker_load.py::test_repository_needs_a_context_that_may_write_to_stages",
-    "test_stage_broker_load.py::test_show_load_rows_name_stages_the_caller_may_read",
     "test_stage_catalog_visibility.py::test_stage_list_checks_each_schema_once",
     "test_stage_registration_boundary.py::test_scope_refusal_is_audited_before_any_registration",
-    "test_stage_unload.py::test_contexts_without_stage_export_refuse",
-    "test_stage_unload.py::test_read_access_alone_does_not_allow_an_unload",
-    "test_stage_unload.py::test_unload_runs_after_write_authorization_and_returns_only_stage_paths",
-    "test_stage_unload.py::test_unload_without_confirmation_asks_for_it",
-    "test_stage_unload.py::test_unload_without_stage_write_access_is_refused_before_secrets",
     "test_studio_accuracy_l0.py::test_every_expected_plan_is_valid_and_compiles",
     "test_studio_lifecycle_closure.py::test_governed_lifecycle_survives_objective_separation_replay_and_next_session",
     "test_studio_lifecycle_closure.py::test_same_turn_provider_uses_canonical_hypotheses_after_final_verification",
     "test_view_listing_repair.py::test_view_listing_repair_runs_read_only_as_the_user",
     "test_worker_roles.py::test_partial_startup_releases_opened_dependencies",
-    "test_worksheet_session_statements.py::test_default_clears_a_remembered_setting",
-    "test_worksheet_session_statements.py::test_failure_inside_a_transaction_rolls_back",
-    "test_worksheet_session_statements.py::test_null_clears_a_user_variable",
-    "test_worksheet_session_statements.py::test_open_transaction_at_end_of_run_is_rolled_back_and_reported",
-    "test_worksheet_session_statements.py::test_refusals_still_run_nothing",
-    "test_worksheet_session_statements.py::test_role_switch_clears_the_remembered_state",
-    "test_worksheet_session_statements.py::test_script_with_session_statement_runs_on_one_held_connection",
-    "test_worksheet_session_statements.py::test_script_without_session_statements_keeps_the_per_statement_path",
-    "test_worksheet_session_statements.py::test_settings_persist_to_the_next_run_of_the_same_worksheet_in_order",
-    "test_worksheet_session_statements.py::test_state_never_reaches_another_worksheet_user_session_or_role",
-    "test_worksheet_session_statements.py::test_statements_inside_a_transaction_reuse_the_prepared_session",
-    "test_worksheet_session_statements.py::test_stored_state_is_encrypted_and_holds_no_plain_values",
-    "test_worksheet_session_statements.py::test_tampered_state_is_dropped_not_applied",
-    "test_worksheet_session_statements.py::test_transaction_rollback_and_commit_run_in_one_session",
-    "test_worksheet_session_statements.py::test_undecryptable_state_is_discarded",
-    "test_worksheet_session_statements.py::test_user_variables_are_read_back_and_applied_next_run",
-    "test_worksheet_session_statements.py::test_variable_values_never_reach_audit",
-    "test_worksheet_session_statements.py::test_vertical_terminator_is_removed_and_marked",
+})
+
+#: Tests that still fail with the fake: expected failures.
+STILL_FAILING = frozenset({
+    "test_agent_rule_proposals.py::test_rule_preview_is_checked_by_the_engine_as_the_caller",
+    "test_agent_rule_proposals.py::test_rule_preview_runs_nothing_the_engine_does_not_confirm_as_a_read",
+    "test_agent_table_query.py::test_queries_outside_the_binding_never_run",
+    "test_agent_table_query.py::test_select_star_expands_only_to_bound_columns",
+    "test_assistant_role_switch.py::test_invalid_role_changes_remain_denied",
+    "test_assistant_stage_c.py::test_other_view_queries_keep_the_existing_execution_path",
+    "test_assistant_stage_c.py::test_show_views_returns_scoped_repair_without_engine_call",
+    "test_astro_sql_copilot.py::test_password_flag_cannot_bypass_admin_or_user_checks",
+    "test_catalog_connections.py::test_a_connection_in_use_cannot_be_dropped",
+    "test_catalog_connections.py::test_a_connection_of_a_retired_type_cannot_back_a_new_catalog",
+    "test_catalog_connections.py::test_a_write_credential_is_kept_apart_and_never_shown",
+    "test_catalog_connections.py::test_duplicate_connection_is_an_error_unless_if_not_exists",
+    "test_catalog_connections.py::test_engine_refusal_is_audited_and_nothing_is_recorded",
+    "test_catalog_connections.py::test_foreign_catalog_needs_entered_credentials",
+    "test_catalog_connections.py::test_foreign_catalog_runs_create_as_the_caller_and_records_its_connection",
+    "test_catalog_connections.py::test_managed_connection_never_shows_endpoint_reference_or_credentials",
+    "test_catalog_connections.py::test_non_admin_is_refused_and_audited_before_any_credential_is_read",
+    "test_catalog_connections.py::test_only_an_admin_sets_a_write_credential_and_only_where_writes_exist",
+    "test_catalog_connections.py::test_rest_create_takes_write_only_credentials_and_returns_no_secret",
+    "test_custom_sql_tools_trajectory.py::test_identifier_parameter_cannot_downgrade_stage_export_consent",
+    "test_engine_port.py::test_admin_delegates_to_the_existing_owners_and_counts_each_use",
+    "test_ml_engine_training_sql.py::TestNoCredentialMaterialEscapes.test_persistence_stores_the_redacted_form",
+    "test_ml_training_jobs.py::test_training_stays_local_without_the_worker_or_without_a_session",
+    "test_native_viz_semantic.py::test_create_keeps_semantic_io_outside_pg_and_persists_declared_grain",
+    "test_native_viz_semantic.py::test_model_revoked_during_inspection_discards_schema",
+    "test_native_viz_semantic.py::test_rebound_physical_source_requires_new_field_identity",
+    "test_native_viz_semantic.py::test_semantic_inspection_uses_existing_compiler_and_analyzer",
+    "test_native_viz_semantic.py::test_semantic_preview_revalidates_model_and_preserves_decimal",
+    "test_nova118_batch_predict_as_caller.py::TestPredictionSqlUsesCallerScope.test_allowed_statement_keeps_caller_context",
+    "test_nova118_batch_predict_as_caller.py::TestPredictionSqlUsesCallerScope.test_native_grant_is_rejected_before_extraction",
+    "test_nova_streams_skill.py::test_astro_loads_stream_playbook_without_mutation",
+    "test_pipes.py::test_engine_failure_is_redacted_before_exposure",
+    "test_pipes.py::test_every_pipe_operation_preserves_caller",
+    "test_pipes.py::test_http_routes_propagate_authenticated_session",
+    "test_pipes.py::test_invisible_pipe_does_not_query_file_metadata",
+    "test_query_active_role.py::test_use_role_inside_a_script_is_refused_before_anything_runs",
+    "test_query_create_task_interception.py::TestQualifiedTaskScopeThroughPipeline.test_audit_records_the_qualified_name",
+    "test_query_create_task_interception.py::TestQualifiedTaskScopeThroughPipeline.test_bare_name_falls_back_to_the_session_scope",
+    "test_query_create_task_interception.py::TestQualifiedTaskScopeThroughPipeline.test_qualified_name_sets_the_scope",
+    "test_query_create_task_interception.py::TestQualifiedTaskScopeThroughPipeline.test_qualified_parent_is_rejected_without_engine_call",
+    "test_query_create_task_interception.py::TestRawCreateTaskNeverReachesEngine.test_body_is_stored_verbatim",
+    "test_query_create_task_interception.py::TestRawCreateTaskNeverReachesEngine.test_create_task_is_not_sent_to_the_engine",
+    "test_query_create_task_interception.py::TestRawCreateTaskNeverReachesEngine.test_schedule_and_when_are_persisted",
+    "test_query_create_task_interception.py::TestValidationFailureIsReported.test_a_second_task_with_the_same_name_is_refused",
+    "test_query_create_task_interception.py::TestValidationFailureIsReported.test_a_task_without_a_database_is_refused",
+    "test_query_create_task_interception.py::TestValidationFailureIsReported.test_missing_engine_timezone_is_reported",
+    "test_query_create_task_interception.py::TestValidationFailureIsReported.test_out_of_order_clause_is_reported",
+    "test_query_create_task_interception.py::TestValidationFailureIsReported.test_unknown_overlap_policy_returns_an_error_without_engine_call",
+    "test_query_success_contract.py::TestFailureIsReportedAsFailure.test_failed_statement_is_marked_with_its_own_reason",
+    "test_semantic_latest_month.py::test_latest_month_runs_the_models_plan_with_the_governed_filter",
+    "test_semantic_latest_month.py::test_latest_month_trajectory_uses_consent_and_completes",
+    "test_semantic_llm_planner.py::test_a_period_total_is_not_split_by_month_unless_asked",
+    "test_semantic_quality_lab.py::test_quality_lab_flags_a_metric_rule_change",
+    "test_semantic_quality_lab.py::test_quality_lab_scopes_view_version_and_queries_to_owner",
+    "test_semantic_retry_and_data_anchor.py::test_a_failed_turn_plan_is_planned_again_from_the_rewrite",
+    "test_semantic_view_canonical.py::test_verified_query_save_creates_new_draft_without_mutating_active",
+    "test_semantic_view_migration.py::test_a_validated_legacy_draft_is_published_on_rerun",
+    "test_semantic_view_migration.py::test_invalid_legacy_verified_query_remains_draft_for_review",
+    "test_semantic_view_migration.py::test_malformed_legacy_vqr_blocks_import_without_dropping_row",
+    "test_semantic_view_migration.py::test_migration_preserves_private_identity_vqr_and_is_idempotent",
+    "test_semantic_view_migration.py::test_native_import_defers_verified_models_before_any_write",
+    "test_semantic_view_regression.py::test_semantic_regression_ignores_row_order_when_results_match",
+    "test_sql_copilot_trajectory.py::test_draft_repairs_syntax_without_consent_or_execution",
+    "test_sql_frontend_parameters.py::test_query_service_preserves_actor_and_separates_parameters_from_telemetry",
+    "test_stage_catalog_visibility.py::test_stage_list_checks_each_schema_once",
+    "test_stage_registration_boundary.py::test_scope_refusal_is_audited_before_any_registration",
+    "test_studio_accuracy_l0.py::test_every_expected_plan_is_valid_and_compiles",
+    "test_view_listing_repair.py::test_view_listing_repair_runs_read_only_as_the_user",
+    "test_worker_roles.py::test_partial_startup_releases_opened_dependencies",
 })
 
 

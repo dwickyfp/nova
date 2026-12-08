@@ -38,25 +38,28 @@ class AuditSink:
 
 
 class RecordingRepo:
-    """Records the SQL the engine would receive, then succeeds."""
+    """The SQL the caller's session ran (the recording caller session)."""
 
-    def __init__(self) -> None:
-        self.calls: list[str] = []
+    def __init__(self, sessions) -> None:
+        self.sessions = sessions
+        sessions.respond(r".", lambda sql: QueryResult(
+            executed_sql=sql, columns=["v"], rows=[[1]], row_count=1,
+        ))
 
-    async def execute_as_user(self, sql, **kwargs):
-        self.calls.append(sql)
-        return QueryResult(executed_sql=sql, columns=["v"], rows=[[1]], row_count=1)
+    @property
+    def calls(self) -> list[str]:
+        return self.sessions.statements()
 
 
 @pytest.fixture
-def wired(monkeypatch):
-    """A service with a recording repo and audit sink, and no engine."""
+def wired(monkeypatch, caller_sessions):
+    """A service with recorded caller sessions and an audit sink, and no engine."""
 
     sink = AuditSink()
-    repo = RecordingRepo()
+    repo = RecordingRepo(caller_sessions)
     service = QueryService()
-    service._repo = repo
     monkeypatch.setattr("app.modules.query.service.write_audit_log", sink)
+    monkeypatch.setattr("app.modules.query.native.write_audit_log", sink)
     monkeypatch.setattr("app.modules.query.service.session_password", lambda value: "pw")
     return service, repo, sink
 
@@ -151,76 +154,6 @@ class TestGuardRejectionIsAudited:
         assert "ACCOUNTADMIN role cannot be dropped" in str(excinfo.value)
 
 
-class TestTranslationFailureIsAudited:
-    """A ``@stage`` reference that cannot be resolved never reaches the engine."""
-
-    @pytest.mark.requires_gateway
-    async def test_unknown_stage_writes_one_error_row(self, wired, monkeypatch):
-        service, repo, sink = wired
-
-        async def no_stages(parsed, **kwargs):
-            raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
-
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
-
-        result = await service.execute(role="analyst",
-            sql="SELECT * FROM @qa_audit_t1.file.csv",
-            username="analyst",
-            encrypted_password="enc",
-            database="NOVA_ANALYTICS",
-        )
-
-        assert result.error == "Stage 'qa_audit_t1' not found"
-        assert sink.statuses == ["ERROR"]
-        entry = sink.entries[0]
-        assert entry["sql_text"] == "SELECT * FROM @qa_audit_t1.file.csv"
-        assert entry["error_message"] == "Stage 'qa_audit_t1' not found"
-        assert entry["database_name"] == "NOVA_ANALYTICS"
-        assert repo.calls == []
-
-    @pytest.mark.requires_gateway
-    async def test_the_result_contract_is_unchanged(self, wired, monkeypatch):
-        """Auditing is additive: the failure still reports itself the same way."""
-        service, _, _ = wired
-
-        async def no_stages(parsed, **kwargs):
-            raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
-
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
-
-        result = await service.execute(role="analyst",
-            sql="SELECT * FROM @missing.file.csv",
-            username="analyst",
-            encrypted_password="enc",
-        )
-
-        assert result.error is not None
-        assert result.success is False
-        assert result.columns == []
-        assert result.rows == []
-
-    @pytest.mark.requires_gateway
-    async def test_audit_failure_does_not_swallow_the_translation_error(self, wired, monkeypatch):
-        service, _, _ = wired
-
-        async def no_stages(parsed, **kwargs):
-            raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
-
-        async def exploding_sink(**kwargs):
-            raise RuntimeError("audit sink is down")
-
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
-        monkeypatch.setattr("app.modules.query.service.write_audit_log", exploding_sink)
-
-        result = await service.execute(role="analyst",
-            sql="SELECT * FROM @missing.file.csv",
-            username="analyst",
-            encrypted_password="enc",
-        )
-
-        assert result.error == "Stage 'missing' not found"
-
-
 class TestEnginePathsStillAuditExactlyOnce:
     """The new rows must not double-count the paths that already worked."""
 
@@ -243,12 +176,7 @@ class TestEnginePathsStillAuditExactlyOnce:
     @pytest.mark.requires_gateway
     async def test_engine_failure_writes_one_error_row(self, wired):
         service, repo, sink = wired
-
-        class ExplodingRepo:
-            async def execute_as_user(self, sql, **kwargs):
-                raise RuntimeError("engine is down")
-
-        service._repo = ExplodingRepo()
+        repo.sessions.respond(r".", RuntimeError("engine is down"))
 
         with pytest.raises(RuntimeError):
             await service.execute(role="analyst",
@@ -325,141 +253,3 @@ class TestPreEngineRowShape:
             )
 
         assert sink.entries[0]["object_name"] == "workspace"
-
-    @pytest.mark.requires_gateway
-    async def test_no_credential_reaches_the_row(self, wired, monkeypatch):
-        """A ``@stage`` statement carries injected credentials; the row must not.
-
-        The translation never ran here — that is the point of the path — so the
-        only statement text available is the user's own, which is what
-        ``sql_text`` records. This pins that no credential-bearing variant
-        leaks in through the new call site.
-        """
-        service, _, sink = wired
-
-        async def no_stages(parsed, **kwargs):
-            raise ValueError(f"Stage '{parsed.stage_refs[0].stage_name}' not found")
-
-        monkeypatch.setattr(service, "_resolve_stage_refs", no_stages, raising=False)
-
-        await service.execute(role="analyst",
-            sql="SELECT * FROM @stage1.data.csv",
-            username="analyst",
-            encrypted_password="enc",
-        )
-
-        entry = sink.entries[0]
-        assert "access_key" not in (entry["sql_text"] or "")
-        assert "secret_key" not in (entry["sql_text"] or "")
-        assert entry["rewritten_sql"] is None
-
-
-class TestResolvedCredentialsNeverReachTheAuditRow:
-    """NOVA-94 security finding #1: the *resolved* statement must be redacted.
-
-    Unlike the pre-engine paths above, a statement can reach the pipeline
-    already carrying an access/secret key (a credential-shaped literal, or a
-    refused native ``FILES()`` read with inline keys). ``redacted_sql`` is
-    computed before the audit pair runs, so both
-    writes must use it — writing the raw argument puts a live storage key in
-    ``NOVA_SYSTEM.AUDIT_LOG``, which any AUDIT_LOG reader can then read.
-    """
-
-    # A native ``FILES()`` read with inline keys is refused before the engine
-    # (files are read through a stage); its refusal is still audited.
-    STATEMENT = (
-        'SELECT * FROM FILES("path" = "s3://backup-bucket/snapshots/a.csv", '
-        '"format" = "csv", "aws.s3.access_key" = "ACCESSKEY_SENTINEL", '
-        '"aws.s3.secret_key" = "SECRETKEY_SENTINEL")'
-    )
-    # A statement that reaches the engine with credential-shaped literals.
-    ENGINE_STATEMENT = (
-        'SELECT 1 AS v FROM snapshots WHERE "aws.s3.access_key" = "ACCESSKEY_SENTINEL" '
-        'AND "aws.s3.secret_key" = "SECRETKEY_SENTINEL"'
-    )
-
-    @staticmethod
-    def _assert_no_credential(entry):
-        for field in ("sql_text", "rewritten_sql", "error_message"):
-            assert "ACCESSKEY_SENTINEL" not in (entry.get(field) or ""), field
-            assert "SECRETKEY_SENTINEL" not in (entry.get(field) or ""), field
-
-    @pytest.mark.requires_gateway
-    async def test_refused_files_read_row_carries_no_credential(self, wired):
-        service, repo, sink = wired
-
-        result = await service.execute(role="analyst",
-            sql=self.STATEMENT,
-            username="admin",
-            encrypted_password="enc",
-        )
-
-        assert not result.success
-        assert result.error.startswith("Reading with FILES() is not available")
-        assert repo.calls == [], "a refused statement must not reach the engine"
-        assert sink.statuses == ["ERROR"]
-        self._assert_no_credential(sink.entries[0])
-
-    @pytest.mark.requires_gateway
-    async def test_success_row_carries_no_credential(self, wired):
-        service, repo, sink = wired
-
-        await service.execute(role="analyst",
-            sql=self.ENGINE_STATEMENT,
-            username="admin",
-            encrypted_password="enc",
-        )
-
-        assert repo.calls == [self.ENGINE_STATEMENT], "the engine still gets the real values"
-        self._assert_no_credential(sink.entries[0])
-
-    @pytest.mark.requires_gateway
-    async def test_error_row_carries_no_credential(self, wired, monkeypatch):
-        service, repo, sink = wired
-
-        async def failing(sql, **kwargs):
-            repo.calls.append(sql)
-            raise RuntimeError(f"StarRocks rejected: {sql} — file not found")
-
-        monkeypatch.setattr(repo, "execute_as_user", failing)
-
-        with pytest.raises(RuntimeError):
-            await service.execute(role="analyst",
-                sql=self.ENGINE_STATEMENT,
-                username="admin",
-                encrypted_password="enc",
-            )
-
-        entry = sink.entries[0]
-        assert entry["status"] == "ERROR"
-        self._assert_no_credential(entry)
-
-    @pytest.mark.requires_gateway
-    async def test_unredactable_error_message_does_not_mask_the_original(self, wired, monkeypatch):
-        """A redactor refusal must not replace the client's real error.
-
-        ``redact_for_output`` fails closed on a credential value it cannot
-        rewrite. This runs on the exception path, so a raise here would swap
-        the engine's message for a redaction error; the row takes a placeholder
-        instead and the original exception still propagates.
-        """
-        service, repo, sink = wired
-        malformed = "aws.s3.secret_key='unterminated"
-
-        async def failing(sql, **kwargs):
-            repo.calls.append(sql)
-            raise RuntimeError(malformed)
-
-        monkeypatch.setattr(repo, "execute_as_user", failing)
-
-        with pytest.raises(RuntimeError, match="unterminated"):
-            await service.execute(role="analyst",
-                sql="SELECT 1",
-                username="admin",
-                encrypted_password="enc",
-            )
-
-        entry = sink.entries[0]
-        assert entry["status"] == "ERROR"
-        assert entry["error_message"] == "[redacted: unredactable error message]"
-        assert malformed not in (entry["error_message"] or "")

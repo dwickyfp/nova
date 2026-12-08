@@ -376,13 +376,12 @@ class TestValidationFailureIsReported:
 
 class TestNonTaskStatementsAreUnaffected:
     @pytest.mark.requires_gateway
-    async def test_native_submit_task_never_reaches_the_engine(self, wired):
-        """SUBMIT TASK is a LakeSpace task run under the caller's sign-in and role.
+    async def test_native_submit_task_never_reaches_the_engine(self, wired, caller_sessions):
+        """SUBMIT TASK is not a LakeSpace statement: the engine's analysis refuses it.
 
-        Without a LakeSpace session (a MySQL client) its run could never start, so
-        nothing is saved and the engine never receives the statement.
+        Nothing is saved and nothing runs.
         """
-        service, engine, tasks, _ = wired
+        service, _engine, tasks, _ = wired
         result = await service.execute(
             sql="SUBMIT TASK x AS INSERT INTO t SELECT 1",
             username="alice",
@@ -392,13 +391,13 @@ class TestNonTaskStatementsAreUnaffected:
             schema="default",
         )
         assert not result.success
-        assert "LakeSpace sign-in" in (result.error or "")
-        assert not engine.calls, "the engine must not receive SUBMIT TASK"
-        assert tasks.tasks == {}, "SUBMIT TASK without a session must not save a task"
+        assert "not a LakeSpace statement" in (result.error or "")
+        assert caller_sessions.statements() == [], "nothing may run SUBMIT TASK"
+        assert tasks.tasks == {}, "SUBMIT TASK must not save a task"
 
     @pytest.mark.requires_gateway
-    async def test_plain_select_still_goes_to_the_engine(self, wired):
-        service, engine, tasks, _ = wired
+    async def test_plain_select_still_goes_to_the_engine(self, wired, caller_sessions):
+        service, _engine, tasks, _ = wired
         result = await service.execute(
             sql="SELECT cron, finalize FROM t",
             username="alice",
@@ -408,5 +407,5 @@ class TestNonTaskStatementsAreUnaffected:
             schema="default",
         )
         assert result.success
-        assert engine.calls
+        assert caller_sessions.statements() == ["SELECT cron, finalize FROM t"]
         assert tasks.tasks == {}
