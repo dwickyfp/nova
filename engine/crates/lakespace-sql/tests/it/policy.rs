@@ -1057,6 +1057,27 @@ fn the_owner_in_the_policy_store_reads_its_table_under_its_policies() {
     assert!(owners.asked.lock().unwrap().is_empty());
 }
 
+/// A listing shows what a read allows: the owner of a table in the policy
+/// store sees it in `SHOW TABLES` and `information_schema.tables` with no
+/// grant (the role that created it), and a role neither granted nor owning
+/// it does not.
+#[test]
+fn the_owner_in_the_policy_store_lists_its_table() {
+    let provider: Arc<dyn PolicyProvider> = Arc::new(StoreOwned(Arc::new(StoreOwners::default())));
+    let names = |role: &str, sql: &str| -> Vec<String> {
+        execute_with(provider.clone(), role, sql)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.split('|').next().unwrap_or_default().to_owned())
+            .collect()
+    };
+    for sql in ["SHOW TABLES", "SELECT name FROM information_schema.tables"] {
+        assert!(names("builder", sql).contains(&"emp".to_owned()), "{sql}");
+        assert!(names("reader", sql).contains(&"emp".to_owned()), "{sql}");
+        assert!(!names("stranger", sql).contains(&"emp".to_owned()), "{sql}");
+    }
+}
+
 /// [`StoreOwned`] whose store holds no `SELECT` and answers whether the
 /// owner has `USAGE` on the table's database and schema: the gateway's
 /// store-only mode, where no governance script holds that `USAGE`.

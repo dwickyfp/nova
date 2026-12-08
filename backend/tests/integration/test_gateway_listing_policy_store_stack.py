@@ -5,7 +5,8 @@ disposable PG17 metadata fixture. A table created through SQL is listed by
 ``SHOW SCHEMAS``, ``SHOW TABLES`` and Flight SQL ``GetTables`` for a role
 that may read it, and by none of them for a role that may not. A role with
 no ``USAGE`` on the database sees neither the database (``SHOW DATABASES``,
-``GetCatalogs``) nor its schema (``GetDbSchemas``). Before the
+``GetCatalogs``) nor its schema (``GetDbSchemas``). The role that created
+a table lists it with no grant, as its owner reads it. Before the
 fix, a listing kept only tables the gateway configuration granted, and with
 the policy store the configuration grants nothing, so every listing was
 empty while reads by name worked.
@@ -161,3 +162,68 @@ async def test_show_and_get_tables_list_a_table_created_through_sql(
         assert not {s for s in db_schemas(stranger, stranger_role)
                     if s.startswith(database + ".")}
         assert table not in listed_by_flight(stranger, stranger_role)
+
+
+async def test_the_creator_lists_its_table_with_no_grant(
+    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    """The role that creates a schema and a table owns them in the policy
+    store, and an owner reads its table with no grant, so ``SHOW TABLES``,
+    ``information_schema.tables`` and ``GetTables`` list it for that role
+    (smoke test, 7 December) and for no role without a grant."""
+    suffix = uuid4().hex[:12]
+    database, space, orders = f"own_{suffix}", f"s_{suffix}", f"orders_{suffix}"
+    table = f"{database}.{space}.{orders}"
+    builder_role, outsider_role = f"builder_{suffix[:8]}", f"outsider_{suffix[:8]}"
+    builder, outsider = f"bld_{suffix[:8]}", f"out_{suffix[:8]}"
+
+    await seed.roles(store, builder_role, outsider_role)
+    await seed.user(store, builder, [builder_role])
+    await seed.user(store, outsider, [outsider_role])
+    config = await _config(store, database)
+    await seed.on_database(store, database, builder_role, "USAGE", "CREATE SCHEMA")
+    await seed.on_database(store, database, outsider_role, "USAGE")
+
+    async with AsyncExitStack() as cleanup:
+        address = cleanup.enter_context(
+            running_gateway(config, tmp_path, tmp_path / "audit.log")
+        )
+        client = GatewayClient("grpc://" + address, timeout_seconds=30)
+        engine = LakeSpaceEngine(GatewayClient("grpc://" + address, timeout_seconds=30), KEY)
+        monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
+        cleanup.callback(client.close)
+        cleanup.callback(engine._client.close)
+
+        as_builder = m._gateway(
+            SecurityContext(builder, builder_role, session_id="login-" + builder))
+        await as_builder(f"CREATE SCHEMA {database}.{space}")
+        await as_builder(f"CREATE TABLE {table} (id BIGINT NOT NULL)")
+        cleanup.push_async_callback(as_builder, f"DROP TABLE {table}")
+
+        def listed_by_flight(principal: str, role: str) -> set[str]:
+            assertion = sign_assertion(KEY, principal=principal, role=role,
+                                       security_context_version=1, session=uuid4().hex)
+            with client.open_session(assertion) as session:
+                return {f"{t.database}.{t.schema}.{t.name}"
+                        for t in session.tables(database=database)}
+
+        async def in_information_schema(run: Any) -> bool:
+            rows = await run(f"SELECT name FROM {database}.information_schema.tables "
+                             f"WHERE schema_name = '{space}'")
+            return orders in _names(rows)
+
+        async def lists(run: Any, principal: str, role: str) -> bool:
+            tables = _names(await run(f"SHOW TABLES IN SCHEMA {database}.{space}"))
+            return (orders in tables and await in_information_schema(run)
+                    and table in listed_by_flight(principal, role))
+
+        # No GRANT SELECT is issued: ownership alone lists the table once the
+        # store's owner of the new table reaches the gateway's snapshot.
+        await _until(lambda: lists(as_builder, builder, builder_role),
+                     "the creator's listings show its table")
+
+        as_outsider = m._gateway(
+            SecurityContext(outsider, outsider_role, session_id="login-" + outsider))
+        assert orders not in _names(await as_outsider(f"SHOW TABLES IN DATABASE {database}"))
+        assert not await in_information_schema(as_outsider)
+        assert table not in listed_by_flight(outsider, outsider_role)
