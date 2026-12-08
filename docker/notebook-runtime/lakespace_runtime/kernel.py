@@ -77,6 +77,8 @@ class _State:
         self.nova_error: str | None = None
         #: LakeSpace catalogs attached to the connection: name, alias, type, attached, error.
         self.catalogs: list[dict[str, Any]] = []
+        #: Whether LakeSpace's tables are also attached read-only as ``nova``.
+        self.legacy_alias = False
         #: How long a write request waits for LakeSpace (the cell timeout).
         self.request_timeout = 300.0
         self.original_publish = None
@@ -137,23 +139,35 @@ def _tls_options(credential: dict[str, Any]) -> str:
     return f"SSL_MODE 'verify_ca', SSL_CA {_sql_literal(path)}"
 
 
+#: The name LakeSpace's own tables are attached under in the kernel.
+LAKESPACE_ALIAS = "lakespace"
+#: The earlier name, attached read-only so notebooks saved before still run.
+LEGACY_ALIAS = "nova"
+
+
 def _alias(name: str) -> str:
-    return "nova" if name == "default_catalog" else name
+    return LAKESPACE_ALIAS if name == "default_catalog" else name
 
 
 def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> None:
     """(Re)attach every catalog the role sees through the governed proxy.
 
-    Each catalog is its own attach (``nova`` for LakeSpace's tables, then each
-    external catalog under its LakeSpace name), selected at login with the
+    Each catalog is its own attach (``lakespace`` for LakeSpace's tables, then
+    each external catalog under its LakeSpace name), selected at login with the
     handshake database ``<catalog>.``. A catalog that fails to attach is
-    reported and skipped; ``nova`` failing means LakeSpace data is unavailable.
+    reported and skipped; ``lakespace`` failing means LakeSpace data is
+    unavailable. LakeSpace's tables are also attached read-only under the
+    earlier name, so notebooks saved before the rename still read them.
     """
     catalogs = credential.get("catalogs") or [{"name": "default_catalog", "type": "Internal"}]
     attached = {row[0] for row in _exec(con, "SELECT database_name FROM duckdb_databases()")}
-    for previous in _STATE.catalogs:
-        if previous["alias"] in attached:
-            _exec(con, f'DETACH "{previous["alias"]}"')
+    previous_aliases = [item["alias"] for item in _STATE.catalogs]
+    if _STATE.legacy_alias:
+        previous_aliases.append(LEGACY_ALIAS)
+    for alias in previous_aliases:
+        if alias in attached:
+            _exec(con, f'DETACH "{alias}"')
+    _STATE.legacy_alias = False
     states: list[dict[str, Any]] = []
     tls = _tls_options(credential)
     for index, catalog in enumerate(catalogs):
@@ -178,6 +192,17 @@ def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> 
             )
             _exec(con, f'ATTACH \'\' AS "{alias}" (TYPE mysql, SECRET __nova_secret_{index})')
             item["attached"] = True
+            if name == "default_catalog" and not any(
+                str(other.get("name")) == LEGACY_ALIAS for other in catalogs
+            ):
+                # A saved notebook's earlier name; lakespace works without it.
+                with contextlib.suppress(Exception):
+                    _exec(
+                        con,
+                        f'ATTACH \'\' AS "{LEGACY_ALIAS}" '
+                        f"(TYPE mysql, SECRET __nova_secret_{index}, READ_ONLY)",
+                    )
+                    _STATE.legacy_alias = True
         except Exception as exc:  # noqa: BLE001 - one catalog failing leaves the rest
             item["error"] = _clean_error(exc)
             if name == "default_catalog":
@@ -381,7 +406,7 @@ def _install_render_hook() -> None:
 
 
 def bootstrap(config_json: str) -> Payload:
-    """Prepare the kernel: DuckDB as ``db`` and the default, ``nova`` attached.
+    """Prepare the kernel: DuckDB as ``db`` and the default, ``lakespace`` attached.
 
     ``config_json`` holds limits and, when LakeSpace data is available, the path of
     a one-time credential file the worker wrote for this call.
@@ -444,7 +469,7 @@ def bootstrap(config_json: str) -> Payload:
         try:
             _attach_nova(con, credential)
             # Ask LakeSpace alone: listing schemas here would read every catalog.
-            _exec(con, "SELECT * FROM mysql_query('nova', 'SELECT 1')")
+            _exec(con, "SELECT * FROM mysql_query('lakespace', 'SELECT 1')")
             nova = {"attached": True}
         except Exception as exc:  # noqa: BLE001 - reported, not raised
             _STATE.nova_attached = False
@@ -464,7 +489,7 @@ def bootstrap(config_json: str) -> Payload:
 
 
 def rotate(config_json: str) -> Payload:
-    """Re-attach ``nova`` with a fresh credential (renewal or role change)."""
+    """Re-attach ``lakespace`` with a fresh credential (renewal or role change)."""
     config = json.loads(config_json)
     credential = _read_credential(config.get("credential_path"))
     if _STATE.con is None or credential is None:
@@ -498,7 +523,7 @@ def _use_database(database: Any) -> None:
         and _DATABASE_NAME.fullmatch(database)
         and _STATE.nova_attached
     ):
-        path = f"memory.main,nova.{database}"
+        path = f"memory.main,{LAKESPACE_ALIAS}.{database}"
     try:
         _exec(con, f"SET search_path = {_sql_literal(path)}")
     except duckdb.Error:
@@ -587,7 +612,7 @@ def _statement_types(sql: str) -> list[str]:
 def run_sql(payload_json: str) -> Payload:
     """Run one SQL cell in this kernel's DuckDB connection.
 
-    ``engine`` ``duckdb`` runs the cell in DuckDB (``nova.*`` tables are read
+    ``engine`` ``duckdb`` runs the cell in DuckDB (``lakespace.*`` tables are read
     through the governed proxy with filter pushdown; ``{{name}}`` references
     resolve to kernel values). ``engine`` ``nova`` sends the whole statement to
     LakeSpace (full pushdown, LakeSpace SQL such as ``@stage``), read-only, as the user.
@@ -619,12 +644,12 @@ def run_sql(payload_json: str) -> Payload:
                 # mysql_query returns rows; a change has to go another way.
                 raise ValueError(
                     "A LakeSpace SQL cell runs a query (SELECT, WITH, SHOW or DESCRIBE). To "
-                    "change data, write SQL on nova.<schema>.<table> in a SQL cell, or "
+                    "change data, write SQL on lakespace.<schema>.<table> in a SQL cell, or "
                     "use con.write(...) / con.merge_into(...)."
                 )
-            relation = con.sql("SELECT * FROM mysql_query('nova', ?)", params=[text])
+            relation = con.sql("SELECT * FROM mysql_query('lakespace', ?)", params=[text])
             head = con.sql(
-                "SELECT * FROM mysql_query('nova', ?)", params=[_nova_preview(text, limit)]
+                "SELECT * FROM mysql_query('lakespace', ?)", params=[_nova_preview(text, limit)]
             )
             result = _named_result(
                 con, shell, relation, head, name=name, limit=limit, origin="nova"
@@ -688,11 +713,14 @@ def nova_sql_candidate(sql: str) -> str | None:
 
     Dataviz re-runs a result in LakeSpace, so a SQL cell qualifies only when every
     table it reads is in an attached LakeSpace catalog. The catalog names are
-    already LakeSpace's except ``nova`` (LakeSpace's own tables), which becomes
+    already LakeSpace's except ``lakespace`` (LakeSpace's own tables, also
+    read as ``nova`` in notebooks saved before the rename), which becomes
     ``default_catalog``; strings and comments are left alone. The worker then
     checks the statement in LakeSpace before anything relies on it.
     """
     aliases = {item["alias"]: item["name"] for item in _STATE.catalogs if item.get("attached")}
+    if _STATE.legacy_alias:
+        aliases[LEGACY_ALIAS] = "default_catalog"
     try:
         names = duckdb.get_table_names(sql, qualified=True)
         tokens = duckdb.tokenize(sql)

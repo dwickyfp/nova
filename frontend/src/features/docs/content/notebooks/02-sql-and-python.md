@@ -34,8 +34,8 @@ name refers to live runtime state, so rerun the SQL cell after a restart.
 ## Query LakeSpace data
 
 SQL cells run in DuckDB inside the notebook. They can also read LakeSpace tables:
-your LakeSpace databases appear under the catalog name `nova`, so write
-`nova.<database>.<table>`. You see only data your active role can read.
+your LakeSpace databases appear under the catalog name `lakespace`, so write
+`lakespace.<database>.<table>`. You see only data your active role can read.
 
 After you create the example table from
 [Query and change LakeSpace data with lakespace](/docs/notebooks/lakespace) and insert
@@ -43,11 +43,11 @@ its first two rows, this SQL cell returns `id` 1 with `amount` 100 and `id` 2
 with `amount` 200:
 
 ```sql
-SELECT * FROM nova.notebook_examples.orders
+SELECT * FROM lakespace.notebook_examples.orders
 ```
 
 The output says **Computed in DuckDB**. To run a query with LakeSpace's own SQL
-syntax, use DuckDB's `mysql_query('nova', ...)`, as described on that page.
+syntax, use DuckDB's `mysql_query('lakespace', ...)`, as described on that page.
 Use the SQL worksheet for database creation and administration.
 
 ## Display a chart

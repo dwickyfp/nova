@@ -7,8 +7,10 @@ the credential the worker would send, then prints the rows tab-separated with
 ``NULL`` for a null, like ``mysql --batch``. Any failure prints the error the
 way the runtime reports it and exits 2.
 
-Usage: sandbox_probe.py <runtime dir> <sql>; the credential is JSON in the
-``PROBE_CREDENTIAL`` environment variable.
+Usage: sandbox_probe.py <runtime dir> <sql> [alias]; the credential is JSON in
+the ``PROBE_CREDENTIAL`` environment variable. ``alias`` is the attached name
+the query goes through: ``lakespace`` (the default) or the earlier, read-only
+``nova`` that notebooks saved before the rename use.
 """
 
 import json
@@ -18,6 +20,7 @@ import sys
 
 def main() -> int:
     runtime, sql = sys.argv[1], sys.argv[2]
+    alias = sys.argv[3] if len(sys.argv) > 3 else "lakespace"
     sys.path.insert(0, runtime)
     import duckdb
     from lakespace_runtime import kernel
@@ -34,8 +37,10 @@ def main() -> int:
     try:
         con.load_extension("mysql")
         kernel._attach_nova(con, json.loads(os.environ["PROBE_CREDENTIAL"]))
+        if alias == kernel.LEGACY_ALIAS and not kernel._STATE.legacy_alias:
+            raise RuntimeError(f"{alias} is not attached")
         literal = "'" + sql.replace("'", "''") + "'"
-        rows = con.execute(f"SELECT * FROM mysql_query('nova', {literal})").fetchall()
+        rows = con.execute(f"SELECT * FROM mysql_query('{alias}', {literal})").fetchall()
     except Exception as exc:  # noqa: BLE001 - the test reads the message
         print(f"ERROR {kernel._clean_error(exc)}")  # as the runtime reports it
         return 2

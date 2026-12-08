@@ -23,7 +23,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
                                                     │ one container per active runtime
                                                     ▼
           lakespace-notebook-runtime: Jupyter kernel + execd + lakespace_runtime (+ egress sidecar)
-      con = lakespace ── ATTACH nova, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
+      con = lakespace ── ATTACH lakespace, pg_shop, sf_… (TYPE mysql) ──► MySQL proxy :4406
                          one attach per catalog, notebook data token, as the user's role
       con.write / merge_into / put ── request file + stderr marker ──► worker (as the user)
                          LakeSpace: QueryService · stage: stage service · Postgres/Snowflake: write-back
@@ -69,7 +69,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
   its own kernel's memory — the token is the user's own, read-only identity,
   which is why enforcement lives in the proxy and Ranger, not in the kernel.
 - **Role changes.** Before each run the worker compares the run's session and
-  role with the runtime's token and re-attaches `nova` when they differ or the
+  role with the runtime's token and re-attaches `lakespace` when they differ or the
   token passed half its lifetime.
 - **Network.** Sandboxes run with egress deny-by-default (`dns+nft`): only the
   proxy's IP and port are open; the package index is opened for the duration of
@@ -124,13 +124,15 @@ the shared workspaces they own or that are shared with one of their roles.
 - **Attaches.** At runtime start the worker lists the catalogs the role sees
   (`SHOW CATALOGS` as the user) and checks each external one
   (`SHOW DATABASES FROM <catalog>`, 20 s). The kernel attaches every catalog
-  that answers, under its LakeSpace name (`nova` for `default_catalog`), each with
+  that answers, under its LakeSpace name (`lakespace` for `default_catalog`), each with
   the handshake database `<catalog>.`. A catalog that does not answer is
   listed in `con.catalogs()` with its error and not attached: DuckDB reads
   every attached catalog's schemas when it lists any, so one broken catalog
-  would otherwise break them all.
+  would otherwise break them all. LakeSpace's tables are also attached
+  read-only as `nova`, the name before R7d, so saved notebooks that read
+  `nova.<database>.<table>` keep running; R8 decides when that name goes.
 - **LakeSpace tables.** Plain DuckDB SQL writes through the attach
-  (`INSERT INTO nova.db.t …`, `CREATE TABLE nova.db.t AS …`). `con.write` and
+  (`INSERT INTO lakespace.db.t …`, `CREATE TABLE lakespace.db.t AS …`). `con.write` and
   `con.merge_into` hand larger data to the worker, which writes it as the user
   through QueryService: batched `INSERT` / `INSERT OVERWRITE`, and LakeSpace's
   `MERGE INTO` (primary-key tables) with a literal source, values rendered by
@@ -230,7 +232,7 @@ DuckDB's `mysql` scanner needed these proxy changes:
 
 A worked example, `docs/examples/lakespace-tour.ipynb`, reads LakeSpace, Postgres
 and Snowflake in one notebook, unions and aggregates them, upserts the result
-into a LakeSpace primary-key table (created with `CALL mysql_execute('nova', ...)`)
+into a LakeSpace primary-key table (created with `CALL mysql_execute('lakespace', ...)`)
 and a Postgres table, and checks both match. Upserting again updates the same
 rows.
 
@@ -243,8 +245,8 @@ rows.
   adds a package only after approval each time.
 - **Add to Dataviz** is offered for a SQL cell that reads only attached LakeSpace
   catalogs (no local files, Python values or `{{refs}}`). The kernel lists the
-  tables the query reads (`duckdb.get_table_names`), rewrites the `nova`
-  qualifier to `default_catalog` with DuckDB's tokenizer, and the worker checks
+  tables the query reads (`duckdb.get_table_names`), rewrites the `lakespace`
+  qualifier (or the earlier `nova`) to `default_catalog` with DuckDB's tokenizer, and the worker checks
   the statement in LakeSpace as the user (`SELECT * FROM (…) LIMIT 0`); only then
   does the table carry `nova_sql`. The Dataviz resolver (`thread_id`
   `notebook:<id>`) uses it when the cell is unchanged since the run and the
@@ -295,5 +297,5 @@ runtime says runtimes are not set up.
   matplotlib), server-side filter/sort over a live result, real-time
   co-editing, an approval workflow for packages outside the allowlist,
   standalone `python main.py` bootstrap.
-- External catalogs are reached through LakeSpace-engine SQL; the DuckDB `nova`
+- External catalogs are reached through LakeSpace-engine SQL; the DuckDB `lakespace`
   attach lists the default catalog.
