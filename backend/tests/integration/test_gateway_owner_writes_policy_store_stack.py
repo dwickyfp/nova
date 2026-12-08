@@ -99,6 +99,8 @@ async def test_an_owner_writes_tracks_and_loads_its_own_objects(
         assert [r["id"] for r in changes] == [4]
         assert {str(r["name"]) for r in await _step(
             own, f"SHOW STREAMS IN SCHEMA {schema}")} == {"orders_changes"}
+        # The creator owns the stream in the store and drops it without a grant.
+        await _step(own, f"DROP STREAM {stream}")
 
         # A pipe from an owned stage into the owned table: its creator
         # operates and drops it with no grant on the pipe.
