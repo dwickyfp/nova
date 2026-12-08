@@ -10,49 +10,54 @@ umask 077
 
 # The engine's database: roles, schema and migrations. SQL goes to psql on
 # stdin (never in arguments), so the passwords stay out of process lists.
+# LAKESPACE_ENGINE_DB_NAME gives a branch its own copy of the database.
+db="${LAKESPACE_ENGINE_DB_NAME:-lakespace_engine}"
+case $db in *[!a-z0-9_]*|'') echo "LAKESPACE_ENGINE_DB_NAME must be a lowercase name" >&2; exit 1 ;; esac
 psql_as() { docker compose exec -T catalog-db psql -q -v ON_ERROR_STOP=1 -U "$1" -d "$2"; }
 psql_as catalog_admin polaris <<SQL
-SELECT 'CREATE ROLE nova_engine_owner LOGIN'
-  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nova_engine_owner') \gexec
-SELECT 'CREATE ROLE nova_engine_app LOGIN'
-  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nova_engine_app') \gexec
-ALTER ROLE nova_engine_owner PASSWORD '$LAKESPACE_ENGINE_DB_OWNER_PASSWORD';
-ALTER ROLE nova_engine_app PASSWORD '$LAKESPACE_ENGINE_DB_APP_PASSWORD';
-SELECT 'CREATE DATABASE nova_engine OWNER nova_engine_owner'
-  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'nova_engine') \gexec
-REVOKE ALL ON DATABASE nova_engine FROM PUBLIC;
-GRANT CONNECT ON DATABASE nova_engine TO nova_engine_owner, nova_engine_app;
+SELECT 'CREATE ROLE lakespace_engine_owner LOGIN'
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lakespace_engine_owner') \gexec
+SELECT 'CREATE ROLE lakespace_engine_app LOGIN'
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lakespace_engine_app') \gexec
+ALTER ROLE lakespace_engine_owner PASSWORD '$LAKESPACE_ENGINE_DB_OWNER_PASSWORD';
+ALTER ROLE lakespace_engine_app PASSWORD '$LAKESPACE_ENGINE_DB_APP_PASSWORD';
+SELECT 'CREATE DATABASE $db OWNER lakespace_engine_owner'
+  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '$db') \gexec
+REVOKE ALL ON DATABASE $db FROM PUBLIC;
+GRANT CONNECT ON DATABASE $db TO lakespace_engine_owner, lakespace_engine_app;
 SQL
-psql_as nova_engine_owner nova_engine <<'SQL'
+psql_as lakespace_engine_owner "$db" <<'SQL'
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-CREATE SCHEMA IF NOT EXISTS nova_engine AUTHORIZATION nova_engine_owner;
-GRANT USAGE ON SCHEMA nova_engine TO nova_engine_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA nova_engine
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nova_engine_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA nova_engine
-  GRANT USAGE, SELECT ON SEQUENCES TO nova_engine_app;
-CREATE TABLE IF NOT EXISTS nova_engine.schema_migrations (
+CREATE SCHEMA IF NOT EXISTS lakespace_engine AUTHORIZATION lakespace_engine_owner;
+GRANT USAGE ON SCHEMA lakespace_engine TO lakespace_engine_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA lakespace_engine
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lakespace_engine_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA lakespace_engine
+  GRANT USAGE, SELECT ON SEQUENCES TO lakespace_engine_app;
+CREATE TABLE IF NOT EXISTS lakespace_engine.schema_migrations (
   name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
-REVOKE ALL ON nova_engine.schema_migrations FROM nova_engine_app;
+REVOKE ALL ON lakespace_engine.schema_migrations FROM lakespace_engine_app;
 -- Read-only: the gateway refuses a schema with migrations it does not know.
-GRANT SELECT ON nova_engine.schema_migrations TO nova_engine_app;
+GRANT SELECT ON lakespace_engine.schema_migrations TO lakespace_engine_app;
 -- Rebrand R2 renamed the crates: a migration recorded under its old crate
 -- name is the same migration under the new one. Idempotent.
-UPDATE nova_engine.schema_migrations
+UPDATE lakespace_engine.schema_migrations
   SET name = 'lakespace-' || substr(name, length('nova-') + 1)  -- rebrand-r2: keep
   WHERE name LIKE 'nova-%';  -- rebrand-r2: keep
 SQL
 applied=0
 for f in ../crates/*/migrations/*.sql; do
   name="$(basename "$(dirname "$(dirname "$f")")")/$(basename "$f")"
-  done_already=$(echo "SELECT 1 FROM nova_engine.schema_migrations WHERE name = '$name'" \
-    | docker compose exec -T catalog-db psql -tA -U nova_engine_owner -d nova_engine)
+  done_already=$(echo "SELECT 1 FROM lakespace_engine.schema_migrations WHERE name = '$name'" \
+    | docker compose exec -T catalog-db psql -tA -U lakespace_engine_owner -d "$db")
   [ -n "$done_already" ] && continue
-  { echo "BEGIN;"; cat "$f"; echo "INSERT INTO nova_engine.schema_migrations (name) VALUES ('$name'); COMMIT;"; } \
-    | psql_as nova_engine_owner nova_engine
+  # Applied migrations keep the names they were written with (rebrand R7b).
+  { echo "BEGIN;"; sed 's/nova_engine/lakespace_engine/g' "$f"  # rebrand-r7b: keep
+    echo "INSERT INTO lakespace_engine.schema_migrations (name) VALUES ('$name'); COMMIT;"; } \
+    | psql_as lakespace_engine_owner "$db"
   applied=$((applied + 1))
 done
-echo "nova_engine: $applied migration(s) applied"
+echo "$db: $applied migration(s) applied"
 
 exec python3 -I - <<'PY'
 import json, os, time, urllib.error, urllib.parse, urllib.request

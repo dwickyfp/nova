@@ -43,9 +43,9 @@ async fn published(
 ) -> i64 {
     let sql = "SELECT r.state, r.refresh_mode, r.expected_snapshot, r.published_snapshot,
                       d.visible_snapshot, r.error_code
-               FROM nova_engine.engine_objects o
-               JOIN nova_engine.engine_dynamic_tables d USING (object_id)
-               JOIN nova_engine.engine_dynamic_refreshes r USING (object_id)
+               FROM lakespace_engine.engine_objects o
+               JOIN lakespace_engine.engine_dynamic_tables d USING (object_id)
+               JOIN lakespace_engine.engine_dynamic_refreshes r USING (object_id)
                WHERE o.database_name || '.' || o.schema_name || '.' || o.object_name = $1
                  AND o.dropped_at IS NULL AND r.reason = $2 AND r.state IN ('succeeded','failed')";
     tokio::time::timeout(Duration::from_secs(40), async {

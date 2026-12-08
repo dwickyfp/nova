@@ -102,6 +102,13 @@ Close writes even when the release brings no new revisions, since the rename
 runs only in maintenance. The previous release cannot run on the renamed
 roles, so going back to it needs a restore from backup.
 
+An engine database from before the engine schema was named `lakespace_engine`
+needs no step of its own. `lakespace-engine-bootstrap` keeps the database's
+name, renames its two logins and its schema, and the new gateway starts on
+them; the old gateway fails from the rename until it is replaced
+([engine database names](../../docker/lakespace-engine/README.md#engine-database-names)).
+The previous release cannot run on the renamed schema either.
+
 Keep the original Compose project name. Each volume declares its physical name from
 that project name and its original suffix. Compare the resolved volume definitions
 of the deployed file and its replacement before switching. Existing engine certificates

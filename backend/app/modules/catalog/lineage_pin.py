@@ -72,7 +72,7 @@ async def pin(
         ):
             raise ValueError("Pin once after a completed catalog lineage drain")
         # Hold both catalogs stable until the map has committed. A name alone is never proof.
-        await engine.execute("LOCK TABLE nova_engine.engine_objects IN SHARE MODE")
+        await engine.execute("LOCK TABLE lakespace_engine.engine_objects IN SHARE MODE")
         rows = await (
             await control.execute(
                 "SELECT id,catalog_name AS catalog,database_name AS database,object_name AS name,"
@@ -85,7 +85,7 @@ async def pin(
         targets = await (
             await engine.execute(
                 "SELECT object_id AS id,database_name AS database,schema_name AS schema,"
-                "object_name AS name,kind,revision FROM nova_engine.engine_objects "
+                "object_name AS name,kind,revision FROM lakespace_engine.engine_objects "
                 "WHERE dropped_at IS NULL AND object_id=ANY(%s)",
                 ([c.native.id for c in claims],),
             )
@@ -132,7 +132,7 @@ async def approve_external(
     ):
         target = await (
             await engine.execute(
-                "SELECT object_id FROM nova_engine.engine_objects WHERE object_id=%s "
+                "SELECT object_id FROM lakespace_engine.engine_objects WHERE object_id=%s "
                 "AND table_uuid=%s AND dropped_at IS NULL AND kind='table' FOR SHARE",
                 (engine_id, iceberg_uuid),
             )
@@ -144,21 +144,21 @@ async def approve_external(
         )
         receipt = await (
             await journal.execute(
-                "SELECT 1 FROM nova_engine.query_write_lineage WHERE sources @> %s LIMIT 1",
+                "SELECT 1 FROM lakespace_engine.query_write_lineage WHERE sources @> %s LIMIT 1",
                 (source,),
             )
         ).fetchone()
         if not receipt:
             raise ValueError("No original external source receipt matches this catalog and UUID")
         await journal.execute(
-            "INSERT INTO nova_engine.external_lineage_approvals"
+            "INSERT INTO lakespace_engine.external_lineage_approvals"
             "(catalog_identity,iceberg_uuid,engine_id,operator_name) VALUES(%s,%s,%s,%s) "
             "ON CONFLICT(catalog_identity,iceberg_uuid) DO NOTHING",
             (catalog, iceberg_uuid, engine_id, operator),
         )
         stored = await (
             await journal.execute(
-                "SELECT engine_id FROM nova_engine.external_lineage_approvals "
+                "SELECT engine_id FROM lakespace_engine.external_lineage_approvals "
                 "WHERE catalog_identity=%s AND iceberg_uuid=%s",
                 (catalog, iceberg_uuid),
             )

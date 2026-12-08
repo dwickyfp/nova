@@ -3,8 +3,10 @@
 Runs in the backend image (Python, psycopg, cryptography) after the catalog
 database and Polaris are up. It:
 
-1. creates the engine database (`nova_engine`) with its owner and application
-   logins and applies the engine's schema migrations as the owner, as
+1. creates the engine database (`lakespace_engine`; one created before
+   rebrand R7b keeps its name) with its owner and application logins,
+   renames an earlier deployment's schema and logins, and applies the
+   engine's schema migrations as the owner, as
    `engine/catalog-stack/bootstrap.sh` does for the catalog stack;
 2. creates the Polaris lake catalog with credential vending and one principal
    per engine function, plus the catalog administrator the gateway makes
@@ -67,9 +69,110 @@ def write_private(path: Path, data: bytes, *, owner: int | None = None) -> None:
 
 # ── 1. the engine database ───────────────────────────────────────────
 
+#: The engine's schema and its logins. Rebrand R7b renamed them from the
+#: earlier prefix; the database keeps the name it was created with.
+SCHEMA = "lakespace_engine"
+OWNER = f"{SCHEMA}_owner"
+APP = f"{SCHEMA}_app"
+LEGACY = "nova_engine"  # rebrand-r7b: keep
+_LEGACY_NAME = re.compile(r"\bnova_engine(?=_owner\b|_app\b|\b)")  # rebrand-r7b: keep
+#: The same match in PostgreSQL's regular expressions.
+_LEGACY_PATTERN = r"\mnova_engine(_owner|_app)?\M"  # rebrand-r7b: keep
+_DATABASE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def current_names(statement: str) -> str:
+    """``statement`` with the schema and login names it was written with read
+    as the current ones. Applied migrations keep their bytes."""
+    return _LEGACY_NAME.sub(SCHEMA, statement)
+
+
+def database_name(connection: Any) -> str:
+    """``LAKESPACE_ENGINE_DB_NAME``, else the engine database this deployment
+    already has: one created before rebrand R7b keeps its earlier name, a new
+    one is ``lakespace_engine``. A database is never renamed: the running
+    gateway holds connections to it."""
+    named = os.environ.get("LAKESPACE_ENGINE_DB_NAME", "")
+    if named:
+        if not _DATABASE_NAME.fullmatch(named):
+            raise SystemExit("LAKESPACE_ENGINE_DB_NAME must be a lowercase PostgreSQL name")
+        return named
+    existing = {row[0] for row in connection.execute(
+        "SELECT datname FROM pg_database WHERE datname = ANY(%s)", ([SCHEMA, LEGACY],))}
+    return LEGACY if LEGACY in existing and SCHEMA not in existing else SCHEMA
+
+
+def rename_legacy_logins(connection: Any) -> list[str]:
+    """Rename the engine logins of a deployment from before rebrand R7b.
+
+    A rename keeps the role's grants, ownership and memberships; the caller
+    sets the password again. Refuses when a login exists under both names."""
+    from psycopg import sql
+
+    renamed = []
+    for role in (OWNER, APP):
+        legacy = LEGACY + role.removeprefix(SCHEMA)
+        existing = {row[0] for row in connection.execute(
+            "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", ([role, legacy],))}
+        if legacy not in existing:
+            continue
+        if role in existing:
+            raise SystemExit(f"both {legacy} and {role} exist; drop the one the "
+                             "engine database does not use and run the bootstrap again")
+        connection.execute(sql.SQL("ALTER ROLE {} RENAME TO {}").format(
+            sql.Identifier(legacy), sql.Identifier(role)))
+        renamed.append(role)
+    return renamed
+
+
+def rename_legacy_schema(connection: Any) -> bool:
+    """Rename the schema of a deployment from before rebrand R7b, in one
+    transaction as its owner.
+
+    PostgreSQL keeps function bodies as text, so the functions that name the
+    earlier schema are replaced with the current name. Refuses, and rolls
+    back, when the earlier name is still in a function, view, policy,
+    default or constraint afterwards."""
+    from psycopg import sql
+
+    existing = {row[0] for row in connection.execute(
+        "SELECT nspname FROM pg_namespace WHERE nspname = ANY(%s)", ([SCHEMA, LEGACY],))}
+    if LEGACY not in existing:
+        return False
+    if SCHEMA in existing:
+        raise SystemExit(f"both schemas {LEGACY} and {SCHEMA} exist in the engine database")
+    with connection.transaction():
+        connection.execute(sql.SQL("ALTER SCHEMA {} RENAME TO {}").format(
+            sql.Identifier(LEGACY), sql.Identifier(SCHEMA)))
+        functions = connection.execute(
+            "SELECT pg_get_functiondef(p.oid) FROM pg_proc p"
+            " JOIN pg_namespace n ON n.oid = p.pronamespace"
+            " WHERE n.nspname = %s AND p.prosrc ~ %s", (SCHEMA, _LEGACY_PATTERN)).fetchall()
+        for (definition,) in functions:
+            connection.execute(current_names(definition))
+        remaining = connection.execute("""
+            SELECT count(*) FROM (
+              SELECT p.prosrc AS text FROM pg_proc p
+                JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = %(schema)s
+              UNION ALL SELECT definition FROM pg_views WHERE schemaname = %(schema)s
+              UNION ALL SELECT concat_ws(' ', qual, with_check) FROM pg_policies
+                WHERE schemaname = %(schema)s
+              UNION ALL SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d
+                JOIN pg_class c ON c.oid = d.adrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %(schema)s
+              UNION ALL SELECT pg_get_constraintdef(k.oid) FROM pg_constraint k
+                JOIN pg_namespace n ON n.oid = k.connamespace WHERE n.nspname = %(schema)s
+            ) stored WHERE text ~ %(pattern)s
+        """, {"schema": SCHEMA, "pattern": _LEGACY_PATTERN}).fetchone()[0]
+        if remaining:
+            raise SystemExit(f"the engine schema still names {LEGACY} in {remaining} "
+                             "stored definition(s); nothing was renamed")
+    return True
+
 
 def engine_database() -> str:
-    """Create the engine database and apply migrations; the app login's DSN."""
+    """Create or upgrade the engine database and apply migrations; the app
+    login's DSN."""
     import psycopg
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
@@ -80,7 +183,9 @@ def engine_database() -> str:
     owner_pw = env("LAKESPACE_ENGINE_DB_OWNER_PASSWORD")
     app_pw = env("LAKESPACE_ENGINE_DB_APP_PASSWORD")
     with psycopg.connect(admin, autocommit=True) as connection:
-        for role, password in (("nova_engine_owner", owner_pw), ("nova_engine_app", app_pw)):
+        database = database_name(connection)
+        renamed = rename_legacy_logins(connection)
+        for role, password in ((OWNER, owner_pw), (APP, app_pw)):
             exists = connection.execute(
                 "SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)
             ).fetchone()
@@ -89,33 +194,37 @@ def engine_database() -> str:
             connection.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(
                 sql.Identifier(role), sql.Literal(password)))
         if not connection.execute(
-            "SELECT 1 FROM pg_database WHERE datname = 'nova_engine'"
+            "SELECT 1 FROM pg_database WHERE datname = %s", (database,)
         ).fetchone():
-            connection.execute("CREATE DATABASE nova_engine OWNER nova_engine_owner")
-        connection.execute("REVOKE ALL ON DATABASE nova_engine FROM PUBLIC")
-        connection.execute(
-            "GRANT CONNECT ON DATABASE nova_engine TO nova_engine_owner, nova_engine_app"
-        )
-    owner = make_conninfo(host=host, dbname="nova_engine", user="nova_engine_owner",
-                          password=owner_pw)
+            connection.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                sql.Identifier(database), sql.Identifier(OWNER)))
+        connection.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(
+            sql.Identifier(database)))
+        connection.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}").format(
+            sql.Identifier(database), sql.Identifier(OWNER), sql.Identifier(APP)))
+    owner = make_conninfo(host=host, dbname=database, user=OWNER, password=owner_pw)
     with psycopg.connect(owner, autocommit=True) as connection:
+        if renamed:
+            print(f"{database}: renamed the logins to {', '.join(renamed)}")
+        if rename_legacy_schema(connection):
+            print(f"{database}: renamed the schema to {SCHEMA}")
         connection.execute("""
             REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-            CREATE SCHEMA IF NOT EXISTS nova_engine AUTHORIZATION nova_engine_owner;
-            GRANT USAGE ON SCHEMA nova_engine TO nova_engine_app;
-            ALTER DEFAULT PRIVILEGES IN SCHEMA nova_engine
-              GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nova_engine_app;
-            ALTER DEFAULT PRIVILEGES IN SCHEMA nova_engine
-              GRANT USAGE, SELECT ON SEQUENCES TO nova_engine_app;
-            CREATE TABLE IF NOT EXISTS nova_engine.schema_migrations (
+            CREATE SCHEMA IF NOT EXISTS lakespace_engine AUTHORIZATION lakespace_engine_owner;
+            GRANT USAGE ON SCHEMA lakespace_engine TO lakespace_engine_app;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA lakespace_engine
+              GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lakespace_engine_app;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA lakespace_engine
+              GRANT USAGE, SELECT ON SEQUENCES TO lakespace_engine_app;
+            CREATE TABLE IF NOT EXISTS lakespace_engine.schema_migrations (
               name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
-            REVOKE ALL ON nova_engine.schema_migrations FROM nova_engine_app;
-            GRANT SELECT ON nova_engine.schema_migrations TO nova_engine_app;
+            REVOKE ALL ON lakespace_engine.schema_migrations FROM lakespace_engine_app;
+            GRANT SELECT ON lakespace_engine.schema_migrations TO lakespace_engine_app;
         """)
         # Rebrand R2 renamed the crates: a migration recorded under its old
         # crate name is the same migration under the new one. Idempotent.
         connection.execute(
-            "UPDATE nova_engine.schema_migrations"
+            "UPDATE lakespace_engine.schema_migrations"
             " SET name = 'lakespace-' || substr(name, length('nova-') + 1)"  # rebrand-r2: keep
             " WHERE name LIKE 'nova-%'"  # rebrand-r2: keep
         )
@@ -123,17 +232,17 @@ def engine_database() -> str:
         for path in sorted(glob.glob("/engine/crates/*/migrations/*.sql")):
             name = f"{Path(path).parent.parent.name}/{Path(path).name}"
             if connection.execute(
-                "SELECT 1 FROM nova_engine.schema_migrations WHERE name = %s", (name,)
+                "SELECT 1 FROM lakespace_engine.schema_migrations WHERE name = %s", (name,)
             ).fetchone():
                 continue
             with connection.transaction():
-                connection.execute(Path(path).read_text())
+                connection.execute(current_names(Path(path).read_text()))
                 connection.execute(
-                    "INSERT INTO nova_engine.schema_migrations (name) VALUES (%s)", (name,)
+                    "INSERT INTO lakespace_engine.schema_migrations (name) VALUES (%s)", (name,)
                 )
             applied += 1
-    print(f"nova_engine: {applied} migration(s) applied")
-    return make_conninfo(host=host, dbname="nova_engine", user="nova_engine_app",
+    print(f"{database}: {applied} migration(s) applied")
+    return make_conninfo(host=host, dbname=database, user=APP,
                          password=app_pw, sslmode="disable")
 
 

@@ -44,7 +44,7 @@ in one JSON file, kept outside Git with the deployment's other files:
       "storage": {"s3.region": "us-east-1"},
       "ddl_credential": "<client_id>:<client_secret>",
       "maintenance_credential": "<client_id>:<client_secret>",
-      "engine_db": "host=pg dbname=nova_engine user=nova_engine password=<secret>",
+      "engine_db": "host=pg dbname=lakespace_engine user=lakespace_engine password=<secret>",
       "stage_vendor": {"sts_endpoint": "https://sts.example", "access_key_id": "lakespace_stage_vendor",
                        "secret_key": {"file": "/run/lakespace/stage-vendor.secret"}}}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
@@ -54,7 +54,7 @@ in one JSON file, kept outside Git with the deployment's other files:
              "memory_bytes": 2147483648, "spill_bytes": 17179869184},
             {"name": "etl", "max_concurrent": 2, "memory_bytes": 8589934592,
              "spill_bytes": 68719476736, "statement_timeout_ms": 3600000}],
-  "coordinator": {"db": "host=pg dbname=nova_engine user=nova_engine_app password=<secret>",
+  "coordinator": {"db": "host=pg dbname=lakespace_engine user=lakespace_engine_app password=<secret>",
                   "name": "gw-1", "heartbeat_secs": 5, "retain_days": 7},
   "drain_secs": 30,
   "users": [{"name": "alice", "roles": ["analyst"]},
@@ -186,7 +186,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   `lakespace_`), at `<lake_root>/d` with `storage_config` (without
   `allowedLocations`); `catalog_roles` gives each principal role its catalog
   role and privileges there. `lake_root` may not overlap a configured
-  database's. The databases are recorded in `nova_engine.internal_databases`
+  database's. The databases are recorded in `lakespace_engine.internal_databases`
   (migration `0037_internal_databases.sql`) and served by every gateway.
 - Native `MERGE INTO` supports equality keys joined by `AND`, one unconditional
   matched update or delete, and one unconditional unmatched insert. The caller
@@ -311,7 +311,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   `accountadmin` of another user's statement).
 - `coordinator` is required for a native catalog with `ddl_credential` or
   `maintenance_credential`. Read-only configurations may omit it. It records each statement in the engine database
-  (`nova_engine.gateway_queries`, migration 0018) as the application login
+  (`lakespace_engine.gateway_queries`, migration 0018) as the application login
   `db`: its query ID (the one clients see), session, principal, role, pool,
   whether it is a `read` or a `write` (anything not parsed as a read), and
   how it ended: `succeeded`, `failed` with its code, `cancelled` with its
@@ -387,11 +387,11 @@ in one JSON file, kept outside Git with the deployment's other files:
   apply exits with status 2, and the message never echoes values from the
   file.
 
-Before starting, the gateway reads `nova_engine.schema_migrations` through
+Before starting, the gateway reads `lakespace_engine.schema_migrations` through
 each configured engine database login. A missing or unreadable ledger or a
 migration absent from the binary stops startup before it claims an instance
 or opens a listener. For an existing installation, the schema owner grants
-`SELECT` on that ledger to `nova_engine_app` before deploying the binary.
+`SELECT` on that ledger to `lakespace_engine_app` before deploying the binary.
 The catalog bootstrap includes this grant.
 
 When the engine database closes the gateway's connections (it restarted,

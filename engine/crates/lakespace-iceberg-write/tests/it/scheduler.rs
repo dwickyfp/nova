@@ -343,7 +343,7 @@ async fn a_slow_claim_still_grants_the_full_lease() {
     let connection = tokio::spawn(connection);
     let tx = holder.transaction().await.unwrap();
     tx.query_one(
-        "SELECT max_running FROM nova_engine.maintenance_pools WHERE pool = $1 FOR UPDATE",
+        "SELECT max_running FROM lakespace_engine.maintenance_pools WHERE pool = $1 FOR UPDATE",
         &[&pool],
     )
     .await
@@ -545,7 +545,7 @@ async fn a_stalled_pool_holder_does_not_block_other_schedulers() {
     let connection = tokio::spawn(connection);
     let tx = holder.transaction().await.unwrap();
     tx.query_one(
-        "SELECT max_running FROM nova_engine.maintenance_pools WHERE pool = $1 FOR UPDATE",
+        "SELECT max_running FROM lakespace_engine.maintenance_pools WHERE pool = $1 FOR UPDATE",
         &[&pool],
     )
     .await

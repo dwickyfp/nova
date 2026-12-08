@@ -128,7 +128,7 @@ async fn refused_merge(
 
 async fn receipt(pg: &tokio_postgres::Client, query_id: &str) -> Option<String> {
     pg.query_opt(
-        "SELECT txn_id::text FROM nova_engine.merge_query_receipts WHERE query_id=$1::text::uuid",
+        "SELECT txn_id::text FROM lakespace_engine.merge_query_receipts WHERE query_id=$1::text::uuid",
         &[&query_id],
     )
     .await
@@ -139,9 +139,10 @@ async fn receipt(pg: &tokio_postgres::Client, query_id: &str) -> Option<String> 
 async fn running_receipt(pg: &tokio_postgres::Client, gateway: &str) -> (String, String) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            let sql = "SELECT q.query_id::text, r.txn_id::text FROM nova_engine.gateway_queries q
-                       JOIN nova_engine.merge_query_receipts r USING (query_id)
-                       JOIN nova_engine.gateway_instances i USING (instance_id)
+            let sql =
+                "SELECT q.query_id::text, r.txn_id::text FROM lakespace_engine.gateway_queries q
+                       JOIN lakespace_engine.merge_query_receipts r USING (query_id)
+                       JOIN lakespace_engine.gateway_instances i USING (instance_id)
                        WHERE i.name=$1 AND q.state='running'";
             if let Some(row) = pg.query_opt(sql, &[&gateway]).await.unwrap() {
                 return (row.get(0), row.get(1));
@@ -225,8 +226,8 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
     // Stop the binder, then stop the writer's OPEN insert after binding.
     // Neither boundary can have admitted a catalog attempt or linked an intent.
     for barrier in [
-        "LOCK TABLE nova_engine.engine_objects IN ACCESS EXCLUSIVE MODE",
-        "LOCK TABLE nova_engine.write_intents IN SHARE MODE",
+        "LOCK TABLE lakespace_engine.engine_objects IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE lakespace_engine.write_intents IN SHARE MODE",
     ] {
         let lock = pg.transaction().await.unwrap();
         lock.batch_execute(barrier).await.unwrap();
@@ -297,8 +298,8 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
         Some(txn.clone())
     );
     let staged = pg.query_one(
-        "SELECT q.snapshots::text, (SELECT count(*) FROM jsonb_object_keys(r.source_snapshots)) FROM nova_engine.gateway_queries q
-         JOIN nova_engine.merge_query_receipts r USING (query_id) WHERE q.query_id=$1::text::uuid",
+        "SELECT q.snapshots::text, (SELECT count(*) FROM jsonb_object_keys(r.source_snapshots)) FROM lakespace_engine.gateway_queries q
+         JOIN lakespace_engine.merge_query_receipts r USING (query_id) WHERE q.query_id=$1::text::uuid",
         &[&uncertain],
     ).await.unwrap();
     assert_eq!(staged.get::<_, String>(0), "{}");
@@ -371,7 +372,7 @@ pub(super) async fn verify(path: &Path, writer: &Coordinator, src: &str, dst: &s
     let _ = call.await;
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let row = pg.query_one("SELECT state, reason FROM nova_engine.gateway_queries WHERE query_id=$1::text::uuid", &[&interrupted]).await.unwrap();
+            let row = pg.query_one("SELECT state, reason FROM lakespace_engine.gateway_queries WHERE query_id=$1::text::uuid", &[&interrupted]).await.unwrap();
             if row.get::<_, String>(0) == "interrupted" {
                 assert_eq!(row.get::<_, String>(1), "disconnected");
                 break;
@@ -465,7 +466,7 @@ impl CleanupFixture<'_> {
             )
         };
         let suffix = uuid::Uuid::new_v4().simple().to_string();
-        let func = format!("nova_engine.hold_done_{suffix}");
+        let func = format!("lakespace_engine.hold_done_{suffix}");
         let trigger = format!("hold_done_{suffix}");
         let lock = i64::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..8].try_into().unwrap());
         if committed {
@@ -476,7 +477,7 @@ impl CleanupFixture<'_> {
             // intent. Even if its connection survives the crash, DONE rolls back.
             pg.batch_execute(&format!("CREATE FUNCTION {func}() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN PERFORM pg_advisory_xact_lock({lock}::bigint); RAISE EXCEPTION 'held DONE checkpoint'; END $$;
-                CREATE TRIGGER {trigger} BEFORE UPDATE ON nova_engine.write_intents FOR EACH ROW
+                CREATE TRIGGER {trigger} BEFORE UPDATE ON lakespace_engine.write_intents FOR EACH ROW
                 WHEN (NEW.table_name = '{}' AND NEW.state = 'DONE') EXECUTE FUNCTION {func}()", self.target)).await.unwrap();
         }
         let merge = self.merge.to_owned();
@@ -503,7 +504,7 @@ impl CleanupFixture<'_> {
                 .await
                 .unwrap();
             pg.batch_execute(&format!(
-                "DROP TRIGGER {trigger} ON nova_engine.write_intents; DROP FUNCTION {func}()"
+                "DROP TRIGGER {trigger} ON lakespace_engine.write_intents; DROP FUNCTION {func}()"
             ))
             .await
             .unwrap();

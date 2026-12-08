@@ -1,4 +1,4 @@
-//! Load history (`nova_engine.engine_loads`, migration
+//! Load history (`lakespace_engine.engine_loads`, migration
 //! `0035_load_history.sql`): one record per `COPY INTO` a table that read
 //! at least one file, a pipe's loads included ([`lakespace_sql::plan::loads`]).
 //! A record holds counts, file paths, error codes and where the first

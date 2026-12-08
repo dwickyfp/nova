@@ -6,7 +6,7 @@
 //! only the folder `<lake_root>/<d>`, and read, written and maintained by
 //! the principals of the configured template database, which are given the
 //! configured catalog roles on it. Its row in
-//! `nova_engine.internal_databases` holds its name, catalog and owner role:
+//! `lakespace_engine.internal_databases` holds its name, catalog and owner role:
 //! no address, storage setting or credential.
 //!
 //! A create writes the row in state `creating` before it touches Polaris,
@@ -171,7 +171,7 @@ impl InternalCatalog {
                 maintenance_credential: i.maintenance_credential.clone(),
             },
             client: Mutex::new(client),
-            table: "nova_engine.internal_databases".to_owned(),
+            table: "lakespace_engine.internal_databases".to_owned(),
             served,
             names: std::sync::RwLock::new(vec![]),
             added,

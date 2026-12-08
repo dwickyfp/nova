@@ -21,7 +21,7 @@ script.
 
 | Object | Purpose |
 | --- | --- |
-| `nova_object_ownership` | One owner per engine object, keyed by the engine object catalog's object ID (`nova_engine.engine_objects.object_id`). Columns: owner role, source (`create`, `reconcile`, `transfer`), row revision, who granted it and when |
+| `nova_object_ownership` | One owner per engine object, keyed by the engine object catalog's object ID (`lakespace_engine.engine_objects.object_id`). Columns: owner role, source (`create`, `reconcile`, `transfer`), row revision, who granted it and when |
 | `nova_policy_revision` | One row. Every ownership change bumps it in the same transaction, so a cached decision is never older than the change |
 | `grant_ownership_if_unowned(object, role, source)` | Grants an owner to an object without one and returns `granted`. If an earlier grant or a transfer won, it returns `already_owned` and changes nothing |
 | `transfer_ownership(object, role, revision)` | `GRANT OWNERSHIP`: compare-and-swap on the row revision (`40001` when it changed). Only an administrator or the current owner may transfer |
@@ -82,7 +82,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 
 | Object | Purpose |
 | --- | --- |
-| `nova_object_privileges` | A privilege on one engine object: its object ID (`nova_engine.engine_objects`), its kind, the privilege, the grantee role, `grant_option`, who granted it and when |
+| `nova_object_privileges` | A privilege on one engine object: its object ID (`lakespace_engine.engine_objects`), its kind, the privilege, the grantee role, `grant_option`, who granted it and when |
 | `nova_scope_privileges` | A privilege by name: on the account, on a database, or on `ALL` or `FUTURE` objects of one kind in a database or schema |
 | `grant_object_privilege(object, kind, privilege, role, grant_option)` | `granted`, or `already_granted` when nothing changes; granting with grant option a privilege held without it adds the option |
 | `revoke_object_privilege(object, privilege, role, grant_option_only)` | `revoked` or `not_granted`; `REVOKE GRANT OPTION FOR` keeps the privilege |
@@ -281,7 +281,7 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 - **Object IDs, not names.** An object that takes a dropped object's name
   never inherits its owner. `UNDROP` and `RENAME` keep the owner.
 - **No shared transaction.** The object catalog is in the engine's own
-  database (`nova_engine`), and the policy store is in `lakespace_control`. They
+  database (`lakespace_engine`), and the policy store is in `lakespace_control`. They
   cannot share a PostgreSQL transaction.
   1. On `CREATE`, the engine first records the creating role as the
      catalog's `owner_role`. That record is the persisted intent.

@@ -1,4 +1,4 @@
-//! The account's connections (`nova_engine.engine_connections`, migration
+//! The account's connections (`lakespace_engine.engine_connections`, migration
 //! `0025_connections.sql`; grammar/ddl.md §5, NSQL-DDL-021), kept in the
 //! coordinator's engine database.
 //!
@@ -92,9 +92,9 @@ impl SourceConnections {
     }
 
     /// Connects to the engine database (libpq `key=value` settings) and
-    /// uses schema `nova_engine`.
+    /// uses schema `lakespace_engine`.
     pub async fn connect(config: &str) -> Result<Self> {
-        Self::connect_to(config, "nova_engine").await
+        Self::connect_to(config, "lakespace_engine").await
     }
 
     /// Like [`connect`](Self::connect), with another schema (tests).
