@@ -1,6 +1,6 @@
 # SQL operations, diagnostics and administration
 
-Keywords: sql-operations, show, describe, explain, analyze, statistics, monitoring, query timeout, session, variable, task, schedule, load, routine load, backup, restore, kill.
+Keywords: sql-operations, show, describe, explain, analyze, statistics, monitoring, query timeout, session, variable, task, schedule, load, pipe, backup, restore, kill.
 
 Read inspection: SHOW DATABASES; SHOW TABLES FROM analytics; DESCRIBE
 analytics.orders; SHOW CREATE TABLE analytics.orders; SHOW PROCESSLIST;
@@ -33,12 +33,13 @@ clauses. It is different from native SUBMIT TASK, which runs supported engine
 work. Do not invent Snowflake task RESUME/EXECUTE forms for LakeSpace metadata.
 Use a supplied typed task service tool or the Tasks page when no SQL is provided.
 
-Native loading families include INSERT SELECT, BROKER LOAD and ROUTINE LOAD;
-source-specific properties require official reference and deployment checks.
+Native loading families include INSERT SELECT and BROKER LOAD; routine load
+is retired, and a pipe loads new files from a stage as they arrive.
+Source-specific properties require official reference and deployment checks.
 Stream Load ingestion uses a protocol; SHOW STREAM LOAD is a native inspection
 statement. Load data with SQL statements like these.
 Storage/provider setup belongs to protected configuration.
-SHOW LOAD FROM analytics and SHOW ROUTINE LOAD are job inspection; submitted
+SHOW LOAD FROM analytics is job inspection; submitted
 jobs are not completed until their state says so.
 
 BACKUP, RESTORE, CREATE REPOSITORY, resource groups, storage volumes, SQL

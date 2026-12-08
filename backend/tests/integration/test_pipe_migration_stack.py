@@ -57,7 +57,7 @@ async def _await_run(engine_db: str, database: str, pipe: str, after: str) -> di
         while time.monotonic() < deadline:
             cursor = await pg.execute(
                 "SELECT r.run_id::text, r.state, r.error_code, r.owner_principal, r.run_role "
-                "FROM nova_engine.engine_task_runs r JOIN nova_engine.engine_objects o "
+                "FROM lakespace_engine.engine_task_runs r JOIN lakespace_engine.engine_objects o "
                 "ON o.object_id = r.task_id WHERE o.database_name = %s "
                 "AND o.object_name = %s AND o.kind = 'pipe' "
                 "ORDER BY r.created_at DESC, r.run_id DESC LIMIT 1",

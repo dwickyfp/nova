@@ -170,6 +170,20 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   earlier names, upgrades it and compares the catalogs; it runs in CI. Open:
   an upgrade of a real earlier-release deployment (prod-local) has not been
   run, and a release rollback after the rename needs a restore.
+- R7b: the engine schema and its logins are `lakespace_engine`,
+  `lakespace_engine_owner` and `lakespace_engine_app`
+  (`scripts/rebrand/r7b-engine-schema.py`). A new install's engine database is
+  `lakespace_engine`; an existing one keeps its name, since the running gateway
+  holds connections to it. Applied engine migrations keep their bytes and both
+  bootstraps apply them with the earlier names read as the new ones. The engine
+  bootstrap renames an existing deployment's logins and schema and rewrites the
+  lineage function's body ([engine database names](../../../docker/lakespace-engine/README.md#engine-database-names)).
+  CI's engine Compose profile job turns a fresh install into one with the
+  earlier names, upgrades it, compares the schema dump and the migration ledger
+  with the fresh install's, and signs in to the upgraded gateway. The full-stack
+  job now runs with the default metadata database name. Open: an upgrade of
+  prod-local has not been run; the Polaris realm, principals, role ARN and
+  catalog name are R7c.
 
 ## Implementation order from this checkpoint
 

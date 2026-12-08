@@ -1,4 +1,4 @@
-import { Database, Ellipsis, Info, KeyRound, PenLine, Trash2, Users } from 'lucide-react'
+import { Database, Ellipsis, Info, KeyRound, PenLine, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -18,14 +18,13 @@ import {
 import { StatusBadge } from '@/components/ui/status-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { WRITABLE_TYPES, type ConnectionSummary } from './api'
-import { sourceFor, sourceLabel } from './sources'
+import { sourceLabel } from './sources'
 import { SourceTile } from './source-tile'
 
 export type ConnectionActions = {
   onCreateCatalog: () => void
   onCredentials: () => void
   onWrites: () => void
-  onRoles: () => void
   onRemove: () => void
 }
 
@@ -40,11 +39,6 @@ function formatDate(value: string | null) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return '—'
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-/** True for sources that feed routine loads rather than catalogs (Kafka). */
-export function isLoadSource(connection: ConnectionSummary) {
-  return sourceFor(connection.connector_type)?.catalog === false
 }
 
 /**
@@ -70,10 +64,8 @@ export function ConnectionDrawer({
 }
 
 function DrawerBody({ connection, ...actions }: { connection: ConnectionSummary } & ConnectionActions) {
-  const loads = isLoadSource(connection)
   const type = sourceLabel(connection.connector_type)
   const writable = WRITABLE_TYPES.has(connection.connector_type)
-  const roles = connection.roles ?? []
 
   const properties: [string, string][] = [
     ['Type', type],
@@ -107,17 +99,10 @@ function DrawerBody({ connection, ...actions }: { connection: ConnectionSummary 
                 Notebook writes
               </DropdownMenuItem>
             ) : null}
-            {loads ? (
-              <DropdownMenuItem onClick={actions.onCredentials}>
-                <KeyRound />
-                Enter credentials
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem disabled={!connection.has_credentials} onClick={actions.onCreateCatalog}>
-                <Database />
-                Create catalog
-              </DropdownMenuItem>
-            )}
+            <DropdownMenuItem disabled={!connection.has_credentials} onClick={actions.onCreateCatalog}>
+              <Database />
+              Create catalog
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant='destructive' onClick={actions.onRemove}>
               <Trash2 />
@@ -130,15 +115,9 @@ function DrawerBody({ connection, ...actions }: { connection: ConnectionSummary 
       <Tabs defaultValue='overview' className='flex min-h-0 flex-1 flex-col gap-0'>
         <TabsList className='w-full shrink-0 justify-start px-4'>
           <TabsTrigger value='overview'>Overview</TabsTrigger>
-          {loads ? (
-            <TabsTrigger value='roles'>
-              Roles <span className='text-muted-foreground tabular-nums'>{roles.length}</span>
-            </TabsTrigger>
-          ) : (
-            <TabsTrigger value='catalogs'>
-              Catalogs <span className='text-muted-foreground tabular-nums'>{connection.catalogs.length}</span>
-            </TabsTrigger>
-          )}
+          <TabsTrigger value='catalogs'>
+            Catalogs <span className='text-muted-foreground tabular-nums'>{connection.catalogs.length}</span>
+          </TabsTrigger>
         </TabsList>
 
         <div className='min-h-0 flex-1 overflow-y-auto px-[18px] py-4'>
@@ -155,7 +134,7 @@ function DrawerBody({ connection, ...actions }: { connection: ConnectionSummary 
             </div>
 
             <dl className='grid grid-cols-3 overflow-hidden rounded-xl border border-border'>
-              <Stat label={loads ? 'Roles that load' : 'Catalogs'} value={String(loads ? roles.length : connection.catalogs.length)} />
+              <Stat label='Catalogs' value={String(connection.catalogs.length)} />
               <Stat label='Credentials' value={connection.has_credentials ? 'Set' : 'Missing'} />
               <Stat label='Writes' value={writable && connection.writable ? 'Allowed' : 'Read only'} />
             </dl>
@@ -170,11 +149,11 @@ function DrawerBody({ connection, ...actions }: { connection: ConnectionSummary 
             </dl>
 
             <h3 className='type-title-section text-foreground'>
-              {loads ? 'Who can load from it' : 'Catalogs built on it'}
+              Catalogs built on it
             </h3>
             <div className='flex flex-wrap gap-1.5'>
-              {(loads ? roles : connection.catalogs).length > 0 ? (
-                (loads ? roles : connection.catalogs).map((name) => (
+              {connection.catalogs.length > 0 ? (
+                connection.catalogs.map((name) => (
                   <span
                     key={name}
                     className='inline-flex h-[18px] items-center rounded-sm bg-muted px-1.5 type-caption text-ink-secondary'
@@ -184,65 +163,40 @@ function DrawerBody({ connection, ...actions }: { connection: ConnectionSummary 
                 ))
               ) : (
                 <span className='type-caption text-muted-foreground'>
-                  {loads ? 'Security admins only' : 'None yet'}
+                  None yet
                 </span>
               )}
             </div>
 
             <p className='flex gap-2 rounded-lg bg-status-info-bg px-3 py-2.5 type-body text-ink-secondary'>
               <Info aria-hidden='true' className='mt-px size-4 shrink-0 text-status-info' />
-              {loads
-                ? 'Only the roles listed here and security admins can create routine loads from this source.'
-                : `People query ${type} with their own LakeSpace role. Data Access rules apply as they do to built-in tables.`}
+              {`People query ${type} with their own LakeSpace role. Data Access rules apply as they do to built-in tables.`}
             </p>
           </TabsContent>
 
-          {loads ? (
-            <TabsContent value='roles'>
-              {roles.length === 0 ? (
-                <EmptyState
-                  icon={Users}
-                  title='Security admins only'
-                  description='Add roles so other people can create routine loads from this source.'
-                />
-              ) : (
-                <NameList names={roles} />
-              )}
-            </TabsContent>
-          ) : (
-            <TabsContent value='catalogs'>
-              {connection.catalogs.length === 0 ? (
-                <EmptyState
-                  icon={Database}
-                  title='No catalogs yet'
-                  description='Create a catalog to query the tables of this source.'
-                />
-              ) : (
-                <NameList names={connection.catalogs} icon />
-              )}
-            </TabsContent>
-          )}
+          <TabsContent value='catalogs'>
+            {connection.catalogs.length === 0 ? (
+              <EmptyState
+                icon={Database}
+                title='No catalogs yet'
+                description='Create a catalog to query the tables of this source.'
+              />
+            ) : (
+              <NameList names={connection.catalogs} />
+            )}
+          </TabsContent>
         </div>
       </Tabs>
 
       <SheetFooter>
-        {loads ? (
-          <Button onClick={actions.onRoles}>
-            <Users />
-            Roles that can load
-          </Button>
-        ) : (
-          <>
-            <Button variant='outline' onClick={actions.onCredentials}>
-              <KeyRound />
-              Enter credentials
-            </Button>
-            <Button disabled={!connection.has_credentials} onClick={actions.onCreateCatalog}>
-              <Database />
-              Create catalog
-            </Button>
-          </>
-        )}
+        <Button variant='outline' onClick={actions.onCredentials}>
+          <KeyRound />
+          Enter credentials
+        </Button>
+        <Button disabled={!connection.has_credentials} onClick={actions.onCreateCatalog}>
+          <Database />
+          Create catalog
+        </Button>
       </SheetFooter>
     </>
   )
@@ -257,12 +211,12 @@ function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
-function NameList({ names, icon }: { names: string[]; icon?: boolean }) {
+function NameList({ names }: { names: string[] }) {
   return (
     <ul className='overflow-hidden rounded-xl border border-border'>
       {names.map((name) => (
         <li key={name} className='flex h-[34px] items-center gap-2 border-b border-divider px-3 last:border-0'>
-          {icon ? <Database aria-hidden='true' className='size-3.5 text-muted-foreground' /> : null}
+          <Database aria-hidden='true' className='size-3.5 text-muted-foreground' />
           <span className='truncate type-body text-foreground'>{name}</span>
         </li>
       ))}

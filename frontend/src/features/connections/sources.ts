@@ -8,7 +8,7 @@
  * subclass there.
  */
 
-export type SourceType = 'starrocks' | 'postgres' | 'snowflake' | 'iceberg' | 'kafka'
+export type SourceType = 'starrocks' | 'postgres' | 'snowflake' | 'iceberg'
 
 export type SourceField = {
   key: string
@@ -34,8 +34,6 @@ export type SourceDescriptor = {
   passwordLabel: string
   passwordHint?: string
   toEndpoint: (values: Record<string, string>) => string
-  /** False for a source that feeds loads instead of backing a catalog (Kafka). */
-  catalog: boolean
   /** Whether these address values need a credential; always when absent. */
   credentialsRequired?: (values: Record<string, string>) => boolean
 }
@@ -60,7 +58,6 @@ export const SOURCES: SourceDescriptor[] = [
     usernameLabel: 'Username',
     passwordLabel: 'Password',
     toEndpoint: hostPort,
-    catalog: true,
   },
   {
     type: 'postgres',
@@ -74,7 +71,6 @@ export const SOURCES: SourceDescriptor[] = [
     usernameLabel: 'Username',
     passwordLabel: 'Password',
     toEndpoint: (values) => `${hostPort(values)}/${trimmed(values, 'database')}`,
-    catalog: true,
   },
   {
     type: 'snowflake',
@@ -98,7 +94,6 @@ export const SOURCES: SourceDescriptor[] = [
       if (role) params.set('role', role)
       return `${trimmed(values, 'account')}/${trimmed(values, 'database')}?${params.toString()}`
     },
-    catalog: true,
   },
   {
     type: 'iceberg',
@@ -132,48 +127,8 @@ export const SOURCES: SourceDescriptor[] = [
       const query = params.toString()
       return query ? `${trimmed(values, 'uri')}?${query}` : trimmed(values, 'uri')
     },
-    catalog: true,
-  },
-  {
-    type: 'kafka',
-    label: 'Kafka',
-    summary: 'A Kafka cluster that routine loads read topics from.',
-    fields: [
-      {
-        key: 'brokers', label: 'Brokers', placeholder: 'kafka-1:9092,kafka-2:9092', required: true,
-        hint: 'host:port, separated by commas, as the engine reaches them.',
-      },
-      {
-        key: 'security_protocol', label: 'Security protocol', placeholder: 'PLAINTEXT',
-        required: false, choices: ['PLAINTEXT', 'SSL', 'SASL_PLAINTEXT', 'SASL_SSL'],
-      },
-      {
-        key: 'sasl_mechanism', label: 'SASL mechanism', placeholder: 'PLAIN', required: false,
-        choices: ['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512'],
-        visible: (values) => kafkaUsesSasl(values),
-      },
-    ],
-    usernameLabel: 'SASL username',
-    passwordLabel: 'SASL password',
-    toEndpoint: (values) => {
-      const params = new URLSearchParams()
-      const protocol = trimmed(values, 'security_protocol') || 'PLAINTEXT'
-      if (protocol !== 'PLAINTEXT') params.set('security_protocol', protocol)
-      if (kafkaUsesSasl(values)) {
-        params.set('sasl_mechanism', trimmed(values, 'sasl_mechanism') || 'PLAIN')
-      }
-      const brokers = trimmed(values, 'brokers').replace(/\s+/g, '')
-      const query = params.toString()
-      return query ? `${brokers}?${query}` : brokers
-    },
-    catalog: false,
-    credentialsRequired: (values) => kafkaUsesSasl(values),
   },
 ]
-
-function kafkaUsesSasl(values: Record<string, string>) {
-  return trimmed(values, 'security_protocol').startsWith('SASL')
-}
 
 /**
  * The platform's own catalog: LakeSpace keeps its data in its own lake
@@ -186,11 +141,11 @@ export const INTERNAL_CATALOG = {
 } as const
 
 /**
- * Sources an external catalog can be built from. StarRocks is one: another
- * StarRocks cluster read through its FE query port, the only place
- * LakeSpace sends a query to StarRocks.
+ * Sources an external catalog can be built from: every connection source.
+ * StarRocks is one: another StarRocks cluster read through its FE query port,
+ * the only place LakeSpace sends a query to StarRocks.
  */
-export const CATALOG_SOURCES = (): SourceDescriptor[] => SOURCES.filter((s) => s.catalog)
+export const CATALOG_SOURCES = (): SourceDescriptor[] => SOURCES
 
 /** Whether a connection with these address values needs a credential. */
 export function needsCredentials(source: SourceDescriptor, values: Record<string, string>) {

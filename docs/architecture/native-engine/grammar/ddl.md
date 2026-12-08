@@ -93,7 +93,7 @@ create_schema   ::= CREATE [ OR REPLACE ] SCHEMA [ IF NOT EXISTS ] schema_name
   then granted `USAGE` and `CREATE SCHEMA` on it through the policy store
   (a store that refuses leaves a notice; the database exists either way).
   The name is lower case, `[a-z][a-z0-9_]{0,62}`. The row in
-  `nova_engine.internal_databases` (migration `0037_internal_databases.sql`)
+  `lakespace_engine.internal_databases` (migration `0037_internal_databases.sql`)
   holds the name, catalog and owner role, never an address or credential;
   it is written `creating` before Polaris is touched and set `ready` once the
   database is served, so a repeated create finishes an interrupted one. Every
@@ -314,7 +314,7 @@ Implemented now (NSQL-DDL-021):
   `endpoint`, `secret`, `object_id`, `endpoint_revision`, `owner_role`, `created_at`, `comment`); `secret` is
   the reference.
 - The gateway keeps connections in its coordinator's engine database
-  (`nova_engine.engine_connections`, migration `0025_connections.sql`),
+  (`lakespace_engine.engine_connections`, migration `0025_connections.sql`),
   whose `CHECK` refuses a non-reference `secret_ref` even when written
   directly. A gateway without a coordinator database does not serve
   connections (`LAKESPACE_FEATURE_UNSUPPORTED`).

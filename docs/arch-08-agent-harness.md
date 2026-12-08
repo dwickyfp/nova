@@ -151,10 +151,9 @@ requeues stale roots and marks stale children interrupted. A lost live session
 enters `waiting_for_auth` and times out safely; reconnecting with a new session
 does not resume that run.
 
-The reproducible local smoke test is
-`backend/scripts/smoke_auto_two_agents.py`. It creates two temporary private
-specialists and a temporary StarRocks user, runs the Auto worker against the
-local API, and verifies discovery, concurrent child completion, user-to-child
-messaging, child-to-root mailbox consumption, event replay, and one persisted
-Studio answer. It requires a
-configured live chat model and removes its temporary records afterward.
+The Auto two-agent smoke test (`backend/scripts/smoke_auto_two_agents.py`)
+and its worker-kill, root-cancel and split-panel probes were removed on
+8 December 2026. They created temporary StarRocks users through the system
+login and checked a sign-in path that the PG user store replaced, and no CI
+job ran them. [Validation](arch-08-validation.md) keeps the record of their
+last runs.

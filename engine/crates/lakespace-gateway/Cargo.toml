@@ -43,7 +43,7 @@ sha2 = { workspace = true }
 # signal: SIGINT/SIGTERM shutdown of the lakespace-gateway process.
 tokio = { workspace = true, features = ["signal"] }
 tokio-stream = { workspace = true }
-# The engine object catalog (nova_engine.engine_objects).
+# The engine object catalog (lakespace_engine.engine_objects).
 tokio-postgres = { workspace = true }
 # Verified TLS to the policy store (lakespace_control).
 rustls = { workspace = true }

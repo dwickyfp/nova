@@ -92,6 +92,11 @@ docker compose exec -T lakespace-metadata-db sh -c 'PGPASSWORD="$(cat /run/secre
 The migration is one transaction: if it fails the schema is unchanged, and
 writes can reopen on the old release.
 
+Start the new release with `docker compose up -d --wait --remove-orphans`.
+When a release drops a service (for example the ingestion worker), this stops
+and removes its container; without it the old container keeps running the
+previous image. It removes no volume.
+
 A deployment installed before the metadata schema was named `lakespace_meta`
 upgrades the same way, using the earlier schema name in the two `UPDATE`
 statements. Rerun `init-secrets.sh` first; it renames the logins in the
@@ -101,6 +106,13 @@ roles, and the migrator renames the schema
 Close writes even when the release brings no new revisions, since the rename
 runs only in maintenance. The previous release cannot run on the renamed
 roles, so going back to it needs a restore from backup.
+
+An engine database from before the engine schema was named `lakespace_engine`
+needs no step of its own. `lakespace-engine-bootstrap` keeps the database's
+name, renames its two logins and its schema, and the new gateway starts on
+them; the old gateway fails from the rename until it is replaced
+([engine database names](../../docker/lakespace-engine/README.md#engine-database-names)).
+The previous release cannot run on the renamed schema either.
 
 Keep the original Compose project name. Each volume declares its physical name from
 that project name and its original suffix. Compare the resolved volume definitions
@@ -308,7 +320,9 @@ What `up` does:
 - Upgrade: the same steps on the existing volumes. When the new images bring
   metadata revisions, or the deployment still has the metadata schema's
   earlier name, writes close for the migration and reopen after it on the
-  same epoch (reopened also when the migration fails).
+  same epoch (reopened also when the migration fails). Services the new
+  release no longer defines are stopped and removed (`--remove-orphans`);
+  volumes stay.
 - `check`: every service healthy, the UI and the API answer through the
   edge, and a governed gateway session runs `SELECT 1`.
 

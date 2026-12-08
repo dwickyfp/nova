@@ -24,7 +24,6 @@ function actions() {
     onCreateCatalog: vi.fn(),
     onCredentials: vi.fn(),
     onWrites: vi.fn(),
-    onRoles: vi.fn(),
     onRemove: vi.fn(),
   }
 }
@@ -65,21 +64,5 @@ describe('ConnectionDrawer (05d)', () => {
     await expect.element(drawer.getByRole('button', { name: 'Create catalog' })).toBeDisabled()
     await drawer.getByRole('tab', { name: /Catalogs/ }).click()
     await expect.element(drawer.getByText('No catalogs yet')).toBeVisible()
-  })
-
-  it('shows the loading roles of a Kafka source', async () => {
-    const handlers = actions()
-    await render(
-      <ConnectionDrawer
-        connection={connection({ connector_type: 'kafka', catalogs: [], roles: ['ETL_LOADER'], writable: false })}
-        onOpenChange={() => {}}
-        {...handlers}
-      />
-    )
-    const drawer = page.getByRole('dialog', { name: 'snowflake_prod' })
-    await expect.element(drawer.getByText('Who can load from it')).toBeVisible()
-    await expect.element(drawer.getByText('ETL_LOADER')).toBeVisible()
-    await drawer.getByRole('button', { name: 'Roles that can load' }).click()
-    expect(handlers.onRoles).toHaveBeenCalledOnce()
   })
 })

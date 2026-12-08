@@ -58,11 +58,11 @@ them within its own safety floors (`lakespace-iceberg-write` `policy`, M4-002).
 
 ## Engine database
 
-`bootstrap.sh` creates the `nova_engine` database and schema with two
-logins: `nova_engine_owner` owns the schema and applies the engine's
+`bootstrap.sh` creates the `lakespace_engine` database and schema with two
+logins: `lakespace_engine_owner` owns the schema and applies the engine's
 migrations (`engine/crates/*/migrations/*.sql`, each once, in one
-transaction, recorded in `nova_engine.schema_migrations`);
-`nova_engine_app` is what engine processes use, with data privileges only.
+transaction, recorded in `lakespace_engine.schema_migrations`);
+`lakespace_engine_app` is what engine processes use, with data privileges only.
 No engine process creates or alters tables. Passwords come from `.env` and
 reach `psql` on standard input, never in arguments.
 
@@ -96,7 +96,7 @@ it after fencing its owner.
 
 `table_health` keeps the history of table health collections
 (`lakespace-iceberg-write` `health`, M4-001): one row per collection with its
-snapshot, the recommended action and every measure as JSON. `nova_engine_app`
+snapshot, the recommended action and every measure as JSON. `lakespace_engine_app`
 may insert and delete rows, not update them.
 
 `maintenance_jobs` and `maintenance_pools` hold the durable maintenance
@@ -105,13 +105,13 @@ to one worker, or finished; one open job exists per deduplication key, and a
 table has at most one leased job. A pool caps how many of its jobs are leased
 at once, and claims of a pool serialize on its row. Each lease advances the
 job's fence: once a lease lapses, the next claim re-queues or fails the job
-and the old worker can no longer heartbeat or finish it. `nova_engine_app` may
+and the old worker can no longer heartbeat or finish it. `lakespace_engine_app` may
 not delete jobs or pools.
 
 `maintenance_runs` audits table maintenance: one row per snapshot expiry
 (`lakespace-iceberg-write` `expire`), orphan sweep (`orphan`), compaction
 (`compaction`), manifest rewrite (`manifests`), delete-file rewrite
-(`deletes`), row TTL (`ttl`) or statistics refresh (`stats`), including dry runs and refusals. It is append-only for `nova_engine_app`. The orphan sweep
+(`deletes`), row TTL (`ttl`) or statistics refresh (`stats`), including dry runs and refusals. It is append-only for `lakespace_engine_app`. The orphan sweep
 deletes only objects under the table's `data/` and `metadata/` that nothing
 references: no snapshot, no metadata file in the log or held by a pin, and no
 unfinished transaction. Each object must also be older than the grace period,
@@ -145,7 +145,7 @@ including a view created concurrently with the drop of its source.
 
 A migration that can be reversed ships its reverse script as
 `migrations/down/<same name>.sql`, which `bootstrap.sh` never applies. To
-reverse one, run that script as `nova_engine_owner` in one transaction and
+reverse one, run that script as `lakespace_engine_owner` in one transaction and
 delete the migration's `schema_migrations` row.
 
 ## Credential vending

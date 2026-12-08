@@ -139,7 +139,7 @@ jobs:
               tests/integration/test_metadata_process.py
               tests/integration/test_metadata_query_autopilot.py
               tests/integration/test_metadata_retained_legacy.py
-              tests/integration/test_metadata_routine_loads.py
+              tests/integration/test_metadata_retire_routine_load.py
               tests/integration/test_metadata_task_failure_notifications.py
               tests/integration/test_metadata_viz.py
               tests/integration/test_metadata_viz_widget_count.py
@@ -1015,10 +1015,6 @@ jobs:
           docker build -f docker/frontend.Dockerfile -t lakespace-frontend:ci .
       - name: Start all services and call AI_COMPLETE through Flight SQL
         run: bash deploy/production/check-full-stack.sh
-        env:
-          # The app on main still selects nova_control by name; rebrand R7
-          # (#715) makes it read this setting and removes this line.
-          LAKESPACE_METADATA_DATABASE: nova_control
 
   nova-engine-compose:
     # The `lakespace-engine` Compose profile (docker/lakespace-engine/README.md): the
@@ -1070,6 +1066,45 @@ jobs:
 
       - name: The bootstrap reruns without changes
         run: $COMPOSE run --rm lakespace-engine-bootstrap
+
+      - name: An engine database from before rebrand R7b upgrades in place
+        # The earlier release named the database, the schema, the logins and
+        # the lineage function's body with an earlier prefix. The bootstrap keeps the
+        # database's name, renames the rest, and the result is the fresh
+        # install's schema with the same ledger.
+        run: |
+          old=nova_engine  # rebrand-r7b: keep
+          sql() { $COMPOSE exec -T lakespace-catalog-db psql -qtA -v ON_ERROR_STOP=1 -U catalog_admin -d "$1"; }
+          dump() {
+            $COMPOSE exec -T lakespace-catalog-db pg_dump -U catalog_admin --schema-only "$1" \
+              | grep -v -e '^--' -e '^\\restrict' -e '^\\unrestrict'
+          }
+          ledger() { echo "SELECT name, applied_at FROM lakespace_engine.schema_migrations ORDER BY name" | sql "$1"; }
+          dump lakespace_engine > "$RUNNER_TEMP/fresh.sql"
+          ledger lakespace_engine > "$RUNNER_TEMP/fresh-ledger"
+          $COMPOSE stop lakespace-gateway
+          sql polaris <<SQL
+          ALTER DATABASE lakespace_engine RENAME TO $old;
+          ALTER ROLE lakespace_engine_owner RENAME TO ${old}_owner;
+          ALTER ROLE lakespace_engine_app RENAME TO ${old}_app;
+          SQL
+          echo "ALTER SCHEMA lakespace_engine RENAME TO $old" | sql "$old"
+          echo "SELECT pg_get_functiondef('$old.publish_query_lineage()'::regprocedure)" \
+            | sql "$old" | sed "s/lakespace_engine/$old/g" > "$RUNNER_TEMP/legacy-function.sql"
+          { cat "$RUNNER_TEMP/legacy-function.sql"; echo ";"; } | sql "$old"
+          test "$(echo "SELECT count(*) FROM pg_proc WHERE prosrc ~ '$old'" | sql "$old")" = 1
+
+          $COMPOSE run --rm lakespace-engine-bootstrap | tee "$RUNNER_TEMP/upgrade.log"
+          grep -q "$old: renamed the logins to lakespace_engine_owner, lakespace_engine_app" "$RUNNER_TEMP/upgrade.log"
+          grep -q "$old: renamed the schema to lakespace_engine" "$RUNNER_TEMP/upgrade.log"
+          grep -q "$old: 0 migration(s) applied" "$RUNNER_TEMP/upgrade.log"
+          $COMPOSE up -d --wait lakespace-gateway
+          dump "$old" | diff "$RUNNER_TEMP/fresh.sql" -
+          ledger "$old" | diff "$RUNNER_TEMP/fresh-ledger" -
+          test "$(echo "SELECT count(*) FROM pg_roles WHERE rolname LIKE '${old}%'" | sql polaris)" = 0
+          # A rerun changes nothing.
+          $COMPOSE run --rm lakespace-engine-bootstrap | tee "$RUNNER_TEMP/rerun.log"
+          ! grep -q renamed "$RUNNER_TEMP/rerun.log"
 
       - name: Sign in to the gateway over TLS by identity assertion
         run: |

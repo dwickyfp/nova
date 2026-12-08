@@ -38,8 +38,6 @@ EXECUTE_ENDPOINT = "/api/v1/query/execute"
 
 SELECT_SQL = "SELECT 1 AS x"
 BAD_SQL = "SELECT * FROM no_such_table_zzz"
-COPY_SQL = "COPY INTO my_table FROM @stage1.data.csv"
-
 ACCESS_KEY = "AKIA_SUCCESS_CONTRACT_TEST"
 SECRET_KEY = "SECRET_SUCCESS_CONTRACT_TEST"
 
@@ -215,25 +213,6 @@ class TestSuccessfulAtStageDmlStaysSuccessful:
     ``description`` (``columns=[]``, ``row_count=0``) while the translator
     always warns. The old shape predicate read all three as failure.
     """
-
-    @pytest.mark.requires_gateway
-    def test_copy_into_from_stage_reports_success_true(self, execute_client):
-        client, engine = execute_client
-
-        payload = client.post(EXECUTE_ENDPOINT, json={"sql": COPY_SQL}).json()
-
-        assert len(payload) == 1
-        result = payload[0]
-        assert result["success"] is True, "a successful @stage DML statement read as failure"
-        assert result["error"] is None
-        assert result["affected_rows"] == 42
-        # The conditions the old predicate keyed off — all true on a success.
-        assert result["warnings"], "the non-fatal @stage warning must be preserved"
-        assert result["columns"] == []
-        assert result["row_count"] == 0
-        assert engine.calls and engine.calls[0].startswith(
-            "INSERT INTO my_table SELECT * FROM FILES("
-        )
 
     @starrocks_path
     def test_non_fatal_warning_alone_never_means_failure(self, execute_client):

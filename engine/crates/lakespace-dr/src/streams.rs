@@ -63,9 +63,9 @@ impl Streams {
             SELECT s.stream_id, s.source_table_uuid, src.schema_name || '.' || src.object_name AS source_name,
                 coalesce(src.dropped_at IS NULL AND src.table_uuid = s.source_table_uuid, false) AS source_live,
                 s.offset_snapshot_id, s.initial_rows, s.revision
-            FROM nova_engine.engine_streams s
-            JOIN nova_engine.engine_objects o ON o.object_id = s.stream_id
-            LEFT JOIN nova_engine.engine_objects src ON src.object_id = s.source_id
+            FROM lakespace_engine.engine_streams s
+            JOIN lakespace_engine.engine_objects o ON o.object_id = s.stream_id
+            LEFT JOIN lakespace_engine.engine_objects src ON src.object_id = s.source_id
             WHERE o.dropped_at IS NULL ORDER BY s.stream_id) c").await?;
         let batches = records(
             reader,
@@ -74,8 +74,8 @@ impl Streams {
                    sink_table_uuid, sink_txn_id, b.state, w.state AS txn_state, (w.body->>'committed_snapshot_id')::bigint AS committed_snapshot_id,
                    coalesce(w.state = 'ABORTED' AND w.body->'attempts' = '[]'::jsonb AND
                             w.body->'committed_snapshot_id' = 'null'::jsonb, false) AS undispatched_abort
-            FROM nova_engine.engine_stream_batches b
-            LEFT JOIN nova_engine.write_intents w ON w.txn_id = b.sink_txn_id
+            FROM lakespace_engine.engine_stream_batches b
+            LEFT JOIN lakespace_engine.write_intents w ON w.txn_id = b.sink_txn_id
             ORDER BY stream_id, stream_revision, batch_id) b",
         )
         .await?;

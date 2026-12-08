@@ -421,7 +421,10 @@ up() {
   compose up -d --wait lakespace-metadata-db
   migrate_schema
   publish_epoch
-  compose up -d --wait --wait-timeout 900
+  # --remove-orphans stops and removes containers of services the new
+  # release no longer defines (their volumes stay), so none keeps running
+  # the old image and fails the check.
+  compose up -d --wait --wait-timeout 900 --remove-orphans
   first_admin
   worker_account
   check

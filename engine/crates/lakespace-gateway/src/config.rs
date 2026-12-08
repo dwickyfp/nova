@@ -378,7 +378,7 @@ pub struct DatabaseConfig {
 /// and written by the same principals as the `template` database, which
 /// gain the `catalog_roles` on it. Nothing per database is configured or
 /// stored besides its name, catalog and owner role
-/// (`nova_engine.internal_databases`).
+/// (`lakespace_engine.internal_databases`).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InternalCatalogConfig {

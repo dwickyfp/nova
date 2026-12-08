@@ -1,4 +1,4 @@
-//! The engine object catalog (`nova_engine.engine_objects`, migration
+//! The engine object catalog (`lakespace_engine.engine_objects`, migration
 //! `0013_object_catalog.sql`): the LakeSpace metadata of each table, view, schema
 //! and stream of a catalog database, bound by object ID. A stream's binding
 //! and offset are in `engine_streams` (migration `0016_streams.sql`), and
@@ -331,6 +331,19 @@ fn conflict() -> LakeSpaceError {
     .with_hint("run the statement again")
 }
 
+/// What `DROP DYNAMIC TABLE` reports while a refresh of the table is
+/// running; the drop waits for the refresh before it surfaces.
+const REFRESHING: &str = "a refresh of the dynamic table is running";
+
+pub(crate) fn refreshing() -> LakeSpaceError {
+    LakeSpaceError::new(ErrorCode::CatalogConflict, REFRESHING)
+        .with_hint("run the statement again when the refresh finishes")
+}
+
+pub(crate) fn is_refreshing(e: &LakeSpaceError) -> bool {
+    e.code == ErrorCode::CatalogConflict && e.message == REFRESHING
+}
+
 /// What a lost serialization race reports; run again before it surfaces.
 const RACE: &str = "the object catalog was changed concurrently";
 
@@ -453,9 +466,9 @@ fn read(row: &Row) -> Result<Object> {
 
 impl ObjectCatalog {
     /// Connects to the engine database (libpq `key=value` settings) and
-    /// uses schema `nova_engine`.
+    /// uses schema `lakespace_engine`.
     pub async fn connect(config: &str) -> Result<Self> {
-        Self::connect_to(config, "nova_engine").await
+        Self::connect_to(config, "lakespace_engine").await
     }
 
     /// Like [`connect`](Self::connect), with another schema (tests).

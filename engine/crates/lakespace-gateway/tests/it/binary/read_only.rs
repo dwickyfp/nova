@@ -157,7 +157,7 @@ async fn a_database_without_write_credentials_refuses_every_dml() {
             .await
             .unwrap();
     tokio::spawn(connection);
-    owner.execute("INSERT INTO nova_engine.external_lineage_approvals(catalog_identity,iceberg_uuid,engine_id,operator_name) VALUES($1,$2::text::uuid,$3::text::uuid,'operator')",
+    owner.execute("INSERT INTO lakespace_engine.external_lineage_approvals(catalog_identity,iceberg_uuid,engine_id,operator_name) VALUES($1,$2::text::uuid,$3::text::uuid,'operator')",
         &[&ro, &physical, &answer["anchor"]["object_id"].as_str().unwrap()]).await.unwrap();
     let mut action = cy
         .do_action(arrow_flight::Action::new(

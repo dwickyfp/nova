@@ -154,6 +154,9 @@ Both ask you to confirm before they run. A table that a view reads cannot be
 dropped until you drop the view, unless you add `CASCADE` to drop them
 together.
 
+If a refresh of the dynamic table is running, `DROP DYNAMIC TABLE` waits for it
+to finish before it drops the table.
+
 ## Limits and errors
 
 | Message | What it means |

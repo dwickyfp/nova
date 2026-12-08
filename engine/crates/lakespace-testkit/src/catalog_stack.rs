@@ -60,13 +60,13 @@ impl CatalogStack {
         Self { env }
     }
 
-    /// The engine database's name: `nova_engine`, or `LAKESPACE_ENGINE_DB_NAME`
+    /// The engine database's name: `lakespace_engine`, or `LAKESPACE_ENGINE_DB_NAME`
     /// from the process environment.
     pub fn engine_db_name(&self) -> String {
         self.env
             .get("LAKESPACE_ENGINE_DB_NAME")
             .cloned()
-            .unwrap_or_else(|| "nova_engine".into())
+            .unwrap_or_else(|| "lakespace_engine".into())
     }
 
     fn get(&self, key: &str) -> String {
@@ -178,7 +178,7 @@ impl CatalogStack {
     /// libpq-style configuration string. Holds a password: never print it.
     pub fn engine_db_config(&self) -> String {
         format!(
-            "host={} port={} dbname={} user=nova_engine_app password={}",
+            "host={} port={} dbname={} user=lakespace_engine_app password={}",
             self.get("LAKESPACE_ENGINE_DB_HOST"),
             self.get("LAKESPACE_ENGINE_DB_PORT"),
             self.engine_db_name(),
@@ -191,7 +191,7 @@ impl CatalogStack {
     /// Holds a password: never print it.
     pub fn engine_db_owner_config(&self) -> String {
         format!(
-            "host={} port={} dbname={} user=nova_engine_owner password={}",
+            "host={} port={} dbname={} user=lakespace_engine_owner password={}",
             self.get("LAKESPACE_ENGINE_DB_HOST"),
             self.get("LAKESPACE_ENGINE_DB_PORT"),
             self.engine_db_name(),

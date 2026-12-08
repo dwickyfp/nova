@@ -1,155 +1,143 @@
 ---
 title: Create your own functions
-description: Write a reusable SQL function once, call it in any query, and remove it when you no longer need it.
+description: Write a reusable SQL function once, call it in any query, list your functions, and remove one you no longer need.
 ---
 
 ## What it is
 
-A **user-defined function** is a small formula you name and store in a
-database. After you create it, you call it in a query like a built-in function.
-LakeSpace's own AI functions, such as `ai_complete`, are global functions that LakeSpace
-manages for you.
+A **user-defined function** gives a formula a name. You write the formula
+once, then call the function in any query like a built-in function such as
+`ROUND`. Change the function, and every query that calls it uses the new
+formula from its next run.
+
+A function lives in a schema, next to its tables and views, and belongs to
+the role that created it. LakeSpace's AI functions, such as `AI_COMPLETE`,
+are built in; see [AI SQL functions](/docs/ai-ml/ai-sql-functions).
 
 ## Before you start
 
-> **Note:** The examples before
-> [On the LakeSpace engine](#on-the-lakespace-engine) are from the earlier
-> engine: `CREATE DATABASE` and a formula without `AS` are refused. Write
-> functions as that section shows.
-
-- Open the SQL worksheet: in the sidebar, choose **Workspaces**, then open or
-  create a SQL file.
-- Your active role needs permission to create functions in the target database.
-  The examples use a separate database, `docs_udf_examples`. Create it first, or
-  use a database you are allowed to change:
-
-```sql
-CREATE DATABASE docs_udf_examples
-```
+- Run the examples on [Create schemas and tables](/docs/sql/databases-and-tables)
+  first. The examples below use the `orders` table in `lake.sql_demo`.
+- Your active role needs `CREATE FUNCTION` on the schema. Calling a function
+  needs `USAGE` on it, or its ownership.
+- Open a SQL file in **Workspaces**. See
+  [Use the SQL worksheet](/docs/sql/sql-workspace).
 
 ## Create a function
 
-1. Write `CREATE FUNCTION`, the database and function name, the arguments with
-   their types, then `RETURNS` and the formula.
-2. Click **Run**.
+Write `CREATE FUNCTION`, the name, the arguments with their types, the type
+it returns, and the formula as text after `AS`:
 
 ```sql
-CREATE FUNCTION docs_udf_examples.add_one(x INT) RETURNS x + 1
+USE SCHEMA lake.sql_demo;
+
+CREATE FUNCTION with_tax(amount DECIMAL(10,2))
+  RETURNS DECIMAL(12,2)
+  COMMENT = 'Amount with 11% tax added'
+  AS 'amount + amount * 0.11';
+
+CREATE FUNCTION order_label(order_id BIGINT, status VARCHAR)
+  RETURNS VARCHAR
+  AS 'CONCAT(''#'', CAST(order_id AS VARCHAR), '' ('', COALESCE(status, ''none''), '')'')';
 ```
 
-Text arguments need a length:
-
-```sql
-CREATE FUNCTION docs_udf_examples.greet(name VARCHAR(100)) RETURNS concat('Hello, ', name)
-```
+- The formula is one expression of the arguments. It can use built-in
+  functions and other functions you created.
+- Inside the quoted formula, write each single quote twice, as in
+  `''none''` above.
+- The result is converted to the `RETURNS` type.
+- A call must pass values of the declared argument types. Pass a column
+  of that type, or cast the value, for example
+  `with_tax(CAST(50 AS DECIMAL(10,2)))`.
 
 ## Use a function
 
-Call it with the database name in front:
+Call it like any other function:
 
 ```sql
-SELECT docs_udf_examples.add_one(41) AS answer
+SELECT order_id, amount, with_tax(amount) AS total,
+       order_label(order_id, status) AS label
+FROM orders
+ORDER BY order_id;
 ```
 
-The result is `42`.
+```text
+order_id  amount  total   label
+101       120.00  133.20  #101 (shipped)
+...
+```
+
+From another schema, name the function in full, such as
+`lake.sql_demo.with_tax(amount)`. A built-in function of the same name
+always wins over a short name: to call your own, write its schema in front.
+
+## List your functions
 
 ```sql
-SELECT docs_udf_examples.greet('LakeSpace') AS greeting
+SHOW USER FUNCTIONS IN SCHEMA lake.sql_demo;
 ```
 
-The result is `Hello, LakeSpace`.
+Each row shows the function's `name`, `arguments`, `return_type`,
+`language`, `body`, `owner_role`, `created_at` and `comment`. You see only
+the functions your active role may call. `SHOW FUNCTIONS` lists the
+built-in functions instead.
 
-To see the functions in a database, open **Database Explorer** and expand the
-database; its **Functions** appear with its other objects.
+The **Functions** page (go to `/functions` in the address bar) lists the
+same functions, with their database and schema, and the built-in functions
+on its **Built-in** tab.
 
-The **Functions** page (go to `/functions` in the address bar) lists every
-function your role can see. The tabs split them by language (**SQL**,
-**Python**, **Java**) and show the **Built-in** functions with their
-**Category** and **Description**. Search by name, or click **+ Database** (or
-**+ Category** on **Built-in**) to filter. Each function's **...** menu has
-**Copy signature** and **Delete function...**. LakeSpace's global and AI
-functions cannot be deleted there.
+## Change a function
 
-**New function** (on the **Functions** page, or on a database's **Functions**
-in **Database Explorer**) opens a form:
-
-1. Fill in **Name**, **Database** and **Language** (**SQL** or **Python**).
-2. Add the arguments with **Add argument**, giving each a name and a type, and
-   choose what it **Returns**.
-3. **Owner role** is your active role: a function belongs to the role that
-   creates it.
-4. In **Who can call it**, choose the roles that may use the function. Only a
-   security administrator role can grant, so other roles see **Only the owner
-   role**.
-5. Write the **Body**. For a SQL function, edit the sample values under the
-   body and click **Test with sample values** to see what it returns; nothing
-   is created by the test.
-6. Click **Create function**. A new SQL file opens with the `CREATE FUNCTION`
-   statement and one `GRANT USAGE ON FUNCTION` statement per role. Read it, then
-   click **Run**.
-
-## Let a role call a function
-
-A security administrator role can let another role call a function. Name the
-function with its database and argument types:
+`CREATE OR REPLACE FUNCTION` replaces the formula. The queries that call it
+use the new formula from their next run:
 
 ```sql
-GRANT USAGE ON FUNCTION docs_udf_examples.add_one(INT) TO ROLE ANALYST
+CREATE OR REPLACE FUNCTION with_tax(amount DECIMAL(10,2))
+  RETURNS DECIMAL(12,2)
+  COMMENT = 'Amount with 12% tax added'
+  AS 'amount + amount * 0.12';
 ```
 
-`REVOKE USAGE ON FUNCTION docs_udf_examples.add_one(INT) FROM ROLE ANALYST`
-takes it back. The grant becomes a Data Access rule; the function's **Access**
-tab in **Database Explorer** lists it.
+## Let another role call a function
+
+A security administrator can let another role call a function:
+
+```sql no-run
+GRANT USAGE ON FUNCTION lake.sql_demo.with_tax TO ROLE analyst;
+```
+
+A role without `USAGE` is told the function does not exist. A function
+never carries its creator's rights: it runs with the caller's active role,
+so it cannot be used to read data the caller may not see.
 
 ## Remove a function
 
-On the **Functions** page, open the function's **...** menu and choose
-**Delete function...**. A new SQL file opens with the `DROP FUNCTION`
-statement for that function. Read it, then click **Run**. If your role may not
-drop the function, the SQL file shows why and nothing is removed.
-
-To write it yourself, name the argument types exactly as you created them:
+Name the function without its argument types. `DROP FUNCTION` asks you to
+confirm:
 
 ```sql
-DROP FUNCTION docs_udf_examples.add_one(INT)
+DROP FUNCTION order_label;
 ```
 
-```sql
-DROP FUNCTION docs_udf_examples.greet(VARCHAR(100))
-```
+On the **Functions** page, the function's **...** menu has
+**Delete function...**, which opens a SQL file with the same statement for
+you to run.
 
 ## Limits and errors
 
-- **Varchar size must be > 0**: a `VARCHAR` argument was created without a
-  length. Write `VARCHAR(100)` or another length.
-- **Unexpected or missing SQL token at end of input** after `DROP FUNCTION`:
-  the argument types are missing. Add them in brackets, for example `(INT)`.
-- **No matching function with signature**: the function does not exist with
-  those argument types. Check the database name and the value types you pass.
-- LakeSpace's global AI functions, such as `ai_complete`, are described in
-  [AI SQL functions](/docs/ai-ml/ai-sql-functions).
+| Message | What it means |
+| --- | --- |
+| `function ... does not exist` | Check the name, and that your active role holds `USAGE` on the function. |
+| `role ... does not hold CREATE FUNCTION on schema ...` | Ask an administrator for it, or create the function in a schema you may change. |
+| `operand types do not fit` on a call | A value does not have the argument's declared type. Cast it, for example `CAST(0.5 AS DECIMAL(10,2))`. |
+| `LAKESPACE_FEATURE_UNSUPPORTED` at `CREATE` | The formula reads a table, holds a subquery, or uses an aggregate, a window function or an AI function. Use a view for formulas that read tables. |
 
-## On the LakeSpace engine
-
-When your workspace runs SQL on the LakeSpace engine, a function lives in a
-schema, its formula is written as text after `AS`, and it is removed by name:
-
-```sql
-CREATE FUNCTION sales.public.net_price(price DECIMAL(12,2), tax DECIMAL(4,2))
-  RETURNS DECIMAL(12,2)
-  AS 'price * (1 + tax)'
-```
-
-```sql
-DROP FUNCTION sales.public.net_price
-```
-
-- Your active role needs permission to create functions in the schema.
-  Calling or listing a function needs permission to use it, so you see only
-  the functions your role may call.
-- Functions are written in SQL. Java and Python functions are not available,
-  and there are no global functions.
-- The **Functions** page lists your role's functions with their database and
-  schema, creates a SQL function in the `public` schema of the database you
-  choose, and removes one by name.
-- `SHOW USER FUNCTIONS IN ACCOUNT` lists them in a worksheet.
+- Functions are written in SQL. Python, Java and JavaScript functions,
+  functions that return a table, and two functions with one name and
+  different arguments are not available.
+- `ALTER FUNCTION` and `DESCRIBE FUNCTION` are not available: replace the
+  function, or use `SHOW USER FUNCTIONS`.
+- A function can call other functions at most 8 levels deep, and never
+  itself.
+- A query that calls a function you created is never answered from the
+  result cache.

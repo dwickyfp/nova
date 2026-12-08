@@ -224,7 +224,7 @@ fn closed(row: &tokio_postgres::Row) -> Result<Closed> {
 
 impl QueryLog {
     /// Connects to the engine database (libpq `key=value` settings) as the
-    /// application login, in schema `schema` (`nova_engine`; another in
+    /// application login, in schema `schema` (`lakespace_engine`; another in
     /// tests), fences every live instance named `name` and closes what
     /// they left open, and registers this instance under the next epoch.
     pub async fn start(settings: &str, schema: &str, name: &str) -> Result<(Self, Vec<Closed>)> {

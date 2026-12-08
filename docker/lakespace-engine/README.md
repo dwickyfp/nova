@@ -15,7 +15,7 @@ All of them are in `docker/docker-compose-engine.yml` under the
 
 | Service | Role |
 |---|---|
-| `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database `nova_engine` |
+| `lakespace-catalog-db` | PostgreSQL 17: the Polaris database and the engine database `lakespace_engine` |
 | `lakespace-lake`, `lakespace-lake-init` | The object store (RustFS) with STS: the lake bucket and Polaris's storage user |
 | `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog (Polaris 1.9.1) |
 | `lakespace-engine-bootstrap` | One-shot, idempotent ([`bootstrap.py`](bootstrap.py)): engine database logins and migrations, the lake catalog and one Polaris principal per engine function, runtime TLS, the gateway configuration |
@@ -99,8 +99,29 @@ To point the app at it, a deployment sets `LAKESPACE_ENGINE=nova`,
 configuration.
 
 CI's "LakeSpace engine Compose profile" job starts the profile from fresh volumes,
-reruns the bootstrap, and signs in to the gateway over this TLS by identity
-assertion.
+reruns the bootstrap, upgrades an engine database with the earlier names (see
+below), and signs in to the gateway over this TLS by identity assertion.
+
+## Engine database names
+
+A new install creates the database `lakespace_engine`, with the schema
+`lakespace_engine` and the logins `lakespace_engine_owner` (migrations) and
+`lakespace_engine_app` (the gateway). `LAKESPACE_ENGINE_DB_NAME` names another
+database; without it the bootstrap keeps the one the deployment already has.
+
+A deployment created before the rename has a database, schema and logins
+with the earlier prefix. The bootstrap keeps the database's name, because the
+running gateway holds connections to it. It renames the two logins, then
+renames the schema in one transaction as the schema owner and rewrites the
+one stored function whose body names the schema. If the earlier name is still
+in a function, view, row policy, default or constraint, it refuses and rolls
+back the schema rename. Tables, the migration ledger, grants and passwords
+stay as they were. Applied migrations keep their bytes: both bootstraps apply
+them with the earlier names read as the current ones. The gateway of the
+earlier release cannot use the renamed schema, so it fails until the new
+gateway replaces it, which the Compose upgrade does right after the
+bootstrap. A recovery checkpoint taken before the upgrade holds the earlier
+names; take a new one after the upgrade.
 
 ## Not in this profile
 

@@ -1,6 +1,6 @@
 ---
 title: Connections and external catalogs
-description: Add a LakeSpace (internal) catalog by name, or connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data; connect Kafka for continuous loads.
+description: Add a LakeSpace (internal) catalog by name, or connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data.
 ---
 
 ## What it is
@@ -16,9 +16,7 @@ A **LakeSpace (internal)** catalog needs no connection: LakeSpace stores its
 data itself. See [Add a LakeSpace (internal) catalog](#add-a-lakespace-internal-catalog).
 
 LakeSpace can build external catalogs from **StarRocks**, **PostgreSQL**, **Snowflake** and
-**Iceberg** (REST catalog) connections. A **Kafka** connection backs no
-catalog: [routine loads](/docs/sql/routine-load-from-kafka) read topics from it
-into LakeSpace tables. Iceberg has its own page:
+**Iceberg** (REST catalog) connections. Iceberg has its own page:
 [Iceberg catalogs](/docs/data/iceberg-catalogs).
 
 ## Before you start
@@ -39,17 +37,14 @@ into LakeSpace tables. Iceberg has its own page:
    connections**.
 
 The **Connections** page lists each connection as a row with its name and
-description (or owner), its **Type**, the **Catalogs** built from it (for
-Kafka, **Loads**: the roles that may load from it), its **Credentials**
-(**Stored in LakeSpace**, **Secret store**, or **Not needed** for a Kafka
-cluster without sign-in; plus **writes allowed** when notebooks may write to
-it) and a status: **Ready**, or **Missing credentials**. **All**, **Ready** and
+description (or owner), its **Type**, the **Catalogs** built from it, its
+**Credentials** (**Stored in LakeSpace** or **Secret store**; plus **writes
+allowed** when notebooks may write to it) and a status: **Ready**, or **Missing credentials**. **All**, **Ready** and
 **Needs attention** above the list filter it. Each row's **...** menu has:
 
 | Action | What it does |
 | --- | --- |
 | **Create catalog** | Builds a new catalog from this connection. |
-| **Roles that can load** | (Kafka) The roles that may create routine loads from it. Removing a role pauses its running loads within about a minute. |
 | **Enter credentials** | Replaces the stored username and password. |
 | **Notebook writes** | (PostgreSQL and Snowflake) Sets a separate account that notebooks use to write to this source. |
 | **Remove** | Deletes the connection after you confirm. |
@@ -57,12 +52,10 @@ it) and a status: **Ready**, or **Missing credentials**. **All**, **Ready** and
 Click a connection's name to open its details in a panel on the right.
 **Overview** shows its status, how many catalogs are built on it, whether its
 credentials are set and whether notebooks may write to it, then its type,
-sign-in method, owner and dates. It lists the catalogs built on it (for Kafka,
-the roles that may load from it). The second tab, **Catalogs** (for Kafka,
-**Roles**), lists them one per row. The panel never shows the address or the
-credentials. Its buttons are **Enter credentials** and **Create catalog** (for
-Kafka, **Roles that can load**); its **...** menu has **Notebook writes** and
-**Remove connection...**.
+sign-in method, owner and dates. It lists the catalogs built on it. The second
+tab, **Catalogs**, lists them one per row. The panel never shows the address or
+the credentials. Its buttons are **Enter credentials** and **Create catalog**;
+its **...** menu has **Notebook writes** and **Remove connection...**.
 
 ## Add a LakeSpace (internal) catalog
 
@@ -117,8 +110,7 @@ source** at the bottom of the list to go straight to its details. Fill in
 **Name** and the address, then click **Add connection** (**Back** returns to the
 source list). Under **Credentials** you can **Enter them now** or **Use a secret store
 reference** (the name of a secret your administrator set up, never the
-password itself). A Kafka connection with the `PLAINTEXT` or `SSL` security
-protocol asks for no credentials.
+password itself).
 
 ## Query an external catalog
 
@@ -191,9 +183,9 @@ pg_shop  ok      1          6          NULL
 
 ## Limits and errors
 
-- MySQL, Hive and other database types cannot be added as connections.
-- A Kafka connection cannot be removed while a routine load uses it: stop the
-  load first.
+- MySQL, Hive, Kafka and other source types cannot be added as connections.
+  To load data that arrives over time, put the files in a stage and create a
+  [pipe](/docs/sql/pipes).
 - If a catalog's metadata refresh fails, its databases do not appear in
   Database Explorer. The most common cause is a changed password or an account
   that was removed on the source: use **Enter credentials** to update it.

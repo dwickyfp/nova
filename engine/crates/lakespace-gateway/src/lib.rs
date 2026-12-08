@@ -64,7 +64,7 @@ pub mod store_grants;
 pub mod tasks;
 
 /// The engine database migrations of this crate, by the name
-/// `catalog-stack/bootstrap.sh` records in `nova_engine.schema_migrations`
+/// `catalog-stack/bootstrap.sh` records in `lakespace_engine.schema_migrations`
 /// (`<crate>/<file>`). A drift test keeps it equal to `migrations/`.
 pub const MIGRATIONS: &[&str] = &[
     "lakespace-gateway/0013_object_catalog.sql",

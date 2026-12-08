@@ -145,7 +145,7 @@ pub(crate) struct EngineState {
 
 pub(crate) async fn migrations(reader: &Reader<'_>) -> Result<Vec<String>> {
     Ok(reader
-        .rows("SELECT name FROM nova_engine.schema_migrations ORDER BY name")
+        .rows("SELECT name FROM lakespace_engine.schema_migrations ORDER BY name")
         .await?
         .into_iter()
         .map(|mut row| row.remove(0))
@@ -158,7 +158,7 @@ pub(crate) async fn engine_state(r: &Reader<'_>, scope: &Scope) -> Result<Engine
     };
     let live_instances = one(r
         .rows(
-            "SELECT count(*) FROM nova_engine.gateway_instances
+            "SELECT count(*) FROM lakespace_engine.gateway_instances
              WHERE state IN ('running', 'draining')",
         )
         .await?)
@@ -167,7 +167,7 @@ pub(crate) async fn engine_state(r: &Reader<'_>, scope: &Scope) -> Result<Engine
     .unwrap_or_default();
     let leased = r
         .rows(
-            "SELECT job_id, table_name FROM nova_engine.maintenance_jobs
+            "SELECT job_id, table_name FROM lakespace_engine.maintenance_jobs
              WHERE state = 'LEASED' ORDER BY 1",
         )
         .await?
@@ -177,7 +177,7 @@ pub(crate) async fn engine_state(r: &Reader<'_>, scope: &Scope) -> Result<Engine
         .collect();
     let unresolved = r
         .rows(
-            "SELECT txn_id, table_name, state FROM nova_engine.write_intents
+            "SELECT txn_id, table_name, state FROM lakespace_engine.write_intents
              WHERE state NOT IN ('DONE', 'ABORTED') ORDER BY 1",
         )
         .await?

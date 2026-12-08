@@ -1,147 +1,54 @@
 ---
 title: Machine learning with SQL
-description: Train classification, regression, clustering, anomaly, and forecast models from a worksheet.
+description: Train classification, regression, clustering, anomaly and forecast models with CREATE MODEL, then score rows with PREDICT and look ahead with FORECAST.
 ---
+
+## What it is
+
+`CREATE MODEL` trains a model from the rows of a query. `PREDICT` then
+scores the rows of another query with it, and `FORECAST` returns the next
+periods of a forecast model. All three are LakeSpace SQL, run in a SQL file
+in **Workspaces**.
+
+The training and scoring queries run with your active role, so a model only
+ever sees the rows and values your role can read.
 
 ## Before you start
 
-Use a SQL worksheet and a database where your active role can create tables.
-The training query runs with your data permissions. These invented rows are
-for learning the commands, not for evaluating a real business model.
+- Your active role needs `CREATE` on a schema to make the example table,
+  and `CREATE MODEL` on the schema to train models there.
+- Train models in the SQL worksheet or a MySQL client. Other SQL clients
+  are refused with a hint to use one of these.
 
-> **Note:** The examples before
-> [Train a model on the LakeSpace engine](#train-a-model-on-the-lakespace-engine)
-> are from the earlier engine; `CREATE DATABASE`, for one, is refused on the
-> LakeSpace engine. Follow that section instead.
-
-Create a separate example database and select it in the worksheet:
+Create an example schema and a table of invented rows. They are for
+learning the statements, not for judging a real model:
 
 ```sql
-CREATE DATABASE ml_examples;
-USE ml_examples;
+CREATE SCHEMA lake.ml_demo;
+USE SCHEMA lake.ml_demo;
+
+CREATE TABLE digits (n INT NOT NULL);
+INSERT INTO digits VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9);
 
 CREATE TABLE training_examples AS
-SELECT generate_series AS sample_id,
-       MOD(generate_series, 10) AS visits,
-       CAST(20 + MOD(generate_series, 10) * 3 AS DOUBLE) AS spend,
-       IF(MOD(generate_series, 10) >= 5, 1, 0) AS loyal,
-       DATE_ADD('2026-01-01', INTERVAL generate_series DAY) AS day
-FROM TABLE(generate_series(1, 120));
+SELECT tens.n * 10 + ones.n + 1 AS sample_id,
+       ones.n AS visits,
+       CAST(20 + ones.n * 3 AS DOUBLE) AS spend,
+       IFF(ones.n >= 5, 1, 0) AS loyal,
+       DATE_ADD(DAY, tens.n * 10 + ones.n, DATE '2026-01-01') AS sale_date
+FROM digits AS tens CROSS JOIN digits AS ones;
+
+SELECT COUNT(*) AS example_rows FROM training_examples;
 ```
 
-This creates 120 rows. Keep the database selected for training, alias creation,
-and prediction. A model name has no database prefix; use the worksheet's
-selected database to place it in the right scope.
+The table has 100 rows, one per day from `2026-01-01`.
 
-## Classification and regression
+## Train a model
 
-Classification predicts a category. This example predicts `loyal` from
+Classification predicts a category. This model predicts `loyal` from
 `visits` and `spend`:
 
-```sql
-CREATE ML_MODEL loyalty
-TYPE = CLASSIFICATION TARGET = loyal ALGORITHM = random_forest
-AS SELECT visits, spend, loyal FROM training_examples;
-```
-
-Regression predicts a number. Numeric targets can include decimal columns:
-
-```sql
-CREATE ML_MODEL spending
-TYPE = REGRESSION TARGET = spend ALGORITHM = random_forest
-AS SELECT visits, spend FROM training_examples;
-```
-
-Wait for each statement to finish. Its result includes the model ID, version,
-training row count, features, and evaluation metrics. The example regression
-learns an intentionally simple relationship; its high score is not evidence
-that a real model will perform equally well.
-
-## Clustering and anomaly detection
-
-Clustering groups similar rows without a target column:
-
-```sql
-CREATE ML_MODEL segments
-TYPE = CLUSTERING
-AS SELECT visits, spend FROM training_examples;
-```
-
-Anomaly detection identifies unusual combinations of inputs:
-
-```sql
-CREATE ML_MODEL unusual_spend
-TYPE = ANOMALY_DETECTION
-AS SELECT visits, spend FROM training_examples;
-```
-
-These statements choose an algorithm from the available candidates. Keep
-identifiers such as `sample_id` out of the training features.
-
-## Predict through an alias
-
-In **Machine learning → ML Models → Aliases**, create aliases for the ready versions in
-`ml_examples`: `loyalty_current`, `spending_current`, `segments_current`, and
-`unusual_spend_current`, each pointing to its corresponding model.
-
-Return to the worksheet with the same database selected:
-
-```sql
-SELECT sample_id, ML_PREDICT('loyalty_current', visits, spend) AS prediction
-FROM training_examples LIMIT 5;
-
-SELECT sample_id, ML_PREDICT('spending_current', visits) AS prediction
-FROM training_examples LIMIT 5;
-
-SELECT sample_id, ML_PREDICT('segments_current', visits, spend) AS prediction
-FROM training_examples LIMIT 5;
-
-SELECT sample_id, ML_PREDICT('unusual_spend_current', visits, spend) AS prediction
-FROM training_examples LIMIT 5;
-```
-
-Each statement returns five rows. Pass inputs in the order shown in the
-training result's `feature_columns`. Do not include the target or an identifier
-unless it was deliberately a training feature.
-
-## Forecast future values
-
-A forecast needs a timestamp, target, and horizon. Here the frequency is daily
-(`D`) and the horizon is three days:
-
-```sql
-CREATE ML_MODEL daily_spend
-TYPE = FORECAST TARGET = spend TIMESTAMP = day
-HORIZON = 3 FREQUENCY = 'D' ALGORITHM = naive
-AS SELECT day, spend FROM training_examples;
-```
-
-Create `daily_spend_current` in **Aliases**, pointing to the new ready version
-in the same database. Then run:
-
-```sql
-SELECT * FROM ML_FORECAST(MODEL => 'daily_spend_current', HORIZON => 3);
-```
-
-The result contains three forecast rows. A naive forecast uses the latest
-observed value as its baseline; it does not infer a business trend.
-
-## Clean up
-
-Delete the example aliases and models from **ML Models** when finished, then
-remove the example database only if it contains no work you need:
-
-```sql
-DROP DATABASE ml_examples;
-```
-
-## Train a model on the LakeSpace engine
-
-On the LakeSpace engine, write `CREATE MODEL`. LakeSpace checks that your
-active role holds **CREATE MODEL** on the current schema before it reads any
-data, then trains the model from the query with your data permissions:
-
-```sql
+```sql no-run
 CREATE MODEL loyalty
   TYPE = CLASSIFICATION
   TARGET = loyal
@@ -149,72 +56,122 @@ CREATE MODEL loyalty
 AS SELECT visits, spend, loyal FROM training_examples;
 ```
 
-- `TYPE` is `CLASSIFICATION`, `REGRESSION`, `FORECAST`, `ANOMALY` or
-  `CLUSTERING`. The first three need `TARGET`.
-- A forecast names its time column with `TIMESTAMP_COLUMN` and at most one
-  series column with `SERIES = (column)`.
-- `OPTIONS` takes `ALGORITHM`, `FEATURES`, `HYPERPARAMETERS` (a JSON object
-  in quotes), `TEST_SIZE`, `HORIZON`, `FREQUENCY` and `MODE` (`FAST`,
-  `BALANCED` or `BEST`). Any other property or option is refused before
-  training.
-- `CREATE MODEL` refuses a name that already exists. `CREATE OR REPLACE MODEL`
-  trains a new version of it, and `CREATE MODEL IF NOT EXISTS` leaves it as
-  it is.
+Regression predicts a number:
 
-The result is the same as `CREATE ML_MODEL`'s.
+```sql no-run
+CREATE MODEL spending
+  TYPE = REGRESSION
+  TARGET = spend
+AS SELECT visits, spend FROM training_examples;
+```
 
-### Predict and forecast on the LakeSpace engine
+Clustering groups similar rows, and anomaly detection finds unusual ones.
+Neither has a target:
 
-On the LakeSpace engine, `PREDICT` scores the rows of a query and returns
-them with a `prediction` column:
+```sql no-run
+CREATE MODEL segments TYPE = CLUSTERING
+AS SELECT visits, spend FROM training_examples;
 
-```sql
+CREATE MODEL unusual_spend TYPE = ANOMALY
+AS SELECT visits, spend FROM training_examples;
+```
+
+A forecast names its time column. Here it looks three days ahead, day by
+day:
+
+```sql no-run
+CREATE MODEL daily_spend
+  TYPE = FORECAST
+  TARGET = spend
+  TIMESTAMP_COLUMN = sale_date
+  OPTIONS = (HORIZON = 3 FREQUENCY = 'D')
+AS SELECT sale_date, spend FROM training_examples;
+```
+
+Wait for each statement to finish. Its result shows the model, its version,
+the number of training rows, the features and the evaluation scores. These
+example models learn a deliberately simple pattern, so a high score here
+says nothing about a real model.
+
+| Part | Meaning |
+| --- | --- |
+| `TYPE` | `CLASSIFICATION`, `REGRESSION`, `FORECAST`, `ANOMALY` or `CLUSTERING`. |
+| `TARGET` | The column to predict. Needed for classification, regression and forecasts. |
+| `TIMESTAMP_COLUMN` | The time column of a forecast. |
+| `SERIES = (column)` | One column that splits a forecast into series, such as a region. |
+| `OPTIONS = (...)` | `ALGORITHM`, `FEATURES = (...)`, `HYPERPARAMETERS` (a JSON object in quotes), `TEST_SIZE`, `HORIZON`, `FREQUENCY` and `MODE` (`FAST`, `BALANCED` or `BEST`). Without `ALGORITHM`, LakeSpace picks one. |
+
+- A model name has one part; the model is kept in the current database.
+- `CREATE MODEL` refuses a name that already exists.
+  `CREATE OR REPLACE MODEL` trains a new version, and
+  `CREATE MODEL IF NOT EXISTS` leaves the existing model as it is.
+- Keep identifiers such as `sample_id` out of the training columns.
+
+## Score rows with PREDICT
+
+`PREDICT` runs the `INPUT` query and returns its rows with one more column,
+`prediction`:
+
+```sql no-run
 SELECT sample_id, prediction
 FROM TABLE(PREDICT(MODEL => loyalty,
                    INPUT => (SELECT sample_id, visits, spend
-                             FROM training_examples LIMIT 5)));
+                             FROM training_examples
+                             ORDER BY sample_id LIMIT 5)));
 ```
 
-`FORECAST` returns the next periods of a forecast model, with `timestamp`,
-`series`, `prediction`, and the `lower` and `upper` bounds of an 80 percent
-interval here (95 when you leave out `LEVEL`):
-
-```sql
-SELECT * FROM TABLE(FORECAST(MODEL => daily_spend, HORIZON => 3, LEVEL => 80));
-```
-
-- `MODEL` is the name of one of your models in the selected database, used
-  at its current version, or one of your aliases there.
-- The `INPUT` query runs with your data permissions, so the model sees only
-  rows and values your active role can read. Every column the query returns
-  goes to the model by name; a column whose value is empty is left out of
-  that row. Name the training features and leave out the target unless the
-  model was trained on it. `sample_id` above is returned with the prediction
-  as well.
-- For a model trained with `SERIES`, pick one series with
-  `SERIES => 'north'`.
+- Every column of `INPUT` goes to the model by name, and comes back with
+  the prediction. Name the training features; leave out the target.
+- For regression the prediction is a number; for classification, the
+  category.
 - One statement scores up to a limit your administrator sets (one million
-  rows by default). A larger statement stops with an error; filter `INPUT`
-  or score it in parts.
+  rows by default). Filter `INPUT`, or score it in parts.
 
-On the LakeSpace engine, `CREATE ML_MODEL`, `ML_PREDICT` and `ML_FORECAST`
-are refused with a message that names the form to use instead.
+## Look ahead with FORECAST
+
+`FORECAST` returns the next `HORIZON` periods, with `timestamp`, `series`,
+`prediction` and the `lower` and `upper` bounds of an interval: 80 percent
+here, 95 when you leave out `LEVEL`:
+
+```sql no-run
+SELECT "timestamp", prediction, lower, upper
+FROM TABLE(FORECAST(MODEL => daily_spend, HORIZON => 3, LEVEL => 80));
+```
+
+For a model trained with `SERIES`, pick one series with
+`SERIES => 'north'`.
+
+## Use aliases
+
+`MODEL` names one of your models in the current database, at its current
+version, or one of your aliases there. Create an alias in
+**Machine learning → ML Models → Aliases** to point it at a chosen version;
+queries that use the alias keep working while you train new versions.
+
+## Clean up
+
+Delete the example models and aliases in **ML Models**. Then remove the
+example schema, which also removes its tables:
+
+```sql no-run
+DROP SCHEMA lake.ml_demo CASCADE;
+```
 
 ## Limits and errors
 
-- Training needs enough usable rows. Classification also needs enough examples
-  of its categories for the validation split.
-- Use numeric targets for regression and a consistent date frequency for
-  forecasting.
-- Every column you name in `TARGET`, `TIMESTAMP`, `SERIES`, or `FEATURES` must
-  be in the training query's `SELECT` list, spelled with the same letter case.
-  Otherwise LakeSpace refuses the statement before training starts and no model is
-  saved. The message names the column and lists the columns the query
-  returns, for example `TARGET column 'loyal' is not returned by the training
-  query. Its columns are: visits, spend. Add 'loyal' to the SELECT list, or
-  name one of these columns.`
-- A model's database and its alias database must match.
-- Model training can take longer than a normal query. Inspect its status and
-  metrics before creating an alias.
-- Use a LakeSpace worksheet to train models. A MySQL client session cannot run
-  `CREATE ML_MODEL`; see [MySQL clients](/docs/sql/mysql-clients).
+- Training needs enough usable rows. Classification also needs enough rows
+  of each category for the evaluation split.
+- Use a numeric target for regression, and a regular time step for a
+  forecast.
+- Every column you name in `TARGET`, `TIMESTAMP_COLUMN`, `SERIES` or
+  `FEATURES` must be in the training query's `SELECT` list. Otherwise the
+  statement is refused before training starts, and the message lists the
+  columns the query returns.
+- A column the model cannot read, such as a `VARIANT`, fails with
+  `LAKESPACE_TYPE_MISMATCH`; cast it in `INPUT`.
+- A model or alias your role does not have fails with
+  `LAKESPACE_OBJECT_NOT_FOUND`.
+- `CREATE ML_MODEL`, `ML_PREDICT` and `ML_FORECAST` are not LakeSpace SQL;
+  the message names the form to use instead.
+- Training can take longer than a normal query. Check its scores before
+  you point an alias at a new version.

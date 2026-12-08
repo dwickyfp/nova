@@ -366,7 +366,7 @@ impl MaintenanceScheduler {
     pub async fn connect(config: &str) -> Result<Self> {
         Ok(Self {
             client: Mutex::new(Self::dial(config).await?),
-            schema: "nova_engine".into(),
+            schema: "lakespace_engine".into(),
             lease_ttl: DEFAULT_LEASE_TTL,
             backoff: Backoff::default(),
             config: config.to_owned(),

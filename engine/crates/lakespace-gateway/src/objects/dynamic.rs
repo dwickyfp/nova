@@ -208,7 +208,8 @@ impl ObjectCatalog {
                     WHERE object_id=$1::text::uuid AND NOT EXISTS (
                         SELECT 1 FROM {runs} r WHERE r.object_id=d.object_id AND r.state IN ('running','reconciling'))
                     RETURNING target_uuid::text");
-                let row=tx.query_opt(&reserve,&[&object.id]).await.map_err(pg)?.ok_or_else(conflict)?;
+                // A running refresh holds the table: the caller waits for it.
+                let row=tx.query_opt(&reserve,&[&object.id]).await.map_err(pg)?.ok_or_else(super::refreshing)?;
                 let cancel=format!("UPDATE {runs} SET state='cancelled',finished_at=clock_timestamp()
                     WHERE object_id=$1::text::uuid AND state='pending'");
                 tx.execute(&cancel,&[&object.id]).await.map_err(pg)?;

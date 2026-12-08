@@ -4,7 +4,7 @@
 //! Each test builds a scratch schema as the schema owner, applies the
 //! migration there, grants the engine's application login as
 //! `catalog-stack/bootstrap.sh` grants it, runs the log as that login and
-//! removes the schema. The shared `nova_engine` schema is never touched; a
+//! removes the schema. The shared `lakespace_engine` schema is never touched; a
 //! branch whose migration is not on main sets `LAKESPACE_ENGINE_DB_NAME` to its
 //! own database.
 //!
@@ -72,8 +72,11 @@ async fn connect(config: &str) -> tokio_postgres::Client {
     client
 }
 
+/// A migration in `schema`. Applied migrations keep the names they were
+/// written with; the bootstraps read them as the current ones (rebrand R7b).
 fn in_schema(sql: &str, schema: &str) -> String {
-    sql.replace("nova_engine.", &format!("{schema}."))
+    sql.replace("nova_engine", "lakespace_engine") // rebrand-r7b: keep
+        .replace("lakespace_engine.", &format!("{schema}."))
 }
 
 /// Runs `body` against a scratch schema holding the migration, and removes
@@ -88,10 +91,10 @@ where
     let admin = connect(&stack.engine_db_owner_config()).await;
     admin
         .batch_execute(&format!(
-            "CREATE SCHEMA {schema} AUTHORIZATION nova_engine_owner;
-             GRANT USAGE ON SCHEMA {schema} TO nova_engine_app;
+            "CREATE SCHEMA {schema} AUTHORIZATION lakespace_engine_owner;
+             GRANT USAGE ON SCHEMA {schema} TO lakespace_engine_app;
              ALTER DEFAULT PRIVILEGES IN SCHEMA {schema}
-               GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nova_engine_app;
+               GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lakespace_engine_app;
              BEGIN; {} COMMIT;",
             in_schema(UP, &schema)
         ))
@@ -691,7 +694,7 @@ async fn a_dropped_connection_is_made_again() {
         let ended: i64 = app
             .query_one(
                 "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
-                 WHERE usename = 'nova_engine_app' AND datname = current_database()
+                 WHERE usename = 'lakespace_engine_app' AND datname = current_database()
                    AND pid <> pg_backend_pid() AND query LIKE '%' || $1 || '%'",
                 &[&schema],
             )

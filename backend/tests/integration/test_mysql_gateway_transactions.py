@@ -80,7 +80,7 @@ def lake(tmp_path, monkeypatch):
 
     database = (
         f"host={values['LAKESPACE_ENGINE_DB_HOST']} port={values['LAKESPACE_ENGINE_DB_PORT']} "
-        "dbname=nova_engine user=nova_engine_app "
+        "dbname=lakespace_engine user=lakespace_engine_app "
         f"password={values['LAKESPACE_ENGINE_DB_APP_PASSWORD']}"
     )
     uri = values["LAKESPACE_CATALOG_POLARIS_URI"]

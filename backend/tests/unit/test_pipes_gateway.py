@@ -18,7 +18,7 @@ import pytest
 from app.core.exceptions import StarRocksError
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.pipes.gateway import GatewayPipeError
-from app.modules.pipes.service import PipeError, PipeService
+from app.modules.pipes.service import PipeService
 from app.modules.query.repository import QueryResult
 
 CALLER = {
@@ -331,12 +331,6 @@ async def test_per_file_history_needs_the_pipes_database(engine) -> None:
     with pytest.raises(GatewayPipeError, match="named with its database"):
         await PipeService().list_pipe_files("orders_pipe", **CALLER)
     assert engine.statements == []
-
-
-@pytest.mark.requires_gateway
-async def test_starrocks_pipes_have_no_schema() -> None:
-    with pytest.raises(PipeError, match="no schema"):
-        await PipeService().drop_pipe("orders_pipe", database="sales", schema="raw", **CALLER)
 
 
 # ── the app's StarRocks pipe runner never starts on LakeSpace ─────────

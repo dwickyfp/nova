@@ -1,4 +1,4 @@
-"""Background catalog, routine-load, Search, Feature Store schedule, News, ML retention
+"""Background catalog, Search, Feature Store schedule, News, ML retention
 and Workspace object reconciliation work outside the HTTP API."""
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ class MaintenanceWorker:
         from app.modules.intelligence.search import search_service
         from app.modules.ml_engine.service import ml_engine_service
         from app.modules.monitoring import health_samples
-        from app.modules.routine_load import reconciler as routine_load_reconciler
         from app.modules.workspaces import object_reconciler
 
         async with asyncio.TaskGroup() as group:
@@ -29,7 +28,6 @@ class MaintenanceWorker:
                 group.create_task(_watch(name, work, stop), name=name)
                 for name, work in (
                     ("catalog", catalog_refresher.run(stop)),
-                    ("routine-load", routine_load_reconciler.run(stop)),
                     ("news", newsroom_refresher.run(stop)),
                     ("operational-health", health_samples.run(stop)),
                     ("search", search_service.run()),

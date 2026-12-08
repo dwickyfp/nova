@@ -28,7 +28,7 @@ async fn unknown_migrations_refuse_the_gateway() {
     owner
         .batch_execute(&format!(
             "CREATE SCHEMA {schema};
-             GRANT USAGE ON SCHEMA {schema} TO nova_engine_app;"
+             GRANT USAGE ON SCHEMA {schema} TO lakespace_engine_app;"
         ))
         .await
         .unwrap();
@@ -45,7 +45,7 @@ async fn unknown_migrations_refuse_the_gateway() {
         let unreadable = check(&app, &schema).await.unwrap_err();
         owner
             .batch_execute(&format!(
-                "GRANT SELECT ON {schema}.schema_migrations TO nova_engine_app;
+                "GRANT SELECT ON {schema}.schema_migrations TO lakespace_engine_app;
                  INSERT INTO {schema}.schema_migrations
                  SELECT unnest($${{{}}}$$::text[]);",
                 lakespace_gateway::schema_version::known()

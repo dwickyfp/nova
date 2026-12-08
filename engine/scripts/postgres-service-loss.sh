@@ -68,8 +68,8 @@ docker exec -i -e LAKESPACE_ENGINE_DB_OWNER_PASSWORD -e LAKESPACE_ENGINE_DB_APP_
     psql -Xq -v ON_ERROR_STOP=1 -U catalog_admin -d postgres <<'SQL'
 \getenv owner_pw LAKESPACE_ENGINE_DB_OWNER_PASSWORD
 \getenv app_pw LAKESPACE_ENGINE_DB_APP_PASSWORD
-CREATE ROLE nova_engine_owner LOGIN PASSWORD :'owner_pw';
-CREATE ROLE nova_engine_app LOGIN PASSWORD :'app_pw';
+CREATE ROLE lakespace_engine_owner LOGIN PASSWORD :'owner_pw';
+CREATE ROLE lakespace_engine_app LOGIN PASSWORD :'app_pw';
 SQL
 export -n LAKESPACE_ENGINE_DB_OWNER_PASSWORD LAKESPACE_ENGINE_DB_APP_PASSWORD
 
@@ -90,15 +90,15 @@ jq -e '.status == "SAFE_HOLD" and .databases.catalog == "lakespace_dr_offline_po
 # two committed writes for this fixture. The source port is still offline.
 fixture=$(jq -er '.catalog.tables[0].name' "$LAKESPACE_DR_CHECKPOINT_DIR/manifest.json")
 app_psql=(docker exec -i -e PGPASSWORD "$dst_pg" psql -XwqAt -h 127.0.0.1
-    -U nova_engine_app -d lakespace_dr_offline_engine -v ON_ERROR_STOP=1)
+    -U lakespace_engine_app -d lakespace_dr_offline_engine -v ON_ERROR_STOP=1)
 rc=0
 refusal=$(PGPASSWORD=invalid-drill-password "${app_psql[@]}" -c 'SELECT 1' 2>&1) || rc=$?
-if [[ $rc != 2 || $refusal != *'password authentication failed for user "nova_engine_app"'* ]]; then
+if [[ $rc != 2 || $refusal != *'password authentication failed for user "lakespace_engine_app"'* ]]; then
     echo "Expected PostgreSQL to reject the incorrect engine app password" >&2
     exit 1
 fi
 commits=$(PGPASSWORD="$LAKESPACE_ENGINE_DB_APP_PASSWORD" "${app_psql[@]}" -v fixture="$fixture" <<'SQL'
-SELECT count(*) FROM nova_engine.write_intents WHERE table_name = :'fixture' AND state = 'DONE';
+SELECT count(*) FROM lakespace_engine.write_intents WHERE table_name = :'fixture' AND state = 'DONE';
 SQL
 )
 [[ $commits == 2 ]]

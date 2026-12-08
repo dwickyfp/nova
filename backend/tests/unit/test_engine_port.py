@@ -96,8 +96,6 @@ ADMIN_MIGRATED = (
     "modules/access_control/service.py",
     "modules/auth/service.py",
     "modules/query/repository.py",
-    "modules/routine_load/service.py",
-    "modules/routine_load/reconciler.py",
     "modules/task_orchestration/native.py",
     "modules/task_orchestration/execution.py",
     "modules/task_orchestration/repository.py",

@@ -66,7 +66,7 @@ async fn run() -> Result<(), String> {
             .iter()
             .filter_map(|d| d.iceberg.engine_db.as_deref()),
     ) {
-        lakespace_gateway::schema_version::check(db, "nova_engine").await?;
+        lakespace_gateway::schema_version::check(db, "lakespace_engine").await?;
     }
     let built = build(&config, &text).await?;
     let pools = Arc::new(lakespace_gateway::pools::Pools::from_config(&config)?);
@@ -78,7 +78,7 @@ async fn run() -> Result<(), String> {
         Some(c) => {
             // Fences every earlier instance of this name and closes what
             // they left open, before this one takes a statement.
-            let (log, closed) = QueryLog::start(&c.db, "nova_engine", &c.name)
+            let (log, closed) = QueryLog::start(&c.db, "lakespace_engine", &c.name)
                 .await
                 .map_err(|_| "the query records cannot be reached".to_owned())?;
             audit_closed(&closed, lakespace_gateway::queries::RESTARTED);

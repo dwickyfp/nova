@@ -77,11 +77,11 @@ async def test_query_execute_refuses_egress_even_when_destructive_is_confirmed(q
 
 
 @pytest.mark.requires_gateway
-async def test_query_execute_still_runs_an_ordinary_select(query_service):
+async def test_query_execute_still_runs_an_ordinary_select(query_service, caller_sessions):
     # The over-block control: a plain SELECT must still reach the engine.
-    svc, repo = query_service
+    svc, _repo = query_service
     await svc.execute(role="analyst", sql="SELECT 1", username="analyst", encrypted_password="enc")
-    assert repo.calls == ["SELECT 1"]
+    assert caller_sessions.statements() == ["SELECT 1"]
 
 
 async def test_query_explain_refuses_egress_before_the_engine(query_service):

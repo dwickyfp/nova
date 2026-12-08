@@ -19,25 +19,27 @@ from app.modules.query.service import QueryService
 
 
 class RecordingRepo:
-    """Stub repository that records the SQL handed to the engine."""
+    """The statements the caller's session ran (the recording caller session)."""
 
-    def __init__(self):
-        self.calls: list[str] = []
+    def __init__(self, sessions):
+        self._sessions = sessions
+        sessions.respond(r".", lambda sql: QueryResult(
+            executed_sql=sql, columns=["v"], rows=[[1]], row_count=1,
+        ))
 
-    async def execute_as_user(self, sql, **kwargs):
-        self.calls.append(sql)
-        return QueryResult(executed_sql=sql, columns=["v"], rows=[[1]], row_count=1)
+    @property
+    def calls(self) -> list[str]:
+        return self._sessions.statements()
 
 
 @pytest.fixture
-def patched(monkeypatch):
-    """Return a factory that installs a recording repo on a QueryService."""
+def patched(monkeypatch, caller_sessions):
+    """Return a factory for a QueryService whose caller sessions are recorded."""
     created = {}
 
     def make():
         svc = QueryService()
-        repo = RecordingRepo()
-        svc._repo = repo
+        repo = RecordingRepo(caller_sessions)
         created["svc"] = svc
         created["repo"] = repo
         return svc
@@ -60,39 +62,25 @@ async def _execute(svc, sql, confirm_destructive=False):
 
 
 class TestMultiStatementDestructiveIsBlocked:
-    """The guard must see every statement, not just the first."""
+    """The guard must see every statement, not just the first.
+
+    ``execute`` runs one statement: a script given to it runs nothing, so a
+    destructive second statement never reaches the engine. Scripts run through
+    ``execute_statements``, which checks every statement before any runs.
+    """
 
     @pytest.mark.requires_gateway
-    async def test_second_statement_drop_requires_confirmation(self, patched):
+    @pytest.mark.parametrize("sql", [
+        "SELECT 1; DROP TABLE t", "SELECT 1; TRUNCATE TABLE t", "SELECT 1; DELETE FROM t",
+    ])
+    async def test_a_destructive_second_statement_runs_nothing(self, patched, sql):
         make, created = patched
         svc = make()
-        with pytest.raises(ForbiddenSQLError, match="confirmation"):
-            await _execute(svc, "SELECT 1; DROP TABLE t")
+        result = await _execute(svc, sql)
+        # Refused as a whole: one statement at a time, or the engine's own
+        # refusal of a statement it does not take (TRUNCATE).
+        assert result.error and not result.success
         assert created["repo"].calls == [], "destructive SQL reached the engine"
-
-    @pytest.mark.requires_gateway
-    async def test_second_statement_drop_not_executed_without_confirmation(self, patched):
-        make, created = patched
-        svc = make()
-        with pytest.raises(ForbiddenSQLError):
-            await _execute(svc, "SELECT 1; DROP TABLE t", confirm_destructive=False)
-        assert created["repo"].calls == []
-
-    @pytest.mark.requires_gateway
-    async def test_truncate_in_second_statement_requires_confirmation(self, patched):
-        make, created = patched
-        svc = make()
-        with pytest.raises(ForbiddenSQLError, match="confirmation"):
-            await _execute(svc, "SELECT 1; TRUNCATE TABLE t")
-        assert created["repo"].calls == []
-
-    @pytest.mark.requires_gateway
-    async def test_delete_in_second_statement_requires_confirmation(self, patched):
-        make, created = patched
-        svc = make()
-        with pytest.raises(ForbiddenSQLError, match="confirmation"):
-            await _execute(svc, "SELECT 1; DELETE FROM t")
-        assert created["repo"].calls == []
 
     async def test_accountadmin_drop_in_second_statement_blocked(self, patched):
         make, created = patched
