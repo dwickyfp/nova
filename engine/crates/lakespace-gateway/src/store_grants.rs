@@ -541,6 +541,7 @@ impl StoreGrants {
                 .as_ref()
                 .is_some_and(|l| l.policy.revision() > policy.revision())
             {
+                eprintln!("TEMP-REPRO skipped an older read");
                 return;
             }
             *loaded = Some(Loaded {
@@ -616,7 +617,10 @@ impl StoreGrants {
                 match store.read().await {
                     Ok(read) => self.load(read).await,
                     // The error is already the SQLSTATE only.
-                    Err(e) => log::warn!("policy store grants not read: {}", e.message),
+                    Err(e) => {
+                        eprintln!("TEMP-REPRO refresh: {}", e.message);
+                        log::warn!("policy store grants not read: {}", e.message)
+                    }
                 }
             }
         })
@@ -802,7 +806,10 @@ impl GrantLookup for StoreGrants {
             .await?;
         match writer.read().await {
             Ok(read) => self.load(read).await,
-            Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
+            Err(e) => {
+                eprintln!("TEMP-REPRO after grant: {}", e.message);
+                log::warn!("policy store grants not read after a change: {}", e.message)
+            }
         }
         Ok(())
     }
@@ -824,7 +831,10 @@ impl GrantLookup for StoreGrants {
         writer.grant_database_creator(database, role, actor).await?;
         match writer.read().await {
             Ok(read) => self.load(read).await,
-            Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
+            Err(e) => {
+                eprintln!("TEMP-REPRO after db creator: {}", e.message);
+                log::warn!("policy store grants not read after a change: {}", e.message)
+            }
         }
         Ok(())
     }
@@ -841,7 +851,10 @@ impl GrantLookup for StoreGrants {
         writer.change_policy(change, actor).await?;
         match writer.read().await {
             Ok(read) => self.load(read).await,
-            Err(e) => log::warn!("policy store not read after a policy change: {}", e.message),
+            Err(e) => {
+                eprintln!("TEMP-REPRO after policy change: {}", e.message);
+                log::warn!("policy store not read after a policy change: {}", e.message)
+            }
         }
         Ok(())
     }
