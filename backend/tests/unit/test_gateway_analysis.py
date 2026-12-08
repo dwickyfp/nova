@@ -588,3 +588,67 @@ async def test_a_single_statement_ended_by_backslash_g_is_vertical(monkeypatch):
     )
     session.prepare_worksheet.assert_awaited_once_with("SELECT CURRENT_TIMESTAMP; ", None)
     assert results[0].result.vertical is True
+
+
+@pytest.mark.asyncio
+async def test_a_worksheet_call_is_answered_by_the_app_as_the_caller(monkeypatch):
+    """``CALL SYSTEM$...`` in a worksheet script: the app answers it from the
+    analysis's procedure detail as the caller, never on the gateway session,
+    and EXPLAIN of it runs nothing."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.intelligence import ossie_procedures
+    from app.modules.query import worksheet
+
+    command = "CALL SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW('a.b.v')"
+    _, payload = golden()
+    statement = payload["statements"][0]
+    statement["span"].update(start=0, end=len(command))
+    statement["detail"] = {"procedure": {
+        "name": "SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW", "arguments": ["a.b.v"]}}
+    payload["statements"] = [statement]
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+    asked = []
+
+    async def run(call, *, security, session_id):
+        asked.append((call.arguments, security.principal, session_id))
+        if call.arguments == ("a.b.v",):
+            return ["ossie_yaml"], [["version: 0.1.1\n"]]
+        raise ossie_procedures.ProcedureRefused("Semantic View not found")
+
+    monkeypatch.setattr(ossie_procedures, "run_procedure", run)
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    identity = SecurityContext("alice", "analyst", session_id="one")
+    results = await worksheet.run_worksheet(
+        command, identity, database="lake", schema=None,
+        max_rows=10, confirm=True, allow_stage_export=False,
+    )
+    assert results[0].result.success
+    assert results[0].result.rows == [["version: 0.1.1\n"]]
+    assert asked == [(("a.b.v",), "alice", "one")]
+    session.execute_worksheet.assert_not_awaited()
+
+    statement["detail"]["procedure"]["arguments"] = ["a.b.gone"]
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+    [refused] = await worksheet.run_worksheet(
+        command, identity, database="lake", schema=None,
+        max_rows=10, confirm=True, allow_stage_export=False,
+    )
+    assert refused.result.error == "Semantic View not found"
+    assert refused.result.error_code == "procedure_refused"
+
+    [explained] = await worksheet.run_worksheet(
+        command, identity, database="lake", schema=None,
+        max_rows=10, confirm=True, allow_stage_export=False, explain=True,
+    )
+    assert explained.result.error == "EXPLAIN does not apply to CALL"
+    assert len(asked) == 2
+    session.execute_worksheet.assert_not_awaited()

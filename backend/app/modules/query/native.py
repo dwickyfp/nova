@@ -91,6 +91,31 @@ def _failure(sql: str, message: str, code: str, item: AnalyzedStatement | None =
     return result
 
 
+async def answer_procedure(
+    sql: str, item: AnalyzedStatement, *, security: SecurityContext, session_id: str | None,
+) -> QueryResult:
+    """A ``CALL SYSTEM$...`` answered by the app as the caller, from the
+    analysis's ``procedure`` detail: its one row, or a ``procedure_refused``
+    failure naming each problem. Used by statements and worksheet scripts."""
+    from app.modules.intelligence.ossie_procedures import ProcedureRefused, run_procedure
+
+    assert item.procedure is not None
+    started = time.monotonic()
+    try:
+        columns, rows = await run_procedure(
+            item.procedure, security=security, session_id=session_id,
+        )
+    except ProcedureRefused as exc:
+        return _failure(sql, str(exc), "procedure_refused", item)
+    result = QueryResult(
+        columns=columns, rows=rows, row_count=len(rows),
+        elapsed_ms=(time.monotonic() - started) * 1000,
+        original_sql=redact_for_output(sql), executed_sql=redact_for_output(sql),
+    )
+    result.statement_kind = item.kind
+    return result
+
+
 #: Why the gateway refuses a routine load statement: pipes load files instead.
 ROUTINE_LOAD_RETIRED = (
     "Routine load is retired on the LakeSpace engine. Load files from a stage "
@@ -305,21 +330,10 @@ async def run_statement(
         )
         await audit("SUCCESS", text=text, result=result)
     elif item.procedure is not None:
-        from app.modules.intelligence.ossie_procedures import ProcedureRefused, run_procedure
-
-        started = time.monotonic()
-        try:
-            columns, rows = await run_procedure(
-                item.procedure, security=security, session_id=session_id,
-            )
-        except ProcedureRefused as exc:
-            await audit("ERROR", text=text, error=str(exc))
-            return _failure(sql, str(exc), "procedure_refused", item)
-        result = QueryResult(
-            columns=columns, rows=rows, row_count=len(rows),
-            elapsed_ms=(time.monotonic() - started) * 1000,
-            original_sql=redact_for_output(sql), executed_sql=redact_for_output(sql),
-        )
+        result = await answer_procedure(sql, item, security=security, session_id=session_id)
+        if result.error:
+            await audit("ERROR", text=text, error=result.error)
+            return result
         await audit("SUCCESS", text=text, result=result)
     elif await app_owned_task(item, database, schema):
         from app.modules.task_orchestration.ddl import TaskDDLError
