@@ -619,7 +619,7 @@ jobs:
                 -m gateway -q -p no:cacheprovider --basetemp="$base" > "$base.out" 2>&1; then
               echo "run $i: green"
             else
-              failed=$((failed+1)); echo "run $i: FAILED"; grep -E "^(E |FAILED)" "$base.out" | cut -c1-600 | head -8
+              failed=$((failed+1)); echo "run $i: FAILED"; grep -E "^(E |FAILED)" "$base.out" | cut -c1-4000 | head -8
             fi
             grep -rhoE "TEMP-REPRO.{0,160}" "$base" 2>/dev/null | sort | uniq -c | sed "s/^/  run $i log: /"
           done
