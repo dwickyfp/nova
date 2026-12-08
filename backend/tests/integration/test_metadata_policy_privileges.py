@@ -68,6 +68,19 @@ async def privileges(fixture, actor=ADMIN, workload="web"):
         return await cursor.fetchall()
 
 
+#: What a fresh store holds (0128): accountadmin creates databases.
+SEED = ("account", None, "CREATE DATABASE", "accountadmin")
+
+
+def granted(rows):
+    """The grants a test made: the store's seed is there once, and set aside."""
+    def key(row):
+        return (row["scope"], row["database_name"], row["privilege"], row["grantee_role"])
+
+    assert [key(r) for r in rows].count(SEED) == 1
+    return [r for r in rows if key(r) != SEED]
+
+
 async def privilege_events(fixture):
     return await fixture.inspect(
         "SELECT action, object_name, metadata_key FROM lakespace_meta.audit_log "
@@ -151,7 +164,7 @@ async def test_scope_grants_are_by_name(store):  # noqa: F811
         with pytest.raises(MetadataIntegrityViolation):
             await grant_scope(store, bad[0], bad[1], bad[2], bad[3], bad[4], "analyst")
     rows = [(r["scope"], r["database_name"], r["schema_name"], r["object_kind"], r["privilege"])
-            for r in await privileges(store)]
+            for r in granted(await privileges(store))]
     assert sorted(rows, key=str) == sorted([
         ("account", None, None, None, "CREATE DATABASE"),
         ("all", "sales", None, "view", "SELECT"),
@@ -205,10 +218,10 @@ async def test_owners_and_grant_option_holders_grant_on_one_object(store):  # no
     # Only administrators and the policy reader read the grants.
     with pytest.raises(MetadataPermissionDenied):
         await privileges(store, builder)
-    assert len(await privileges(store, READER, "engine")) == 2
+    assert len(granted(await privileges(store, READER, "engine"))) == 2
     with pytest.raises(MetadataPermissionDenied):  # not since 0080
         await privileges(store, READER, "maintenance")
-    assert len(await privileges(store, SECURITY)) == 2
+    assert len(granted(await privileges(store, SECURITY))) == 2
 
 
 async def test_accountadmin_keeps_its_grants_and_dropped_roles_lose_theirs(store):  # noqa: F811
@@ -246,7 +259,7 @@ async def test_the_reconciler_retires_a_gone_objects_grants(store):  # noqa: F81
     row = await store.call("SELECT lakespace_meta.retire_object_privileges(%s) AS retired",
                            ([gone],), actor=OWNERSHIP, workload="engine")
     assert row["retired"] == [] and await store.revision() == start + 1
-    assert [r["object_id"] for r in await privileges(store)] == [kept]
+    assert [r["object_id"] for r in granted(await privileges(store))] == [kept]
 
 
 async def test_concurrent_identical_grants_store_one(store):  # noqa: F811
@@ -255,7 +268,7 @@ async def test_concurrent_identical_grants_store_one(store):  # noqa: F811
     outcomes = await asyncio.gather(*(
         grant(store, table, "table", "SELECT", "analyst") for _ in range(6)))
     assert sorted(outcomes) == ["already_granted"] * 5 + ["granted"]
-    assert len(await privileges(store)) == 1
+    assert len(granted(await privileges(store))) == 1
 
 
 async def test_a_user_is_granted_only_roles_the_store_has(store):  # noqa: F811
