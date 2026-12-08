@@ -2,7 +2,7 @@ import { NewsSettings } from "./news-settings";
 import { useAuthStore } from '@/stores/auth-store';
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeft, Pencil, Terminal, Layers, MessageSquare, Plus, ScanSearch, type LucideIcon } from "lucide-react";
+import { ChevronLeft, FileUp, Pencil, Terminal, Layers, MessageSquare, Plus, ScanSearch, type LucideIcon } from "lucide-react";
 import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -33,6 +33,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { AiSearchSection, type SearchIndex } from "./ai-search-section";
 import { SemanticViewsList } from "./semantic-views-list";
 import { NewSemanticViewDialog } from "./new-semantic-view-dialog";
+import { ImportOssieDialog } from "./import-ossie-dialog";
+import { ExportOssieButton } from "./export-ossie-button";
 import { NewEntityDialog } from "./new-entity-dialog";
 import { IconTile, type TileTone } from "./lake-kit";
 
@@ -162,6 +164,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
   const [createFor, setCreateFor] = useState("");
   const createOpen = createFor === tab;
   const setCreateOpen = (open: boolean) => setCreateFor(open ? tab : "");
+  const [importOpen, setImportOpen] = useState(false);
   const estimate = useQuery({
     queryKey: ["intelligence", "stage-estimate", epoch, stageForm.stage_id, stageForm.prefix, stageForm.execution_role, stageForm.file_types, modelAlias],
     enabled: createOpen && tab === "search" && searchSource === "stage" && Boolean(stageForm.stage_id && stageForm.execution_role && stageForm.file_types.length),
@@ -266,6 +269,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
               tables={currentSemanticVersion?.definition.datasets?.length ?? null}
               actions={currentSemanticVersion ? <>
                 {/* Frame 15: Query opens the metric preview; Edit opens the YAML editor. */}
+                <ExportOssieButton viewId={selectedSemantic} />
                 <Button variant="outline" onClick={() => { setSemanticTab("metrics"); setSemanticInspectorTab("preview"); }}>
                   <Terminal />Query
                 </Button>
@@ -376,6 +380,9 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
             {tab === "semantic" && <Button variant="outline" onClick={() => void askAstro(`Help me use ${pageTitle} in LakeSpace.`)}>
               <MessageSquare />Ask Astro
             </Button>}
+            {tab === "semantic" && !semanticViewId && <Button variant="outline" aria-expanded={importOpen} onClick={() => setImportOpen(true)}>
+              <FileUp />Import Ossie YAML
+            </Button>}
             {tab === "semantic" ? <Button aria-expanded={createOpen} onClick={() => setCreateOpen(true)}><Plus />New view</Button>
               : <Button aria-expanded={createOpen} onClick={() => setCreateOpen(true)}>
                 <Plus />{{ entities: "New entity", search: "New index", features: "New feature view" }[tab]}
@@ -461,6 +468,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
         )}
 
         {tab === "semantic" && !semanticViewId && <NewSemanticViewDialog open={createOpen} onOpenChange={setCreateOpen} />}
+        {tab === "semantic" && !semanticViewId && <ImportOssieDialog open={importOpen} onOpenChange={setImportOpen} />}
         {tab === "semantic" && !semanticViewId && <SemanticViewsList views={semantic.data}
           loading={semantic.isPending} error={semantic.isError} retry={() => void semantic.refetch()}
           onSelected={(view) => publishEvent({ source: "user", type: "entity_selected", payload: { entityId: view.id, entityType: "semantic_view" } })} />}

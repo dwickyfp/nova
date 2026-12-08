@@ -247,6 +247,23 @@ export type SemanticQuality = {
   } | null
 }
 
+/** One problem in an Ossie YAML, at its YAML path (`semantic_model[0].datasets[1].source`). */
+export type OssieProblem = { path: string; message: string }
+
+/** The answer to validating or importing an Ossie YAML. */
+export type OssieImportResult = {
+  valid: boolean
+  name: string | null
+  errors: OssieProblem[]
+  warnings: OssieProblem[]
+  created: boolean
+  published: boolean
+  status: string
+  view: { id: string } | null
+}
+
+export type OssieExport = { name: string; full_name: string; version: number; filename: string; yaml: string }
+
 const viewPath = (id: string) => `/semantic-views/${encodeURIComponent(id)}`
 
 export const semanticViewsApi = {
@@ -307,4 +324,11 @@ export const semanticViewsApi = {
     api.put<SemanticViewDetail>(`${viewPath(id)}/news`, body),
   deprecate: (id: string) => api.post(`${viewPath(id)}/deprecate`, {}),
   remove: (id: string) => api.delete(viewPath(id)),
+  /** Every check of an Ossie YAML import, as the active role; nothing is created. */
+  validateOssie: (schemaName: string, yaml: string) =>
+    api.post<OssieImportResult>('/semantic-views/ossie/validate', { schema_name: schemaName, yaml }),
+  /** Creates and publishes a view from an Ossie YAML; a refusal comes back as an ApiError with the result as its body. */
+  importOssie: (schemaName: string, yaml: string) =>
+    api.post<OssieImportResult>('/semantic-views/ossie/import', { schema_name: schemaName, yaml }),
+  exportOssie: (id: string) => api.get<OssieExport>(`${viewPath(id)}/ossie`),
 }
