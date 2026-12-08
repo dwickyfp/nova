@@ -37,3 +37,14 @@ def test_split_script_keeps_order_and_marks():
     sql, vertical = split_vertical_script(["SELECT 1\\G", "SELECT 2", "SHOW TABLES\\G"])
     assert sql == ["SELECT 1", "SELECT 2", "SHOW TABLES"]
     assert vertical == [True, False, True]
+
+
+def test_vertical_as_semicolons_keeps_byte_offsets():
+    from app.sql_frontend.vertical import vertical_as_semicolons
+
+    script = "SELECT 'é\\G'\\G SELECT 2"
+    rewritten, offsets = vertical_as_semicolons(script)
+    assert rewritten == "SELECT 'é\\G';  SELECT 2"
+    assert len(rewritten.encode()) == len(script.encode())
+    assert offsets == [len("SELECT 'é\\G'".encode())]
+    assert vertical_as_semicolons("SELECT 1") == ("SELECT 1", [])

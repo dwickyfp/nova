@@ -178,8 +178,8 @@ or `USE ROLE analyst`. You can always name a table in full instead, as
    the statement under your cursor, or the text you have selected.
 3. The arrow next to **Run** (**More ways to run**) also has **Run selection**
    (**Alt+Enter**, for the text you selected), **Explain plan** (**Cmd+E**,
-   the plan of the statement under your cursor), **Estimate cost** (its
-   estimated cost), and **Row limit**: **100 rows**, **1,000 rows** (the
+   the plan of the statement under your cursor), **Estimate cost** (the same
+   plan: the LakeSpace engine has no separate cost estimate), and **Row limit**: **100 rows**, **1,000 rows** (the
    default), **10,000 rows** or **No limit**, which still stops at 10,000
    rows. The row limit is remembered in this browser.
 4. To run every statement in the file from top to bottom, click the arrow next
@@ -362,12 +362,10 @@ The result has a `plan_type` and a `plan` column. When a row filter or a
 masking policy applies to your role, a `lakespace_policy` row names the
 table, never the policy's expression.
 
-- `EXPLAIN LOGICAL`, `EXPLAIN PHYSICAL` and `EXPLAIN DISTRIBUTED` show one
-  stage of the plan.
-- `EXPLAIN ANALYZE` runs the query and reports what actually happened.
+- `EXPLAIN LOGICAL` is the same as `EXPLAIN`. `EXPLAIN PHYSICAL`,
+  `EXPLAIN DISTRIBUTED` and `EXPLAIN ANALYZE` are not available yet and end
+  with `LAKESPACE_FEATURE_UNSUPPORTED`.
 - `EXPLAIN` works on queries only; it never changes data.
-- **Estimate cost** in the same menu is not available on the LakeSpace engine
-  yet.
 
 ## Format and version history
 
@@ -508,6 +506,27 @@ kept
   [Group changes in a transaction](/docs/sql/changing-data#group-changes-in-a-transaction).
 - `START TRANSACTION` is not LakeSpace SQL; write `BEGIN`.
 
+## Show a result one record per block
+
+End a statement with `\G` instead of `;` to see its result vertically, as the
+MySQL command line does: one block per row, with each column name beside its
+value. This helps with wide results.
+
+```sql
+SELECT CURRENT_TIMESTAMP AS right_now, CURRENT_DATE AS today\G
+SHOW QUERIES LIMIT 3\G
+```
+
+```text
+Row 1
+right_now  2026-12-08T13:05:12.500000
+    today  2026-12-08
+```
+
+LakeSpace ends the statement at `\G` as it would at `;`. A `\G` inside
+quotes, such as `SELECT 'a\Gb'`, is left alone. Paging and right-click copy
+work as in the normal table; sorting by column is only in the normal table.
+
 ## Share files with your team
 
 Click the workspace name at the top of the panel and choose **Create
@@ -561,7 +580,5 @@ nothing runs until every statement is valid.
   stage you may write to, after you confirm; see
   [Unload data to a stage](/docs/sql/unload-data-to-stages).
 - `USE ROLE` must run on its own, as described above.
-- Ending a statement with `\G` to show one record per block is not
-  available on the LakeSpace engine.
 - Connection statements such as `SHOW CONNECTIONS` list the account's
   connections your role may use.

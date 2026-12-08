@@ -278,7 +278,7 @@ export default function FunctionsPage() {
           <EmptyState
             icon={Sigma}
             title='No user-defined functions yet'
-            description='Create a SQL, Python or Java function, then call it from any query your role can run.'
+            description='Create a SQL function, then call it from any query your role can run.'
             action={
               <Button size='sm' onClick={() => setCreateOpen(true)}>
                 <Plus />

@@ -13,6 +13,7 @@ from app.observability.metrics import SQL_SOURCE
 from app.sql_frontend.engine import current_engine
 from app.sql_frontend.engine.analysis import AnalysisError, AnalyzedStatement
 from app.sql_frontend.engine.port import EngineSession
+from app.sql_frontend.vertical import vertical_as_semicolons
 
 #: What the SQL Workspace sends, and ``list_schemas`` offers, when no schema
 #: is chosen. It is not a schema name: the session keeps the database's
@@ -98,6 +99,9 @@ async def run_worksheet(
     allow_stage_export: bool,
     explain: bool = False,
 ) -> list[WorksheetResult] | WorksheetRoleChange:
+    # ``\\G`` ends a statement like ``;`` and asks for one record per block.
+    # The engine does not know it, so it is written as ``; `` before analysis.
+    sql, vertical_at = vertical_as_semicolons(sql)
     engine = current_engine()
     async with engine.connect_as_caller(
         identity.principal, "", database=database, identity=identity
@@ -167,9 +171,17 @@ async def run_worksheet(
                 else encoded[stmt.start : stmt.end].decode("utf-8")
             )
 
+        ends = [stmt.start for stmt in analysis.statements[1:]] + [len(encoded) + 1]
+        vertical = [
+            any(stmt.start < offset < end for offset in vertical_at)
+            for stmt, end in zip(analysis.statements, ends, strict=True)
+        ]
+
         results = []
         transaction_open = False
-        for stmt, original in zip(analysis.statements, parts, strict=True):
+        for stmt, original, is_vertical in zip(
+            analysis.statements, parts, vertical, strict=True
+        ):
             assert stmt.worksheet is not None
             query = f"EXPLAIN {original}" if explain else original
             try:
@@ -221,6 +233,7 @@ async def run_worksheet(
                 else redact_sql_credentials(original)
             )
             result.statement_kind = stmt.kind
+            result.vertical = is_vertical
             result.effects = asdict(stmt.effects)
             result.destructive = stmt.worksheet.confirmation
             if result.success and stmt.session_state:

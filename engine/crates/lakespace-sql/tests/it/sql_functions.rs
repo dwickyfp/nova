@@ -290,6 +290,58 @@ async fn calls() {
     assert_eq!(one(&mut s, "select public.abs(-1)").await, "99");
 }
 
+/// grammar/ddl.md §10: each argument is converted to its declared type when
+/// it fits without loss, so a literal such as `0.11` is a `DECIMAL(4,2)`
+/// argument and an integer column a `DECIMAL` one. A type that would lose
+/// information on every value is refused when the call is planned, and a
+/// value too large for its declared type fails when the call runs.
+#[test]
+fn arguments_convert_to_the_declared_types() {
+    on_large_stack(conversions);
+}
+
+async fn conversions() {
+    let store = Arc::new(Store::default());
+    let mut s = session("maker", &store);
+    s.execute(
+        "create function net_price(price decimal(12,2), tax decimal(4,2)) \
+         returns decimal(12,2) as 'price * (1 + tax)'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(one(&mut s, "select net_price(100, 0.11)").await, "111.00");
+    assert_eq!(one(&mut s, "select net_price(100.5, 0.1)").await, "110.55");
+    assert_eq!(
+        one(&mut s, "select net_price(v, 0.5) from t where v = 2").await,
+        "3.00"
+    );
+    assert_eq!(one(&mut s, "select net_price(null, 0.11)").await, "NULL");
+    // A scale that would be rounded away, a DOUBLE and text are refused.
+    for call in [
+        "select net_price(100, 0.111)",
+        "select net_price(100, cast(0.5 as double))",
+        "select net_price('100', 0.11)",
+        "select net_price(100)",
+    ] {
+        assert_eq!(
+            code(rows(&mut s, call).await),
+            ErrorCode::TypeMismatch,
+            "{call}"
+        );
+    }
+    // A value whose digits before the point do not fit is an error.
+    assert!(rows(&mut s, "select net_price(100, 123)").await.is_err());
+    // Numbers widen into a DOUBLE argument; text stays text.
+    s.execute("create function ratio(a double, b double) returns double as 'a / b'")
+        .await
+        .unwrap();
+    assert_eq!(one(&mut s, "select ratio(3, 1.5)").await, "2.0");
+    s.execute("create function tag(x varchar) returns varchar as $$'#' || x$$")
+        .await
+        .unwrap();
+    assert_eq!(one(&mut s, "select tag('a')").await, "#a");
+}
+
 /// NSQL-DDL-023: a body is one expression of the arguments; anything else
 /// is refused when the function is created, and nothing is recorded.
 #[test]

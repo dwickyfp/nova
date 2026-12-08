@@ -560,8 +560,15 @@ way as who may read a view.
   a replaced function is used from the next statement on, and a dropped one
   makes the call fail as an unknown function.
 - **Arguments and result.** Each argument is converted to its declared type
-  as a function argument is; a value that cannot be is an error. The
-  result is cast to the return type with `CAST`. A `NULL` argument is
+  when it fits without loss: integers widen, an integer or a `DECIMAL`
+  becomes a `DECIMAL` whose scale is at least its own (so `0.11` is a
+  `DECIMAL(4,2)` argument), any number becomes a `DOUBLE`, text stays
+  text, a `DATE` becomes a `TIMESTAMP` and `NULL` becomes anything. Any
+  other type (a `DOUBLE` for a `DECIMAL`, a scale that would be rounded,
+  text for a number) is `LAKESPACE_TYPE_MISMATCH` when the call is
+  planned, and a value whose digits do not fit the declared precision is
+  an error when the call runs. The result is cast to the return type with
+  `CAST`. A `NULL` argument is
   passed to the body, which decides the result.
 - **Built-in names come first.** An unqualified call of a built-in
   function's name always calls the built-in; a function of the same name
