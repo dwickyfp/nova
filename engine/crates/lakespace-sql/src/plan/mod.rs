@@ -866,7 +866,7 @@ impl LakeSpaceSession {
                         "time travel on a published dynamic table is not supported",
                     ));
                 }
-                policy.table_policy(&reference, role)?;
+                policy::read_policy(policy.as_ref(), &reference, role).await?;
             } else if matches!(t.point, crate::ast::Point::Query(_)) {
                 return Err(LakeSpaceError::new(
                     ErrorCode::PermissionDenied,

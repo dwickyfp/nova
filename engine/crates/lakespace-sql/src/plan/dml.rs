@@ -381,7 +381,7 @@ impl LakeSpaceSession {
             // OVERWRITE removes every row: the role must see them all.
             if let Some(provider) = &self.policy {
                 let role = self.role.as_deref().unwrap_or_default();
-                let p = provider.table_policy(&reference, role)?;
+                let p = policy::read_policy(provider.as_ref(), &reference, role).await?;
                 if p.row_filter.is_some() {
                     return Err(LakeSpaceError::new(
                         ErrorCode::PermissionDenied,

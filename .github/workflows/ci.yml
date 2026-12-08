@@ -523,7 +523,7 @@ jobs:
         run: |
           LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
           export LAKESPACE_TEST_METADATA_ADMIN_DSN
-          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py tests/integration/test_access_control_policy_store_stack.py tests/integration/test_task_worker_owner_run_stack.py tests/integration/test_gateway_listing_policy_store_stack.py -m gateway -v -rs
+          uv run --locked pytest tests/integration/test_pipe_migration_stack.py tests/integration/test_linked_postgres_stack.py tests/integration/test_users_lakespace_privileges_stack.py tests/integration/test_access_control_policy_store_stack.py tests/integration/test_task_worker_owner_run_stack.py tests/integration/test_gateway_listing_policy_store_stack.py tests/integration/test_gateway_owner_writes_policy_store_stack.py -m gateway -v -rs
 
       - name: Recover the Iceberg warehouse after object store loss
         run: bash scripts/warehouse-service-loss.sh

@@ -370,11 +370,11 @@ impl LakeSpaceSession {
 
     /// The role may read the stream itself: a grant without a row filter or
     /// masks (those belong on the source).
-    pub(super) fn check_stream_grant(&self, stream: &TableReference) -> Result<()> {
+    pub(super) async fn check_stream_grant(&self, stream: &TableReference) -> Result<()> {
         let Some(provider) = &self.policy else {
             return Ok(());
         };
-        let p = provider.table_policy(stream, self.active_role()?)?;
+        let p = policy::read_policy(provider.as_ref(), stream, self.active_role()?).await?;
         if !p.is_empty() {
             return Err(unsupported("a row filter or mask on a stream")
                 .with_hint("put the policy on the stream's source table"));
@@ -419,7 +419,7 @@ impl LakeSpaceSession {
             if at_point {
                 return Err(unsupported("reading a stream at a point in time"));
             }
-            self.check_stream_grant(&reference)?;
+            self.check_stream_grant(&reference).await?;
             let Some(source) = stream.source.clone() else {
                 return Err(LakeSpaceError::new(
                     ErrorCode::StreamStale,
@@ -499,7 +499,7 @@ impl LakeSpaceSession {
         // The creating role must be able to read the source.
         if let Some(provider) = &self.policy {
             let role = self.active_role()?;
-            if let Err(refused) = provider.table_policy(&source, role) {
+            if let Err(refused) = policy::read_policy(provider.as_ref(), &source, role).await {
                 // A row filter or mask is bound to the columns the source was
                 // last read with, and a table created in this session may not
                 // have been read yet. Opening it lets the policy bind; a source
@@ -510,7 +510,7 @@ impl LakeSpaceSession {
                 {
                     return Err(refused);
                 }
-                provider.table_policy(&source, role)?;
+                policy::read_policy(provider.as_ref(), &source, role).await?;
             }
         }
         let replace = c.or_replace && hook.stream(&reference).await?.is_some();
@@ -635,7 +635,7 @@ impl LakeSpaceSession {
                 {
                     continue;
                 }
-                match self.check_stream_grant(&s.name) {
+                match self.check_stream_grant(&s.name).await {
                     Ok(()) => out.push(s),
                     Err(e) if e.code == ErrorCode::PermissionDenied => {}
                     Err(e) => return Err(e),
@@ -689,7 +689,7 @@ impl LakeSpaceSession {
         };
         let hook = self.table_ddl.clone().ok_or_else(not_found)?;
         // A role without a grant learns nothing about whether it exists.
-        self.check_stream_grant(&reference)?;
+        self.check_stream_grant(&reference).await?;
         let database = reference.catalog().unwrap_or_default().to_owned();
         let rows = hook.stream_status(&database, Some(&reference)).await?;
         if rows.is_empty() {
