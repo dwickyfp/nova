@@ -362,7 +362,13 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   the table's row access and masking policies, with `USAGE` on its database
   and schema still required. A granted table is not looked up, and a store
   that cannot be answered fails the statement. In a governance script,
-  `GRANT OWNERSHIP` gives the same.
+  `GRANT OWNERSHIP` gives the same. Every check that reads a table outside
+  a scan asks the same way, for an owner or a `SELECT` grant held here:
+  `UPDATE`, `DELETE`, `MERGE` and `INSERT OVERWRITE` on their target,
+  `CREATE STREAM` on its source, reading, describing and consuming a stream,
+  time travel, a view's own grant and a linked table
+  (`policy::read_policy`). Tests:
+  `backend/tests/integration/test_gateway_owner_writes_policy_store_stack.py`.
 - **Ownership transfer.** The gateway resolves the live table, view, schema,
   stream, task, dynamic table, stage, pipe or function to its catalog ID.
   Migration 0071 checks the signed-in actor, active role and ownership row

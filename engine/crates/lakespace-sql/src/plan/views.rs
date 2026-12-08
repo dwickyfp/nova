@@ -312,7 +312,7 @@ impl LakeSpaceSession {
 
     /// The role may read the view itself: a grant without a row filter or
     /// masks (those belong on the objects the view reads).
-    fn check_view_grant(&self, view: &TableReference) -> Result<()> {
+    async fn check_view_grant(&self, view: &TableReference) -> Result<()> {
         let Some(provider) = &self.policy else {
             return Ok(());
         };
@@ -323,7 +323,7 @@ impl LakeSpaceSession {
             )
             .with_hint("USE ROLE <role> first")
         })?;
-        let p = provider.table_policy(view, role)?;
+        let p = super::policy::read_policy(provider.as_ref(), view, role).await?;
         if !p.is_empty() {
             return Err(unsupported("a row filter or mask on a view")
                 .with_hint("put the policy on the tables the view reads"));
@@ -339,7 +339,7 @@ impl LakeSpaceSession {
         view: &ViewDefinition,
         depth: usize,
     ) -> Result<Query> {
-        self.check_view_grant(reference)?;
+        self.check_view_grant(reference).await?;
         let invalid = |why: &str| {
             LakeSpaceError::new(
                 ErrorCode::TypeMismatch,
