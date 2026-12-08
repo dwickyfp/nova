@@ -123,5 +123,5 @@ gov.create_semantic_view	ERR:sql parser error: Expected: an object type after CR
 misc.explain	ERR:sql parser error: Expected: end of statement, found: TEXT at Line: 1, Column: 15	-	-	ERR:LAKESPACE_SYNTAX_ERROR
 misc.set_var	OK:Set	SET x = 10	7a3f267490c926fb	ERR:LAKESPACE_SYNTAX_ERROR
 misc.dollar_quoted	ERR:sql parser error: Expected: an object type after CREATE, found: FUNCTION at Line: 1, Column: 19	-	-	OK:create function
-misc.call	OK:Call	CALL p(1, 'a')	ba52026b4045514b	ERR:LAKESPACE_SYNTAX_ERROR
+misc.call	OK:Call	CALL p(1, 'a')	ba52026b4045514b	ERR:LAKESPACE_FEATURE_UNSUPPORTED
 misc.show_parameters	OK:ShowVariable	SHOW PARAMETERS IN SESSION	05c8770c5c96a8e3	OK:show
