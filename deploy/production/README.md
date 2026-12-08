@@ -306,6 +306,7 @@ scripts/prod-local-up.sh check
 scripts/prod-local-up.sh stop     # data stays in the volumes
 scripts/prod-local-up.sh start
 scripts/prod-local-up.sh destroy --yes   # deletes every volume and all data
+scripts/prod-local-up.sh restore-secrets # puts back the secret files a broken upgrade left
 ```
 
 What `up` does:
@@ -317,6 +318,13 @@ What `up` does:
   a release Rust build that needs several GiB of build cache, pruned after
   each image. It stops when free disk would drop under 10 GiB
   (`LAKESPACE_LOCAL_MIN_FREE_GIB`).
+- Image commit: every image carries the commit it was built from
+  (`org.opencontainers.image.revision`). The script refuses images from
+  another commit when a build input listed in `images.yml` changed between
+  that commit and the script's, because the script would then run steps
+  the images do not support. Images from an older commit that differs only
+  in other files run. `--allow-image-commit-mismatch` runs mismatched
+  images anyway with a warning.
 - The deployment directory, outside Git: `~/.local/share/lakespace/prod-local`
   (`LAKESPACE_LOCAL_DIR`), mode 700. It holds the rendered `compose.yaml`,
   `secrets/` from `init-secrets.sh` (run as root in a throwaway container),
@@ -340,6 +348,16 @@ What `up` does:
   same epoch (reopened also when the migration fails). Services the new
   release no longer defines are stopped and removed (`--remove-orphans`);
   volumes stay.
+- Secret files: before `init-secrets.sh` runs, the script keeps a hard-linked
+  copy of `secrets/` in `secrets.before/`, with each file's owner and mode.
+  `init-secrets.sh` may change the files, for example to rename the metadata
+  logins. If any later step up to the metadata migration fails, the script
+  puts every earlier file back with its earlier bytes, owner and mode,
+  removes files the upgrade added and reports it. The running services keep
+  reading the same files. After a successful migration the copy is deleted.
+  If the script is killed before it can restore them, `secrets.before/` stays
+  and the next `up` or `upgrade` refuses to start until `restore-secrets`
+  puts it back.
 - `check`: every service healthy, the UI and the API answer through the
   edge, and a governed gateway session runs `SELECT 1`.
 

@@ -39,7 +39,7 @@ while IFS= read -r f; do
       | docs/architecture/native-engine/grammar/*) engine=true ;;
     docker/notebook-runtime/*) notebook=true ;;
     # The production Compose template (deploy/production/README.md).
-    deploy/*) deploy=true ;;
+    deploy/* | scripts/prod-local-up.sh) deploy=true ;;
     # The frontend image (built and smoke-tested by the frontend image job).
     docker/frontend.Dockerfile | docker/frontend/*) frontend=true ;;
     backend/app/modules/viz/dataset_service.py | backend/app/proxy/* \
