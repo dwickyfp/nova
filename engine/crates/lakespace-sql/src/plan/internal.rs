@@ -16,7 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use datafusion::catalog::CatalogProvider;
 
-use super::policy::{GrantOn, Privilege, PrivilegeChange, Securable};
+use super::policy::{Privilege, Securable};
 use super::{LakeSpaceSession, parts};
 use crate::ast::Create;
 use crate::error::{ErrorCode, LakeSpaceError, Result};
@@ -38,9 +38,6 @@ pub trait InternalDatabases: Send + Sync {
         self.served().iter().any(|(name, _)| name == database)
     }
 }
-
-/// The privileges the creating role receives on its new database.
-pub const CREATOR_PRIVILEGES: [&str; 2] = ["USAGE", "CREATE SCHEMA"];
 
 impl LakeSpaceSession {
     pub fn set_internal_databases(&mut self, databases: Arc<dyn InternalDatabases>) {
@@ -133,15 +130,8 @@ impl LakeSpaceSession {
         let Some(grants) = self.policy.as_ref().and_then(|p| p.grants()) else {
             return;
         };
-        let change = PrivilegeChange {
-            grant: true,
-            grant_option: false,
-            privileges: CREATOR_PRIVILEGES.iter().map(|p| (*p).to_owned()).collect(),
-            on: GrantOn::Database(database.to_owned()),
-            role: role.to_owned(),
-        };
         let granted = match self.actor() {
-            Ok(actor) => grants.change(&change, &actor).await,
+            Ok(actor) => grants.grant_database_creator(database, role, &actor).await,
             Err(e) => Err(e),
         };
         if granted.is_err() {

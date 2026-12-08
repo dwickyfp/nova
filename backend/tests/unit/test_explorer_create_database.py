@@ -31,9 +31,10 @@ USER = {
 
 
 class FakeCursor:
-    def __init__(self, error: Exception | None = None):
+    def __init__(self, error: Exception | None = None, notice: str | None = None):
         self.executed: list[str] = []
         self._error = error
+        self.notice = notice
 
     async def execute(self, sql: str, *args: Any) -> None:
         if self._error is not None:
@@ -53,6 +54,11 @@ class FakeConnection:
 
     def cursor(self, *_args: Any, **_kwargs: Any) -> FakeCursor:
         return self._cursor
+
+    async def run_with_notice(self, sql: str) -> str | None:
+        """A statement on the query path, with the gateway's notice."""
+        await self._cursor.execute(sql)
+        return self._cursor.notice
 
 
 class AuditSink:
@@ -234,13 +240,29 @@ class TestCreateInternalCatalog:
         response = client.post("/api/v1/explorer/catalogs", json={"name": "sales_2026"})
 
         assert response.status_code == 201
-        assert response.json() == {"success": True, "name": "sales_2026"}
+        assert response.json() == {"success": True, "name": "sales_2026", "warning": None}
         assert cursor.executed == ['CREATE DATABASE "sales_2026"']
         [entry] = audit.calls
         assert (entry["status"], entry["object_type"], entry["object_name"]) == (
             "SUCCESS", "CATALOG", "sales_2026")
         # The tree's cached listings are retired, so the catalog shows at once.
         assert bumps == [True]
+
+    def test_the_engines_notice_reaches_the_caller(self, monkeypatch) -> None:
+        notice = (
+            "database sales was created, but USAGE and CREATE SCHEMA on it could not "
+            "be granted to role analyst; ask an administrator to grant them"
+        )
+        client, cursor, audit = make_client(
+            cursor=FakeCursor(notice=notice), monkeypatch=monkeypatch)
+
+        response = client.post("/api/v1/explorer/catalogs", json={"name": "sales"})
+
+        # The catalog exists, and the person who made it is told what is missing.
+        assert response.status_code == 201
+        assert response.json() == {"success": True, "name": "sales", "warning": notice}
+        assert cursor.executed == ['CREATE DATABASE "sales"']
+        assert [c["status"] for c in audit.calls] == ["SUCCESS"]
 
     @pytest.mark.parametrize(
         "bad_name", ["Sales", "1abc", "has space", 'quo"te', "a-b", "x" * 64])

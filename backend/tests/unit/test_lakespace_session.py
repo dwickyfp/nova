@@ -45,6 +45,8 @@ class Gateway(FakeGateway):
     listed = (("sales", "public", "orders"), ("sales", "public", "order_x"))
     #: Listed names that are views.
     views: tuple[str, ...] = ()
+    #: The notice the gateway leaves on a ``CREATE DATABASE``, if any.
+    notice: str | None = None
 
     def _listing(self, command: bytes) -> pa.Table:
         """``GetTables`` for the stand-in: filters, then the role's tables."""
@@ -100,6 +102,14 @@ class Gateway(FakeGateway):
                 self.results[handle].schema, descriptor, [flight.FlightEndpoint(handle, [])]
             )
         _, query = _unpack(descriptor.command)
+        if query.startswith("CREATE DATABASE"):
+            # A statement without rows on the query path: no endpoint, and
+            # the gateway's notice in the schema's metadata.
+            self.statements.append(("CommandStatementQuery", query))
+            schema = pa.schema([])
+            if self.notice:
+                schema = schema.with_metadata({b"lakespace.warning": self.notice.encode()})
+            return flight.FlightInfo(schema, descriptor, [], total_records=0)
         if "missing" in query:
             self.statements.append(("CommandStatementQuery", query))
             context.get_middleware("calls").reply.update(
@@ -191,6 +201,15 @@ async def test_an_update_returns_affected_rows(server, session) -> None:
     result = await session.execute("INSERT INTO t VALUES (1)", role="ANALYST")
     assert result.affected_rows == 5 and result.columns == []
     assert server.statements == [("CommandStatementUpdate", "INSERT INTO t VALUES (1)")]
+
+
+@pytest.mark.parametrize(
+    "notice", [None, "database sales was created, but USAGE could not be granted"]
+)
+async def test_a_statement_returns_the_notice_the_gateway_left(server, session, notice) -> None:
+    server.notice = notice
+    assert await session.run_with_notice('CREATE DATABASE "sales"') == notice
+    assert server.statements == [("CommandStatementQuery", 'CREATE DATABASE "sales"')]
 
 
 @pytest.mark.parametrize("role", ["", "ADMIN"])

@@ -89,6 +89,8 @@ async def test_object_grants_are_keyed_by_object_id_and_audited(store):  # noqa:
     rows = await privileges(store)
     assert [(r["scope"], r["object_id"], r["object_kind"], r["privilege"], r["grantee_role"],
              r["grant_option"]) for r in rows] == [
+        # accountadmin creates databases (0127).
+        ("account", None, None, "CREATE DATABASE", "accountadmin", False),
         ("object", orders, "table", "ALL", "analyst", False),
         ("object", orders, "table", "SELECT", "analyst", True),
     ]
@@ -222,8 +224,9 @@ async def test_accountadmin_keeps_its_grants_and_dropped_roles_lose_theirs(store
         with pytest.raises(MetadataPermissionDenied):
             await change
     await store.drop("analyst", 1)
+    # The two grants above, and CREATE DATABASE on the account (0127).
     assert [r["grantee_role"] for r in await privileges(store)] == [
-        "accountadmin", "accountadmin"]
+        "accountadmin", "accountadmin", "accountadmin"]
     assert [e["action"] for e in await privilege_events(store)][-1] == "REVOKE_PRIVILEGE"
 
 

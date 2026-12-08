@@ -8,7 +8,8 @@ import {
   DropConnectionDialog,
 } from './connection-dialogs'
 
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
+vi.mock('sonner', () => ({ toast }))
 
 const createConnection = vi.fn()
 const createForeignCatalog = vi.fn()
@@ -37,6 +38,8 @@ beforeEach(() => {
   createConnection.mockReset()
   createForeignCatalog.mockReset()
   createInternalCatalog.mockReset()
+  toast.success.mockReset()
+  toast.warning.mockReset()
 })
 
 describe('AddConnectionDialog', () => {
@@ -155,6 +158,23 @@ describe('AddCatalogDialog', () => {
     expect(createConnection).not.toHaveBeenCalled()
     expect(createForeignCatalog).not.toHaveBeenCalled()
     expect(onCreated).toHaveBeenCalledWith('sales')
+    expect(toast.success).toHaveBeenCalledWith('Catalog "sales" added')
+  })
+
+  it('says what the engine could not do when the catalog is added', async () => {
+    const warning =
+      'database sales was created, but USAGE and CREATE SCHEMA on it could not be granted to role analyst; ask an administrator to grant them'
+    createInternalCatalog.mockResolvedValue({ success: true, name: 'sales', warning })
+    const onCreated = vi.fn()
+    await render(
+      <AddCatalogDialog open onOpenChange={() => {}} connections={[]} onCreated={onCreated} />
+    )
+    await page.getByLabelText('Catalog name').fill('sales')
+    await page.getByRole('button', { name: 'Add catalog' }).click()
+
+    expect(onCreated).toHaveBeenCalledWith('sales')
+    expect(toast.warning).toHaveBeenCalledWith('Catalog "sales" added', { description: warning })
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('takes a lower-case name for an internal catalog', async () => {
