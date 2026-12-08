@@ -605,6 +605,9 @@ impl Governance {
             && self.has_privilege(role, "USAGE", &Object::Schema(d.clone(), s.clone()));
         usage
             && match (privilege, object) {
+                // Using the schema itself: USAGE on it and on its database,
+                // which `usage` holds.
+                ("USAGE", Object::Schema(..)) => true,
                 (
                     "CREATE TASK"
                     | "CREATE DYNAMIC TABLE"

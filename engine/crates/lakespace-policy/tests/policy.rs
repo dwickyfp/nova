@@ -594,6 +594,36 @@ fn ddl_needs_usage_and_create_on_the_schema_or_ownership_of_the_table() {
     assert!(!may("nobody", Privilege::Create, &schema));
 }
 
+/// `USAGE` on a schema is held with `USAGE` on the schema and on its
+/// database; either alone is not enough.
+#[test]
+fn usage_on_a_schema_needs_usage_on_its_database_too() {
+    let script = "
+        CREATE ROLE visitor;
+        CREATE ROLE stranger;
+        CREATE ROLE passer;
+        GRANT USAGE ON DATABASE sales TO ROLE visitor;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE visitor;
+        GRANT USAGE ON SCHEMA sales.public TO ROLE stranger;
+        GRANT USAGE ON DATABASE sales TO ROLE passer;";
+    let g = Governance::load(script).unwrap();
+    let schema = Object::Schema("sales".into(), "public".into());
+    assert!(g.may_ddl("visitor", "USAGE", &schema));
+    assert!(
+        !g.may_ddl("stranger", "USAGE", &schema),
+        "no USAGE on the database"
+    );
+    assert!(
+        !g.may_ddl("passer", "USAGE", &schema),
+        "no USAGE on the schema"
+    );
+    assert!(!g.may_ddl(
+        "visitor",
+        "USAGE",
+        &Object::Schema("sales".into(), "other".into())
+    ));
+}
+
 #[test]
 fn table_maintenance_needs_ownership_of_the_table() {
     // OPERATE is what a maintenance statement asks for on a table
