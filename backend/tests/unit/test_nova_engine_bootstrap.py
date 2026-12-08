@@ -116,7 +116,7 @@ def test_a_policy_file_gains_the_apps_service_principals_with_their_roles(
                                            {**AI_SEARCH, "roles": ["ai_search"]}]
 
 
-STORE_DSN = ("host=lakespace-control-pg dbname=nova_control user=nova_meta_engine "
+STORE_DSN = ("host=lakespace-control-pg dbname=nova_control user=lakespace_meta_engine "
              "sslmode=verify-full sslrootcert=/run/secrets/metadata_tls_ca")
 
 
@@ -337,7 +337,7 @@ def test_a_limit_that_is_not_a_number_stops_the_bootstrap(bootstrap, monkeypatch
             "LAKESPACE_AI_MAX_TOKENS": "1e6"})
 
 
-STORE_DSN = ("host=lakespace-metadata-db port=5432 dbname=nova_control user=nova_meta_engine "
+STORE_DSN = ("host=lakespace-metadata-db port=5432 dbname=nova_control user=lakespace_meta_engine "
              "password=synthetic-store-password sslmode=verify-full "
              "sslrootcert=/run/secrets/metadata_tls_ca")
 EPOCH = "0190a0b1-0000-7000-8000-000000000001"
@@ -357,7 +357,7 @@ def test_the_store_dsn_and_epoch_become_the_gateways_policy_store(
 
 
 @pytest.mark.parametrize("dsn", [
-    STORE_DSN.replace("user=nova_meta_engine", "user=nova_meta_maintenance"),
+    STORE_DSN.replace("user=lakespace_meta_engine", "user=lakespace_meta_maintenance"),
     STORE_DSN.replace("sslmode=verify-full", "sslmode=require"),
     STORE_DSN.replace(" sslrootcert=/run/secrets/metadata_tls_ca", ""),
 ])

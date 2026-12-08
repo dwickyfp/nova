@@ -81,7 +81,7 @@ class AssistantMetadataRepository:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Quality trace limit must be between one and 100")
         return await self._all(
-            "SELECT message_id,steps FROM nova_meta.config_assistant_messages "
+            "SELECT message_id,steps FROM lakespace_meta.config_assistant_messages "
             "WHERE agent_id=%s AND user_name=%s AND role='assistant' "
             "AND security_context->>'active_role'=%s "
             "AND security_context->>'security_context_version'=%s "
@@ -99,8 +99,8 @@ class AssistantMetadataRepository:
             where += " AND t.agent_id=%s"
             params += (agent_id,)
         source = (
-            " FROM nova_meta.config_assistant_messages m "
-            "JOIN nova_meta.config_assistant_threads t ON t.thread_id=m.thread_id "
+            " FROM lakespace_meta.config_assistant_messages m "
+            "JOIN lakespace_meta.config_assistant_threads t ON t.thread_id=m.thread_id "
             "AND t.user_name=m.user_name WHERE " + where
         )
         totals = await self._one(
@@ -121,14 +121,15 @@ class AssistantMetadataRepository:
             raise ValueError("Session limit must be between one and 500")
         return await self._all(
             "SELECT t.thread_id,t.title,t.user_name,t.created_at,t.updated_at,"
-            "(SELECT count(*) FROM nova_meta.config_assistant_messages m "
+            "(SELECT count(*) FROM lakespace_meta.config_assistant_messages m "
             "WHERE m.thread_id=t.thread_id AND m.user_name=t.user_name) AS message_count,"
-            "(SELECT coalesce(sum(m.total_tokens),0) FROM nova_meta.config_assistant_messages m "
+            "(SELECT coalesce(sum(m.total_tokens),0) FROM lakespace_meta.config_assistant_messages "
+            "m "
             "WHERE m.thread_id=t.thread_id AND m.user_name=t.user_name) AS total_tokens,"
-            "coalesce((SELECT left(m.content,200) FROM nova_meta.config_assistant_messages m "
+            "coalesce((SELECT left(m.content,200) FROM lakespace_meta.config_assistant_messages m "
             "WHERE m.thread_id=t.thread_id AND m.user_name=t.user_name AND m.role='user' "
             "ORDER BY m.seq,m.message_id LIMIT 1),'') AS first_input "
-            "FROM nova_meta.config_assistant_threads t WHERE t.user_name=%s"
+            "FROM lakespace_meta.config_assistant_threads t WHERE t.user_name=%s"
             + (" AND t.agent_id=%s" if agent_id else "")
             + " ORDER BY t.updated_at DESC,t.thread_id LIMIT %s",
             (self.actor.principal, *((agent_id,) if agent_id else ()), limit))
@@ -139,13 +140,13 @@ class AssistantMetadataRepository:
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("Session limit must be between one and 500")
         return await self._all(
-            "SELECT * FROM nova_meta.agent_conversation_list(%s,%s)", (agent_id, limit))
+            "SELECT * FROM lakespace_meta.agent_conversation_list(%s,%s)", (agent_id, limit))
 
     async def agent_conversation(self, thread_id: str) -> list[dict[str, Any]]:
         """One conversation's thread and messages, under the same rule (0094)."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.agent_conversation_messages(%s)", (thread_id,))
+            "SELECT * FROM lakespace_meta.agent_conversation_messages(%s)", (thread_id,))
 
     # ── Threads ───────────────────────────────────────────────────────────
 
@@ -157,7 +158,7 @@ class AssistantMetadataRepository:
         await self._bound()
         thread_id = thread_id or str(uuid4())
         row = await self._one(
-            "INSERT INTO nova_meta.config_assistant_threads (thread_id,user_name,title,"
+            "INSERT INTO lakespace_meta.config_assistant_threads (thread_id,user_name,title,"
             "workspace_file_id,agent_id) VALUES (%s,%s,%s,%s,%s) "
             "ON CONFLICT (thread_id) DO NOTHING RETURNING *",
             (thread_id, self.actor.principal,
@@ -174,9 +175,10 @@ class AssistantMetadataRepository:
     async def get_thread(self, thread_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT t.*,(SELECT count(*) FROM nova_meta.config_assistant_messages m "
+            "SELECT t.*,(SELECT count(*) FROM lakespace_meta.config_assistant_messages m "
             "WHERE m.thread_id=t.thread_id AND m.user_name=t.user_name) AS message_count "
-            "FROM nova_meta.config_assistant_threads t WHERE t.thread_id=%s AND t.user_name=%s",
+            "FROM lakespace_meta.config_assistant_threads t WHERE t.thread_id=%s AND "
+            "t.user_name=%s",
             (thread_id, self.actor.principal),
         )
 
@@ -192,9 +194,9 @@ class AssistantMetadataRepository:
         if agent_id is not None:
             params += (agent_id,)
         return await self._all(
-            "SELECT t.*,(SELECT count(*) FROM nova_meta.config_assistant_messages m "
+            "SELECT t.*,(SELECT count(*) FROM lakespace_meta.config_assistant_messages m "
             "WHERE m.thread_id=t.thread_id AND m.user_name=t.user_name) AS message_count "
-            "FROM nova_meta.config_assistant_threads t WHERE t.user_name=%s AND " + scope
+            "FROM lakespace_meta.config_assistant_threads t WHERE t.user_name=%s AND " + scope
             + " ORDER BY t.updated_at DESC,t.thread_id DESC", params,
         )
 
@@ -219,9 +221,9 @@ class AssistantMetadataRepository:
             clauses.append("(t.updated_at,t.thread_id)<(%s,%s)")
             params.extend(after)
         return await self._all(
-            "SELECT t.*,(SELECT count(*) FROM nova_meta.config_assistant_messages m "
+            "SELECT t.*,(SELECT count(*) FROM lakespace_meta.config_assistant_messages m "
             "WHERE m.thread_id=t.thread_id AND m.user_name=t.user_name) AS message_count "
-            "FROM nova_meta.config_assistant_threads t WHERE " + " AND ".join(clauses)
+            "FROM lakespace_meta.config_assistant_threads t WHERE " + " AND ".join(clauses)
             + " ORDER BY t.updated_at DESC,t.thread_id DESC LIMIT %s",
             (*params, min(max(limit, 1), 101)),
         )
@@ -229,7 +231,7 @@ class AssistantMetadataRepository:
     async def rename_thread(self, thread_id: str, title: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "UPDATE nova_meta.config_assistant_threads SET title=%s,"
+            "UPDATE lakespace_meta.config_assistant_threads SET title=%s,"
             "updated_at=clock_timestamp() WHERE thread_id=%s AND user_name=%s RETURNING *",
             (title, thread_id, self.actor.principal),
         )
@@ -237,7 +239,7 @@ class AssistantMetadataRepository:
     async def disable_learning(self, thread_id: str) -> bool:
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_assistant_threads SET learning_enabled=false "
+            "UPDATE lakespace_meta.config_assistant_threads SET learning_enabled=false "
             "WHERE thread_id=%s AND user_name=%s RETURNING thread_id",
             (thread_id, self.actor.principal),
         )
@@ -248,11 +250,12 @@ class AssistantMetadataRepository:
         await self._bound()
         for table in ("config_assistant_ui_state", "config_assistant_messages"):
             await self.connection.execute(
-                f"DELETE FROM nova_meta.{table} WHERE thread_id=%s AND user_name=%s",
+                f"DELETE FROM lakespace_meta.{table} WHERE thread_id=%s AND user_name=%s",
                 (thread_id, self.actor.principal),
             )
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.config_assistant_threads WHERE thread_id=%s AND user_name=%s",
+            "DELETE FROM lakespace_meta.config_assistant_threads WHERE thread_id=%s AND "
+            "user_name=%s",
             (thread_id, self.actor.principal),
         )
         return cursor.rowcount == 1
@@ -295,27 +298,27 @@ class AssistantMetadataRepository:
             turn[field] = storable_text(turn[field])
         message_id = message_id or str(uuid4())
         existing = await self._one(
-            "SELECT * FROM nova_meta.config_assistant_messages WHERE message_id=%s",
+            "SELECT * FROM lakespace_meta.config_assistant_messages WHERE message_id=%s",
             (message_id,),
         )
         if existing is not None:
             return self._same_turn(existing, turn), False
         thread = await self._one(
-            "SELECT thread_id FROM nova_meta.config_assistant_threads "
+            "SELECT thread_id FROM lakespace_meta.config_assistant_threads "
             "WHERE thread_id=%s AND user_name=%s FOR UPDATE",
             (thread_id, self.actor.principal),
         )
         if thread is None:
             raise MetadataConflict()
         sequence = await self._one(
-            "SELECT coalesce(max(seq)+1,0) AS seq FROM nova_meta.config_assistant_messages "
+            "SELECT coalesce(max(seq)+1,0) AS seq FROM lakespace_meta.config_assistant_messages "
             "WHERE thread_id=%s", (thread_id,),
         )
         assert sequence is not None
         values = [Jsonb(turn[field]) if field in _JSON and turn[field] is not None
                   else turn[field] for field in _TURN]
         row = await self._one(
-            "INSERT INTO nova_meta.config_assistant_messages (message_id,user_name,seq,"
+            "INSERT INTO lakespace_meta.config_assistant_messages (message_id,user_name,seq,"
             + ",".join(_TURN) + ") VALUES (%s,%s,%s," + ",".join(["%s"] * len(_TURN))
             + ") ON CONFLICT (message_id) DO NOTHING RETURNING *",
             (message_id, self.actor.principal, sequence["seq"], *values),
@@ -323,14 +326,14 @@ class AssistantMetadataRepository:
         if row is None:
             # A concurrent identical retry won; it is visible only if it is ours.
             raced = await self._one(
-                "SELECT * FROM nova_meta.config_assistant_messages WHERE message_id=%s",
+                "SELECT * FROM lakespace_meta.config_assistant_messages WHERE message_id=%s",
                 (message_id,),
             )
             if raced is None:
                 raise MetadataConflict()
             return self._same_turn(raced, turn), False
         await self.connection.execute(
-            "UPDATE nova_meta.config_assistant_threads SET updated_at=clock_timestamp() "
+            "UPDATE lakespace_meta.config_assistant_threads SET updated_at=clock_timestamp() "
             "WHERE thread_id=%s AND user_name=%s", (thread_id, self.actor.principal),
         )
         return row, True
@@ -344,7 +347,7 @@ class AssistantMetadataRepository:
     async def list_messages(self, thread_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_assistant_messages WHERE thread_id=%s "
+            "SELECT * FROM lakespace_meta.config_assistant_messages WHERE thread_id=%s "
             "AND user_name=%s ORDER BY seq,message_id", (thread_id, self.actor.principal),
         )
 
@@ -359,7 +362,7 @@ class AssistantMetadataRepository:
             clauses.append("(seq,message_id)<(%s,%s)")
             params.extend(before)
         return await self._all(
-            "SELECT * FROM nova_meta.config_assistant_messages WHERE " + " AND ".join(clauses)
+            "SELECT * FROM lakespace_meta.config_assistant_messages WHERE " + " AND ".join(clauses)
             + " ORDER BY seq DESC,message_id DESC LIMIT %s",
             (*params, min(max(limit, 1), 101)),
         )
@@ -368,7 +371,7 @@ class AssistantMetadataRepository:
         """One of the caller's own turns."""
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_assistant_messages WHERE thread_id=%s "
+            "SELECT * FROM lakespace_meta.config_assistant_messages WHERE thread_id=%s "
             "AND message_id=%s AND user_name=%s", (thread_id, message_id, self.actor.principal),
         )
 
@@ -382,7 +385,8 @@ class AssistantMetadataRepository:
         """
         await self._bound()
         return await self._all(
-            "SELECT message_id,steps,security_context FROM nova_meta.config_assistant_messages "
+            "SELECT message_id,steps,security_context FROM "
+            "lakespace_meta.config_assistant_messages "
             "WHERE thread_id=%s AND user_name=%s AND role='assistant' AND steps @> %s "
             "LIMIT 2",
             (thread_id, self.actor.principal, Jsonb([{"content_id": content_id}])),
@@ -393,7 +397,7 @@ class AssistantMetadataRepository:
         if feedback not in (None, "like", "dislike"):
             raise ValueError("Invalid feedback")
         row = await self._one(
-            "UPDATE nova_meta.config_assistant_messages SET feedback=%s WHERE message_id=%s "
+            "UPDATE lakespace_meta.config_assistant_messages SET feedback=%s WHERE message_id=%s "
             "AND thread_id=%s AND user_name=%s AND role='assistant' RETURNING message_id",
             (feedback, message_id, thread_id, self.actor.principal),
         )
@@ -418,8 +422,8 @@ class AssistantMetadataRepository:
                 params.append(value)
         return await self._all(
             "SELECT m.message_id,m.thread_id,m.user_name,m.agent_id,m.security_context "
-            "FROM nova_meta.config_assistant_messages m "
-            "JOIN nova_meta.config_assistant_threads t "
+            "FROM lakespace_meta.config_assistant_messages m "
+            "JOIN lakespace_meta.config_assistant_threads t "
             "ON t.thread_id=m.thread_id AND t.user_name=m.user_name "
             "WHERE m.learning_state='pending' AND m.role='user' AND t.learning_enabled "
             "AND " + " AND ".join(filters) + " ORDER BY m.message_id LIMIT %s",
@@ -429,7 +433,7 @@ class AssistantMetadataRepository:
     async def learning_enabled(self, thread_id: str, user_name: str) -> bool:
         await self._bound()
         row = await self._one(
-            "SELECT learning_enabled FROM nova_meta.config_assistant_threads "
+            "SELECT learning_enabled FROM lakespace_meta.config_assistant_threads "
             "WHERE thread_id=%s AND user_name=%s", (thread_id, user_name),
         )
         return bool(row and row["learning_enabled"] is True)
@@ -441,8 +445,8 @@ class AssistantMetadataRepository:
         await self._bound()
         return await self._one(
             "SELECT m.content,m.security_context,m.created_at "
-            "FROM nova_meta.config_assistant_messages m "
-            "JOIN nova_meta.config_assistant_threads t "
+            "FROM lakespace_meta.config_assistant_messages m "
+            "JOIN lakespace_meta.config_assistant_threads t "
             "ON t.thread_id=m.thread_id AND t.user_name=m.user_name "
             "WHERE m.thread_id=%s AND m.message_id=%s AND m.user_name=%s AND m.role='user' "
             "AND m.learning_state='pending' AND t.learning_enabled",
@@ -452,7 +456,7 @@ class AssistantMetadataRepository:
     async def disliked_agent_messages(self, agent_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT steps FROM nova_meta.config_assistant_messages "
+            "SELECT steps FROM lakespace_meta.config_assistant_messages "
             "WHERE agent_id=%s AND user_name=%s AND feedback='dislike' "
             "AND security_context->>'active_role'=%s "
             "AND security_context->>'security_context_version'=%s "
@@ -469,8 +473,9 @@ class AssistantMetadataRepository:
         """
         await self._bound()
         return await self._all(
-            "SELECT m.message_id,m.user_name,m.steps FROM nova_meta.config_assistant_messages m "
-            "JOIN nova_meta.config_assistant_threads t "
+            "SELECT m.message_id,m.user_name,m.steps FROM lakespace_meta.config_assistant_messages "
+            "m "
+            "JOIN lakespace_meta.config_assistant_threads t "
             "ON t.thread_id=m.thread_id AND t.user_name=m.user_name "
             "WHERE m.role='assistant' AND m.feedback='like' AND t.learning_enabled "
             "ORDER BY m.created_at DESC,m.message_id DESC LIMIT %s",
@@ -485,7 +490,7 @@ class AssistantMetadataRepository:
         if not isinstance(trace.get("id"), str):
             raise ValueError("A learning trace step needs an id")
         row = await self._one(
-            "SELECT steps FROM nova_meta.config_assistant_messages WHERE message_id=%s "
+            "SELECT steps FROM lakespace_meta.config_assistant_messages WHERE message_id=%s "
             "AND role='user' AND learning_state='pending' AND user_name=coalesce(%s,user_name) "
             "FOR UPDATE", (message_id, user_name),
         )
@@ -502,7 +507,7 @@ class AssistantMetadataRepository:
         else:
             steps[position] = trace
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.config_assistant_messages SET steps=%s WHERE message_id=%s "
+            "UPDATE lakespace_meta.config_assistant_messages SET steps=%s WHERE message_id=%s "
             "AND learning_state='pending'", (Jsonb(steps), message_id),
         )
         if cursor.rowcount != 1:
@@ -514,7 +519,7 @@ class AssistantMetadataRepository:
         await self._bound()
         # No RETURNING: a completed question leaves the learning read scope.
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.config_assistant_messages SET learning_state='complete' "
+            "UPDATE lakespace_meta.config_assistant_messages SET learning_state='complete' "
             "WHERE message_id=%s AND learning_state='pending' "
             "AND user_name=coalesce(%s,user_name)", (message_id, user_name),
         )
@@ -526,7 +531,7 @@ class AssistantMetadataRepository:
         """The caller's saved state in their current role, if any."""
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_assistant_ui_state WHERE state_id=%s "
+            "SELECT * FROM lakespace_meta.config_assistant_ui_state WHERE state_id=%s "
             "AND user_name=%s AND active_role=%s",
             (state_id, self.actor.principal, self.actor.active_role),
         )
@@ -535,7 +540,7 @@ class AssistantMetadataRepository:
         """The caller's saved states for one content slot across a thread, in this role."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_assistant_ui_state WHERE user_name=%s "
+            "SELECT * FROM lakespace_meta.config_assistant_ui_state WHERE user_name=%s "
             "AND thread_id=%s AND content_id=%s AND active_role=%s",
             (self.actor.principal, thread_id, content_id, self.actor.active_role),
         )
@@ -550,7 +555,8 @@ class AssistantMetadataRepository:
             raise ValueError("A non-negative revision is required")
         if expected_revision == 0:
             row = await self._one(
-                "INSERT INTO nova_meta.config_assistant_ui_state (state_id,user_name,thread_id,"
+                "INSERT INTO lakespace_meta.config_assistant_ui_state "
+                "(state_id,user_name,thread_id,"
                 "message_id,content_id,active_role,security_context_version,program_sha256,"
                 "revision,state) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,1,%s) "
                 "ON CONFLICT (state_id) DO NOTHING RETURNING *",
@@ -560,7 +566,7 @@ class AssistantMetadataRepository:
             )
         else:
             row = await self._one(
-                "UPDATE nova_meta.config_assistant_ui_state SET state=%s,revision=revision+1 "
+                "UPDATE lakespace_meta.config_assistant_ui_state SET state=%s,revision=revision+1 "
                 "WHERE state_id=%s AND user_name=%s AND revision=%s RETURNING *",
                 (Jsonb(state), state_id, self.actor.principal, expected_revision),
             )
@@ -573,7 +579,7 @@ class AssistantMetadataRepository:
     async def translations(self, language: str, version: int) -> dict[str, str]:
         await self._bound()
         rows = await self._all(
-            "SELECT message_id,text FROM nova_meta.config_i18n_messages "
+            "SELECT message_id,text FROM lakespace_meta.config_i18n_messages "
             "WHERE language=%s AND version=%s", (language, version),
         )
         return {row["message_id"]: row["text"] for row in rows}
@@ -583,7 +589,8 @@ class AssistantMetadataRepository:
         await self._bound()
         for message_id, text in texts.items():
             await self.connection.execute(
-                "INSERT INTO nova_meta.config_i18n_messages (language,message_id,version,text) "
+                "INSERT INTO lakespace_meta.config_i18n_messages "
+                "(language,message_id,version,text) "
                 "VALUES (%s,%s,%s,%s) ON CONFLICT (language,message_id) DO UPDATE SET "
                 "version=EXCLUDED.version,text=EXCLUDED.text "
                 "WHERE config_i18n_messages.version<=EXCLUDED.version",

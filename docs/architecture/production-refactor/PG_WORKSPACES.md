@@ -1,7 +1,7 @@
 # Workspace metadata port
 
 Revision 0013 prepares `CONFIG_WORKSPACES` and `CONFIG_WORKSPACE_SHARES` in
-`nova_meta`. Revision 0014 prepares `CONFIG_WORKSPACE_ENTRIES` and
+`lakespace_meta`. Revision 0014 prepares `CONFIG_WORKSPACE_ENTRIES` and
 `CONFIG_WORKSPACE_FILE_VERSIONS`. This is storage preparation for the
 all-domain cutover. Current HTTP and Notebook callers still use
 `SpaceRepository`, `WorkspaceRepository` and `WorkspaceService` against

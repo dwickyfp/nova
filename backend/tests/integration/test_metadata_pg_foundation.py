@@ -1,7 +1,7 @@
 """PG17 foundation checks on an explicitly disposable, TLS-enabled database.
 
 No container fixture or schema reset is invoked. Refuse a database that already
-has a nova_meta schema; clean up only the schema/role this fixture created.
+has a lakespace_meta schema; clean up only the schema/role this fixture created.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ async def metadata():
         pytest.fail("PG fixture requires an explicit disposable database acknowledgement")
     if conninfo_to_dict(dsn).get("dbname") != "lakespace_control":
         pytest.fail("PG fixture must select lakespace_control")
-    role = "nova_meta_test_" + uuid4().hex[:12]
+    role = "lakespace_meta_test_" + uuid4().hex[:12]
     epoch = str(uuid4())
     password = secrets.token_urlsafe(30)
     admin = await psycopg.AsyncConnection.connect(dsn, autocommit=True)
@@ -69,10 +69,10 @@ async def metadata():
         if admin.info.server_version // 10000 != 17:
             pytest.fail("Metadata acceptance requires PostgreSQL 17")
         cursor = await admin.execute(
-            "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'nova_meta'"
+            "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'lakespace_meta'"
         )
         if await cursor.fetchone():
-            pytest.fail("nova_meta already exists; refusing to change existing metadata")
+            pytest.fail("lakespace_meta already exists; refusing to change existing metadata")
         async with admin.transaction():
             await admin.execute(
                 sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
@@ -86,52 +86,52 @@ async def metadata():
                     sql.Identifier(role)
                 )
             )
-            await admin.execute("CREATE SCHEMA nova_meta")
+            await admin.execute("CREATE SCHEMA lakespace_meta")
             await admin.execute(
-                sql.SQL("COMMENT ON SCHEMA nova_meta IS {}").format(sql.Literal(epoch))
+                sql.SQL("COMMENT ON SCHEMA lakespace_meta IS {}").format(sql.Literal(epoch))
             )
             await admin.execute("""
-                CREATE TABLE nova_meta.deployment_state (
+                CREATE TABLE lakespace_meta.deployment_state (
                     singleton boolean PRIMARY KEY CHECK (singleton),
                     schema_version bigint NOT NULL,
                     metadata_epoch uuid NOT NULL,
                     maintenance boolean NOT NULL DEFAULT false
                 );
-                CREATE TABLE nova_meta.schema_migrations (
+                CREATE TABLE lakespace_meta.schema_migrations (
                     version bigint PRIMARY KEY, name text NOT NULL, checksum text NOT NULL
                 );
-                CREATE TABLE nova_meta.test_owned_rows (
+                CREATE TABLE lakespace_meta.test_owned_rows (
                     id integer PRIMARY KEY,
                     owner_name text NOT NULL,
                     active_role text NOT NULL,
                     revision bigint NOT NULL DEFAULT 1,
                     value integer NOT NULL DEFAULT 0
                 );
-                ALTER TABLE nova_meta.test_owned_rows ENABLE ROW LEVEL SECURITY;
-                ALTER TABLE nova_meta.test_owned_rows FORCE ROW LEVEL SECURITY;
-                CREATE POLICY actor_scope ON nova_meta.test_owned_rows
+                ALTER TABLE lakespace_meta.test_owned_rows ENABLE ROW LEVEL SECURITY;
+                ALTER TABLE lakespace_meta.test_owned_rows FORCE ROW LEVEL SECURITY;
+                CREATE POLICY actor_scope ON lakespace_meta.test_owned_rows
                     USING (owner_name = current_setting('nova.principal', true)
                            AND active_role = current_setting('nova.active_role', true))
                     WITH CHECK (owner_name = current_setting('nova.principal', true)
                                 AND active_role = current_setting('nova.active_role', true));
             """)
             await admin.execute(
-                "INSERT INTO nova_meta.deployment_state VALUES (true, %s, %s, false)",
+                "INSERT INTO lakespace_meta.deployment_state VALUES (true, %s, %s, false)",
                 (len(load_migrations()), epoch)
             )
             for migration in load_migrations():
                 await admin.execute(
-                    "INSERT INTO nova_meta.schema_migrations VALUES (%s, %s, %s)",
+                    "INSERT INTO lakespace_meta.schema_migrations VALUES (%s, %s, %s)",
                     (migration.version, migration.name, migration.checksum),
                 )
             await admin.execute(
-                sql.SQL("GRANT USAGE ON SCHEMA nova_meta TO {}").format(sql.Identifier(role))
+                sql.SQL("GRANT USAGE ON SCHEMA lakespace_meta TO {}").format(sql.Identifier(role))
             )
             await admin.execute(
                 sql.SQL(
-                    "GRANT SELECT ON nova_meta.deployment_state, "
-                    "nova_meta.schema_migrations TO {}; "
-                    "GRANT SELECT, INSERT, UPDATE, DELETE ON nova_meta.test_owned_rows TO {}"
+                    "GRANT SELECT ON lakespace_meta.deployment_state, "
+                    "lakespace_meta.schema_migrations TO {}; "
+                    "GRANT SELECT, INSERT, UPDATE, DELETE ON lakespace_meta.test_owned_rows TO {}"
                 ).format(sql.Identifier(role), sql.Identifier(role))
             )
         created = True
@@ -145,12 +145,12 @@ async def metadata():
         if created:
             cursor = await admin.execute(
                 "SELECT obj_description(oid, 'pg_namespace') FROM pg_namespace "
-                "WHERE nspname = 'nova_meta'"
+                "WHERE nspname = 'lakespace_meta'"
             )
             marker = await cursor.fetchone()
             if marker != (epoch,):
                 pytest.fail("Fixture ownership changed; refusing cleanup")
-            await admin.execute("DROP SCHEMA nova_meta CASCADE")
+            await admin.execute("DROP SCHEMA lakespace_meta CASCADE")
             await admin.execute(
                 sql.SQL("REVOKE CONNECT ON DATABASE lakespace_control FROM {}").format(
                     sql.Identifier(role)
@@ -167,7 +167,7 @@ def actor(name="alice", role="analyst"):
 async def insert(db, row_id=1):
     async with db.transaction(actor()) as conn:
         await conn.execute(
-            "INSERT INTO nova_meta.test_owned_rows(id, owner_name, active_role) "
+            "INSERT INTO lakespace_meta.test_owned_rows(id, owner_name, active_role) "
             "VALUES (%s, %s, %s)",
             (row_id, "alice", "analyst"),
         )
@@ -183,26 +183,27 @@ async def test_actor_context_is_transaction_local_and_rls_is_fail_closed(metadat
         (actor(), 1),
     ]:
         async with db.transaction(identity) as conn:
-            cursor = await conn.execute("SELECT count(*) AS count FROM nova_meta.test_owned_rows")
+            cursor = await conn.execute("SELECT count(*) AS count FROM "
+                                        "lakespace_meta.test_owned_rows")
             assert (await cursor.fetchone())["count"] == count
             cursor = await conn.execute("SHOW timezone")
             assert (await cursor.fetchone())["TimeZone"] == "UTC"
     async with db._pool.connection() as reused:
         cursor = await reused.execute(
             "SELECT current_setting('nova.principal', true) AS principal, "
-            "(SELECT count(*) FROM nova_meta.test_owned_rows) AS visible"
+            "(SELECT count(*) FROM lakespace_meta.test_owned_rows) AS visible"
         )
         clean = await cursor.fetchone()
         assert not clean["principal"] and clean["visible"] == 0
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as raw:
-        cursor = await raw.execute("SELECT count(*) FROM nova_meta.test_owned_rows")
+        cursor = await raw.execute("SELECT count(*) FROM lakespace_meta.test_owned_rows")
         assert await cursor.fetchone() == (0,)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             await raw.execute(
-                "INSERT INTO nova_meta.test_owned_rows VALUES (2, 'alice', 'analyst', 1, 0)"
+                "INSERT INTO lakespace_meta.test_owned_rows VALUES (2, 'alice', 'analyst', 1, 0)"
             )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            await raw.execute("CREATE TABLE nova_meta.forbidden(id integer)")
+            await raw.execute("CREATE TABLE lakespace_meta.forbidden(id integer)")
 
 
 async def test_concurrent_revision_update_has_one_winner(metadata):
@@ -219,7 +220,7 @@ async def test_concurrent_revision_update_has_one_winner(metadata):
                 barrier.set()
             await asyncio.wait_for(barrier.wait(), timeout=5)
             cursor = await conn.execute(
-                "UPDATE nova_meta.test_owned_rows SET value=%s, revision=revision+1 "
+                "UPDATE lakespace_meta.test_owned_rows SET value=%s, revision=revision+1 "
                 "WHERE id=1 AND revision=1 RETURNING revision",
                 (value,),
             )
@@ -228,7 +229,7 @@ async def test_concurrent_revision_update_has_one_winner(metadata):
     outcomes = await asyncio.gather(change(10), change(20))
     assert sum(result is not None for result in outcomes) == 1
     async with db.transaction(actor()) as conn:
-        cursor = await conn.execute("SELECT revision, value FROM nova_meta.test_owned_rows")
+        cursor = await conn.execute("SELECT revision, value FROM lakespace_meta.test_owned_rows")
         row = await cursor.fetchone()
         assert row["revision"] == 2 and row["value"] in {10, 20}
 
@@ -240,10 +241,10 @@ async def test_unique_conflict_and_application_exception_rollback(metadata):
         await insert(db)
     with pytest.raises(RuntimeError, match="abort fixture"):
         async with db.transaction(actor()) as conn:
-            await conn.execute("UPDATE nova_meta.test_owned_rows SET value=99 WHERE id=1")
+            await conn.execute("UPDATE lakespace_meta.test_owned_rows SET value=99 WHERE id=1")
             raise RuntimeError("abort fixture")
     async with db.transaction(actor()) as conn:
-        cursor = await conn.execute("SELECT value FROM nova_meta.test_owned_rows WHERE id=1")
+        cursor = await conn.execute("SELECT value FROM lakespace_meta.test_owned_rows WHERE id=1")
         assert (await cursor.fetchone())["value"] == 0
 
 
@@ -261,7 +262,7 @@ async def test_schema_create_privilege_refuses_application_startup(metadata):
     _, admin, dsn, epoch = metadata
     role = conninfo_to_dict(dsn)["user"]
     await admin.execute(
-        sql.SQL("GRANT CREATE ON SCHEMA nova_meta TO {}").format(sql.Identifier(role))
+        sql.SQL("GRANT CREATE ON SCHEMA lakespace_meta TO {}").format(sql.Identifier(role))
     )
     privileged = MetadataDatabase(MetadataPoolConfig(dsn))
     with pytest.raises(MetadataSchemaMismatch):
@@ -318,12 +319,12 @@ async def test_lost_connection_is_uncertain_and_never_retried(metadata):
         async with db.transaction(actor()) as conn:
             invocations += 1
             await conn.execute(
-                "INSERT INTO nova_meta.test_owned_rows VALUES (1, 'alice', 'analyst', 1, 0)"
+                "INSERT INTO lakespace_meta.test_owned_rows VALUES (1, 'alice', 'analyst', 1, 0)"
             )
             await admin.execute("SELECT pg_terminate_backend(%s)", (conn.info.backend_pid,))
             await conn.execute("SELECT 1")
     assert invocations == 1
-    cursor = await admin.execute("SELECT count(*) FROM nova_meta.test_owned_rows")
+    cursor = await admin.execute("SELECT count(*) FROM lakespace_meta.test_owned_rows")
     assert await cursor.fetchone() == (0,)
 
 
@@ -373,7 +374,7 @@ async def test_reused_backend_refuses_disabled_triggers_after_set_privilege_is_r
         await metadata.admin.execute(revoke)
         with pytest.raises(MetadataSchemaMismatch):
             await insert(metadata.db)
-        cursor = await metadata.admin.execute("SELECT count(*) FROM nova_meta.test_owned_rows")
+        cursor = await metadata.admin.execute("SELECT count(*) FROM lakespace_meta.test_owned_rows")
         assert await cursor.fetchone() == (0,)
     finally:
         await metadata.admin.execute(grant)
@@ -405,7 +406,7 @@ async def test_runtime_refuses_unsafe_parameter_privileges_before_domain_values(
             await candidate.close()
         with pytest.raises(MetadataSchemaMismatch):
             await insert(metadata.db)
-        cursor = await metadata.admin.execute("SELECT count(*) FROM nova_meta.test_owned_rows")
+        cursor = await metadata.admin.execute("SELECT count(*) FROM lakespace_meta.test_owned_rows")
         assert await cursor.fetchone() == (0,)
     finally:
         await metadata.admin.execute(sql.SQL(
@@ -417,7 +418,7 @@ async def test_runtime_refuses_unsafe_parameter_privileges_before_domain_values(
 async def test_epoch_change_rejects_a_running_process(metadata):
     db, admin, _, _ = metadata
     await admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch = %s", (str(uuid4()),)
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch = %s", (str(uuid4()),)
     )
     with pytest.raises(MetadataSchemaMismatch):
         async with db.transaction(actor()):
@@ -431,14 +432,14 @@ async def test_read_only_transaction_cannot_mutate_and_resets_context(metadata):
         async with db.transaction(actor(), read_only=True, request_id="qa-read") as conn:
             cursor = await conn.execute("SELECT current_setting('nova.request_id') AS request_id")
             assert (await cursor.fetchone())["request_id"] == "qa-read"
-            await conn.execute("DELETE FROM nova_meta.test_owned_rows")
+            await conn.execute("DELETE FROM lakespace_meta.test_owned_rows")
     async with db.transaction(actor()) as conn:
         cursor = await conn.execute(
             "SELECT current_setting('nova.request_id') AS request_id, "
             "current_setting('synchronous_commit') AS synchronous_commit"
         )
         assert await cursor.fetchone() == {"request_id": "", "synchronous_commit": "on"}
-        cursor = await conn.execute("SELECT count(*) AS count FROM nova_meta.test_owned_rows")
+        cursor = await conn.execute("SELECT count(*) AS count FROM lakespace_meta.test_owned_rows")
         assert (await cursor.fetchone())["count"] == 1
 
 
@@ -452,7 +453,7 @@ async def test_maintenance_waits_for_writers_and_admits_only_reads(metadata):
             entered.set()
             await asyncio.wait_for(release.wait(), 5)
             await conn.execute(
-                "INSERT INTO nova_meta.test_owned_rows VALUES (1, 'alice', 'analyst', 1, 0)"
+                "INSERT INTO lakespace_meta.test_owned_rows VALUES (1, 'alice', 'analyst', 1, 0)"
             )
 
     pending = asyncio.create_task(existing_writer())
@@ -467,11 +468,12 @@ async def test_maintenance_waits_for_writers_and_admits_only_reads(metadata):
         await pending
         async with admin.transaction():
             await admin.execute("SELECT pg_advisory_xact_lock(%s)", (METADATA_DEPLOYMENT_LOCK,))
-            await admin.execute("UPDATE nova_meta.deployment_state SET maintenance = true")
+            await admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance = true")
         with pytest.raises(MetadataReadOnlyMaintenance):
             await insert(db, 2)
         async with db.transaction(actor(), read_only=True) as conn:
-            cursor = await conn.execute("SELECT count(*) AS count FROM nova_meta.test_owned_rows")
+            cursor = await conn.execute("SELECT count(*) AS count FROM "
+                                        "lakespace_meta.test_owned_rows")
             assert (await cursor.fetchone())["count"] == 1
     finally:
         release.set()
@@ -481,7 +483,7 @@ async def test_maintenance_waits_for_writers_and_admits_only_reads(metadata):
 async def test_typed_values_keep_precision_timezone_unicode_and_null_distinctions(metadata):
     db, admin, _, _ = metadata
     await admin.execute(
-        "ALTER TABLE nova_meta.test_owned_rows "
+        "ALTER TABLE lakespace_meta.test_owned_rows "
         "ADD COLUMN document jsonb, ADD COLUMN amount numeric(38, 12), "
         "ADD COLUMN happened_at timestamptz, ADD COLUMN marker boolean, "
         "ADD COLUMN json_null jsonb, ADD COLUMN sql_null jsonb"
@@ -491,7 +493,7 @@ async def test_typed_values_keep_precision_timezone_unicode_and_null_distinction
     happened_at = datetime(2026, 11, 11, 17, 5, 3, 123456, tzinfo=timezone(timedelta(hours=7)))
     async with db.transaction(actor()) as conn:
         await conn.execute(
-            "INSERT INTO nova_meta.test_owned_rows "
+            "INSERT INTO lakespace_meta.test_owned_rows "
             "(id, owner_name, active_role, document, amount, happened_at, marker, json_null) "
             "VALUES (1, 'alice', 'analyst', %s, %s, %s, %s, %s)",
             (Jsonb(document), amount, happened_at, False, Jsonb(None)),
@@ -500,7 +502,7 @@ async def test_typed_values_keep_precision_timezone_unicode_and_null_distinction
         cursor = await conn.execute(
             "SELECT document, amount, happened_at, marker, json_null IS NULL AS json_missing, "
             "jsonb_typeof(json_null) AS json_type, sql_null IS NULL AS sql_missing "
-            "FROM nova_meta.test_owned_rows"
+            "FROM lakespace_meta.test_owned_rows"
         )
         row = await cursor.fetchone()
         assert row == {
@@ -512,7 +514,7 @@ async def test_typed_values_keep_precision_timezone_unicode_and_null_distinction
 async def test_legacy_values_bind_without_json_numeric_loss_or_timestamp_shift(metadata):
     db, admin, _, _ = metadata
     await admin.execute(
-        "ALTER TABLE nova_meta.test_owned_rows ADD COLUMN payload jsonb, "
+        "ALTER TABLE lakespace_meta.test_owned_rows ADD COLUMN payload jsonb, "
         "ADD COLUMN legacy_id bigint, ADD COLUMN label varchar(64), "
         "ADD COLUMN happened_at timestamptz, ADD COLUMN enabled boolean, "
         "ADD COLUMN measurement double precision, ADD COLUMN json_null jsonb, "
@@ -532,7 +534,7 @@ async def test_legacy_values_bind_without_json_numeric_loss_or_timestamp_shift(m
     )
     async with db.transaction(actor()) as conn:
         await conn.execute(
-            "INSERT INTO nova_meta.test_owned_rows "
+            "INSERT INTO lakespace_meta.test_owned_rows "
             "(id,owner_name,active_role,payload,legacy_id,label,happened_at,enabled,measurement,"
             "json_null,sql_null) VALUES (1,'alice','analyst',%s,%s,%s,%s,%s,%s,%s,%s)",
             tuple(column.convert(value) for column, value in columns_and_values),
@@ -542,7 +544,7 @@ async def test_legacy_values_bind_without_json_numeric_loss_or_timestamp_shift(m
             "SELECT payload->>'precise' AS precise, payload->'items' AS items, "
             "legacy_id,label,happened_at,enabled,measurement, "
             "json_null IS NULL AS json_missing, jsonb_typeof(json_null) AS json_type, "
-            "sql_null IS NULL AS sql_missing FROM nova_meta.test_owned_rows"
+            "sql_null IS NULL AS sql_missing FROM lakespace_meta.test_owned_rows"
         )
         row = await cursor.fetchone()
         assert row == {
@@ -559,13 +561,13 @@ async def test_import_keeps_duplicate_occurrences_and_invalid_chunk_rolls_back(m
     db, admin, _, _ = metadata
     snapshot = uuid4()
     await admin.execute(
-        "ALTER TABLE nova_meta.test_owned_rows ADD COLUMN import_id uuid UNIQUE, "
+        "ALTER TABLE lakespace_meta.test_owned_rows ADD COLUMN import_id uuid UNIQUE, "
         "ADD COLUMN legacy_id bigint, ADD COLUMN happened_at timestamptz"
     )
     async with db.transaction(actor()) as conn:
         for ordinal in range(2):
             await conn.execute(
-                "INSERT INTO nova_meta.test_owned_rows "
+                "INSERT INTO lakespace_meta.test_owned_rows "
                 "(id,owner_name,active_role,import_id,legacy_id) "
                 "VALUES (%s,'alice','analyst',%s,42)",
                 (ordinal + 1, import_row_id(snapshot, "AUDIT_LOG", "a" * 64, ordinal)),
@@ -573,7 +575,7 @@ async def test_import_keeps_duplicate_occurrences_and_invalid_chunk_rolls_back(m
     with pytest.raises(MetadataConflict):
         async with db.transaction(actor()) as conn:
             await conn.execute(
-                "INSERT INTO nova_meta.test_owned_rows "
+                "INSERT INTO lakespace_meta.test_owned_rows "
                 "(id,owner_name,active_role,import_id,legacy_id) "
                 "VALUES (3,'alice','analyst',%s,42)",
                 (import_row_id(snapshot, "AUDIT_LOG", "a" * 64, 0),),
@@ -581,18 +583,18 @@ async def test_import_keeps_duplicate_occurrences_and_invalid_chunk_rolls_back(m
     with pytest.raises(ImportValueError):
         async with db.transaction(actor()) as conn:
             await conn.execute(
-                "INSERT INTO nova_meta.test_owned_rows "
+                "INSERT INTO lakespace_meta.test_owned_rows "
                 "VALUES (3,'alice','analyst',1,0,NULL,43,NULL)"
             )
             invalid_time = ImportColumn("happened_at", "datetime", False, "America/New_York")
             await conn.execute(
-                "UPDATE nova_meta.test_owned_rows SET happened_at=%s WHERE id=3",
+                "UPDATE lakespace_meta.test_owned_rows SET happened_at=%s WHERE id=3",
                 (invalid_time.convert(datetime(2026, 11, 1, 1, 30)),),
             )
     async with db.transaction(actor(), read_only=True) as conn:
         cursor = await conn.execute(
             "SELECT count(*) AS rows,count(DISTINCT import_id) AS identities, "
-            "count(DISTINCT legacy_id) AS legacy_ids FROM nova_meta.test_owned_rows"
+            "count(DISTINCT legacy_id) AS legacy_ids FROM lakespace_meta.test_owned_rows"
         )
         assert await cursor.fetchone() == {"rows": 2, "identities": 2, "legacy_ids": 1}
 

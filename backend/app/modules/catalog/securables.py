@@ -2,7 +2,7 @@
 
 Business metadata (tags, comments, owners, classifications), lineage edges, and
 links from Semantic Views and entities attach to a securable id, never to a
-name string. ``nova_meta.catalog_securables`` maps each id to the name it
+name string. ``lakespace_meta.catalog_securables`` maps each id to the name it
 currently has and records when it was first seen and when it disappeared.
 
 * The id of a newly seen securable is derived from its natural key, so two

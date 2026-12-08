@@ -870,7 +870,7 @@ services:
       LAKESPACE_ASSERTION_KEY_ID: *assertion-key-id
       LAKESPACE_ENGINE_POLICY: /lakespace/engine-policy.json
       # The policy store (POLICY_STORE.md): the gateway reads roles,
-      # privileges and users' roles from the metadata database as nova_meta_engine,
+      # privileges and users' roles from the metadata database as lakespace_meta_engine,
       # for the epoch the app serves (the same value as the app's).
       LAKESPACE_METADATA_EPOCH: __REQUIRED__
       LAKESPACE_SECRETS: >-

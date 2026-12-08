@@ -1,6 +1,6 @@
 """Scoped, durable SSE journal for an Agent Studio turn.
 
-Runs and their events live in PostgreSQL (``nova_meta.config_agent_runs`` and
+Runs and their events live in PostgreSQL (``lakespace_meta.config_agent_runs`` and
 ``config_agent_run_events``). A run starts with claim generation 1, bound to the
 starting login and security-context version. The producer that started it keeps
 that generation in this process and passes it with every append, heartbeat and

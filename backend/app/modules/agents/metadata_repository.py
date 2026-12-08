@@ -181,7 +181,7 @@ class AgentMetadataRepository:
         values = self._agent_values(fields)
         columns = ["agent_id", "owner_name", "config_revision", *values]
         row = await self._one(
-            f"INSERT INTO nova_meta.config_agents ({','.join(columns)}) VALUES ("
+            f"INSERT INTO lakespace_meta.config_agents ({','.join(columns)}) VALUES ("
             + ",".join(["%s"] * len(columns)) + ") RETURNING *",
             (agent_id or str(uuid4()), self.actor.principal, config_revision, *values.values()),
         )
@@ -191,7 +191,8 @@ class AgentMetadataRepository:
     async def lock_agent(self, agent_id: str) -> dict[str, Any]:
         await self._bound()
         row = await self._one(
-            "SELECT * FROM nova_meta.config_agents WHERE agent_id=%s AND owner_name=%s FOR UPDATE",
+            "SELECT * FROM lakespace_meta.config_agents WHERE agent_id=%s AND owner_name=%s FOR "
+            "UPDATE",
             (agent_id, self.actor.principal))
         if row is None:
             raise MetadataConflict()
@@ -200,13 +201,13 @@ class AgentMetadataRepository:
     async def get_agent(self, agent_id: str) -> dict[str, Any] | None:
         """The agent if the caller owns it or their active role holds a grant on it."""
         await self._bound()
-        return await self._one("SELECT * FROM nova_meta.config_agents WHERE agent_id=%s",
+        return await self._one("SELECT * FROM lakespace_meta.config_agents WHERE agent_id=%s",
                                (agent_id,))
 
     async def list_agents(self) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agents ORDER BY owner_name,name,agent_id")
+            "SELECT * FROM lakespace_meta.config_agents ORDER BY owner_name,name,agent_id")
 
     async def question_counts(self, agent_ids: list[str]) -> dict[str, int]:
         """Runs per agent that the actor may read (row policy: their own runs)."""
@@ -214,7 +215,7 @@ class AgentMetadataRepository:
         if not agent_ids:
             return {}
         rows = await self._all(
-            "SELECT agent_id,count(*)::int AS questions FROM nova_meta.config_agent_runs "
+            "SELECT agent_id,count(*)::int AS questions FROM lakespace_meta.config_agent_runs "
             "WHERE agent_id=ANY(%s) GROUP BY agent_id", (agent_ids,))
         return {str(row["agent_id"]): int(row["questions"]) for row in rows}
 
@@ -227,14 +228,14 @@ class AgentMetadataRepository:
         if not agent_ids:
             return {}
         rows = await self._all(
-            "SELECT * FROM nova_meta.agent_usage_figures(%s)", (agent_ids,))
+            "SELECT * FROM lakespace_meta.agent_usage_figures(%s)", (agent_ids,))
         return {str(row["agent_id"] or ""): dict(row) for row in rows}
 
     async def usage_detail(self, agent_id: str, days: int) -> dict[str, Any]:
         """One agent's usage for its owner or a security admin (0091)."""
         await self._bound()
         row = await self._one(
-            "SELECT nova_meta.agent_usage_detail(%s,%s) AS detail", (agent_id, days))
+            "SELECT lakespace_meta.agent_usage_detail(%s,%s) AS detail", (agent_id, days))
         return dict(row["detail"]) if row and row["detail"] else {}
 
     async def tool_policies(self) -> list[dict[str, Any]]:
@@ -242,14 +243,14 @@ class AgentMetadataRepository:
         await self._bound()
         return [dict(row) for row in await self._all(
             "SELECT tool_key,allowed,ask_mode,approver_roles,updated_by,updated_at "
-            "FROM nova_meta.config_tool_policies ORDER BY tool_key", ())]
+            "FROM lakespace_meta.config_tool_policies ORDER BY tool_key", ())]
 
     async def set_tool_policy(self, tool_key: str, *, allowed: bool, ask_mode: str,
                               approver_roles: list[str]) -> dict[str, Any]:
         """Create or change one tool's policy; the row guard admits security admins only."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.config_tool_policies "
+            "INSERT INTO lakespace_meta.config_tool_policies "
             "(tool_key,allowed,ask_mode,approver_roles) VALUES (%s,%s,%s,%s) "
             "ON CONFLICT (tool_key) DO UPDATE SET allowed=EXCLUDED.allowed,"
             "ask_mode=EXCLUDED.ask_mode,approver_roles=EXCLUDED.approver_roles "
@@ -260,14 +261,14 @@ class AgentMetadataRepository:
     async def tool_usage_stats(self) -> dict[str, Any]:
         """Calls, errors and selecting agents per tool over 7 days (0091, admins)."""
         await self._bound()
-        row = await self._one("SELECT nova_meta.tool_usage_stats() AS stats", ())
+        row = await self._one("SELECT lakespace_meta.tool_usage_stats() AS stats", ())
         return dict(row["stats"]) if row and row["stats"] else {}
 
     async def transfer_subject(self, agent_id: str) -> dict[str, Any] | None:
         """The agent as stored, when the actor owns it or is a security admin (0089)."""
         await self._bound()
         row = await self._one(
-            "SELECT nova_meta.agent_transfer_subject(%s) AS subject", (agent_id,))
+            "SELECT lakespace_meta.agent_transfer_subject(%s) AS subject", (agent_id,))
         return row["subject"] if row and row["subject"] else None
 
     async def transfer_agent(self, agent_id: str, recipient: str, *,
@@ -275,7 +276,7 @@ class AgentMetadataRepository:
         """Give the agent to ``recipient`` from the revision that was checked (0089)."""
         await self._bound()
         row = await self._one(
-            "SELECT nova_meta.agent_transfer(%s,%s,%s,%s) AS revision",
+            "SELECT lakespace_meta.agent_transfer(%s,%s,%s,%s) AS revision",
             (agent_id, recipient, expected_config_revision, str(uuid4())))
         assert row is not None
         return str(row["revision"])
@@ -300,7 +301,7 @@ class AgentMetadataRepository:
             )
         assignments = ",".join(f"{field}=%s" for field in values)
         row = await self._one(
-            f"UPDATE nova_meta.config_agents SET {assignments},config_revision=%s,"
+            f"UPDATE lakespace_meta.config_agents SET {assignments},config_revision=%s,"
             "metadata_revision=metadata_revision+1 WHERE agent_id=%s AND owner_name=%s "
             "AND config_revision IS NOT DISTINCT FROM %s RETURNING *",
             (*values.values(), config_revision or str(uuid4()), agent_id, self.actor.principal,
@@ -313,7 +314,7 @@ class AgentMetadataRepository:
     async def delete_agent(self, agent_id: str) -> bool:
         await self._bound()
         return await self._count(
-            "DELETE FROM nova_meta.config_agents WHERE agent_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_agents WHERE agent_id=%s AND owner_name=%s",
             (agent_id, self.actor.principal)) == 1
 
     # ── Agent access roles ────────────────────────────────────────────────
@@ -321,7 +322,7 @@ class AgentMetadataRepository:
     async def list_agent_roles(self, agent_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_roles WHERE agent_id=%s ORDER BY role_name",
+            "SELECT * FROM lakespace_meta.config_agent_roles WHERE agent_id=%s ORDER BY role_name",
             (agent_id,))
 
     async def replace_agent_roles(
@@ -330,11 +331,11 @@ class AgentMetadataRepository:
         """Make the agent's role grants exactly ``grants`` (role → grant type), atomically."""
         await self._bound()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_agent_roles WHERE agent_id=%s AND owner_name=%s "
+            "DELETE FROM lakespace_meta.config_agent_roles WHERE agent_id=%s AND owner_name=%s "
             "AND role_name<>ALL(%s)", (agent_id, self.actor.principal, list(grants)))
         for role, grant_type in grants.items():
             await self.connection.execute(
-                "INSERT INTO nova_meta.config_agent_roles (agent_id,role_name,owner_name,"
+                "INSERT INTO lakespace_meta.config_agent_roles (agent_id,role_name,owner_name,"
                 "grant_type) VALUES (%s,%s,%s,%s) ON CONFLICT (agent_id,role_name) DO UPDATE "
                 "SET grant_type=EXCLUDED.grant_type,verified_fingerprint=NULL,"
                 "metadata_revision=config_agent_roles.metadata_revision+1 "
@@ -347,7 +348,7 @@ class AgentMetadataRepository:
     ) -> dict[str, Any]:
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_agent_roles SET verified_fingerprint=%s,"
+            "UPDATE lakespace_meta.config_agent_roles SET verified_fingerprint=%s,"
             "metadata_revision=metadata_revision+1 WHERE agent_id=%s AND role_name=%s "
             "AND owner_name=%s AND metadata_revision=%s RETURNING *",
             (fingerprint, agent_id, role, self.actor.principal, _positive(expected_revision)))
@@ -365,13 +366,13 @@ class AgentMetadataRepository:
         text = _json_text(configuration)
         _screen(text, label)
         row = await self._one(
-            "INSERT INTO nova_meta.config_agent_versions (version_id,agent_id,owner_name,"
+            "INSERT INTO lakespace_meta.config_agent_versions (version_id,agent_id,owner_name,"
             "configuration,label) VALUES (%s,%s,%s,%s,%s) ON CONFLICT (version_id) DO NOTHING "
             "RETURNING *", (version_id, agent_id, self.actor.principal, text, label))
         if row is not None:
             return row
         existing = await self._one(
-            "SELECT * FROM nova_meta.config_agent_versions WHERE version_id=%s", (version_id,))
+            "SELECT * FROM lakespace_meta.config_agent_versions WHERE version_id=%s", (version_id,))
         if existing is None or existing["agent_id"] != agent_id:
             raise MetadataConflict()
         stored_content = json.dumps(json.loads(existing["configuration"]), sort_keys=True,
@@ -385,7 +386,7 @@ class AgentMetadataRepository:
     async def get_version(self, version_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_versions WHERE version_id=%s", (version_id,))
+            "SELECT * FROM lakespace_meta.config_agent_versions WHERE version_id=%s", (version_id,))
 
     async def store_manifest(
         self, manifest_id: str, agent_id: str, version_id: str, payload: Any,
@@ -394,7 +395,7 @@ class AgentMetadataRepository:
         text = _json_text(payload)
         _screen(text)
         row = await self._one(
-            "INSERT INTO nova_meta.config_agent_release_manifests (manifest_id,agent_id,"
+            "INSERT INTO lakespace_meta.config_agent_release_manifests (manifest_id,agent_id,"
             "owner_name,version_id,payload) VALUES (%s,%s,%s,%s,%s) "
             "ON CONFLICT (manifest_id) DO NOTHING RETURNING *",
             (manifest_id, agent_id, self.actor.principal, version_id, text))
@@ -409,7 +410,7 @@ class AgentMetadataRepository:
     async def get_manifest(self, manifest_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_release_manifests WHERE manifest_id=%s",
+            "SELECT * FROM lakespace_meta.config_agent_release_manifests WHERE manifest_id=%s",
             (manifest_id,))
 
     # ── Skills ────────────────────────────────────────────────────────────
@@ -421,7 +422,7 @@ class AgentMetadataRepository:
         parts = [body[offset:offset + _SKILL_PART] for offset in range(0, len(body), _SKILL_PART)]
         async with self.connection.cursor() as cursor:
             await cursor.executemany(
-                "INSERT INTO nova_meta.config_skill_body_chunks (skill_id,revision,part_index,"
+                "INSERT INTO lakespace_meta.config_skill_body_chunks (skill_id,revision,part_index,"
                 "owner_name,content) VALUES (%s,%s,%s,%s,%s)",
                 [(skill_id, revision, index, self.actor.principal, part)
                  for index, part in enumerate(parts)])
@@ -433,7 +434,8 @@ class AgentMetadataRepository:
             return skill
         revision, count = body[len(SKILL_BODY_PREFIX):].split(":")
         rows = await self._all(
-            "SELECT part_index,content FROM nova_meta.config_skill_body_chunks WHERE skill_id=%s "
+            "SELECT part_index,content FROM lakespace_meta.config_skill_body_chunks WHERE "
+            "skill_id=%s "
             "AND owner_name=%s AND revision=%s ORDER BY part_index",
             (skill["skill_id"], skill["owner_name"], revision))
         if len(rows) != int(count) or any(row["part_index"] != i for i, row in enumerate(rows)):
@@ -446,7 +448,7 @@ class AgentMetadataRepository:
         skill_id = str(uuid4())
         body = await self._store_skill_body(skill_id, fields.get("body") or "")
         row = await self._one(
-            "INSERT INTO nova_meta.config_agent_skills (skill_id,owner_name,name,description,"
+            "INSERT INTO lakespace_meta.config_agent_skills (skill_id,owner_name,name,description,"
             "body,scope) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *",
             (skill_id, self.actor.principal, fields["name"], fields.get("description", ""), body,
              fields.get("scope", "user")))
@@ -456,14 +458,14 @@ class AgentMetadataRepository:
     async def get_skill(self, skill_id: str) -> dict[str, Any] | None:
         await self._bound()
         row = await self._one(
-            "SELECT * FROM nova_meta.config_agent_skills WHERE skill_id=%s", (skill_id,))
+            "SELECT * FROM lakespace_meta.config_agent_skills WHERE skill_id=%s", (skill_id,))
         return await self._load_skill_body(row) if row else None
 
     async def list_skills(self, owner_name: str) -> list[dict[str, Any]]:
         """The owner's skills visible to the caller (all, or those a shared agent names)."""
         await self._bound()
         rows = await self._all(
-            "SELECT * FROM nova_meta.config_agent_skills WHERE owner_name=%s ORDER BY name",
+            "SELECT * FROM lakespace_meta.config_agent_skills WHERE owner_name=%s ORDER BY name",
             (owner_name,))
         return [await self._load_skill_body(row) for row in rows]
 
@@ -479,7 +481,7 @@ class AgentMetadataRepository:
         if "body" in values:
             values["body"] = await self._store_skill_body(skill_id, values["body"] or "")
         row = await self._one(
-            "UPDATE nova_meta.config_agent_skills SET "
+            "UPDATE lakespace_meta.config_agent_skills SET "
             + ",".join(f"{field}=%s" for field in values)
             + ",metadata_revision=metadata_revision+1 WHERE skill_id=%s AND owner_name=%s "
             "AND metadata_revision=%s RETURNING *",
@@ -493,12 +495,12 @@ class AgentMetadataRepository:
         await self._bound()
         _screen(*(item["content"] for item in files))
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_skill_files WHERE skill_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_skill_files WHERE skill_id=%s AND owner_name=%s",
             (skill_id, self.actor.principal))
         if files:
             async with self.connection.cursor() as cursor:
                 await cursor.executemany(
-                    "INSERT INTO nova_meta.config_skill_files (skill_id,owner_name,name,"
+                    "INSERT INTO lakespace_meta.config_skill_files (skill_id,owner_name,name,"
                     "media_type,content) VALUES (%s,%s,%s,%s,%s)",
                     [(skill_id, self.actor.principal, item["name"], item["media_type"],
                       item["content"]) for item in files])
@@ -514,15 +516,16 @@ class AgentMetadataRepository:
             where, params = where + " AND skill_id=%s", [*params, skill_id]
         return await self._all(
             "SELECT skill_id,name,media_type,octet_length(content) AS size_bytes" + body
-            + " FROM nova_meta.config_skill_files WHERE " + where + " ORDER BY skill_id,name",
+            + " FROM lakespace_meta.config_skill_files WHERE " + where + " ORDER BY skill_id,name",
             tuple(params))
 
     async def shared_skills(self) -> list[dict[str, Any]]:
         """Other people's skills shared with the caller's active role (0090)."""
         await self._bound()
         rows = await self._all(
-            "SELECT s.* FROM nova_meta.config_agent_skills s WHERE s.owner_name<>%s AND EXISTS ("
-            "SELECT 1 FROM nova_meta.config_skill_roles r WHERE r.skill_id=s.skill_id "
+            "SELECT s.* FROM lakespace_meta.config_agent_skills s WHERE s.owner_name<>%s AND "
+            "EXISTS ("
+            "SELECT 1 FROM lakespace_meta.config_skill_roles r WHERE r.skill_id=s.skill_id "
             "AND r.owner_name=s.owner_name "
             "AND r.role_name=current_setting('nova.active_role',true)) "
             "ORDER BY s.name,s.owner_name",
@@ -535,7 +538,8 @@ class AgentMetadataRepository:
         if not skill_ids:
             return {}
         rows = await self._all(
-            "SELECT skill_id,role_name FROM nova_meta.config_skill_roles WHERE skill_id=ANY(%s) "
+            "SELECT skill_id,role_name FROM lakespace_meta.config_skill_roles WHERE "
+            "skill_id=ANY(%s) "
             "ORDER BY skill_id,role_name", (list(skill_ids),))
         found: dict[str, list[str]] = {}
         for row in rows:
@@ -549,31 +553,32 @@ class AgentMetadataRepository:
         await self._bound()
         wanted = sorted(set(roles))
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_skill_roles WHERE skill_id=%s AND owner_name=%s "
+            "DELETE FROM lakespace_meta.config_skill_roles WHERE skill_id=%s AND owner_name=%s "
             "AND NOT (role_name=ANY(%s))", (skill_id, owner_name, wanted))
         current = {row["role_name"] for row in await self._all(
-            "SELECT role_name FROM nova_meta.config_skill_roles WHERE skill_id=%s "
+            "SELECT role_name FROM lakespace_meta.config_skill_roles WHERE skill_id=%s "
             "AND owner_name=%s", (skill_id, owner_name))}
         for role in wanted:
             if role not in current:
                 await self.connection.execute(
-                    "INSERT INTO nova_meta.config_skill_roles (skill_id,owner_name,role_name) "
+                    "INSERT INTO lakespace_meta.config_skill_roles (skill_id,owner_name,role_name) "
                     "VALUES (%s,%s,%s)", (skill_id, owner_name, role))
         return wanted
 
     async def delete_skill(self, skill_id: str) -> bool:
         await self._bound()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_skill_roles WHERE skill_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_skill_roles WHERE skill_id=%s AND owner_name=%s",
             (skill_id, self.actor.principal))
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_skill_files WHERE skill_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_skill_files WHERE skill_id=%s AND owner_name=%s",
             (skill_id, self.actor.principal))
         deleted = await self._count(
-            "DELETE FROM nova_meta.config_agent_skills WHERE skill_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_agent_skills WHERE skill_id=%s AND owner_name=%s",
             (skill_id, self.actor.principal))
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_skill_body_chunks WHERE skill_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_skill_body_chunks WHERE skill_id=%s AND "
+            "owner_name=%s",
             (skill_id, self.actor.principal))
         return deleted == 1
 
@@ -606,7 +611,7 @@ class AgentMetadataRepository:
         values = self._mcp_values(fields)
         columns = ["server_id", "owner_name", *values]
         row = await self._one(
-            f"INSERT INTO nova_meta.config_mcp_servers ({','.join(columns)}) VALUES ("
+            f"INSERT INTO lakespace_meta.config_mcp_servers ({','.join(columns)}) VALUES ("
             + ",".join(["%s"] * len(columns)) + ") RETURNING *",
             (str(uuid4()), (owner_name or self.actor.principal), *values.values()))
         assert row is not None
@@ -621,7 +626,7 @@ class AgentMetadataRepository:
         if not values:
             raise ValueError("No MCP server changes")
         row = await self._one(
-            "UPDATE nova_meta.config_mcp_servers SET "
+            "UPDATE lakespace_meta.config_mcp_servers SET "
             + ",".join(f"{field}=%s" for field in values)
             + ",metadata_revision=metadata_revision+1 WHERE server_id=%s AND owner_name=%s "
             "AND metadata_revision=%s RETURNING *",
@@ -642,7 +647,7 @@ class AgentMetadataRepository:
         await self._bound()
         return (
             await self._count(
-                "UPDATE nova_meta.config_mcp_servers SET last_status=%s WHERE server_id=%s "
+                "UPDATE lakespace_meta.config_mcp_servers SET last_status=%s WHERE server_id=%s "
                 "AND owner_name=%s",
                 (status[:32], server_id, (owner_name or self.actor.principal)),
             )
@@ -652,17 +657,17 @@ class AgentMetadataRepository:
     async def list_mcp_servers(self, owner_name: str | None = None) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_mcp_servers WHERE owner_name=%s ORDER BY name",
+            "SELECT * FROM lakespace_meta.config_mcp_servers WHERE owner_name=%s ORDER BY name",
             ((owner_name or self.actor.principal),))
 
     async def delete_mcp_server(self, server_id: str, *, owner_name: str | None = None) -> bool:
         """Remove the registration and the tools it contributed, together."""
         await self._bound()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_tools WHERE owner_name=%s AND source=%s",
+            "DELETE FROM lakespace_meta.config_tools WHERE owner_name=%s AND source=%s",
             ((owner_name or self.actor.principal), f"mcp:{server_id}"))
         return await self._count(
-            "DELETE FROM nova_meta.config_mcp_servers WHERE server_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_mcp_servers WHERE server_id=%s AND owner_name=%s",
             (server_id, (owner_name or self.actor.principal))) == 1
 
     # ── Per-person MCP sign-in (0093) ─────────────────────────────────────
@@ -676,11 +681,11 @@ class AgentMetadataRepository:
         if not code_verifier.startswith("enc:"):
             raise CredentialRefused()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_mcp_oauth_pending WHERE user_name=%s "
+            "DELETE FROM lakespace_meta.config_mcp_oauth_pending WHERE user_name=%s "
             "AND (expires_at<=clock_timestamp() OR server_id=%s)",
             (self.actor.principal, server_id))
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_mcp_oauth_pending (state,server_id,user_name,"
+            "INSERT INTO lakespace_meta.config_mcp_oauth_pending (state,server_id,user_name,"
             "code_verifier,nonce,redirect_uri) VALUES (%s,%s,%s,%s,%s,%s)",
             (state, server_id, self.actor.principal, code_verifier, nonce, redirect_uri))
 
@@ -688,7 +693,7 @@ class AgentMetadataRepository:
         """The actor's unexpired sign-in for this state, removed as it is read."""
         await self._bound()
         row = await self._one(
-            "DELETE FROM nova_meta.config_mcp_oauth_pending WHERE state=%s AND user_name=%s "
+            "DELETE FROM lakespace_meta.config_mcp_oauth_pending WHERE state=%s AND user_name=%s "
             "RETURNING server_id,code_verifier,nonce,redirect_uri,"
             "expires_at>clock_timestamp() AS fresh",
             (state, self.actor.principal))
@@ -703,7 +708,7 @@ class AgentMetadataRepository:
                 refresh_token is not None and not refresh_token.startswith("enc:")):
             raise CredentialRefused()
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_mcp_oauth_tokens (server_id,user_name,access_token,"
+            "INSERT INTO lakespace_meta.config_mcp_oauth_tokens (server_id,user_name,access_token,"
             "refresh_token,expires_at,scope) VALUES (%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (server_id,user_name) DO UPDATE SET access_token=EXCLUDED.access_token,"
             "refresh_token=EXCLUDED.refresh_token,expires_at=EXCLUDED.expires_at,"
@@ -719,7 +724,7 @@ class AgentMetadataRepository:
                 refresh_token is not None and not refresh_token.startswith("enc:")):
             raise CredentialRefused()
         return await self._count(
-            "UPDATE nova_meta.config_mcp_oauth_tokens SET access_token=%s,"
+            "UPDATE lakespace_meta.config_mcp_oauth_tokens SET access_token=%s,"
             "refresh_token=coalesce(%s,refresh_token),expires_at=%s,updated_at=clock_timestamp() "
             "WHERE server_id=%s AND user_name=%s",
             (access_token, refresh_token, expires_at, server_id, self.actor.principal)) == 1
@@ -728,7 +733,7 @@ class AgentMetadataRepository:
         await self._bound()
         return await self._one(
             "SELECT access_token,refresh_token,expires_at,scope FROM "
-            "nova_meta.config_mcp_oauth_tokens WHERE server_id=%s AND user_name=%s",
+            "lakespace_meta.config_mcp_oauth_tokens WHERE server_id=%s AND user_name=%s",
             (server_id, self.actor.principal))
 
     async def mcp_oauth_connections(self) -> list[dict[str, Any]]:
@@ -736,7 +741,7 @@ class AgentMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT server_id,expires_at,scope,updated_at,refresh_token IS NOT NULL AS renews "
-            "FROM nova_meta.config_mcp_oauth_tokens WHERE user_name=%s ORDER BY server_id",
+            "FROM lakespace_meta.config_mcp_oauth_tokens WHERE user_name=%s ORDER BY server_id",
             (self.actor.principal,))
 
     async def mcp_oauth_disconnect(self, server_id: str | None = None) -> int:
@@ -747,15 +752,15 @@ class AgentMetadataRepository:
             where += " AND server_id=%s"
             params.append(server_id)
         await self.connection.execute(
-            f"DELETE FROM nova_meta.config_mcp_oauth_pending WHERE {where}", tuple(params))
+            f"DELETE FROM lakespace_meta.config_mcp_oauth_pending WHERE {where}", tuple(params))
         return await self._count(
-            f"DELETE FROM nova_meta.config_mcp_oauth_tokens WHERE {where}", tuple(params))
+            f"DELETE FROM lakespace_meta.config_mcp_oauth_tokens WHERE {where}", tuple(params))
 
     async def mcp_oauth_forget_user(self, user_name: str) -> int:
         """Remove a removed person's sign-ins (user administrators only)."""
         await self._bound()
         row = await self._one(
-            "SELECT nova_meta.mcp_oauth_forget_user(%s) AS removed", (user_name,))
+            "SELECT lakespace_meta.mcp_oauth_forget_user(%s) AS removed", (user_name,))
         return int(row["removed"]) if row else 0
 
     async def upsert_tool(
@@ -766,7 +771,7 @@ class AgentMetadataRepository:
         _screen(fields.get("description"), fields.get("input_schema"))
         schema = fields.get("input_schema") or {}
         existing = await self._all(
-            "SELECT tool_id FROM nova_meta.config_tools WHERE owner_name=%s AND source=%s "
+            "SELECT tool_id FROM lakespace_meta.config_tools WHERE owner_name=%s AND source=%s "
             "AND name=%s ORDER BY tool_id LIMIT 2 FOR UPDATE",
             (owner_name or self.actor.principal, fields["source"], fields["name"]))
         if len(existing) > 1:
@@ -778,7 +783,8 @@ class AgentMetadataRepository:
             classification["annotations"] = Jsonb(classification["annotations"])
         if existing:
             updated = await self._one(
-                "UPDATE nova_meta.config_tools SET description=%s,input_schema=%s,is_enabled=%s,"
+                "UPDATE lakespace_meta.config_tools SET "
+                "description=%s,input_schema=%s,is_enabled=%s,"
                 + "".join(f"{key}=%s," for key in classification)
                 + "metadata_revision=metadata_revision+1 WHERE tool_id=%s RETURNING *",
                 (fields.get("description", ""), Jsonb(schema), bool(fields.get("is_enabled", True)),
@@ -788,7 +794,7 @@ class AgentMetadataRepository:
             return updated
         extra_columns = "".join(f",{key}" for key in classification)
         row = await self._one(
-            "INSERT INTO nova_meta.config_tools (tool_id,owner_name,name,description,source,"
+            "INSERT INTO lakespace_meta.config_tools (tool_id,owner_name,name,description,source,"
             f"input_schema,is_enabled{extra_columns}) VALUES (%s,%s,%s,%s,%s,%s,%s"
             + ",%s" * len(classification) + ") "
             "ON CONFLICT (owner_name,source,name) WHERE provenance='runtime' DO UPDATE SET "
@@ -815,14 +821,15 @@ class AgentMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "UPDATE nova_meta.config_tools SET is_enabled=%s,metadata_revision=metadata_revision+1 "
+            "UPDATE lakespace_meta.config_tools SET "
+            "is_enabled=%s,metadata_revision=metadata_revision+1 "
             "WHERE tool_id=%s AND owner_name=%s RETURNING *",
             (enabled, tool_id, (owner_name or self.actor.principal)))
 
     async def list_tools(self, owner_name: str | None = None) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_tools WHERE owner_name=%s ORDER BY source,name",
+            "SELECT * FROM lakespace_meta.config_tools WHERE owner_name=%s ORDER BY source,name",
             ((owner_name or self.actor.principal),))
 
     async def create_custom_tool(self, fields: dict[str, Any]) -> dict[str, Any]:
@@ -835,7 +842,7 @@ class AgentMetadataRepository:
                   for key, value in fields.items()}
         columns = ["tool_id", "owner_name", *values]
         row = await self._one(
-            f"INSERT INTO nova_meta.config_custom_tools ({','.join(columns)}) VALUES ("
+            f"INSERT INTO lakespace_meta.config_custom_tools ({','.join(columns)}) VALUES ("
             + ",".join(["%s"] * len(columns)) + ") RETURNING *",
             (str(uuid4()), self.actor.principal, *values.values()))
         assert row is not None
@@ -845,21 +852,22 @@ class AgentMetadataRepository:
         """The owner's custom tools visible to the caller (all, or those a shared agent names)."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_custom_tools WHERE owner_name=%s ORDER BY name",
+            "SELECT * FROM lakespace_meta.config_custom_tools WHERE owner_name=%s ORDER BY name",
             (owner_name,))
 
     async def get_mcp_server(self, server_id: str) -> dict[str, Any] | None:
         await self._bound()
-        return await self._one("SELECT * FROM nova_meta.config_mcp_servers WHERE server_id=%s",
+        return await self._one("SELECT * FROM lakespace_meta.config_mcp_servers WHERE server_id=%s",
                                (server_id,))
 
     async def get_tool(self, tool_id: str) -> dict[str, Any] | None:
         await self._bound()
-        return await self._one("SELECT * FROM nova_meta.config_tools WHERE tool_id=%s", (tool_id,))
+        return await self._one("SELECT * FROM lakespace_meta.config_tools WHERE "
+                               "tool_id=%s", (tool_id,))
 
     async def get_custom_tool(self, tool_id: str) -> dict[str, Any] | None:
         await self._bound()
-        return await self._one("SELECT * FROM nova_meta.config_custom_tools WHERE tool_id=%s",
+        return await self._one("SELECT * FROM lakespace_meta.config_custom_tools WHERE tool_id=%s",
                                (tool_id,))
 
     async def update_custom_tool(
@@ -873,7 +881,7 @@ class AgentMetadataRepository:
         values = {key: Jsonb(value) if key == "definition" and value is not None else value
                   for key, value in changes.items()}
         row = await self._one(
-            "UPDATE nova_meta.config_custom_tools SET "
+            "UPDATE lakespace_meta.config_custom_tools SET "
             + ",".join(f"{field}=%s" for field in values)
             + ",metadata_revision=metadata_revision+1 WHERE tool_id=%s AND owner_name=%s "
             "AND metadata_revision=%s RETURNING *",
@@ -885,13 +893,14 @@ class AgentMetadataRepository:
     async def delete_custom_tool(self, tool_id: str) -> bool:
         await self._bound()
         return await self._count(
-            "DELETE FROM nova_meta.config_custom_tools WHERE tool_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_custom_tools WHERE tool_id=%s AND owner_name=%s",
             (tool_id, self.actor.principal)) == 1
 
     async def add_agent_role(self, agent_id: str, role: str, grant_type: str) -> None:
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_agent_roles (agent_id,role_name,owner_name,grant_type) "
+            "INSERT INTO lakespace_meta.config_agent_roles "
+            "(agent_id,role_name,owner_name,grant_type) "
             "VALUES (%s,%s,%s,%s) ON CONFLICT (agent_id,role_name) DO UPDATE "
             "SET grant_type=EXCLUDED.grant_type,verified_fingerprint=NULL,"
             "metadata_revision=config_agent_roles.metadata_revision+1 "
@@ -901,7 +910,7 @@ class AgentMetadataRepository:
     async def remove_agent_role(self, agent_id: str, role: str) -> bool:
         await self._bound()
         return await self._count(
-            "DELETE FROM nova_meta.config_agent_roles WHERE agent_id=%s AND role_name=%s "
+            "DELETE FROM lakespace_meta.config_agent_roles WHERE agent_id=%s AND role_name=%s "
             "AND owner_name=%s", (agent_id, role, self.actor.principal)) == 1
 
     async def list_versions(self, agent_id: str, owner: str, offset: int, limit: int) -> list[dict]:
@@ -909,7 +918,7 @@ class AgentMetadataRepository:
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 101:
             raise ValueError("Invalid agent version page")
         return await self._all(
-            "SELECT version_id,label,created_at FROM nova_meta.config_agent_versions "
+            "SELECT version_id,label,created_at FROM lakespace_meta.config_agent_versions "
             "WHERE agent_id=%s AND owner_name=%s ORDER BY created_at DESC,version_id DESC "
             "LIMIT %s OFFSET %s", (agent_id, owner, limit, offset))
 
@@ -922,7 +931,7 @@ class AgentMetadataRepository:
             raise ValueError("A manifest or version identifier is required")
         column, value = ("manifest_id", manifest_id) if manifest_id else ("version_id", version_id)
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_release_manifests "
+            "SELECT * FROM lakespace_meta.config_agent_release_manifests "
             f"WHERE agent_id=%s AND owner_name=%s AND {column}=%s LIMIT 2",
             (agent_id, owner, value))
 
@@ -933,7 +942,7 @@ class AgentMetadataRepository:
     ) -> dict[str, Any]:
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.config_studio_shares (share_id,object_type,object_id,"
+            "INSERT INTO lakespace_meta.config_studio_shares (share_id,object_type,object_id,"
             "owner_name,target_type,target_name) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *",
             (str(uuid4()), object_type, object_id, self.actor.principal, target_type,
              target_name))
@@ -949,7 +958,7 @@ class AgentMetadataRepository:
     async def shares_for_object(self, object_type: str, object_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_studio_shares WHERE object_type=%s "
+            "SELECT * FROM lakespace_meta.config_studio_shares WHERE object_type=%s "
             "AND object_id=%s AND owner_name=%s ORDER BY created_at,share_id",
             (object_type, object_id, self.actor.principal))
 
@@ -971,7 +980,7 @@ class AgentMetadataRepository:
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError("Share limit must be between one and 500")
         return await self._all(
-            "SELECT * FROM nova_meta.config_studio_shares WHERE "
+            "SELECT * FROM lakespace_meta.config_studio_shares WHERE "
             + " AND ".join(clauses)
             + (
                 " ORDER BY created_at DESC,share_id"
@@ -985,13 +994,13 @@ class AgentMetadataRepository:
     async def shared_conversation(self, thread_id: str, owner: str) -> dict[str, Any] | None:
         await self._bound()
         row = await self._one(
-            "SELECT nova_meta.shared_conversation(%s,%s) AS payload", (thread_id, owner))
+            "SELECT lakespace_meta.shared_conversation(%s,%s) AS payload", (thread_id, owner))
         return row["payload"] if row else None
 
     async def delete_share(self, share_id: str) -> bool:
         await self._bound()
         return await self._count(
-            "DELETE FROM nova_meta.config_studio_shares WHERE share_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_studio_shares WHERE share_id=%s AND owner_name=%s",
             (share_id, self.actor.principal)) == 1
 
     # ── Runs and events ───────────────────────────────────────────────────
@@ -1000,7 +1009,7 @@ class AgentMetadataRepository:
         """Open a run claimed (generation 1) by this login and security version."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.config_agent_runs (run_id,owner_name,agent_id,thread_id,"
+            "INSERT INTO lakespace_meta.config_agent_runs (run_id,owner_name,agent_id,thread_id,"
             "role_name,status) VALUES (%s,%s,%s,%s,%s,'running') RETURNING *",
             (run_id, self.actor.principal, agent_id, thread_id, self.actor.active_role))
         assert row is not None
@@ -1008,7 +1017,7 @@ class AgentMetadataRepository:
 
     async def _claimed_run(self, run_id: str, generation: int) -> dict[str, Any]:
         row = await self._one(
-            "SELECT * FROM nova_meta.config_agent_runs WHERE run_id=%s AND owner_name=%s "
+            "SELECT * FROM lakespace_meta.config_agent_runs WHERE run_id=%s AND owner_name=%s "
             "AND role_name=%s FOR UPDATE", (run_id, self.actor.principal, self.actor.active_role))
         if (
             row is None or row["status"] != "running"
@@ -1036,7 +1045,7 @@ class AgentMetadataRepository:
         run = await self._claimed_run(run_id, generation)
         stored = {
             row["sequence"]: row["frame"] for row in await self._all(
-                "SELECT sequence,frame FROM nova_meta.config_agent_run_events WHERE run_id=%s "
+                "SELECT sequence,frame FROM lakespace_meta.config_agent_run_events WHERE run_id=%s "
                 "AND sequence=ANY(%s)", (run_id, sequences))
         }
         fresh = []
@@ -1049,12 +1058,12 @@ class AgentMetadataRepository:
         if fresh:
             async with self.connection.cursor() as cursor:
                 await cursor.executemany(
-                    "INSERT INTO nova_meta.config_agent_run_events (run_id,sequence,frame,"
+                    "INSERT INTO lakespace_meta.config_agent_run_events (run_id,sequence,frame,"
                     "claim_generation) VALUES (%s,%s,%s,%s)", fresh)
         high_water = max(run["last_sequence"], sequences[-1])
         if high_water != run["last_sequence"]:
             row = await self._one(
-                "UPDATE nova_meta.config_agent_runs SET last_sequence=%s WHERE run_id=%s "
+                "UPDATE lakespace_meta.config_agent_runs SET last_sequence=%s WHERE run_id=%s "
                 "AND claim_generation=%s AND status='running' RETURNING last_sequence",
                 (high_water, run_id, generation))
             if row is None:
@@ -1068,7 +1077,7 @@ class AgentMetadataRepository:
         except MetadataConflict:
             return False
         await self.connection.execute(
-            "UPDATE nova_meta.config_agent_runs SET status=status WHERE run_id=%s", (run_id,))
+            "UPDATE lakespace_meta.config_agent_runs SET status=status WHERE run_id=%s", (run_id,))
         return True
 
     async def finish_run(self, run_id: str, status: str, *, generation: int) -> bool:
@@ -1080,14 +1089,14 @@ class AgentMetadataRepository:
         except MetadataConflict:
             return False
         return await self._count(
-            "UPDATE nova_meta.config_agent_runs SET status=%s WHERE run_id=%s "
+            "UPDATE lakespace_meta.config_agent_runs SET status=%s WHERE run_id=%s "
             "AND claim_generation=%s AND status='running'", (status, run_id, generation)) == 1
 
     async def claim_run(self, run_id: str, *, stale_after_seconds: float) -> int | None:
         """Take over a running run whose producer stopped renewing; returns the new claim."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_agent_runs SET claim_generation=claim_generation+1 "
+            "UPDATE lakespace_meta.config_agent_runs SET claim_generation=claim_generation+1 "
             "WHERE run_id=%s AND owner_name=%s AND role_name=%s AND status='running' "
             "AND updated_at<=clock_timestamp()-make_interval(secs=>%s) RETURNING claim_generation",
             (run_id, self.actor.principal, self.actor.active_role, float(stale_after_seconds)))
@@ -1097,7 +1106,7 @@ class AgentMetadataRepository:
         """Close a run whose producer stopped renewing; its producer is fenced out."""
         await self._bound()
         await self.connection.execute(
-            "UPDATE nova_meta.config_agent_runs SET status='interrupted',"
+            "UPDATE lakespace_meta.config_agent_runs SET status='interrupted',"
             "claim_generation=claim_generation+1 WHERE run_id=%s AND owner_name=%s "
             "AND role_name=%s AND status='running' "
             "AND updated_at<=clock_timestamp()-make_interval(secs=>%s)",
@@ -1108,7 +1117,7 @@ class AgentMetadataRepository:
     async def block_replay_after_role_change(self, run_id: str) -> bool:
         await self._bound()
         return await self._count(
-            "UPDATE nova_meta.config_agent_runs SET role_name=%s WHERE run_id=%s "
+            "UPDATE lakespace_meta.config_agent_runs SET role_name=%s WHERE run_id=%s "
             "AND owner_name=%s AND role_name=%s",
             (ROLE_CHANGED, run_id, self.actor.principal, self.actor.active_role)) == 1
 
@@ -1116,13 +1125,13 @@ class AgentMetadataRepository:
         """The run in the caller's active role; a role-changed run is not replayable."""
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_runs WHERE run_id=%s AND owner_name=%s "
+            "SELECT * FROM lakespace_meta.config_agent_runs WHERE run_id=%s AND owner_name=%s "
             "AND role_name=%s", (run_id, self.actor.principal, self.actor.active_role))
 
     async def current_run(self, agent_id: str, thread_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_runs WHERE owner_name=%s AND agent_id=%s "
+            "SELECT * FROM lakespace_meta.config_agent_runs WHERE owner_name=%s AND agent_id=%s "
             "AND thread_id=%s AND role_name=%s AND security_version=%s AND status='running' "
             "ORDER BY started_at DESC,run_id DESC LIMIT 1",
             (self.actor.principal, agent_id, thread_id, self.actor.active_role,
@@ -1141,7 +1150,7 @@ class AgentMetadataRepository:
             return {"found": False, "frames": [], "complete": False}
         limit = min(max(limit, 1), 100)
         rows = await self._all(
-            "SELECT sequence,frame FROM nova_meta.config_agent_run_events WHERE run_id=%s "
+            "SELECT sequence,frame FROM lakespace_meta.config_agent_run_events WHERE run_id=%s "
             "AND sequence>%s AND sequence<=%s ORDER BY sequence LIMIT %s",
             (run_id, after, run["last_sequence"], limit))
         reached = rows[-1]["sequence"] if rows else after
@@ -1156,11 +1165,12 @@ class AgentMetadataRepository:
         """Remove the caller's run history for a thread (every role), with its events."""
         await self._bound()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_agent_run_events e USING nova_meta.config_agent_runs r "
+            "DELETE FROM lakespace_meta.config_agent_run_events e USING "
+            "lakespace_meta.config_agent_runs r "
             "WHERE e.run_id=r.run_id AND r.thread_id=%s AND r.owner_name=%s",
             (thread_id, self.actor.principal))
         return await self._count(
-            "DELETE FROM nova_meta.config_agent_runs WHERE thread_id=%s AND owner_name=%s",
+            "DELETE FROM lakespace_meta.config_agent_runs WHERE thread_id=%s AND owner_name=%s",
             (thread_id, self.actor.principal))
 
     # ── Missions and deliverables ─────────────────────────────────────────
@@ -1172,7 +1182,7 @@ class AgentMetadataRepository:
         text = _json_text(payload)
         _screen(text)
         row = await self._one(
-            "INSERT INTO nova_meta.config_studio_missions (mission_id,owner_name,thread_id,"
+            "INSERT INTO lakespace_meta.config_studio_missions (mission_id,owner_name,thread_id,"
             "role_name,revision,payload) VALUES (%s,%s,%s,%s,%s,%s) RETURNING *",
             (mission_id, self.actor.principal, thread_id, self.actor.active_role,
              _positive(revision), text))
@@ -1183,7 +1193,7 @@ class AgentMetadataRepository:
                           ) -> dict[str, Any] | None:
         """The Mission in the owner/role scope; ``session_scope`` also requires this login."""
         await self._bound()
-        query = "SELECT * FROM nova_meta.config_studio_missions WHERE mission_id=%s"
+        query = "SELECT * FROM lakespace_meta.config_studio_missions WHERE mission_id=%s"
         params: tuple[Any, ...] = (mission_id,)
         if session_scope:
             query += " AND session_id=%s AND security_version=%s"
@@ -1199,7 +1209,7 @@ class AgentMetadataRepository:
             (self.actor.session_id, self.actor.security_context_version) if session_scope else ()
         )
         return await self._all(
-            "SELECT * FROM nova_meta.config_studio_missions WHERE thread_id=%s "
+            "SELECT * FROM lakespace_meta.config_studio_missions WHERE thread_id=%s "
             "AND owner_name=%s AND role_name=%s" + clause
             + " ORDER BY created_at DESC,mission_id LIMIT 51",
             (thread_id, self.actor.principal, self.actor.active_role, *params))
@@ -1207,8 +1217,8 @@ class AgentMetadataRepository:
     async def mission_run_events(self, run_id: str, after: int) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT e.sequence,e.frame FROM nova_meta.config_agent_run_events e "
-            "JOIN nova_meta.config_agent_runs r USING(run_id) WHERE e.run_id=%s "
+            "SELECT e.sequence,e.frame FROM lakespace_meta.config_agent_run_events e "
+            "JOIN lakespace_meta.config_agent_runs r USING(run_id) WHERE e.run_id=%s "
             "AND r.owner_name=%s AND r.role_name=%s AND e.sequence>%s "
             "AND e.sequence<=r.last_sequence ORDER BY e.sequence LIMIT 100",
             (run_id, self.actor.principal, self.actor.active_role, after))
@@ -1216,14 +1226,14 @@ class AgentMetadataRepository:
     async def get_deliverable(self, deliverable_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_studio_deliverables WHERE deliverable_id=%s "
+            "SELECT * FROM lakespace_meta.config_studio_deliverables WHERE deliverable_id=%s "
             "AND owner_name=%s AND role_name=%s",
             (deliverable_id, self.actor.principal, self.actor.active_role))
 
     async def list_deliverables(self, mission_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_studio_deliverables WHERE mission_id=%s "
+            "SELECT * FROM lakespace_meta.config_studio_deliverables WHERE mission_id=%s "
             "AND owner_name=%s AND role_name=%s ORDER BY created_at DESC,deliverable_id LIMIT 100",
             (mission_id, self.actor.principal, self.actor.active_role))
 
@@ -1249,7 +1259,7 @@ class AgentMetadataRepository:
             scope += " AND storage_revision=%s"
             params += (_positive(expected_storage_revision),)
         row = await self._one(
-            "UPDATE nova_meta.config_studio_missions SET revision=revision+%s,payload=%s,"
+            "UPDATE lakespace_meta.config_studio_missions SET revision=revision+%s,payload=%s,"
             "storage_revision=storage_revision+1 "
             f"WHERE mission_id=%s AND revision=%s{scope} RETURNING *",
             (int(advance_revision), text, mission_id, _positive(expected_revision), *params))
@@ -1266,7 +1276,7 @@ class AgentMetadataRepository:
         text = _json_text(payload)
         _screen(text)
         row = await self._one(
-            "INSERT INTO nova_meta.config_studio_deliverables (deliverable_id,mission_id,"
+            "INSERT INTO lakespace_meta.config_studio_deliverables (deliverable_id,mission_id,"
             "owner_name,role_name,request_digest,payload) VALUES (%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (mission_id,request_digest) WHERE provenance='runtime' DO NOTHING "
             "RETURNING *",
@@ -1275,7 +1285,7 @@ class AgentMetadataRepository:
         if row is not None:
             return row, True
         existing = await self._one(
-            "SELECT * FROM nova_meta.config_studio_deliverables WHERE mission_id=%s "
+            "SELECT * FROM lakespace_meta.config_studio_deliverables WHERE mission_id=%s "
             "AND request_digest=%s AND provenance='runtime'", (mission_id, request_digest))
         if existing is None or existing["payload"] != text:
             raise MetadataConflict()
@@ -1295,7 +1305,7 @@ class AgentMetadataRepository:
         _screen(*values.values())
         columns = ["automation_id", "agent_id", "owner_name", "role_name", *values]
         row = await self._one(
-            f"INSERT INTO nova_meta.config_agent_automations ({','.join(columns)}) VALUES ("
+            f"INSERT INTO lakespace_meta.config_agent_automations ({','.join(columns)}) VALUES ("
             + ",".join(["%s"] * len(columns)) + ") RETURNING *",
             (automation_id or str(uuid4()), agent_id, self.actor.principal, self.actor.active_role,
              *values.values()))
@@ -1311,7 +1321,7 @@ class AgentMetadataRepository:
     async def get_automation(self, automation_id: str, owner: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_automations WHERE automation_id=%s "
+            "SELECT * FROM lakespace_meta.config_agent_automations WHERE automation_id=%s "
             "AND owner_name=%s", (automation_id, owner))
 
     async def update_automation(
@@ -1325,7 +1335,7 @@ class AgentMetadataRepository:
                   for key, value in changes.items()}
         _screen(*values.values())
         row = await self._one(
-            "UPDATE nova_meta.config_agent_automations SET "
+            "UPDATE lakespace_meta.config_agent_automations SET "
             + ",".join(f"{field}=%s" for field in values)
             + ",role_name=%s,metadata_revision=metadata_revision+1 WHERE automation_id=%s "
             "AND owner_name=%s AND metadata_revision=%s RETURNING *",
@@ -1338,20 +1348,21 @@ class AgentMetadataRepository:
     async def list_automations(self, agent_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_automations WHERE agent_id=%s AND owner_name=%s "
+            "SELECT * FROM lakespace_meta.config_agent_automations WHERE agent_id=%s AND "
+            "owner_name=%s "
             "ORDER BY created_at DESC,automation_id", (agent_id, self.actor.principal))
 
     async def delete_automation(self, automation_id: str) -> bool:
         await self._bound()
         return await self._count(
-            "DELETE FROM nova_meta.config_agent_automations WHERE automation_id=%s "
+            "DELETE FROM lakespace_meta.config_agent_automations WHERE automation_id=%s "
             "AND owner_name=%s", (automation_id, self.actor.principal)) == 1
 
     async def due_automations(self, now: datetime, *, limit: int = 20) -> list[dict[str, Any]]:
         """The automation worker's global due scan (service actor only)."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_automations WHERE enabled AND next_run_at "
+            "SELECT * FROM lakespace_meta.config_agent_automations WHERE enabled AND next_run_at "
             "IS NOT NULL AND next_run_at<=%s "
             "AND coalesce(last_status,'') NOT IN ('running','VERIFYING','BLOCKED') "
             "AND agent_id NOT IN ('__smart__','__auto__') "
@@ -1373,7 +1384,7 @@ class AgentMetadataRepository:
         if seen_revision is not None and (type(seen_revision) is not int or seen_revision < 1):
             raise ValueError("A positive revision is required")
         row = await self._one(
-            "UPDATE nova_meta.config_agent_automations SET run_generation=run_generation+1,"
+            "UPDATE lakespace_meta.config_agent_automations SET run_generation=run_generation+1,"
             "last_status='running' WHERE automation_id=%s AND enabled AND next_run_at=%s "
             "AND run_generation=%s AND coalesce(last_status,'') "
             "NOT IN ('running','VERIFYING','BLOCKED') "
@@ -1391,7 +1402,7 @@ class AgentMetadataRepository:
         if status == "running":
             raise ValueError("A recorded run has finished")
         return await self._count(
-            "UPDATE nova_meta.config_agent_automations SET last_run_at=%s,last_status=%s,"
+            "UPDATE lakespace_meta.config_agent_automations SET last_run_at=%s,last_status=%s,"
             "last_thread_id=%s,next_run_at=%s WHERE automation_id=%s AND run_generation=%s "
             "AND last_status='running'",
             (ran_at, status[:64], thread_id, next_run_at, automation_id,
@@ -1410,7 +1421,7 @@ class AgentMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_memories WHERE memory_id=%s "
+            "SELECT * FROM lakespace_meta.config_agent_memories WHERE memory_id=%s "
             "AND user_name=%s AND agent_id=%s AND role_name=%s",
             (memory_id, owner, agent_id, role),
         )
@@ -1420,7 +1431,7 @@ class AgentMetadataRepository:
     ) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_memories WHERE user_name=%s "
+            "SELECT * FROM lakespace_meta.config_agent_memories WHERE user_name=%s "
             "AND agent_id=%s AND role_name=%s ORDER BY updated_at DESC,memory_id DESC "
             "LIMIT %s OFFSET %s",
             (owner, agent_id, role, limit, offset),
@@ -1432,7 +1443,7 @@ class AgentMetadataRepository:
         """Every memory the owner keeps under ``role``, across their agents."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_memories WHERE user_name=%s "
+            "SELECT * FROM lakespace_meta.config_agent_memories WHERE user_name=%s "
             "AND role_name=%s ORDER BY updated_at DESC,memory_id DESC LIMIT %s OFFSET %s",
             (owner, role, limit, offset),
         )
@@ -1440,7 +1451,7 @@ class AgentMetadataRepository:
     async def count_role_memories(self, owner: str, role: str) -> int:
         await self._bound()
         row = await self._one(
-            "SELECT count(*) AS total FROM nova_meta.config_agent_memories "
+            "SELECT count(*) AS total FROM lakespace_meta.config_agent_memories "
             "WHERE user_name=%s AND role_name=%s",
             (owner, role),
         )
@@ -1451,7 +1462,7 @@ class AgentMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_memories WHERE memory_id=%s "
+            "SELECT * FROM lakespace_meta.config_agent_memories WHERE memory_id=%s "
             "AND user_name=%s AND role_name=%s",
             (memory_id, owner, role),
         )
@@ -1466,8 +1477,8 @@ class AgentMetadataRepository:
         """
         await self._bound()
         rows = await self._all(
-            "SELECT e.run_id,e.frame FROM nova_meta.config_agent_run_events e "
-            "JOIN nova_meta.config_agent_runs r ON r.run_id=e.run_id "
+            "SELECT e.run_id,e.frame FROM lakespace_meta.config_agent_run_events e "
+            "JOIN lakespace_meta.config_agent_runs r ON r.run_id=e.run_id "
             "WHERE r.owner_name=%s AND r.role_name=%s "
             "AND r.started_at >= now() - make_interval(days => %s) "
             "AND strpos(e.frame, '\"skill_name\"') > 0 LIMIT 20000",
@@ -1480,7 +1491,7 @@ class AgentMetadataRepository:
     ) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_memory_revisions WHERE memory_id=%s "
+            "SELECT * FROM lakespace_meta.config_agent_memory_revisions WHERE memory_id=%s "
             "AND user_name=%s AND agent_id=%s AND role_name=%s "
             "ORDER BY revision DESC,operation_id LIMIT 100",
             (memory_id, owner, agent_id, role),
@@ -1494,7 +1505,7 @@ class AgentMetadataRepository:
             "SELECT memory_id,payload,branches FROM (SELECT memory_id,payload,"
             "row_number() OVER (PARTITION BY memory_id ORDER BY revision DESC) AS rn,"
             "count(*) OVER (PARTITION BY memory_id,revision) AS branches "
-            "FROM nova_meta.config_agent_memory_revisions WHERE memory_id=ANY(%s) "
+            "FROM lakespace_meta.config_agent_memory_revisions WHERE memory_id=ANY(%s) "
             "AND user_name=%s AND agent_id=%s AND role_name=%s) latest WHERE rn=1",
             (ids, owner, agent_id, role),
         )
@@ -1505,7 +1516,8 @@ class AgentMetadataRepository:
         await self._bound()
         _screen(payload)
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_agent_memory_revisions (memory_id,revision,operation_id,"
+            "INSERT INTO lakespace_meta.config_agent_memory_revisions "
+            "(memory_id,revision,operation_id,"
             "user_name,agent_id,role_name,payload) VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (
                 memory_id,
@@ -1541,13 +1553,13 @@ class AgentMetadataRepository:
                 return current
             assignments = ",".join(f"{key}=%s" for key in fields)
             row = await self._one(
-                f"UPDATE nova_meta.config_agent_memories SET {assignments},revision=%s "
+                f"UPDATE lakespace_meta.config_agent_memories SET {assignments},revision=%s "
                 "WHERE memory_id=%s AND revision IS NOT DISTINCT FROM %s RETURNING *",
                 (*fields.values(), revision, memory_id, current["revision"]),
             )
         else:
             row = await self._one(
-                "INSERT INTO nova_meta.config_agent_memories "
+                "INSERT INTO lakespace_meta.config_agent_memories "
                 "(memory_id,user_name,agent_id,role_name,"
                 "fact_key,fact,source_quote,source_thread_id,revision) VALUES "
                 "(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
@@ -1573,7 +1585,7 @@ class AgentMetadataRepository:
         await self._bound()
         _screen(payload)
         existing = await self._one(
-            "SELECT payload FROM nova_meta.config_agent_memory_evidence "
+            "SELECT payload FROM lakespace_meta.config_agent_memory_evidence "
             "WHERE memory_id=%s AND evidence_id=%s",
             (memory_id, evidence_id),
         )
@@ -1592,7 +1604,7 @@ class AgentMetadataRepository:
                 raise MetadataConflict()
             return
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_agent_memory_evidence (memory_id,evidence_id,"
+            "INSERT INTO lakespace_meta.config_agent_memory_evidence (memory_id,evidence_id,"
             "user_name,agent_id,role_name,payload) VALUES (%s,%s,%s,%s,%s,%s)",
             (
                 memory_id,
@@ -1609,7 +1621,7 @@ class AgentMetadataRepository:
     ) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT evidence_id,payload FROM nova_meta.config_agent_memory_evidence "
+            "SELECT evidence_id,payload FROM lakespace_meta.config_agent_memory_evidence "
             "WHERE memory_id=%s AND user_name=%s AND agent_id=%s AND role_name=%s "
             "AND evidence_id=ANY(%s) ORDER BY created_at DESC,evidence_id LIMIT 100",
             (memory_id, owner, agent_id, role, allowed),
@@ -1619,7 +1631,8 @@ class AgentMetadataRepository:
         await self._bound()
         return (
             await self._count(
-                "DELETE FROM nova_meta.config_agent_memories WHERE memory_id=%s AND agent_id=%s",
+                "DELETE FROM lakespace_meta.config_agent_memories WHERE memory_id=%s AND "
+                "agent_id=%s",
                 (memory_id, agent_id),
             )
             == 1
@@ -1627,11 +1640,13 @@ class AgentMetadataRepository:
 
     async def shared_memories(self, agent_id: str) -> list[dict[str, Any]]:
         await self._bound()
-        return await self._all("SELECT * FROM nova_meta.shared_agent_memories(%s)", (agent_id,))
+        return await self._all("SELECT * FROM "
+                               "lakespace_meta.shared_agent_memories(%s)", (agent_id,))
 
     async def delete_agent_memories(self, agent_id: str) -> None:
         await self._bound()
-        await self.connection.execute("SELECT nova_meta.delete_agent_memories(%s)", (agent_id,))
+        await self.connection.execute("SELECT "
+                                      "lakespace_meta.delete_agent_memories(%s)", (agent_id,))
 
     async def create_memory(
         self, agent_id: str, fields: dict[str, Any], payload: Any,
@@ -1646,7 +1661,8 @@ class AgentMetadataRepository:
         memory_id = str(uuid4())
         await self._memory_revision(memory_id, agent_id, 1, payload)
         row = await self._one(
-            "INSERT INTO nova_meta.config_agent_memories (memory_id,user_name,agent_id,role_name,"
+            "INSERT INTO lakespace_meta.config_agent_memories "
+            "(memory_id,user_name,agent_id,role_name,"
             "fact_key,fact,source_quote,source_thread_id,revision) VALUES "
             "(%s,%s,%s,%s,%s,%s,%s,%s,1) RETURNING *",
             (memory_id, self.actor.principal, agent_id, self.actor.active_role,
@@ -1655,7 +1671,7 @@ class AgentMetadataRepository:
         assert row is not None
         for evidence_id, item in (evidence or {}).items():
             await self.connection.execute(
-                "INSERT INTO nova_meta.config_agent_memory_evidence (memory_id,evidence_id,"
+                "INSERT INTO lakespace_meta.config_agent_memory_evidence (memory_id,evidence_id,"
                 "user_name,agent_id,role_name,payload) VALUES (%s,%s,%s,%s,%s,%s)",
                 (memory_id, evidence_id, self.actor.principal, agent_id,
                  self.actor.active_role, _json_text(item)))
@@ -1664,7 +1680,8 @@ class AgentMetadataRepository:
     async def _memory_revision(self, memory_id: str, agent_id: str, revision: int,
                                payload: Any) -> None:
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_agent_memory_revisions (memory_id,revision,operation_id,"
+            "INSERT INTO lakespace_meta.config_agent_memory_revisions "
+            "(memory_id,revision,operation_id,"
             "user_name,agent_id,role_name,payload) VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (memory_id, revision, uuid4().hex, self.actor.principal, agent_id,
              self.actor.active_role, _json_text(payload)))
@@ -1678,14 +1695,14 @@ class AgentMetadataRepository:
             raise ValueError(f"Unsupported memory changes: {sorted(unknown)}")
         _screen(*changes.values(), payload)
         current = await self._one(
-            "SELECT * FROM nova_meta.config_agent_memories WHERE memory_id=%s AND revision=%s "
+            "SELECT * FROM lakespace_meta.config_agent_memories WHERE memory_id=%s AND revision=%s "
             "FOR UPDATE", (memory_id, _positive(expected_revision)))
         if current is None:
             raise MetadataConflict()
         await self._memory_revision(memory_id, current["agent_id"], expected_revision + 1, payload)
         assignments = "".join(f",{field}=%s" for field in changes)
         row = await self._one(
-            f"UPDATE nova_meta.config_agent_memories SET revision=%s{assignments} "
+            f"UPDATE lakespace_meta.config_agent_memories SET revision=%s{assignments} "
             "WHERE memory_id=%s AND revision=%s RETURNING *",
             (expected_revision + 1, *changes.values(), memory_id, expected_revision))
         if row is None:
@@ -1696,7 +1713,7 @@ class AgentMetadataRepository:
         """Every retained operation, oldest first; a fork shows as a repeated revision."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_memory_revisions WHERE memory_id=%s "
+            "SELECT * FROM lakespace_meta.config_agent_memory_revisions WHERE memory_id=%s "
             "ORDER BY revision,operation_id", (memory_id,))
 
     # ── Quality revision stores ───────────────────────────────────────────
@@ -1712,7 +1729,7 @@ class AgentMetadataRepository:
         text = _json_text(payload)
         _screen(text)
         row = await self._one(
-            f"INSERT INTO nova_meta.{table} (id,revision,operation_id,agent_id,principal,"
+            f"INSERT INTO lakespace_meta.{table} (id,revision,operation_id,agent_id,principal,"
             "active_role,security_context_version,payload) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
             "RETURNING revision",
             (record_id, expected_revision + 1, uuid4().hex, agent_id, self.actor.principal,
@@ -1730,7 +1747,7 @@ class AgentMetadataRepository:
             "SELECT id,revision,payload,branches FROM (SELECT id,revision,payload,"
             "rank() OVER (PARTITION BY id ORDER BY revision DESC) rn,"
             "count(*) OVER (PARTITION BY id,revision) branches "
-            f"FROM nova_meta.{table} WHERE security_context_version=%s"
+            f"FROM lakespace_meta.{table} WHERE security_context_version=%s"
             + (" AND agent_id=%s" if agent_id is not None else "")
             + (" AND id=%s" if record_id else "")
             + ") heads WHERE rn=1 ORDER BY id,revision LIMIT 101",
@@ -1748,7 +1765,7 @@ class AgentMetadataRepository:
         plan = _json_text(data["semantic_plan"])
         _screen(data["question"], plan)
         row = await self._one(
-            "INSERT INTO nova_meta.config_verified_query_candidates (candidate_id,agent_id,"
+            "INSERT INTO lakespace_meta.config_verified_query_candidates (candidate_id,agent_id,"
             "owner_name,proposed_by,view_id,view_version,question,semantic_plan,plan_sha256,"
             "source_thread_id,source_message_id,status) VALUES "
             "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending') "
@@ -1762,7 +1779,7 @@ class AgentMetadataRepository:
     async def get_candidate(self, candidate_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_verified_query_candidates WHERE candidate_id=%s "
+            "SELECT * FROM lakespace_meta.config_verified_query_candidates WHERE candidate_id=%s "
             "AND owner_name=%s", (candidate_id, self.actor.principal))
 
     async def list_candidates(
@@ -1770,7 +1787,7 @@ class AgentMetadataRepository:
     ) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_verified_query_candidates WHERE agent_id=%s "
+            "SELECT * FROM lakespace_meta.config_verified_query_candidates WHERE agent_id=%s "
             "AND owner_name=%s" + (" AND status=%s" if status else "")
             + " ORDER BY created_at DESC,candidate_id LIMIT 200",
             (agent_id, self.actor.principal, *((status,) if status else ())))
@@ -1781,7 +1798,7 @@ class AgentMetadataRepository:
         if status not in {"approved", "rejected"}:
             raise ValueError("A candidate is approved or rejected.")
         return await self._count(
-            "UPDATE nova_meta.config_verified_query_candidates SET status=%s,"
+            "UPDATE lakespace_meta.config_verified_query_candidates SET status=%s,"
             "metadata_revision=metadata_revision+1 WHERE candidate_id=%s AND owner_name=%s "
             "AND status='pending'", (status, candidate_id, self.actor.principal)) == 1
 
@@ -1789,7 +1806,8 @@ class AgentMetadataRepository:
         await self._bound()
         _screen(data.get("prior_expression"), data.get("proposed_expression"), data.get("details"))
         row = await self._one(
-            "INSERT INTO nova_meta.config_agent_rule_proposals (proposal_id,owner_name,agent_id,"
+            "INSERT INTO lakespace_meta.config_agent_rule_proposals "
+            "(proposal_id,owner_name,agent_id,"
             "role_name,memory_id,semantic_model_id,metric_name,prior_expression,"
             "proposed_expression,prior_fingerprint,proposed_fingerprint,status,proposal_kind,"
             "details) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s) RETURNING *",
@@ -1815,21 +1833,21 @@ class AgentMetadataRepository:
     async def get_rule_proposal(self, proposal_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_agent_rule_proposals WHERE proposal_id=%s "
+            "SELECT * FROM lakespace_meta.config_agent_rule_proposals WHERE proposal_id=%s "
             "AND owner_name=%s AND role_name=%s",
             (proposal_id, self.actor.principal, self.actor.active_role))
 
     async def list_rule_proposals(self, semantic_model_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_agent_rule_proposals WHERE owner_name=%s "
+            "SELECT * FROM lakespace_meta.config_agent_rule_proposals WHERE owner_name=%s "
             "AND role_name=%s AND semantic_model_id=%s ORDER BY created_at DESC,proposal_id "
             "LIMIT 100", (self.actor.principal, self.actor.active_role, semantic_model_id))
 
     async def preview_rule_proposal(self, proposal_id: str) -> bool:
         await self._bound()
         return await self._count(
-            "UPDATE nova_meta.config_agent_rule_proposals SET previewed_at=clock_timestamp(),"
+            "UPDATE lakespace_meta.config_agent_rule_proposals SET previewed_at=clock_timestamp(),"
             "metadata_revision=metadata_revision+1 WHERE proposal_id=%s AND owner_name=%s "
             "AND role_name=%s AND status='pending'",
             (proposal_id, self.actor.principal, self.actor.active_role)) == 1
@@ -1839,7 +1857,7 @@ class AgentMetadataRepository:
         if status not in {"approved", "rejected"}:
             raise ValueError("A proposal is approved or rejected.")
         return await self._count(
-            "UPDATE nova_meta.config_agent_rule_proposals SET status=%s,"
+            "UPDATE lakespace_meta.config_agent_rule_proposals SET status=%s,"
             "metadata_revision=metadata_revision+1 WHERE proposal_id=%s AND owner_name=%s "
             "AND role_name=%s AND status='pending'",
             (status, proposal_id, self.actor.principal, self.actor.active_role)) == 1
@@ -1850,7 +1868,7 @@ class AgentMetadataRepository:
         await self._bound()
         _screen(question)
         row = await self._one(
-            "INSERT INTO nova_meta.config_deep_research_runs (run_id,agent_id,owner_name,"
+            "INSERT INTO lakespace_meta.config_deep_research_runs (run_id,agent_id,owner_name,"
             "thread_id,question,status) VALUES (%s,%s,%s,%s,%s,'planning') RETURNING run_id",
             (str(uuid4()), agent_id, self.actor.principal, thread_id, question))
         assert row is not None
@@ -1867,7 +1885,7 @@ class AgentMetadataRepository:
                   for key, value in changes.items()}
         _screen(*values.values())
         row = await self._one(
-            "UPDATE nova_meta.config_deep_research_runs SET "
+            "UPDATE lakespace_meta.config_deep_research_runs SET "
             + ",".join(f"{field}=%s" for field in values)
             + ",metadata_revision=metadata_revision+1 WHERE run_id=%s AND owner_name=%s "
             "AND metadata_revision=%s RETURNING *",
@@ -1881,7 +1899,8 @@ class AgentMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_deep_research_runs WHERE run_id=%s AND owner_name=%s"
+            "SELECT * FROM lakespace_meta.config_deep_research_runs WHERE run_id=%s AND "
+            "owner_name=%s"
             + (" FOR UPDATE" if for_update else ""),
             (run_id, self.actor.principal),
         )
@@ -1890,7 +1909,7 @@ class AgentMetadataRepository:
         await self._bound()
         _screen(data.get("title"), data.get("sql_text"))
         row = await self._one(
-            "INSERT INTO nova_meta.config_studio_artifacts (artifact_id,owner_name,agent_id,"
+            "INSERT INTO lakespace_meta.config_studio_artifacts (artifact_id,owner_name,agent_id,"
             "thread_id,title,artifact_type,sql_text,database_name,schema_name,bi_kind,"
             "bi_object_id,bi_dataset_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
             (
@@ -1914,7 +1933,7 @@ class AgentMetadataRepository:
     async def get_artifact(self, artifact_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_studio_artifacts "
+            "SELECT * FROM lakespace_meta.config_studio_artifacts "
             "WHERE artifact_id=%s AND owner_name=%s",
             (artifact_id, self.actor.principal),
         )
@@ -1922,7 +1941,7 @@ class AgentMetadataRepository:
     async def list_artifacts(self) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_studio_artifacts WHERE owner_name=%s "
+            "SELECT * FROM lakespace_meta.config_studio_artifacts WHERE owner_name=%s "
             "ORDER BY updated_at DESC,artifact_id",
             (self.actor.principal,),
         )
@@ -1931,7 +1950,7 @@ class AgentMetadataRepository:
         await self._bound()
         return (
             await self._count(
-                "DELETE FROM nova_meta.config_studio_artifacts "
+                "DELETE FROM lakespace_meta.config_studio_artifacts "
                 "WHERE artifact_id=%s AND owner_name=%s",
                 (artifact_id, self.actor.principal),
             )
@@ -1941,7 +1960,7 @@ class AgentMetadataRepository:
     async def shared_dashboard(self, dashboard_id: str, owner: str) -> dict[str, Any] | None:
         await self._bound()
         row = await self._one(
-            "SELECT nova_meta.shared_dashboard(%s,%s) AS projection", (dashboard_id, owner)
+            "SELECT lakespace_meta.shared_dashboard(%s,%s) AS projection", (dashboard_id, owner)
         )
         return row["projection"] if row else None
 
@@ -1959,7 +1978,7 @@ class AgentMetadataRepository:
             raise ValueError(f"Unsupported artifact changes: {sorted(unknown)}")
         _screen(*changes.values())
         row = await self._one(
-            "UPDATE nova_meta.config_studio_artifacts SET "
+            "UPDATE lakespace_meta.config_studio_artifacts SET "
             + ",".join(f"{field}=%s" for field in changes)
             + ",metadata_revision=metadata_revision+1 WHERE artifact_id=%s AND owner_name=%s "
             "AND metadata_revision=%s RETURNING *",
@@ -1974,14 +1993,14 @@ class AgentMetadataRepository:
     async def legacy_dashboards(self) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_studio_dashboards WHERE owner_name=%s "
+            "SELECT * FROM lakespace_meta.config_studio_dashboards WHERE owner_name=%s "
             "ORDER BY updated_at,dashboard_id", (self.actor.principal,))
 
     async def forget_legacy_dashboard(self, dashboard_id: str) -> bool:
         """Remove a legacy dashboard after its verified conversion."""
         await self._bound()
         return await self._count(
-            "DELETE FROM nova_meta.config_studio_dashboards WHERE dashboard_id=%s "
+            "DELETE FROM lakespace_meta.config_studio_dashboards WHERE dashboard_id=%s "
             "AND owner_name=%s", (dashboard_id, self.actor.principal)) == 1
 
     async def delegated_resource(
@@ -1989,7 +2008,7 @@ class AgentMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT payload FROM nova_meta.config_studio_resources WHERE resource_id=%s "
+            "SELECT payload FROM lakespace_meta.config_studio_resources WHERE resource_id=%s "
             "AND owner_name=%s AND role_name=%s AND session_id=%s AND security_version=%s "
             "AND thread_id=%s AND root_run_id=%s",
             (resource_id, self.actor.principal, self.actor.active_role, self.actor.session_id,
@@ -2000,7 +2019,7 @@ class AgentMetadataRepository:
     ) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT resource_id FROM nova_meta.config_studio_resource_grants "
+            "SELECT resource_id FROM lakespace_meta.config_studio_resource_grants "
             "WHERE participant_id=%s AND owner_name=%s AND role_name=%s AND session_id=%s "
             "AND security_version=%s AND thread_id=%s AND root_run_id=%s "
             "ORDER BY resource_id LIMIT 4",
@@ -2010,7 +2029,7 @@ class AgentMetadataRepository:
     async def delegated_resources(self, thread_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_studio_resources WHERE thread_id=%s "
+            "SELECT * FROM lakespace_meta.config_studio_resources WHERE thread_id=%s "
             "AND session_id=%s AND security_version=%s ORDER BY message_id,attachment_index",
             (thread_id, self.actor.session_id, self.actor.security_context_version))
 

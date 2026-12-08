@@ -575,7 +575,7 @@ async def test_refusals_are_plain_and_change_nothing(docs, monkeypatch):
     assert len(docs.docs[EXISTING]) == revisions
     for refusal in (tampered, foreign, unsupported, viewer):
         text = refusal.value.message
-        assert "SELECT" not in text and "/api" not in text and "nova_meta" not in text
+        assert "SELECT" not in text and "/api" not in text and "lakespace_meta" not in text
 
 
 async def test_a_query_without_a_named_database_is_refused(docs, monkeypatch):

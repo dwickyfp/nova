@@ -34,7 +34,7 @@ class AutomationJobs:
         async with _worker_store() as store:
             await JobRepository(store.connection).lock_prepared(JobLease.from_record(job))
             await store.connection.execute(
-                "INSERT INTO nova_meta.agent_automation_deliveries "
+                "INSERT INTO lakespace_meta.agent_automation_deliveries "
                 "(occurrence_id,job_id,lease_generation,request_digest,request) "
                 "VALUES (%s,%s,%s,%s,%s)",
                 (
@@ -50,7 +50,7 @@ class AutomationJobs:
         async with _worker_store() as store:
             await JobRepository(store.connection).lock_prepared(JobLease.from_record(job))
             await store.connection.execute(
-                "INSERT INTO nova_meta.agent_automation_delivery_receipts "
+                "INSERT INTO lakespace_meta.agent_automation_delivery_receipts "
                 "(occurrence_id,response_digest,is_error) VALUES (%s,%s,%s)",
                 (job["definition_ref"], receipt["response_digest"], receipt["is_error"]),
             )
@@ -90,7 +90,7 @@ class AutomationJobs:
                 )
             )
             await store.connection.execute(
-                "INSERT INTO nova_meta.agent_automation_occurrences "
+                "INSERT INTO lakespace_meta.agent_automation_occurrences "
                 "(id,job_id,automation_id,generation,scheduled_for,definition_digest,definition) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s)",
                 (
@@ -118,7 +118,8 @@ class AutomationJobs:
     async def definition(self, job: dict) -> dict:
         async with _worker_store(read_only=True) as store:
             cursor = await store.connection.execute(
-                "SELECT definition,definition_digest FROM nova_meta.agent_automation_occurrences "
+                "SELECT definition,definition_digest FROM "
+                "lakespace_meta.agent_automation_occurrences "
                 "WHERE id=%s AND job_id=%s",
                 (job["definition_ref"], job["id"]),
             )
@@ -134,7 +135,7 @@ class AutomationJobs:
     async def prepare(self, job: dict, definition: dict, now: datetime) -> dict | None:
         async with _worker_store() as store:
             cursor = await store.connection.execute(
-                "SELECT * FROM nova_meta.config_agent_automations "
+                "SELECT * FROM lakespace_meta.config_agent_automations "
                 "WHERE automation_id=%s FOR UPDATE",
                 (definition["automation_id"],),
             )
@@ -152,7 +153,8 @@ class AutomationJobs:
                         current["schedule_kind"], current["schedule_expr"], current["timezone"], now
                     )
                     await store.connection.execute(
-                        "UPDATE nova_meta.config_agent_automations SET last_status='cancelled',"
+                        "UPDATE lakespace_meta.config_agent_automations SET "
+                        "last_status='cancelled',"
                         "next_run_at=%s WHERE automation_id=%s AND run_generation=%s "
                         "AND last_status='running'",
                         (upcoming, definition["automation_id"], definition["run_generation"]),
@@ -178,9 +180,9 @@ class AutomationJobs:
                 job = await jobs.verifying(JobLease.from_record(job))
             await jobs.block(JobLease.from_record(job), error="AUTOMATION_OUTCOME_UNKNOWN")
             await store.connection.execute(
-                "UPDATE nova_meta.config_agent_automations SET last_status='VERIFYING' "
+                "UPDATE lakespace_meta.config_agent_automations SET last_status='VERIFYING' "
                 "WHERE automation_id=(SELECT automation_id FROM "
-                "nova_meta.agent_automation_occurrences WHERE id=%s) AND run_generation=%s "
+                "lakespace_meta.agent_automation_occurrences WHERE id=%s) AND run_generation=%s "
                 "AND last_status='running'",
                 (job["definition_ref"], job["definition_version"]),
             )
@@ -201,8 +203,8 @@ class AutomationJobs:
             await jobs.lock_prepared(JobLease.from_record(job))
             cursor = await store.connection.execute(
                 "SELECT d.request_digest,r.response_digest,r.is_error "
-                "FROM nova_meta.agent_automation_deliveries d LEFT JOIN "
-                "nova_meta.agent_automation_delivery_receipts r USING(occurrence_id) "
+                "FROM lakespace_meta.agent_automation_deliveries d LEFT JOIN "
+                "lakespace_meta.agent_automation_delivery_receipts r USING(occurrence_id) "
                 "WHERE d.occurrence_id=%s",
                 (job["definition_ref"],),
             )
@@ -216,7 +218,7 @@ class AutomationJobs:
             )
             verifying = await jobs.verifying(JobLease.from_record(job))
             await store.connection.execute(
-                "INSERT INTO nova_meta.agent_automation_receipts "
+                "INSERT INTO lakespace_meta.agent_automation_receipts "
                 "(id,occurrence_id,result_digest,status,thread_id) VALUES (%s,%s,%s,%s,%s)",
                 (proof_id, job["definition_ref"], digest, result.status, result.thread_id),
             )
@@ -228,14 +230,15 @@ class AutomationJobs:
             # A concurrent owner edit keeps its new schedule. The receipt still
             # belongs to the immutable occurrence that actually ran.
             cursor = await store.connection.execute(
-                "SELECT metadata_revision FROM nova_meta.config_agent_automations "
+                "SELECT metadata_revision FROM lakespace_meta.config_agent_automations "
                 "WHERE automation_id=%s FOR UPDATE",
                 (automation["automation_id"],),
             )
             current = await cursor.fetchone()
             if current:
                 await store.connection.execute(
-                    "UPDATE nova_meta.config_agent_automations SET last_run_at=%s,last_status=%s,"
+                    "UPDATE lakespace_meta.config_agent_automations SET "
+                    "last_run_at=%s,last_status=%s,"
                     "last_thread_id=%s,next_run_at=CASE WHEN metadata_revision=%s THEN %s "
                     "ELSE next_run_at END WHERE automation_id=%s AND run_generation=%s "
                     "AND last_status='running'",

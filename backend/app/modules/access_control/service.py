@@ -1,7 +1,7 @@
 """Access Control on the LakeSpace policy store (ADR-003, POLICY_STORE.md).
 
 Roles, the role hierarchy and users' roles are changed in the policy store
-(``nova_meta``) through :mod:`app.modules.users.lakespace_roles`. Privileges,
+(``lakespace_meta``) through :mod:`app.modules.users.lakespace_roles`. Privileges,
 row conditions and column masks become ``GRANT`` and ``REVOKE`` statements and
 row access and masking policies, run in the caller's own engine session; the
 policy store checks the caller again and records each change. Nothing here
@@ -10,7 +10,7 @@ scan, and :meth:`AccessControlService.effective_access` reports its answer
 (``SHOW EFFECTIVE ACCESS``, ``SHOW GRANTS``).
 
 The Access Control page's row conditions and named masks are kept as
-definitions in ``nova_meta.config_security_policies`` and compiled into one
+definitions in ``lakespace_meta.config_security_policies`` and compiled into one
 generated policy per table (rows) or column (masks): intent ``PENDING`` is
 committed first, then the engine statements run, then the outcome is recorded
 as ``ACTIVE`` or ``ERROR``. An outcome the engine did not confirm stays
@@ -697,7 +697,7 @@ class AccessControlService:
         async with metadata_db().transaction(security, read_only=True) as conn:
             cursor = await conn.execute(
                 "SELECT policy_name,state,row_filter_definitions,mask_definition,"
-                "metadata_revision FROM nova_meta.config_security_policies "
+                "metadata_revision FROM lakespace_meta.config_security_policies "
                 "WHERE starts_with(policy_name,%s) ORDER BY policy_name", (prefix,))
             return list(await cursor.fetchall())
 
@@ -957,7 +957,7 @@ class AccessControlService:
                 snapshot = await LakeSpacePolicyRepository(conn, security).roles()
                 counts = await AccessControlMetadataRepository(conn, security).health_counts()
                 cursor = await conn.execute(
-                    "SELECT count(*) AS failed FROM nova_meta.config_security_policies "
+                    "SELECT count(*) AS failed FROM lakespace_meta.config_security_policies "
                     "WHERE state='ERROR'")
                 failed = (await cursor.fetchone() or {}).get("failed", 0)
         except Exception as exc:  # noqa: BLE001 - reported as an unhealthy store

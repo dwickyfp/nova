@@ -16,7 +16,7 @@ requires producer/zone provenance. The model's string `revision` remains its
 vendor/model descriptor. The new integer `metadata_revision` controls writes.
 
 `CONFIG_AI_PROVIDERS.api_key` maps to the companion
-`nova_meta.config_ai_provider_credentials.ciphertext`, keyed by the unchanged
+`lakespace_meta.config_ai_provider_credentials.ciphertext`, keyed by the unchanged
 provider ID. Import creates one companion row even when the original key is null.
 The public provider row carries only key presence and the existing masked hint.
 Import must validate ciphertext using the deployment's stable encryption key

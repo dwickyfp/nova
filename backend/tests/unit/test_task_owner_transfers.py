@@ -53,7 +53,7 @@ async def test_admin_cannot_accept_and_target_cannot_cancel(monkeypatch, role, a
     with pytest.raises(HTTPException) as denied:
         await transfers.decide(ID, accept, user(role))
     assert denied.value.status_code == 403
-    assert not any("UPDATE nova_meta" in call.args[0] for call in conn.execute.await_args_list)
+    assert not any("UPDATE lakespace_meta" in call.args[0] for call in conn.execute.await_args_list)
 
 
 async def test_existing_run_must_settle_before_acceptance(monkeypatch):
@@ -61,7 +61,7 @@ async def test_existing_run_must_settle_before_acceptance(monkeypatch):
     with pytest.raises(HTTPException) as busy:
         await transfers.decide(ID, True, user("FINANCE"))
     assert busy.value.status_code == 409
-    assert not any("UPDATE nova_meta" in call.args[0] for call in conn.execute.await_args_list)
+    assert not any("UPDATE lakespace_meta" in call.args[0] for call in conn.execute.await_args_list)
 
 
 @pytest.mark.parametrize(
@@ -77,4 +77,4 @@ async def test_explicit_transfer_decision_is_idempotent(monkeypatch, role, accep
     assert "SET state=" in conn.execute.await_args_list[-1].args[0]
     conn = fake_db(monkeypatch, {"graph_id": "rollup"}, None, row(state))
     assert (await transfers.decide(ID, accept, user(role)))["state"] == state
-    assert not any("UPDATE nova_meta" in call.args[0] for call in conn.execute.await_args_list)
+    assert not any("UPDATE lakespace_meta" in call.args[0] for call in conn.execute.await_args_list)

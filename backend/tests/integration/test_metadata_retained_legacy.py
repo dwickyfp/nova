@@ -42,7 +42,7 @@ PARTITIONS = (
 @pytest_asyncio.fixture
 async def retained(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="c" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="c" * 40)
     return environment
 
 
@@ -50,12 +50,12 @@ async def retained(environment):  # noqa: F811
 async def importer(env):
     async with (
         await psycopg.AsyncConnection.connect(
-            env.role_config("nova_meta_migrator").dsn,
+            env.role_config("lakespace_meta_migrator").dsn,
             autocommit=True,
         ) as connection,
         connection.transaction(),
     ):
-        await connection.execute("SET LOCAL ROLE nova_meta_owner")
+        await connection.execute("SET LOCAL ROLE lakespace_meta_owner")
         yield connection
 
 
@@ -89,7 +89,7 @@ def sample(table, *, suffix="a", optional_nulls=False):
 
 async def insert(connection, table, values):
     await connection.execute(
-        sql.SQL("INSERT INTO nova_meta.{} ({}) VALUES ({})").format(
+        sql.SQL("INSERT INTO lakespace_meta.{} ({}) VALUES ({})").format(
             sql.Identifier(table.lower()),
             sql.SQL(",").join(map(sql.Identifier, values)),
             sql.SQL(",").join(sql.Placeholder() for _ in values),
@@ -101,7 +101,7 @@ async def insert(connection, table, values):
 async def rows(env, table):
     async with importer(env) as connection:
         cursor = await connection.execute(
-            sql.SQL("SELECT * FROM nova_meta.{}").format(
+            sql.SQL("SELECT * FROM lakespace_meta.{}").format(
                 sql.Identifier(table.lower()),
             )
         )
@@ -115,7 +115,7 @@ async def rows(env, table):
 async def test_every_source_column_type_nullability_and_value_survives(retained, table):
     cursor = await retained.admin.execute(
         "SELECT column_name,data_type,character_maximum_length,is_nullable "
-        "FROM information_schema.columns WHERE table_schema='nova_meta' AND table_name=%s",
+        "FROM information_schema.columns WHERE table_schema='lakespace_meta' AND table_name=%s",
         (table.lower(),),
     )
     actual = {r["column_name"]: r for r in await cursor.fetchall()}
@@ -163,7 +163,9 @@ async def test_identical_source_occurrences_remain_distinct_and_exact_replay_con
     assert len(await rows(retained, table)) == 2
 
 
-@pytest.mark.parametrize("role", (*WORKLOAD_ROLES, "nova_meta_readonly", "nova_meta_backup"))
+@pytest.mark.parametrize(
+    "role", (*WORKLOAD_ROLES, "lakespace_meta_readonly", "lakespace_meta_backup"),
+)
 async def test_every_runtime_and_readonly_identity_is_refused(retained, role):
     async with await psycopg.AsyncConnection.connect(
         retained.role_config(role).dsn,
@@ -179,11 +181,11 @@ async def test_every_runtime_and_readonly_identity_is_refused(retained, role):
             source = table.removesuffix("_unpartitioned").upper()
             key = sql.Identifier(SOURCE[source]["columns"][0]["name"])
             for statement in (
-                "SELECT * FROM nova_meta.{}",
-                "INSERT INTO nova_meta.{} DEFAULT VALUES",
-                "UPDATE nova_meta.{} SET {key}={key}",
-                "DELETE FROM nova_meta.{}",
-                "TRUNCATE nova_meta.{}",
+                "SELECT * FROM lakespace_meta.{}",
+                "INSERT INTO lakespace_meta.{} DEFAULT VALUES",
+                "UPDATE lakespace_meta.{} SET {key}={key}",
+                "DELETE FROM lakespace_meta.{}",
+                "TRUNCATE lakespace_meta.{}",
             ):
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     await connection.execute(
@@ -193,7 +195,7 @@ async def test_every_runtime_and_readonly_identity_is_refused(retained, role):
 
 async def test_migrator_requires_explicit_owner_role(retained):
     async with await psycopg.AsyncConnection.connect(
-        retained.role_config("nova_meta_migrator").dsn,
+        retained.role_config("lakespace_meta_migrator").dsn,
         autocommit=True,
     ) as connection:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -205,15 +207,15 @@ async def test_owner_cannot_mutate_or_read_retained_rows_after_maintenance(retai
     async with importer(retained) as connection:
         await insert(connection, table, sample(table))
     await retained.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
         (uuid4(),),
     )
     assert await rows(retained, table) == []
     for statement in (
-        "INSERT INTO nova_meta.{} DEFAULT VALUES",
-        "DELETE FROM nova_meta.{}",
-        "UPDATE nova_meta.{} SET {key}={key}",
-        "TRUNCATE nova_meta.{}",
+        "INSERT INTO lakespace_meta.{} DEFAULT VALUES",
+        "DELETE FROM lakespace_meta.{}",
+        "UPDATE lakespace_meta.{} SET {key}={key}",
+        "TRUNCATE lakespace_meta.{}",
     ):
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with importer(retained) as connection:
@@ -228,12 +230,13 @@ async def test_owner_cannot_mutate_or_read_retained_rows_after_maintenance(retai
 @pytest.mark.parametrize("table", PARTITIONS)
 async def test_direct_partition_truncate_is_also_fenced_by_maintenance(retained, table):
     await retained.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
         (uuid4(),),
     )
     with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
         async with importer(retained) as connection:
-            await connection.execute(sql.SQL("TRUNCATE nova_meta.{}").format(sql.Identifier(table)))
+            await connection.execute(sql.SQL("TRUNCATE "
+                                             "lakespace_meta.{}").format(sql.Identifier(table)))
 
 
 async def test_import_holds_the_shared_deployment_barrier_until_commit(retained):
@@ -262,18 +265,18 @@ async def test_invalid_import_rolls_back_prior_rows_and_copy_cannot_bypass_rls(r
         async with (
             importer(retained) as connection,
             connection.cursor() as cursor,
-            cursor.copy("COPY nova_meta.config_dashboards (id,name) FROM STDIN") as copy,
+            cursor.copy("COPY lakespace_meta.config_dashboards (id,name) FROM STDIN") as copy,
         ):
             await copy.write_row(("refused", "Refused"))
     await retained.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
         (uuid4(),),
     )
     with pytest.raises(psycopg.errors.FeatureNotSupported):
         async with (
             importer(retained) as connection,
             connection.cursor() as cursor,
-            cursor.copy("COPY nova_meta.config_dashboards (id,name) FROM STDIN") as copy,
+            cursor.copy("COPY lakespace_meta.config_dashboards (id,name) FROM STDIN") as copy,
         ):
             await copy.write_row(("refused", "Refused"))
 
@@ -285,7 +288,7 @@ async def test_explicit_import_reset_is_allowed_only_inside_maintenance(retained
     assert len(await rows(retained, table)) == 1
     async with importer(retained) as connection:
         await connection.execute(
-            sql.SQL("TRUNCATE nova_meta.{}").format(
+            sql.SQL("TRUNCATE lakespace_meta.{}").format(
                 sql.Identifier(table.lower()),
             )
         )

@@ -181,7 +181,7 @@ class PipeControl:
                     raise PipeError("The failed pipe batch changed")
                 self._require_owner(row, caller, "retry files of")
                 cursor = await connection.execute(
-                    "SELECT 1 FROM nova_meta.pipe_files WHERE pipe_id=%s AND batch_label=%s "
+                    "SELECT 1 FROM lakespace_meta.pipe_files WHERE pipe_id=%s AND batch_label=%s "
                     "AND file_name=%s AND load_state='ERROR' FOR UPDATE",
                     (pipe_id, label, file_name),
                 )

@@ -104,13 +104,13 @@ class NotebookMetadataRepository:
         }
         async with self.connection.transaction():
             cursor = await self.connection.execute(
-                "SELECT notebook_id,user_name FROM nova_meta.config_notebook_runtimes "
+                "SELECT notebook_id,user_name FROM lakespace_meta.config_notebook_runtimes "
                 "WHERE id=%s FOR UPDATE", (row["id"],),
             )
             existing = await cursor.fetchone()
             if existing is None:
                 cursor = await self.connection.execute(
-                    "INSERT INTO nova_meta.config_notebook_runtimes (id,notebook_id,user_name,"
+                    "INSERT INTO lakespace_meta.config_notebook_runtimes (id,notebook_id,user_name,"
                     "created_at," + ",".join(_RUNTIME_FIELDS) + ") VALUES (%s,%s,%s,%s,"
                     + ",".join(["%s"] * len(_RUNTIME_FIELDS)) + ") RETURNING *",
                     (row["id"], row["notebook_id"], row["user_name"], _when(row["created_at"]),
@@ -121,7 +121,7 @@ class NotebookMetadataRepository:
                     raise MetadataConflict()
                 assignments = ",".join(f"{field}=%s" for field in _RUNTIME_FIELDS)
                 cursor = await self.connection.execute(
-                    f"UPDATE nova_meta.config_notebook_runtimes SET {assignments},"
+                    f"UPDATE lakespace_meta.config_notebook_runtimes SET {assignments},"
                     "metadata_revision=metadata_revision+1 WHERE id=%s RETURNING *",
                     (*values.values(), row["id"]),
                 )
@@ -152,7 +152,8 @@ class NotebookMetadataRepository:
         }
         async with self.connection.transaction():
             cursor = await self.connection.execute(
-                "INSERT INTO nova_meta.config_notebook_executions (" + ",".join(_EXECUTION_FIELDS)
+                "INSERT INTO lakespace_meta.config_notebook_executions "
+                "(" + ",".join(_EXECUTION_FIELDS)
                 + ") VALUES (" + ",".join(["%s"] * len(_EXECUTION_FIELDS)) + ") "
                 "ON CONFLICT (id) DO NOTHING RETURNING *",
                 tuple(values[field] for field in _EXECUTION_FIELDS),
@@ -161,7 +162,7 @@ class NotebookMetadataRepository:
             if inserted is not None:
                 return inserted
             cursor = await self.connection.execute(
-                "SELECT * FROM nova_meta.config_notebook_executions WHERE id=%s", (row["id"],),
+                "SELECT * FROM lakespace_meta.config_notebook_executions WHERE id=%s", (row["id"],),
             )
             existing = await cursor.fetchone()
             if existing is None or any(existing[field] != values[field] for field in values):
@@ -171,7 +172,7 @@ class NotebookMetadataRepository:
     async def get_execution(self, notebook_id: str, execution_id: str) -> dict[str, Any] | None:
         await self._bound()
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.config_notebook_executions "
+            "SELECT * FROM lakespace_meta.config_notebook_executions "
             "WHERE id=%s AND notebook_id=%s AND user_name=%s",
             (execution_id, notebook_id, self.actor.principal),
         )
@@ -182,7 +183,7 @@ class NotebookMetadataRepository:
         """The newest finished execution of each cell of a notebook, for this person."""
         await self._bound()
         cursor = await self.connection.execute(
-            "SELECT DISTINCT ON (cell_id) * FROM nova_meta.config_notebook_executions "
+            "SELECT DISTINCT ON (cell_id) * FROM lakespace_meta.config_notebook_executions "
             "WHERE user_name=%s AND notebook_id=%s "
             "ORDER BY cell_id, ended_at DESC NULLS LAST, queued_at DESC NULLS LAST, id",
             (self.actor.principal, notebook_id),
@@ -195,7 +196,8 @@ class NotebookMetadataRepository:
         """This person's manifest and its revision (0 when none was saved)."""
         await self._bound()
         cursor = await self.connection.execute(
-            "SELECT requirements_json,metadata_revision FROM nova_meta.config_notebook_packages "
+            "SELECT requirements_json,metadata_revision FROM "
+            "lakespace_meta.config_notebook_packages "
             "WHERE notebook_id=%s AND user_name=%s", (notebook_id, self.actor.principal),
         )
         row = await cursor.fetchone()
@@ -217,14 +219,14 @@ class NotebookMetadataRepository:
         manifest = _manifest(packages)
         if expected_revision == 0:
             cursor = await self.connection.execute(
-                "INSERT INTO nova_meta.config_notebook_packages "
+                "INSERT INTO lakespace_meta.config_notebook_packages "
                 "(notebook_id,user_name,requirements_json) VALUES (%s,%s,%s) "
                 "ON CONFLICT (notebook_id,user_name) DO NOTHING RETURNING metadata_revision",
                 (notebook_id, self.actor.principal, manifest),
             )
         else:
             cursor = await self.connection.execute(
-                "UPDATE nova_meta.config_notebook_packages SET requirements_json=%s,"
+                "UPDATE lakespace_meta.config_notebook_packages SET requirements_json=%s,"
                 "metadata_revision=metadata_revision+1 WHERE notebook_id=%s AND user_name=%s "
                 "AND metadata_revision=%s RETURNING metadata_revision",
                 (manifest, notebook_id, self.actor.principal, expected_revision),
@@ -245,7 +247,7 @@ class NotebookMetadataRepository:
         await self._bound()
         async with self.connection.transaction():
             cursor = await self.connection.execute(
-                "SELECT metadata_revision FROM nova_meta.config_notebook_packages "
+                "SELECT metadata_revision FROM lakespace_meta.config_notebook_packages "
                 "WHERE notebook_id=%s AND user_name=%s FOR UPDATE",
                 (notebook_id, self.actor.principal),
             )

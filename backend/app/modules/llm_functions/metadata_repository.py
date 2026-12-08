@@ -52,7 +52,8 @@ class LLMUsageMetadataRepository:
             return 0
         async with self.connection.cursor() as cursor:
             await cursor.executemany(
-                "INSERT INTO nova_meta.usage_llm_functions (function_name,alias_name,model_name,"
+                "INSERT INTO lakespace_meta.usage_llm_functions "
+                "(function_name,alias_name,model_name,"
                 "status,request_count,prompt_tokens,completion_tokens,total_tokens,duration_ms) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 totals,
@@ -67,7 +68,7 @@ class LLMUsageMetadataRepository:
         if limit is not None and (type(limit) is not int or limit < 1):
             raise ValueError("A positive usage limit is required")
         cursor = await self.connection.execute(
-            "SELECT * FROM nova_meta.usage_llm_functions WHERE recorded_at>=%s "
+            "SELECT * FROM lakespace_meta.usage_llm_functions WHERE recorded_at>=%s "
             "AND recorded_at<%s ORDER BY recorded_at DESC,record_id LIMIT %s",
             (start, end, limit),
         )
@@ -78,7 +79,7 @@ class LLMUsageMetadataRepository:
         await self._bound()
         cursor = await self.connection.execute(
             "SELECT UPPER(function_name) AS function_name,SUM(request_count)::bigint AS calls "
-            "FROM nova_meta.usage_llm_functions WHERE recorded_at>=%s AND recorded_at<%s "
+            "FROM lakespace_meta.usage_llm_functions WHERE recorded_at>=%s AND recorded_at<%s "
             "GROUP BY UPPER(function_name)",
             (start, end),
         )

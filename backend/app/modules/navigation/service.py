@@ -2,7 +2,7 @@
 
 A role sees only the sections it can use (RULES §10c): Governance and Admin
 hold pages that only an administration role can work in, so they are offered
-to those roles alone. The rule matches ``nova_meta.actor_is_administrator()``.
+to those roles alone. The rule matches ``lakespace_meta.actor_is_administrator()``.
 Every other section is offered to every role; each page still checks access
 itself. Hiding a section or page in Customize sidebar is the person's own
 preference (``sidebar.layout``) and never widens what they can open.

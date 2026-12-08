@@ -47,7 +47,7 @@ def generate(root: Path) -> None:
                 "source_present": source is not None,
                 "source_key": source["key_columns"] if source and model == "PRIMARY" else [],
                 "columns": columns,
-                "target_table": owner["target_pg_table"].removeprefix("nova_meta."),
+                "target_table": owner["target_pg_table"].removeprefix("lakespace_meta."),
                 "record_id": model == "DUPLICATE",
                 "count_query": owner["validation_query"] if source else None,
             }

@@ -1,6 +1,6 @@
 """Model registry metadata: models, versions, aliases and run telemetry.
 
-Rows live in PostgreSQL (``nova_meta``) and name artifacts by URI and SHA-256;
+Rows live in PostgreSQL (``lakespace_meta``) and name artifacts by URI and SHA-256;
 model bytes stay in the artifact store.
 """
 

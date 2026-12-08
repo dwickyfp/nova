@@ -13,7 +13,7 @@ the caller's own session before showing anything the store describes.
 * :func:`sync_catalog` refreshes one catalog: objects seen now are upserted,
   objects no longer seen get ``dropped_at``, and columns are rewritten only
   when an object's column fingerprint changed. Every run is recorded in
-  ``nova_meta.catalog_sync_runs``; an error message is redacted before it is
+  ``lakespace_meta.catalog_sync_runs``; an error message is redacted before it is
   stored.
 * **Fenced.** A sync first claims its catalog (``claim_sync`` advances the
   catalog's sync generation) and records its run under that generation; the

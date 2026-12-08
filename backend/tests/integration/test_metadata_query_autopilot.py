@@ -51,7 +51,7 @@ class Autopilot:
     async def transaction(self, workload="web", *, name="ap-owner", active="ANALYST",
                           read_only=False):
         user = session(name, active=active)
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             actor = SecurityContext.from_session(user)
@@ -68,10 +68,10 @@ class Autopilot:
 @pytest_asyncio.fixture
 async def autopilot(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Autopilot(environment, epoch)
 
@@ -153,10 +153,10 @@ async def test_definitions_change_only_from_the_version_read(autopilot):
     with pytest.raises(MetadataIntegrityViolation):
         async with autopilot.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.query_autopilot_policies SET payload=%s WHERE id='default'",
+                "UPDATE lakespace_meta.query_autopilot_policies SET payload=%s WHERE id='default'",
                 (Jsonb({"id": "default", "version": 3, "mode": "OBSERVE"}),))
     audit = await autopilot.admin(
-        "SELECT action,metadata_revision,user_name FROM nova_meta.audit_log "
+        "SELECT action,metadata_revision,user_name FROM lakespace_meta.audit_log "
         "WHERE metadata_table='query_autopilot_policies' ORDER BY metadata_revision")
     assert [(a["action"], a["metadata_revision"]) for a in audit] == [("CREATE", 2),
                                                                       ("UPDATE", 3)]
@@ -196,10 +196,10 @@ async def test_candidate_changes_need_the_revision_they_read(autopilot):
                 await repo.propose(bad["id"], bad, family_id="fam-1", cohort_id="coh-1")
     with pytest.raises(MetadataIntegrityViolation):  # the revision cannot be skipped
         async with autopilot.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.query_autopilot_opportunities SET "
+            await conn.execute("UPDATE lakespace_meta.query_autopilot_opportunities SET "
                                "metadata_revision=metadata_revision+5 WHERE id='cand-1'")
     audit = await autopilot.admin(
-        "SELECT action FROM nova_meta.audit_log WHERE metadata_table="
+        "SELECT action FROM lakespace_meta.audit_log WHERE metadata_table="
         "'query_autopilot_opportunities' ORDER BY metadata_revision")
     assert [a["action"] for a in audit][0] == "CREATE" and len(audit) == 2
 
@@ -227,7 +227,7 @@ async def test_an_approval_is_bound_to_the_approver_and_cannot_be_restored(autop
     # The approval cannot move to another principal or survive a new version.
     with pytest.raises(MetadataIntegrityViolation):
         async with autopilot.transaction("automation") as (_, conn):
-            await conn.execute("UPDATE nova_meta.query_autopilot_opportunities SET "
+            await conn.execute("UPDATE lakespace_meta.query_autopilot_opportunities SET "
                                "approved_by='intruder',metadata_revision=4 WHERE id='cand-1'")
     with pytest.raises(MetadataIntegrityViolation):
         async with autopilot.transaction("automation", name="svc-autopilot") as (repo, _):
@@ -244,7 +244,7 @@ async def test_an_approval_is_bound_to_the_approver_and_cannot_be_restored(autop
             await repo.approve("cand-1", approved_payload, expected_revision=4,
                                approval_digest="dg-1", expires_at=expires)
     actions = await autopilot.admin(
-        "SELECT action,user_name,active_role FROM nova_meta.audit_log WHERE "
+        "SELECT action,user_name,active_role FROM lakespace_meta.audit_log WHERE "
         "metadata_table='query_autopilot_opportunities' AND action='APPROVED'")
     assert [(a["user_name"], a["active_role"]) for a in actions] == [
         ("approver", "ACCOUNTADMIN")]
@@ -301,7 +301,7 @@ async def test_one_worker_claims_a_job(autopilot):
     assert sorted(results, key=str) == [1, None, None, None]
     with pytest.raises(MetadataIntegrityViolation):  # only the worker claims
         async with autopilot.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.query_autopilot_jobs SET "
+            await conn.execute("UPDATE lakespace_meta.query_autopilot_jobs SET "
                                "lease_generation=lease_generation+1 WHERE id='op-claim'")
 
 
@@ -349,7 +349,7 @@ async def test_a_stale_worker_cannot_apply_or_record_an_outcome(autopilot):
                                        cohort_id="coh-1", state="SUCCESS")
     with pytest.raises(MetadataIntegrityViolation):
         async with autopilot.transaction("automation") as (_, conn):
-            await conn.execute("UPDATE nova_meta.query_autopilot_jobs SET state='QUEUED',"
+            await conn.execute("UPDATE lakespace_meta.query_autopilot_jobs SET state='QUEUED',"
                                "lease_generation=lease_generation+1 WHERE id='op-apply'")
 
 
@@ -402,11 +402,11 @@ async def test_actions_are_facts_with_identical_retry(autopilot):
                                           job_id="op-act", generation=generation)
     with pytest.raises(MetadataIntegrityViolation):
         async with autopilot.transaction("automation") as (_, conn):
-            await conn.execute("UPDATE nova_meta.query_autopilot_actions SET state='APPLYING',"
+            await conn.execute("UPDATE lakespace_meta.query_autopilot_actions SET state='APPLYING',"
                                "payload=payload||'{\"state\":\"APPLYING\"}' WHERE id='op-act'")
     with pytest.raises(MetadataPermissionDenied):
         async with autopilot.transaction("automation") as (_, conn):
-            await conn.execute("DELETE FROM nova_meta.query_autopilot_actions")
+            await conn.execute("DELETE FROM lakespace_meta.query_autopilot_actions")
 
 
 async def test_outcomes_and_observations_accept_only_identical_retries(autopilot):
@@ -433,7 +433,7 @@ async def test_outcomes_and_observations_accept_only_identical_retries(autopilot
                                         generation=generation)
     with pytest.raises(MetadataIntegrityViolation):
         async with autopilot.transaction("automation") as (_, conn):
-            await conn.execute("UPDATE nova_meta.query_autopilot_outcomes SET "
+            await conn.execute("UPDATE lakespace_meta.query_autopilot_outcomes SET "
                                "payload=payload||'{\"gain\":9}' WHERE id='verify:op-1'")
     observed = datetime(2026, 11, 1, tzinfo=UTC)
     item = {"id": "obs-1", "family_id": "fam-1", "cohort_id": "coh-1", "state": "ok",
@@ -451,11 +451,11 @@ async def test_outcomes_and_observations_accept_only_identical_retries(autopilot
     with pytest.raises(ValueError):
         await record([item] * 129)
     rows = await autopilot.admin(
-        "SELECT created_at,provenance FROM nova_meta.query_autopilot_observations")
+        "SELECT created_at,provenance FROM lakespace_meta.query_autopilot_observations")
     assert rows == [{"created_at": observed, "provenance": "runtime"}]
     with pytest.raises(MetadataPermissionDenied):
         async with autopilot.transaction("query") as (_, conn):
-            await conn.execute("UPDATE nova_meta.query_autopilot_observations SET state='x'")
+            await conn.execute("UPDATE lakespace_meta.query_autopilot_observations SET state='x'")
 
 
 async def test_evidence_is_kept_until_it_expires(autopilot):
@@ -477,7 +477,7 @@ async def test_evidence_is_kept_until_it_expires(autopilot):
                "reason": "retention_expired"}
     with pytest.raises(MetadataPermissionDenied):
         async with autopilot.transaction("web") as (_, conn):
-            await conn.execute("DELETE FROM nova_meta.query_autopilot_evidence")
+            await conn.execute("DELETE FROM lakespace_meta.query_autopilot_evidence")
     async with autopilot.transaction("automation", name="svc-autopilot") as (repo, _):
         assert await repo.delete_expired_evidence("sample-1") is False
         await repo.put_evidence("sample-1", expired, family_id="fam-1", cohort_id="coh-1")
@@ -517,7 +517,7 @@ async def test_retention_never_sweeps_decisions(autopilot):
     for table in ("opportunities", "incidents"):
         with pytest.raises(MetadataPermissionDenied):
             async with autopilot.transaction("automation") as (_, conn):
-                await conn.execute(f"DELETE FROM nova_meta.query_autopilot_{table}")
+                await conn.execute(f"DELETE FROM lakespace_meta.query_autopilot_{table}")
     await queued(autopilot, "cleanup:1", kind="cleanup")
     await queued(autopilot, "op-keep", kind="apply")
     async with autopilot.transaction("automation", name="svc-autopilot") as (repo, _):
@@ -532,7 +532,9 @@ async def test_retention_never_sweeps_decisions(autopilot):
 # ── Workloads, maintenance, import ────────────────────────────────────────
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(autopilot, workload):
     await proposed(autopilot)
     readable = {kind for kind, readers in READERS.items() if workload in readers}
@@ -540,7 +542,7 @@ async def test_workload_privileges(autopilot, workload):
         for kind, table in TABLES.items():
             try:
                 async with conn.transaction():
-                    await conn.execute(f"SELECT count(*) FROM nova_meta.{table}")
+                    await conn.execute(f"SELECT count(*) FROM lakespace_meta.{table}")
                 allowed = True
             except psycopg.errors.InsufficientPrivilege:
                 allowed = False
@@ -560,7 +562,7 @@ async def test_workload_privileges(autopilot, workload):
                       "outcomes", "incidents"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 async with conn.transaction():
-                    await conn.execute(f"DELETE FROM nova_meta.query_autopilot_{table}")
+                    await conn.execute(f"DELETE FROM lakespace_meta.query_autopilot_{table}")
     if workload != "web":
         with pytest.raises(MetadataPermissionDenied):
             async with autopilot.transaction(workload) as (repo, _):
@@ -571,7 +573,7 @@ async def test_workload_privileges(autopilot, workload):
 
 async def test_maintenance_blocks_writes(autopilot):
     await proposed(autopilot)
-    await autopilot.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await autopilot.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     try:
         with pytest.raises(MetadataReadOnlyMaintenance):
             async with autopilot.transaction("automation") as (repo, _):
@@ -580,26 +582,26 @@ async def test_maintenance_blocks_writes(autopilot):
         async with autopilot.transaction(read_only=True) as (repo, _):
             assert (await repo.get("opportunities", "cand-1"))["state"] == "PROPOSED"
     finally:
-        await autopilot.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await autopilot.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def test_import_is_maintenance_only_and_keeps_legacy_rows(autopilot):
     env = autopilot.environment
     legacy_time = datetime(2025, 3, 1, 8, 30, tzinfo=UTC)
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.query_autopilot_families (id,family_id,cohort_id,"
+                    "INSERT INTO lakespace_meta.query_autopilot_families (id,family_id,cohort_id,"
                     "version,state,payload,created_at,updated_at) VALUES "
                     "('f','f','c',1,'',%s,%s,%s)", (Jsonb({}), legacy_time, legacy_time))
-        await autopilot.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await autopilot.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         try:
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 for table, identifier, state, payload in (
                     ("jobs", "legacy-run", "RUNNING", job("legacy-run", "apply",
                                                           state="RUNNING", version=2)),
@@ -609,17 +611,18 @@ async def test_import_is_maintenance_only_and_keeps_legacy_rows(autopilot):
                     ("observations", "legacy-obs", "", {"weird": True}),
                 ):
                     await conn.execute(
-                        f"INSERT INTO nova_meta.query_autopilot_{table} (id,family_id,cohort_id,"
+                        f"INSERT INTO lakespace_meta.query_autopilot_{table} "
+                        f"(id,family_id,cohort_id,"
                         "version,state,payload,created_at,updated_at) "
                         "VALUES (%s,'fam-1','coh-1',%s,%s,%s,%s,%s)",
                         (identifier, payload.get("version", 1), state, Jsonb(payload),
                          legacy_time, legacy_time))
         finally:
-            await autopilot.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+            await autopilot.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     rows = await autopilot.admin(
-        "SELECT id,provenance,created_at,updated_at FROM nova_meta.query_autopilot_jobs "
+        "SELECT id,provenance,created_at,updated_at FROM lakespace_meta.query_autopilot_jobs "
         "UNION ALL SELECT id,provenance,created_at,updated_at "
-        "FROM nova_meta.query_autopilot_observations ORDER BY id")
+        "FROM lakespace_meta.query_autopilot_observations ORDER BY id")
     assert [(r["id"], r["provenance"], r["created_at"]) for r in rows] == [
         ("legacy-obs", "imported", legacy_time), ("legacy-run", "imported", legacy_time)]
     async with autopilot.transaction("automation", name="svc-autopilot") as (repo, _):
@@ -646,7 +649,7 @@ async def test_process_telemetry_shutdown_drain_persists_as_bound_service(autopi
     from app.modules.query_autopilot.repository import AutopilotRepository
     from app.modules.query_autopilot.telemetry import Collector, ExecutionIdentity
 
-    database = MetadataDatabase(autopilot.environment.role_config("nova_meta_" + workload))
+    database = MetadataDatabase(autopilot.environment.role_config("lakespace_meta_" + workload))
     try:
         await database.open(schema_version=len(load_migrations()), metadata_epoch=autopilot.epoch)
         install_metadata_db(database)
@@ -660,7 +663,7 @@ async def test_process_telemetry_shutdown_drain_persists_as_bound_service(autopi
         await collector.run(stop, AutopilotRepository())
         assert collector.persisted == 1 and collector.failed_batches == 0
         rows = await autopilot.admin("SELECT payload::jsonb->'scope' AS scope "
-                                     "FROM nova_meta.query_autopilot_observations")
+                                     "FROM lakespace_meta.query_autopilot_observations")
         assert len(rows) == 1
         assert rows[0]["scope"]["principal"] == "alice"
         assert rows[0]["scope"]["active_role"] == "ANALYST"

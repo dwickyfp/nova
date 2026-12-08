@@ -5,7 +5,7 @@ governing the product until the W5 cutover (ADR-003 D1.8). Nothing in the
 product path reads this store yet.
 
 ADR-003 D1.1 puts roles, the role hierarchy and object privileges in LakeSpace
-PostgreSQL (`lakespace_control.nova_meta`). Migration **0066** adds which role owns
+PostgreSQL (`lakespace_control.lakespace_meta`). Migration **0066** adds which role owns
 each engine object, migration **0068** adds the roles and the role
 hierarchy, and migration **0069** adds privileges: on one object keyed by the
 engine object ID as ownership is (decided 2026-12-05), and on the account, a
@@ -62,7 +62,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   `user_admin` or `security_admin`) on the web login change roles, through
   the functions only: no login has a grant on the tables. The engine's policy
   reader, the SERVICE actor `lakespace-policy` on the engine's own login
-  (`nova_meta_engine`, 0080), may call `policy_store_roles()` and read the
+  (`lakespace_meta_engine`, 0080), may call `policy_store_roles()` and read the
   store revision, and nothing else.
 - **A person's own roles (0122).** Someone who is not an administrator reads
   only `policy_store_session_roles()`: the Explorer access panel, the role
@@ -110,7 +110,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   (object type `nova_privilege`, object name the object ID, `database.schema`
   or `account`). Two identical grants at once store one row.
 - **Callers.** No login has a grant on the tables. The policy reader
-  (`lakespace-policy` on the `nova_meta_engine` login) and administrators call
+  (`lakespace-policy` on the `lakespace_meta_engine` login) and administrators call
   `policy_store_privileges()`. The ownership actor (`nova-object-ownership`)
   calls `retire_object_privileges`.
 - **User role grants.** `nova_user_roles.role_name` references `nova_roles`,
@@ -148,7 +148,7 @@ a user is refused, and the static configuration has no user privileges.
   `REVOKE_IMPERSONATION` audit record in the same transaction.
 - `policy_store_impersonations()` lists every grant with the store revision,
   for administrators and the policy reader (`nova-policy` on the
-  `nova_meta_engine` login).
+  `lakespace_meta_engine` login).
 - The grant names one role exactly: it is not inherited through the role
   hierarchy, and `ALL` on a user does not exist.
 - Reverse with `rollback/0070_nova_policy_impersonation.sql` (`--revert 70`).
@@ -187,7 +187,7 @@ statement before it is stored, and compiles it when it loads it.
   attached there.
 - Who changes them: an administrator role (`accountadmin`, `securityadmin`,
   `user_admin`, `security_admin`), on the web login or as the signed-in USER
-  on the engine's login (`nova_meta_engine` since 0080, as 0078). Every change takes the
+  on the engine's login (`lakespace_meta_engine` since 0080, as 0078). Every change takes the
   policy lock, bumps the store revision and writes a `CREATE_POLICY`,
   `DROP_POLICY`, `ATTACH_POLICY` or `DETACH_POLICY` audit event without the
   policy's body.
@@ -299,20 +299,20 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 
 - **Ownership service and reconciler:** the engine's ownership service and
   reconciler act as the SERVICE actor `nova-object-ownership` through the
-  `nova_meta_engine` login.
+  `lakespace_meta_engine` login.
   - That actor alone may call `grant_ownership_if_unowned` and
     `retire_ownership`.
   - That actor alone reads the two tables (forced row security).
   - Any other actor on that login, and every other login, is refused.
 - **Transfers:** 0071 granted `transfer_ownership` to the
-  `nova_meta_maintenance` login; 0080 moves it to `nova_meta_engine`. The
+  `lakespace_meta_maintenance` login; 0080 moves it to `lakespace_meta_engine`. The
   gateway calls it for `GRANT OWNERSHIP ON <object>` as the signed-in USER and its active role, which the function
   checks again (an administrator role or the current owner).
 - **Privilege changes:** 0078 grants `grant_object_privilege`,
   `revoke_object_privilege`, `grant_scope_privilege` and
-  `revoke_scope_privilege` to the `nova_meta_maintenance` login, and their
-  guards accept that login besides `nova_meta_web` for a USER actor only;
-  0080 moves the grants and the guards to `nova_meta_engine`.
+  `revoke_scope_privilege` to the `lakespace_meta_maintenance` login, and their
+  guards accept that login besides `lakespace_meta_web` for a USER actor only;
+  0080 moves the grants and the guards to `lakespace_meta_engine`.
   The gateway calls them for `GRANT` and `REVOKE` of privileges as the
   signed-in USER and its active role; the functions check as on the web
   (an administrator role, the object's owner or a holder with grant option
@@ -498,8 +498,8 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 
 ## The engine's login (0080)
 
-The gateway reads and changes the store as `nova_meta_engine`, its own
-`lakespace_control` login, and no longer shares `nova_meta_maintenance` with the
+The gateway reads and changes the store as `lakespace_meta_engine`, its own
+`lakespace_control` login, and no longer shares `lakespace_meta_maintenance` with the
 app's maintenance process.
 
 - **Provisioning.** `metadata_bootstrap.py` creates the login with the other
@@ -510,7 +510,7 @@ app's maintenance process.
   set is still refused. The bootstrap credentials need its password;
   `deploy/production/init-secrets.sh` adds it to an existing
   `metadata_role_passwords`.
-- **What it holds.** It is not a member of `nova_meta_app`. Migration 0080
+- **What it holds.** It is not a member of `lakespace_meta_app`. Migration 0080
   gives it `USAGE` on the schema, `SELECT` on `schema_migrations` and
   `deployment_state`, `actor_context_valid()`, the store functions the
   gateway calls (ownership grant, retire and transfer; roles, privileges,
@@ -518,11 +518,11 @@ app's maintenance process.
   row access and masking policies, listed and changed),
   `SELECT` on the ownership table and the store revision, and the three row
   policies on them. The store's audit triggers write as the schema owner,
-  and 0009's `audit_trigger_insert` admits only sessions of `nova_meta_app`
+  and 0009's `audit_trigger_insert` admits only sessions of `lakespace_meta_app`
   members, so 0080 adds `audit_engine_trigger_insert`: the engine login's
   audit rows, with the same actor checks, for the store's object types
   (`engine_object`, `nova_role`, `nova_privilege`, `nova_impersonation`,
-  `nova_data_policy`) only. 0080 revokes the rest from `nova_meta_maintenance`. The
+  `nova_data_policy`) only. 0080 revokes the rest from `lakespace_meta_maintenance`. The
   actors are unchanged: `nova-object-ownership`, `nova-policy` and the
   signed-in USER. Reverse with
   `rollback/0080_policy_store_engine_login.sql` (`--revert 80`), which gives

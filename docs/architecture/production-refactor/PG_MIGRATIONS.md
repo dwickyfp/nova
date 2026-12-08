@@ -19,13 +19,13 @@ and `sslmode=verify-full`. Unix sockets are refused because their TLS setting
 would not authenticate a server. Bootstrap must provision the named roles from
 the [approved source specification](source/NOVA_PRODUCTION_ARCHITECTURE_REFACTOR_SPEC.md):
 
-- `nova_meta_owner`: NOLOGIN schema/table owner, without superuser, bypass-RLS,
+- `lakespace_meta_owner`: NOLOGIN schema/table owner, without superuser, bypass-RLS,
   database-creation, role-creation or replication attributes.
-- `nova_meta_migrator`: restricted login able to SET ROLE to the owner. The
+- `lakespace_meta_migrator`: restricted login able to SET ROLE to the owner. The
   owner requires CREATE on this database; application logins do not.
-- `nova_meta_app` and `nova_meta_readonly`: restricted access roles. Revision
+- `lakespace_meta_app` and `lakespace_meta_readonly`: restricted access roles. Revision
   `0001` grants only schema USAGE and SELECT on the two deployment tables.
-- `nova_meta_backup`: separate backup role. Revision `0001` gives it no SQL
+- `lakespace_meta_backup`: separate backup role. Revision `0001` gives it no SQL
   table access; this installer does not implement the backup/PITR service.
 
 Role provisioning and per-workload login credentials belong to the separate
@@ -54,6 +54,25 @@ Explicit or dynamic COMMIT inside a revision fails and rolls everything back.
 The reserved dollar delimiter is rejected in revision content. Migrations that
 require work outside a transaction need a separately reviewed protocol; they
 cannot be slipped into these revision files.
+
+The schema is `lakespace_meta` and its roles are `lakespace_meta_*`. Revisions
+written before that rename name the schema and roles with the earlier prefix.
+They keep their bytes and checksums, and the installer applies them with that
+prefix read as `lakespace_meta`, as a whole name or role prefix only. New
+revisions use `lakespace_meta`.
+
+A deployment installed by an earlier release still has the earlier schema and
+role names. Its upgrade runs the [identity bootstrap](PG_BOOTSTRAP.md) first,
+which renames the roles. The installer then renames the schema in the same
+transaction as any pending revisions, and only in maintenance. PostgreSQL
+keeps function bodies, row policies and views as text, so the installer
+rewrites the ones that name the old schema or a role. If the earlier name is
+still in a function, policy, view, constraint, default, trigger or comment
+afterwards, it refuses and rolls everything back. The upgraded catalog matches
+a fresh install, except that PostgreSQL prints a rewritten row policy in its
+normalized form, which means the same. The ledger, epoch, data and passwords stay as they were.
+The earlier release cannot run against the renamed roles, so rolling back the
+release after this upgrade needs a restore from backup.
 
 The owner revokes PUBLIC schema/default-object privileges. Future domain tables
 receive no blanket application or observability grant. New grants must name
@@ -87,7 +106,7 @@ applied revision and its applied bytes match this release's file. It runs the
 reversal inside a DO block in one transaction with removal of the ledger row and
 `schema_version = VERSION - 1`, under the same deployment lock and owner checks
 as installation. It never publishes or clears an epoch. Data held by the
-dropped objects is gone. Audit rows they wrote stay in `nova_meta.audit_log`.
+dropped objects is gone. Audit rows they wrote stay in `lakespace_meta.audit_log`.
 After a revert, deploy the release without that revision, or rerun the
 installer to apply it again. A reversal file never counts as a revision of its
 own.

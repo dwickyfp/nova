@@ -219,10 +219,16 @@ scope = "Remaining engineering prose, repository guides and design skill referen
 names = ['\bnova-page-layout\b']
 
 [[phases]]
+id = "R7a"
+done = true
+scope = "The control-metadata schema nova_meta and its roles nova_meta_* become lakespace_meta and lakespace_meta_* (scripts/rebrand/r7a-metadata-schema.py). Applied migrations keep their bytes; the migrator reads the old name as the new one, and the bootstrap and migrator rename an existing deployment's roles and schema."
+names = ['\bnova_meta(?![a-z0-9])']
+
+[[phases]]
 id = "R7"
 done = false
 scope = "W5 data cutover for physical PostgreSQL identifiers, Polaris, buckets, stored object names and StarRocks retirement."
-names = ['\bnova_(?:meta|control|engine|planner)\b']
+names = ['\bnova_(?:control|engine|planner)\b']
 
 [[phases]]
 id = "R8"

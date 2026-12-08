@@ -94,40 +94,56 @@ fi
 # The metadata logins (PG_BOOTSTRAP.md): one JSON map for the bootstrap and
 # one file per workload holding only that workload's password.
 WORKLOADS="web query proxy agent scheduler task ingestion ml notebook automation maintenance outbox"
+# A deployment created before the logins were named lakespace_meta_* keeps its
+# passwords under the new names; the metadata bootstrap renames the roles.
+legacy_logins() {  # file owner
+  [ -e "$dir/$1" ] && grep -q 'nova_meta_' "$dir/$1" || return 0  # rebrand-r7a: keep
+  sed 's/nova_meta_/lakespace_meta_/g' "$dir/$1" >"$dir/$1.tmp"  # rebrand-r7a: keep
+  chown "$2:$2" "$dir/$1.tmp"
+  chmod 600 "$dir/$1.tmp"
+  mv "$dir/$1.tmp" "$dir/$1"
+  echo "init-secrets.sh: renamed the metadata logins in $1"
+}
+legacy_logins metadata_role_passwords "$APP"
+legacy_logins metadata_migrator_dsn "$APP"
+legacy_logins metadata_policy_store_dsn "$ROOT"
+for workload in $WORKLOADS; do
+  legacy_logins "metadata_login_$workload" "$APP"
+done
 if [ ! -e "$dir/metadata_role_passwords" ]; then
-  json="{\"nova_meta_migrator\": \"$(password)\", \"nova_meta_readonly\": \"$(password)\", \"nova_meta_backup\": \"$(password)\""
+  json="{\"lakespace_meta_migrator\": \"$(password)\", \"lakespace_meta_readonly\": \"$(password)\", \"lakespace_meta_backup\": \"$(password)\""
   for workload in $WORKLOADS; do
-    json="$json, \"nova_meta_$workload\": \"$(password)\""
+    json="$json, \"lakespace_meta_$workload\": \"$(password)\""
   done
-  json="$json, \"nova_meta_engine\": \"$(password)\""
+  json="$json, \"lakespace_meta_engine\": \"$(password)\""
   printf '%s}' "$json" | put metadata_role_passwords "$APP" 600
 fi
 # A deployment created before the engine gateway had its own login (metadata
 # 0080) gains that login's password; every other password stays as it is.
-if ! grep -q '"nova_meta_engine"' "$dir/metadata_role_passwords"; then
+if ! grep -q '"lakespace_meta_engine"' "$dir/metadata_role_passwords"; then
   existing=$(value metadata_role_passwords)
-  printf '%s, "nova_meta_engine": "%s"}' "${existing%\}}" "$(password)" \
+  printf '%s, "lakespace_meta_engine": "%s"}' "${existing%\}}" "$(password)" \
     >"$dir/metadata_role_passwords.tmp"
   chown "$APP:$APP" "$dir/metadata_role_passwords.tmp"
   chmod 600 "$dir/metadata_role_passwords.tmp"
   mv "$dir/metadata_role_passwords.tmp" "$dir/metadata_role_passwords"
-  echo "init-secrets.sh: added the nova_meta_engine login to metadata_role_passwords"
+  echo "init-secrets.sh: added the lakespace_meta_engine login to metadata_role_passwords"
 fi
 login() {  # the password of one login, from the JSON map
   value metadata_role_passwords | tr ',' '\n' | sed -n "s/.*\"$1\": \"\([0-9a-f]*\)\".*/\1/p"
 }
 for workload in $WORKLOADS; do
-  printf '{"nova_meta_%s": "%s"}' "$workload" "$(login "nova_meta_$workload")" \
+  printf '{"lakespace_meta_%s": "%s"}' "$workload" "$(login "lakespace_meta_$workload")" \
     | put "metadata_login_$workload" "$APP" 600
 done
 dsn() {  # user password
   printf 'host=lakespace-metadata-db port=5432 dbname=%s user=%s password=%s sslmode=verify-full sslrootcert=/run/secrets/metadata_tls_ca' "$database" "$1" "$2"
 }
 dsn lakespace_control_admin "$(value metadata_admin_password)" | put metadata_bootstrap_dsn "$APP" 600
-dsn nova_meta_migrator "$(login nova_meta_migrator)" | put metadata_migrator_dsn "$APP" 600
+dsn lakespace_meta_migrator "$(login lakespace_meta_migrator)" | put metadata_migrator_dsn "$APP" 600
 # The engine gateway's policy-store login; lakespace-engine-bootstrap (root)
 # writes it into the gateway's configuration.
-dsn nova_meta_engine "$(login nova_meta_engine)" | put metadata_policy_store_dsn "$ROOT" 600
+dsn lakespace_meta_engine "$(login lakespace_meta_engine)" | put metadata_policy_store_dsn "$ROOT" 600
 
 # TLS for the metadata database: a CA whose key is discarded after signing the
 # server certificate for lakespace-metadata-db.

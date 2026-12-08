@@ -118,11 +118,11 @@ async def referenced_in(connection: Any, keys: Sequence[str]) -> set[str]:
     if not keys:
         return set()
     cursor = await connection.execute(
-        "SELECT object_key FROM nova_meta.config_workspace_entries "
+        "SELECT object_key FROM lakespace_meta.config_workspace_entries "
         "WHERE object_key = ANY(%s) AND is_deleted IS NOT TRUE "
-        "UNION SELECT object_key FROM nova_meta.config_workspace_file_versions "
+        "UNION SELECT object_key FROM lakespace_meta.config_workspace_file_versions "
         "WHERE object_key = ANY(%s) AND NOT is_deleted AND state <> 'abandoned' "
-        "UNION SELECT object_key FROM nova_meta.viz_assets WHERE object_key = ANY(%s)",
+        "UNION SELECT object_key FROM lakespace_meta.viz_assets WHERE object_key = ANY(%s)",
         (list(keys), list(keys), list(keys)),
     )
     return {str(row["object_key"]) for row in await cursor.fetchall()}

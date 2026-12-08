@@ -2,7 +2,7 @@
 
 A *connection* registers an external source (one of :data:`.sources.SOURCES`:
 StarRocks, PostgreSQL, Snowflake, Iceberg REST, Kafka): its endpoint and a
-secret reference, in ``nova_meta.catalog_connections``. A *foreign catalog* is
+secret reference, in ``lakespace_meta.catalog_connections``. A *foreign catalog* is
 an engine catalog built from a connection (JDBC, or the engine's Iceberg
 catalog), so the engine and the gateway govern every query against it like any
 other catalog. A Kafka connection backs no catalog: Routine Load jobs name it,

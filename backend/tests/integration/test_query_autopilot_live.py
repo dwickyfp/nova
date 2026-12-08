@@ -183,7 +183,7 @@ async def test_schema_fresh_upgrade_batch_and_compare_swap(autopilot_engine, eng
     rows = await repository.page("observations", family_id="f", cohort_id=scope.cohort_id)
     assert len(rows) == 1
     cursor = await engine_metadata.admin.execute(
-        "SELECT expires_at>created_at AS retained FROM nova_meta.query_autopilot_observations "
+        "SELECT expires_at>created_at AS retained FROM lakespace_meta.query_autopilot_observations "
         "WHERE id=%s",
         (identifier,),
     )
@@ -273,7 +273,7 @@ async def test_api_monitoring_and_admin_mutations_require_active_roles(
     )
     assert refusal.status_code in {400, 409}
     cursor = await engine_metadata.admin.execute(
-        "SELECT status FROM nova_meta.audit_log "
+        "SELECT status FROM lakespace_meta.audit_log "
         "WHERE event_type='QUERY_AUTOPILOT' AND action='AUTHORIZE' AND status='DENIED'"
     )
     assert await cursor.fetchall()

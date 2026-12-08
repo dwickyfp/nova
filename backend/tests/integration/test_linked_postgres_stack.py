@@ -85,7 +85,7 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
             await pg.execute("INSERT INTO orders VALUES (1,'one'),(2,'two')")
             await pg.execute(sql.SQL("GRANT SELECT ON orders TO {}").format(sql.Identifier(login)))
 
-        db = MetadataDatabase(env.role_config("nova_meta_web"))
+        db = MetadataDatabase(env.role_config("lakespace_meta_web"))
         await db.open(schema_version=len(load_migrations()), metadata_epoch=catalogs.epoch)
         cleanup.push_async_callback(db.close)
         monkeypatch.setattr(metadata_scope, "metadata_db", lambda: db)
@@ -148,7 +148,8 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
         )
         monkeypatch.setattr(selection, "_ENGINE", engine)
         await run(
-            f"CREATE CONNECTION {name} TYPE = POSTGRES ENDPOINT = '{endpoint}' SECRET = 'nova://{name}'"
+            f"CREATE CONNECTION {name} TYPE = POSTGRES ENDPOINT = '{endpoint}' SECRET = "
+            f"'nova://{name}'"
         )
         cleanup.push_async_callback(run, f"DROP CONNECTION {name}")
         await run(f"CREATE DATABASE {linked} FROM CONNECTION {name}")
@@ -171,7 +172,7 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
 
         async def vends():
             return await catalogs.admin(
-                "SELECT status FROM nova_meta.audit_log WHERE action='VEND_POSTGRES_READER' "
+                "SELECT status FROM lakespace_meta.audit_log WHERE action='VEND_POSTGRES_READER' "
                 "AND object_name=%s ORDER BY event_time",
                 (str(binding.connection_id),),
             )

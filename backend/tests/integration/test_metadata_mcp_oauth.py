@@ -17,7 +17,7 @@ from app.core.metadata_db import (
     MetadataOperationFailed,
     MetadataPermissionDenied,
 )
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_agents import agents  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -41,16 +41,18 @@ async def test_tokens_belong_to_one_person(agents):  # noqa: F811
         assert await repo.mcp_oauth_token("srv-1") is None
         assert await repo.mcp_oauth_connections() == []
         # Nothing of Ana's is visible, changeable or removable, directly either.
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.config_mcp_oauth_tokens")
+        cursor = await conn.execute("SELECT count(*) AS n FROM "
+                                    "lakespace_meta.config_mcp_oauth_tokens")
         assert (await cursor.fetchall()) == [{"n": 0}]
         cursor = await conn.execute(
-            "UPDATE nova_meta.config_mcp_oauth_tokens SET access_token='enc:mine'")
+            "UPDATE lakespace_meta.config_mcp_oauth_tokens SET access_token='enc:mine'")
         assert cursor.rowcount == 0
         assert await repo.mcp_oauth_disconnect() == 0
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="bo") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_mcp_oauth_tokens (server_id,user_name,access_token)"
+                "INSERT INTO lakespace_meta.config_mcp_oauth_tokens "
+                "(server_id,user_name,access_token)"
                 " VALUES ('srv-1','ana','enc:planted')")
     async with agents.transaction(name="ana", read_only=True) as (repo, _):
         [row] = await repo.mcp_oauth_connections()
@@ -95,20 +97,21 @@ async def test_a_sign_in_in_progress_is_one_persons_and_used_once(agents):  # no
         assert await repo.mcp_oauth_take(STATE) is None
         await repo.mcp_oauth_begin(state=STATE, server_id="srv-1", code_verifier="enc:v",
                                    nonce="n" * 22, redirect_uri="http://x/cb")
-    await agents.admin("ALTER TABLE nova_meta.config_mcp_oauth_pending DISABLE TRIGGER USER")
-    await agents.admin("UPDATE nova_meta.config_mcp_oauth_pending "
+    await agents.admin("ALTER TABLE lakespace_meta.config_mcp_oauth_pending DISABLE TRIGGER USER")
+    await agents.admin("UPDATE lakespace_meta.config_mcp_oauth_pending "
                        "SET expires_at=clock_timestamp()-interval '1 second'")
-    await agents.admin("ALTER TABLE nova_meta.config_mcp_oauth_pending ENABLE TRIGGER USER")
+    await agents.admin("ALTER TABLE lakespace_meta.config_mcp_oauth_pending ENABLE TRIGGER USER")
     async with agents.transaction(name="ana") as (repo, _):
         assert await repo.mcp_oauth_take(STATE) is None  # expired, and gone
-    assert await agents.admin("SELECT 1 FROM nova_meta.config_mcp_oauth_pending") == []
+    assert await agents.admin("SELECT 1 FROM lakespace_meta.config_mcp_oauth_pending") == []
 
 
 async def test_nothing_is_stored_in_the_clear(agents):  # noqa: F811
     async with agents.transaction(name="ana") as (_, conn):
         with pytest.raises(Exception) as caught:
             await conn.execute(
-                "INSERT INTO nova_meta.config_mcp_oauth_tokens (server_id,user_name,access_token)"
+                "INSERT INTO lakespace_meta.config_mcp_oauth_tokens "
+                "(server_id,user_name,access_token)"
                 " VALUES ('srv-1','ana','plain-token')")
     assert "plain-token" not in str(caught.value)
     from app.modules.agents.metadata_repository import CredentialRefused as Refused
@@ -137,14 +140,15 @@ async def test_a_user_administrator_forgets_a_removed_person(agents):  # noqa: F
     # The function's setting opens nothing directly.
     async with agents.transaction(name="colleague", active="user_admin") as (_, conn):
         await conn.execute("SELECT set_config('nova.mcp_oauth_forget','ana',true)")
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.config_mcp_oauth_tokens")
+        cursor = await conn.execute("SELECT count(*) AS n FROM "
+                                    "lakespace_meta.config_mcp_oauth_tokens")
         assert (await cursor.fetchall()) == [{"n": 0}]
     async with agents.transaction(name="admin", active="user_admin") as (repo, _):
         assert await repo.mcp_oauth_forget_user("ana") == 2
     left = await agents.admin(
-        "SELECT user_name FROM nova_meta.config_mcp_oauth_tokens ORDER BY user_name")
+        "SELECT user_name FROM lakespace_meta.config_mcp_oauth_tokens ORDER BY user_name")
     assert [row["user_name"] for row in left] == ["bo"]
-    assert await agents.admin("SELECT 1 FROM nova_meta.config_mcp_oauth_pending") == []
+    assert await agents.admin("SELECT 1 FROM lakespace_meta.config_mcp_oauth_pending") == []
     # Not from a run either.
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction("agent", name="admin", active="ACCOUNTADMIN") as (repo, _):
@@ -174,7 +178,7 @@ async def test_an_admin_sets_how_a_server_is_signed_in_to(agents):  # noqa: F811
 
 def test_the_reversal_drops_exactly_what_0080_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0093_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("config_mcp_oauth_tokens", "config_mcp_oauth_pending", "auth_mode",
                  "oauth_config", "oauth_client_secret", "mcp_oauth_forget_user",
                  "mcp_oauth_write_guard"):

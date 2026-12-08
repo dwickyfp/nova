@@ -36,7 +36,7 @@ class RuntimeHealthResponse(BaseModel):
 async def scheduler_lease_active(actor: SecurityContext) -> bool:
     async with metadata_scope(actor, read_only=True) as connection:
         row = await (await connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM nova_meta.scheduler_leases "
+            "SELECT EXISTS (SELECT 1 FROM lakespace_meta.scheduler_leases "
             "WHERE name=%s AND expires_at>clock_timestamp()) AS active",
             (SCHEDULER_LEASE_NAME,),
         )).fetchone()

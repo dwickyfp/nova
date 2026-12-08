@@ -1,6 +1,6 @@
 """Startup readiness of the control metadata, and the first-setup flag.
 
-Control metadata lives only in PostgreSQL (``lakespace_control.nova_meta``).
+Control metadata lives only in PostgreSQL (``lakespace_control.lakespace_meta``).
 Application processes never create or migrate it: they check that the
 installed schema and published epoch are reachable, and read or set the
 "setup complete" preference the first administrator's setup writes.

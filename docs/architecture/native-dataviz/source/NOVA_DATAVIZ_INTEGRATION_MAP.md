@@ -10,7 +10,7 @@ flowchart LR
   N[Neva Harness Tools] --> ACT[Artifact Document Commands]
   UI --> ACT
   UI --> QU[Query/Filter API]
-  ACT --> PG[(PostgreSQL nova_meta)]
+  ACT --> PG[(PostgreSQL lakespace_meta)]
   ACT --> OUT[PG Outbox / WS]
   OUT --> UI
   QU --> V[Existing Nova Viz Core + Semantic Compiler]
@@ -106,7 +106,7 @@ flowchart LR
 | Visualization | Existing Apache ECharts 6.x | Apache-2.0, frontend |
 | Tables/pivot presentation | Existing TanStack Table; optional TanStack Virtual | MIT, frontend; aggregation in StarRocks |
 | SQL/math | Existing Viz Core + StarRocks | Current governed data plane |
-| Metadata/security | PG17 nova_meta + existing Nova/Ranger | Existing control/data planes |
+| Metadata/security | PG17 lakespace_meta + existing Nova/Ranger | Existing control/data planes |
 | Neva | Existing Python Agent Harness | Existing runtime |
 | Long jobs | Existing Nova Task/worker/outbox | No new Celery/Superset dependency |
 | File bytes | Configured private S3-compatible object storage | Existing vendor-neutral adapter |

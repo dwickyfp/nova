@@ -39,7 +39,7 @@ async def governed_db(intelligence_db):
 
 async def test_fresh_schema_and_additive_migration_match(governed_db, engine_metadata):
     for _ in range(2):
-        await migrate(engine_metadata.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     for table in (
         "config_agent_release_manifests",
         *[t.lower() for t in quality.QUALITY_TABLES.values()],
@@ -49,7 +49,7 @@ async def test_fresh_schema_and_additive_migration_match(governed_db, engine_met
     ):
         result = await engine_metadata.admin.execute(
             "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema='nova_meta' AND table_name=%s",
+            "WHERE table_schema='lakespace_meta' AND table_name=%s",
             (table,),
         )
         assert await result.fetchall()
@@ -130,7 +130,7 @@ async def test_full_size_quality_ids_fit_engine_primary_key(
     assert await quality.records(kind, agent_id, user, identifier) == [revised]
     cursor = await engine_metadata.admin.execute(
         sql.SQL(
-            "SELECT id,revision,operation_id FROM nova_meta.{} WHERE id=%s ORDER BY revision"
+            "SELECT id,revision,operation_id FROM lakespace_meta.{} WHERE id=%s ORDER BY revision"
         ).format(sql.Identifier(quality.QUALITY_TABLES[kind].lower())),
         (identifier,),
     )
@@ -153,7 +153,7 @@ async def test_manifest_readback_never_crosses_agent_or_owner(governed_db, engin
     }
     async with engine_metadata.importer() as connection:
         await connection.execute(
-            "INSERT INTO nova_meta.config_agent_release_manifests "
+            "INSERT INTO lakespace_meta.config_agent_release_manifests "
             "(manifest_id,agent_id,owner_name,version_id,payload,created_at) "
             "VALUES (%s,%s,%s,%s,%s,clock_timestamp())",
             (identifier, agent_id, scope.principal, "draft", json.dumps(manifest)),
@@ -259,7 +259,7 @@ async def test_unknown_scope_usage_is_excluded_from_new_learning(governed_db, en
     scope, _ = governed_db
     async with engine_metadata.importer() as connection:
         await connection.execute(
-            "INSERT INTO nova_meta.audit_semantic_query_usage "
+            "INSERT INTO lakespace_meta.audit_semantic_query_usage "
             "(usage_id,owner_name,semantic_model_id,model_fingerprint,succeeded,created_at) "
             "VALUES ('legacy-usage',%s,'view','f',true,clock_timestamp())",
             (scope.principal,),
@@ -277,7 +277,7 @@ async def test_unknown_scope_usage_is_excluded_from_new_learning(governed_db, en
     )
     cursor = await engine_metadata.admin.execute(
         "SELECT active_role,security_context_version,semantic_version,provenance "
-        "FROM nova_meta.audit_semantic_query_usage WHERE usage_id='legacy-usage'"
+        "FROM lakespace_meta.audit_semantic_query_usage WHERE usage_id='legacy-usage'"
     )
     assert await cursor.fetchone() == {
         "active_role": None,
@@ -291,14 +291,14 @@ async def test_legacy_rows_survive_owning_initializer_upgrade(intelligence_db, e
     scope = intelligence_db
     async with engine_metadata.importer() as connection:
         await connection.execute(
-            "INSERT INTO nova_meta.config_agents "
+            "INSERT INTO lakespace_meta.config_agents "
             "(agent_id,owner_name,name,instructions_response,created_at,updated_at) "
             "VALUES ('legacy-agent',%s,'Legacy finance','Keep the original timeframe',"
             "clock_timestamp(),clock_timestamp())",
             (scope.principal,),
         )
         await connection.execute(
-            "INSERT INTO nova_meta.config_agent_runs "
+            "INSERT INTO lakespace_meta.config_agent_runs "
             "(run_id,owner_name,agent_id,thread_id,role_name,status,last_sequence,"
             "started_at,updated_at) VALUES "
             "('legacy-run',%s,'legacy-agent','legacy-thread',%s,'completed',3,"
@@ -308,7 +308,7 @@ async def test_legacy_rows_survive_owning_initializer_upgrade(intelligence_db, e
     for _ in range(2):
         await agent_repository.ensure_schema()
         await run_journal.ensure_schema()
-        await migrate(engine_metadata.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     agent = await agent_repository.get_agent("legacy-agent", owner_name=scope.principal)
     assert agent["name"] == "Legacy finance"
     assert agent["instructions_response"] == "Keep the original timeframe"
@@ -323,7 +323,7 @@ async def test_legacy_rows_survive_owning_initializer_upgrade(intelligence_db, e
     assert changed["release_manifest_id"] is None
     cursor = await engine_metadata.admin.execute(
         "SELECT status,last_sequence,session_id,security_version,provenance "
-        "FROM nova_meta.config_agent_runs WHERE run_id='legacy-run'"
+        "FROM lakespace_meta.config_agent_runs WHERE run_id='legacy-run'"
     )
     assert await cursor.fetchone() == {
         "status": "completed",
@@ -362,7 +362,7 @@ async def test_legacy_rows_survive_owning_initializer_upgrade(intelligence_db, e
         security_version=scope.security_context_version,
     )
     cursor = await engine_metadata.admin.execute(
-        "SELECT session_id,security_version FROM nova_meta.config_agent_runs "
+        "SELECT session_id,security_version FROM lakespace_meta.config_agent_runs "
         "WHERE run_id='scoped-run'"
     )
     assert await cursor.fetchone() == {

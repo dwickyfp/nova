@@ -147,7 +147,7 @@ async def proxy(store, nova, audited, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", cert)
     monkeypatch.setattr(settings, "PROXY_TLS_KEY_FILE", key)
     # The proxy process's own metadata login, as in a deployment (0067).
-    login = MetadataDatabase(store.environment.role_config("nova_meta_proxy"))
+    login = MetadataDatabase(store.environment.role_config("lakespace_meta_proxy"))
     await login.open(schema_version=VERSION, metadata_epoch=store.epoch)
     monkeypatch.setattr(engine_login, "metadata_db", lambda: login)
     await store.create("alice", ["analyst"], "analyst", password=PASSWORD,

@@ -55,7 +55,7 @@ async def list_rules(actor: SecurityContext, *, deleted: bool = False) -> list[d
         cursor = await scope.connection.execute(
             "SELECT DISTINCT ON (rule_id) rule_id,revision,definition,previous_definition,"
             "changed_at "
-            "FROM nova_meta.operational_alert_revisions ORDER BY rule_id,revision DESC"
+            "FROM lakespace_meta.operational_alert_revisions ORDER BY rule_id,revision DESC"
         )
         rows = await cursor.fetchall()
         rules = [dict(row) for row in rows if (row["definition"] is None) == deleted]
@@ -80,7 +80,8 @@ async def change_rule(
     authorize(actor)
     async with metadata_transaction(actor) as scope:
         cursor = await scope.connection.execute(
-            "INSERT INTO nova_meta.operational_alert_revisions(rule_id,revision,action,definition) "
+            "INSERT INTO "
+            "lakespace_meta.operational_alert_revisions(rule_id,revision,action,definition) "
             "VALUES (%s,%s,%s,%s) RETURNING rule_id,revision,definition,previous_definition",
             (rule_id, revision + 1, action, Jsonb(definition.model_dump()) if definition else None),
         )

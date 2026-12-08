@@ -1,6 +1,6 @@
 """LLM function aliases and the rendering of their ``AI_*`` SQL functions.
 
-Aliases live in the PostgreSQL metadata store (``nova_meta.config_model_aliases``)
+Aliases live in the PostgreSQL metadata store (``lakespace_meta.config_model_aliases``)
 next to the AI registry. Every alias change goes through
 ``AIConfigurationService`` in one transaction. The LakeSpace gateway serves the
 ``AI_*`` functions itself and reads the selected alias for every batch, so no

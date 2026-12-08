@@ -1,7 +1,7 @@
 """The LakeSpace policy store's roles, privileges and impersonation, for the app.
 
 ADR-003 D1.1 keeps roles, the role hierarchy and object privileges in
-``lakespace_control.nova_meta`` (migrations 0068-0070; POLICY_STORE.md). The store is
+``lakespace_control.lakespace_meta`` (migrations 0068-0070; POLICY_STORE.md). The store is
 changed only through its fixed functions, which check the actor, take the
 role-change lock, bump the store revision and write the audit record in the
 same transaction. This repository calls those functions inside the caller's
@@ -115,13 +115,13 @@ class LakeSpacePolicyRepository:
     async def roles(self) -> Snapshot:
         """Every role and what it inherits directly (administrators and the
         engine's policy reader)."""
-        return self._roles(await self._rows("SELECT * FROM nova_meta.policy_store_roles()"))
+        return self._roles(await self._rows("SELECT * FROM lakespace_meta.policy_store_roles()"))
 
     async def session_roles(self) -> Snapshot:
         """The roles the signed-in person holds and their active role, with
         everything those inherit (0122); any person may read their own."""
         return self._roles(
-            await self._rows("SELECT * FROM nova_meta.policy_store_session_roles()"))
+            await self._rows("SELECT * FROM lakespace_meta.policy_store_session_roles()"))
 
     @staticmethod
     def _roles(rows: list[dict[str, Any]]) -> Snapshot:
@@ -138,7 +138,7 @@ class LakeSpacePolicyRepository:
 
     async def grants(self) -> Snapshot:
         """Every privilege grant."""
-        rows = await self._rows("SELECT * FROM nova_meta.policy_store_privileges()")
+        rows = await self._rows("SELECT * FROM lakespace_meta.policy_store_privileges()")
         return Snapshot(
             revision=int(rows[0]["store_revision"]) if rows else 0,
             grants=tuple(
@@ -154,7 +154,7 @@ class LakeSpacePolicyRepository:
 
     async def impersonations(self) -> Snapshot:
         """Every ``IMPERSONATE`` grant, as (role, user)."""
-        rows = await self._rows("SELECT * FROM nova_meta.policy_store_impersonations()")
+        rows = await self._rows("SELECT * FROM lakespace_meta.policy_store_impersonations()")
         return Snapshot(
             revision=int(rows[0]["store_revision"]) if rows else 0,
             impersonations=tuple((row["grantee_role"], row["user_name"]) for row in rows),
@@ -165,7 +165,7 @@ class LakeSpacePolicyRepository:
     async def create_role(self, name: str, comment: str | None = None) -> bool:
         """True when created; False when a role of that name already exists."""
         outcome = await self._outcome(
-            "SELECT nova_meta.create_role(%s,%s) AS outcome", (name, comment)
+            "SELECT lakespace_meta.create_role(%s,%s) AS outcome", (name, comment)
         )
         return outcome == "created"
 
@@ -174,7 +174,7 @@ class LakeSpacePolicyRepository:
     ) -> int:
         """The role's new revision; a changed role is ``MetadataConflict``."""
         return int(await self._outcome(
-            "SELECT nova_meta.set_role_comment(%s,%s,%s) AS outcome",
+            "SELECT lakespace_meta.set_role_comment(%s,%s,%s) AS outcome",
             (name, comment, expected_revision),
         ))
 
@@ -182,19 +182,19 @@ class LakeSpacePolicyRepository:
         """Refused while a user holds the role or it owns an object."""
         await self._bound()
         await self.connection.execute(
-            "SELECT nova_meta.drop_role(%s,%s)", (name, expected_revision)
+            "SELECT lakespace_meta.drop_role(%s,%s)", (name, expected_revision)
         )
 
     async def grant_role(self, granted: str, grantee: str) -> bool:
         """``grantee`` inherits ``granted``. False when it already did; a cycle is refused."""
         return await self._outcome(
-            "SELECT nova_meta.grant_role_to_role(%s,%s) AS outcome", (granted, grantee)
+            "SELECT lakespace_meta.grant_role_to_role(%s,%s) AS outcome", (granted, grantee)
         ) == "granted"
 
     async def revoke_role(self, granted: str, grantee: str) -> bool:
         """False when ``grantee`` did not inherit ``granted``."""
         return await self._outcome(
-            "SELECT nova_meta.revoke_role_from_role(%s,%s) AS outcome", (granted, grantee)
+            "SELECT lakespace_meta.revoke_role_from_role(%s,%s) AS outcome", (granted, grantee)
         ) == "revoked"
 
     # ── privileges ───────────────────────────────────────────────────
@@ -205,7 +205,7 @@ class LakeSpacePolicyRepository:
     ) -> bool:
         """False when nothing changed."""
         return await self._outcome(
-            "SELECT nova_meta.grant_object_privilege(%s,%s,%s,%s,%s) AS outcome",
+            "SELECT lakespace_meta.grant_object_privilege(%s,%s,%s,%s,%s) AS outcome",
             (object_id, kind, privilege, role, grant_option),
         ) == "granted"
 
@@ -213,7 +213,7 @@ class LakeSpacePolicyRepository:
         self, object_id: UUID, privilege: str, role: str, *, grant_option_only: bool = False,
     ) -> bool:
         return await self._outcome(
-            "SELECT nova_meta.revoke_object_privilege(%s,%s,%s,%s) AS outcome",
+            "SELECT lakespace_meta.revoke_object_privilege(%s,%s,%s,%s) AS outcome",
             (object_id, privilege, role, grant_option_only),
         ) == "revoked"
 
@@ -223,7 +223,7 @@ class LakeSpacePolicyRepository:
     ) -> bool:
         """A grant on the account, a database, or ALL or FUTURE objects of ``kind``."""
         return await self._outcome(
-            "SELECT nova_meta.grant_scope_privilege(%s,%s,%s,%s,%s,%s,%s) AS outcome",
+            "SELECT lakespace_meta.grant_scope_privilege(%s,%s,%s,%s,%s,%s,%s) AS outcome",
             (scope, database, schema, kind, privilege, role, grant_option),
         ) == "granted"
 
@@ -232,7 +232,7 @@ class LakeSpacePolicyRepository:
         schema: str | None = None, kind: str | None = None, grant_option_only: bool = False,
     ) -> bool:
         return await self._outcome(
-            "SELECT nova_meta.revoke_scope_privilege(%s,%s,%s,%s,%s,%s,%s) AS outcome",
+            "SELECT lakespace_meta.revoke_scope_privilege(%s,%s,%s,%s,%s,%s,%s) AS outcome",
             (scope, database, schema, kind, privilege, role, grant_option_only),
         ) == "revoked"
 
@@ -240,10 +240,10 @@ class LakeSpacePolicyRepository:
 
     async def grant_impersonation(self, user: str, role: str) -> bool:
         return await self._outcome(
-            "SELECT nova_meta.grant_impersonation(%s,%s) AS outcome", (user, role)
+            "SELECT lakespace_meta.grant_impersonation(%s,%s) AS outcome", (user, role)
         ) == "granted"
 
     async def revoke_impersonation(self, user: str, role: str) -> bool:
         return await self._outcome(
-            "SELECT nova_meta.revoke_impersonation(%s,%s) AS outcome", (user, role)
+            "SELECT lakespace_meta.revoke_impersonation(%s,%s) AS outcome", (user, role)
         ) == "revoked"

@@ -52,7 +52,7 @@ async def ontology_db(request, monkeypatch, docker_services):
 async def test_bootstrap_ddl_matches_the_migration_and_is_idempotent(ontology_db, engine_metadata):
     migration = Path("migrations/20261106_business_ontology.sql").read_text()
     for _ in range(2):
-        await migrate(engine_metadata.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     header = "-- Supernova Business Ontology: append-only revisions of shared business meaning"
     bootstrap = (
         Path("../docker/init-nova.sql")
@@ -67,7 +67,7 @@ async def test_bootstrap_ddl_matches_the_migration_and_is_idempotent(ontology_db
 async def test_derived_layer_ddl_matches_its_migration(ontology_db, engine_metadata):
     migration = Path("migrations/20261107_ontology_derived_layer.sql").read_text()
     for _ in range(2):
-        await migrate(engine_metadata.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     bootstrap = (
         Path("../docker/init-nova.sql")
         .read_text()
@@ -82,7 +82,7 @@ async def test_derived_layer_ddl_matches_its_migration(ontology_db, engine_metad
 async def test_evaluation_ddl_matches_its_migration(ontology_db, engine_metadata):
     migration = Path("migrations/20261108_ontology_evaluation.sql").read_text()
     for _ in range(2):
-        await migrate(engine_metadata.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     bootstrap = (
         Path("../docker/init-nova.sql")
         .read_text()

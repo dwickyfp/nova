@@ -41,16 +41,16 @@ ReadObject = Callable[[str], Awaitable[bytes]]
 async def _admit(conn: psycopg.AsyncConnection[dict[str, Any]]) -> None:
     """Act only as the migrator, through the owner role, during maintenance."""
     cursor = await conn.execute(
-        "SELECT session_user='nova_meta_migrator' "
-        "AND pg_has_role(session_user,'nova_meta_owner','SET') AS allowed"
+        "SELECT session_user='lakespace_meta_migrator' "
+        "AND pg_has_role(session_user,'lakespace_meta_owner','SET') AS allowed"
     )
     identity = await cursor.fetchone()
     if not identity or not identity["allowed"]:
         raise MetadataPermissionDenied()
-    await conn.execute("SET LOCAL ROLE nova_meta_owner")
+    await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
     await conn.execute("SET LOCAL search_path = pg_catalog")
     cursor = await conn.execute(
-        "SELECT maintenance FROM nova_meta.deployment_state WHERE singleton"
+        "SELECT maintenance FROM lakespace_meta.deployment_state WHERE singleton"
     )
     state = await cursor.fetchone()
     if not state or state["maintenance"] is not True:
@@ -64,7 +64,7 @@ async def backfill(
     async with conn.transaction():
         await _admit(conn)
         cursor = await conn.execute(
-            "SELECT id,object_key,size_bytes FROM nova_meta.config_workspace_entries "
+            "SELECT id,object_key,size_bytes FROM lakespace_meta.config_workspace_entries "
             "WHERE NOT is_deleted AND entry_type='file' AND object_key IS NOT NULL "
             "AND lower(name) LIKE '%%.sql' ORDER BY id"
         )
@@ -84,7 +84,7 @@ async def backfill(
         async with conn.transaction():
             await _admit(conn)
             await conn.execute(
-                "DELETE FROM nova_meta.semantic_metric_references "
+                "DELETE FROM lakespace_meta.semantic_metric_references "
                 "WHERE place_kind='sql_file' AND place_id=%s", (entry["id"],),
             )
             if found:

@@ -9,7 +9,7 @@ on its own path.
 ## What it holds
 
 Migration `backend/metadata_migrations/0065_nova_users.sql`, in
-`lakespace_control.nova_meta`:
+`lakespace_control.lakespace_meta`:
 
 | Table | Holds |
 |---|---|
@@ -45,7 +45,7 @@ cannot be reused (D3.6).
 
 ## Who can do what
 
-Only the web login (`nova_meta_web`) has grants. Forced row security and the
+Only the web login (`lakespace_meta_web`) has grants. Forced row security and the
 0065 triggers decide what each actor may do.
 
 | Actor | May |
@@ -65,7 +65,7 @@ call them; another login or a service actor is refused. A non-administrator
 still reads only their own row of `nova_users` directly.
 
 No login can select `password_hash`: the column can be written, never read.
-Sign-in reads it only through `nova_meta.user_sign_in_credential`, a fixed
+Sign-in reads it only through `lakespace_meta.user_sign_in_credential`, a fixed
 SECURITY DEFINER function. It answers the sign-in actor, or a user asking
 about their own row. Every change names the revision it read, so a
 concurrent change is a conflict (409), never a silent overwrite.
@@ -205,7 +205,7 @@ here, and a role is activated only on its gateway session.
   and the kernel attaches with `SSL_MODE 'verify_ca'`. Without a readable
   certificate no token is minted: the notebook reports that data cannot be
   reached and a Python task fails before it starts.
-- Migration 0067 lets the proxy's metadata login, `nova_meta_proxy`, run the
+- Migration 0067 lets the proxy's metadata login, `lakespace_meta_proxy`, run the
   two sign-in functions as the sign-in service actor. It reads no user rows,
   has no self path and administers nothing. `rollback/0067_proxy_sign_in.sql`
   reverses it.
@@ -213,7 +213,7 @@ here, and a role is activated only on its gateway session.
 `backend/tests/unit/test_proxy_engine_login.py` covers each refusal and the
 protocol exchanges. `backend/tests/integration/test_proxy_gateway_e2e.py`
 runs the mysql 8 CLI and MySQL Connector/J over TLS against the store on PG17
-through `nova_meta_proxy` and the `lakespace-gateway` binary in CI's "LakeSpace gateway
+through `lakespace_meta_proxy` and the `lakespace-gateway` binary in CI's "LakeSpace gateway
 end to end" job, with a refused plaintext client, a wrong password, a
 disabled user, and a notebook token that reads until its runtime stops. The
 same token signs in through the sandbox's own client: the notebook runtime's

@@ -24,7 +24,7 @@ async def user_names(actor: SecurityContext) -> set[str]:
     """Every user name."""
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
-            "SELECT user_name FROM nova_meta.directory_users()"
+            "SELECT user_name FROM lakespace_meta.directory_users()"
         )
         return {row["user_name"] for row in await cursor.fetchall()}
 
@@ -33,7 +33,7 @@ async def roles(actor: SecurityContext) -> dict[str, int]:
     """Every role, by its session name, with the people granted it directly."""
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
-            "SELECT role_name,member_count FROM nova_meta.directory_roles()"
+            "SELECT role_name,member_count FROM lakespace_meta.directory_roles()"
         )
         return {
             session_role(row["role_name"]): int(row["member_count"])
@@ -45,14 +45,14 @@ async def user_roles(actor: SecurityContext, name: str) -> list[str] | None:
     """The roles granted to ``name``, by session name; ``None`` when no such user."""
     async with metadata_transaction(actor, read_only=True) as scope:
         cursor = await scope.connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM nova_meta.directory_users() WHERE user_name=%s) "
+            "SELECT EXISTS (SELECT 1 FROM lakespace_meta.directory_users() WHERE user_name=%s) "
             "AS known", (name,),
         )
         row = await cursor.fetchone()
         if not row or not row["known"]:
             return None
         cursor = await scope.connection.execute(
-            "SELECT role_name FROM nova_meta.directory_user_roles(%s)", (name,)
+            "SELECT role_name FROM lakespace_meta.directory_user_roles(%s)", (name,)
         )
         return [session_role(item["role_name"]) for item in await cursor.fetchall()]
 

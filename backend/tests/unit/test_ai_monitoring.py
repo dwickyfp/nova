@@ -139,7 +139,7 @@ async def test_message_query_excludes_retired_smart_answers_and_projects_no_cont
     conn, _ = connection
     await AIUsageService()._messages(NOW, NOW, actor=ADMIN)
     sql, params = conn.execute.call_args.args
-    assert "nova_meta.config_assistant_messages" in sql
+    assert "lakespace_meta.config_assistant_messages" in sql
     assert "NOT IN ('__smart__', '__auto__')" in sql
     assert "content" not in sql and "steps" not in sql
     assert params == (NOW, NOW, ai_usage.SOURCE_LIMIT + 1)
@@ -217,7 +217,7 @@ async def test_measured_function_tokens_are_read_from_the_gateway_usage_table(co
         actor=ADMIN,
     )
     assert truncated is False
-    assert "nova_meta.usage_llm_functions" in conn.execute.call_args.args[0]
+    assert "lakespace_meta.usage_llm_functions" in conn.execute.call_args.args[0]
     first, second = events
     assert (first["source"], first["action"], first["model"]) == (
         "function_tokens",

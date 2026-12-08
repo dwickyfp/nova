@@ -48,16 +48,16 @@ compose up -d --wait lakespace-metadata-db
 compose run --rm lakespace-metadata-migrate
 compose exec -T lakespace-metadata-db sh -ec \
   'export PGPASSWORD=$(cat /run/secrets/metadata_admin_password); exec psql -U lakespace_control_admin -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<SQL
-UPDATE nova_meta.deployment_state SET metadata_epoch='$epoch', maintenance=false;
+UPDATE lakespace_meta.deployment_state SET metadata_epoch='$epoch', maintenance=false;
 -- The policy store alone grants roles (W5 R2): the policy file names the
 -- check's identity and the store holds its role, written before the gateway
 -- starts, as a fixture (triggers off, so no audit event or principal).
 SET session_replication_role=replica;
-INSERT INTO nova_meta.nova_roles (role_name,created_by,updated_by)
+INSERT INTO lakespace_meta.nova_roles (role_name,created_by,updated_by)
 VALUES ('checker','compose-check','compose-check');
-INSERT INTO nova_meta.nova_users (user_name,default_role,locked,created_by,updated_by)
+INSERT INTO lakespace_meta.nova_users (user_name,default_role,locked,created_by,updated_by)
 VALUES ('compose_check','checker',false,'compose-check','compose-check');
-INSERT INTO nova_meta.nova_user_roles (user_name,role_name,granted_by)
+INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by)
 VALUES ('compose_check','checker','compose-check');
 SET session_replication_role=origin;
 SQL

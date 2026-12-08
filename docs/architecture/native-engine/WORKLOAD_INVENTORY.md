@@ -15,7 +15,7 @@ inventory) in [IMPLEMENTATION_HANDOFF](source/IMPLEMENTATION_HANDOFF.md).
 
 ## How the corpus was to be built
 
-The removed extractor read LakeSpace query history from `nova_meta.audit_log`
+The removed extractor read LakeSpace query history from `lakespace_meta.audit_log`
 (`event_type = 'query'`), read-only, and redacted every literal with the app's
 StarRocks lexer before keeping a shape. It was removed with that grammar
 (W5 R11) before any extraction ran. The class rules below describe what a
@@ -96,7 +96,7 @@ These items were planned and are no longer needed for the inventory
 
 | Item | Source | State |
 |---|---|---|
-| Redacted SQL corpus and class shares | `nova_meta.audit_log` through `extract_corpus.py` | **Dropped**; the code-based inventory is enough. The extractor was removed with the app's StarRocks grammar (W5 R11). |
+| Redacted SQL corpus and class shares | `lakespace_meta.audit_log` through `extract_corpus.py` | **Dropped**; the code-based inventory is enough. The extractor was removed with the app's StarRocks grammar (W5 R11). |
 | User tables by model, partitions, buckets, row and size buckets | `information_schema.tables_config` and `partitions_meta`, read as a non-root user | **Not required**: a StarRocks read, and no StarRocks testing is done |
 | Materialized views, indexes, routine loads, pipes and resource groups in use | `information_schema.materialized_views`, `SHOW INDEX`, `SHOW ROUTINE LOAD`, LakeSpace pipe and task metadata | **Not required**, same reason |
 | BI client mix on the MySQL protocol | Proxy session metrics (client attribute names only) | **Not required**, same reason |

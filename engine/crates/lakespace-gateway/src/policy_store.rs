@@ -10,7 +10,7 @@
 //!    out of the log (as `logging_is_private` checks), or nothing is sent;
 //! 2. the actor context is set for this transaction only: SERVICE principal
 //!    `nova-object-ownership`, the only actor 0066 lets read or change
-//!    ownership on the `nova_meta_engine` login (0080), or the policy reader
+//!    ownership on the `lakespace_meta_engine` login (0080), or the policy reader
 //!    that 0068 to 0070 let read the store;
 //! 3. the shared deployment lock is taken and the deployment state must
 //!    carry this deployment's epoch and at least the schema version that
@@ -133,7 +133,7 @@ pub struct PgOwnership {
 
 impl PgOwnership {
     /// The store at `config` (libpq `key=value` settings for the
-    /// `nova_meta_engine` login, with `sslmode=verify-full` and
+    /// `lakespace_meta_engine` login, with `sslmode=verify-full` and
     /// `sslrootcert`, as every metadata connection) for deployment epoch
     /// `epoch`. Nothing connects until the first call.
     pub fn new(config: &str, epoch: &str) -> Result<Self> {
@@ -171,7 +171,7 @@ impl PgImpersonations {
                     let rows = tx
                         .query(
                             "SELECT grantee_role, user_name \
-                             FROM nova_meta.policy_store_impersonations()",
+                             FROM lakespace_meta.policy_store_impersonations()",
                             &[],
                         )
                         .await
@@ -314,7 +314,7 @@ impl PgPrivileges {
                     let roles = tx
                         .query(
                             "SELECT role_name, inherits, store_revision \
-                             FROM nova_meta.policy_store_roles()",
+                             FROM lakespace_meta.policy_store_roles()",
                             &[],
                         )
                         .await
@@ -324,7 +324,7 @@ impl PgPrivileges {
                             "SELECT scope, object_id::text, object_kind, database_name, \
                              schema_name, privilege, grantee_role, store_revision, \
                              grant_option \
-                             FROM nova_meta.policy_store_privileges()",
+                             FROM lakespace_meta.policy_store_privileges()",
                             &[],
                         )
                         .await
@@ -332,7 +332,7 @@ impl PgPrivileges {
                     let users = tx
                         .query(
                             "SELECT user_name, role_name, locked \
-                             FROM nova_meta.policy_store_user_roles()",
+                             FROM lakespace_meta.policy_store_user_roles()",
                             &[],
                         )
                         .await
@@ -342,7 +342,7 @@ impl PgPrivileges {
                             "SELECT policy_name, policy_kind, definition, database_name, \
                              schema_name, table_name, column_name, bound_columns, \
                              store_revision \
-                             FROM nova_meta.policy_store_data_policies()",
+                             FROM lakespace_meta.policy_store_data_policies()",
                             &[],
                         )
                         .await
@@ -538,7 +538,7 @@ impl Store {
         let state = tx
             .query_opt(
                 "SELECT schema_version, metadata_epoch::text, maintenance \
-                 FROM nova_meta.deployment_state WHERE singleton = TRUE",
+                 FROM lakespace_meta.deployment_state WHERE singleton = TRUE",
                 &[],
             )
             .await
@@ -635,7 +635,7 @@ impl OwnershipStore for PgOwnership {
             .transaction(true, move |tx| {
                 Box::pin(async move {
                     tx.query_one(
-                        "SELECT nova_meta.grant_ownership_if_unowned($1::text::uuid, $2, $3)",
+                        "SELECT lakespace_meta.grant_ownership_if_unowned($1::text::uuid, $2, $3)",
                         &[&object, &role, &source.as_str()],
                     )
                     .await
@@ -662,7 +662,7 @@ impl OwnershipStore for PgOwnership {
                 Box::pin(async move {
                     let rows = tx
                     .query(
-                        "SELECT object_id::text, owner_role FROM nova_meta.nova_object_ownership \
+                        "SELECT object_id::text, owner_role FROM lakespace_meta.nova_object_ownership \
                          WHERE object_id = ANY($1::text[]::uuid[]) ORDER BY object_id",
                         &[&ids],
                     )
@@ -697,7 +697,7 @@ impl OwnershipStore for PgOwnership {
                 Box::pin(async move {
                     let rows = tx
                         .query(
-                            "SELECT object_id::text FROM nova_meta.nova_object_ownership \
+                            "SELECT object_id::text FROM lakespace_meta.nova_object_ownership \
                          WHERE $1::text IS NULL OR object_id > $1::text::uuid \
                          ORDER BY object_id LIMIT $2",
                             &[&after, &limit],
@@ -731,13 +731,13 @@ impl OwnershipStore for PgOwnership {
                     let rows = tx
                         .query(
                             "SELECT id::text FROM unnest(\
-                         nova_meta.retire_ownership($1::text[]::uuid[])) AS id ORDER BY id",
+                         lakespace_meta.retire_ownership($1::text[]::uuid[])) AS id ORDER BY id",
                             &[&ids],
                         )
                         .await
                         .map_err(pg)?;
                     tx.execute(
-                        "SELECT nova_meta.retire_object_privileges($1::text[]::uuid[])",
+                        "SELECT lakespace_meta.retire_object_privileges($1::text[]::uuid[])",
                         &[&ids],
                     )
                     .await
@@ -765,7 +765,7 @@ impl OwnershipStore for PgOwnership {
             .transaction(false, move |tx| {
                 Box::pin(async move {
                     tx.query_opt(
-                        "SELECT revision FROM nova_meta.nova_object_ownership \
+                        "SELECT revision FROM lakespace_meta.nova_object_ownership \
                          WHERE object_id = $1::text::uuid",
                         &[&id],
                     )
@@ -793,7 +793,7 @@ impl OwnershipStore for PgOwnership {
             .acting(true, &acting, TRANSFER_SCHEMA_VERSION, move |tx| {
                 Box::pin(async move {
                     tx.execute(
-                        "SELECT nova_meta.transfer_ownership($1::text::uuid, $2, $3)",
+                        "SELECT lakespace_meta.transfer_ownership($1::text::uuid, $2, $3)",
                         &[&id, &role, &revision],
                     )
                     .await
@@ -808,11 +808,14 @@ impl OwnershipStore for PgOwnership {
         self.store
             .transaction(false, |tx| {
                 Box::pin(async move {
-                    tx.query_one("SELECT revision FROM nova_meta.nova_policy_revision", &[])
-                        .await
-                        .map_err(pg)?
-                        .try_get(0)
-                        .map_err(|_| mismatch())
+                    tx.query_one(
+                        "SELECT revision FROM lakespace_meta.nova_policy_revision",
+                        &[],
+                    )
+                    .await
+                    .map_err(pg)?
+                    .try_get(0)
+                    .map_err(|_| mismatch())
                 })
             })
             .await
@@ -926,7 +929,7 @@ impl PgPrivileges {
                         let done = match (&target, grant) {
                             (StoreTarget::Object { id, kind }, true) => {
                                 tx.execute(
-                                    "SELECT nova_meta.grant_object_privilege(\
+                                    "SELECT lakespace_meta.grant_object_privilege(\
                                      $1::text::uuid, $2, $3, $4, $5)",
                                     &[id, kind, privilege, &role, &grant_option],
                                 )
@@ -934,7 +937,7 @@ impl PgPrivileges {
                             }
                             (StoreTarget::Object { id, .. }, false) => {
                                 tx.execute(
-                                    "SELECT nova_meta.revoke_object_privilege(\
+                                    "SELECT lakespace_meta.revoke_object_privilege(\
                                      $1::text::uuid, $2, $3, $4)",
                                     &[id, privilege, &role, &grant_option],
                                 )
@@ -950,10 +953,10 @@ impl PgPrivileges {
                                 grant,
                             ) => {
                                 let sql = if grant {
-                                    "SELECT nova_meta.grant_scope_privilege(\
+                                    "SELECT lakespace_meta.grant_scope_privilege(\
                                      $1, $2, $3, $4, $5, $6, $7)"
                                 } else {
-                                    "SELECT nova_meta.revoke_scope_privilege(\
+                                    "SELECT lakespace_meta.revoke_scope_privilege(\
                                      $1, $2, $3, $4, $5, $6, $7)"
                                 };
                                 tx.execute(
@@ -1014,7 +1017,7 @@ impl PgPrivileges {
                             if_not_exists,
                         } => tx
                             .query_one(
-                                "SELECT nova_meta.create_data_policy($1, $2, $3, $4)",
+                                "SELECT lakespace_meta.create_data_policy($1, $2, $3, $4)",
                                 &[name, &kind(*masking), definition, if_not_exists],
                             )
                             .await
@@ -1034,7 +1037,7 @@ impl PgPrivileges {
                                 )
                             })?;
                             tx.query_one(
-                                "SELECT nova_meta.replace_data_policy($1, $2, $3, $4)",
+                                "SELECT lakespace_meta.replace_data_policy($1, $2, $3, $4)",
                                 &[name, &kind(*masking), definition, &arity],
                             )
                             .await
@@ -1044,7 +1047,7 @@ impl PgPrivileges {
                         }
                         PolicyChange::Drop { name, masking, .. } => tx
                             .query_one(
-                                "SELECT nova_meta.drop_data_policy($1, $2)",
+                                "SELECT lakespace_meta.drop_data_policy($1, $2)",
                                 &[name, &kind(*masking)],
                             )
                             .await
@@ -1058,7 +1061,7 @@ impl PgPrivileges {
                             bound,
                         } => tx
                             .query_one(
-                                "SELECT nova_meta.attach_data_policy($1, $2, $3, $4, $5, $6, $7)",
+                                "SELECT lakespace_meta.attach_data_policy($1, $2, $3, $4, $5, $6, $7)",
                                 &[
                                     &table.database,
                                     &table.schema,
@@ -1079,7 +1082,7 @@ impl PgPrivileges {
                             name,
                         } => tx
                             .query_one(
-                                "SELECT nova_meta.detach_data_policy($1, $2, $3, $4, $5, $6)",
+                                "SELECT lakespace_meta.detach_data_policy($1, $2, $3, $4, $5, $6)",
                                 &[
                                     &table.database,
                                     &table.schema,

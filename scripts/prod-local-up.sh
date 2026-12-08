@@ -230,22 +230,29 @@ migrate_schema() {
   # The migration is one transaction: on failure the schema is unchanged, so
   # writes reopen before stopping. A fresh install (no state yet) and a
   # deployment the owner left in maintenance are migrated as they are.
-  local state version maintenance published closed=false
-  state=$(admin_sql -F ' ' -c \
-    'SELECT schema_version, maintenance, metadata_epoch IS NOT NULL FROM nova_meta.deployment_state' \
+  # A deployment from before the schema was named lakespace_meta is still on
+  # lakespace_meta until this migration renames it, which is an upgrade too.
+  local schema state version maintenance published closed=false
+  local legacy=nova_meta  # rebrand-r7a: keep
+  schema=$(admin_sql -c \
+    "SELECT coalesce(to_regnamespace('lakespace_meta')::text, to_regnamespace('$legacy')::text, '')" \
+    2>/dev/null) || schema=
+  [[ -n $schema ]] && state=$(admin_sql -F ' ' -c \
+    "SELECT schema_version, maintenance, metadata_epoch IS NOT NULL FROM $schema.deployment_state" \
     2>/dev/null) || state=
   read -r version maintenance published <<<"$state" || true
-  if [[ $published == t && $maintenance == f && $version -lt $(schema_count) ]]; then
-    say "metadata schema $version -> $(schema_count): writes close for the migration"
-    admin_sql -c 'UPDATE nova_meta.deployment_state SET maintenance = true' >/dev/null
+  if [[ $published == t && $maintenance == f \
+        && ( $version -lt $(schema_count) || $schema != lakespace_meta ) ]]; then
+    say "metadata schema $schema $version -> lakespace_meta $(schema_count): writes close for the migration"
+    admin_sql -c "UPDATE $schema.deployment_state SET maintenance = true" >/dev/null
     closed=true
   fi
   if ! compose run --rm lakespace-metadata-migrate >/dev/null; then
-    $closed && admin_sql -c 'UPDATE nova_meta.deployment_state SET maintenance = false' >/dev/null
+    $closed && admin_sql -c "UPDATE $schema.deployment_state SET maintenance = false" >/dev/null
     die "the metadata migration failed; the schema is unchanged"
   fi
   if $closed; then
-    admin_sql -c 'UPDATE nova_meta.deployment_state SET maintenance = false' >/dev/null
+    admin_sql -c 'UPDATE lakespace_meta.deployment_state SET maintenance = false' >/dev/null
     say "metadata schema at $(schema_count); writes open again"
   fi
 }
@@ -269,9 +276,9 @@ publish_epoch() {
       die "initialize-epoch failed: $(printf '%s' "$out" | tail -1)"
     fi
   else
-    current=$(admin_sql -c 'SELECT coalesce(metadata_epoch::text, '"''"') FROM nova_meta.deployment_state')
+    current=$(admin_sql -c 'SELECT coalesce(metadata_epoch::text, '"''"') FROM lakespace_meta.deployment_state')
     if [[ -z $current ]]; then
-      admin_sql -c "UPDATE nova_meta.deployment_state SET metadata_epoch='$(state EPOCH)', maintenance=false" >/dev/null
+      admin_sql -c "UPDATE lakespace_meta.deployment_state SET metadata_epoch='$(state EPOCH)', maintenance=false" >/dev/null
       say "published epoch $(state EPOCH)"
     elif [[ $current != "$(state EPOCH)" ]]; then
       die "the metadata database serves epoch $current, not this deployment's $(state EPOCH)"

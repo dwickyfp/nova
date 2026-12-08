@@ -48,7 +48,7 @@ class Catalogs:
     async def transaction(self, workload="web", *, name="catalog-admin", active="SECURITYADMIN",
                           read_only=False):
         user = session(name, active=active)
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             actor = SecurityContext.from_session(user)
@@ -67,10 +67,10 @@ async def catalogs(environment, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings, "FERNET_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(crypto, "_fernet", None)
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Catalogs(environment, epoch)
 
@@ -116,7 +116,7 @@ async def test_catalog_definitions_change_only_at_the_revision_read(catalogs):
     with pytest.raises(MetadataIntegrityViolation):
         async with catalogs.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.catalog_catalogs SET comment='x' WHERE name='lake'")
+                "UPDATE lakespace_meta.catalog_catalogs SET comment='x' WHERE name='lake'")
     with pytest.raises(MetadataConflict):
         await create_catalog(catalogs)
     async with catalogs.transaction() as (repo, _):
@@ -125,7 +125,7 @@ async def test_catalog_definitions_change_only_at_the_revision_read(catalogs):
         revived = await repo.update_catalog("lake", {}, expected_revision=3, revive=True)
         assert revived["dropped_at"] is None
     actions = await catalogs.admin(
-        "SELECT action FROM nova_meta.audit_log WHERE metadata_table='catalog_catalogs' "
+        "SELECT action FROM lakespace_meta.audit_log WHERE metadata_table='catalog_catalogs' "
         "ORDER BY recorded_at")
     assert [a["action"] for a in actions] == ["CREATE", "UPDATE", "UPDATE", "UPDATE"]
 
@@ -137,7 +137,7 @@ async def test_catalog_properties_never_hold_credentials(catalogs):
         with pytest.raises(MetadataIntegrityViolation):
             async with catalogs.transaction() as (_, conn):
                 await conn.execute(
-                    "UPDATE nova_meta.catalog_catalogs SET properties_json=%s,"
+                    "UPDATE lakespace_meta.catalog_catalogs SET properties_json=%s,"
                     "metadata_revision=metadata_revision+1 WHERE name='lake'",
                     ('{"' + key + '":"v"}',))
     with pytest.raises(MetadataIntegrityViolation):
@@ -227,11 +227,12 @@ async def test_inventory_rows_keep_derived_ids_and_lifecycle_times(catalogs):
         async with catalogs.transaction("maintenance") as (repo, conn):
             await repo._fence("lake", generation)
             await conn.execute(
-                "INSERT INTO nova_meta.catalog_objects (id,catalog_name,database_name,object_name,"
+                "INSERT INTO lakespace_meta.catalog_objects "
+                "(id,catalog_name,database_name,object_name,"
                 "object_type) VALUES ('spoofed','lake','sales','x','table')")
     with pytest.raises(MetadataPermissionDenied):
         async with catalogs.transaction("maintenance") as (_, conn):
-            await conn.execute("DELETE FROM nova_meta.catalog_objects")
+            await conn.execute("DELETE FROM lakespace_meta.catalog_objects")
 
 
 async def test_retiring_a_dropped_catalog_is_fenced_too(catalogs):
@@ -276,7 +277,7 @@ async def test_sync_runs_are_created_once_and_finished_once(catalogs):
                                              "trigger": "manual", "sync_generation": 1})
     with pytest.raises(MetadataIntegrityViolation):
         async with catalogs.transaction("maintenance") as (_, conn):
-            await conn.execute("UPDATE nova_meta.catalog_sync_runs SET status='error' "
+            await conn.execute("UPDATE lakespace_meta.catalog_sync_runs SET status='error' "
                                "WHERE id='run-1'")
     with pytest.raises(MetadataConflict):  # a run names the current generation
         async with catalogs.transaction("maintenance") as (repo, _):
@@ -348,9 +349,9 @@ async def test_credentials_are_ciphertext_and_never_disclosed(catalogs):
         assert await repo.has_credentials("pg_sales", write=True) is True
         assert await repo.read_credentials("pg_sales") == (SECRET_USER, SECRET_PASSWORD)
     stored = await catalogs.admin("SELECT username_enc,password_enc FROM "
-                                  "nova_meta.catalog_connection_credentials")
+                                  "lakespace_meta.catalog_connection_credentials")
     assert all(v.startswith("enc:gAAAAA") and SECRET_PASSWORD not in v for v in stored[0].values())
-    audit = await catalogs.admin("SELECT * FROM nova_meta.audit_log")
+    audit = await catalogs.admin("SELECT * FROM lakespace_meta.audit_log")
     assert audit and all(SECRET_PASSWORD not in str(r) and SECRET_USER not in str(r)
                          and "enc:" not in str(r) for r in audit)
     # Management can see that a write credential exists, never its ciphertext.
@@ -401,7 +402,7 @@ async def test_plaintext_or_orphan_credentials_are_refused_without_echo(catalogs
         with pytest.raises(MetadataIntegrityViolation) as caught:
             async with catalogs.transaction() as (_, conn):
                 await conn.execute(
-                    "INSERT INTO nova_meta.catalog_connection_credentials "
+                    "INSERT INTO lakespace_meta.catalog_connection_credentials "
                     "(connection_name,username_enc,password_enc) VALUES (%s,%s,%s)",
                     (name, value, value))
         assert SECRET_PASSWORD not in f"{caught.value!r} {caught.value}"
@@ -430,9 +431,9 @@ async def test_connection_changes_and_deletion(catalogs):
     async with catalogs.transaction("query") as (repo, _):
         assert await repo.delete_connection("pg_sales") is True
     counts = await catalogs.admin(
-        "SELECT (SELECT count(*) FROM nova_meta.catalog_connections) AS c,"
-        "(SELECT count(*) FROM nova_meta.catalog_connection_credentials) AS r,"
-        "(SELECT count(*) FROM nova_meta.catalog_connection_write_credentials) AS w")
+        "SELECT (SELECT count(*) FROM lakespace_meta.catalog_connections) AS c,"
+        "(SELECT count(*) FROM lakespace_meta.catalog_connection_credentials) AS r,"
+        "(SELECT count(*) FROM lakespace_meta.catalog_connection_write_credentials) AS w")
     assert counts[0] == {"c": 0, "r": 0, "w": 0}
 
 
@@ -469,7 +470,7 @@ async def test_annotations_follow_revision_and_stewardship(catalogs):
     with pytest.raises(MetadataConflict):
         async with catalogs.transaction() as (repo, _):
             await repo.put_annotation(table, "table", {"comment": "stale"}, expected_revision=1)
-    keys = await catalogs.admin("SELECT metadata_key FROM nova_meta.audit_log "
+    keys = await catalogs.admin("SELECT metadata_key FROM lakespace_meta.audit_log "
                                 "WHERE metadata_table='catalog_annotations' ORDER BY recorded_at")
     assert [k["metadata_key"]["fields"] for k in keys] == [["comment"], ["owner"]]
 
@@ -502,7 +503,7 @@ async def test_tags_keep_creator_and_steward_rules(catalogs):
         assert await repo.delete_tag(table, "domain") is False
     async with catalogs.transaction("agent", read_only=True) as (repo, _):
         assert [t["tag_key"] for t in await repo.search_tags(term="GOLD")] == ["tier"]
-    audit = await catalogs.admin("SELECT * FROM nova_meta.audit_log "
+    audit = await catalogs.admin("SELECT * FROM lakespace_meta.audit_log "
                                  "WHERE metadata_table='config_object_tags'")
     assert all("finance" not in str(r) and "gold" not in str(r) for r in audit)
 
@@ -528,7 +529,9 @@ async def test_owner_links_are_replaced_as_one_set(catalogs):
 # ── Workloads, maintenance and import ───────────────────────────────────────
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(catalogs, workload):
     await create_catalog(catalogs)
     if workload not in CATALOG_READERS:
@@ -556,12 +559,12 @@ async def test_workload_privileges(catalogs, workload):
                 await repo.list_objects("lake")
     with pytest.raises(MetadataPermissionDenied):
         async with catalogs.transaction(workload, read_only=True) as (_, conn):
-            await conn.execute("SELECT * FROM nova_meta.config_external_catalogs")
+            await conn.execute("SELECT * FROM lakespace_meta.config_external_catalogs")
 
 
 async def test_maintenance_blocks_writes_but_not_reads(catalogs):
     await create_catalog(catalogs)
-    await catalogs.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await catalogs.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with catalogs.transaction("maintenance") as (repo, _):
             await repo.claim_sync("lake")
@@ -569,40 +572,41 @@ async def test_maintenance_blocks_writes_but_not_reads(catalogs):
         assert await repo.get_catalog("lake")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with catalogs.transaction(read_only=True) as (_, conn):
-            await conn.execute("UPDATE nova_meta.catalog_catalogs SET sync_generation=1")
+            await conn.execute("UPDATE lakespace_meta.catalog_catalogs SET sync_generation=1")
 
 
 async def test_import_runs_only_under_maintenance_and_keeps_legacy_rows(catalogs):
     env = catalogs.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_external_catalogs (id,name,catalog_type) "
+                    "INSERT INTO lakespace_meta.config_external_catalogs (id,name,catalog_type) "
                     "VALUES ('x','x','hive')")
-        await catalogs.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await catalogs.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             await conn.execute(
-                "INSERT INTO nova_meta.catalog_catalogs (name,kind,catalog_type,managed,source,"
+                "INSERT INTO lakespace_meta.catalog_catalogs "
+                "(name,kind,catalog_type,managed,source,"
                 "properties_json,metadata_revision) VALUES ('legacy','external','hive',true,"
                 "'nova','{\"region\":\"eu\"}',4)")
             # Legacy ids are kept as they were, even when not derivable.
             await conn.execute(
-                "INSERT INTO nova_meta.catalog_objects (id,catalog_name,database_name,"
+                "INSERT INTO lakespace_meta.catalog_objects (id,catalog_name,database_name,"
                 "object_name,object_type) VALUES ('legacy-object','legacy','db','t','table'),"
                 "('orphan-object','gone','db','t','table')")
             await conn.execute(
-                "INSERT INTO nova_meta.config_external_catalogs (id,name,catalog_type,"
+                "INSERT INTO lakespace_meta.config_external_catalogs (id,name,catalog_type,"
                 "properties_json) VALUES ('ext-1','old','hive',"
                 "'{\"hive.metastore.password\":\"x\"}')")
             await conn.execute(
-                "INSERT INTO nova_meta.catalog_connection_credentials (connection_name,"
+                "INSERT INTO lakespace_meta.catalog_connection_credentials (connection_name,"
                 "username_enc,password_enc) VALUES ('legacy_conn','enc:legacy','enc:legacy')")
-        await catalogs.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await catalogs.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with catalogs.transaction() as (repo, _):
         legacy = await repo.get_catalog("legacy")
         assert legacy["provenance"] == "imported" and legacy["properties"] == {"region": "eu"}

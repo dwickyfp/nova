@@ -39,7 +39,7 @@ async def test_the_first_admin_is_created_once_and_can_act(store, tmp_path):  # 
     assert row["status"] == "created" and len(row["granted"]) == 4
     # The fresh-install grants on the engine database, in the policy store.
     grants = await store.inspect(
-        "SELECT grantee_role, privilege FROM nova_meta.nova_scope_privileges "
+        "SELECT grantee_role, privilege FROM lakespace_meta.nova_scope_privileges "
         "WHERE scope='database' AND database_name='lake' ORDER BY 1, 2"
     )
     assert grants == [
@@ -53,7 +53,7 @@ async def test_the_first_admin_is_created_once_and_can_act(store, tmp_path):  # 
 
     stored = await store.inspect(
         "SELECT u.must_change_password, u.default_role, r.role_name "
-        "FROM nova_meta.nova_users u JOIN nova_meta.nova_user_roles r USING (user_name) "
+        "FROM lakespace_meta.nova_users u JOIN lakespace_meta.nova_user_roles r USING (user_name) "
         "WHERE u.user_name='nova_admin'"
     )
     assert stored == [{"must_change_password": True, "default_role": "accountadmin",
@@ -71,7 +71,7 @@ async def test_the_first_admin_is_created_once_and_can_act(store, tmp_path):  # 
     assert not (tmp_path / "again").exists()
     with pytest.raises(fa.FirstAdminRefused, match="already held"):
         await fa.create_first_admin("other", tmp_path / "other", transactions(store))
-    count = await store.inspect("SELECT count(*) AS n FROM nova_meta.nova_users")
+    count = await store.inspect("SELECT count(*) AS n FROM lakespace_meta.nova_users")
     assert count == [{"n": 1}]
 
     # The new administrator reads its own row: unlocked, holding accountadmin.
@@ -80,9 +80,9 @@ async def test_the_first_admin_is_created_once_and_can_act(store, tmp_path):  # 
     assert own and not own["locked"] and "accountadmin" in own["roles"]
 
     audited = await store.inspect(
-        "SELECT user_name, active_role FROM nova_meta.audit_log "
+        "SELECT user_name, active_role FROM lakespace_meta.audit_log "
         "WHERE object_type='nova_user' AND action='CREATE_USER' AND object_name='nova_admin'"
     )
     assert audited == [{"user_name": "nova_admin", "active_role": "ACCOUNTADMIN"}]
-    text = json.dumps(await store.inspect("SELECT * FROM nova_meta.audit_log"), default=str)
+    text = json.dumps(await store.inspect("SELECT * FROM lakespace_meta.audit_log"), default=str)
     assert "$argon2" not in text and password not in text

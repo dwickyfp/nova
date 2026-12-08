@@ -62,7 +62,7 @@ class Ontology:
     async def transaction(self, workload="web", *, name="alice", role="ANALYST",
                           read_only=False):
         user = session(name, active=role)
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             context = SecurityContext.from_session(user)
@@ -79,19 +79,19 @@ class Ontology:
     async def importer(self):
         """The migrator acting as owner, as the cutover import does."""
         async with await psycopg.AsyncConnection.connect(
-            self.environment.role_config("nova_meta_migrator").dsn, autocommit=True,
+            self.environment.role_config("lakespace_meta_migrator").dsn, autocommit=True,
         ) as conn, conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             yield conn
 
 
 @pytest_asyncio.fixture
 async def ontology(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Ontology(environment, epoch)
 
@@ -158,7 +158,7 @@ async def test_concurrent_revisions_of_one_record_have_one_winner(ontology):
     assert sum(isinstance(r, Compilation) for r in results) == 1
     assert sum(isinstance(r, MetadataConflict) for r in results) == 1
     rows = await ontology.admin(
-        "SELECT revision,provenance,actor FROM nova_meta.config_ontology_compilations "
+        "SELECT revision,provenance,actor FROM lakespace_meta.config_ontology_compilations "
         "ORDER BY revision")
     assert [(r["revision"], r["provenance"], r["actor"]) for r in rows] == [
         (1, "runtime", "alice"), (2, "runtime", "alice")]
@@ -199,11 +199,11 @@ async def test_revisions_are_immutable(ontology):
     async with ontology.transaction() as (repo, _):
         await repo.save("compilations", compilation())
     for statement in (
-        "UPDATE nova_meta.config_ontology_compilations SET payload='{}'::jsonb",
-        "DELETE FROM nova_meta.config_ontology_compilations",
-        "TRUNCATE nova_meta.config_ontology_compilations",
-        "UPDATE nova_meta.config_ontology_heads SET revision=9",
-        "INSERT INTO nova_meta.config_ontology_heads (kind,id,revision,branches) "
+        "UPDATE lakespace_meta.config_ontology_compilations SET payload='{}'::jsonb",
+        "DELETE FROM lakespace_meta.config_ontology_compilations",
+        "TRUNCATE lakespace_meta.config_ontology_compilations",
+        "UPDATE lakespace_meta.config_ontology_heads SET revision=9",
+        "INSERT INTO lakespace_meta.config_ontology_heads (kind,id,revision,branches) "
         "VALUES ('config_ontology_compilations','x',1,1)",
     ):
         with pytest.raises(MetadataPermissionDenied):
@@ -215,32 +215,32 @@ async def test_revisions_are_immutable(ontology):
         with pytest.raises(MetadataConflict):
             async with ontology.transaction() as (_, conn):
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_ontology_compilations "
+                    "INSERT INTO lakespace_meta.config_ontology_compilations "
                     "(id,revision,operation_id,payload) VALUES ('cmp_1',%s,'op',%s)",
                     (revision, Jsonb(body)))
     with pytest.raises(MetadataIntegrityViolation):
         async with ontology.transaction() as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_ontology_compilations "
+                "INSERT INTO lakespace_meta.config_ontology_compilations "
                 "(id,revision,operation_id,payload) VALUES ('cmp_1',2,'op',%s)",
                 (Jsonb({**payload, "revision": 7}),))
 
 
 async def test_current_reads_heads_and_reports_imported_branches(ontology):
-    await ontology.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await ontology.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with ontology.importer() as conn:
         rows = [("cmp_a", 1, "op-a1", 1), ("cmp_a", 2, "op-a2", 2),
                 ("cmp_b", 1, "op-b1", 1), ("cmp_b", 1, "op-b2", 3)]
         for record_id, revision, operation, version in rows:
             body = compilation(record_id, version).model_dump(mode="json")
             await conn.execute(
-                "INSERT INTO nova_meta.config_ontology_compilations (id,revision,operation_id,"
+                "INSERT INTO lakespace_meta.config_ontology_compilations (id,revision,operation_id,"
                 "actor,active_role,security_context_version,payload,created_at) "
                 "VALUES (%s,%s,%s,'legacy','ANALYST',3,%s,'2026-11-01T00:00:00Z')",
                 (record_id, revision, operation, Jsonb({**body, "revision": revision})))
-    await ontology.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await ontology.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     assert await ontology.admin(
-        "SELECT DISTINCT provenance FROM nova_meta.config_ontology_compilations") == [
+        "SELECT DISTINCT provenance FROM lakespace_meta.config_ontology_compilations") == [
         {"provenance": "imported"}]
     async with ontology.transaction(read_only=True) as (repo, _):
         assert (await repo.latest("compilations", "cmp_a", Compilation)).version == 2
@@ -257,19 +257,19 @@ async def test_current_reads_heads_and_reports_imported_branches(ontology):
         async with ontology.transaction() as (_, conn):
             body = compilation("cmp_b", 9).model_dump(mode="json")
             await conn.execute(
-                "INSERT INTO nova_meta.config_ontology_compilations "
+                "INSERT INTO lakespace_meta.config_ontology_compilations "
                 "(id,revision,operation_id,payload) VALUES ('cmp_b',2,'op',%s)",
                 (Jsonb({**body, "revision": 2}),))
     # Reconciliation appends a resolving revision under maintenance.
-    await ontology.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await ontology.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with ontology.importer() as conn:
         body = compilation("cmp_b", 4).model_dump(mode="json")
         await conn.execute(
-            "INSERT INTO nova_meta.config_ontology_compilations (id,revision,operation_id,"
+            "INSERT INTO lakespace_meta.config_ontology_compilations (id,revision,operation_id,"
             "actor,active_role,security_context_version,payload,created_at) "
             "VALUES ('cmp_b',2,'op-b3','steward','ACCOUNTADMIN',3,%s,clock_timestamp())",
             (Jsonb({**body, "revision": 2}),))
-    await ontology.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await ontology.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with ontology.transaction() as (repo, _):
         assert [c.version for c in await repo.current("compilations", Compilation)] == [2, 4]
         saved = await repo.save("compilations", compilation("cmp_b", 5), expected_revision=2)
@@ -293,7 +293,7 @@ async def test_a_run_reads_only_its_results_through_the_index(ontology):
             ("evr_run_a_0", "FAIL", 2), ("evr_run_a_1", "PASS", 1), ("evr_run_a_2", "PASS", 1)]
         await conn.execute("SET LOCAL enable_seqscan=off")
         cursor = await conn.execute(
-            "EXPLAIN SELECT r.payload FROM nova_meta.config_ontology_eval_results r "
+            "EXPLAIN SELECT r.payload FROM lakespace_meta.config_ontology_eval_results r "
             "WHERE r.run_id=%s", ("run_a",))
         plan = " ".join(row["QUERY PLAN"] for row in await cursor.fetchall())
         assert "config_ontology_eval_results_run" in plan
@@ -367,7 +367,7 @@ async def test_stewardship_is_enforced_by_storage(ontology):
             await repo.save("concepts", concept().model_copy(update={"label": "Sales"}),
                             expected_revision=1)
     audit = await ontology.admin(
-        "SELECT metadata_table,action,user_name,active_role FROM nova_meta.audit_log "
+        "SELECT metadata_table,action,user_name,active_role FROM lakespace_meta.audit_log "
         "WHERE event_type='metadata' AND starts_with(metadata_table,'config_ontology_') "
         "ORDER BY log_id")
     assert [(a["metadata_table"], a["action"], a["user_name"]) for a in audit] == [
@@ -435,7 +435,9 @@ async def test_releases_publish_through_the_current_alias(ontology):
                 expected_revision=1)
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(ontology, workload):
     async with ontology.transaction() as (repo, _):
         await repo.save("compilations", compilation())
@@ -469,7 +471,7 @@ async def test_an_unbound_or_mismatched_actor_is_refused(ontology):
 async def test_maintenance_blocks_writes(ontology):
     async with ontology.transaction() as (repo, _):
         await repo.save("compilations", compilation())
-    await ontology.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await ontology.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with ontology.transaction() as (repo, _):
             await repo.save("compilations", compilation(version=2), expected_revision=1)
@@ -482,25 +484,25 @@ async def test_legacy_import_runs_only_under_maintenance(ontology):
     with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
         async with ontology.importer() as conn:
             await conn.execute(
-                "INSERT INTO nova_meta.config_ontology_compilations (id,revision,operation_id,"
+                "INSERT INTO lakespace_meta.config_ontology_compilations (id,revision,operation_id,"
                 "actor,active_role,security_context_version,payload,created_at) "
                 "VALUES ('cmp_legacy',1,'op',%s,'ANALYST',3,%s,clock_timestamp())",
                 ("legacy", Jsonb(body)))
-    await ontology.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await ontology.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with ontology.importer() as conn:
         # Imported rows keep their actor and time, and skip runtime lifecycle
         # rules: an imported proposal may already be applied.
         imported = proposal(status="APPLIED", reviews=[review("carol")]).model_dump(mode="json")
         await conn.execute(
-            "INSERT INTO nova_meta.config_ontology_proposals (id,revision,operation_id,actor,"
+            "INSERT INTO lakespace_meta.config_ontology_proposals (id,revision,operation_id,actor,"
             "active_role,security_context_version,payload,created_at) "
             "VALUES ('prp_1',1,'op-1','alice','ANALYST',3,%s,'2026-10-01T00:00:00Z')",
             (Jsonb(imported),))
     with pytest.raises(psycopg.errors.InsufficientPrivilege):  # even an import never deletes
         async with ontology.importer() as conn:
-            await conn.execute("DELETE FROM nova_meta.config_ontology_proposals")
-    await ontology.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+            await conn.execute("DELETE FROM lakespace_meta.config_ontology_proposals")
+    await ontology.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     row = (await ontology.admin(
-        "SELECT actor,provenance,created_at FROM nova_meta.config_ontology_proposals"))[0]
+        "SELECT actor,provenance,created_at FROM lakespace_meta.config_ontology_proposals"))[0]
     assert row["actor"] == "alice" and row["provenance"] == "imported"
     assert row["created_at"].isoformat().startswith("2026-10-01")

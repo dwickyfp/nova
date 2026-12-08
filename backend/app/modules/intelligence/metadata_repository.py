@@ -143,7 +143,8 @@ class IntelligenceMetadataRepository:
         """Create a draft view owned by the caller, with its first draft version."""
         await self._bound()
         view = await self._one(
-            "INSERT INTO nova_meta.config_semantic_views (catalog_name,database_name,schema_name,"
+            "INSERT INTO lakespace_meta.config_semantic_views "
+            "(catalog_name,database_name,schema_name,"
             "name,id,owner_name,visibility,status) VALUES (%s,%s,%s,%s,%s,%s,%s,'DRAFT') "
             "RETURNING *",
             (catalog, database, schema, name, view_id, self.actor.principal, visibility),
@@ -155,7 +156,7 @@ class IntelligenceMetadataRepository:
     async def get_view(self, view_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_semantic_views WHERE id=%s", (view_id,),
+            "SELECT * FROM lakespace_meta.config_semantic_views WHERE id=%s", (view_id,),
         )
 
     async def find_view(
@@ -163,7 +164,7 @@ class IntelligenceMetadataRepository:
     ) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_semantic_views WHERE catalog_name=%s "
+            "SELECT * FROM lakespace_meta.config_semantic_views WHERE catalog_name=%s "
             "AND database_name=%s AND schema_name=%s AND name=%s",
             (catalog, database, schema, name),
         )
@@ -172,7 +173,7 @@ class IntelligenceMetadataRepository:
         """Everyone's semantic queries per visible view, last seven days (0095)."""
         await self._bound()
         rows = await self._all(
-            "SELECT view_id,queries_7d FROM nova_meta.semantic_view_query_counts(%s)",
+            "SELECT view_id,queries_7d FROM lakespace_meta.semantic_view_query_counts(%s)",
             ([str(item) for item in view_ids[:500]],),
         )
         return {str(row["view_id"]): int(row["queries_7d"]) for row in rows}
@@ -181,7 +182,7 @@ class IntelligenceMetadataRepository:
         """How many places use each metric of a view, for everyone (0096)."""
         await self._bound()
         rows = await self._all(
-            "SELECT metric_name,places FROM nova_meta.semantic_metric_reference_counts(%s,%s)",
+            "SELECT metric_name,places FROM lakespace_meta.semantic_metric_reference_counts(%s,%s)",
             (view_id, [str(item) for item in metrics[:500]]),
         )
         return {str(row["metric_name"]): int(row["places"]) for row in rows}
@@ -194,7 +195,7 @@ class IntelligenceMetadataRepository:
         out: list[int | None] = []
         for metrics in changed:
             row = await self._one(
-                "SELECT nova_meta.semantic_metric_dashboard_impact(%s,%s) AS dashboards",
+                "SELECT lakespace_meta.semantic_metric_dashboard_impact(%s,%s) AS dashboards",
                 (view_id, [str(item) for item in metrics[:500]]),
             )
             value = row["dashboards"] if row else None
@@ -214,7 +215,7 @@ class IntelligenceMetadataRepository:
             await scope._transaction()
             return await self._all(
                 "SELECT place_kind,place_id,place_name,place_owner,widgets "
-                "FROM nova_meta.semantic_metric_places(%s,%s)", (view_id, metric),
+                "FROM lakespace_meta.semantic_metric_places(%s,%s)", (view_id, metric),
             )
 
     async def list_views(self, *, active_only: bool = False) -> list[dict[str, Any]]:
@@ -222,25 +223,25 @@ class IntelligenceMetadataRepository:
         await self._bound()
         if active_only:
             return await self._all(
-                "SELECT * FROM nova_meta.config_semantic_views WHERE status='ACTIVE' "
+                "SELECT * FROM lakespace_meta.config_semantic_views WHERE status='ACTIVE' "
                 "AND active_version IS NOT NULL ORDER BY name,id", (),
             )
         return await self._all(
-            "SELECT * FROM nova_meta.config_semantic_views WHERE status<>'DEPRECATED' "
+            "SELECT * FROM lakespace_meta.config_semantic_views WHERE status<>'DEPRECATED' "
             "ORDER BY name,id", (),
         )
 
     async def news_views(self) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_semantic_views WHERE news_enabled "
+            "SELECT * FROM lakespace_meta.config_semantic_views WHERE news_enabled "
             "AND status<>'DEPRECATED' ORDER BY name,id", (),
         )
 
     async def get_version(self, view_id: str, version: int) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_semantic_view_versions WHERE view_id=%s "
+            "SELECT * FROM lakespace_meta.config_semantic_view_versions WHERE view_id=%s "
             "AND version=%s", (view_id, version),
         )
 
@@ -248,7 +249,7 @@ class IntelligenceMetadataRepository:
         await self._bound()
         row = await self._one(
             "SELECT coalesce(max(version),0) AS latest FROM "
-            "nova_meta.config_semantic_view_versions WHERE view_id=%s", (view_id,),
+            "lakespace_meta.config_semantic_view_versions WHERE view_id=%s", (view_id,),
         )
         return int(row["latest"]) if row else 0
 
@@ -264,7 +265,7 @@ class IntelligenceMetadataRepository:
         if type(expected_latest) is not int or expected_latest < 0:
             raise ValueError("The latest version read is required")
         row = await self._one(
-            "INSERT INTO nova_meta.config_semantic_view_versions (view_id,version,definition,"
+            "INSERT INTO lakespace_meta.config_semantic_view_versions (view_id,version,definition,"
             "fingerprint,status,change_note,restored_from) "
             "VALUES (%s,%s,%s,%s,'DRAFT',%s,%s) RETURNING *",
             (view_id, expected_latest + 1, Jsonb(definition), fingerprint,
@@ -280,7 +281,7 @@ class IntelligenceMetadataRepository:
         await self._bound()
         status = "VALIDATED" if report.get("valid") is True else "DRAFT"
         return await self._one(
-            "UPDATE nova_meta.config_semantic_view_versions SET validation=%s,status=%s "
+            "UPDATE lakespace_meta.config_semantic_view_versions SET validation=%s,status=%s "
             "WHERE view_id=%s AND version=%s AND status IN ('DRAFT','VALIDATED') RETURNING *",
             (Jsonb(report), status, view_id, version),
         )
@@ -293,11 +294,11 @@ class IntelligenceMetadataRepository:
         await self._bound()
         _positive(expected_revision, "revision")
         await self.connection.execute(
-            "UPDATE nova_meta.config_semantic_view_versions SET status='ACTIVE' "
+            "UPDATE lakespace_meta.config_semantic_view_versions SET status='ACTIVE' "
             "WHERE view_id=%s AND version=%s AND status='VALIDATED'", (view_id, version),
         )
         view = await self._one(
-            "UPDATE nova_meta.config_semantic_views SET active_version=%s,status='ACTIVE',"
+            "UPDATE lakespace_meta.config_semantic_views SET active_version=%s,status='ACTIVE',"
             "metadata_revision=metadata_revision+1 WHERE id=%s AND metadata_revision=%s "
             "AND active_version IS NOT DISTINCT FROM %s RETURNING *",
             (version, view_id, expected_revision, expected_active),
@@ -305,7 +306,7 @@ class IntelligenceMetadataRepository:
         if view is None:
             raise MetadataConflict()
         await self.connection.execute(
-            "UPDATE nova_meta.config_semantic_view_versions SET status='DEPRECATED' "
+            "UPDATE lakespace_meta.config_semantic_view_versions SET status='DEPRECATED' "
             "WHERE view_id=%s AND status='ACTIVE' AND version<>%s", (view_id, version),
         )
         return view
@@ -313,7 +314,8 @@ class IntelligenceMetadataRepository:
     async def deprecate(self, view_id: str, *, expected_revision: int) -> dict[str, Any]:
         await self._bound()
         view = await self._one(
-            "UPDATE nova_meta.config_semantic_views SET status='DEPRECATED',active_version=NULL,"
+            "UPDATE lakespace_meta.config_semantic_views SET "
+            "status='DEPRECATED',active_version=NULL,"
             "metadata_revision=metadata_revision+1 WHERE id=%s AND metadata_revision=%s "
             "RETURNING *", (view_id, _positive(expected_revision, "revision")),
         )
@@ -327,7 +329,7 @@ class IntelligenceMetadataRepository:
     ) -> dict[str, Any]:
         await self._bound()
         view = await self._one(
-            "UPDATE nova_meta.config_semantic_views SET news_enabled=%s,news_config=%s,"
+            "UPDATE lakespace_meta.config_semantic_views SET news_enabled=%s,news_config=%s,"
             "metadata_revision=metadata_revision+1 WHERE id=%s AND metadata_revision=%s "
             "RETURNING *",
             (enabled, Jsonb(config) if config is not None else None, view_id,
@@ -341,13 +343,13 @@ class IntelligenceMetadataRepository:
         """Remove the view, then its versions, in the caller's transaction."""
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.config_semantic_views WHERE id=%s AND metadata_revision=%s",
+            "DELETE FROM lakespace_meta.config_semantic_views WHERE id=%s AND metadata_revision=%s",
             (view_id, _positive(expected_revision, "revision")),
         )
         if cursor.rowcount != 1:
             raise MetadataConflict()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_semantic_view_versions WHERE view_id=%s", (view_id,),
+            "DELETE FROM lakespace_meta.config_semantic_view_versions WHERE view_id=%s", (view_id,),
         )
         return True
 
@@ -355,7 +357,7 @@ class IntelligenceMetadataRepository:
         """Every version of one view, newest first; the service filters what a caller sees."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_semantic_view_versions WHERE view_id=%s "
+            "SELECT * FROM lakespace_meta.config_semantic_view_versions WHERE view_id=%s "
             "ORDER BY version DESC", (view_id,),
         )
 
@@ -367,10 +369,10 @@ class IntelligenceMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT v.id,v.catalog_name,v.database_name,v.schema_name,v.name,s.version,"
-            "s.definition FROM nova_meta.config_semantic_views v "
-            "JOIN nova_meta.config_semantic_view_versions s ON s.view_id=v.id "
+            "s.definition FROM lakespace_meta.config_semantic_views v "
+            "JOIN lakespace_meta.config_semantic_view_versions s ON s.view_id=v.id "
             "AND s.version=coalesce(v.active_version,(SELECT max(l.version) FROM "
-            "nova_meta.config_semantic_view_versions l WHERE l.view_id=v.id)) "
+            "lakespace_meta.config_semantic_view_versions l WHERE l.view_id=v.id)) "
             + ("WHERE v.id=%s " if view_id is not None else "") + "ORDER BY v.id",
             (view_id,) if view_id is not None else (),
         )
@@ -385,12 +387,12 @@ class IntelligenceMetadataRepository:
         table = _table(kind)
         if revision is None:
             rows = await self._all(
-                f"SELECT * FROM nova_meta.{table} WHERE id=%s ORDER BY revision DESC LIMIT 2",
+                f"SELECT * FROM lakespace_meta.{table} WHERE id=%s ORDER BY revision DESC LIMIT 2",
                 (record_id,),
             )
         else:
             rows = await self._all(
-                f"SELECT * FROM nova_meta.{table} WHERE id=%s AND revision=%s LIMIT 2",
+                f"SELECT * FROM lakespace_meta.{table} WHERE id=%s AND revision=%s LIMIT 2",
                 (record_id, revision),
             )
         return _branch_free(rows)
@@ -404,7 +406,7 @@ class IntelligenceMetadataRepository:
         rows = await self._all(
             "SELECT * FROM (SELECT r.*,count(*) OVER (PARTITION BY id,revision) AS branches,"
             "row_number() OVER (PARTITION BY id ORDER BY revision DESC) AS rn "
-            f"FROM nova_meta.{table} r WHERE id>%s) current_records WHERE rn=1 "
+            f"FROM lakespace_meta.{table} r WHERE id>%s) current_records WHERE rn=1 "
             "ORDER BY id LIMIT %s",
             (after, min(max(limit, 1), 101)),
         )
@@ -459,7 +461,7 @@ class IntelligenceMetadataRepository:
         rows = await self._all(
             "SELECT * FROM (SELECT r.*,count(*) OVER (PARTITION BY id,revision) AS branches,"
             "row_number() OVER (PARTITION BY id ORDER BY revision DESC) AS rn "
-            f"FROM nova_meta.{table} r WHERE {' AND '.join(inner) or 'TRUE'}) current_records "
+            f"FROM lakespace_meta.{table} r WHERE {' AND '.join(inner) or 'TRUE'}) current_records "
             f"WHERE rn=1{''.join(' AND ' + item for item in outer)} ORDER BY id LIMIT %s",
             (*inner_params, *outer_params, min(max(int(limit), 1), 20001)),
         )
@@ -501,7 +503,8 @@ class IntelligenceMetadataRepository:
             writer_column = "principal"
         # No RETURNING: a reviewer may append to a record it cannot read back.
         await self.connection.execute(
-            f"INSERT INTO nova_meta.{table} (id,revision,operation_id,{writer_column},active_role,"
+            f"INSERT INTO lakespace_meta.{table} "
+            f"(id,revision,operation_id,{writer_column},active_role,"
             "security_context_version,payload) VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (record_id, record["revision"], operation_id(record), owner.get("principal"),
              owner.get("active_role"), owner.get("security_context_version"), Jsonb(record)),
@@ -512,7 +515,7 @@ class IntelligenceMetadataRepository:
         """A decision named with its owner; the decision service authorizes the reader."""
         await self._bound()
         rows = await self._all(
-            "SELECT payload,revision FROM nova_meta.intelligence_shared_revisions"
+            "SELECT payload,revision FROM lakespace_meta.intelligence_shared_revisions"
             "('decision',%s,%s)", (record_id, owner_name),
         )
         row = _branch_free(rows)
@@ -522,7 +525,7 @@ class IntelligenceMetadataRepository:
         """An action for its reviewer; the review service authorizes before returning it."""
         await self._bound()
         rows = await self._all(
-            "SELECT payload,revision FROM nova_meta.intelligence_shared_revisions"
+            "SELECT payload,revision FROM lakespace_meta.intelligence_shared_revisions"
             "('action_review',%s,NULL)", (record_id,),
         )
         row = _branch_free(rows)
@@ -537,7 +540,8 @@ class IntelligenceMetadataRepository:
             "SELECT payload,branches FROM (SELECT payload,"
             "row_number() OVER (PARTITION BY id ORDER BY revision DESC) AS rn,"
             "count(*) OVER (PARTITION BY id,revision) AS branches "
-            "FROM nova_meta.config_intelligence_editions WHERE principal=%s AND active_role=%s "
+            "FROM lakespace_meta.config_intelligence_editions WHERE principal=%s AND "
+            "active_role=%s "
             "AND security_context_version=%s AND payload->'semantic'->>'view_id'=%s) latest "
             "WHERE rn=1 ORDER BY payload->>'edition_date' DESC LIMIT 1",
             (principal, active_role, security_context_version, view_id),
@@ -555,12 +559,12 @@ class IntelligenceMetadataRepository:
         await self._bound()
         if reaction is None:
             await self.connection.execute(
-                "DELETE FROM nova_meta.config_intelligence_story_feedback "
+                "DELETE FROM lakespace_meta.config_intelligence_story_feedback "
                 "WHERE user_name=%s AND story_id=%s", (self.actor.principal, story_id),
             )
             return
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_intelligence_story_feedback (user_name,story_id,"
+            "INSERT INTO lakespace_meta.config_intelligence_story_feedback (user_name,story_id,"
             "reaction,features) VALUES (%s,%s,%s,%s) ON CONFLICT (user_name,story_id) "
             "DO UPDATE SET reaction=EXCLUDED.reaction,features=EXCLUDED.features",
             (self.actor.principal, story_id, reaction, Jsonb(features or {})),
@@ -571,7 +575,7 @@ class IntelligenceMetadataRepository:
         await self._bound()
         return await self._all(
             "SELECT story_id,reaction,features,updated_at FROM "
-            "nova_meta.config_intelligence_story_feedback WHERE user_name=%s "
+            "lakespace_meta.config_intelligence_story_feedback WHERE user_name=%s "
             "ORDER BY updated_at DESC LIMIT %s",
             (self.actor.principal, min(max(int(limit), 1), 2000)),
         )
@@ -587,7 +591,8 @@ class IntelligenceMetadataRepository:
         stage_values = ",%s" if stage_columns else ""
         stage_params = (Jsonb(definition["stage_source"]),) if stage_columns else ()
         index = await self._one(
-            "INSERT INTO nova_meta.config_ai_search_indexes (name,id,source_relation,key_columns,"
+            "INSERT INTO lakespace_meta.config_ai_search_indexes "
+            "(name,id,source_relation,key_columns,"
             "content_columns,filter_columns,entity_id,model_alias,owner_name,status"
             f"{stage_columns}) "
             f"VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'BUILDING'{stage_values}) RETURNING *",
@@ -603,13 +608,13 @@ class IntelligenceMetadataRepository:
     async def get_index(self, name: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_ai_search_indexes WHERE name=%s", (name,),
+            "SELECT * FROM lakespace_meta.config_ai_search_indexes WHERE name=%s", (name,),
         )
 
     async def get_search_version(self, name: str, version: int) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_ai_search_versions WHERE index_name=%s "
+            "SELECT * FROM lakespace_meta.config_ai_search_versions WHERE index_name=%s "
             "AND version=%s", (name, version),
         )
 
@@ -622,7 +627,7 @@ class IntelligenceMetadataRepository:
         if type(expected_latest) is not int or expected_latest < 0:
             raise ValueError("The latest version read is required")
         row = await self._one(
-            "INSERT INTO nova_meta.config_ai_search_versions (index_name,version,index_id,"
+            "INSERT INTO lakespace_meta.config_ai_search_versions (index_name,version,index_id,"
             "model_id,model_revision,dimensions,metric,build_status) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
             (name, expected_latest + 1, index_id, model.get("model_id"),
@@ -631,7 +636,7 @@ class IntelligenceMetadataRepository:
         )
         assert row is not None
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_ai_search_sync_state (index_name,version,status) "
+            "INSERT INTO lakespace_meta.config_ai_search_sync_state (index_name,version,status) "
             "VALUES (%s,%s,'PENDING')", (name, row["version"]),
         )
         return row
@@ -646,15 +651,15 @@ class IntelligenceMetadataRepository:
             else "status<>'DEPRECATED'"
         )
         return await self._all(
-            f"SELECT * FROM nova_meta.config_ai_search_indexes WHERE {condition} "
+            f"SELECT * FROM lakespace_meta.config_ai_search_indexes WHERE {condition} "
             "ORDER BY name LIMIT %s", (None if limit is None else max(limit, 1),),
         )
 
     async def list_search_versions(self, name: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT v.*,s.files_processed_percent FROM nova_meta.config_ai_search_versions v "
-            "LEFT JOIN nova_meta.config_ai_search_sync_state s "
+            "SELECT v.*,s.files_processed_percent FROM lakespace_meta.config_ai_search_versions v "
+            "LEFT JOIN lakespace_meta.config_ai_search_sync_state s "
             "USING (index_name,version,build_generation) "
             "WHERE v.index_name=%s ORDER BY v.version DESC", (name,),
         )
@@ -663,7 +668,8 @@ class IntelligenceMetadataRepository:
         """The newest version number of an index (0 without versions)."""
         await self._bound()
         row = await self._one(
-            "SELECT coalesce(max(version),0) AS latest FROM nova_meta.config_ai_search_versions "
+            "SELECT coalesce(max(version),0) AS latest FROM "
+            "lakespace_meta.config_ai_search_versions "
             "WHERE index_name=%s", (name,),
         )
         return int(row["latest"]) if row else 0
@@ -673,7 +679,8 @@ class IntelligenceMetadataRepository:
         await self._bound()
         row = await self._one(
             "SELECT extract(epoch FROM v.completed_at-v.created_at)::int AS seconds "
-            "FROM nova_meta.config_ai_search_indexes i JOIN nova_meta.config_ai_search_versions v "
+            "FROM lakespace_meta.config_ai_search_indexes i JOIN "
+            "lakespace_meta.config_ai_search_versions v "
             "ON v.index_name=i.name AND v.index_id=i.id WHERE i.owner_name=%s "
             "AND (i.stage_source - 'schedule') @> %s AND (i.stage_source - 'schedule') <@ %s "
             "AND i.model_alias IS NOT DISTINCT FROM %s "
@@ -686,7 +693,7 @@ class IntelligenceMetadataRepository:
     async def get_sync_state(self, name: str, version: int) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_ai_search_sync_state WHERE index_name=%s "
+            "SELECT * FROM lakespace_meta.config_ai_search_sync_state WHERE index_name=%s "
             "AND version=%s", (name, version),
         )
 
@@ -697,7 +704,7 @@ class IntelligenceMetadataRepository:
         await self._bound()
         _positive(expected_revision, "revision")
         row = await self._one(
-            "UPDATE nova_meta.config_ai_search_indexes SET model_alias=%s,"
+            "UPDATE lakespace_meta.config_ai_search_indexes SET model_alias=%s,"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND metadata_revision=%s "
             "AND status<>'DEPRECATED' RETURNING *", (model_alias, name, expected_revision),
         )
@@ -714,11 +721,11 @@ class IntelligenceMetadataRepository:
         await self._bound()
         _positive(expected_revision, "revision")
         await self.connection.execute(
-            "UPDATE nova_meta.config_ai_search_versions SET build_status='DEPRECATED' "
+            "UPDATE lakespace_meta.config_ai_search_versions SET build_status='DEPRECATED' "
             "WHERE index_name=%s AND build_status='ACTIVE'", (name,),
         )
         row = await self._one(
-            "UPDATE nova_meta.config_ai_search_indexes SET status='DEPRECATED',"
+            "UPDATE lakespace_meta.config_ai_search_indexes SET status='DEPRECATED',"
             "active_version=NULL,metadata_revision=metadata_revision+1 WHERE name=%s "
             "AND metadata_revision=%s AND status<>'DEPRECATED' RETURNING *",
             (name, expected_revision),
@@ -748,9 +755,10 @@ class IntelligenceMetadataRepository:
             parameters += (list(BUILDING), timedelta(seconds=lease_seconds))
         return await self._all(
             "SELECT v.index_name,v.version,v.build_status,v.build_generation FROM "
-            "nova_meta.config_ai_search_versions v JOIN nova_meta.config_ai_search_indexes i "
+            "lakespace_meta.config_ai_search_versions v JOIN "
+            "lakespace_meta.config_ai_search_indexes i "
             "ON i.name=v.index_name AND i.status<>'DEPRECATED' "
-            "LEFT JOIN nova_meta.config_ai_search_sync_state s "
+            "LEFT JOIN lakespace_meta.config_ai_search_sync_state s "
             "ON s.index_name=v.index_name AND s.version=v.version "
             "WHERE v.build_status=ANY(%s)" + lease_filter
             + " ORDER BY v.index_name,v.version LIMIT %s",
@@ -761,7 +769,7 @@ class IntelligenceMetadataRepository:
         """Start (or take over) a build under a new generation; None if not claimable."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_ai_search_versions SET build_status=CASE WHEN "
+            "UPDATE lakespace_meta.config_ai_search_versions SET build_status=CASE WHEN "
             "build_status LIKE 'AUTO\\_%%' THEN 'AUTO_BUILDING' ELSE 'BUILDING' END,"
             "build_generation=build_generation+1 WHERE index_name=%s AND version=%s "
             "AND build_status=ANY(%s) RETURNING build_generation",
@@ -776,10 +784,10 @@ class IntelligenceMetadataRepository:
         """Record progress for the builder holding ``generation`` only."""
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_ai_search_sync_state SET source_rows=%s,indexed_rows=%s,"
+            "UPDATE lakespace_meta.config_ai_search_sync_state SET source_rows=%s,indexed_rows=%s,"
             "files_processed_percent=%s,status='BUILDING',build_generation=%s "
             "WHERE index_name=%s AND version=%s "
-            "AND EXISTS (SELECT 1 FROM nova_meta.config_ai_search_versions v WHERE "
+            "AND EXISTS (SELECT 1 FROM lakespace_meta.config_ai_search_versions v WHERE "
             "v.index_name=%s AND v.version=%s AND v.build_generation=%s "
             "AND v.build_status=ANY(%s)) RETURNING index_name",
             (
@@ -806,12 +814,12 @@ class IntelligenceMetadataRepository:
         _positive(generation, "generation")
         status = "FAILED" if failure_code else "READY"
         state = await self._one(
-            "UPDATE nova_meta.config_ai_search_sync_state SET status=%s,"
+            "UPDATE lakespace_meta.config_ai_search_sync_state SET status=%s,"
             "source_rows=CASE WHEN %s='READY' THEN %s ELSE source_rows END,"
             "indexed_rows=CASE WHEN %s='READY' THEN %s ELSE indexed_rows END,"
             "last_watermark=CASE WHEN %s='READY' THEN %s ELSE last_watermark END,"
             "build_generation=%s WHERE index_name=%s AND version=%s "
-            "AND EXISTS (SELECT 1 FROM nova_meta.config_ai_search_versions v WHERE "
+            "AND EXISTS (SELECT 1 FROM lakespace_meta.config_ai_search_versions v WHERE "
             "v.index_name=%s AND v.version=%s AND v.build_generation=%s "
             "AND v.build_status=ANY(%s)) RETURNING index_name",
             (status, status, indexed_rows, status, indexed_rows, status, watermark, generation,
@@ -820,7 +828,7 @@ class IntelligenceMetadataRepository:
         if state is None:
             return False
         row = await self._one(
-            "UPDATE nova_meta.config_ai_search_versions SET build_status=%s,"
+            "UPDATE lakespace_meta.config_ai_search_versions SET build_status=%s,"
             "indexed_rows=CASE WHEN %s='READY' THEN %s ELSE indexed_rows END,failure_code=%s "
             "WHERE index_name=%s AND version=%s AND build_generation=%s "
             "AND build_status=ANY(%s) RETURNING index_name",
@@ -836,18 +844,18 @@ class IntelligenceMetadataRepository:
         await self._bound()
         _positive(expected_revision, "revision")
         await self.connection.execute(
-            "UPDATE nova_meta.config_ai_search_versions SET build_status='DEPRECATED' "
+            "UPDATE lakespace_meta.config_ai_search_versions SET build_status='DEPRECATED' "
             "WHERE index_name=%s AND build_status='ACTIVE' AND version<>%s", (name, version),
         )
         activated = await self._one(
-            "UPDATE nova_meta.config_ai_search_versions SET build_status='ACTIVE' "
+            "UPDATE lakespace_meta.config_ai_search_versions SET build_status='ACTIVE' "
             "WHERE index_name=%s AND version=%s AND build_status IN ('READY','ACTIVE',"
             "'DEPRECATED') RETURNING version", (name, version),
         )
         if activated is None:
             raise MetadataConflict()
         index = await self._one(
-            "UPDATE nova_meta.config_ai_search_indexes SET active_version=%s,status='ACTIVE',"
+            "UPDATE lakespace_meta.config_ai_search_indexes SET active_version=%s,status='ACTIVE',"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND metadata_revision=%s "
             "RETURNING *", (version, name, expected_revision),
         )
@@ -858,7 +866,7 @@ class IntelligenceMetadataRepository:
     async def log_query(self, entry: dict[str, Any]) -> None:
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.ai_search_query_log (id,index_name,index_version,user_name,"
+            "INSERT INTO lakespace_meta.ai_search_query_log (id,index_name,index_version,user_name,"
             "mode,elapsed_ms,lexical_candidates,semantic_candidates,result_count,status) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (entry["id"], entry["index_name"], entry["index_version"], self.actor.principal,
@@ -870,7 +878,7 @@ class IntelligenceMetadataRepository:
     async def record_evaluation(self, run: dict[str, Any]) -> None:
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.ai_search_eval_runs (id,index_name,index_version,user_name,"
+            "INSERT INTO lakespace_meta.ai_search_eval_runs (id,index_name,index_version,user_name,"
             "mode,query_count,metrics) VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (run["id"], run["index_name"], run["index_version"], self.actor.principal,
              run["mode"], run["query_count"], Jsonb(run["metrics"])),
@@ -882,7 +890,8 @@ class IntelligenceMetadataRepository:
         """Register an active entity owned by the caller; a taken scoped name conflicts."""
         await self._bound()
         row = await self._one(
-            "INSERT INTO nova_meta.config_entities (catalog_name,database_name,schema_name,name,"
+            "INSERT INTO lakespace_meta.config_entities "
+            "(catalog_name,database_name,schema_name,name,"
             "id,description,relation_name,key_columns,owner_name,tags,status,key_types,owner_role) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'ACTIVE',%s,%s) RETURNING *",
             (data["catalog"], data["database"], data["schema"], data["name"], data["id"],
@@ -898,21 +907,22 @@ class IntelligenceMetadataRepository:
         """An active entity; the service still checks the caller's source access."""
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_entities WHERE id=%s AND status='ACTIVE'",
+            "SELECT * FROM lakespace_meta.config_entities WHERE id=%s AND status='ACTIVE'",
             (entity_id,),
         )
 
     async def list_entities(self) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_entities WHERE status='ACTIVE' ORDER BY name,id", (),
+            "SELECT * FROM lakespace_meta.config_entities WHERE status='ACTIVE' ORDER BY "
+            "name,id", (),
         )
 
     async def entity_sources(self, entity_id: str) -> list[str]:
         """The sources that feature views not yet retired bind to one entity (0099)."""
         await self._bound()
         rows = await self._all(
-            "SELECT DISTINCT source_relation FROM nova_meta.config_feature_views "
+            "SELECT DISTINCT source_relation FROM lakespace_meta.config_feature_views "
             "WHERE entity_id=%s AND status<>'DEPRECATED' ORDER BY source_relation", (entity_id,),
         )
         return [str(row["source_relation"]) for row in rows]
@@ -920,7 +930,7 @@ class IntelligenceMetadataRepository:
     async def deprecate_entity(self, entity_id: str, *, expected_revision: int) -> dict[str, Any]:
         await self._bound()
         row = await self._one(
-            "UPDATE nova_meta.config_entities SET status='DEPRECATED',"
+            "UPDATE lakespace_meta.config_entities SET status='DEPRECATED',"
             "metadata_revision=metadata_revision+1 WHERE id=%s AND status='ACTIVE' "
             "AND metadata_revision=%s RETURNING *",
             (entity_id, _positive(expected_revision, "revision")),
@@ -937,7 +947,7 @@ class IntelligenceMetadataRepository:
         """Create a building view owned by the caller, with its first building version."""
         await self._bound()
         view = await self._one(
-            "INSERT INTO nova_meta.config_feature_views (name,id,entity_id,source_relation,"
+            "INSERT INTO lakespace_meta.config_feature_views (name,id,entity_id,source_relation,"
             "entity_keys,event_timestamp,feature_columns,freshness_seconds,ttl_seconds,"
             "owner_name,status,owner_role,schedule) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'BUILDING',%s,%s) RETURNING *",
@@ -957,14 +967,14 @@ class IntelligenceMetadataRepository:
     async def get_feature_view(self, name: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_feature_views WHERE name=%s", (name,),
+            "SELECT * FROM lakespace_meta.config_feature_views WHERE name=%s", (name,),
         )
 
     async def list_feature_views(self) -> list[dict[str, Any]]:
         """Views that are not retired; the service still checks source access."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_feature_views WHERE status<>'DEPRECATED' "
+            "SELECT * FROM lakespace_meta.config_feature_views WHERE status<>'DEPRECATED' "
             "ORDER BY name", (),
         )
 
@@ -972,7 +982,7 @@ class IntelligenceMetadataRepository:
         """Every version of a view, oldest first (DROP removes their engine tables)."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_feature_view_versions WHERE view_name=%s "
+            "SELECT * FROM lakespace_meta.config_feature_view_versions WHERE view_name=%s "
             "ORDER BY version", (name,),
         )
 
@@ -981,14 +991,14 @@ class IntelligenceMetadataRepository:
         await self._bound()
         row = await self._one(
             "SELECT coalesce(max(version),0) AS latest "
-            "FROM nova_meta.config_feature_view_versions WHERE view_name=%s", (name,),
+            "FROM lakespace_meta.config_feature_view_versions WHERE view_name=%s", (name,),
         )
         return int(row["latest"]) if row else 0
 
     async def get_feature_view_version(self, name: str, version: int) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_feature_view_versions WHERE view_name=%s "
+            "SELECT * FROM lakespace_meta.config_feature_view_versions WHERE view_name=%s "
             "AND version=%s", (name, version),
         )
 
@@ -1003,7 +1013,7 @@ class IntelligenceMetadataRepository:
         if trigger not in ("create", "manual", "schedule"):
             raise ValueError("Unknown run trigger")
         row = await self._one(
-            "INSERT INTO nova_meta.config_feature_view_versions (view_name,version,"
+            "INSERT INTO lakespace_meta.config_feature_view_versions (view_name,version,"
             "relation_name,definition,status,run_trigger) "
             "VALUES (%s,%s,%s,%s,'BUILDING',%s) RETURNING *",
             (name, expected_latest + 1, relation_name, Jsonb(definition), trigger),
@@ -1023,13 +1033,14 @@ class IntelligenceMetadataRepository:
         await self._bound()
         if row_count is None:
             row = await self._one(
-                "UPDATE nova_meta.config_feature_view_versions SET status='FAILED',error=%s "
+                "UPDATE lakespace_meta.config_feature_view_versions SET status='FAILED',error=%s "
                 "WHERE view_name=%s AND version=%s AND status='BUILDING' RETURNING version",
                 ((error or "The run failed.")[:500], name, version),
             )
         else:
             row = await self._one(
-                "UPDATE nova_meta.config_feature_view_versions SET status='READY',row_count=%s,"
+                "UPDATE lakespace_meta.config_feature_view_versions SET "
+                "status='READY',row_count=%s,"
                 "column_stats=%s "
                 "WHERE view_name=%s AND version=%s AND status='BUILDING' RETURNING version",
                 (row_count, Jsonb(column_stats) if column_stats else None, name, version),
@@ -1043,7 +1054,7 @@ class IntelligenceMetadataRepository:
         await self._bound()
         _positive(expected_revision, "revision")
         row = await self._one(
-            "UPDATE nova_meta.config_feature_views SET schedule=%s,"
+            "UPDATE lakespace_meta.config_feature_views SET schedule=%s,"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND status<>'DEPRECATED' "
             "AND metadata_revision=%s RETURNING *",
             (Jsonb(schedule) if schedule else None, name, expected_revision),
@@ -1056,8 +1067,8 @@ class IntelligenceMetadataRepository:
         """Every run (version) of every live view since a window, newest first."""
         await self._bound()
         return await self._all(
-            "SELECT version.* FROM nova_meta.config_feature_view_versions version "
-            "JOIN nova_meta.config_feature_views view ON view.name=version.view_name "
+            "SELECT version.* FROM lakespace_meta.config_feature_view_versions version "
+            "JOIN lakespace_meta.config_feature_views view ON view.name=version.view_name "
             "WHERE view.status<>'DEPRECATED' "
             "AND version.created_at>=clock_timestamp()-make_interval(hours=>%s) "
             "ORDER BY version.created_at DESC, version.version DESC", (since_hours,),
@@ -1068,8 +1079,8 @@ class IntelligenceMetadataRepository:
         await self._bound()
         rows = await self._all(
             "SELECT member->>'view_name' AS view_name, max((member->>'version')::int) AS version "
-            "FROM nova_meta.config_feature_groups feature_group "
-            "JOIN nova_meta.config_feature_group_versions version "
+            "FROM lakespace_meta.config_feature_groups feature_group "
+            "JOIN lakespace_meta.config_feature_group_versions version "
             "ON version.group_name=feature_group.name "
             "AND version.version=feature_group.active_version "
             "CROSS JOIN LATERAL jsonb_array_elements(version.members) member "
@@ -1084,18 +1095,18 @@ class IntelligenceMetadataRepository:
         await self._bound()
         _positive(expected_revision, "revision")
         await self.connection.execute(
-            "UPDATE nova_meta.config_feature_view_versions SET status='DEPRECATED' "
+            "UPDATE lakespace_meta.config_feature_view_versions SET status='DEPRECATED' "
             "WHERE view_name=%s AND status='ACTIVE' AND version<>%s", (name, version),
         )
         activated = await self._one(
-            "UPDATE nova_meta.config_feature_view_versions SET status='ACTIVE' "
+            "UPDATE lakespace_meta.config_feature_view_versions SET status='ACTIVE' "
             "WHERE view_name=%s AND version=%s AND status IN ('READY','ACTIVE','DEPRECATED') "
             "RETURNING version", (name, version),
         )
         if activated is None:
             raise MetadataConflict()
         view = await self._one(
-            "UPDATE nova_meta.config_feature_views SET active_version=%s,status='ACTIVE',"
+            "UPDATE lakespace_meta.config_feature_views SET active_version=%s,status='ACTIVE',"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND metadata_revision=%s "
             "RETURNING *", (version, name, expected_revision),
         )
@@ -1107,13 +1118,14 @@ class IntelligenceMetadataRepository:
         """Remove an unpinned view and then its versions; a pinned view is refused."""
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.config_feature_views WHERE name=%s AND metadata_revision=%s",
+            "DELETE FROM lakespace_meta.config_feature_views WHERE name=%s AND "
+            "metadata_revision=%s",
             (name, _positive(expected_revision, "revision")),
         )
         if cursor.rowcount != 1:
             raise MetadataConflict()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_feature_view_versions WHERE view_name=%s", (name,),
+            "DELETE FROM lakespace_meta.config_feature_view_versions WHERE view_name=%s", (name,),
         )
         return True
 
@@ -1125,15 +1137,16 @@ class IntelligenceMetadataRepository:
         """Create a group owned by the caller and activate its first version."""
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_feature_groups (name,id,entity_id,owner_name,status) "
+            "INSERT INTO lakespace_meta.config_feature_groups "
+            "(name,id,entity_id,owner_name,status) "
             "VALUES (%s,%s,%s,%s,'ACTIVE')", (name, group_id, entity_id, self.actor.principal),
         )
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_feature_group_versions (group_name,version,members,"
+            "INSERT INTO lakespace_meta.config_feature_group_versions (group_name,version,members,"
             "status) VALUES (%s,1,%s,'ACTIVE')", (name, Jsonb(members)),
         )
         group = await self._one(
-            "UPDATE nova_meta.config_feature_groups SET active_version=1,"
+            "UPDATE lakespace_meta.config_feature_groups SET active_version=1,"
             "metadata_revision=metadata_revision+1 WHERE name=%s RETURNING *", (name,),
         )
         assert group is not None
@@ -1142,14 +1155,14 @@ class IntelligenceMetadataRepository:
     async def get_feature_group(self, name: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_feature_groups WHERE name=%s", (name,),
+            "SELECT * FROM lakespace_meta.config_feature_groups WHERE name=%s", (name,),
         )
 
     async def list_feature_groups(self) -> list[dict[str, Any]]:
         """Groups that are not retired; the service still checks member access."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_feature_groups WHERE status<>'DEPRECATED' "
+            "SELECT * FROM lakespace_meta.config_feature_groups WHERE status<>'DEPRECATED' "
             "ORDER BY name", (),
         )
 
@@ -1157,14 +1170,14 @@ class IntelligenceMetadataRepository:
         await self._bound()
         row = await self._one(
             "SELECT coalesce(max(version),0) AS latest "
-            "FROM nova_meta.config_feature_group_versions WHERE group_name=%s", (name,),
+            "FROM lakespace_meta.config_feature_group_versions WHERE group_name=%s", (name,),
         )
         return int(row["latest"]) if row else 0
 
     async def get_feature_group_version(self, name: str, version: int) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_feature_group_versions WHERE group_name=%s "
+            "SELECT * FROM lakespace_meta.config_feature_group_versions WHERE group_name=%s "
             "AND version=%s", (name, version),
         )
 
@@ -1175,7 +1188,7 @@ class IntelligenceMetadataRepository:
         if type(expected_latest) is not int or expected_latest < 0:
             raise ValueError("The latest version read is required")
         row = await self._one(
-            "INSERT INTO nova_meta.config_feature_group_versions (group_name,version,members,"
+            "INSERT INTO lakespace_meta.config_feature_group_versions (group_name,version,members,"
             "status) VALUES (%s,%s,%s,'DRAFT') RETURNING *",
             (name, expected_latest + 1, Jsonb(members)),
         )
@@ -1188,17 +1201,17 @@ class IntelligenceMetadataRepository:
         await self._bound()
         _positive(expected_revision, "revision")
         await self.connection.execute(
-            "UPDATE nova_meta.config_feature_group_versions SET status='DEPRECATED' "
+            "UPDATE lakespace_meta.config_feature_group_versions SET status='DEPRECATED' "
             "WHERE group_name=%s AND status='ACTIVE' AND version<>%s", (name, version),
         )
         activated = await self._one(
-            "UPDATE nova_meta.config_feature_group_versions SET status='ACTIVE' "
+            "UPDATE lakespace_meta.config_feature_group_versions SET status='ACTIVE' "
             "WHERE group_name=%s AND version=%s RETURNING version", (name, version),
         )
         if activated is None:
             raise MetadataConflict()
         group = await self._one(
-            "UPDATE nova_meta.config_feature_groups SET active_version=%s,status='ACTIVE',"
+            "UPDATE lakespace_meta.config_feature_groups SET active_version=%s,status='ACTIVE',"
             "metadata_revision=metadata_revision+1 WHERE name=%s AND metadata_revision=%s "
             "RETURNING *", (version, name, expected_revision),
         )
@@ -1209,13 +1222,14 @@ class IntelligenceMetadataRepository:
     async def drop_feature_group(self, name: str, *, expected_revision: int) -> bool:
         await self._bound()
         cursor = await self.connection.execute(
-            "DELETE FROM nova_meta.config_feature_groups WHERE name=%s AND metadata_revision=%s",
+            "DELETE FROM lakespace_meta.config_feature_groups WHERE name=%s AND "
+            "metadata_revision=%s",
             (name, _positive(expected_revision, "revision")),
         )
         if cursor.rowcount != 1:
             raise MetadataConflict()
         await self.connection.execute(
-            "DELETE FROM nova_meta.config_feature_group_versions WHERE group_name=%s", (name,),
+            "DELETE FROM lakespace_meta.config_feature_group_versions WHERE group_name=%s", (name,),
         )
         return True
 
@@ -1224,7 +1238,7 @@ class IntelligenceMetadataRepository:
     async def record_training_set(self, data: dict[str, Any]) -> None:
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_feature_training_sets (id,group_name,group_version,"
+            "INSERT INTO lakespace_meta.config_feature_training_sets (id,group_name,group_version,"
             "label_relation,generated_sql,lineage,owner_name) VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (data["id"], data["group_name"], data["group_version"], data["label_relation"],
              data["generated_sql"], Jsonb(data["lineage"]), self.actor.principal),
@@ -1233,7 +1247,7 @@ class IntelligenceMetadataRepository:
     async def get_training_set(self, training_set_id: str) -> dict[str, Any] | None:
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_feature_training_sets WHERE id=%s",
+            "SELECT * FROM lakespace_meta.config_feature_training_sets WHERE id=%s",
             (training_set_id,),
         )
 
@@ -1243,7 +1257,7 @@ class IntelligenceMetadataRepository:
         """The caller's oldest training set of a group over one label relation."""
         await self._bound()
         return await self._one(
-            "SELECT * FROM nova_meta.config_feature_training_sets WHERE owner_name=%s "
+            "SELECT * FROM lakespace_meta.config_feature_training_sets WHERE owner_name=%s "
             "AND group_name=%s AND label_relation=%s ORDER BY created_at,id LIMIT 1",
             (self.actor.principal, group_name, label_relation),
         )
@@ -1252,7 +1266,7 @@ class IntelligenceMetadataRepository:
         """Record which model version was trained from the caller's training set."""
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.config_feature_ml_links (id,model_id,model_version,"
+            "INSERT INTO lakespace_meta.config_feature_ml_links (id,model_id,model_version,"
             "training_set_id,group_name,group_version,lineage) VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (data["id"], data["model_id"], data["model_version"], data["training_set_id"],
              data["group_name"], data["group_version"], Jsonb(data["lineage"])),
@@ -1264,7 +1278,7 @@ class IntelligenceMetadataRepository:
         await self._bound()
         return await self._one(
             "SELECT link.group_name,link.group_version,link.lineage "
-            "FROM nova_meta.config_feature_ml_links link JOIN nova_meta.ml_models m "
+            "FROM lakespace_meta.config_feature_ml_links link JOIN lakespace_meta.ml_models m "
             "ON m.model_id=link.model_id AND link.created_by=m.created_by "
             "WHERE m.created_by=%s AND m.tenant_name=%s AND link.model_id=%s "
             "AND link.model_version=%s ORDER BY link.created_at DESC,link.id LIMIT 1",
@@ -1280,8 +1294,8 @@ class IntelligenceMetadataRepository:
         await self._bound()
         rows = await self._all(
             "SELECT member->>'view_name' AS view_name, count(DISTINCT link.model_id) AS models "
-            "FROM nova_meta.config_feature_ml_links link "
-            "JOIN nova_meta.config_feature_group_versions version "
+            "FROM lakespace_meta.config_feature_ml_links link "
+            "JOIN lakespace_meta.config_feature_group_versions version "
             "ON version.group_name=link.group_name AND version.version=link.group_version "
             "CROSS JOIN LATERAL jsonb_array_elements(version.members) member "
             "GROUP BY 1", (),
@@ -1293,8 +1307,8 @@ class IntelligenceMetadataRepository:
         await self._bound()
         rows = await self._all(
             "SELECT feature_group.entity_id, count(DISTINCT link.model_id) AS models "
-            "FROM nova_meta.config_feature_ml_links link "
-            "JOIN nova_meta.config_feature_groups feature_group "
+            "FROM lakespace_meta.config_feature_ml_links link "
+            "JOIN lakespace_meta.config_feature_groups feature_group "
             "ON feature_group.name=link.group_name GROUP BY 1", (),
         )
         return {str(row["entity_id"]): int(row["models"]) for row in rows}
@@ -1302,7 +1316,7 @@ class IntelligenceMetadataRepository:
     async def model_links(self, training_set_id: str) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_feature_ml_links WHERE training_set_id=%s "
+            "SELECT * FROM lakespace_meta.config_feature_ml_links WHERE training_set_id=%s "
             "ORDER BY created_at,id", (training_set_id,),
         )
 
@@ -1312,13 +1326,13 @@ class IntelligenceMetadataRepository:
         """Every legacy model, for the one-time Semantic View migration."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_semantic_models ORDER BY semantic_model_id", (),
+            "SELECT * FROM lakespace_meta.config_semantic_models ORDER BY semantic_model_id", (),
         )
 
     async def legacy_verified_queries(self) -> list[dict[str, Any]]:
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.config_semantic_verified_queries "
+            "SELECT * FROM lakespace_meta.config_semantic_verified_queries "
             "ORDER BY verified_query_id", (),
         )
 
@@ -1328,7 +1342,7 @@ class IntelligenceMetadataRepository:
         """Append the caller's redacted query shape; count a verified query's use."""
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.audit_semantic_query_usage (usage_id,owner_name,"
+            "INSERT INTO lakespace_meta.audit_semantic_query_usage (usage_id,owner_name,"
             "semantic_model_id,model_fingerprint,metric_names,dimension_names,filter_shape,"
             "time_grain,execution_latency_ms,scan_bytes,succeeded,active_role,"
             "security_context_version,semantic_version,asked_via,asked_via_id) "
@@ -1343,7 +1357,8 @@ class IntelligenceMetadataRepository:
         )
         if verified_query_id:
             await self.connection.execute(
-                "UPDATE nova_meta.config_semantic_verified_queries SET usage_count=usage_count+1,"
+                "UPDATE lakespace_meta.config_semantic_verified_queries SET "
+                "usage_count=usage_count+1,"
                 "success_count=success_count+%s WHERE verified_query_id=%s AND owner_name=%s",
                 (1 if usage["succeeded"] else 0, verified_query_id, self.actor.principal),
             )
@@ -1355,7 +1370,7 @@ class IntelligenceMetadataRepository:
         """The caller's own usage for one model version, newest first."""
         await self._bound()
         return await self._all(
-            "SELECT * FROM nova_meta.audit_semantic_query_usage WHERE owner_name=%s "
+            "SELECT * FROM lakespace_meta.audit_semantic_query_usage WHERE owner_name=%s "
             "AND active_role=%s AND security_context_version=%s AND semantic_model_id=%s "
             "AND model_fingerprint=%s AND semantic_version=%s "
             "ORDER BY created_at DESC,usage_id DESC LIMIT %s",
@@ -1371,7 +1386,7 @@ class IntelligenceMetadataRepository:
         if not semantic_model_ids:
             return []
         return await self._all(
-            "SELECT * FROM nova_meta.audit_semantic_query_usage WHERE owner_name=%s "
+            "SELECT * FROM lakespace_meta.audit_semantic_query_usage WHERE owner_name=%s "
             "AND active_role=%s AND security_context_version=%s "
             "AND semantic_model_id=ANY(%s) "
             "ORDER BY created_at DESC,usage_id DESC LIMIT %s",

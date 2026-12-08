@@ -4,7 +4,7 @@
 > ([Architecture 17](../../arch-17-superset.md)). The Superset rows below record
 > the port as it was made; they are not a current runtime owner.
 
-Revision 0024 prepares the 14 remaining small control tables in `nova_meta`:
+Revision 0024 prepares the 14 remaining small control tables in `lakespace_meta`:
 
 | Domain | Tables | Repository |
 | --- | --- | --- |

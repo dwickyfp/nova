@@ -32,7 +32,7 @@ async def _seed(admin):
     for table, row_id, payload in (("query_autopilot_evidence", "ev-1", _OLD_EVIDENCE),
                                    ("query_autopilot_enrollments", "en-1", _OLD_ENROLLMENT)):
         await admin.execute(
-            f"INSERT INTO nova_meta.{table} (id,family_id,cohort_id,version,state,payload,"
+            f"INSERT INTO lakespace_meta.{table} (id,family_id,cohort_id,version,state,payload,"
             "created_at,updated_at) VALUES (%s,'f','c',1,'ACTIVE',%s,now(),now())",
             (row_id, json.dumps(payload)))
     await admin.execute("SET session_replication_role=origin")
@@ -43,7 +43,7 @@ async def _payloads(admin):
     for table, row_id in (("query_autopilot_evidence", "ev-1"),
                           ("query_autopilot_enrollments", "en-1")):
         cursor = await admin.execute(
-            f"SELECT payload,version FROM nova_meta.{table} WHERE id=%s", (row_id,))
+            f"SELECT payload,version FROM lakespace_meta.{table} WHERE id=%s", (row_id,))
         row = await cursor.fetchone()
         found[row_id] = (row["payload"], row["version"])
     return found
@@ -53,7 +53,7 @@ async def test_the_names_are_renamed_and_the_migration_reverses(environment, tmp
     (tmp_path / "before").mkdir()
     (tmp_path / "after").mkdir()
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40,
                   directory=_directory(tmp_path / "before", MIGRATION - 1))
     await _seed(environment.admin)

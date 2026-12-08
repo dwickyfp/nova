@@ -43,7 +43,7 @@ class MonitoringRepository:
         async with metadata_transaction(actor, read_only=True) as scope:
             if actor.active_role == "OPS_ADMIN":
                 cursor = await scope.connection.execute(
-                    "SELECT * FROM nova_meta.operations_assistant_usage(%s,%s,%s)",
+                    "SELECT * FROM lakespace_meta.operations_assistant_usage(%s,%s,%s)",
                     (start, end, limit),
                 )
                 return list(await cursor.fetchall())
@@ -51,8 +51,8 @@ class MonitoringRepository:
                 "SELECT m.message_id,m.created_at,m.user_name,m.model_name,m.prompt_tokens,"
                 "m.completion_tokens,m.total_tokens,t.workspace_file_id,m.agent_id,"
                 "m.security_context->>'active_role' AS active_role "
-                "FROM nova_meta.config_assistant_messages m "
-                "LEFT JOIN nova_meta.config_assistant_threads t "
+                "FROM lakespace_meta.config_assistant_messages m "
+                "LEFT JOIN lakespace_meta.config_assistant_threads t "
                 "ON t.thread_id=m.thread_id AND t.user_name=m.user_name "
                 "WHERE m.role='assistant' AND (m.agent_id IS NULL "
                 "OR m.agent_id NOT IN ('__smart__', '__auto__')) "
@@ -72,7 +72,7 @@ class MonitoringRepository:
             cursor = await scope.connection.execute(
                 "SELECT log_id,event_time,user_name,object_name,status,duration_ms,"
                 "engine_query_ids->>0 AS query_id "
-                "FROM nova_meta.audit_log WHERE event_type='AI_FUNCTION' "
+                "FROM lakespace_meta.audit_log WHERE event_type='AI_FUNCTION' "
                 "AND event_time>=%s AND event_time<%s "
                 "ORDER BY event_time DESC,log_id DESC LIMIT %s",
                 (start, end, limit),

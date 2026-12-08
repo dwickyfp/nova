@@ -225,7 +225,7 @@ class MetadataDatabase:
                 cursor = await conn.execute(
                     "SELECT pg_has_role(current_user, n.nspowner, 'MEMBER') "
                     "OR has_schema_privilege(current_user, n.oid, 'CREATE') AS owns_schema "
-                    "FROM pg_catalog.pg_namespace n WHERE n.nspname = 'nova_meta'"
+                    "FROM pg_catalog.pg_namespace n WHERE n.nspname = 'lakespace_meta'"
                 )
                 owner = await cursor.fetchone()
                 if not owner or owner["owns_schema"]:
@@ -233,7 +233,7 @@ class MetadataDatabase:
                 cursor = await conn.execute(
                     "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c "
                     "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = 'nova_meta' "
+                    "WHERE n.nspname = 'lakespace_meta' "
                     "AND pg_has_role(current_user, c.relowner, 'MEMBER')) "
                     "OR EXISTS(SELECT 1 FROM pg_catalog.pg_database "
                     "WHERE datname = current_database() "
@@ -243,14 +243,14 @@ class MetadataDatabase:
                 if not ownership or ownership["owns_objects"]:
                     raise MetadataSchemaMismatch()
                 cursor = await conn.execute(
-                    "SELECT version, name, checksum FROM nova_meta.schema_migrations "
+                    "SELECT version, name, checksum FROM lakespace_meta.schema_migrations "
                     "ORDER BY version"
                 )
                 applied = await cursor.fetchall()
                 if verify_applied_migrations(migrations, applied) != schema_version:
                     raise MetadataSchemaMismatch()
                 cursor = await conn.execute(
-                    "SELECT schema_version, metadata_epoch FROM nova_meta.deployment_state "
+                    "SELECT schema_version, metadata_epoch FROM lakespace_meta.deployment_state "
                     "WHERE singleton = TRUE"
                 )
                 state = await cursor.fetchone()
@@ -295,7 +295,7 @@ class MetadataDatabase:
             ):
                 cursor = await conn.execute(
                     "SELECT schema_version, metadata_epoch, maintenance "
-                    "FROM nova_meta.deployment_state WHERE singleton = TRUE"
+                    "FROM lakespace_meta.deployment_state WHERE singleton = TRUE"
                 )
                 state = await cursor.fetchone()
         except (TimeoutError, PoolTimeout, psycopg.errors.QueryCanceled) as exc:
@@ -370,7 +370,7 @@ class MetadataDatabase:
                 )
                 cursor = await conn.execute(
                     "SELECT schema_version, metadata_epoch, maintenance "
-                    "FROM nova_meta.deployment_state WHERE singleton = TRUE"
+                    "FROM lakespace_meta.deployment_state WHERE singleton = TRUE"
                 )
                 state = await cursor.fetchone()
                 if (

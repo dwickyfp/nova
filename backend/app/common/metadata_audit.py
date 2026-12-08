@@ -145,7 +145,7 @@ class AuditRepository:
         if not isinstance(identity, AuditIdentity):
             raise ValueError("Invalid audit identity")
         cursor = await self._connection.execute(
-            "SELECT * FROM nova_meta.audit_log WHERE event_time=%s AND record_id=%s",
+            "SELECT * FROM lakespace_meta.audit_log WHERE event_time=%s AND record_id=%s",
             (identity.event_time, identity.record_id),
         )
         return await cursor.fetchone()
@@ -164,7 +164,7 @@ class AuditRepository:
         ]
         async with self._connection.transaction():
             cursor = await self._connection.execute(
-                "INSERT INTO nova_meta.audit_log (event_time,record_id,"
+                "INSERT INTO lakespace_meta.audit_log (event_time,record_id,"
                 + ",".join(_EVENT_COLUMNS)
                 + ") VALUES ("
                 + ",".join(["%s"] * (2 + len(_EVENT_COLUMNS)))
@@ -397,8 +397,9 @@ class AuditReader:
 
     async def count(self, selection: AuditFilter) -> int:
         where, params = selection.where()
-        rows = await self._fetch(f"SELECT count(*) AS total FROM nova_meta.audit_log WHERE {where}",
-                                 params)
+        rows = await self._fetch(
+            f"SELECT count(*) AS total FROM lakespace_meta.audit_log WHERE {where}", params,
+        )
         return int(rows[0]["total"]) if rows else 0
 
     async def events(
@@ -418,7 +419,7 @@ class AuditReader:
         where, params = selection.where()
         order = "DESC" if newest_first else "ASC"
         return await self._fetch(
-            f"SELECT {','.join(columns)} FROM nova_meta.audit_log WHERE {where} "
+            f"SELECT {','.join(columns)} FROM lakespace_meta.audit_log WHERE {where} "
             f"ORDER BY event_time {order},log_id {order} LIMIT %s OFFSET %s",
             [*params, limit, offset],
         )
@@ -434,9 +435,9 @@ class AuditReader:
             "object_type,object_name,action,sql_text,status,duration_ms,rows_affected,session_id,"
             "database_name,schema_name,file_id,execution_purpose,ranger_policy_ids,client_category,deny_reason,"
             "change_summary,"
-            "(SELECT name FROM nova_meta.config_workspace_entries entry "
+            "(SELECT name FROM lakespace_meta.config_workspace_entries entry "
             "WHERE entry.id=a.file_id AND NOT entry.is_deleted) AS file_name,"
-            f"{_AUDIT_RESULT} AS result FROM nova_meta.audit_log a WHERE {where} "
+            f"{_AUDIT_RESULT} AS result FROM lakespace_meta.audit_log a WHERE {where} "
             "ORDER BY event_time DESC,log_id DESC LIMIT %s OFFSET %s", [*params, limit, offset],
         )
 
@@ -444,7 +445,7 @@ class AuditReader:
         where, params = selection.where()
         return await self._fetch(
             "SELECT user_name,CASE WHEN bool_and(principal_type='USER') THEN 'USER' ELSE 'SERVICE' "
-            "END AS principal_type,count(*) AS count FROM nova_meta.audit_log "
+            "END AS principal_type,count(*) AS count FROM lakespace_meta.audit_log "
             f"WHERE {where} AND user_name IS NOT NULL GROUP BY user_name "
             "ORDER BY principal_type,user_name", params,
         )
@@ -457,7 +458,7 @@ class AuditReader:
             "count(*) FILTER (WHERE status='ERROR') AS error_count, "
             "count(*) FILTER (WHERE status='SUCCESS') AS success_count, "
             "count(*) FILTER (WHERE status IS DISTINCT FROM 'ERROR') AS non_error_count "
-            f"FROM nova_meta.audit_log WHERE {where}",
+            f"FROM lakespace_meta.audit_log WHERE {where}",
             params,
         )
         return dict(rows[0])
@@ -474,7 +475,7 @@ class AuditReader:
             "coalesce(avg(coalesce(duration_ms,0)),0)::float8 AS avg_duration_ms, "
             "coalesce(sum(coalesce(rows_affected,0)),0)::bigint AS total_rows, "
             "count(*) FILTER (WHERE status='ERROR') AS error_count "
-            f"FROM nova_meta.audit_log WHERE {where} GROUP BY period ORDER BY period",
+            f"FROM lakespace_meta.audit_log WHERE {where} GROUP BY period ORDER BY period",
             params,
         )
 
@@ -482,7 +483,7 @@ class AuditReader:
         if kind not in {"role", "user"}:
             raise ValueError("Unsupported directory object")
         rows = await self._fetch(
-            "SELECT event_time,user_name,lower(action) AS action FROM nova_meta.audit_log "
+            "SELECT event_time,user_name,lower(action) AS action FROM lakespace_meta.audit_log "
             "WHERE event_type='security_admin' AND status='SUCCESS' AND lower(object_type)=%s "
             "AND object_name=%s AND lower(action)=ANY(%s) "
             "ORDER BY event_time DESC,log_id DESC LIMIT 1",
@@ -493,7 +494,7 @@ class AuditReader:
     async def recent_activity(self, username: str, created_at: datetime) -> list[dict[str, Any]]:
         return await self._fetch(
             "WITH recent AS (SELECT event_time,event_type,database_name,active_role,object_name "
-            "FROM nova_meta.audit_log WHERE user_name=%s AND status='SUCCESS' "
+            "FROM lakespace_meta.audit_log WHERE user_name=%s AND status='SUCCESS' "
             "AND event_time>=greatest(%s,now()-interval '30 days') "
             "AND (event_type IN ('login','query') OR "
             "(event_type='viz' AND action='VIEW_DASHBOARD'))) "
@@ -505,7 +506,7 @@ class AuditReader:
             "coalesce(' as '||nullif(active_role,'PUBLIC'),'') "
             "FROM recent WHERE event_type='login' UNION ALL SELECT event_time, "
             "'Viewed dashboard'||coalesce(' '||(SELECT v.definition->>'title' "
-            "FROM nova_meta.viz_revisions v WHERE v.resource_id::text=r.object_name "
+            "FROM lakespace_meta.viz_revisions v WHERE v.resource_id::text=r.object_name "
             "ORDER BY revision DESC LIMIT 1),'') FROM recent r WHERE event_type='viz') activity "
             "ORDER BY event_time DESC LIMIT 3", [username, created_at],
         )
@@ -516,7 +517,7 @@ class AuditReader:
         rows = await self._fetch(
             "SELECT DISTINCT ON (object_name) object_name,action,user_name,event_time,"
             "membership_host "
-            "FROM nova_meta.audit_log WHERE event_type='security_admin' "
+            "FROM lakespace_meta.audit_log WHERE event_type='security_admin' "
             "AND object_type='ROLE_MEMBERSHIP' AND status='SUCCESS' "
             "AND action IN ('GRANT_ROLE','REVOKE_ROLE') AND object_name=ANY(%s) "
             "AND (membership_host=%s OR membership_host IS NULL) "
@@ -532,7 +533,7 @@ class AuditReader:
         """The newest matching event time per user."""
         where, params = selection.where()
         rows = await self._fetch(
-            "SELECT user_name, max(event_time) AS latest FROM nova_meta.audit_log "
+            "SELECT user_name, max(event_time) AS latest FROM lakespace_meta.audit_log "
             f"WHERE {where} AND user_name IS NOT NULL GROUP BY user_name",
             params,
         )

@@ -107,7 +107,7 @@ class AIConfigurationService:
         async def retire() -> dict[str, Any] | None:
             while True:
                 cursor = await self._connection.execute(
-                    "SELECT id,metadata_revision FROM nova_meta.config_model_aliases "
+                    "SELECT id,metadata_revision FROM lakespace_meta.config_model_aliases "
                     "WHERE provider_id=%s AND NOT is_deleted ORDER BY id LIMIT 1",
                     (identity,),
                 )

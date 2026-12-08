@@ -11,7 +11,7 @@ import pytest_asyncio
 from app.common.preferences import PreferenceChange
 from app.core.metadata_db import MetadataPermissionDenied, MetadataSchemaMismatch
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_workspace_files import Files
 from tests.integration.test_metadata_workspace_people import _Preferences
@@ -25,10 +25,10 @@ PINS = '{"items":[{"kind":"dashboard","id":"d1"}]}'
 @pytest_asyncio.fixture
 async def files(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Files(environment, epoch)
 
@@ -70,11 +70,11 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
     fixture = Files(environment, epoch)
     async with fixture.transaction(session(), repository=_Preferences) as (prefs, _):
         await prefs.change("workspace-alice", {"home.pins": PreferenceChange(0, PINS)})
@@ -85,24 +85,24 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
 
     with pytest.raises(MetadataSchemaMismatch):
         await revert(migrator, version=83, directory=tmp_path)  # not in maintenance
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
     for version in range(latest, 83, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     assert (await revert(migrator, version=83, directory=tmp_path)).schema_version == 82
     assert await inspect(
-        "SELECT nova_meta.preference_is_personal('home.pins') AS pins,"
-        "nova_meta.preference_is_personal('home.layout') AS layout,"
-        "nova_meta.preference_is_personal('workspace.pinned_tabs') AS tabs") == [
+        "SELECT lakespace_meta.preference_is_personal('home.pins') AS pins,"
+        "lakespace_meta.preference_is_personal('home.layout') AS layout,"
+        "lakespace_meta.preference_is_personal('workspace.pinned_tabs') AS tabs") == [
         {"pins": False, "layout": False, "tabs": True}]
     # The stored pin is kept, out of reach of runtime identities until reapplied.
     assert await inspect(
-        "SELECT pref_value FROM nova_meta.config_user_preferences "
+        "SELECT pref_value FROM lakespace_meta.config_user_preferences "
         "WHERE user_name='workspace-alice' AND pref_key='home.pins'") == [{"pref_value": PINS}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
         == tuple(range(83, latest + 1))
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with fixture.transaction(session(), repository=_Preferences) as (prefs, _):
         assert (await prefs.read("workspace-alice", ["home.pins"]))["home.pins"].value == PINS
 
@@ -110,11 +110,11 @@ async def test_the_migration_reverts_in_maintenance_keeping_rows_and_reapplies(
 def test_the_reversal_restores_the_0068_allowlist():
     [migration] = [m for m in load_migrations() if m.name.startswith("0083_")]
     [previous] = [m for m in load_migrations() if m.name.startswith("0081_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
 
     def allowlist(sql: str) -> str:
         match = re.search(
-            r"FUNCTION nova_meta\.preference_is_personal\(key text\).*?\$body\$(.*?)\$body\$",
+            r"FUNCTION lakespace_meta\.preference_is_personal\(key text\).*?\$body\$(.*?)\$body\$",
             sql, re.S)
         assert match
         return match[1]

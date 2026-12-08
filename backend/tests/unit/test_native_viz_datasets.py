@@ -1009,7 +1009,10 @@ REFUSED = (LakeSpaceException, HTTPException)
 @starrocks_dataset_path
 @pytest.mark.parametrize("claim", [
     # A service or metadata login name with no LakeSpace sign-in session.
-    {"username": "nova_meta_web", "session_id": "nova_meta_web", "active_role": "NOVA_SERVICE"},
+    {
+        "username": "lakespace_meta_web", "session_id": "lakespace_meta_web",
+        "active_role": "NOVA_SERVICE",
+    },
     {"username": "root", "session_id": "root-login", "active_role": "ACCOUNTADMIN"},
     # A forged scheduled-task session with no impersonated engine connection.
     {"username": "nova_task", "session_id": "task:forged", "active_role": "PUBLIC"},
@@ -1031,7 +1034,7 @@ async def test_service_or_metadata_identity_cannot_query_dataset_rows(
 @starrocks_dataset_path
 @pytest.mark.parametrize("claim", [
     {"username": "root", "active_role": "ACCOUNTADMIN", "assigned_roles": ["ACCOUNTADMIN"]},
-    {"username": "nova_meta_web", "active_role": "ANALYST", "assigned_roles": ["ANALYST"]},
+    {"username": "lakespace_meta_web", "active_role": "ANALYST", "assigned_roles": ["ANALYST"]},
     {"username": "alice", "active_role": "ANALYST", "assigned_roles": ["ANALYST"],
      "security_context_version": 4},
 ])

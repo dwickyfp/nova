@@ -1,7 +1,7 @@
 # Intelligence metadata port
 
 Revisions 0022 and 0025 prepare all 36 tables owned by `intelligence` in
-`nova_meta`, with `IntelligenceMetadataRepository`
+`lakespace_meta`, with `IntelligenceMetadataRepository`
 (`backend/app/modules/intelligence/metadata_repository.py`) as the prepared
 replacement for their `NOVA_SYSTEM` paths in the Semantic View service,
 `IntelligenceRepository`, the Business Event revision store, News feedback,

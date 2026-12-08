@@ -27,18 +27,19 @@ OWNERSHIP = SecurityContext("nova-object-ownership", "NOVA_WORKER", principal_ty
 
 async def user_roles(fixture, actor=READER, workload="engine"):
     async with fixture.transaction(actor, workload) as connection:
-        cursor = await connection.execute("SELECT * FROM nova_meta.policy_store_user_roles()")
+        cursor = await connection.execute("SELECT * FROM lakespace_meta.policy_store_user_roles()")
         return await cursor.fetchall()
 
 
 async def user(fixture, name, roles, *, locked=False):
     """A user of the user store holding ``roles``; written as a fixture."""
     await fixture.raw(
-        "INSERT INTO nova_meta.nova_users (user_name,default_role,locked,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.nova_users "
+        "(user_name,default_role,locked,created_by,updated_by) "
         "VALUES (%s,%s,%s,'t','t')", (name, roles[0], locked))
     for role in roles:
         await fixture.raw(
-            "INSERT INTO nova_meta.nova_user_roles (user_name,role_name,granted_by) "
+            "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
             "VALUES (%s,%s,'t')", (name, role))
 
 
@@ -63,6 +64,6 @@ async def test_only_the_policy_reader_calls_it(store) -> None:  # noqa: F811
         with pytest.raises(MetadataPermissionDenied):
             await user_roles(store, actor, workload)
     rows = await store.inspect(
-        "SELECT has_function_privilege('nova_meta_web', "
-        "'nova_meta.policy_store_user_roles()', 'EXECUTE') AS web")
+        "SELECT has_function_privilege('lakespace_meta_web', "
+        "'lakespace_meta.policy_store_user_roles()', 'EXECUTE') AS web")
     assert rows[0]["web"] is False

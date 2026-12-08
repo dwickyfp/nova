@@ -46,7 +46,7 @@ class ML:
             actor = SecurityContext(name, "ACCOUNTADMIN", principal_type="SERVICE")
         else:
             actor = SecurityContext.from_session(session(name, active="ANALYST"))
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             async with db.transaction(actor, read_only=read_only) as conn:
@@ -63,17 +63,18 @@ class ML:
         async with self.environment.admin.transaction():
             await self.environment.admin.execute("SET LOCAL session_replication_role=replica")
             await self.environment.admin.execute(
-                "UPDATE nova_meta.config_ml_jobs SET finished_at=finished_at-interval '2 days' "
+                "UPDATE lakespace_meta.config_ml_jobs SET finished_at=finished_at-interval '2 "
+                "days' "
                 "WHERE id=%s", (job_id,))
 
 
 @pytest_asyncio.fixture
 async def ml(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="e" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return ML(environment, epoch)
 
@@ -126,7 +127,8 @@ async def test_jobs_are_created_once_for_the_bound_actor(ml):
     with pytest.raises(MetadataIntegrityViolation):
         async with ml.transaction("web") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_ml_jobs (id,actor,session_fingerprint,active_role,"
+                "INSERT INTO lakespace_meta.config_ml_jobs "
+                "(id,actor,session_fingerprint,active_role,"
                 "security_context_version,tenant,request_json,encrypted_sql,status) VALUES "
                 "('job-x','other','f','ANALYST',5,'default','{}','c','queued')")
 
@@ -155,13 +157,13 @@ async def test_one_worker_wins_a_claim_and_a_stale_worker_is_fenced(ml):
         assert await repo.finish_job("job-1", "succeeded", generation=1) is False
         done = await repo.get_job("job-1")
     assert done["status"] == "cancelled" and done["finished_at"] is not None
-    actions = await ml.admin("SELECT action FROM nova_meta.audit_log "
+    actions = await ml.admin("SELECT action FROM lakespace_meta.audit_log "
                              "WHERE metadata_table='config_ml_jobs' ORDER BY event_time")
     assert [row["action"] for row in actions] == ["CREATE", "CANCEL"]
     # A finished job is frozen, and a lease never moves backwards.
     with pytest.raises(MetadataIntegrityViolation):
         async with ml.transaction("ml") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_ml_jobs SET status='running' "
+            await conn.execute("UPDATE lakespace_meta.config_ml_jobs SET status='running' "
                                "WHERE id='job-1'")
 
 
@@ -191,11 +193,11 @@ async def test_the_waiting_caller_cannot_drive_the_worker_lifecycle(ml):
     await queue_job(ml)
     with pytest.raises(MetadataIntegrityViolation):
         async with ml.transaction("web") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_ml_jobs SET status='running' "
+            await conn.execute("UPDATE lakespace_meta.config_ml_jobs SET status='running' "
                                "WHERE id='job-1'")
     with pytest.raises(MetadataPermissionDenied):
         async with ml.transaction("web") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_ml_jobs SET result_json='{}' "
+            await conn.execute("UPDATE lakespace_meta.config_ml_jobs SET result_json='{}' "
                                "WHERE id='job-1'")
     async with ml.transaction("web") as (repo, _):
         await repo.request_cancel("job-1")
@@ -216,7 +218,7 @@ async def test_concurrent_reservations_get_distinct_versions_of_one_model(ml):
     results = await asyncio.gather(*(one() for _ in range(4)))
     assert len({r["model_id"] for r in results}) == 1
     assert sorted(r["version"] for r in results) == [1, 2, 3, 4]
-    rows = await ml.admin("SELECT metadata_revision,created_by FROM nova_meta.ml_models")
+    rows = await ml.admin("SELECT metadata_revision,created_by FROM lakespace_meta.ml_models")
     assert rows == [{"metadata_revision": 4, "created_by": "ml-owner"}]
     # Another person training the same name gets their own model.
     async with ml.transaction("ml", name="other") as (repo, _):
@@ -265,7 +267,7 @@ async def test_publishing_happens_once_and_published_versions_are_immutable(ml):
                    "metrics='{}'"):
         with pytest.raises(MetadataIntegrityViolation):
             async with ml.transaction("ml") as (_, conn):
-                await conn.execute(f"UPDATE nova_meta.ml_model_versions SET {change}")
+                await conn.execute(f"UPDATE lakespace_meta.ml_model_versions SET {change}")
     with pytest.raises(MetadataConflict):
         async with ml.transaction("ml") as (repo, _):
             await repo.publish_version(
@@ -293,13 +295,13 @@ async def test_the_sweep_abandons_reservations_but_cannot_publish(ml):
     reservation = await reserve(ml)
     with pytest.raises(MetadataIntegrityViolation):
         async with ml.transaction("maintenance", name="nova-maintenance", service=True) as (_, c):
-            await c.execute("UPDATE nova_meta.ml_model_versions SET status='READY',"
+            await c.execute("UPDATE lakespace_meta.ml_model_versions SET status='READY',"
                             "failure_reason=NULL")
     async with ml.transaction("maintenance", name="nova-maintenance", service=True) as (repo, _):
         assert await repo.abort_version(reservation["model_id"], 1) is True
     with pytest.raises(MetadataConflict):
         await publish(ml, reservation)
-    actions = await ml.admin("SELECT action,user_name FROM nova_meta.audit_log "
+    actions = await ml.admin("SELECT action,user_name FROM lakespace_meta.audit_log "
                              "WHERE metadata_table='ml_model_versions' ORDER BY event_time")
     assert [(a["action"], a["user_name"]) for a in actions] == [
         ("RESERVE", "ml-owner"), ("ABANDON", "nova-maintenance")]
@@ -314,7 +316,7 @@ async def test_model_changes_need_the_next_revision_and_keep_identity(ml):
                    "model_type='poetry',metadata_revision=metadata_revision+1"):
         with pytest.raises((MetadataIntegrityViolation, MetadataPermissionDenied)):
             async with ml.transaction("ml") as (_, conn):
-                await conn.execute(f"UPDATE nova_meta.ml_models SET {change}")
+                await conn.execute(f"UPDATE lakespace_meta.ml_models SET {change}")
 
 
 async def test_aliases_move_from_the_revision_read_and_only_to_published_versions(ml):
@@ -361,11 +363,11 @@ async def test_only_the_owner_deletes_a_model_and_its_aliases_and_versions(ml):
         assert await repo.delete_model(reservation["model_id"]) is False
     with pytest.raises(MetadataIntegrityViolation):  # versions go before their model
         async with ml.transaction("web") as (_, conn):
-            await conn.execute("DELETE FROM nova_meta.ml_models")
+            await conn.execute("DELETE FROM lakespace_meta.ml_models")
     async with ml.transaction("web") as (repo, _):
         assert await repo.delete_model(reservation["model_id"]) is True
         assert await repo.list_models(owner_name="ml-owner") == []
-    assert await ml.admin("SELECT 1 FROM nova_meta.ml_model_aliases") == []
+    assert await ml.admin("SELECT 1 FROM lakespace_meta.ml_model_aliases") == []
 
 
 # ── Ephemeral descriptors and runs ───────────────────────────────────────
@@ -388,9 +390,9 @@ async def test_ephemeral_descriptors_stay_in_their_scope_and_expire(ml):
     sweep = {"name": "nova-maintenance", "service": True}
     async with ml.transaction("maintenance", **sweep) as (repo, conn):
         assert [row["run_id"] for row in await repo.expired_ephemeral()] == ["r2"]
-        await conn.execute("DELETE FROM nova_meta.ml_ephemeral_runs")  # live rows survive
+        await conn.execute("DELETE FROM lakespace_meta.ml_ephemeral_runs")  # live rows survive
         assert await repo.delete_expired_ephemeral("r2", "scope-a") is False
-    rows = await ml.admin("SELECT run_id FROM nova_meta.ml_ephemeral_runs")
+    rows = await ml.admin("SELECT run_id FROM lakespace_meta.ml_ephemeral_runs")
     assert [row["run_id"] for row in rows] == ["r1"]
     async with ml.transaction("proxy") as (repo, _):
         assert await repo.remove_ephemeral("r1", "scope-a") is True
@@ -416,7 +418,9 @@ async def test_run_records_are_created_once_and_finish_once(ml):
 
 # ── Access, maintenance and import ───────────────────────────────────────
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(ml, workload):
     reservation = await reserve(ml)
     await publish(ml, reservation)
@@ -464,7 +468,7 @@ async def test_workload_privileges(ml, workload):
 
 async def test_maintenance_blocks_writes_but_not_reads(ml):
     reservation = await reserve(ml)
-    await ml.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await ml.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         await publish(ml, reservation)
     with pytest.raises(MetadataReadOnlyMaintenance):
@@ -476,37 +480,38 @@ async def test_maintenance_blocks_writes_but_not_reads(ml):
 async def test_import_keeps_legacy_rows_only_under_maintenance(ml):
     env = ml.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.ml_runs (run_id,task,mode,status,owner_name,"
+                    "INSERT INTO lakespace_meta.ml_runs (run_id,task,mode,status,owner_name,"
                     "tenant_name,created_at,updated_at) VALUES ('x','t','m','succeeded','u',"
                     "'default',now(),now())")
-        await ml.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await ml.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             for model_id in ("legacy-a", "legacy-b"):  # duplicate scope, kept as found
                 await conn.execute(
-                    "INSERT INTO nova_meta.ml_models (model_id,model_type,model_name,"
+                    "INSERT INTO lakespace_meta.ml_models (model_id,model_type,model_name,"
                     "database_name,created_at,created_by,current_version,tenant_name,updated_at,"
                     "metadata_revision) VALUES (%s,'kmeans_legacy','churn','sales',"
                     "'2026-01-01','ml-owner',3,'default','2026-01-02',1)", (model_id,))
             await conn.execute(
-                "INSERT INTO nova_meta.ml_model_versions (model_id,version,status,model_binary,"
+                "INSERT INTO lakespace_meta.ml_model_versions "
+                "(model_id,version,status,model_binary,"
                 "created_at,created_by) VALUES ('legacy-a',3,'READY','pickled','2026-01-01',NULL)")
             await conn.execute(
-                "INSERT INTO nova_meta.ml_model_aliases (alias_name,owner_name,database_name,"
+                "INSERT INTO lakespace_meta.ml_model_aliases (alias_name,owner_name,database_name,"
                 "model_id,version,created_at,updated_at) VALUES ('old','__legacy__','',"
                 "'legacy-a',3,'2026-01-01','2026-01-01')")
             await conn.execute(
-                "INSERT INTO nova_meta.config_ml_jobs (id,actor,session_fingerprint,"
+                "INSERT INTO lakespace_meta.config_ml_jobs (id,actor,session_fingerprint,"
                 "request_json,encrypted_sql,status,created_at) VALUES "
                 "('legacy-job','ml-owner','f','{}','c','running','2026-01-01')")
-        await ml.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
-    rows = await ml.admin("SELECT model_id,provenance,created_at FROM nova_meta.ml_models "
+        await ml.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
+    rows = await ml.admin("SELECT model_id,provenance,created_at FROM lakespace_meta.ml_models "
                           "ORDER BY model_id")
     assert [(r["model_id"], r["provenance"]) for r in rows] == [
         ("legacy-a", "imported"), ("legacy-b", "imported")]

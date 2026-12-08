@@ -13,7 +13,7 @@ from app.core.metadata_db import (
     MetadataOperationFailed,
     MetadataPermissionDenied,
 )
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_agents import agents, create_agent  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -23,14 +23,15 @@ pytestmark = pytest.mark.metadata_pg
 async def _history(agents, agent_id):  # noqa: F811
     """Runs, questions and answers with tool steps from three people."""
     now = datetime.now(UTC)
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with agents.importer() as conn:
         runs = [("agent-owner", 0, "completed", "ANALYST"), ("colleague", 1, "completed", "VIEWER"),
                 ("stranger", 2, "failed", "VIEWER"), ("colleague", 40, "completed", "VIEWER")]
         for index, (person, days, status, role) in enumerate(runs):
             start = now - timedelta(days=days)
             await conn.execute(
-                "INSERT INTO nova_meta.config_agent_runs (run_id,owner_name,agent_id,thread_id,"
+                "INSERT INTO lakespace_meta.config_agent_runs "
+                "(run_id,owner_name,agent_id,thread_id,"
                 "role_name,status,last_sequence,started_at,updated_at) VALUES "
                 "(%s,%s,%s,%s,%s,%s,0,%s,%s)",
                 (f"run-{index}", person, agent_id, f"t{index}", role, status, start,
@@ -45,13 +46,14 @@ async def _history(agents, agent_id):  # noqa: F811
         ]
         for index, (thread, person, seq, role, content, feedback, days) in enumerate(messages):
             await conn.execute(
-                "INSERT INTO nova_meta.config_assistant_messages (message_id,thread_id,user_name,"
+                "INSERT INTO lakespace_meta.config_assistant_messages "
+                "(message_id,thread_id,user_name,"
                 "seq,role,content,created_at,agent_id,feedback,model_name,total_tokens,steps) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'m1',%s,%s::jsonb)",
                 (f"m-{index}", thread, person, seq, role, content, now - timedelta(days=days),
                  agent_id, feedback, 100 if role == "assistant" else None,
                  steps if role == "assistant" else None))
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def test_the_owner_reads_usage_detail_without_people_or_answers(agents):  # noqa: F811
@@ -93,7 +95,7 @@ async def test_usage_detail_is_refused_to_anyone_else(agents):  # noqa: F811
                            (agent["agent_id"],))
         await conn.execute("SELECT set_config('nova.tool_usage_stats','on',true)")
         cursor = await conn.execute(
-            "SELECT count(*) AS n FROM nova_meta.config_assistant_messages "
+            "SELECT count(*) AS n FROM lakespace_meta.config_assistant_messages "
             "WHERE user_name<>'colleague'")
         assert (await cursor.fetchall()) == [{"n": 0}]
 
@@ -118,7 +120,7 @@ async def test_only_a_security_admin_sets_tool_policies(agents):  # noqa: F811
             assert policies["builtin:web_search"]["allowed"] is False
     # A non-admin changes nothing, directly either.
     async with agents.transaction(name="colleague", active="VIEWER") as (_, conn):
-        cursor = await conn.execute("UPDATE nova_meta.config_tool_policies SET allowed=true")
+        cursor = await conn.execute("UPDATE lakespace_meta.config_tool_policies SET allowed=true")
         assert cursor.rowcount == 0
     with pytest.raises(MetadataOperationFailed):
         async with agents.transaction(name="sec", active="SECURITYADMIN") as (repo, _):
@@ -148,7 +150,7 @@ async def test_tool_use_is_counted_for_admins_only(agents):  # noqa: F811
 
 def test_the_reversal_drops_exactly_what_0078_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0091_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("agent_usage_detail", "config_tool_policies", "tool_policy_guard",
                  "tool_usage_stats", "config_agents_tool_stats",
                  "config_assistant_messages_tool_stats", "config_agents_usage_detail",

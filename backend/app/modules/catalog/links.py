@@ -4,7 +4,7 @@ A Semantic View's datasets and an entity's relation are stored by their owners
 (``config_semantic_view_versions.definition`` and ``config_entities`` in the
 PostgreSQL metadata store) as
 ``[catalog.]database.table`` strings, and those rows stay exactly as they are.
-``nova_meta.catalog_securable_links`` records which securable id each one
+``lakespace_meta.catalog_securable_links`` records which securable id each one
 uses, so a relation's page can show what depends on it and the dependency
 survives a drop: the link keeps pointing at the dropped id.
 

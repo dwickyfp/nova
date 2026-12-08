@@ -1,8 +1,8 @@
 """LakeSpace's own user store and sign-in (ADR-003 D3), prepared for the LakeSpace engine.
 
 Users, their Argon2id password hashes, password and lock state, and their
-roles live in PostgreSQL (``nova_meta.nova_users`` and
-``nova_meta.nova_user_roles``, migration 0065). Role names are stored folded
+roles live in PostgreSQL (``lakespace_meta.nova_users`` and
+``lakespace_meta.nova_user_roles``, migration 0065). Role names are stored folded
 to lowercase, as LakeSpace names roles (``fold_role``).
 
 Sign-in verifies a password against the store, then opens the caller's
@@ -187,9 +187,9 @@ class LakeSpaceUserRepository:
         await self._bound()
         cursor = await self.connection.execute(
             "SELECT u.user_name,u.has_password,u.locked,u.default_role,u.revision,"
-            "array(SELECT r.role_name FROM nova_meta.nova_user_roles r "
+            "array(SELECT r.role_name FROM lakespace_meta.nova_user_roles r "
             "WHERE r.user_name=u.user_name ORDER BY r.role_name) AS roles "
-            "FROM nova_meta.nova_users u ORDER BY u.user_name"
+            "FROM lakespace_meta.nova_users u ORDER BY u.user_name"
         )
         return await cursor.fetchall()
 
@@ -198,7 +198,7 @@ class LakeSpaceUserRepository:
         user is granted only these (0069). Administrators only."""
         await self._bound()
         cursor = await self.connection.execute(
-            "SELECT role_name FROM nova_meta.policy_store_roles()"
+            "SELECT role_name FROM lakespace_meta.policy_store_roles()"
         )
         return {row["role_name"] for row in await cursor.fetchall()}
 
@@ -206,12 +206,12 @@ class LakeSpaceUserRepository:
         """One user's state and roles, without any password material."""
         await self._bound()
         row = await self._one(
-            f"SELECT {_USER_COLUMNS} FROM nova_meta.nova_users WHERE user_name=%s", (name,),
+            f"SELECT {_USER_COLUMNS} FROM lakespace_meta.nova_users WHERE user_name=%s", (name,),
         )
         if row is None:
             return None
         cursor = await self.connection.execute(
-            "SELECT role_name FROM nova_meta.nova_user_roles WHERE user_name=%s "
+            "SELECT role_name FROM lakespace_meta.nova_user_roles WHERE user_name=%s "
             "ORDER BY role_name", (name,),
         )
         row["roles"] = [role["role_name"] for role in await cursor.fetchall()]
@@ -225,8 +225,8 @@ class LakeSpaceUserRepository:
             f"SELECT {', '.join('u.' + c.strip() for c in _USER_COLUMNS.split(','))}, "
             "coalesce(array_agg(r.role_name ORDER BY r.role_name) "
             "FILTER (WHERE r.role_name IS NOT NULL), '{}') AS roles "
-            "FROM nova_meta.nova_users u "
-            "LEFT JOIN nova_meta.nova_user_roles r ON r.user_name=u.user_name "
+            "FROM lakespace_meta.nova_users u "
+            "LEFT JOIN lakespace_meta.nova_user_roles r ON r.user_name=u.user_name "
             "GROUP BY u.user_name ORDER BY u.user_name"
         )
         return [{**row, "roles": list(row["roles"])} for row in await cursor.fetchall()]
@@ -235,7 +235,7 @@ class LakeSpaceUserRepository:
         """The users granted ``role`` directly, by name. Administrators only."""
         await self._bound()
         cursor = await self.connection.execute(
-            "SELECT user_name FROM nova_meta.nova_user_roles WHERE role_name=%s "
+            "SELECT user_name FROM lakespace_meta.nova_user_roles WHERE role_name=%s "
             "ORDER BY user_name", (fold_role(role.strip()),),
         )
         return [row["user_name"] for row in await cursor.fetchall()]
@@ -244,8 +244,8 @@ class LakeSpaceUserRepository:
         """The unlocked users who hold ``accountadmin``, by name."""
         await self._bound()
         cursor = await self.connection.execute(
-            "SELECT u.user_name FROM nova_meta.nova_users u "
-            "JOIN nova_meta.nova_user_roles r ON r.user_name=u.user_name "
+            "SELECT u.user_name FROM lakespace_meta.nova_users u "
+            "JOIN lakespace_meta.nova_user_roles r ON r.user_name=u.user_name "
             "WHERE r.role_name='accountadmin' AND NOT u.locked ORDER BY u.user_name",
         )
         return [row["user_name"] for row in await cursor.fetchall()]
@@ -263,13 +263,13 @@ class LakeSpaceUserRepository:
         default = fold_role(default_role.strip())
         password_hash = await asyncio.to_thread(hash_password, password) if password else None
         await self.connection.execute(
-            "INSERT INTO nova_meta.nova_users "
+            "INSERT INTO lakespace_meta.nova_users "
             "(user_name,password_hash,must_change_password,default_role) VALUES (%s,%s,%s,%s)",
             (name, password_hash, must_change_password, default),
         )
         for role in folded:
             await self.connection.execute(
-                "INSERT INTO nova_meta.nova_user_roles (user_name,role_name) VALUES (%s,%s)",
+                "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name) VALUES (%s,%s)",
                 (name, role),
             )
         created = await self.user(name)
@@ -282,7 +282,7 @@ class LakeSpaceUserRepository:
         if type(expected_revision) is not int or expected_revision < 1:
             raise ValueError("A positive revision is required")
         row = await self._one(
-            f"UPDATE nova_meta.nova_users SET {assignments} "
+            f"UPDATE lakespace_meta.nova_users SET {assignments} "
             "WHERE user_name=%s AND revision=%s RETURNING revision",
             (*params, name, expected_revision),
         )
@@ -324,14 +324,14 @@ class LakeSpaceUserRepository:
     async def grant_role(self, name: str, role: str) -> None:
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.nova_user_roles (user_name,role_name) VALUES (%s,%s)",
+            "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name) VALUES (%s,%s)",
             (name, _folded_roles([role])[0]),
         )
 
     async def revoke_role(self, name: str, role: str) -> bool:
         await self._bound()
         row = await self._one(
-            "DELETE FROM nova_meta.nova_user_roles WHERE user_name=%s AND role_name=%s "
+            "DELETE FROM lakespace_meta.nova_user_roles WHERE user_name=%s AND role_name=%s "
             "RETURNING role_name", (name, fold_role(role.strip())),
         )
         return row is not None
@@ -339,7 +339,7 @@ class LakeSpaceUserRepository:
     async def remove_user(self, name: str, *, expected_revision: int) -> None:
         await self._bound()
         row = await self._one(
-            "DELETE FROM nova_meta.nova_users WHERE user_name=%s AND revision=%s "
+            "DELETE FROM lakespace_meta.nova_users WHERE user_name=%s AND revision=%s "
             "RETURNING user_name", (name, expected_revision),
         )
         if row is None:
@@ -372,7 +372,7 @@ class LakeSpaceUserRepository:
         await self._bound()
         return await self._one(
             "SELECT password_hash, must_change_password, locked, default_role, roles, revision "
-            "FROM nova_meta.user_sign_in_credential(%s)", (name,),
+            "FROM lakespace_meta.user_sign_in_credential(%s)", (name,),
         )
 
     async def record_sign_in(
@@ -380,7 +380,7 @@ class LakeSpaceUserRepository:
     ) -> Outcome:
         await self._bound()
         row = await self._one(
-            "SELECT nova_meta.user_sign_in_recorded(%s,%s,%s,%s) AS outcome",
+            "SELECT lakespace_meta.user_sign_in_recorded(%s,%s,%s,%s) AS outcome",
             (name, revision, succeeded, rehash),
         )
         assert row is not None
@@ -390,7 +390,7 @@ class LakeSpaceUserRepository:
         """One redacted authentication event per attempt, success or refusal."""
         await self._bound()
         await self.connection.execute(
-            "INSERT INTO nova_meta.audit_log "
+            "INSERT INTO lakespace_meta.audit_log "
             "(query_id,event_type,object_type,object_name,action,status,decision,error_message) "
             "VALUES (gen_random_uuid()::text,'authentication','nova_user',%s,'SIGN_IN',%s,%s,%s)",
             (name[:512], "SUCCESS" if signed_in else "REFUSED",

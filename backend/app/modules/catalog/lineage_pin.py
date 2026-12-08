@@ -50,17 +50,18 @@ async def pin(
         control.transaction(),
     ):
         await _admit(control)
-        await control.execute("LOCK TABLE nova_meta.catalog_lineage_cutover IN EXCLUSIVE MODE")
+        await control.execute("LOCK TABLE lakespace_meta.catalog_lineage_cutover IN EXCLUSIVE MODE")
         await control.execute(
-            "LOCK TABLE nova_meta.catalog_securables,nova_meta.catalog_lineage IN SHARE MODE"
+            "LOCK TABLE lakespace_meta.catalog_securables,lakespace_meta.catalog_lineage IN SHARE "
+            "MODE"
         )
         state = await (
             await control.execute(
-                "SELECT epoch, EXISTS(SELECT FROM nova_meta.catalog_lineage_drain "
+                "SELECT epoch, EXISTS(SELECT FROM lakespace_meta.catalog_lineage_drain "
                 "WHERE epoch=e.epoch) AS drained,"
-                "EXISTS(SELECT FROM nova_meta.catalog_lineage_cutover "
+                "EXISTS(SELECT FROM lakespace_meta.catalog_lineage_cutover "
                 "WHERE epoch=e.epoch) AS sealed "
-                "FROM nova_meta.catalog_lineage_epochs e ORDER BY epoch DESC LIMIT 1"
+                "FROM lakespace_meta.catalog_lineage_epochs e ORDER BY epoch DESC LIMIT 1"
             )
         ).fetchone()
         if (
@@ -75,7 +76,8 @@ async def pin(
         rows = await (
             await control.execute(
                 "SELECT id,catalog_name AS catalog,database_name AS database,object_name AS name,"
-                "securable_type AS kind FROM nova_meta.catalog_securables WHERE dropped_at IS NULL "
+                "securable_type AS kind FROM lakespace_meta.catalog_securables WHERE dropped_at IS "
+                "NULL "
                 "AND id=ANY(%s)",
                 ([c.legacy.id for c in claims],),
             )
@@ -95,13 +97,14 @@ async def pin(
         )
         async with control.cursor() as cur:
             await cur.executemany(
-                "INSERT INTO nova_meta.catalog_lineage_identity_map"
+                "INSERT INTO lakespace_meta.catalog_lineage_identity_map"
                 "(epoch,legacy_id,native_id,native_revision) "
                 "VALUES(%s,%s,%s,%s)",
                 [(state["epoch"], k, v.id, v.revision) for k, v in pairs.items()],
             )
         await control.execute(
-            "INSERT INTO nova_meta.catalog_lineage_cutover(epoch,evidence_sha256,operator_name) "
+            "INSERT INTO "
+            "lakespace_meta.catalog_lineage_cutover(epoch,evidence_sha256,operator_name) "
             "VALUES(%s,%s,%s)",
             (state["epoch"], hashlib.sha256(raw).hexdigest(), operator),
         )
@@ -168,13 +171,14 @@ async def verify_cutover(config: MetadataPoolConfig, epoch: int) -> dict:
     """Return evidence only for the current fully frozen and mapped epoch."""
     async with await _connect(config) as control, control.transaction():
         await _admit(control)
-        await control.execute("LOCK TABLE nova_meta.catalog_lineage_cutover IN SHARE MODE")
+        await control.execute("LOCK TABLE lakespace_meta.catalog_lineage_cutover IN SHARE MODE")
         row = await (
             await control.execute(
                 "SELECT d.epoch,d.drained_rows,d.freeze_time,d.last_record_id,c.evidence_sha256 "
-                "FROM nova_meta.catalog_lineage_drain d JOIN nova_meta.catalog_lineage_cutover c "
+                "FROM lakespace_meta.catalog_lineage_drain d JOIN "
+                "lakespace_meta.catalog_lineage_cutover c "
                 "USING(epoch) WHERE d.epoch=%s AND d.epoch=(SELECT max(epoch) "
-                "FROM nova_meta.catalog_lineage_epochs)",
+                "FROM lakespace_meta.catalog_lineage_epochs)",
                 (epoch,),
             )
         ).fetchone()
@@ -192,13 +196,14 @@ async def rollback(config: MetadataPoolConfig, epoch: int, operator: str) -> int
         await control.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended('catalog-lineage-drain',0))"
         )
-        await control.execute("LOCK TABLE nova_meta.catalog_lineage_cutover IN EXCLUSIVE MODE")
+        await control.execute("LOCK TABLE lakespace_meta.catalog_lineage_cutover IN EXCLUSIVE MODE")
         row = await (
             await control.execute(
-                "INSERT INTO nova_meta.catalog_lineage_epochs(epoch,resume_time,operator_name) "
-                "SELECT %s+1,clock_timestamp(),%s FROM nova_meta.catalog_lineage_drain d "
+                "INSERT INTO "
+                "lakespace_meta.catalog_lineage_epochs(epoch,resume_time,operator_name) "
+                "SELECT %s+1,clock_timestamp(),%s FROM lakespace_meta.catalog_lineage_drain d "
                 "WHERE d.epoch=%s AND d.epoch=(SELECT max(epoch) "
-                "FROM nova_meta.catalog_lineage_epochs) "
+                "FROM lakespace_meta.catalog_lineage_epochs) "
                 "RETURNING epoch",
                 (epoch, operator, epoch),
             )

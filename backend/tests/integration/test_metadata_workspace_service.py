@@ -63,7 +63,7 @@ class Harness:
         self._databases: list[MetadataDatabase] = []
 
     async def service(self, user=None):
-        db = MetadataDatabase(self.environment.role_config("nova_meta_web"))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_web"))
         await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
         self._databases.append(db)
         return WorkspaceMetadataService(bound_transaction(db, user or session()), self.objects)
@@ -74,9 +74,10 @@ class Harness:
 
     async def referenced(self):
         cursor = await self.environment.admin.execute(
-            "SELECT object_key FROM nova_meta.config_workspace_entries "
+            "SELECT object_key FROM lakespace_meta.config_workspace_entries "
             "WHERE is_deleted IS NOT TRUE AND object_key IS NOT NULL UNION "
-            "SELECT object_key FROM nova_meta.config_workspace_file_versions WHERE NOT is_deleted"
+            "SELECT object_key FROM lakespace_meta.config_workspace_file_versions WHERE NOT "
+            "is_deleted"
         )
         return {row["object_key"] for row in await cursor.fetchall()}
 
@@ -87,10 +88,10 @@ class Harness:
 @pytest_asyncio.fixture
 async def harness(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     value = Harness(environment, epoch)
     try:
@@ -237,7 +238,7 @@ async def test_replace_upload_keeps_identity_without_history(harness):
 
 async def test_shared_view_and_edit_permissions(harness):
     owner = await harness.service()
-    db = MetadataDatabase(harness.environment.role_config("nova_meta_web"))
+    db = MetadataDatabase(harness.environment.role_config("lakespace_meta_web"))
     await db.open(schema_version=len(load_migrations()), metadata_epoch=harness.epoch)
     harness._databases.append(db)
     namespaces = {}
@@ -277,23 +278,23 @@ async def test_legacy_object_is_kept_as_history_and_duplicates_refuse_to_open(ha
     legacy_key = f"workspaces/{ALICE}/legacy.sql"
     harness.objects.objects[legacy_key] = b"legacy"
     harness.objects.objects["old/v1"] = b"v1"
-    await env.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await env.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn, conn.transaction():
-        await conn.execute("SET LOCAL ROLE nova_meta_owner")
+        await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
         await conn.execute(
-            "INSERT INTO nova_meta.config_workspace_entries "
+            "INSERT INTO lakespace_meta.config_workspace_entries "
             "(id,user_name,parent_path,name,entry_type,object_key,etag) "
             "VALUES ('legacy','workspace-alice','','legacy.sql','file',%s,NULL)", (legacy_key,),
         )
         for identity in ("dup-a", "dup-b"):
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_file_versions "
+                "INSERT INTO lakespace_meta.config_workspace_file_versions "
                 "(id,entry_id,user_name,version,object_key) "
                 "VALUES (%s,'legacy','workspace-alice',1,'old/v1')", (identity,),
             )
-    await env.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await env.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     svc = await harness.service()
     with pytest.raises(StorageError) as error:
         await svc.get_file_version(ALICE, "legacy", 1)
@@ -341,7 +342,7 @@ async def test_rows_without_a_digest_are_read_and_gain_one_on_save(harness):
     async with admin.transaction():  # Outside the workspace write guard, as an import would be.
         await admin.execute("SET LOCAL session_replication_role=replica")
         await admin.execute(
-            "UPDATE nova_meta.config_workspace_entries SET content_sha256=NULL WHERE id=%s",
+            "UPDATE lakespace_meta.config_workspace_entries SET content_sha256=NULL WHERE id=%s",
             (entry["id"],))
     assert (await svc.get_file(ALICE, entry["id"]))[1] == "select 1"
     saved = await svc.update_file(ALICE, entry["id"], "select 2")
@@ -351,7 +352,7 @@ async def test_rows_without_a_digest_are_read_and_gain_one_on_save(harness):
 async def test_moving_a_file_between_workspaces_needs_edit_rights_in_both(harness):
     from app.modules.access_control.security_context import SecurityContext
 
-    db = MetadataDatabase(harness.environment.role_config("nova_meta_web"))
+    db = MetadataDatabase(harness.environment.role_config("lakespace_meta_web"))
     await db.open(schema_version=len(load_migrations()), metadata_epoch=harness.epoch)
     harness._databases.append(db)
     namespaces = {}

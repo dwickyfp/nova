@@ -1,7 +1,7 @@
 """User administration on the LakeSpace engine, over the PG user store.
 
 On LakeSpace users, their Argon2id password hashes and their roles live in
-``nova_meta`` (ADR-003 D3, migration 0065); StarRocks does not sign them in.
+``lakespace_meta`` (ADR-003 D3, migration 0065); StarRocks does not sign them in.
 The users router sends its user endpoints here and answers in the shapes of
 the StarRocks path, so the Access pages work on either engine.
 

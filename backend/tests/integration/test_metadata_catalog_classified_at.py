@@ -10,7 +10,7 @@ import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from app.modules.catalog.repository import row_id
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_catalog import Catalogs, catalogs  # noqa: F401
@@ -23,7 +23,7 @@ def column_id() -> str:
 
 async def classified_at(catalogs, securable_id):  # noqa: F811
     rows = await catalogs.admin(
-        "SELECT classified_at FROM nova_meta.catalog_annotations WHERE securable_id=%s",
+        "SELECT classified_at FROM lakespace_meta.catalog_annotations WHERE securable_id=%s",
         (securable_id,))
     return rows[0]["classified_at"] if rows else None
 
@@ -61,22 +61,22 @@ async def test_callers_cannot_write_the_time(catalogs):  # noqa: F811
     with pytest.raises(MetadataPermissionDenied):
         async with catalogs.transaction(active="ANALYST") as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.catalog_annotations SET classified_at='2000-01-01' "
+                "UPDATE lakespace_meta.catalog_annotations SET classified_at='2000-01-01' "
                 "WHERE securable_id=%s", (column,))
 
 
 async def test_an_imported_classification_keeps_its_source_time(catalogs):  # noqa: F811
     column = column_id()
-    await catalogs.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await catalogs.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with await psycopg.AsyncConnection.connect(
-        catalogs.environment.role_config("nova_meta_migrator").dsn, autocommit=True,
+        catalogs.environment.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn, conn.transaction():
-        await conn.execute("SET LOCAL ROLE nova_meta_owner")
+        await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
         await conn.execute(
-            "INSERT INTO nova_meta.catalog_annotations (securable_id,securable_type,"
+            "INSERT INTO lakespace_meta.catalog_annotations (securable_id,securable_type,"
             "classification,updated_at) VALUES (%s,'column','PUBLIC','2026-11-28 06:10+00')",
             (column,))
-    await catalogs.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await catalogs.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     stamped = await classified_at(catalogs, column)
     assert stamped == datetime(2026, 11, 28, 6, 10, tzinfo=UTC)
 
@@ -88,15 +88,15 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
     for version in range(latest, 83, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
-        "SELECT count(*) AS n FROM information_schema.columns WHERE table_schema='nova_meta' "
+        "SELECT count(*) AS n FROM information_schema.columns WHERE table_schema='lakespace_meta' "
         "AND table_name='catalog_annotations' AND column_name='classified_at'")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
@@ -105,7 +105,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 def test_the_reversal_drops_exactly_what_0071_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0084_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("catalog_annotations_classified_at", "classified_at"):
         assert re.search(rf"\b{name}\b", migration.statement)
         assert re.search(rf"\b{name}\b", reversal)

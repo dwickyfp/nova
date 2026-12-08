@@ -31,18 +31,18 @@ from app.core.metadata_logging import (
     provision_role_logging,
 )
 from app.core.metadata_migrations import METADATA_ROLES
-from app.core.metadata_schema import metadata_database
+from app.core.metadata_schema import LEGACY_SCHEMA, METADATA_SCHEMA, metadata_database
 
-WORKLOAD_ROLES = tuple(f"nova_meta_{name}" for name in (
+WORKLOAD_ROLES = tuple(f"lakespace_meta_{name}" for name in (
     "web", "query", "proxy", "agent", "scheduler", "task", "ingestion", "ml",
     "notebook", "automation", "maintenance", "outbox",
 ))
 #: The LakeSpace engine gateway's login for the policy store (migration 0080).
-#: It is not an app workload: it has no nova_meta_app membership and holds
+#: It is not an app workload: it has no lakespace_meta_app membership and holds
 #: only what 0080 grants.
-ENGINE_ROLES = ("nova_meta_engine",)
+ENGINE_ROLES = ("lakespace_meta_engine",)
 LOGIN_ROLES = (
-    "nova_meta_migrator", "nova_meta_readonly", "nova_meta_backup", *WORKLOAD_ROLES,
+    "lakespace_meta_migrator", "lakespace_meta_readonly", "lakespace_meta_backup", *WORKLOAD_ROLES,
     *ENGINE_ROLES,
 )
 ALL_ROLES = (*METADATA_ROLES, *WORKLOAD_ROLES, *ENGINE_ROLES)
@@ -50,6 +50,11 @@ ALL_ROLES = (*METADATA_ROLES, *WORKLOAD_ROLES, *ENGINE_ROLES)
 #: bootstrapped before them gains them on its next bootstrap; every other
 #: difference in its role set is refused.
 ADDED_LOGINS = ENGINE_ROLES
+
+
+def legacy_role(role: str) -> str:
+    """The name an older deployment gave ``role`` (rebrand R7a)."""
+    return LEGACY_SCHEMA + role.removeprefix(METADATA_SCHEMA)
 
 
 class BootstrapConfigurationError(ValueError):
@@ -112,6 +117,8 @@ class BootstrapResult:
     login_count: int
     #: Logins of ADDED_LOGINS this run created in an existing deployment.
     added: tuple[str, ...] = ()
+    #: Roles this run renamed from their legacy names (rebrand R7a).
+    renamed: tuple[str, ...] = ()
 
 
 async def _create_login_role(
@@ -123,7 +130,7 @@ async def _create_login_role(
         "CREATE ROLE {} {} NOSUPERUSER NOCREATEDB NOCREATEROLE {} NOBYPASSRLS"
     ).format(
         sql.Identifier(role), sql.SQL("LOGIN" if password else "NOLOGIN"),
-        sql.SQL("REPLICATION" if role == "nova_meta_backup" else "NOREPLICATION"),
+        sql.SQL("REPLICATION" if role == "lakespace_meta_backup" else "NOREPLICATION"),
     )
     if password:
         hashed = conn.pgconn.encrypt_password(
@@ -155,7 +162,7 @@ async def _verify_roles(conn: psycopg.AsyncConnection[dict[str, Any]], marker: s
     for name, attributes in roles.items():
         if (
             attributes["marker"] != marker or attributes["rolcanlogin"] != (name in LOGIN_ROLES)
-            or attributes["rolreplication"] != (name == "nova_meta_backup")
+            or attributes["rolreplication"] != (name == "lakespace_meta_backup")
             or set(attributes["rolconfig"] or ()) != (
                 {f"{key}={value}" for key, value in METADATA_LOGGING_SETTINGS.items()}
                 if name in LOGIN_ROLES else set()
@@ -191,7 +198,7 @@ async def _verify_roles(conn: psycopg.AsyncConnection[dict[str, Any]], marker: s
     actual_acl = {
         (r["grantee"], r["privilege_type"], r["is_grantable"]) for r in await cursor.fetchall()
     }
-    expected_acl = {("nova_meta_owner", "CREATE", False)}
+    expected_acl = {("lakespace_meta_owner", "CREATE", False)}
     expected_acl.update((role, "CONNECT", False) for role in LOGIN_ROLES)
     if actual_acl != expected_acl:
         raise MetadataSchemaMismatch()
@@ -215,8 +222,8 @@ async def _verify_roles(conn: psycopg.AsyncConnection[dict[str, Any]], marker: s
         (r["granted"], r["member"], r["admin_option"], r["inherit_option"], r["set_option"])
         for r in await cursor.fetchall()
     }
-    expected = {("nova_meta_owner", "nova_meta_migrator", False, False, True)}
-    expected.update(("nova_meta_app", role, False, True, False) for role in WORKLOAD_ROLES)
+    expected = {("lakespace_meta_owner", "lakespace_meta_migrator", False, False, True)}
+    expected.update(("lakespace_meta_app", role, False, True, False) for role in WORKLOAD_ROLES)
     if actual != expected:
         raise MetadataSchemaMismatch()
     for role in ALL_ROLES:
@@ -237,12 +244,45 @@ async def _verify_roles(conn: psycopg.AsyncConnection[dict[str, Any]], marker: s
         if not privileges:
             raise MetadataSchemaMismatch()
         if (
-            privileges["can_create"] != (role == "nova_meta_owner")
+            privileges["can_create"] != (role == "lakespace_meta_owner")
             or privileges["can_connect"] != (role in LOGIN_ROLES)
             or privileges["can_temp"] or privileges["public_usage"] or privileges["public_create"]
             or privileges["unsafe_parameters"]
         ):
             raise MetadataSchemaMismatch()
+
+
+async def _rename_legacy_roles(
+    conn: psycopg.AsyncConnection[dict[str, Any]], database_marker: str | None, marker: str,
+) -> tuple[str, ...]:
+    """Give an older deployment's roles their current names (rebrand R7a).
+
+    Only this deployment's own roles, and only where the current name is
+    free. Grants, ownership and SCRAM verifiers follow the role; the migrator
+    then renames the schema and the role names stored in its SQL.
+    """
+    legacy = {legacy_role(role): role for role in ALL_ROLES}
+    cursor = await conn.execute(
+        "SELECT rolname, shobj_description(oid, 'pg_authid') AS marker FROM pg_roles "
+        "WHERE rolname=ANY(%s)", (list(legacy),),
+    )
+    found = {row["rolname"]: row["marker"] for row in await cursor.fetchall()}
+    if not found:
+        return ()
+    if database_marker != marker or any(value != marker for value in found.values()):
+        raise MetadataSchemaMismatch()
+    cursor = await conn.execute(
+        "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=ANY(%s)) AS taken",
+        ([legacy[name] for name in found],),
+    )
+    taken = await cursor.fetchone()
+    if not taken or taken["taken"]:
+        raise MetadataSchemaMismatch()
+    for name in sorted(found):
+        await conn.execute(sql.SQL("ALTER ROLE {} RENAME TO {}").format(
+            sql.Identifier(name), sql.Identifier(legacy[name]),
+        ))
+    return tuple(legacy[name] for name in sorted(found))
 
 
 async def bootstrap(
@@ -259,6 +299,7 @@ async def bootstrap(
     marker = f"nova-control-bootstrap:v1:{deployment_id}"
     created = False
     added: tuple[str, ...] = ()
+    renamed: tuple[str, ...] = ()
     try:
         async with await psycopg.AsyncConnection.connect(
             config.dsn, autocommit=True, row_factory=dict_row, prepare_threshold=None,
@@ -298,6 +339,7 @@ async def bootstrap(
                 database = await cursor.fetchone()
                 if not database:
                     raise MetadataSchemaMismatch()
+                renamed = await _rename_legacy_roles(conn, database["marker"], marker)
                 cursor = await conn.execute(
                     "SELECT rolname FROM pg_roles WHERE rolname=ANY(%s)", (list(ALL_ROLES),),
                 )
@@ -334,15 +376,16 @@ async def bootstrap(
                     await conn.execute(sql.SQL(
                         "REVOKE ALL ON DATABASE {database} FROM PUBLIC; "
                         "REVOKE ALL ON SCHEMA public FROM PUBLIC; "
-                        "GRANT CREATE ON DATABASE {database} TO nova_meta_owner; "
-                        "GRANT nova_meta_owner TO nova_meta_migrator "
+                        "GRANT CREATE ON DATABASE {database} TO lakespace_meta_owner; "
+                        "GRANT lakespace_meta_owner TO lakespace_meta_migrator "
                         "WITH ADMIN FALSE, INHERIT FALSE, SET TRUE"
                     ).format(database=sql.Identifier(metadata_database())))
                     for role in LOGIN_ROLES:
                         await _grant_connect(conn, role)
                     for role in WORKLOAD_ROLES:
                         await conn.execute(sql.SQL(
-                            "GRANT nova_meta_app TO {} WITH ADMIN FALSE, INHERIT TRUE, SET FALSE"
+                            "GRANT lakespace_meta_app TO {} WITH ADMIN FALSE, INHERIT TRUE, SET "
+                            "FALSE"
                         ).format(sql.Identifier(role)))
                     await conn.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(
                         sql.Identifier(metadata_database()), sql.Literal(marker),
@@ -381,7 +424,7 @@ async def bootstrap(
                         raise BootstrapVerificationFailed()
             except psycopg.Error:
                 raise BootstrapVerificationFailed() from None
-        return BootstrapResult(created, len(LOGIN_ROLES), added)
+        return BootstrapResult(created, len(LOGIN_ROLES), added, renamed)
     except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable):
         raise MetadataTimeout() from None
     except (psycopg.errors.InvalidPassword, psycopg.errors.InvalidAuthorizationSpecification):
@@ -420,6 +463,7 @@ def main() -> int:
     print(json.dumps({
         "status": "IDENTITIES_VERIFIED", "created": result.created,
         "login_count": result.login_count, "added_logins": list(result.added),
+        "renamed_roles": list(result.renamed),
         "metadata_epoch_published": False,
     }))
     return 0

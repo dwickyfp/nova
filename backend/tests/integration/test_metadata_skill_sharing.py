@@ -7,7 +7,7 @@ import re
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_agents import agents  # noqa: F401
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -33,7 +33,7 @@ async def test_the_active_role_a_skill_is_shared_with_reads_it_and_its_files(age
         assert await repo.set_skill_roles(skill["skill_id"], "agent-owner", ["VIEWER"]) \
             == ["VIEWER"]
         assert await repo.skill_roles([skill["skill_id"]]) == {skill["skill_id"]: ["VIEWER"]}
-    rows = await agents.admin("SELECT granted_by,provenance FROM nova_meta.config_skill_roles")
+    rows = await agents.admin("SELECT granted_by,provenance FROM lakespace_meta.config_skill_roles")
     assert rows == [{"granted_by": "agent-owner", "provenance": "runtime"}]
     for workload in ("web", "agent"):
         async with agents.transaction(workload, name="colleague", active="VIEWER",
@@ -61,7 +61,7 @@ async def test_a_reader_cannot_change_the_sharing(agents):  # noqa: F811
             await repo.set_skill_roles(skill["skill_id"], "agent-owner", ["VIEWER", "ANALYST"])
     # Removing is not theirs either: the delete matches nothing.
     async with agents.transaction(name="colleague", active="VIEWER") as (repo, conn):
-        await conn.execute("DELETE FROM nova_meta.config_skill_roles")
+        await conn.execute("DELETE FROM lakespace_meta.config_skill_roles")
     # Sharing their own name on someone else's skill is refused by the row guard.
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="colleague", active="VIEWER") as (repo, _):
@@ -69,9 +69,9 @@ async def test_a_reader_cannot_change_the_sharing(agents):  # noqa: F811
     # The guard's setting does not open the skill to anyone directly.
     async with agents.transaction(name="colleague", active="ANALYST", read_only=True) as (_, conn):
         await conn.execute("SELECT set_config('nova.skill_share',%s,true)", (skill["skill_id"],))
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.config_agent_skills")
+        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_agent_skills")
         assert (await cursor.fetchall()) == [{"n": 0}]
-    rows = await agents.admin("SELECT role_name FROM nova_meta.config_skill_roles")
+    rows = await agents.admin("SELECT role_name FROM lakespace_meta.config_skill_roles")
     assert rows == [{"role_name": "VIEWER"}]
 
 
@@ -81,7 +81,7 @@ async def test_a_security_admin_changes_any_skills_sharing(agents):  # noqa: F81
         assert await repo.set_skill_roles(skill["skill_id"], "agent-owner", ["ANALYST"]) \
             == ["ANALYST"]
     rows = await agents.admin("SELECT owner_name,role_name,granted_by FROM "
-                              "nova_meta.config_skill_roles")
+                              "lakespace_meta.config_skill_roles")
     assert rows == [{"owner_name": "agent-owner", "role_name": "ANALYST", "granted_by": "sec"}]
     # An unknown skill or the wrong owner is refused, even for an admin.
     with pytest.raises(MetadataPermissionDenied):
@@ -94,12 +94,12 @@ async def test_deleting_a_skill_removes_its_sharing(agents):  # noqa: F811
     async with agents.transaction() as (repo, _):
         await repo.set_skill_roles(skill["skill_id"], "agent-owner", ["VIEWER", "ANALYST"])
         assert await repo.delete_skill(skill["skill_id"])
-    assert await agents.admin("SELECT * FROM nova_meta.config_skill_roles") == []
+    assert await agents.admin("SELECT * FROM lakespace_meta.config_skill_roles") == []
 
 
 def test_the_reversal_drops_exactly_what_0077_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0090_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("config_skill_roles", "skill_role_guard", "config_agent_skills_share_check",
                  "config_agent_skills_read"):
         assert re.search(rf"\b{name}\b", migration.statement)

@@ -111,10 +111,10 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
 
     async with disposable_environment() as env:
         await env.bootstrap()
-        await migrate(env.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(env.role_config("lakespace_meta_migrator"), app_version="e" * 40)
         epoch = str(uuid4())
         await env.admin.execute(
-            "UPDATE nova_meta.deployment_state SET metadata_epoch=%s, maintenance=false",
+            "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s, maintenance=false",
             (epoch,),
         )
         # The policy store is the gateway's only source of grants: the
@@ -140,7 +140,7 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
             ).decode()},
             "coordinator": {"name": database.replace("_", "-"), "db": iceberg["engine_db"]},
-            "policy_store": {"db": env.role_config("nova_meta_engine").dsn,
+            "policy_store": {"db": env.role_config("lakespace_meta_engine").dsn,
                              "epoch": epoch, "reconcile_secs": 5},
             "databases": [{"name": database, "iceberg": iceberg}],
             # Identities only: users and their roles are in the store.

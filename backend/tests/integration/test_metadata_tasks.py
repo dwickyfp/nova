@@ -43,7 +43,7 @@ class Tasks:
     @asynccontextmanager
     async def transaction(self, workload="web", *, name="task-owner", read_only=False):
         user = session(name, active="ANALYST")
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             actor = SecurityContext.from_session(user)
@@ -60,10 +60,10 @@ class Tasks:
 @pytest_asyncio.fixture
 async def tasks(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Tasks(environment, epoch)
 
@@ -97,7 +97,7 @@ async def test_internal_handler_allowlist_preserves_definition_and_version_guard
         with pytest.raises(MetadataPermissionDenied):
             async with tasks.transaction() as (_, conn):
                 await conn.execute(
-                    "UPDATE nova_meta.config_tasks SET handler='sql',version=version+1 "
+                    "UPDATE lakespace_meta.config_tasks SET handler='sql',version=version+1 "
                     "WHERE id=%s", (row["id"],),
                 )
     for handler in ("intelligence.unknown", "agents.unknown", "python.exec", "sql_scripts"):
@@ -135,7 +135,7 @@ async def test_definition_changes_need_the_version_they_read(tasks):
     assert winner["version"] == 2
     with pytest.raises(MetadataIntegrityViolation):
         async with tasks.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_tasks SET definition='x' WHERE id=%s",
+            await conn.execute("UPDATE lakespace_meta.config_tasks SET definition='x' WHERE id=%s",
                                (row["id"],))
 
 
@@ -153,7 +153,7 @@ async def test_failure_counter_is_atomic_and_not_a_definition_change(tasks):
         current = await repo.get_task(row["id"])
     assert current["consecutive_fail_count"] == 0 and current["version"] == 1
     actions = await tasks.admin(
-        "SELECT action FROM nova_meta.audit_log WHERE metadata_table='config_tasks'")
+        "SELECT action FROM lakespace_meta.audit_log WHERE metadata_table='config_tasks'")
     assert [a["action"] for a in actions] == ["CREATE"]
     with pytest.raises(MetadataPermissionDenied):
         async with tasks.transaction("task") as (repo, _):
@@ -293,7 +293,7 @@ async def test_node_runs_use_the_source_ids_and_fence_stale_workers(tasks):
         assert node["error_message"] is None and node["finished_at"] is not None
     with pytest.raises(MetadataIntegrityViolation):
         async with tasks.transaction("task") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_task_runs SET state='running',"
+            await conn.execute("UPDATE lakespace_meta.config_task_runs SET state='running',"
                                "lease_generation=lease_generation+1 WHERE id=%s", (run_id,))
 
 
@@ -341,7 +341,9 @@ async def test_role_bindings_are_revisioned_and_attributed(tasks):
             await repo.bind_role_execution_user("ANALYST", "other")
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(tasks, workload):
     row = await create_task(tasks)
     if workload not in READERS:
@@ -367,12 +369,12 @@ async def test_run_history_cannot_be_deleted(tasks):
     for workload in ("web", "task"):
         with pytest.raises(MetadataPermissionDenied):
             async with tasks.transaction(workload) as (_, conn):
-                await conn.execute("DELETE FROM nova_meta.config_task_graph_runs")
+                await conn.execute("DELETE FROM lakespace_meta.config_task_graph_runs")
 
 
 async def test_maintenance_blocks_writes(tasks):
     row = await create_task(tasks)
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with tasks.transaction("task") as (repo, _):
             await repo.increment_consecutive_failures(row["id"])
@@ -383,20 +385,20 @@ async def test_maintenance_blocks_writes(tasks):
 async def test_import_keeps_legacy_rows_including_ambiguous_names(tasks):
     env = tasks.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
-        await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             for identity in ("legacy-1", "legacy-2"):
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_tasks (id,name,database_name,schema_name,"
+                    "INSERT INTO lakespace_meta.config_tasks (id,name,database_name,schema_name,"
                     "schedule_kind,timezone,version,created_at) "
                     "VALUES (%s,'dup','sales',NULL,'manual','UTC',7,NULL)", (identity,))
             await conn.execute(
-                "INSERT INTO nova_meta.config_task_runs (id,graph_run_id,task_id,state) "
+                "INSERT INTO lakespace_meta.config_task_runs (id,graph_run_id,task_id,state) "
                 "VALUES ('legacy-node','run-old','legacy-1','running')")
-        await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with tasks.transaction() as (repo, _):
         assert [row["id"] for row in await repo.find_task("dup", "sales", None)] == [
             "legacy-1", "legacy-2"]
@@ -425,7 +427,7 @@ async def test_process_factory_reserves_due_tasks_under_its_live_pg_lease(tasks,
     monkeypatch.setattr(stream_triggers, "plan_stream_triggers", AsyncMock(return_value=[]))
     monkeypatch.setattr(autopilot_jobs, "schedule_due_jobs", AsyncMock())
     transport = AsyncMock()
-    database = MetadataDatabase(tasks.environment.role_config("nova_meta_scheduler"))
+    database = MetadataDatabase(tasks.environment.role_config("lakespace_meta_scheduler"))
     await database.open(schema_version=len(load_migrations()), metadata_epoch=tasks.epoch)
     install_metadata_db(database)
     first, second = build_scheduler_service(transport), build_scheduler_service(transport)
@@ -433,14 +435,15 @@ async def test_process_factory_reserves_due_tasks_under_its_live_pg_lease(tasks,
         assert await first.run_once() is True
         assert await second.run_once() is False
         assert await first.run_once() is True
-        runs = await tasks.admin("SELECT id,job_id,state FROM nova_meta.config_task_graph_runs")
+        runs = await tasks.admin("SELECT id,job_id,state FROM "
+                                 "lakespace_meta.config_task_graph_runs")
         assert len(runs) == 1 and runs[0]["state"] == "pending" and runs[0]["job_id"]
-        assert len(await tasks.admin("SELECT id FROM nova_meta.job_queue")) == 1
-        assert len(await tasks.admin("SELECT id FROM nova_meta.outbox_events")) == 1
+        assert len(await tasks.admin("SELECT id FROM lakespace_meta.job_queue")) == 1
+        assert len(await tasks.admin("SELECT id FROM lakespace_meta.outbox_events")) == 1
         transport.publish_graph_run.assert_awaited_once()
         await first._leader_lock.release()
         assert await second.run_once() is True
-        assert len(await tasks.admin("SELECT id FROM nova_meta.config_task_graph_runs")) == 1
+        assert len(await tasks.admin("SELECT id FROM lakespace_meta.config_task_graph_runs")) == 1
         transport.publish_graph_run.assert_awaited_once()
     finally:
         await first._leader_lock.release()
@@ -458,16 +461,16 @@ async def test_run_tallies_carry_average_time_and_day_and_month_windows(tasks):
         ("w-6", "success", 24 * 40, 30), ("w-7", "cancelled", 5, None),
     ]
     # Only the migrator, as the owner and in maintenance, writes run rows directly.
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     await _as_migrator(tasks, *(
-        ("INSERT INTO nova_meta.config_task_graph_runs "
+        ("INSERT INTO lakespace_meta.config_task_graph_runs "
          "(id,graph_id,trigger_type,state,started_at,finished_at) VALUES "
          "(%s,'g-tally','schedule',%s,now()-make_interval(hours=>%s),"
          "now()-make_interval(hours=>%s)+make_interval(secs=>%s))",
          (run_id, state, hours, hours, seconds))
         for run_id, state, hours, seconds in rows
     ))
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with tasks.transaction(read_only=True) as (repo, _):
         rows = await repo.count_graph_runs_by_graph()
         tally = next(row for row in rows if row["graph_id"] == "g-tally")
@@ -486,10 +489,10 @@ async def test_run_tallies_carry_average_time_and_day_and_month_windows(tasks):
 async def _as_migrator(tasks, *statements):
     """Run statements as the cutover operator: the migrator through the owner role."""
     async with await psycopg.AsyncConnection.connect(
-        tasks.environment.role_config("nova_meta_migrator").dsn, autocommit=True,
+        tasks.environment.role_config("lakespace_meta_migrator").dsn, autocommit=True,
         row_factory=dict_row,
     ) as conn, conn.transaction():
-        await conn.execute("SET LOCAL ROLE nova_meta_owner")
+        await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
         rows = None
         for sql, params in statements:
             cursor = await conn.execute(sql, params)
@@ -498,7 +501,7 @@ async def _as_migrator(tasks, *statements):
 
 
 _TRANSFER = (
-    "INSERT INTO nova_meta.config_task_transfers (task_id,graph_id,root_task_id,gateway_task,"
+    "INSERT INTO lakespace_meta.config_task_transfers (task_id,graph_id,root_task_id,gateway_task,"
     "owner_scheduler,state,execution_user,execution_role,creator,cadence_change,pg_watermark,"
     "changed_by) VALUES (%s,%s,%s,'sales.public.load_orders','gateway','fenced','runner',"
     "'ANALYST','task-owner','catch_up_to_coalesce','2026-12-01T00:00:00Z','operator')"
@@ -511,24 +514,25 @@ async def test_a_transfer_fences_every_run_and_keeps_its_watermark(tasks):
     with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
         # Maintenance is off: even the migrator cannot write a transfer.
         await _as_migrator(tasks, (_TRANSFER, (row["id"], graph, row["id"])))
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     await _as_migrator(tasks, (_TRANSFER, (row["id"], graph, row["id"])))
     with pytest.raises(psycopg.errors.CheckViolation):
         await _as_migrator(tasks, (
-            "UPDATE nova_meta.config_task_transfers SET pg_watermark=now(),revision=revision+1",
+            "UPDATE lakespace_meta.config_task_transfers SET "
+            "pg_watermark=now(),revision=revision+1",
             ()))
     with pytest.raises(psycopg.errors.CheckViolation):
         await _as_migrator(tasks, (
-            "UPDATE nova_meta.config_task_transfers SET state='applied'", ()))
+            "UPDATE lakespace_meta.config_task_transfers SET state='applied'", ()))
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        await _as_migrator(tasks, ("DELETE FROM nova_meta.config_task_transfers", ()))
+        await _as_migrator(tasks, ("DELETE FROM lakespace_meta.config_task_transfers", ()))
     shown = await _as_migrator(
         tasks,
-        ("UPDATE nova_meta.config_task_transfers SET state='applied',revision=revision+1", ()),
-        ("SELECT state, revision, pg_watermark FROM nova_meta.config_task_transfers", ()),
+        ("UPDATE lakespace_meta.config_task_transfers SET state='applied',revision=revision+1", ()),
+        ("SELECT state, revision, pg_watermark FROM lakespace_meta.config_task_transfers", ()),
     )
     assert (shown[0]["state"], shown[0]["revision"]) == ("applied", 2)
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
     for workload, trigger in (("scheduler", "schedule"), ("query", "manual")):
         with pytest.raises(TaskOwnedByGateway):
@@ -539,34 +543,34 @@ async def test_a_transfer_fences_every_run_and_keeps_its_watermark(tasks):
         assert await repo.gateway_owns_graph(graph)
     with pytest.raises(MetadataPermissionDenied):
         async with tasks.transaction("web") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_task_transfers SET changed_by='me'")
+            await conn.execute("UPDATE lakespace_meta.config_task_transfers SET changed_by='me'")
 
 
 async def test_a_rolled_back_transfer_needs_its_floor_and_returns_the_graph(tasks):
     row = await create_task(tasks)
     graph = "sales.load_orders"
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     await _as_migrator(tasks, (_TRANSFER, (row["id"], graph, row["id"])))
     with pytest.raises(psycopg.errors.CheckViolation):
         await _as_migrator(tasks, (
-            "UPDATE nova_meta.config_task_transfers SET owner_scheduler='pg',"
+            "UPDATE lakespace_meta.config_task_transfers SET owner_scheduler='pg',"
             "state='rolled_back',revision=revision+1", ()))
     with pytest.raises(psycopg.errors.CheckViolation):
         # The coalesced time is after the native watermark and at most the floor.
         await _as_migrator(tasks, (
-            "UPDATE nova_meta.config_task_transfers SET owner_scheduler='pg',"
+            "UPDATE lakespace_meta.config_task_transfers SET owner_scheduler='pg',"
             "state='rolled_back',native_watermark='2026-12-02T00:00:00Z',"
             "coalesced_due='2026-12-01T00:00:00Z',resume_floor='2026-12-03T00:00:00Z',"
             "revision=revision+1", ()))
     await _as_migrator(tasks, (
-        "UPDATE nova_meta.config_task_transfers SET owner_scheduler='pg',state='rolled_back',"
+        "UPDATE lakespace_meta.config_task_transfers SET owner_scheduler='pg',state='rolled_back',"
         "native_watermark='2026-12-02T00:00:00Z',coalesced_due='2026-12-02T00:05:00Z',"
         "resume_floor='2026-12-03T00:00:00Z',revision=revision+1", ()))
     marks = await _as_migrator(tasks, (
-        "SELECT root_task_id, max(scheduled_at) FROM nova_meta.scheduled_occurrences "
+        "SELECT root_task_id, max(scheduled_at) FROM lakespace_meta.scheduled_occurrences "
         "GROUP BY root_task_id", ()))
     assert marks == []
-    await tasks.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await tasks.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with tasks.transaction("scheduler") as (repo, _):
         assert not await repo.gateway_owns_graph(graph)
         _, created = await repo.create_graph_run_once({"graph_id": graph,

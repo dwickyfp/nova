@@ -61,7 +61,7 @@ async def test_names_are_read_as_the_caller_in_a_read_only_transaction(scopes):
     assert await directory.user_names(ALICE) == {"alice", "bob"}
     assert opened == [(ALICE, True)]
     # Only the directory function, never the user or role tables.
-    assert all("nova_meta.directory_" in sql for sql in connection.statements)
+    assert all("lakespace_meta.directory_" in sql for sql in connection.statements)
 
 
 async def test_roles_carry_their_session_names_and_member_counts(scopes):

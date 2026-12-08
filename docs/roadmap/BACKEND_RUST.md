@@ -169,7 +169,7 @@ LOC comes from `git ls-files 'backend/app/*.py' | xargs wc -l`. Tests is the num
 
 ### PostgreSQL and AI dependencies
 
-Physical names below belong to `nova_meta`. Each row lists direct table references found in Python (schema-qualified names and repository table maps), followed by important delegated access. Names are checked against migration DDL and the [metadata ownership inventory](../architecture/production-refactor/METADATA_OWNERSHIP.csv). Shared helpers, stored functions, cutover import code and domain dispatch can reach other tables. Use the migration’s grants, the repository’s dynamic maps and the writer-transfer procedure above to approve each handoff.
+Physical names below belong to `lakespace_meta`. Each row lists direct table references found in Python (schema-qualified names and repository table maps), followed by important delegated access. Names are checked against migration DDL and the [metadata ownership inventory](../architecture/production-refactor/METADATA_OWNERSHIP.csv). Shared helpers, stored functions, cutover import code and domain dispatch can reach other tables. Use the migration’s grants, the repository’s dynamic maps and the writer-transfer procedure above to approve each handoff.
 
 The final two columns give direct Python import edges, including local imports, between the row and the eight AI areas. A dash means the source scan found none. HTTP/Flight, SQL dispatch, queue handlers and indirect calls appear in the dependency notes or wave gates.
 

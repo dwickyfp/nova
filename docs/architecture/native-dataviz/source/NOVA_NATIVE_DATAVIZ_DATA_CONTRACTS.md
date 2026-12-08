@@ -28,7 +28,7 @@ The following is the baseline logical schema. Choose physical column names consi
 
 ```sql
 -- Illustrative DDL sketch, not a ready migration.
-CREATE TABLE nova_meta.viz_artifacts (
+CREATE TABLE lakespace_meta.viz_artifacts (
     artifact_id UUID PRIMARY KEY,
     workspace_id VARCHAR(64) NOT NULL,
     artifact_type VARCHAR(16) NOT NULL
@@ -43,13 +43,13 @@ CREATE TABLE nova_meta.viz_artifacts (
     metadata_revision BIGINT NOT NULL DEFAULT 1 CHECK (metadata_revision > 0)
 );
 CREATE INDEX viz_artifacts_lookup
-  ON nova_meta.viz_artifacts (workspace_id, artifact_type, updated_at DESC)
+  ON lakespace_meta.viz_artifacts (workspace_id, artifact_type, updated_at DESC)
   WHERE deleted_at IS NULL;
 CREATE INDEX viz_artifacts_owner
-  ON nova_meta.viz_artifacts (owner_name, updated_at DESC);
+  ON lakespace_meta.viz_artifacts (owner_name, updated_at DESC);
 
-CREATE TABLE nova_meta.viz_artifact_revisions (
-    artifact_id UUID NOT NULL REFERENCES nova_meta.viz_artifacts(artifact_id),
+CREATE TABLE lakespace_meta.viz_artifact_revisions (
+    artifact_id UUID NOT NULL REFERENCES lakespace_meta.viz_artifacts(artifact_id),
     revision BIGINT NOT NULL CHECK (revision > 0),
     schema_version INTEGER NOT NULL CHECK (schema_version >= 2),
     definition_json JSONB NOT NULL,
@@ -59,7 +59,7 @@ CREATE TABLE nova_meta.viz_artifact_revisions (
     PRIMARY KEY (artifact_id, revision)
 );
 
-CREATE TABLE nova_meta.viz_datasets (
+CREATE TABLE lakespace_meta.viz_datasets (
     dataset_id UUID PRIMARY KEY,
     workspace_id VARCHAR(64) NOT NULL,
     owner_name VARCHAR(128) NOT NULL,
@@ -71,8 +71,8 @@ CREATE TABLE nova_meta.viz_datasets (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
-CREATE TABLE nova_meta.viz_dataset_revisions (
-    dataset_id UUID NOT NULL REFERENCES nova_meta.viz_datasets(dataset_id),
+CREATE TABLE lakespace_meta.viz_dataset_revisions (
+    dataset_id UUID NOT NULL REFERENCES lakespace_meta.viz_datasets(dataset_id),
     revision BIGINT NOT NULL CHECK (revision > 0),
     source_json JSONB NOT NULL,
     schema_json JSONB NOT NULL,
@@ -85,7 +85,7 @@ CREATE TABLE nova_meta.viz_dataset_revisions (
     PRIMARY KEY(dataset_id, revision)
 );
 
-CREATE TABLE nova_meta.viz_acl_grants (
+CREATE TABLE lakespace_meta.viz_acl_grants (
     resource_type VARCHAR(16) NOT NULL CHECK (resource_type IN ('chart','dashboard','dataset')),
     resource_id UUID NOT NULL,
     subject_type VARCHAR(8) NOT NULL CHECK (subject_type IN ('user','role')),
@@ -97,12 +97,12 @@ CREATE TABLE nova_meta.viz_acl_grants (
     granted_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY(resource_type,resource_id,subject_type,subject_id,permission)
 );
-CREATE INDEX viz_acl_subject ON nova_meta.viz_acl_grants
+CREATE INDEX viz_acl_subject ON lakespace_meta.viz_acl_grants
  (subject_type,subject_id,resource_type,resource_id);
 
-CREATE TABLE nova_meta.viz_operations (
+CREATE TABLE lakespace_meta.viz_operations (
     operation_id UUID PRIMARY KEY,
-    artifact_id UUID NOT NULL REFERENCES nova_meta.viz_artifacts(artifact_id),
+    artifact_id UUID NOT NULL REFERENCES lakespace_meta.viz_artifacts(artifact_id),
     actor_name VARCHAR(128) NOT NULL,
     actor_role VARCHAR(128) NOT NULL,
     agent_run_id VARCHAR(64) NULL,
@@ -115,19 +115,19 @@ CREATE TABLE nova_meta.viz_operations (
     UNIQUE(artifact_id,new_revision)
 );
 
-CREATE TABLE nova_meta.viz_publications (
+CREATE TABLE lakespace_meta.viz_publications (
     publication_id UUID PRIMARY KEY,
-    artifact_id UUID NOT NULL REFERENCES nova_meta.viz_artifacts(artifact_id),
+    artifact_id UUID NOT NULL REFERENCES lakespace_meta.viz_artifacts(artifact_id),
     artifact_revision BIGINT NOT NULL,
     pinned_references_json JSONB NOT NULL,
     release_notes VARCHAR(2000),
     published_by VARCHAR(128) NOT NULL,
     published_at TIMESTAMPTZ NOT NULL,
     FOREIGN KEY(artifact_id,artifact_revision)
-      REFERENCES nova_meta.viz_artifact_revisions(artifact_id,revision)
+      REFERENCES lakespace_meta.viz_artifact_revisions(artifact_id,revision)
 );
 
-CREATE TABLE nova_meta.viz_outbox (
+CREATE TABLE lakespace_meta.viz_outbox (
     event_id UUID PRIMARY KEY,
     artifact_id UUID NOT NULL,
     operation_id UUID NULL,

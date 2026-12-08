@@ -94,16 +94,16 @@ async def test_task_login_cannot_change_or_remove_files(viz):  # noqa: F811
                                          entry_type="file", object_key="k-" + uuid4().hex,
                                          size_bytes=1, etag="e", content_sha256=DIGEST)
     for change in (
-        "UPDATE nova_meta.config_workspace_entries SET name='renamed.xlsx',"
+        "UPDATE lakespace_meta.config_workspace_entries SET name='renamed.xlsx',"
         "metadata_revision=metadata_revision+1 WHERE id=%s",
-        "DELETE FROM nova_meta.config_workspace_entries WHERE id=%s",
+        "DELETE FROM lakespace_meta.config_workspace_entries WHERE id=%s",
     ):
         with pytest.raises(MetadataPermissionDenied):
             async with viz.transaction(runner(), workload="task",
                                        repository_type=WorkspaceFileRepository) as (_, conn):
                 await conn.execute(change, (entry["id"],))
     rows = await viz.inspect(
-        "SELECT name,is_deleted FROM nova_meta.config_workspace_entries WHERE id=%s",
+        "SELECT name,is_deleted FROM lakespace_meta.config_workspace_entries WHERE id=%s",
         (entry["id"],))
     assert rows == [{"name": "report.xlsx", "is_deleted": False}]
 

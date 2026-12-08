@@ -1,6 +1,6 @@
 """Stage Manager service — registrations in PostgreSQL, files via MinIO/S3.
 
-Stage registrations live in ``nova_meta.config_stages`` and are read and
+Stage registrations live in ``lakespace_meta.config_stages`` and are read and
 changed through :class:`~app.modules.stages.metadata_service.StageMetadataService`
 in the caller's actor-bound metadata transaction. The gateway authorizes a stage's
 schema before its storage connection or prefix is read; files are listed,

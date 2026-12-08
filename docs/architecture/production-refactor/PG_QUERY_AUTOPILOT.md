@@ -1,6 +1,6 @@
 # Query Autopilot metadata port
 
-Revision 0023 prepares the thirteen `QUERY_AUTOPILOT_*` tables in `nova_meta`,
+Revision 0023 prepares the thirteen `QUERY_AUTOPILOT_*` tables in `lakespace_meta`,
 with `AutopilotMetadataRepository` as the prepared replacement for the
 `NOVA_SYSTEM` paths of `AutopilotRepository`. Running API, proxy, scheduler and
 autopilot worker code still uses `NOVA_SYSTEM`; nothing imports the repository.
@@ -19,10 +19,10 @@ own; [WAVE_J](WAVE_J_REVIEW.md) assigns it to the `automation` workload, so the
 
 | Process | Login | What it does here |
 | --- | --- | --- |
-| API (`web`) | `nova_meta_web` | Policy and enrollment changes, proposals, approve/reject, requested jobs, listings, ontology join history; flushes its own telemetry |
-| API (`query`), MySQL proxy | `nova_meta_query`, `nova_meta_proxy` | Flush buffered telemetry: observations and opt-in sample evidence; read the policy and enrollments |
-| Scheduler | `nova_meta_scheduler` | Queues the `aggregate` and `cleanup` jobs after each tick |
-| Autopilot worker | `nova_meta_automation` | Claims jobs, runs experiments, applies and verifies, aggregates, enriches, retention |
+| API (`web`) | `lakespace_meta_web` | Policy and enrollment changes, proposals, approve/reject, requested jobs, listings, ontology join history; flushes its own telemetry |
+| API (`query`), MySQL proxy | `lakespace_meta_query`, `lakespace_meta_proxy` | Flush buffered telemetry: observations and opt-in sample evidence; read the policy and enrollments |
+| Scheduler | `lakespace_meta_scheduler` | Queues the `aggregate` and `cleanup` jobs after each tick |
+| Autopilot worker | `lakespace_meta_automation` | Claims jobs, runs experiments, applies and verifies, aggregates, enriches, retention |
 
 | Table | Read | Write |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ own; [WAVE_J](WAVE_J_REVIEW.md) assigns it to the `automation` workload, so the
 `agent`, `task`, `ingestion`, `ml`, `notebook`, `maintenance` and `outbox` have
 no grant: maintenance owns sweeps, not the Autopilot executor. All access needs
 a bound actor (`nova.service_identity` equal to the login); the migrator writes
-only as `nova_meta_owner` while the deployment is in maintenance.
+only as `lakespace_meta_owner` while the deployment is in maintenance.
 
 ## Rules the store enforces
 
@@ -110,7 +110,7 @@ keep `actor_session_id` as the source does; API reads redact it.
 ## Findings not fixable in storage
 
 - The autopilot worker shares the `automation` login. A dedicated
-  `nova_meta_autopilot` login needs bootstrap credentials, Compose wiring and
+  `lakespace_meta_autopilot` login needs bootstrap credentials, Compose wiring and
   the bootstrap role check, which are outside this storage revision.
 - The source writes candidates with blind upserts serialized only by Redis
   locks, and acknowledges actions and outcomes by overwriting the row. The

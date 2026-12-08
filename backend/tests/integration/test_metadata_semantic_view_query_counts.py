@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_intelligence import Intelligence, create_view, iq  # noqa: F401
 
@@ -47,12 +47,12 @@ async def test_everyones_queries_are_counted_per_visible_view(iq):  # noqa: F811
 
     # Queries older than seven days are not counted.
     await iq.admin(
-        "ALTER TABLE nova_meta.audit_semantic_query_usage DISABLE TRIGGER USER")
+        "ALTER TABLE lakespace_meta.audit_semantic_query_usage DISABLE TRIGGER USER")
     await iq.admin(
-        "UPDATE nova_meta.audit_semantic_query_usage SET created_at=now()-interval '8 days' "
+        "UPDATE lakespace_meta.audit_semantic_query_usage SET created_at=now()-interval '8 days' "
         "WHERE owner_name='iq-bob'")
     await iq.admin(
-        "ALTER TABLE nova_meta.audit_semantic_query_usage ENABLE TRIGGER USER")
+        "ALTER TABLE lakespace_meta.audit_semantic_query_usage ENABLE TRIGGER USER")
     async with iq.transaction(read_only=True) as (repo, _):
         assert await repo.view_query_counts([sales]) == {sales: 3}
 
@@ -63,7 +63,7 @@ async def test_the_setting_opens_nothing_and_only_the_web_process_counts(iq):  #
     async with iq.transaction(name="iq-bob", read_only=True) as (_, conn):
         await conn.execute("SELECT set_config('nova.semantic_query_count','on',true)")
         cursor = await conn.execute(
-            "SELECT count(*) AS n FROM nova_meta.audit_semantic_query_usage")
+            "SELECT count(*) AS n FROM lakespace_meta.audit_semantic_query_usage")
         assert (await cursor.fetchall()) == [{"n": 0}]
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction("agent", read_only=True) as (repo, _):
@@ -72,7 +72,7 @@ async def test_the_setting_opens_nothing_and_only_the_web_process_counts(iq):  #
 
 def test_rollback_reverses_the_migration():
     [migration] = [m for m in load_migrations() if m.name.startswith("0095_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("semantic_view_query_counts", "semantic_view_counted",
                  "audit_semantic_query_usage_view_counts", "config_semantic_views_query_counts"):
         assert name in migration.statement and name in reversal

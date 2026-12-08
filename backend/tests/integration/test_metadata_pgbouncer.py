@@ -147,7 +147,7 @@ async def test_transaction_pooling_reuses_one_backend_without_actor_leakage(pool
         )
         async with first.transaction(alice) as conn:
             await conn.execute(
-                "INSERT INTO nova_meta.test_owned_rows VALUES (1,'alice','analyst',1,0)"
+                "INSERT INTO lakespace_meta.test_owned_rows VALUES (1,'alice','analyst',1,0)"
             )
 
         async def inspect(index):
@@ -160,7 +160,7 @@ async def test_transaction_pooling_reuses_one_backend_without_actor_leakage(pool
                     "current_setting('nova.active_role') AS role, "
                     "current_setting('nova.security_context_version') AS version, "
                     "current_setting('nova.session_id') AS session_id, "
-                    "(SELECT count(*) FROM nova_meta.test_owned_rows) AS visible"
+                    "(SELECT count(*) FROM lakespace_meta.test_owned_rows) AS visible"
                 )
                 row = await cursor.fetchone()
                 assert row["principal"] == actor.principal
@@ -175,7 +175,7 @@ async def test_transaction_pooling_reuses_one_backend_without_actor_leakage(pool
             cursor = await unscoped.execute(
                 "SELECT current_setting('nova.principal',true), "
                 "current_setting('nova.session_id',true), "
-                "(SELECT count(*) FROM nova_meta.test_owned_rows)"
+                "(SELECT count(*) FROM lakespace_meta.test_owned_rows)"
             )
             principal, session_id, visible = await cursor.fetchone()
             assert not principal and not session_id and visible == 0
@@ -211,7 +211,7 @@ async def test_startup_validation_has_a_deadline_through_the_pooler(pooler, meta
         await database._pool.open(wait=True, timeout=5)
         async with metadata.admin.transaction():
             await metadata.admin.execute(
-                "LOCK nova_meta.schema_migrations IN ACCESS EXCLUSIVE MODE"
+                "LOCK lakespace_meta.schema_migrations IN ACCESS EXCLUSIVE MODE"
             )
             async with asyncio.timeout(2):
                 with pytest.raises(MetadataTimeout):
@@ -238,7 +238,7 @@ async def test_cancel_rolls_back_before_a_different_actor_reuses_the_backend(poo
             SecurityContext("alice", "analyst", session_id="synthetic-cancelled-login")
         ) as conn:
             await conn.execute(
-                "INSERT INTO nova_meta.test_owned_rows VALUES (1,'alice','analyst',1,0)"
+                "INSERT INTO lakespace_meta.test_owned_rows VALUES (1,'alice','analyst',1,0)"
             )
             started.set()
             await conn.execute("SELECT pg_sleep(20)")
@@ -251,7 +251,7 @@ async def test_cancel_rolls_back_before_a_different_actor_reuses_the_backend(poo
             pending.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await pending
-        cursor = await metadata.admin.execute("SELECT count(*) FROM nova_meta.test_owned_rows")
+        cursor = await metadata.admin.execute("SELECT count(*) FROM lakespace_meta.test_owned_rows")
         assert await cursor.fetchone() == (0,)
         async with database.transaction(SecurityContext("bob", "finance")) as conn:
             cursor = await conn.execute(

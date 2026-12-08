@@ -24,7 +24,7 @@
 | ADR-07 | **Apache ECharts** is the primary visualization renderer. **TanStack Table + Virtual** is the native table renderer; server-side pivot/aggregation happens in StarRocks. | No AG Grid, no Enterprise add-ons, no commercial-license-dependent functionality. |
 | ADR-08 | All indispensable dependencies must be genuine OSS (preferred MIT, Apache-2.0, BSD, ISC, PostgreSQL license). | No paid runtime keys, trials, evaluation/source-available restrictions, or open-core gated required features. Validate transitive SBOM. |
 | ADR-09 | Preserve/extend Nova's `modules/viz` spec, compiler, calc language, and `QueryService`; no shadow SQL compiler or new agent loop. | Single typed calculation path; maintain legacy v1 reader/converter. |
-| ADR-10 | New definitions and transaction state use **existing PostgreSQL 17 `nova_meta` actor-bound metadata facilities** with schema migrations, RLS, CAS and outbox. | No StarRocks `NOVA_SYSTEM` writes for new Dataviz metadata; no second DB/pool framework. |
+| ADR-10 | New definitions and transaction state use **existing PostgreSQL 17 `lakespace_meta` actor-bound metadata facilities** with schema migrations, RLS, CAS and outbox. | No StarRocks `NOVA_SYSTEM` writes for new Dataviz metadata; no second DB/pool framework. |
 | ADR-11 | **Viewer-permission execution only** in release 1: viewers execute data queries using their own active role; sharing a dashboard never grants source data rights. | Do NOT silently use publisher credentials to reveal rows. Published definition is frozen; query results remain current and caller-scoped. |
 | ADR-12 | Dataset/metric/filter definitions are typed and versioned; dashboard input values are bound parameters/validated predicates, never string-interpolated SQL. | Reject destructive, multi-statement, unbounded, ungoverned or unsupported SQL. |
 | ADR-13 | Server-side authorization precedes every read, write, publish, share, export, websocket join, and Neva operation. | UI hiding controls is not security; Ranger RBAC/RLS/masks remain effective. |
@@ -246,7 +246,7 @@ The `Record<string, unknown>` placeholders must become discriminated, strict Pyd
 
 ## 5. PostgreSQL metadata schema and RLS contract
 
-Use additive migrations in `backend/metadata_migrations/` and the current `nova_meta` transaction, grants, actor and schema-epoch machinery. Prefer consistent repository naming; do not execute the illustrative DDL directly against an existing production DB without migration review.
+Use additive migrations in `backend/metadata_migrations/` and the current `lakespace_meta` transaction, grants, actor and schema-epoch machinery. Prefer consistent repository naming; do not execute the illustrative DDL directly against an existing production DB without migration review.
 
 Required logical tables (adjust physical names only if collision with current migrations):
 

@@ -19,6 +19,18 @@ _NAME = re.compile(r"([0-9]{4})_[a-z][a-z0-9_]*\.sql")
 DEFAULT_METADATA_DATABASE = "lakespace_control"
 _DATABASE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
+#: The control-metadata schema, and the prefix of its roles.
+METADATA_SCHEMA = "lakespace_meta"
+#: The name applied migrations and older deployments use (rebrand R7a).
+#: Migrations keep their bytes and checksums; they are applied with this name
+#: read as ``METADATA_SCHEMA``, and the bootstrap and migrator rename an
+#: existing deployment's roles and schema before anything else runs.
+LEGACY_SCHEMA = "nova_meta"  # rebrand-r7a: keep
+#: ``LEGACY_SCHEMA`` as a whole name or role prefix, not ``nova_metadata``.
+#: The migrator uses the same expression in PostgreSQL to rewrite stored SQL.
+LEGACY_NAME_PATTERN = r"\mnova_meta(?![a-z0-9])"  # rebrand-r7a: keep
+_LEGACY_NAME = re.compile(r"\bnova_meta(?![a-z0-9])")  # rebrand-r7a: keep
+
 
 def metadata_database() -> str:
     """The configured control-metadata database name."""
@@ -26,6 +38,11 @@ def metadata_database() -> str:
     if not _DATABASE.fullmatch(name):
         raise ValueError("LAKESPACE_METADATA_DATABASE is not a valid database name")
     return name
+
+
+def current_names(statement: str) -> str:
+    """``statement`` with the legacy schema and role names read as the current ones."""
+    return _LEGACY_NAME.sub(METADATA_SCHEMA, statement)
 
 
 class SchemaManifestError(ValueError):
@@ -59,7 +76,8 @@ def load_migrations(directory: Path = MIGRATION_DIRECTORY) -> tuple[SchemaMigrat
             ):
                 raise SchemaManifestError()
             migrations.append(SchemaMigration(
-                version, path.name, hashlib.sha256(content).hexdigest(), statement,
+                version, path.name, hashlib.sha256(content).hexdigest(),
+                current_names(statement),
             ))
     except (OSError, UnicodeError):
         raise SchemaManifestError() from None
@@ -79,7 +97,7 @@ def load_reversal(migration: SchemaMigration, directory: Path = MIGRATION_DIRECT
         raise SchemaManifestError() from None
     if not statement.strip() or "\x00" in statement or "$nova_schema_revision$" in statement:
         raise SchemaManifestError()
-    return statement
+    return current_names(statement)
 
 
 def verify_applied_migrations(

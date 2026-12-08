@@ -1,6 +1,6 @@
 """Persistent assistant threads, messages and interactive UI state.
 
-Conversations live in PostgreSQL (``nova_meta.config_assistant_*``) behind
+Conversations live in PostgreSQL (``lakespace_meta.config_assistant_*``) behind
 :class:`AssistantMetadataRepository`. Every call runs in its own actor-bound
 metadata transaction: the caller's bound request actor, which must be the
 ``user_name`` the caller names, or the learning service principal for the

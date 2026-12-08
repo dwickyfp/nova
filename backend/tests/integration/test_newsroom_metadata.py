@@ -101,10 +101,10 @@ async def test_the_schema_upgrade_is_idempotent_and_matches_the_migration(
     await ensure_semantic_view_schema()
     await ensure_engine_schema()
     for _ in range(2):
-        await migrate(engine_metadata.role_config("nova_meta_migrator"), app_version="e" * 40)
+        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
     columns = await metadata_inspect(
         "SELECT column_name FROM information_schema.columns "
-        "WHERE table_schema='nova_meta' AND table_name='config_semantic_views'"
+        "WHERE table_schema='lakespace_meta' AND table_name='config_semantic_views'"
     )
     assert {"news_enabled", "news_config", "news_updated_by", "news_updated_at"} <= {
         row[0] for row in columns

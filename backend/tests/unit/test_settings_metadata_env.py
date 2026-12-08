@@ -48,7 +48,7 @@ def test_fresh_import_loads_both_settings_owners(shared_env: Path) -> None:
 
 def test_metadata_credentials_do_not_enter_application_settings(shared_env: Path) -> None:
     with shared_env.open("a") as handle:
-        handle.write('LAKESPACE_METADATA_PASSWORDS=\'{"nova_meta_web":"fixture-secret-canary"}\'\n')
+        handle.write('LAKESPACE_METADATA_PASSWORDS=\'{"lakespace_meta_web":"fixture-secret-canary"}\'\n')
     app = Settings(_env_file=shared_env)
     pg = MetadataRuntimeSettings(_env_file=shared_env)
     assert "fixture-secret-canary" not in app.model_dump_json()

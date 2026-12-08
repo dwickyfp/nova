@@ -56,7 +56,7 @@ class Fixture:
             actor = SecurityContext(name, role, principal_type="SERVICE")
         else:
             actor = SecurityContext.from_session(session(name, active=role))
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             async with db.transaction(actor, read_only=read_only) as conn:
@@ -72,24 +72,24 @@ class Fixture:
     async def importer(self):
         """The one-shot migrator writing legacy rows under maintenance."""
         env = self.environment
-        await self.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await self.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         try:
             async with await psycopg.AsyncConnection.connect(
-                env.role_config("nova_meta_migrator").dsn, autocommit=True,
+                env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
             ) as conn, conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 yield conn
         finally:
-            await self.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+            await self.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 @pytest_asyncio.fixture
 async def meta(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="f" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="f" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Fixture(environment, epoch)
 
@@ -180,7 +180,8 @@ async def test_people_see_and_change_only_their_own_conversations(meta):
         assert await repo.list_messages(thread["thread_id"]) == []
         assert await repo.set_feedback(thread["thread_id"], "a-alice", "like") is False
         assert await repo.delete_thread(thread["thread_id"]) is False
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.config_assistant_messages")
+        cursor = await conn.execute("SELECT count(*) AS n FROM "
+                                    "lakespace_meta.config_assistant_messages")
         assert (await cursor.fetchone())["n"] == 0
     # Bob cannot append to Alice's thread or reuse her ids.
     with pytest.raises(MetadataConflict):
@@ -192,7 +193,7 @@ async def test_people_see_and_change_only_their_own_conversations(meta):
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction(name="bob") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_assistant_threads (thread_id,user_name,title) "
+                "INSERT INTO lakespace_meta.config_assistant_threads (thread_id,user_name,title) "
                 "VALUES ('forged','alice','x')")
     async with meta.transaction(name="alice") as (repo, _):
         assert [m["message_id"] for m in await repo.list_messages("t-alice")] == [
@@ -228,7 +229,7 @@ async def test_administrators_read_usage_across_people_but_change_nothing(meta):
     await thread_with_answer(meta)
     async with meta.transaction(name="root-admin", role="ACCOUNTADMIN") as (repo, conn):
         cursor = await conn.execute(
-            "SELECT count(*) AS n FROM nova_meta.config_assistant_messages")
+            "SELECT count(*) AS n FROM lakespace_meta.config_assistant_messages")
         assert (await cursor.fetchone())["n"] == 2
         assert await repo.set_feedback("t-alice", "a-alice", "dislike") is False
         assert await repo.delete_thread("t-alice") is False
@@ -249,13 +250,14 @@ async def test_ai_monitoring_reads_pg_counters_and_audit_under_caller_rls(
             # statement's query ID, never the argument.
             for _batch in range(2):
                 await conn.execute(
-                    "INSERT INTO nova_meta.audit_log (event_type,object_type,object_name,action,"
+                    "INSERT INTO lakespace_meta.audit_log "
+                    "(event_type,object_type,object_name,action,"
                     "status,duration_ms,engine_query_ids) VALUES ('AI_FUNCTION','AI_FUNCTION',"
                     "'AI_COMPLETE','EXECUTE','SUCCESS',17,%s::jsonb)",
                     (f'["{name}-query"]',),
                 )
 
-    database = MetadataDatabase(meta.environment.role_config("nova_meta_web"))
+    database = MetadataDatabase(meta.environment.role_config("lakespace_meta_web"))
     try:
         await database.open(schema_version=len(load_migrations()), metadata_epoch=meta.epoch)
         install_metadata_db(database)
@@ -300,11 +302,13 @@ async def test_messages_are_appended_once_and_conflicting_retries_are_refused(me
     assert sorted(row["seq"] for row, _ in rows) == [3, 4, 5, 6, 7]
     with pytest.raises(MetadataIntegrityViolation):
         async with meta.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_assistant_messages SET feedback='like' "
+            await conn.execute("UPDATE lakespace_meta.config_assistant_messages SET "
+                               "feedback='like' "
                                "WHERE message_id='retry-1'")
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_assistant_messages SET content='edited' "
+            await conn.execute("UPDATE lakespace_meta.config_assistant_messages SET "
+                               "content='edited' "
                                "WHERE message_id='retry-1'")
 
 
@@ -334,7 +338,7 @@ async def test_learning_progress_is_the_service_principals_only_change(meta):
         assert await repo.mark_learning_complete("m-l") is True
         assert await repo.mark_learning_complete("m-l") is False
         cursor = await repo.connection.execute(
-            "SELECT message_id FROM nova_meta.config_assistant_messages ORDER BY 1")
+            "SELECT message_id FROM lakespace_meta.config_assistant_messages ORDER BY 1")
         assert [r["message_id"] for r in await cursor.fetchall()] == ["m-l"]  # never "m-p"
     async with meta.transaction() as (repo, _):
         stored = {m["message_id"]: m for m in await repo.list_messages("t-learn")}
@@ -347,7 +351,7 @@ async def test_learning_progress_is_the_service_principals_only_change(meta):
         async with meta.transaction() as (repo, _):
             await repo.disable_learning("t-learn")
             await repo.connection.execute(
-                "UPDATE nova_meta.config_assistant_threads SET learning_enabled=true "
+                "UPDATE lakespace_meta.config_assistant_threads SET learning_enabled=true "
                 "WHERE thread_id='t-learn'")
 
 
@@ -454,12 +458,12 @@ async def test_projection_changes_need_the_revision_read_and_an_admin_role(meta)
                                            expected_revision=2)
     async with meta.transaction("access", role="ANALYST") as (_, conn):
         # Forged past the repository check: the row is not changeable in this role.
-        cursor = await conn.execute("UPDATE nova_meta.config_security_role_projections "
+        cursor = await conn.execute("UPDATE lakespace_meta.config_security_role_projections "
                                     "SET state='DRIFTED',metadata_revision=3")
         assert cursor.rowcount == 0
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction("access", role="ANALYST") as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.config_security_role_projections "
+            await conn.execute("INSERT INTO lakespace_meta.config_security_role_projections "
                                "(role_name,state) VALUES ('mine','ACTIVE')")
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction("access", name="sec", role="SECURITYADMIN") as (repo, _):
@@ -472,7 +476,7 @@ async def test_projection_changes_need_the_revision_read_and_an_admin_role(meta)
         await repo.delete_role_projection("analyst_eu", expected_revision=2)
     audit = await meta.admin(
         "SELECT metadata_table,action,metadata_revision,user_name,active_role "
-        "FROM nova_meta.audit_log WHERE metadata_table LIKE 'config_security%%' "
+        "FROM lakespace_meta.audit_log WHERE metadata_table LIKE 'config_security%%' "
         "ORDER BY recorded_at")
     assert [(a["metadata_table"], a["action"], a["metadata_revision"]) for a in audit] == [
         ("config_security_role_projections", "CREATE", 1),
@@ -495,10 +499,10 @@ async def test_data_scopes_keep_the_source_identity_and_hide_values_from_audit(m
     with pytest.raises(MetadataIntegrityViolation):
         async with meta.transaction("access", name="sec", role="ACCOUNTADMIN") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_data_scope_assignments (assignment_id,principal,"
+                "INSERT INTO lakespace_meta.config_data_scope_assignments (assignment_id,principal,"
                 "role_name,dimension_key,scope_values_json,state) "
                 "VALUES ('chosen','bob','ANALYST','city','[]','PENDING')")
-    audit = await meta.admin("SELECT metadata_key::text AS key FROM nova_meta.audit_log "
+    audit = await meta.admin("SELECT metadata_key::text AS key FROM lakespace_meta.audit_log "
                              "WHERE metadata_table='config_data_scope_assignments'")
     assert audit and all("EU" not in a["key"] and "APAC" not in a["key"] for a in audit)
 
@@ -529,7 +533,7 @@ async def test_business_policy_revisions_have_one_winner(meta):
             await repo.save_business_policy({**policy, "revision": 2})
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction("access", name="owner", role="ACCOUNTADMIN") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_business_policies SET revision=9")
+            await conn.execute("UPDATE lakespace_meta.config_business_policies SET revision=9")
 
 
 async def test_a_policy_save_that_read_before_another_commit_is_a_conflict(meta):
@@ -564,8 +568,8 @@ async def test_usage_is_append_only_and_read_by_administrators(meta):
         assert {row["provenance"] for row in rows} == {"runtime"}
     async with meta.transaction("usage", name="bob") as (repo, _):
         assert await repo.function_tokens(*await _window(meta)) == []
-    for statement in ("UPDATE nova_meta.usage_llm_functions SET request_count=0",
-                      "DELETE FROM nova_meta.usage_llm_functions"):
+    for statement in ("UPDATE lakespace_meta.usage_llm_functions SET request_count=0",
+                      "DELETE FROM lakespace_meta.usage_llm_functions"):
         with pytest.raises(MetadataPermissionDenied):
             async with meta.transaction("usage", name="owner", role="ACCOUNTADMIN") as (_, c):
                 await c.execute(statement)
@@ -600,17 +604,19 @@ READS["automation"] = READS["agent"]
 TABLES = sorted(READS["web"])
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(meta, workload):
     allowed = READS.get(workload, set())
     for table in TABLES:
         if table in allowed:
             async with meta.transaction(workload=workload, read_only=True) as (_, conn):
-                await conn.execute(f"SELECT count(*) FROM nova_meta.{table}")
+                await conn.execute(f"SELECT count(*) FROM lakespace_meta.{table}")
         else:
             with pytest.raises(MetadataPermissionDenied):
                 async with meta.transaction(workload=workload, read_only=True) as (_, conn):
-                    await conn.execute(f"SELECT count(*) FROM nova_meta.{table}")
+                    await conn.execute(f"SELECT count(*) FROM lakespace_meta.{table}")
     if workload not in {"web", "agent", "automation"}:
         with pytest.raises(MetadataPermissionDenied):
             async with meta.transaction(workload=workload) as (repo, _):
@@ -626,7 +632,7 @@ async def test_workload_privileges(meta, workload):
 async def test_unbound_actor_is_refused(meta):
     async with meta.transaction() as (_, conn):
         await conn.execute("SELECT set_config('nova.service_identity','someone-else',true)")
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.config_i18n_messages")
+        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_i18n_messages")
         assert (await cursor.fetchone())["n"] == 0
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction() as (repo, conn):
@@ -636,7 +642,7 @@ async def test_unbound_actor_is_refused(meta):
 
 async def test_maintenance_blocks_writes_but_not_reads(meta):
     await thread_with_answer(meta)
-    await meta.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await meta.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     try:
         with pytest.raises(MetadataReadOnlyMaintenance):
             async with meta.transaction() as (repo, _):
@@ -644,35 +650,36 @@ async def test_maintenance_blocks_writes_but_not_reads(meta):
         async with meta.transaction(read_only=True) as (repo, _):
             assert len(await repo.list_messages("t-alice")) == 2
     finally:
-        await meta.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await meta.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def test_import_keeps_legacy_rows_only_under_maintenance(meta):
     env = meta.environment
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_i18n_messages (language,message_id,version,"
+                    "INSERT INTO lakespace_meta.config_i18n_messages (language,message_id,version,"
                     "text) VALUES ('id','x',1,'y')")
     async with meta.importer() as conn:
         await conn.execute(
-            "INSERT INTO nova_meta.config_assistant_threads (thread_id,user_name,title,"
+            "INSERT INTO lakespace_meta.config_assistant_threads (thread_id,user_name,title,"
             "learning_enabled,created_at,updated_at) VALUES ('legacy-t','alice','Old',false,"
             "NULL,NULL)")
         for message_id in ("legacy-1", "legacy-2"):  # a duplicated sequence number is kept
             await conn.execute(
-                "INSERT INTO nova_meta.config_assistant_messages (message_id,thread_id,user_name,"
+                "INSERT INTO lakespace_meta.config_assistant_messages "
+                "(message_id,thread_id,user_name,"
                 "seq,role,content,created_at,feedback) VALUES (%s,'legacy-t','alice',0,'user',"
                 "'old',NULL,'like')", (message_id,))
         await conn.execute(
-            "INSERT INTO nova_meta.config_business_policies (id,revision,definition) VALUES "
+            "INSERT INTO lakespace_meta.config_business_policies (id,revision,definition) VALUES "
             "('default:aaaa',3,'{\"revision\":3}'),('default:bbbb',3,'{\"revision\":3}')")
         await conn.execute(
-            "INSERT INTO nova_meta.usage_llm_functions (record_id,usage_id,recorded_at,"
+            "INSERT INTO lakespace_meta.usage_llm_functions (record_id,usage_id,recorded_at,"
             "function_name,status,request_count) VALUES (gen_random_uuid(),7,now(),'f','ok',1),"
             "(gen_random_uuid(),7,now(),'f','ok',1)")
     async with meta.transaction() as (repo, _):
@@ -683,9 +690,9 @@ async def test_import_keeps_legacy_rows_only_under_maintenance(meta):
     with pytest.raises(MetadataConflict):  # an unreconciled source race is not picked
         async with meta.transaction("access", workload="agent") as (repo, _):
             await repo.current_business_policy()
-    rows = await meta.admin("SELECT usage_id,provenance FROM nova_meta.usage_llm_functions")
+    rows = await meta.admin("SELECT usage_id,provenance FROM lakespace_meta.usage_llm_functions")
     assert [(r["usage_id"], r["provenance"]) for r in rows] == [(7, "imported")] * 2
-    audit = await meta.admin("SELECT count(*) AS n FROM nova_meta.audit_log "
+    audit = await meta.admin("SELECT count(*) AS n FROM lakespace_meta.audit_log "
                              "WHERE metadata_table LIKE 'config_%%'")
     assert audit[0]["n"] == 0
 
@@ -695,7 +702,7 @@ async def caller_runtime(meta, *, name="alice", role="ANALYST"):
     from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
     from app.core.metadata_scope import acting_as
 
-    database = MetadataDatabase(meta.environment.role_config("nova_meta_web"))
+    database = MetadataDatabase(meta.environment.role_config("lakespace_meta_web"))
     await database.open(schema_version=len(load_migrations()), metadata_epoch=meta.epoch)
     install_metadata_db(database)
     user = session(name, active=role)
@@ -728,7 +735,7 @@ async def test_query_history_caller_preserves_filters_stats_and_principal(meta):
     for name in ("alice", "bob"):
         async with meta.transaction(name=name) as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.audit_log (event_type,status,sql_text,duration_ms,"
+                "INSERT INTO lakespace_meta.audit_log (event_type,status,sql_text,duration_ms,"
                 "file_id,database_name) VALUES "
                 "('query','SUCCESS','SELECT known',10,'file','sales'),"
                 "('query','ERROR','SELECT broken',30,'file','sales')",
@@ -745,9 +752,9 @@ async def test_query_history_caller_preserves_filters_stats_and_principal(meta):
         stats = await query.get_history_stats(username="alice")
         assert stats == {"total": 2, "avg_duration_ms": 20.0, "error_count": 1,
                          "success_count": 1, "error_rate": 0.5}
-        await meta.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await meta.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         assert (await query.get_history(username="alice"))["total"] == 2
-        await meta.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await meta.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with caller_runtime(meta, name="admin", role="ACCOUNTADMIN"):
         assert (await query.get_history(username="bob"))["total"] == 2
 
@@ -756,7 +763,7 @@ async def test_user_inventory_reads_last_login_from_pg(meta):
     from app.modules.users.lakespace_users import LakeSpaceUserAdmin
 
     async with meta.transaction(name="alice") as (_, connection):
-        await connection.execute("INSERT INTO nova_meta.audit_log (event_type,status) "
+        await connection.execute("INSERT INTO lakespace_meta.audit_log (event_type,status) "
                                  "VALUES ('login','SUCCESS')")
     async with caller_runtime(meta, name="admin", role="ACCOUNTADMIN"):
         logins = await LakeSpaceUserAdmin()._last_logins()
@@ -847,7 +854,7 @@ async def test_a_refused_condition_is_recorded_and_can_be_retried(meta, monkeypa
         await rules.add_row_condition(actor, name="apac", role="sales", database="sales_db",
                                       table="orders", condition="region_id IN (3)")
     rows = await meta.admin(
-        "SELECT state FROM nova_meta.config_security_policies "
+        "SELECT state FROM lakespace_meta.config_security_policies "
         "WHERE policy_name='lakespace/rows/default_catalog.sales_db.orders'")
     assert [row["state"] for row in rows] == ["ERROR"]
     rules, sent = _access_service(meta, monkeypatch)

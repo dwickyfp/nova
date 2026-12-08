@@ -100,15 +100,15 @@ def is_sql_file(name: str) -> bool:
 #: only looks like a reference indexes nothing. Run after deleting the file's
 #: earlier rows.
 INDEX_FILE_REFERENCES = (
-    "INSERT INTO nova_meta.semantic_metric_references "
+    "INSERT INTO lakespace_meta.semantic_metric_references "
     "(view_id,metric_name,place_kind,place_id) "
     "SELECT DISTINCT v.id,r.metric,'sql_file',%s "
     "FROM jsonb_to_recordset(%s) AS r(view_name text,db text,metric text) "
-    "JOIN nova_meta.config_semantic_views v ON lower(v.name)=lower(r.view_name) "
+    "JOIN lakespace_meta.config_semantic_views v ON lower(v.name)=lower(r.view_name) "
     "AND (r.db='' OR lower(v.database_name)=lower(r.db)) AND v.status<>'DEPRECATED' "
-    "JOIN nova_meta.config_semantic_view_versions ver ON ver.view_id=v.id "
+    "JOIN lakespace_meta.config_semantic_view_versions ver ON ver.view_id=v.id "
     "AND ver.version=coalesce(v.active_version,(SELECT max(x.version) FROM "
-    "nova_meta.config_semantic_view_versions x WHERE x.view_id=v.id)) "
+    "lakespace_meta.config_semantic_view_versions x WHERE x.view_id=v.id)) "
     "WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN "
     "jsonb_typeof(ver.definition->'metrics')='array' THEN ver.definition->'metrics' "
     "ELSE '[]'::jsonb END) m WHERE m->>'name'=r.metric) ON CONFLICT DO NOTHING"

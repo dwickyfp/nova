@@ -99,17 +99,18 @@ async def bring_to_current(environment: Any, receipt: dict[str, Any], drill: Dri
     from app.core.metadata_migrations import migrate
     from app.core.metadata_schema import load_migrations
 
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     async with await psycopg.AsyncConnection.connect(
         environment.config.dsn, autocommit=True, row_factory=dict_row) as admin:
         state = await (await admin.execute(
             "SELECT schema_version, metadata_epoch, maintenance "
-            "FROM nova_meta.deployment_state")).fetchone()
+            "FROM lakespace_meta.deployment_state")).fetchone()
         assert state is not None
         changed = {}
         for table, count in receipt["counts"].items():
             row = await (await admin.execute(sql.SQL(
-                "SELECT count(*) AS n FROM nova_meta.{}").format(sql.Identifier(table)))).fetchone()
+                "SELECT count(*) AS n FROM "
+                "lakespace_meta.{}").format(sql.Identifier(table)))).fetchone()
             if row is None or row["n"] != count:
                 changed[table] = None if row is None else row["n"]
         drill.check("the normal migrator brings the restored copy to this code's schema "
@@ -119,7 +120,7 @@ async def bring_to_current(environment: Any, receipt: dict[str, Any], drill: Dri
                     and not changed,
                     schema_version=state["schema_version"], changed=changed)
         # The backup was taken frozen; the recovered deployment is thawed for use.
-        await admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
 
 
 async def verify_workload_access(environment: Any, rows: list[dict], drill: Drill) -> None:
@@ -132,9 +133,10 @@ async def verify_workload_access(environment: Any, rows: list[dict], drill: Dril
     async with await psycopg.AsyncConnection.connect(
         environment.config.dsn, row_factory=dict_row) as admin:
         state = await (await admin.execute(
-            "SELECT schema_version, metadata_epoch FROM nova_meta.deployment_state")).fetchone()
+            "SELECT schema_version, metadata_epoch FROM "
+            "lakespace_meta.deployment_state")).fetchone()
         assert state is not None
-    database = MetadataDatabase(environment.role_config("nova_meta_maintenance"))
+    database = MetadataDatabase(environment.role_config("lakespace_meta_maintenance"))
     await database.open(schema_version=state["schema_version"],
                         metadata_epoch=str(state["metadata_epoch"]))
     try:
@@ -162,14 +164,14 @@ def one(conn: psycopg.Connection[Row], query: Any) -> Row:
 
 def verify_metadata(conn: psycopg.Connection[Row], drill: Drill, receipt: Row) -> list[Row]:
     state = one(conn, 
-        "SELECT schema_version,metadata_epoch FROM nova_meta.deployment_state")
+        "SELECT schema_version,metadata_epoch FROM lakespace_meta.deployment_state")
     drill.check("schema version and epoch match the backup receipt",
                 state["schema_version"] == receipt["state"]["schema_version"]
                 and str(state["metadata_epoch"]) == receipt["state"]["metadata_epoch"],
                 schema_version=state["schema_version"])
 
     ledger = conn.execute(
-        "SELECT version,checksum FROM nova_meta.schema_migrations ORDER BY version").fetchall()
+        "SELECT version,checksum FROM lakespace_meta.schema_migrations ORDER BY version").fetchall()
     files = sorted(MIGRATIONS.glob("*.sql"))[: state["schema_version"]]
     recorded = [row["checksum"] for row in ledger]
     expected = [sha256_file(path) for path in files]
@@ -179,7 +181,7 @@ def verify_metadata(conn: psycopg.Connection[Row], drill: Drill, receipt: Row) -
 
     mismatched = {}
     for table, count in receipt["counts"].items():
-        actual = one(conn, sql.SQL("SELECT count(*) AS n FROM nova_meta.{}").format(
+        actual = one(conn, sql.SQL("SELECT count(*) AS n FROM lakespace_meta.{}").format(
             sql.Identifier(table)))["n"]
         if actual != count:
             mismatched[table] = {"expected": count, "restored": actual}
@@ -190,47 +192,52 @@ def verify_metadata(conn: psycopg.Connection[Row], drill: Drill, receipt: Row) -
     keys = one(conn, 
         "SELECT count(*) AS n, count(*) FILTER (WHERE NOT convalidated) AS unvalidated "
         "FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace "
-        "WHERE n.nspname='nova_meta' AND c.contype='f'")
+        "WHERE n.nspname='lakespace_meta' AND c.contype='f'")
     drill.check("every foreign key is restored and validated",
                 keys["n"] > 0 and keys["unvalidated"] == 0, foreign_keys=keys["n"])
 
     bad_digest = 0
-    for row in conn.execute("SELECT definition,digest FROM nova_meta.viz_revisions"):
+    for row in conn.execute("SELECT definition,digest FROM lakespace_meta.viz_revisions"):
         if hashlib.sha256(canonical(row["definition"])).hexdigest() != row["digest"]:
             bad_digest += 1
-    revisions = one(conn, "SELECT count(*) AS n FROM nova_meta.viz_revisions")["n"]
+    revisions = one(conn, "SELECT count(*) AS n FROM lakespace_meta.viz_revisions")["n"]
     drill.check("every Dataviz revision matches its stored digest", bad_digest == 0,
                 revisions=revisions, mismatched=bad_digest)
 
     gaps = one(conn, 
-        "SELECT count(*) AS n FROM nova_meta.viz_resources r WHERE r.draft_revision IS NOT NULL "
-        "AND (SELECT count(*) FROM nova_meta.viz_revisions v WHERE v.resource_id=r.resource_id "
+        "SELECT count(*) AS n FROM lakespace_meta.viz_resources r WHERE r.draft_revision IS NOT "
+        "NULL "
+        "AND (SELECT count(*) FROM lakespace_meta.viz_revisions v WHERE "
+        "v.resource_id=r.resource_id "
         "AND v.revision BETWEEN 1 AND r.draft_revision) <> r.draft_revision")["n"]
     drill.check("every resource's revisions are complete up to its draft", gaps == 0,
                 incomplete=gaps)
     dangling = {
-        "publications": "SELECT count(*) AS n FROM nova_meta.viz_publications p WHERE NOT EXISTS "
-        "(SELECT 1 FROM nova_meta.viz_revisions v WHERE v.resource_id=p.resource_id "
+        "publications": "SELECT count(*) AS n FROM lakespace_meta.viz_publications p WHERE NOT "
+                        "EXISTS "
+        "(SELECT 1 FROM lakespace_meta.viz_revisions v WHERE v.resource_id=p.resource_id "
         "AND v.revision=p.revision)",
-        "publication_references": "SELECT count(*) AS n FROM nova_meta.viz_publication_references "
-        "p WHERE NOT EXISTS (SELECT 1 FROM nova_meta.viz_revisions v "
+        "publication_references": "SELECT count(*) AS n FROM "
+                                  "lakespace_meta.viz_publication_references "
+        "p WHERE NOT EXISTS (SELECT 1 FROM lakespace_meta.viz_revisions v "
         "WHERE v.resource_id=p.resource_id AND v.revision=p.revision)",
-        "revision_dependencies": "SELECT count(*) AS n FROM nova_meta.viz_revision_dependencies d "
-        "WHERE NOT EXISTS (SELECT 1 FROM nova_meta.viz_revisions v "
+        "revision_dependencies": "SELECT count(*) AS n FROM "
+                                 "lakespace_meta.viz_revision_dependencies d "
+        "WHERE NOT EXISTS (SELECT 1 FROM lakespace_meta.viz_revisions v "
         "WHERE v.resource_id=d.depends_on AND v.revision=d.depends_revision)",
-        "current_publications": "SELECT count(*) AS n FROM nova_meta.viz_resources r "
+        "current_publications": "SELECT count(*) AS n FROM lakespace_meta.viz_resources r "
         "WHERE r.current_publication_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
-        "nova_meta.viz_publications p WHERE p.publication_id=r.current_publication_id)",
+        "lakespace_meta.viz_publications p WHERE p.publication_id=r.current_publication_id)",
     }
     found = {name: one(conn, query)["n"] for name, query in dangling.items()}
     drill.check("every publication, reference and dependency resolves",
                 not any(found.values()), dangling=found)
 
     return conn.execute(
-        "SELECT object_key, content_sha256 FROM nova_meta.config_workspace_entries "
+        "SELECT object_key, content_sha256 FROM lakespace_meta.config_workspace_entries "
         "WHERE entry_type='file' AND is_deleted IS NOT TRUE AND content_sha256 IS NOT NULL "
         "UNION ALL SELECT object_key, content_sha256 FROM "
-        "nova_meta.config_workspace_file_versions WHERE NOT is_deleted "
+        "lakespace_meta.config_workspace_file_versions WHERE NOT is_deleted "
         "AND state='published' AND content_sha256 IS NOT NULL").fetchall()
 
 

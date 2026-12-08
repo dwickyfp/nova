@@ -23,8 +23,8 @@ from tests.integration.test_metadata_policy_roles import person, store  # noqa: 
 pytestmark = pytest.mark.metadata_pg
 
 MIGRATION = 121
-CHECKS = ("SELECT nova_meta.apb_security_admin() AS security, "
-          "nova_meta.apb_account_admin() AS account")
+CHECKS = ("SELECT lakespace_meta.apb_security_admin() AS security, "
+          "lakespace_meta.apb_account_admin() AS account")
 
 
 async def checks(store, actor):  # noqa: F811
@@ -59,15 +59,15 @@ def _directory(tmp_path, count):
 async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
     directory = _directory(tmp_path, MIGRATION)
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=directory)
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
         (str(uuid4()),))
 
     async def lowercase_admin():
         async with environment.actor_transaction(
-            "nova_meta_web", person("ana", "accountadmin")
+            "lakespace_meta_web", person("ana", "accountadmin")
         ) as connection:
             # As MetadataDatabase binds it: the login is the service identity.
             await connection.execute(
@@ -76,8 +76,8 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
             return dict(await cursor.fetchone())
 
     assert await lowercase_admin() == {"security": True, "account": True}
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     assert (await revert(migrator, version=MIGRATION, directory=directory)).schema_version == (
         MIGRATION - 1)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     assert await lowercase_admin() == {"security": False, "account": False}

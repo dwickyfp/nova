@@ -64,11 +64,11 @@ path and describe the request as complete.
 
 - LakeSpace runs on one engine, the Rust LakeSpace engine (owner decision,
   7 December 2026; StarRocks and Ranger are removed). The PG user store in
-  `nova_meta` (`nova_users` / `nova_user_roles`, ADR-003 D3) authenticates
+  `lakespace_meta` (`nova_users` / `nova_user_roles`, ADR-003 D3) authenticates
   users. Do not create any other user or password store.
   Preserve principal, exactly one named active role, login/session identity and
   security-context version through SQL, tools, Studio, ML, delegation and caches.
-- The gateway governs user data from the policy store in `nova_meta`: roles,
+- The gateway governs user data from the policy store in `lakespace_meta`: roles,
   the role hierarchy, privileges, and row access and masking policies
   ([policy store](docs/architecture/native-engine/POLICY_STORE.md)). Start
   from the explicit default role; fail closed on ambiguous or stale identity
@@ -85,8 +85,8 @@ path and describe the request as complete.
 
 | State | Owner under the approved target |
 | --- | --- |
-| Durable LakeSpace control metadata | PostgreSQL 17, `lakespace_control.nova_meta` |
-| User authentication, roles, privileges and data policies | The PG user and policy stores in `nova_meta` |
+| Durable LakeSpace control metadata | PostgreSQL 17, `lakespace_control.lakespace_meta` |
+| User authentication, roles, privileges and data policies | The PG user and policy stores in `lakespace_meta` |
 | Governed analytical data | The LakeSpace engine (Iceberg tables in the Polaris catalog) |
 | Stream changes | The source table's own commits on the gateway |
 | Durable jobs, definitions, outbox, claims, fencing, consent and receipts | PostgreSQL |
@@ -188,8 +188,11 @@ that section is updated when the redesign branch is rebased.
   hard cut that refuses to start on old `NOVA_*` names, with no fallback.
 - History is not rewritten: applied migrations, reports, ticket IDs
   (`NOVA-<n>`), protocol document IDs (`NOVA-TXN-002`) and `NSQL-*` registry
-  IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) and the
-  physical PostgreSQL names stay until the W5 cutover window.
+  IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) stay
+  until the W5 cutover window. The metadata database and schema are renamed
+  (`lakespace_control`, `lakespace_meta`); applied migrations keep the earlier
+  names, which the installer reads as the new ones. The engine database,
+  catalog and Polaris principals keep theirs until R7 part 2.
 - CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts, per area,
   the lines that still carry a name of a finished phase in
   `.github/rebrand-guard/phases.toml`; the count and its baseline may only go

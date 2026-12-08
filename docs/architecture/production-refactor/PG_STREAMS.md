@@ -1,6 +1,6 @@
 # Stream control metadata port
 
-Revision 0017 prepares the eight LakeSpace Stream control tables in `nova_meta`:
+Revision 0017 prepares the eight LakeSpace Stream control tables in `lakespace_meta`:
 `CONFIG_STREAMS`, `CONFIG_STREAM_DEFINITIONS`, `CONFIG_STREAM_SOURCES`,
 `AUDIT_STREAM_CLAIMS`, `AUDIT_STREAM_NAMESPACE_OPERATIONS`,
 `AUDIT_STREAM_CONSUMPTION_OPERATIONS`, `AUDIT_STREAM_CONSUMPTIONS` and
@@ -106,7 +106,7 @@ SOURCE_INVALID keeps its existing application ERROR audit).
 
 ## Import
 
-Only `nova_meta_migrator` acting as `nova_meta_owner` under maintenance can
+Only `lakespace_meta_migrator` acting as `lakespace_meta_owner` under maintenance can
 import, and imported rows keep their values and timestamps with
 `provenance='imported'`, including rows today's rules would refuse. Runtime
 changes to imported rows (source status) still follow the transition rules,

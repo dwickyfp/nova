@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.metadata_db import MetadataPermissionDenied
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import load_migrations, load_reversal
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.assistant.metadata_repository import AssistantMetadataRepository
 from tests.integration.test_metadata_agents import agents, runtime_registry  # noqa: F401
@@ -115,19 +115,21 @@ async def test_an_auditor_cannot_change_a_conversation_and_the_setting_opens_not
     async with agents.transaction(name="auditor", active="SECURITYADMIN") as (_, conn):
         # The existing monitor policy lets an administrator see rows, never change them.
         cursor = await conn.execute(
-            "UPDATE nova_meta.config_assistant_messages SET feedback='down' WHERE thread_id=%s",
+            "UPDATE lakespace_meta.config_assistant_messages SET feedback='down' WHERE "
+            "thread_id=%s",
             (budi,),
         )
         assert cursor.rowcount == 0
         cursor = await conn.execute(
-            "UPDATE nova_meta.config_assistant_threads SET title='changed' WHERE thread_id=%s",
+            "UPDATE lakespace_meta.config_assistant_threads SET title='changed' WHERE thread_id=%s",
             (budi,),
         )
         assert cursor.rowcount == 0
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="auditor", active="SECURITYADMIN") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_assistant_messages (message_id,thread_id,user_name,"
+                "INSERT INTO lakespace_meta.config_assistant_messages "
+                "(message_id,thread_id,user_name,"
                 "seq,role,content) VALUES ('planted',%s,'budi',9,'assistant','planted')",
                 (budi,),
             )
@@ -135,13 +137,14 @@ async def test_an_auditor_cannot_change_a_conversation_and_the_setting_opens_not
     async with agents.transaction(name="rina", read_only=True) as (_, conn):
         await conn.execute("SELECT set_config('nova.agent_conversation_read','on',true)")
         cursor = await conn.execute(
-            "SELECT count(*) AS n FROM nova_meta.config_assistant_messages WHERE user_name='budi'"
+            "SELECT count(*) AS n FROM lakespace_meta.config_assistant_messages WHERE "
+            "user_name='budi'"
         )
         assert (await cursor.fetchall()) == [{"n": 0}]
     # Not from a run either.
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction("agent", name="auditor", active="ACCOUNTADMIN") as (_, conn):
-            await conn.execute("SELECT * FROM nova_meta.agent_conversation_list('a1',10)")
+            await conn.execute("SELECT * FROM lakespace_meta.agent_conversation_list('a1',10)")
 
 
 async def test_each_open_of_another_persons_conversation_is_audited(agents, runtime_registry):  # noqa: F811
@@ -170,7 +173,8 @@ async def test_each_open_of_another_persons_conversation_is_audited(agents, runt
         listed = await observability.list_sessions(owner_name="auditor", agent_id=AGENT)
         assert [row["user_name"] for row in listed] == ["budi"]
     rows = await agents.admin(
-        "SELECT user_name,event_type,object_name,decision,active_role FROM nova_meta.audit_log "
+        "SELECT user_name,event_type,object_name,decision,active_role FROM "
+        "lakespace_meta.audit_log "
         "WHERE event_type='AGENT_CONVERSATION_VIEW' ORDER BY event_time"
     )
     assert (
@@ -200,7 +204,7 @@ async def test_each_open_of_another_persons_conversation_is_audited(agents, runt
 
 def test_rollback_reverses_the_migration():
     [migration] = [m for m in load_migrations() if m.name.startswith("0094_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in (
         "agent_conversation_list",
         "agent_conversation_messages",

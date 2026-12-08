@@ -40,7 +40,7 @@ class Files:
     async def transaction(self, user=None, *, workload="web", read_only=False,
                           repository=WorkspaceFileRepository):
         user = user or session()
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             async with (
@@ -59,10 +59,10 @@ class Files:
 @pytest_asyncio.fixture
 async def files(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Files(environment, epoch)
 
@@ -90,7 +90,7 @@ async def shared_workspace(files, permission):
 async def audit(files):
     return await files.admin(
         "SELECT metadata_table,object_name,action,metadata_key,user_name,active_role "
-        "FROM nova_meta.audit_log WHERE metadata_table IN "
+        "FROM lakespace_meta.audit_log WHERE metadata_table IN "
         "('config_workspace_entries','config_workspace_file_versions') ORDER BY log_id"
     )
 
@@ -169,7 +169,9 @@ async def test_namespace_aliases_are_refused(files):
                                     entry_type="file", object_key=key("a"), content_sha256=SHA)
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(files, workload):
     entry = await create_file(files)
     # The task login reads entries for scheduled exports (0054); it never updates them.
@@ -249,13 +251,13 @@ async def test_version_receipt_lifecycle_is_immutable(files):
     with pytest.raises(MetadataIntegrityViolation):
         async with files.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_workspace_file_versions SET etag='forged',"
+                "UPDATE lakespace_meta.config_workspace_file_versions SET etag='forged',"
                 "metadata_revision=metadata_revision+1 WHERE id=%s", (first["id"],),
             )
     with pytest.raises(MetadataIntegrityViolation):
         async with files.transaction() as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_file_versions "
+                "INSERT INTO lakespace_meta.config_workspace_file_versions "
                 "(id,entry_id,user_name,version,object_key) VALUES (%s,%s,%s,7,'k')",
                 (str(uuid4()), entry["id"], ALICE),
             )
@@ -333,13 +335,14 @@ async def test_delete_retires_subtree_and_versions_and_returns_object_keys(files
         assert again["id"] != folder["id"]
     rows = await files.admin(
         "SELECT is_deleted,deleted_at IS NOT NULL AS stamped "
-        "FROM nova_meta.config_workspace_entries WHERE id=ANY(%s)", ([folder["id"], entry["id"]],),
+        "FROM lakespace_meta.config_workspace_entries WHERE "
+        "id=ANY(%s)", ([folder["id"], entry["id"]],),
     )
     assert rows == [{"is_deleted": True, "stamped": True}] * 2
     for table in ("config_workspace_entries", "config_workspace_file_versions"):
         with pytest.raises(MetadataPermissionDenied):
             async with files.transaction() as (_, conn):
-                await conn.execute(psycopg.sql.SQL("DELETE FROM nova_meta.{}").format(
+                await conn.execute(psycopg.sql.SQL("DELETE FROM lakespace_meta.{}").format(
                     psycopg.sql.Identifier(table),
                 ))
 
@@ -355,7 +358,7 @@ async def test_invalid_names_are_refused_by_repository_and_database(files, name)
     with pytest.raises(MetadataIntegrityViolation):
         async with files.transaction() as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_entries "
+                "INSERT INTO lakespace_meta.config_workspace_entries "
                 "(id,user_name,parent_path,name,entry_type) VALUES (%s,%s,'',%s,'folder')",
                 (str(uuid4()), ALICE, name),
             )
@@ -372,7 +375,8 @@ async def test_database_refuses_inconsistent_entries(files, columns):
     with pytest.raises(MetadataIntegrityViolation):
         async with files.transaction() as (_, conn):
             await conn.execute(
-                psycopg.sql.SQL("INSERT INTO nova_meta.config_workspace_entries ({}) VALUES ({})")
+                psycopg.sql.SQL("INSERT INTO lakespace_meta.config_workspace_entries ({}) VALUES "
+                                "({})")
                 .format(psycopg.sql.SQL(",").join(map(psycopg.sql.Identifier, row)),
                         psycopg.sql.SQL(",").join(psycopg.sql.Placeholder() * len(row))),
                 tuple(row.values()),
@@ -387,7 +391,7 @@ async def test_duplicate_live_path_conflicts(files):
 
 async def test_maintenance_blocks_runtime_mutation(files):
     entry = await create_file(files)
-    await files.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await files.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with files.transaction() as (repo, _):
             await repo.reserve_version(ALICE, entry["id"], object_key_for=key)
@@ -399,31 +403,32 @@ async def test_import_preserves_duplicate_versions_and_numbers_new_ones_above(fi
     env = files.environment
     entry_id, ids = "legacy-entry", ["legacy-v1", "legacy-v1-dup", "legacy-v2"]
     async with await psycopg.AsyncConnection.connect(
-        env.role_config("nova_meta_migrator").dsn, autocommit=True,
+        env.role_config("lakespace_meta_migrator").dsn, autocommit=True,
     ) as conn:
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             async with conn.transaction():
-                await conn.execute("SET LOCAL ROLE nova_meta_owner")
+                await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_workspace_entries "
+                    "INSERT INTO lakespace_meta.config_workspace_entries "
                     "(id,user_name,parent_path,name,entry_type) VALUES ('x','u','','n','folder')"
                 )
-        await files.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await files.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
         async with conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             await conn.execute(
-                "INSERT INTO nova_meta.config_workspace_entries (id,user_name,parent_path,name,"
+                "INSERT INTO lakespace_meta.config_workspace_entries "
+                "(id,user_name,parent_path,name,"
                 "entry_type,object_key,size_bytes,created_at,updated_at,is_deleted) "
                 "VALUES (%s,%s,'','old.sql','file','k',NULL,NULL,NULL,NULL)", (entry_id, ALICE),
             )
             for identity, number in zip(ids, (1, 1, 2), strict=True):
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_workspace_file_versions "
+                    "INSERT INTO lakespace_meta.config_workspace_file_versions "
                     "(id,entry_id,user_name,version,object_key,size_bytes,etag,created_at) "
                     "VALUES (%s,%s,%s,%s,'old-key',NULL,NULL,NULL)",
                     (identity, entry_id, ALICE, number),
                 )
-        await files.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await files.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with files.transaction() as (repo, _):
         entry = await repo.get_entry(ALICE, entry_id)
         assert entry["created_at"] is None and entry["size_bytes"] == 0

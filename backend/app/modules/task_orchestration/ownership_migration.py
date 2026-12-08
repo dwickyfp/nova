@@ -506,10 +506,11 @@ async def write_bodies(
 
     async def body(conn: Any) -> list[dict[str, Any]]:
         moved = {str(r["task_id"]) for r in await _all(conn, (
-            "SELECT task_id FROM nova_meta.config_task_transfers WHERE state <> 'rolled_back'"))}
+            "SELECT task_id FROM lakespace_meta.config_task_transfers WHERE state <> "
+            "'rolled_back'"))}
         ids = [p.task_id for p in plans]
         rows = {str(r["id"]): r for r in await _all(conn, (
-            "SELECT id, definition, handler, handler_config FROM nova_meta.config_tasks "
+            "SELECT id, definition, handler, handler_config FROM lakespace_meta.config_tasks "
             "WHERE id = ANY(%s) FOR UPDATE"), (ids,))}
         out = []
         for plan in plans:
@@ -536,7 +537,7 @@ async def write_bodies(
                 continue
             config = want["handler_config"]
             await conn.execute(
-                "UPDATE nova_meta.config_tasks SET definition=%s, handler=%s, "
+                "UPDATE lakespace_meta.config_tasks SET definition=%s, handler=%s, "
                 "handler_config=%s, version=coalesce(version,1)+1, updated_at=now() "
                 "WHERE id=%s",
                 (want["definition"], want["handler"],
@@ -644,18 +645,19 @@ async def export_snapshot() -> dict[str, Any]:
             "SELECT id, name, database_name, schema_name, definition, handler, handler_config, "
             "schedule_kind, schedule_expr, timezone, when_expr, when_ast, overlap_policy, "
             "owner_role, created_by, lifecycle_state, created_at "
-            "FROM nova_meta.config_tasks ORDER BY id"))
+            "FROM lakespace_meta.config_tasks ORDER BY id"))
         edges = await _all(conn, (
             "SELECT graph_id, parent_task, child_task, edge_kind "
-            "FROM nova_meta.config_task_edges ORDER BY graph_id, id"))
+            "FROM lakespace_meta.config_task_edges ORDER BY graph_id, id"))
         bindings = await _all(
-            conn, "SELECT role_name, execution_user FROM nova_meta.config_task_role_bindings")
+            conn, "SELECT role_name, execution_user FROM lakespace_meta.config_task_role_bindings")
         marks = await _all(conn, (
             "SELECT root_task_id, max(scheduled_at) AS at "
-            "FROM nova_meta.scheduled_occurrences GROUP BY root_task_id"))
+            "FROM lakespace_meta.scheduled_occurrences GROUP BY root_task_id"))
         active = await _all(conn, (
-            f"SELECT DISTINCT graph_id FROM nova_meta.config_task_graph_runs WHERE {_ACTIVE_RUN}"))
-        transfers = await _all(conn, "SELECT * FROM nova_meta.config_task_transfers")
+            f"SELECT DISTINCT graph_id FROM lakespace_meta.config_task_graph_runs WHERE "
+            f"{_ACTIVE_RUN}"))
+        transfers = await _all(conn, "SELECT * FROM lakespace_meta.config_task_transfers")
         return {"tasks": tasks, "edges": edges, "bindings": bindings, "marks": marks,
                 "active": active, "transfers": transfers}
 
@@ -700,18 +702,19 @@ async def record_transfers(
 
     async def body(conn: Any) -> list[str]:
         rows = {r["task_id"]: r for r in await _all(conn, (
-            "SELECT * FROM nova_meta.config_task_transfers WHERE graph_id=%s FOR UPDATE"),
+            "SELECT * FROM lakespace_meta.config_task_transfers WHERE graph_id=%s FOR UPDATE"),
             (graph.graph_id,))}
         watermark = None
         if change == "fence":
             active = await _all(conn, (
-                f"SELECT 1 FROM nova_meta.config_task_graph_runs WHERE graph_id=%s "
+                f"SELECT 1 FROM lakespace_meta.config_task_graph_runs WHERE graph_id=%s "
                 f"AND {_ACTIVE_RUN} LIMIT 1"), (graph.graph_id,))
             if active:
                 return ["not_drained"]
             mark = await _all(conn, (
-                "SELECT coalesce((SELECT max(scheduled_at) FROM nova_meta.scheduled_occurrences "
-                "WHERE root_task_id=%s), (SELECT created_at FROM nova_meta.config_tasks "
+                "SELECT coalesce((SELECT max(scheduled_at) FROM "
+                "lakespace_meta.scheduled_occurrences "
+                "WHERE root_task_id=%s), (SELECT created_at FROM lakespace_meta.config_tasks "
                 "WHERE id=%s)) AS at"), (graph.root_task_id, graph.root_task_id))
             watermark = mark[0]["at"] if mark else None
             if watermark is None:
@@ -736,7 +739,7 @@ async def record_transfers(
             row = rows.get(task.task_id)
             if row is None:
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_task_transfers (task_id, graph_id, "
+                    "INSERT INTO lakespace_meta.config_task_transfers (task_id, graph_id, "
                     "root_task_id, gateway_task, owner_scheduler, state, execution_user, "
                     "execution_role, creator, cadence_change, pg_watermark, changed_by) "
                     "VALUES (%s,%s,%s,%s,'gateway','fenced',%s,%s,%s,%s,%s,%s)",
@@ -746,14 +749,14 @@ async def record_transfers(
             elif change == "rolled_back" and marks is not None:
                 if row["state"] != "rolled_back":
                     await conn.execute(
-                        "UPDATE nova_meta.config_task_transfers SET owner_scheduler='pg', "
+                        "UPDATE lakespace_meta.config_task_transfers SET owner_scheduler='pg', "
                         "state='rolled_back', native_watermark=%s, coalesced_due=%s, "
                         "resume_floor=%s, changed_by=%s, revision=revision+1 WHERE task_id=%s",
                         (marks["native_watermark"], marks["coalesced_due"],
                          marks["resume_floor"], changed_by, task.task_id))
             elif _STEP_ORDER.get(change, 0) > _STEP_ORDER[row["state"]]:
                 await conn.execute(
-                    "UPDATE nova_meta.config_task_transfers SET state=%s, changed_by=%s, "
+                    "UPDATE lakespace_meta.config_task_transfers SET state=%s, changed_by=%s, "
                     "revision=revision+1 WHERE task_id=%s", (change, changed_by, task.task_id))
         return problems
 
@@ -764,7 +767,7 @@ async def record_transfers(
 async def recorded_watermark(task_id: str) -> datetime | None:
     async def body(conn: Any) -> Any:
         rows = await _all(conn, (
-            "SELECT pg_watermark FROM nova_meta.config_task_transfers WHERE task_id=%s"),
+            "SELECT pg_watermark FROM lakespace_meta.config_task_transfers WHERE task_id=%s"),
             (task_id,))
         return rows[0]["pg_watermark"] if rows else None
 

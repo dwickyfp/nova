@@ -62,7 +62,7 @@ async def test_large_skill_storage_roundtrip_is_owner_scoped_and_utf8_safe(monke
     stored = []
 
     async def execute(sql, rows):
-        assert "nova_meta.config_skill_body_chunks" in sql
+        assert "lakespace_meta.config_skill_body_chunks" in sql
         for skill_id, _revision, index, owner, content in rows:
             assert (skill_id, owner) == ("s1", "alice")
             assert len(content.encode()) <= 65533

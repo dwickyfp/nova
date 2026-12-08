@@ -29,33 +29,36 @@ MIGRATION = 70
 
 async def grant(fixture, user, role, **kw):
     return (await fixture.call(
-        "SELECT nova_meta.grant_impersonation(%s,%s) AS outcome", (user, role), **kw))["outcome"]
+        "SELECT lakespace_meta.grant_impersonation(%s,%s) AS "
+        "outcome", (user, role), **kw))["outcome"]
 
 
 async def revoke(fixture, user, role, **kw):
     return (await fixture.call(
-        "SELECT nova_meta.revoke_impersonation(%s,%s) AS outcome", (user, role), **kw))["outcome"]
+        "SELECT lakespace_meta.revoke_impersonation(%s,%s) AS "
+        "outcome", (user, role), **kw))["outcome"]
 
 
 async def impersonations(fixture, actor=ADMIN, workload="web"):
     async with fixture.transaction(actor, workload) as connection:
-        cursor = await connection.execute("SELECT * FROM nova_meta.policy_store_impersonations()")
+        cursor = await connection.execute("SELECT * FROM "
+                                          "lakespace_meta.policy_store_impersonations()")
         return await cursor.fetchall()
 
 
 async def events(fixture):
     return await fixture.inspect(
-        "SELECT action, object_name, metadata_key FROM nova_meta.audit_log "
+        "SELECT action, object_name, metadata_key FROM lakespace_meta.audit_log "
         "WHERE object_type='nova_impersonation' ORDER BY log_id")
 
 
 async def user(fixture, name, role):
     """A user of the user store holding ``role``; written as a fixture."""
     await fixture.raw(
-        "INSERT INTO nova_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
         "VALUES (%s,%s,'t','t')", (name, role))
     await fixture.raw(
-        "INSERT INTO nova_meta.nova_user_roles (user_name,role_name,granted_by) "
+        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
         "VALUES (%s,%s,'t')", (name, role))
 
 
@@ -145,16 +148,16 @@ async def test_the_migration_reverts_and_reapplies(environment, store):  # noqa:
     await store.create("task_role")
     await user(store, "alice", "analyst")
     await grant(store, "alice", "task_role")
-    migrator = environment.role_config("nova_meta_migrator")
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    migrator = environment.role_config("lakespace_meta_migrator")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     versions = [m.version for m in load_migrations() if m.version >= MIGRATION]
     for version in reversed(versions[1:]):
         await revert(migrator, version=version)
     result = await revert(migrator, version=MIGRATION)
     assert result.schema_version == MIGRATION - 1
     assert await store.inspect(
-        "SELECT to_regclass('nova_meta.nova_impersonation_grants') AS grants, "
-        "(SELECT count(*) FROM nova_meta.audit_log "
+        "SELECT to_regclass('lakespace_meta.nova_impersonation_grants') AS grants, "
+        "(SELECT count(*) FROM lakespace_meta.audit_log "
         " WHERE object_type='nova_impersonation') AS kept_audit"
     ) == [{"grants": None, "kept_audit": 1}]
     reapplied = await migrate(migrator, app_version="d" * 40)

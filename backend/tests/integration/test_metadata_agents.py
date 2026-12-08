@@ -46,7 +46,7 @@ class Agents:
             if login:
                 user["session_id"] = login
             actor = SecurityContext.from_session(user)
-        db = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        db = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         try:
             await db.open(schema_version=len(load_migrations()), metadata_epoch=self.epoch)
             async with db.transaction(actor, read_only=read_only) as conn:
@@ -61,19 +61,19 @@ class Agents:
     @asynccontextmanager
     async def importer(self):
         async with await psycopg.AsyncConnection.connect(
-            self.environment.role_config("nova_meta_migrator").dsn, autocommit=True,
+            self.environment.role_config("lakespace_meta_migrator").dsn, autocommit=True,
         ) as conn, conn.transaction():
-            await conn.execute("SET LOCAL ROLE nova_meta_owner")
+            await conn.execute("SET LOCAL ROLE lakespace_meta_owner")
             yield conn
 
 
 @pytest_asyncio.fixture
 async def agents(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     return Agents(environment, epoch)
 
@@ -117,15 +117,15 @@ async def test_agent_changes_need_the_revision_they_read_and_keep_snapshots_atom
     winner = next(r for r in results if isinstance(r, dict))
     assert winner["metadata_revision"] == 2 and winner["config_revision"] != "rev-0"
     # The loser's snapshot rolled back with its failed CAS.
-    versions = await agents.admin("SELECT version_id FROM nova_meta.config_agent_versions")
+    versions = await agents.admin("SELECT version_id FROM lakespace_meta.config_agent_versions")
     assert [v["version_id"] for v in versions] == [f"v-{winner['description']}"]
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_agents SET description='x',"
+            await conn.execute("UPDATE lakespace_meta.config_agents SET description='x',"
                                "metadata_revision=metadata_revision+1 WHERE agent_id=%s",
                                (agent["agent_id"],))
     audit = await agents.admin(
-        "SELECT action,metadata_revision FROM nova_meta.audit_log "
+        "SELECT action,metadata_revision FROM lakespace_meta.audit_log "
         "WHERE metadata_table='config_agents' ORDER BY metadata_revision")
     assert [(a["action"], a["metadata_revision"]) for a in audit] == [("CREATE", 1), ("UPDATE", 2)]
 
@@ -147,7 +147,7 @@ async def test_task_dependency_reads_follow_agent_role_grants_without_write_auth
                                   read_only=True) as (repo, conn):
         assert [row["name"] for row in await repo.list_custom_tools("agent-owner")] == ["margin"]
         cursor = await conn.execute(
-            "SELECT manifest_id FROM nova_meta.config_agent_release_manifests",
+            "SELECT manifest_id FROM lakespace_meta.config_agent_release_manifests",
         )
         assert await cursor.fetchall() == [{"manifest_id": "task-selected"}]
     with pytest.raises(MetadataPermissionDenied):
@@ -161,7 +161,7 @@ async def test_task_dependency_reads_follow_agent_role_grants_without_write_auth
                                       read_only=True) as (repo, conn):
             assert await repo.list_custom_tools("agent-owner") == []
             cursor = await conn.execute(
-                "SELECT manifest_id FROM nova_meta.config_agent_release_manifests",
+                "SELECT manifest_id FROM lakespace_meta.config_agent_release_manifests",
             )
             assert await cursor.fetchall() == []
 
@@ -182,8 +182,8 @@ async def test_snapshots_and_manifests_are_immutable(agents):
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction() as (repo, _):
             await repo.store_manifest("m-2", agent["agent_id"], "missing", {"tools": []})
-    for statement in ("UPDATE nova_meta.config_agent_versions SET label='x'",
-                      "DELETE FROM nova_meta.config_agent_release_manifests"):
+    for statement in ("UPDATE lakespace_meta.config_agent_versions SET label='x'",
+                      "DELETE FROM lakespace_meta.config_agent_release_manifests"):
         with pytest.raises(MetadataPermissionDenied):
             async with agents.transaction() as (_, conn):
                 await conn.execute(statement)
@@ -230,7 +230,7 @@ async def test_shared_agents_follow_the_active_role_only(agents):
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="colleague", active="VIEWER") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_agent_roles (agent_id,role_name,owner_name,"
+                "INSERT INTO lakespace_meta.config_agent_roles (agent_id,role_name,owner_name,"
                 "grant_type) VALUES (%s,'ANALYST','agent-owner','USAGE')", (agent["agent_id"],))
     async with agents.transaction() as (repo, _):
         assert await repo.replace_agent_roles(agent["agent_id"], {}) == []
@@ -266,11 +266,11 @@ async def test_long_skill_bodies_publish_only_complete(agents):
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE nova_meta.config_agent_skills SET body='nova-skill-body:v1:nope:3',"
+                "UPDATE lakespace_meta.config_agent_skills SET body='nova-skill-body:v1:nope:3',"
                 "metadata_revision=metadata_revision+1 WHERE skill_id=%s", (skill["skill_id"],))
     async with agents.transaction() as (repo, _):
         assert await repo.delete_skill(skill["skill_id"]) is True
-    assert await agents.admin("SELECT 1 FROM nova_meta.config_skill_body_chunks") == []
+    assert await agents.admin("SELECT 1 FROM lakespace_meta.config_skill_body_chunks") == []
 
 
 async def test_tools_register_idempotently_and_go_with_their_server(agents):
@@ -286,7 +286,7 @@ async def test_tools_register_idempotently_and_go_with_their_server(agents):
         assert await repo.delete_mcp_server(server["server_id"]) is True
         assert await repo.list_tools() == []
     statuses = await agents.admin(
-        "SELECT action FROM nova_meta.audit_log WHERE metadata_table='config_mcp_servers' "
+        "SELECT action FROM lakespace_meta.audit_log WHERE metadata_table='config_mcp_servers' "
         "ORDER BY recorded_at")
     assert [s["action"] for s in statuses] == ["CREATE", "DELETE"]
 
@@ -307,12 +307,13 @@ async def test_credentials_are_refused_without_being_echoed(agents, caplog):
     with pytest.raises(MetadataIntegrityViolation) as refused:
         async with agents.transaction() as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.config_mcp_servers (server_id,owner_name,name,transport,"
+                "INSERT INTO lakespace_meta.config_mcp_servers "
+                "(server_id,owner_name,name,transport,"
                 "endpoint) VALUES ('s','agent-owner','x','http',%s)",
                 (f"https://svc:{CANARY}@crm.example/mcp",))
     assert CANARY not in str(refused.value) and CANARY not in caplog.text
     rows = await agents.admin(
-        "SELECT count(*) AS n FROM nova_meta.config_mcp_servers WHERE endpoint LIKE %s",
+        "SELECT count(*) AS n FROM lakespace_meta.config_mcp_servers WHERE endpoint LIKE %s",
         (f"%{CANARY}%",))
     assert rows[0]["n"] == 0
 
@@ -329,7 +330,7 @@ async def test_run_frames_with_unstorable_characters_are_kept(agents):
     async with agents.transaction("agent") as (repo, _):
         assert await repo.append_events("run-nul", [raw], generation=1) == 0
     rows = await agents.admin(
-        "SELECT frame FROM nova_meta.config_agent_run_events WHERE run_id='run-nul'")
+        "SELECT frame FROM lakespace_meta.config_agent_run_events WHERE run_id='run-nul'")
     assert [row["frame"] for row in rows] == [raw.replace("\x00", "\ufffd").replace(
         "\udc80", "\ufffd")]
 
@@ -350,22 +351,24 @@ async def test_event_batches_and_their_high_water_commit_together(agents):
     # Events without their high-water mark cannot commit, nor can a mark without its event.
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction("agent") as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.config_agent_run_events (run_id,sequence,"
+            await conn.execute("INSERT INTO lakespace_meta.config_agent_run_events "
+                               "(run_id,sequence,"
                                "frame,claim_generation) VALUES ('run-1',3,%s,1)", (frame(3),))
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction("agent") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_agent_runs SET last_sequence=9 "
+            await conn.execute("UPDATE lakespace_meta.config_agent_runs SET last_sequence=9 "
                                "WHERE run_id='run-1'")
     # A frame whose embedded sequence differs from the stored one is refused.
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction("agent") as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.config_agent_run_events (run_id,sequence,"
+            await conn.execute("INSERT INTO lakespace_meta.config_agent_run_events "
+                               "(run_id,sequence,"
                                "frame,claim_generation) VALUES ('run-1',4,%s,1)", (frame(5),))
     async with agents.transaction("agent", read_only=True) as (repo, _):
         history = await repo.history("run-1")
         assert history["frames"] == [frame(0), frame(1), frame(2)]
         assert history["complete"] is True and history["last_sequence"] == 2
-    frames = await agents.admin("SELECT frame FROM nova_meta.config_agent_run_events "
+    frames = await agents.admin("SELECT frame FROM lakespace_meta.config_agent_run_events "
                                 "WHERE run_id='run-1' ORDER BY sequence")
     assert [f["frame"] for f in frames] == [frame(0), frame(1), frame(2)]
 
@@ -378,7 +381,8 @@ async def test_protocol_v2_frames_are_stored_by_their_seq(agents):
     # The guard still compares the stored sequence with the one inside the frame.
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction("agent") as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.config_agent_run_events (run_id,sequence,"
+            await conn.execute("INSERT INTO lakespace_meta.config_agent_run_events "
+                               "(run_id,sequence,"
                                "frame,claim_generation) VALUES ('run-v2',2,%s,1)",
                                (v2_frame("run-v2", 3),))
     async with agents.transaction("agent", read_only=True) as (repo, _):
@@ -419,7 +423,8 @@ async def test_a_stale_producer_is_fenced_out_of_the_run(agents):
             await repo.append_events("run-2", [frame(2)], generation=1)
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction("agent") as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.config_agent_run_events (run_id,sequence,"
+            await conn.execute("INSERT INTO lakespace_meta.config_agent_run_events "
+                               "(run_id,sequence,"
                                "frame,claim_generation) VALUES ('run-2',2,%s,2)", (frame(2),))
     # A newer security version cannot write under the old claim either.
     with pytest.raises(MetadataConflict):
@@ -429,7 +434,7 @@ async def test_a_stale_producer_is_fenced_out_of_the_run(agents):
         assert await repo.finish_run("run-2", "completed", generation=2) is True
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction("agent", login="login-2") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_agent_runs SET status='running' "
+            await conn.execute("UPDATE lakespace_meta.config_agent_runs SET status='running' "
                                "WHERE run_id='run-2'")
 
 
@@ -449,7 +454,7 @@ async def test_interrupting_and_role_changes_close_replay(agents):
     # Another person cannot see, claim or delete the owner's runs.
     async with agents.transaction("web", name="intruder") as (repo, conn):
         assert await repo.delete_thread_runs("thread-1") == 0
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.config_agent_runs")
+        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_agent_runs")
         assert (await cursor.fetchone())["n"] == 0
     async with agents.transaction("web") as (repo, _):
         assert await repo.delete_thread_runs("thread-1") == 1
@@ -519,13 +524,14 @@ async def test_one_worker_claims_a_due_automation_and_only_it_records(agents):
     # The worker cannot rewrite the owner's definition.
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction("automation", actor=service) as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_agent_automations SET prompt='x'")
+            await conn.execute("UPDATE lakespace_meta.config_agent_automations SET prompt='x'")
     async with agents.transaction() as (repo, _):
         updated = await repo.update_automation(automation["automation_id"], {"title": "Daily"},
                                                expected_revision=1)
         assert updated["run_generation"] == 1 and updated["last_status"] == "completed"
     actions = await agents.admin(
-        "SELECT action FROM nova_meta.audit_log WHERE metadata_table='config_agent_automations' "
+        "SELECT action FROM lakespace_meta.audit_log WHERE "
+        "metadata_table='config_agent_automations' "
         "ORDER BY recorded_at")
     assert [a["action"] for a in actions] == ["CREATE", "UPDATE"]
     # A person's own transaction cannot scan others' automations.
@@ -555,7 +561,8 @@ async def test_memory_projection_commits_with_its_revision(agents):
                                      expected_revision=1)
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction("agent") as (_, conn):
-            await conn.execute("UPDATE nova_meta.config_agent_memories SET revision=3,fact='x' "
+            await conn.execute("UPDATE lakespace_meta.config_agent_memories SET "
+                               "revision=3,fact='x' "
                                "WHERE memory_id=%s", (memory["memory_id"],))
     async with agents.transaction("agent", active="VIEWER", read_only=True) as (repo, _):
         assert await repo.memory_revisions(memory["memory_id"]) == []
@@ -610,7 +617,7 @@ async def test_candidates_are_unique_while_active_and_decided_once(agents):
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction("agent") as (repo, _):
             await repo.decide_candidate(candidate, "approved")
-    audit = await agents.admin("SELECT count(*) AS n FROM nova_meta.audit_log "
+    audit = await agents.admin("SELECT count(*) AS n FROM lakespace_meta.audit_log "
                                "WHERE metadata_table='config_verified_query_candidates'")
     assert audit[0]["n"] == 1
 
@@ -650,7 +657,9 @@ async def test_rule_proposals_research_artifacts_and_shares(agents):
 # ── Workloads, maintenance and import ────────────────────────────────────
 
 
-@pytest.mark.parametrize("workload", [role.removeprefix("nova_meta_") for role in WORKLOAD_ROLES])
+@pytest.mark.parametrize(
+    "workload", [role.removeprefix("lakespace_meta_") for role in WORKLOAD_ROLES],
+)
 async def test_workload_privileges(agents, workload):
     agent = await create_agent(agents)
     if workload not in USERS:
@@ -683,16 +692,16 @@ async def test_workload_privileges(agents, workload):
 async def test_unbound_or_mismatched_actors_are_refused(agents):
     agent = await create_agent(agents)
     async with agents.transaction("agent") as (repo, conn):
-        await conn.execute("SELECT set_config('nova.service_identity','nova_meta_web',true)")
+        await conn.execute("SELECT set_config('nova.service_identity','lakespace_meta_web',true)")
         with pytest.raises(MetadataPermissionDenied):
             await repo.get_agent(agent["agent_id"])
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.config_agents")
+        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_agents")
         assert (await cursor.fetchone())["n"] == 0
 
 
 async def test_maintenance_blocks_writes_and_keeps_reads(agents):
     agent = await create_agent(agents)
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with agents.transaction("agent") as (repo, _):
             await repo.start_run("run-m", agent["agent_id"], "t")
@@ -701,19 +710,19 @@ async def test_maintenance_blocks_writes_and_keeps_reads(agents):
 
 
 async def test_imported_running_turn_keeps_history_and_requires_explicit_interruption(agents):
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with agents.importer() as conn:
         await conn.execute(
-            "INSERT INTO nova_meta.config_agent_runs (run_id,owner_name,agent_id,thread_id,"
+            "INSERT INTO lakespace_meta.config_agent_runs (run_id,owner_name,agent_id,thread_id,"
             "role_name,status,last_sequence,started_at,updated_at,session_id,security_version) "
             "VALUES ('legacy-running','agent-owner','agent-1','thread-old','ANALYST',"
             "'running',3,'2026-09-01 10:00:00+00','2026-09-01 10:05:00+00','old-login',5)"
         )
         await conn.execute(
-            "INSERT INTO nova_meta.config_agent_run_events (run_id,sequence,frame,created_at) "
+            "INSERT INTO lakespace_meta.config_agent_run_events (run_id,sequence,frame,created_at) "
             "VALUES ('legacy-running',0,%s,'2026-09-01 10:00:01+00')", (frame(0),)
         )
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     async with agents.transaction(login="new-login", read_only=True) as (repo, _):
         before = await repo.get_run("legacy-running")
         history = await repo.history("legacy-running")
@@ -738,39 +747,42 @@ async def test_imported_running_turn_keeps_history_and_requires_explicit_interru
 async def test_legacy_import_needs_maintenance_and_keeps_rows_as_they_were(agents):
     with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
         async with agents.importer() as conn:
-            await conn.execute("INSERT INTO nova_meta.config_studio_dashboards (dashboard_id,"
+            await conn.execute("INSERT INTO lakespace_meta.config_studio_dashboards (dashboard_id,"
                                "owner_name,title) VALUES ('d','agent-owner','x')")
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     async with agents.importer() as conn:
         # A completed historical run whose events were never written, and one
         # whose journal stops early, are imported exactly as they are.
         for run_id, last in (("legacy-empty", 41), ("legacy-gap", 3)):
             await conn.execute(
-                "INSERT INTO nova_meta.config_agent_runs (run_id,owner_name,agent_id,thread_id,"
+                "INSERT INTO lakespace_meta.config_agent_runs "
+                "(run_id,owner_name,agent_id,thread_id,"
                 "role_name,status,last_sequence,started_at,updated_at,session_id,"
                 "security_version) VALUES (%s,'agent-owner','agent-1','thread-old','ANALYST',"
                 "'completed',%s,'2026-09-01 10:00:00+00','2026-09-01 10:05:00+00',NULL,NULL)",
                 (run_id, last))
         for sequence in (0, 1):
             await conn.execute(
-                "INSERT INTO nova_meta.config_agent_run_events (run_id,sequence,frame,created_at)"
+                "INSERT INTO lakespace_meta.config_agent_run_events "
+                "(run_id,sequence,frame,created_at)"
                 " VALUES ('legacy-gap',%s,%s,'2026-09-01 10:00:01+00')",
                 (sequence, frame(sequence)))
         await conn.execute(
-            "INSERT INTO nova_meta.config_agent_quality_cases (id,revision,operation_id,agent_id,"
+            "INSERT INTO lakespace_meta.config_agent_quality_cases "
+            "(id,revision,operation_id,agent_id,"
             "principal,active_role,security_context_version,payload,created_at) VALUES "
             "('fork',1,'a','agent-1','agent-owner','ANALYST',5,'{}',NULL),"
             "('fork',1,'b','agent-1','agent-owner','ANALYST',5,'{}',NULL)")
         await conn.execute(
-            "INSERT INTO nova_meta.config_studio_dashboards (dashboard_id,owner_name,title,"
+            "INSERT INTO lakespace_meta.config_studio_dashboards (dashboard_id,owner_name,title,"
             "layout_json) VALUES ('legacy-dash','agent-owner','Old tiles','{\"tiles\":[]}')")
         await conn.execute(
-            "INSERT INTO nova_meta.config_agents (agent_id,owner_name,name,created_at,"
+            "INSERT INTO lakespace_meta.config_agents (agent_id,owner_name,name,created_at,"
             "updated_at,config_revision,semantic_view_ids) VALUES ('legacy-agent','agent-owner',"
             "'Old','2026-01-01 00:00:00+00','2026-01-02 00:00:00+00',NULL,'[]')")
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     rows = await agents.admin("SELECT run_id,provenance,last_sequence FROM "
-                              "nova_meta.config_agent_runs ORDER BY run_id")
+                              "lakespace_meta.config_agent_runs ORDER BY run_id")
     assert [(r["run_id"], r["provenance"], r["last_sequence"]) for r in rows] == [
         ("legacy-empty", "imported", 41), ("legacy-gap", "imported", 3)]
     async with agents.transaction(read_only=True) as (repo, _):
@@ -794,7 +806,7 @@ async def test_legacy_import_needs_maintenance_and_keeps_rows_as_they_were(agent
     # Workloads cannot write imported-only stores.
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction() as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.config_studio_dashboards (dashboard_id,"
+            await conn.execute("INSERT INTO lakespace_meta.config_studio_dashboards (dashboard_id,"
                                "owner_name,title) VALUES ('d2','agent-owner','x')")
 
 
@@ -803,7 +815,7 @@ async def runtime_registry(agents):
     from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
     from app.modules.agents.repository import AgentRepository
 
-    database = MetadataDatabase(agents.environment.role_config("nova_meta_web"))
+    database = MetadataDatabase(agents.environment.role_config("lakespace_meta_web"))
     try:
         await database.open(schema_version=len(load_migrations()), metadata_epoch=agents.epoch)
         install_metadata_db(database)
@@ -847,7 +859,7 @@ async def test_knowledge_consolidation_admits_one_durable_run_for_its_source(
     @asynccontextmanager
     async def task_runtime():
         current = metadata_db()
-        worker = MetadataDatabase(agents.environment.role_config("nova_meta_task"))
+        worker = MetadataDatabase(agents.environment.role_config("lakespace_meta_task"))
         await worker.open(schema_version=len(load_migrations()), metadata_epoch=agents.epoch)
         uninstall_metadata_db(current)
         install_metadata_db(worker)
@@ -887,14 +899,14 @@ async def test_knowledge_consolidation_admits_one_durable_run_for_its_source(
                     assert await enqueue_pending_learning() == 1
                     assert await enqueue_pending_learning() == 0
             pending = await assistant_repository.pending_learning(user_name=actor.principal)
-        rows = await agents.admin("SELECT handler,handler_config FROM nova_meta.config_tasks")
+        rows = await agents.admin("SELECT handler,handler_config FROM lakespace_meta.config_tasks")
         assert len(rows) == 1 and rows[0]["handler"] == "intelligence.consolidate"
         config = rows[0]["handler_config"]
         assert config["source_message_id"] == pending[0]["message_id"]
         assert config["scope"]["principal"] == actor.principal
         assert config["scope"]["session_id"] == actor.session_id
         runs = await agents.admin("SELECT execution_user,execution_role,execution_session_id,"
-                                  "job_id,state FROM nova_meta.config_task_graph_runs")
+                                  "job_id,state FROM lakespace_meta.config_task_graph_runs")
         assert len(runs) == 1 and runs[0]["state"] == "pending"
         assert runs[0]["execution_user"] == actor.principal
         assert runs[0]["execution_role"] == actor.active_role
@@ -941,7 +953,7 @@ async def test_knowledge_consolidation_admits_one_durable_run_for_its_source(
             with pytest.raises(MetadataPermissionDenied):
                 await task_orchestration_repository.create_task(definition, actor.principal)
         memories = await agents.admin(
-            "SELECT user_name,role_name,fact FROM nova_meta.config_agent_memories",
+            "SELECT user_name,role_name,fact FROM lakespace_meta.config_agent_memories",
         )
         assert memories == [{"user_name": actor.principal, "role_name": actor.active_role,
                              "fact": statement}]
@@ -1116,7 +1128,8 @@ async def test_memory_facade_rolls_back_the_complete_change(
             "config_agent_memory_revisions",
             "config_agent_memory_evidence",
         ):
-            assert (await agents.admin(f"SELECT count(*) AS n FROM nova_meta.{table}"))[0]["n"] == 0
+            rows = await agents.admin(f"SELECT count(*) AS n FROM lakespace_meta.{table}")
+            assert rows[0]["n"] == 0
         monkeypatch.setattr(repo, boundary, original)
         await repo.upsert(**fields)
         assert (
@@ -1203,7 +1216,7 @@ async def test_mission_facade_cursor_cas_preserves_public_revision_and_rolls_bac
         monkeypatch.setattr(service, "audit", AsyncMock(side_effect=RuntimeError("audit failed")))
         with pytest.raises(RuntimeError, match="audit failed"):
             await service.create("another-thread", body, user)
-    rows = await agents.admin("SELECT count(*) AS n FROM nova_meta.config_studio_missions")
+    rows = await agents.admin("SELECT count(*) AS n FROM lakespace_meta.config_studio_missions")
     assert rows[0]["n"] == 1
 
 
@@ -1596,7 +1609,7 @@ async def test_shared_conversation_projection_keeps_viewer_identity_and_private_
             await conversations.list_messages(identifier, user_name="agent-owner")
     async with agents.transaction(name="reader", active="VIEWER") as (store, conn):
         cursor = await conn.execute(
-            "SELECT content FROM nova_meta.config_assistant_messages WHERE thread_id=%s",
+            "SELECT content FROM lakespace_meta.config_assistant_messages WHERE thread_id=%s",
             (identifier,))
         assert await cursor.fetchall() == []
         assert await store.shared_conversation(identifier, "wrong-owner") is None
@@ -1708,16 +1721,16 @@ async def test_usage_and_session_trace_facades_keep_owner_agent_and_time_scope(
             if identifier == "included":
                 included = thread["thread_id"]
     # Import can preserve historic timestamps; runtime messages remain immutable.
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     try:
         async with agents.importer() as conn:
             await conn.execute(
-                "UPDATE nova_meta.config_assistant_messages SET created_at=%s "
+                "UPDATE lakespace_meta.config_assistant_messages SET created_at=%s "
                 "WHERE message_id='old'",
                 (datetime.now(UTC) - timedelta(days=3),),
             )
     finally:
-        await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     with acting_as(actor):
         usage = await observability.usage_summary(owner_name=actor.principal, agent_id="a1", days=1)
         assert usage == {
@@ -1791,7 +1804,7 @@ async def test_artifact_facade_shared_membership_preserves_the_viewer(
             },
         ],
     }
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     try:
         async with agents.importer() as conn:
             for identifier, kind, spec, title in [
@@ -1800,14 +1813,14 @@ async def test_artifact_facade_shared_membership_preserves_the_viewer(
                 ("board", "dashboard", dashboard, "Shared"),
             ]:
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_studio_artifacts "
+                    "INSERT INTO lakespace_meta.config_studio_artifacts "
                     "(artifact_id,owner_name,title,artifact_type,sql_text,viz_spec,"
                     "created_at,updated_at) "
                     "VALUES (%s,'agent-owner',%s,%s,'SELECT 1',%s,now(),now())",
                     (identifier, title, kind, Jsonb(spec)),
                 )
     finally:
-        await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     with acting_as(owner):
         share = await share_repository.create(
             owner_name=owner.principal,
@@ -1828,10 +1841,10 @@ async def test_artifact_facade_shared_membership_preserves_the_viewer(
         with pytest.raises(MetadataPermissionDenied):
             await repo.get("hidden", owner_name=owner.principal)
     async with agents.transaction(name="reader", active="VIEWER") as (_, conn):
-        cursor = await conn.execute("SELECT * FROM nova_meta.config_studio_artifacts")
+        cursor = await conn.execute("SELECT * FROM lakespace_meta.config_studio_artifacts")
         assert await cursor.fetchall() == []
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            await conn.execute("SELECT * FROM nova_meta.legacy_artifact_owners()")
+            await conn.execute("SELECT * FROM lakespace_meta.legacy_artifact_owners()")
     with acting_as(SecurityContext.from_session(session("reader", active="ANALYST"))):
         assert await repo.shared_dashboard("board", owner_name=owner.principal) is None
     with acting_as(owner):
@@ -1846,7 +1859,7 @@ async def test_artifact_facade_shared_membership_preserves_the_viewer(
             principal_type="SERVICE",
         ),
     ) as (_, conn):
-        cursor = await conn.execute("SELECT * FROM nova_meta.legacy_artifact_owners()")
+        cursor = await conn.execute("SELECT * FROM lakespace_meta.legacy_artifact_owners()")
         assert await cursor.fetchall() == [{"owner_name": "agent-owner"}]
 
 
@@ -1854,7 +1867,7 @@ async def test_artifact_facade_shared_membership_preserves_the_viewer(
 async def automation_runtime(agents):
     from app.core.metadata_runtime import install_metadata_db, uninstall_metadata_db
 
-    database = MetadataDatabase(agents.environment.role_config("nova_meta_automation"))
+    database = MetadataDatabase(agents.environment.role_config("lakespace_meta_automation"))
     try:
         await database.open(schema_version=len(load_migrations()), metadata_epoch=agents.epoch)
         install_metadata_db(database)
@@ -1896,13 +1909,14 @@ async def test_automation_occurrence_definition_job_outbox_and_receipt_are_atomi
         await jobs.run(job, runner, datetime.now(UTC))
         runner.run.assert_awaited_once()
         assert await jobs.claim(uuid4()) is None
-    state = await agents.admin("SELECT state FROM nova_meta.job_queue")
+    state = await agents.admin("SELECT state FROM lakespace_meta.job_queue")
     assert state == [{"state": "COMPLETED"}]
     for table in ("agent_automation_occurrences", "agent_automation_receipts", "outbox_events",
                   "external_effect_intents", "external_effect_receipts"):
-        assert (await agents.admin(f"SELECT count(*) AS n FROM nova_meta.{table}"))[0]["n"] == 1
+        rows = await agents.admin(f"SELECT count(*) AS n FROM lakespace_meta.{table}")
+        assert rows[0]["n"] == 1
     rows = await agents.admin(
-        "SELECT last_status,last_thread_id FROM nova_meta.config_agent_automations")
+        "SELECT last_status,last_thread_id FROM lakespace_meta.config_agent_automations")
     assert rows == [{"last_status": "delivered:inbox", "last_thread_id": "thread"}]
 
 
@@ -1930,9 +1944,10 @@ async def test_automation_recovery_never_repeats_an_armed_occurrence(agents):
             await jobs.heartbeat(prepared)
         assert await automation_repository.due(datetime.now(UTC)) == []
         assert await jobs.enqueue(automation) is False
-    assert (await agents.admin("SELECT state FROM nova_meta.job_queue"))[0]["state"] == "BLOCKED"
+    assert (await agents.admin("SELECT state FROM "
+                               "lakespace_meta.job_queue"))[0]["state"] == "BLOCKED"
     rows = await agents.admin(
-        "SELECT last_status,next_run_at FROM nova_meta.config_agent_automations")
+        "SELECT last_status,next_run_at FROM lakespace_meta.config_agent_automations")
     assert rows[0]["last_status"] == "VERIFYING"
     assert rows[0]["next_run_at"] == automation["next_run_at"]
 
@@ -1954,8 +1969,9 @@ async def test_changed_automation_cancels_unprepared_occurrence_without_running(
         runner = SimpleNamespace(run=AsyncMock())
         await jobs.run(job, runner, datetime.now(UTC))
         runner.run.assert_not_awaited()
-    assert (await agents.admin("SELECT state FROM nova_meta.job_queue"))[0]["state"] == "CANCELLED"
-    assert await agents.admin("SELECT id FROM nova_meta.agent_automation_receipts") == []
+    assert (await agents.admin("SELECT state FROM "
+                               "lakespace_meta.job_queue"))[0]["state"] == "CANCELLED"
+    assert await agents.admin("SELECT id FROM lakespace_meta.agent_automation_receipts") == []
 
 
 async def test_scheduled_quality_and_memory_are_scoped_without_agent_configuration_grants(agents):
@@ -2022,7 +2038,7 @@ async def test_external_delivery_has_exact_durable_intent_before_call_and_receip
     }))
 
     async def effect(_server, tool_name, arguments):
-        rows = await agents.admin("SELECT request FROM nova_meta.agent_automation_deliveries")
+        rows = await agents.admin("SELECT request FROM lakespace_meta.agent_automation_deliveries")
         assert rows[0]["request"]["arguments"] == arguments == {"text": "Revenue: 42"}
         assert rows[0]["request"]["tool_name"] == tool_name == "send_message"
         assert len(rows[0]["request"]["server_configuration_digest"]) == 64
@@ -2047,14 +2063,14 @@ async def test_external_delivery_has_exact_durable_intent_before_call_and_receip
             assert await jobs.claim(uuid4()) is None
             assert await jobs.enqueue(automation) is False
     call.assert_awaited_once()
-    assert await agents.admin("SELECT state FROM nova_meta.job_queue") == [
+    assert await agents.admin("SELECT state FROM lakespace_meta.job_queue") == [
         {"state": "BLOCKED" if lose_receipt else "COMPLETED"}]
     receipt = await agents.admin(
-        "SELECT response_digest,is_error FROM nova_meta.agent_automation_delivery_receipts")
+        "SELECT response_digest,is_error FROM lakespace_meta.agent_automation_delivery_receipts")
     if lose_receipt:
         assert receipt == []
         current = await agents.admin(
-            "SELECT last_status,next_run_at FROM nova_meta.config_agent_automations")
+            "SELECT last_status,next_run_at FROM lakespace_meta.config_agent_automations")
         assert current == [{"last_status": "VERIFYING", "next_run_at": automation["next_run_at"]}]
     else:
         assert len(receipt[0]["response_digest"]) == 64 and receipt[0]["is_error"] is False
@@ -2083,7 +2099,8 @@ async def test_agent_delete_cleans_own_role_projections_atomically(
             }, {"fact": "Total is 42"})
     async with agents.transaction(name="other-owner") as (repo, _):
         await repo.delete_agent_memories(agent["agent_id"])
-    assert len(await agents.admin("SELECT memory_id FROM nova_meta.config_agent_memories")) == 2
+    assert len(await agents.admin("SELECT memory_id FROM "
+                                  "lakespace_meta.config_agent_memories")) == 2
     method = {"cleanup": "delete_agent_memories", "definition": "delete_agent"}.get(failure)
     if method:
         original = getattr(AgentMetadataRepository, method)
@@ -2104,12 +2121,13 @@ async def test_agent_delete_cleans_own_role_projections_atomically(
             assert await router.delete_agent(agent["agent_id"], user) is None
         retained = await runtime_registry.get_agent(agent["agent_id"], owner_name=actor.principal)
         assert bool(retained) == bool(failure)
-    assert len(await agents.admin("SELECT memory_id FROM nova_meta.config_agent_memories")) == (
+    assert len(await agents.admin("SELECT memory_id FROM "
+                                  "lakespace_meta.config_agent_memories")) == (
         2 if failure else 0
     )
     assert len(await agents.admin(
-        "SELECT memory_id FROM nova_meta.config_agent_memory_revisions")) == 2
-    audit = await agents.admin("SELECT action FROM nova_meta.audit_log "
+        "SELECT memory_id FROM lakespace_meta.config_agent_memory_revisions")) == 2
+    audit = await agents.admin("SELECT action FROM lakespace_meta.audit_log "
                                "WHERE metadata_table='config_agents' AND action='DELETE'")
     assert len(audit) == (0 if failure else 1)
 
@@ -2119,7 +2137,8 @@ async def test_agent_memory_cleanup_retains_maintenance_and_workload_guards(agen
         with pytest.raises(MetadataPermissionDenied):
             async with agents.transaction(workload) as (repo, _):
                 await repo.delete_agent_memories("unused")
-    await agents.admin("UPDATE nova_meta.deployment_state SET maintenance=true WHERE singleton")
+    await agents.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true WHERE "
+                       "singleton")
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with agents.transaction() as (repo, _):
             await repo.delete_agent_memories("unused")

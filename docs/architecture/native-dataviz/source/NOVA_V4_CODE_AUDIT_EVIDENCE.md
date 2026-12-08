@@ -30,7 +30,7 @@
 | Legacy dashboard compute route | `backend/app/modules/agents/studio_router.py:253+` | Client sends `DashboardSpec` and filter values for computation | New immutable persisted membership + current role validation and query plans |
 | Superset pointer fields | `backend/app/modules/agents/artifact_repository.py:48+` | `bi_object_id`, `bi_dataset_id`, legacy conversion logic | Keep for migration only; new native IDs independent |
 | Shared-dashboard projection exists | `backend/app/modules/agents/artifact_repository.py:331+` | Uses `agent_metadata.shared_dashboard` and typed spec projection | Reuse safe projection pattern; expand resource ACL user/role |
-| Current PG artifact table exists | `backend/metadata_migrations/0021_agents.sql:312-331` | `nova_meta.config_studio_artifacts`, metadata revision, old BI pointers | Add typed normalized native viz schema via additive migration |
+| Current PG artifact table exists | `backend/metadata_migrations/0021_agents.sql:312-331` | `lakespace_meta.config_studio_artifacts`, metadata revision, old BI pointers | Add typed normalized native viz schema via additive migration |
 | Artifact RLS owner-centric | `backend/metadata_migrations/0021_agents.sql:710-718` | `agent_is_principal(owner_name)` policy | Add scoped role/user permissions and tests; source data remains protected by Ranger |
 | Nova design primary is not sample blue | `DESIGN.md:13-17` | Semantic color tokens, primary currently brick-red, no parallel palette | Use existing `theme.css` and validated tokens; mockups are composition only |
 

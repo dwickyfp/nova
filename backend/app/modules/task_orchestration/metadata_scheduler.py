@@ -106,7 +106,7 @@ class SchedulerRepository:
         if not isinstance(holder, UUID):
             raise ValueError("Invalid scheduler holder")
         cursor = await self._connection.execute(
-            "INSERT INTO nova_meta.scheduler_leases (name,holder,token,expires_at) "
+            "INSERT INTO lakespace_meta.scheduler_leases (name,holder,token,expires_at) "
             "VALUES (%s,%s,1,clock_timestamp()+%s*interval '1 second') "
             "ON CONFLICT (name) DO UPDATE SET holder=excluded.holder, "
             "token=scheduler_leases.token+1,expires_at=excluded.expires_at "
@@ -120,7 +120,7 @@ class SchedulerRepository:
         self._require_transaction()
         _duration(seconds)
         cursor = await self._connection.execute(
-            "UPDATE nova_meta.scheduler_leases "
+            "UPDATE lakespace_meta.scheduler_leases "
             "SET expires_at=clock_timestamp()+%s*interval '1 second' "
             "WHERE name=%s AND holder=%s AND token=%s "
             "AND expires_at>clock_timestamp() RETURNING token",
@@ -132,7 +132,7 @@ class SchedulerRepository:
     async def release(self, lease: SchedulerLease) -> None:
         self._require_transaction()
         cursor = await self._connection.execute(
-            "UPDATE nova_meta.scheduler_leases SET expires_at=clock_timestamp() "
+            "UPDATE lakespace_meta.scheduler_leases SET expires_at=clock_timestamp() "
             "WHERE name=%s AND holder=%s AND token=%s "
             "AND expires_at>clock_timestamp() RETURNING token",
             (lease.name, lease.holder, lease.token),
@@ -142,7 +142,8 @@ class SchedulerRepository:
 
     async def _lock_leader(self, lease: SchedulerLease) -> None:
         cursor = await self._connection.execute(
-            "SELECT token FROM nova_meta.scheduler_leases WHERE name=%s AND holder=%s AND token=%s "
+            "SELECT token FROM lakespace_meta.scheduler_leases WHERE name=%s AND holder=%s AND "
+            "token=%s "
             "AND expires_at>clock_timestamp() FOR SHARE",
             (lease.name, lease.holder, lease.token),
         )
@@ -173,7 +174,7 @@ class SchedulerRepository:
             definition = replace(occurrence.definition, idempotency_key=occurrence.idempotency_key)
             job = await JobRepository(self._connection).enqueue(definition)
             cursor = await self._connection.execute(
-                "INSERT INTO nova_meta.scheduled_occurrences "
+                "INSERT INTO lakespace_meta.scheduled_occurrences "
                 "(root_task_id,definition_version,scheduled_at,definition_ref,definition_digest,"
                 "graph_run_id,job_id,lease_name,lease_holder,lease_token) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
@@ -194,7 +195,7 @@ class SchedulerRepository:
             row = await cursor.fetchone()
             if row is None:
                 cursor = await self._connection.execute(
-                    "SELECT * FROM nova_meta.scheduled_occurrences "
+                    "SELECT * FROM lakespace_meta.scheduled_occurrences "
                     "WHERE root_task_id=%s AND definition_version=%s AND scheduled_at=%s",
                     (
                         occurrence.root_task_id,

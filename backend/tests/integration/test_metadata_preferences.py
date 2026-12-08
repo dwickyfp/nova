@@ -23,7 +23,7 @@ from app.core.metadata_db import (
     MetadataTimeout,
 )
 from app.core.metadata_migrations import migrate
-from app.core.metadata_schema import load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
 from app.modules.access_control.security_context import SecurityContext
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
@@ -37,10 +37,10 @@ def actor(name="alice", role="ANALYST"):
 @pytest_asyncio.fixture
 async def preferences(environment, monkeypatch):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="a" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s, maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s, maintenance=false",
         (epoch,),
     )
     monkeypatch.setattr(crypto, "_fernet", Fernet(Fernet.generate_key()))
@@ -59,7 +59,7 @@ async def preferences(environment, monkeypatch):  # noqa: F811
 
     @asynccontextmanager
     async def connect(role="web"):
-        database = MetadataDatabase(environment.role_config("nova_meta_" + role))
+        database = MetadataDatabase(environment.role_config("lakespace_meta_" + role))
         try:
             await database.open(schema_version=len(load_migrations()), metadata_epoch=epoch)
             yield ActorStore(database), database
@@ -292,7 +292,7 @@ async def test_imported_values_keep_owners_nulls_unicode_and_timestamp(preferenc
     value = '{"first_name":"Mawar 🌺","note":"é"}'
     timestamp = datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
     await environment.admin.execute(
-        "INSERT INTO nova_meta.config_user_preferences "
+        "INSERT INTO lakespace_meta.config_user_preferences "
         "(user_name,pref_key,pref_value,updated_at) "
         "VALUES (%s,%s,%s,%s),(%s,%s,%s,%s),(%s,%s,%s,%s)",
         (
@@ -327,7 +327,7 @@ async def test_imported_values_keep_owners_nulls_unicode_and_timestamp(preferenc
         assert records["workspace.last_schema"].updated_at is None
         assert all(record.revision == 1 for record in records.values())
     cursor = await environment.admin.execute(
-        "SELECT count(*) AS count FROM nova_meta.config_user_preferences"
+        "SELECT count(*) AS count FROM lakespace_meta.config_user_preferences"
     )
     assert (await cursor.fetchone())["count"] == 3
 
@@ -364,7 +364,7 @@ async def test_lock_failure_rolls_back_batch_and_next_write_recovers(preferences
         )
         async with environment.admin.transaction():
             await environment.admin.execute(
-                "SELECT * FROM nova_meta.config_user_preferences "
+                "SELECT * FROM lakespace_meta.config_user_preferences "
                 "WHERE user_name='alice' AND pref_key='studio.theme' FOR UPDATE"
             )
             with pytest.raises(MetadataTimeout):
@@ -395,12 +395,12 @@ async def test_unscoped_access_unknown_keys_and_direct_revision_bypass_are_refus
         await repo.change(actor(), "alice", {"studio.theme": PreferenceChange(0, "dark")})
         async with db._pool.connection() as conn:
             cursor = await conn.execute(
-                "SELECT count(*) AS count FROM nova_meta.config_user_preferences"
+                "SELECT count(*) AS count FROM lakespace_meta.config_user_preferences"
             )
             assert (await cursor.fetchone())["count"] == 0
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 await conn.execute(
-                    "INSERT INTO nova_meta.config_user_preferences "
+                    "INSERT INTO lakespace_meta.config_user_preferences "
                     "(user_name,pref_key) VALUES ('alice','studio.theme')"
                 )
         with pytest.raises(MetadataPermissionDenied):
@@ -410,13 +410,13 @@ async def test_unscoped_access_unknown_keys_and_direct_revision_bypass_are_refus
         with pytest.raises(MetadataIntegrityViolation):
             async with db.transaction(actor()) as conn:
                 await conn.execute(
-                    "UPDATE nova_meta.config_user_preferences SET pref_value='bypass' "
+                    "UPDATE lakespace_meta.config_user_preferences SET pref_value='bypass' "
                     "WHERE user_name='alice' AND pref_key='studio.theme'"
                 )
         for statement in (
-            "DELETE FROM nova_meta.config_user_preferences",
-            "UPDATE nova_meta.config_user_preferences SET user_name='bob'",
-            "UPDATE nova_meta.config_user_preferences SET updated_at=clock_timestamp()",
+            "DELETE FROM lakespace_meta.config_user_preferences",
+            "UPDATE lakespace_meta.config_user_preferences SET user_name='bob'",
+            "UPDATE lakespace_meta.config_user_preferences SET updated_at=clock_timestamp()",
         ):
             with pytest.raises(MetadataPermissionDenied):
                 async with db.transaction(actor()) as conn:
@@ -427,7 +427,8 @@ async def test_unscoped_access_unknown_keys_and_direct_revision_bypass_are_refus
 async def test_maintenance_refuses_batch_and_preserves_reads(preferences, environment):  # noqa: F811
     async with preferences() as (repo, _):
         await repo.change(actor(), "alice", {"studio.theme": PreferenceChange(0, "dark")})
-        await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+        await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET "
+                                        "maintenance=true")
         with pytest.raises(MetadataReadOnlyMaintenance):
             await repo.change(actor(), "alice", {"studio.theme": PreferenceChange(1, "light")})
         assert (await repo.read(actor(), "alice", ["studio.theme"]))["studio.theme"].value == "dark"
@@ -516,24 +517,27 @@ async def test_password_policy_upgrade_preserves_existing_preference_rows(enviro
     await environment.bootstrap()
     for revision in load_migrations():
         if revision.version <= 2:
-            (tmp_path / revision.name).write_text(revision.statement)
+            (tmp_path / revision.name).write_bytes(
+                (MIGRATION_DIRECTORY / revision.name).read_bytes(),
+            )
     result = await migrate(
-        environment.role_config("nova_meta_migrator"), app_version="a" * 40, directory=tmp_path,
+        environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
+        directory=tmp_path,
     )
     assert result.schema_version == 2
     await environment.admin.execute(
-        "INSERT INTO nova_meta.config_user_preferences "
+        "INSERT INTO lakespace_meta.config_user_preferences "
         "(user_name,pref_key,pref_value,revision) "
         "VALUES ('alice','nova.must_change_password','true',7)"
     )
     before = await environment.admin.execute(
-        "SELECT * FROM nova_meta.config_user_preferences WHERE user_name='alice'"
+        "SELECT * FROM lakespace_meta.config_user_preferences WHERE user_name='alice'"
     )
     original = await before.fetchone()
-    result = await migrate(environment.role_config("nova_meta_migrator"), app_version="b" * 40)
+    result = await migrate(environment.role_config("lakespace_meta_migrator"), app_version="b" * 40)
     assert 3 in result.applied_versions
     after = await environment.admin.execute(
-        "SELECT * FROM nova_meta.config_user_preferences WHERE user_name='alice'"
+        "SELECT * FROM lakespace_meta.config_user_preferences WHERE user_name='alice'"
     )
     assert await after.fetchone() == original
 

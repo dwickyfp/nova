@@ -12,7 +12,7 @@ from app.core.metadata_db import (
     MetadataPermissionDenied,
 )
 from app.core.metadata_migrations import migrate, revert
-from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations, load_reversal
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_intelligence import Intelligence, iq  # noqa: F401
 
@@ -56,13 +56,14 @@ async def test_the_channel_still_records_only_the_caller(iq):  # noqa: F811
     with pytest.raises(MetadataIntegrityViolation):
         async with iq.transaction("agent") as (_, conn):
             await conn.execute(
-                "INSERT INTO nova_meta.audit_semantic_query_usage (usage_id,owner_name,"
+                "INSERT INTO lakespace_meta.audit_semantic_query_usage (usage_id,owner_name,"
                 "semantic_model_id,model_fingerprint,succeeded,active_role,"
                 "security_context_version,asked_via) VALUES "
                 "('u-x','iq-bob','sv-1','fp',true,'ANALYST',5,'astro')")
     with pytest.raises(MetadataPermissionDenied):
         async with iq.transaction() as (_, conn):
-            await conn.execute("UPDATE nova_meta.audit_semantic_query_usage SET asked_via='sql'")
+            await conn.execute("UPDATE lakespace_meta.audit_semantic_query_usage SET "
+                               "asked_via='sql'")
 
 
 async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, tmp_path):  # noqa: F811
@@ -72,15 +73,15 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     latest = len(load_migrations(tmp_path))
     for version in range(latest, 86, -1):
         assert (await revert(migrator, version=version, directory=tmp_path)).schema_version \
             == version - 1
     cursor = await environment.admin.execute(
-        "SELECT count(*) AS n FROM information_schema.columns WHERE table_schema='nova_meta' "
+        "SELECT count(*) AS n FROM information_schema.columns WHERE table_schema='lakespace_meta' "
         "AND table_name='audit_semantic_query_usage' AND column_name LIKE 'asked_via%%'")
     assert (await cursor.fetchall()) == [{"n": 0}]
     assert (await migrate(migrator, app_version="d" * 40, directory=tmp_path)).applied_versions \
@@ -89,7 +90,7 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
 
 def test_the_reversal_drops_exactly_what_0074_adds():
     [migration] = [m for m in load_migrations() if m.name.startswith("0087_")]
-    reversal = (MIGRATION_DIRECTORY / "rollback" / migration.name).read_text()
+    reversal = load_reversal(migration)
     for name in ("asked_via", "asked_via_id", "audit_semantic_query_usage_asked_via_id"):
         assert re.search(rf"\b{name}\b", migration.statement)
         assert re.search(rf"\b{name}\b", reversal)

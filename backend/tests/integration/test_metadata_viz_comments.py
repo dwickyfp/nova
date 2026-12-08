@@ -65,14 +65,15 @@ async def test_a_comment_cannot_be_forged_or_rewritten(viz):  # noqa: F811
         await repository.add_comment(board, note, "Original", page_id=None, widget_id=None)
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction(person("carol")) as (_, conn):
-            await conn.execute("INSERT INTO nova_meta.viz_comments "
+            await conn.execute("INSERT INTO lakespace_meta.viz_comments "
                                "(comment_id,resource_id,author,body) VALUES (%s,%s,'owner','x')",
                                (uuid4(), board))
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction(person("carol")) as (_, conn):
-            await conn.execute("UPDATE nova_meta.viz_comments SET body='Changed' "
+            await conn.execute("UPDATE lakespace_meta.viz_comments SET body='Changed' "
                                "WHERE comment_id=%s", (note,))
-    rows = await viz.inspect("SELECT body FROM nova_meta.viz_comments WHERE comment_id=%s", (note,))
+    rows = await viz.inspect("SELECT body FROM lakespace_meta.viz_comments WHERE "
+                             "comment_id=%s", (note,))
     assert rows == [{"body": "Original"}]
 
 
@@ -102,10 +103,10 @@ async def test_only_the_author_or_a_manager_removes_a_comment(viz):  # noqa: F81
     async with viz.transaction(OWNER) as (repository, _):  # the owner manages the dashboard
         await repository.delete_comment(board, second)
         assert await repository.comments(board) == []
-    kept = await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_comments "
+    kept = await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_comments "
                              "WHERE resource_id=%s AND deleted_at IS NOT NULL", (board,))
     assert kept == [{"n": 2}]
-    actions = await viz.inspect("SELECT action FROM nova_meta.audit_log "
+    actions = await viz.inspect("SELECT action FROM lakespace_meta.audit_log "
                                 "WHERE object_type='viz_comment' ORDER BY event_time")
     assert [row["action"] for row in actions] == ["COMMENT", "COMMENT", "DELETE_COMMENT",
                                                   "DELETE_COMMENT"]
@@ -116,5 +117,5 @@ async def test_other_workloads_cannot_touch_comments(viz):  # noqa: F811
     for workload in ("query", "task"):
         with pytest.raises(MetadataPermissionDenied):
             async with viz.transaction(person("carol"), workload=workload) as (_, conn):
-                await conn.execute("SELECT 1 FROM nova_meta.viz_comments WHERE resource_id=%s",
+                await conn.execute("SELECT 1 FROM lakespace_meta.viz_comments WHERE resource_id=%s",
                                    (board,))

@@ -1,6 +1,6 @@
 """A reader's own News arrangement and reading record, kept as their preferences.
 
-Both values live in ``nova_meta.config_user_preferences`` under the reader's
+Both values live in ``lakespace_meta.config_user_preferences`` under the reader's
 own name, written in the reader's actor-bound metadata transaction:
 
 - ``news.preferences``: the "Your desks" arrangement (``NewsPreferences``);
@@ -11,7 +11,7 @@ Neither value widens access. A story id is recorded only after the reader
 proves the story, and the newspaper only ever matches these ids against
 stories the reader proves again on that read.
 
-The keys must be in ``nova_meta.preference_is_personal`` for the runtime login
+The keys must be in ``lakespace_meta.preference_is_personal`` for the runtime login
 to read and write them (see the News row in the LakeSpace implementation
 report). Until then a read answers the defaults and a write fails with the
 store's error, so the paper keeps working unpersonalised.

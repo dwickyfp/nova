@@ -56,7 +56,7 @@ against W1, which this audit reads as the C1 and M0 foundation.
 | W2 | LakeSpace Engine Port implementation with identity assertions; first `SELECT` from Studio and Dataviz | Met for the gate as written | `backend/app/sql_frontend/engine/lakespace.py`, `gateway.py`, `assertion.py`; #364 end-to-end test | Proxy hop cost measurement (Lane C); prepared statements through the Python port (`lakespace.py` refuses bound parameters); 19 `B-W2` registry IDs |
 | W3 | Policy engine, grants in PG, RLS/masking in the planner, audit, Ranger migration tool, user store, Flight SQL auth | Mostly built, not cut over | `lakespace-policy` (#374), policy equivalence (#381), Ranger migration (removed 2026-12-07), [user store](USER_STORE.md) (0065), [policy store](POLICY_STORE.md) (0066) ownership only | Roles, hierarchy and privileges in the PG policy store (D1.1); `member_role` translation waits on an owner decision; 17 `A-W3` and 13 `B-W3` registry IDs |
 | W4 | Workload pools, monitoring, HA on one host | Built for the single gateway | M6-002/003/004 above | Cancel in queue/planning; scheduler failover; 11 `A-W4` IDs |
-| W5 | User, policy and table migration, proxy on the gateway, StarRocks and Ranger removed | Not started as a cutover | User and policy tooling exist; the proxy client is Lane C | **Table migration tool (D4) is absent**; dedicated `nova_meta_engine` login; root `AGENTS.md` contract changes; signed benchmark |
+| W5 | User, policy and table migration, proxy on the gateway, StarRocks and Ranger removed | Not started as a cutover | User and policy tooling exist; the proxy client is Lane C | **Table migration tool (D4) is absent**; dedicated `lakespace_meta_engine` login; root `AGENTS.md` contract changes; signed benchmark |
 
 ## ADR-002 conformance coverage
 
@@ -124,7 +124,7 @@ Estimates are engineering days for one agent, including tests and review.
 |---|---|---|---|---|
 | P0 | Table data migration StarRocks → Iceberg v3 (ADR-003 D4): type and table-model mapping that reports instead of converting, and a verifier of row counts and content checksums per table | A (verifier, offline), B (load path) | A: 3; B: 5 | W5 cannot start without it; nothing exists on `main` |
 | P0 | Cancel a statement while it waits in the pool queue or plans (M6-003) | A | 2 | A statement is tracked for cancellation only once its rows exist (`flight.rs`, `session.track`). While it waits for a pool place or plans, `CANCEL QUERY` cannot reach it; only the caller dropping its request frees the place |
-| P0 | Policy store roles, hierarchy and privileges in PG (D1.1) and the `nova_meta_engine` login | C | 8 | Governs every W5 read; only ownership exists |
+| P0 | Policy store roles, hierarchy and privileges in PG (D1.1) and the `lakespace_meta_engine` login | C | 8 | Governs every W5 read; only ownership exists |
 | P0 | `member_role` translation in the Ranger migration | Owner decision, then C | 1 after the decision | The migration report cannot be empty without it |
 | P1 | Link existing evidence for A-W3/A-W4 registry IDs (DDL, SHOW, TASK) | A | 2 | Truthful coverage; about 20 IDs |
 | P1 | `CHANGES` clause on the change reader (TT-006/007, VAL-007) | A (SQL), B (ranges) | 4 | Last v1.x query form for M5 |

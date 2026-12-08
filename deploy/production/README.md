@@ -84,13 +84,23 @@ on a published deployment the migrator otherwise refuses with
 epoch:
 
 ```sh
-docker compose exec -T lakespace-metadata-db sh -c 'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql -U lakespace_control_admin -d "$POSTGRES_DB" -c "UPDATE nova_meta.deployment_state SET maintenance = true"'
+docker compose exec -T lakespace-metadata-db sh -c 'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql -U lakespace_control_admin -d "$POSTGRES_DB" -c "UPDATE lakespace_meta.deployment_state SET maintenance = true"'
 docker compose run --rm lakespace-metadata-migrate
-docker compose exec -T lakespace-metadata-db sh -c 'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql -U lakespace_control_admin -d "$POSTGRES_DB" -c "UPDATE nova_meta.deployment_state SET maintenance = false"'
+docker compose exec -T lakespace-metadata-db sh -c 'PGPASSWORD="$(cat /run/secrets/metadata_admin_password)" psql -U lakespace_control_admin -d "$POSTGRES_DB" -c "UPDATE lakespace_meta.deployment_state SET maintenance = false"'
 ```
 
 The migration is one transaction: if it fails the schema is unchanged, and
 writes can reopen on the old release.
+
+A deployment installed before the metadata schema was named `lakespace_meta`
+upgrades the same way, using the earlier schema name in the two `UPDATE`
+statements. Rerun `init-secrets.sh` first; it renames the logins in the
+existing secret files and keeps every password. The bootstrap then renames the
+roles, and the migrator renames the schema
+([PG_MIGRATIONS.md](../../docs/architecture/production-refactor/PG_MIGRATIONS.md)).
+Close writes even when the release brings no new revisions, since the rename
+runs only in maintenance. The previous release cannot run on the renamed
+roles, so going back to it needs a restore from backup.
 
 Keep the original Compose project name. Each volume declares its physical name from
 that project name and its original suffix. Compare the resolved volume definitions
@@ -189,7 +199,7 @@ in the deployment's off-host backup: a lost key cannot be recovered.
 | `opensandbox_api_key` | 10001 | The notebook runtime server's API key |
 | `worker_impersonation_password` | 10001 | **Owner supplies.** The password of `WORKER_IMPERSONATION_USER` |
 | `metadata_bootstrap_dsn`, `metadata_role_passwords`, `metadata_migrator_dsn` | 10001 | Metadata database administration: the bootstrap's DSN and login passwords, and the migrator's DSN |
-| `metadata_policy_store_dsn` | 0 | The engine gateway's metadata login (`nova_meta_engine`) for the policy store; the engine bootstrap writes it into the gateway's configuration |
+| `metadata_policy_store_dsn` | 0 | The engine gateway's metadata login (`lakespace_meta_engine`) for the policy store; the engine bootstrap writes it into the gateway's configuration |
 | `metadata_login_<role>` | 10001 | One JSON file per workload with only that workload's metadata password |
 | `metadata_tls_ca` | 10001, 644 | The CA that metadata database clients verify against |
 | `metadata_tls_cert`, `metadata_tls_key` | 0 | The metadata database's server certificate (for `lakespace-metadata-db`) and key |
@@ -211,7 +221,7 @@ exits with code 78 and names the secret.
    step: `init-secrets.sh` reads `LAKESPACE_METADATA_DATABASE` from it.
 2. Run `init-secrets.sh`, then replace the three owner-supplied secrets.
    On a deployment created before the engine gateway's login, a rerun adds
-   `nova_meta_engine` to `metadata_role_passwords` and writes
+   `lakespace_meta_engine` to `metadata_role_passwords` and writes
    `metadata_policy_store_dsn`; the next bootstrap creates the login.
 3. Start the metadata store and install its schema:
 
@@ -296,8 +306,9 @@ What `up` does:
   on images that predate it), every service healthy, the first administrator
   `admin`, and the worker account `lakespace_worker` with its own role.
 - Upgrade: the same steps on the existing volumes. When the new images bring
-  metadata revisions, writes close for the migration and reopen after it on
-  the same epoch (reopened also when the migration fails).
+  metadata revisions, or the deployment still has the metadata schema's
+  earlier name, writes close for the migration and reopen after it on the
+  same epoch (reopened also when the migration fails).
 - `check`: every service healthy, the UI and the API answer through the
   edge, and a governed gateway session runs `SELECT 1`.
 

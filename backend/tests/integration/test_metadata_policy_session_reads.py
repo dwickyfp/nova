@@ -24,7 +24,7 @@ from tests.integration.test_metadata_policy_roles import person, store  # noqa: 
 pytestmark = pytest.mark.metadata_pg
 
 MIGRATION = 122
-SESSION_ROLES = "SELECT * FROM nova_meta.policy_store_session_roles()"
+SESSION_ROLES = "SELECT * FROM lakespace_meta.policy_store_session_roles()"
 
 
 async def session_roles(store, actor):  # noqa: F811
@@ -41,10 +41,10 @@ async def _graph(store):  # noqa: F811
     await store.grant("viewer", "reader")
     await store.grant("reader", "analyst")
     await store.raw(
-        "INSERT INTO nova_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
         "VALUES ('ana','analyst','t','t')")
     await store.raw(
-        "INSERT INTO nova_meta.nova_user_roles (user_name,role_name,granted_by) "
+        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
         "VALUES ('ana','analyst','t')")
 
 
@@ -79,7 +79,7 @@ async def test_a_service_reads_the_store_revision(store):  # noqa: F811
                              principal_type="SERVICE")
 
     async def revision():
-        row = await store.call("SELECT nova_meta.policy_store_revision() AS revision",
+        row = await store.call("SELECT lakespace_meta.policy_store_revision() AS revision",
                                actor=worker, workload="automation")
         return row["revision"]
 
@@ -92,20 +92,20 @@ async def test_a_service_reads_the_store_revision(store):  # noqa: F811
 async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
     directory = _directory(tmp_path, MIGRATION)
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=directory)
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false",
         (str(uuid4()),))
 
     async def defined():
         cursor = await environment.admin.execute(
-            "SELECT to_regprocedure('nova_meta.policy_store_session_roles()') IS NOT NULL "
-            "AND to_regprocedure('nova_meta.policy_store_revision()') IS NOT NULL AS present")
+            "SELECT to_regprocedure('lakespace_meta.policy_store_session_roles()') IS NOT NULL "
+            "AND to_regprocedure('lakespace_meta.policy_store_revision()') IS NOT NULL AS present")
         return (await cursor.fetchone())["present"]
 
     assert await defined()
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     assert (await revert(migrator, version=MIGRATION, directory=directory)).schema_version == (
         MIGRATION - 1)
     assert not await defined()

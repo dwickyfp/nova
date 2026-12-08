@@ -33,7 +33,7 @@ from app.core.metadata_db import (
     MetadataPermissionDenied,
 )
 from app.core.metadata_migrations import migrate
-from app.core.metadata_schema import load_migrations
+from app.core.metadata_schema import MIGRATION_DIRECTORY, load_migrations
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.intelligence.metadata_repository import IntelligenceMetadataRepository
 from app.modules.viz import document_service
@@ -96,8 +96,9 @@ async def test_sensitive_parameter_default_cannot_be_saved_through_dashboard_con
     with pytest.raises(ValueError, match="Sensitive parameter defaults"):
         async with viz.transaction() as (repository, _):
             await repository.create(viz.workspace_id, document, operation_id=uuid4())
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 1}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 1}]
 
 
 class VizFixture:
@@ -112,7 +113,7 @@ class VizFixture:
         self, user=None, *, workload="web", repository_type=VizDocumentRepository,
     ):
         user = user or session("owner")
-        database = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+        database = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
         await database.open(schema_version=self.schema_version, metadata_epoch=self.epoch)
         try:
             async with (
@@ -131,10 +132,10 @@ class VizFixture:
 @pytest_asyncio.fixture
 async def viz(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     fixture = VizFixture(environment, epoch, None)
     async with fixture.transaction(repository_type=WorkspaceSharingRepository) as (spaces, _):
@@ -165,7 +166,7 @@ async def schema_2_revision(self, document, revision):
     kind, identity = document_identity(document)
     payload = canonical(legacy_dashboard(document) if kind == "dashboard" else document)
     await self.connection.execute(
-        "INSERT INTO nova_meta.viz_revisions "
+        "INSERT INTO lakespace_meta.viz_revisions "
         "(resource_id,revision,schema_version,definition,digest) VALUES (%s,%s,%s,%s,%s)",
         (identity, revision, 2, Jsonb(json.loads(payload)), hashlib.sha256(payload).hexdigest()),
     )
@@ -219,14 +220,17 @@ async def test_dashboard_dataset_registry_protects_unpublished_draft(viz):
     async with viz.transaction() as (repository, _):
         await repository.create(viz.workspace_id, source, operation_id=uuid4())
         await repository.create(viz.workspace_id, board, operation_id=uuid4())
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_publications") == [{"n": 0}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_publications") == [{"n": 0}]
     with pytest.raises(MetadataIntegrityViolation):
         async with viz.transaction() as (repository, _):
             await repository.delete(source.dataset_id, "dataset", DeleteRequest(
                 operation_id=uuid4(), expected_revision=1,
             ))
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 2}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_revision_dependencies") == [
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 2}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_revision_dependencies") == [
         {"n": 1},
     ]
 
@@ -242,7 +246,7 @@ async def test_dashboard_dataset_registry_refuses_hidden_source_for_workspace_ed
         async with viz.transaction(session("editor", active="EDITOR")) as (repository, _):
             await repository.create(viz.workspace_id, board, operation_id=uuid4())
     assert refused.value.status_code == 404
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources "
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources "
                              "WHERE resource_id=%s", (board.dashboard_id,)) == [{"n": 0}]
 
 
@@ -262,7 +266,7 @@ async def test_dashboard_dataset_registry_refuses_cross_workspace_reference(viz)
 
 @pytest_asyncio.fixture
 async def native_service(viz, monkeypatch):
-    database = MetadataDatabase(viz.environment.role_config("nova_meta_web"))
+    database = MetadataDatabase(viz.environment.role_config("lakespace_meta_web"))
     await database.open(schema_version=len(load_migrations()), metadata_epoch=viz.epoch)
     records = {"login-owner": session("owner"),
                "login-reader": session("reader", active="VIEWER")}
@@ -321,7 +325,8 @@ async def test_dataset_intent_replay_survives_source_loss_and_later_edits(
     inspect.assert_not_awaited()
     assert len(await service.history(user, source.dataset_id)) == 2
     assert len((await service.events(user, source.dataset_id))["events"]) == 2
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 2}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 2}]
 
 
 @pytest.mark.parametrize("change", ["title", "source", "fingerprint", "revision", "command"])
@@ -462,7 +467,8 @@ async def test_dashboard_dataset_creation_is_atomic_and_replayable(dataset_autho
         await author.create_in_dashboard(user, board.dashboard_id, changed,
                                          operation_id=key, expected_revision=1)
     inspect.assert_not_awaited()
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 3}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 3}]
 
 
 async def test_dashboard_dataset_creation_rolls_back_child_on_parent_failure(
@@ -484,9 +490,10 @@ async def test_dashboard_dataset_creation_rolls_back_child_on_parent_failure(
     with pytest.raises(LakeSpaceException, match="Injected parent failure"):
         await author.create_in_dashboard(user, board.dashboard_id, request,
                                          operation_id=uuid4(), expected_revision=1)
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 1}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 1}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_outbox") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_outbox") == [{"n": 1}]
     assert (await service.read(user, board.dashboard_id, draft=True))["revision"] == 1
 
 
@@ -508,7 +515,7 @@ async def test_dashboard_dataset_creation_requires_workspace_creation_permission
         await author.create_in_dashboard(records["login-reader"], board.dashboard_id, request,
                                          operation_id=uuid4(), expected_revision=1)
     inspect.assert_not_awaited()
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 1}]
 
 
 async def test_dashboard_dataset_creation_concurrent_revision_has_no_orphan(dataset_author, viz):
@@ -537,9 +544,10 @@ async def test_dashboard_dataset_creation_concurrent_revision_has_no_orphan(data
     ], return_exceptions=True)
     assert sum(isinstance(outcome, MetadataConflict) for outcome in outcomes) == 1
     assert sum(isinstance(outcome, dict) for outcome in outcomes) == 1
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 2}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 3}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_outbox") == [{"n": 3}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 2}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 3}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_outbox") == [{"n": 3}]
 
 
 async def test_dashboard_dataset_creation_recovers_commit_during_source_failure(
@@ -563,7 +571,8 @@ async def test_dashboard_dataset_creation_recovers_commit_during_source_failure(
     receipt = await author.create_in_dashboard(user, board.dashboard_id, request,
                                               operation_id=key, expected_revision=1)
     assert receipt["operation_id"] == key and receipt["new_revision"] == 2
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 3}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 3}]
 
 
 @pytest_asyncio.fixture
@@ -638,7 +647,8 @@ async def test_http_dataset_registry_operation_atomicity_and_replay(native_http,
     assert snapshot["definition"]["datasets"] == [
         {"dataset_id": str(source.dataset_id), "revision": 1},
     ]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 3}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 3}]
 
 
 async def test_http_document_create_publish_history_and_receipt(native_http):
@@ -713,10 +723,10 @@ async def test_revision_author_kind_marks_astro_drafts_only_from_the_server(nati
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction() as (_, connection):
             await connection.execute(
-                "UPDATE nova_meta.viz_revisions SET author_kind='robot' WHERE resource_id=%s",
+                "UPDATE lakespace_meta.viz_revisions SET author_kind='robot' WHERE resource_id=%s",
                 (board.dashboard_id,))
     assert await viz.inspect(
-        "SELECT count(*) AS n FROM nova_meta.viz_revisions"
+        "SELECT count(*) AS n FROM lakespace_meta.viz_revisions"
         " WHERE resource_id=%s AND author_kind='astro'",
         (board.dashboard_id,)) == [{"n": 1}]
 
@@ -735,11 +745,12 @@ async def test_http_concurrent_cas_is_atomic(native_http, viz):
 
     responses = await asyncio.gather(replace("First editor"), replace("Second editor"))
     assert sorted(response.status_code for response in responses) == [200, 409]
-    assert await viz.inspect("SELECT draft_revision FROM nova_meta.viz_resources") == [
+    assert await viz.inspect("SELECT draft_revision FROM lakespace_meta.viz_resources") == [
         {"draft_revision": 2},
     ]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 2}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_outbox") == [{"n": 2}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 2}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_outbox") == [{"n": 2}]
 
 
 async def test_http_permission_and_kind_boundaries(native_http, native_service, viz):
@@ -788,12 +799,14 @@ async def test_http_headers_must_agree_and_expired_login_is_rejected(native_http
         json={"operation_id": str(uuid4()), "expected_revision": 1},
     )
     assert wrong.status_code == 422
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_publications") == [{"n": 0}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_publications") == [{"n": 0}]
     headers = http_headers(owner)
     del records["login-owner"]
     expired = await client.get(path + "?draft=true", headers=headers)
     assert expired.status_code == 401
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 1}]
 
 
 async def test_http_delete_keeps_bound_receipt_and_hides_document(native_http, viz):
@@ -816,8 +829,9 @@ async def test_http_delete_keeps_bound_receipt_and_hides_document(native_http, v
     listing = await client.get("/api/v1/viz/dashboards?workspace_id=personal&draft=true",
                                headers=headers)
     assert listing.json() == []
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_revisions") == [{"n": 1}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 2}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_revisions") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 2}]
     owner["security_context_version"] += 1
     assert (await client.get(f"/api/v1/viz/operations/{key}", headers=headers)).status_code == 404
 
@@ -841,10 +855,10 @@ async def test_owner_deletion_rejects_stale_revision_and_manager_direct_sql(viz)
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction(manager) as (_, connection):
             await connection.execute(
-                "UPDATE nova_meta.viz_resources SET deleted_at=clock_timestamp(),"
+                "UPDATE lakespace_meta.viz_resources SET deleted_at=clock_timestamp(),"
                 "metadata_revision=metadata_revision+1 WHERE resource_id=%s", (identity,),
             )
-    assert await viz.inspect("SELECT deleted_at FROM nova_meta.viz_resources") == [
+    assert await viz.inspect("SELECT deleted_at FROM lakespace_meta.viz_resources") == [
         {"deleted_at": None},
     ]
 
@@ -883,8 +897,9 @@ async def test_dependency_delete_is_blocked_without_dropping_shared_charts(viz):
         await repository.delete(source.dataset_id, "dataset", DeleteRequest(
             operation_id=uuid4(), expected_revision=1,
         ))
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_revisions") == [{"n": 4}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 8}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_revisions") == [{"n": 4}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 8}]
 
 
 async def test_transitive_draft_pin_protects_old_chart_dataset_revision(viz):
@@ -942,7 +957,7 @@ async def test_reference_commit_wins_against_concurrent_delete(viz):
         await entered.wait()
         assert not pending.done()
     assert await pending == "dependency_conflict"
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources "
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources "
                              "WHERE deleted_at IS NULL") == [{"n": 2}]
 
 
@@ -968,17 +983,19 @@ async def test_delete_commit_prevents_concurrent_new_reference(viz):
         pending = asyncio.create_task(reference())
         await entered.wait()
     assert await pending in {403, 404}
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources "
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources "
                              "WHERE deleted_at IS NULL") == [{"n": 0}]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations") == [{"n": 2}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_operations") == [{"n": 2}]
 
 
 async def test_dependency_edges_cannot_be_removed_by_application_login(viz):
     await graph(viz)
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction() as (_, connection):
-            await connection.execute("DELETE FROM nova_meta.viz_revision_dependencies")
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_revision_dependencies") == [
+            await connection.execute("DELETE FROM lakespace_meta.viz_revision_dependencies")
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.viz_revision_dependencies") == [
         {"n": 2},
     ]
 
@@ -989,29 +1006,29 @@ async def test_dependency_upgrade_backfills_exact_revision_pins(
     await environment.bootstrap()
     previous = tuple(m for m in load_migrations() if m.version <= 49)
     for migration in previous:
-        (tmp_path / migration.name).write_text(migration.statement)
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="a" * 40,
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
                   directory=tmp_path)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     fixture = VizFixture(environment, epoch, "personal", schema_version=49)
     with monkeypatch.context() as old_application:
         old_application.setattr(metadata_db_module, "load_migrations", lambda: previous)
         old_application.setattr(VizDocumentRepository, "_insert_revision", schema_2_revision)
         source, figure, board = await graph(fixture)
-    snapshot_sql = ("SELECT resource_id,revision,digest FROM nova_meta.viz_revisions "
+    snapshot_sql = ("SELECT resource_id,revision,digest FROM lakespace_meta.viz_revisions "
                     "ORDER BY resource_id,revision")
     before = await fixture.inspect(snapshot_sql)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="b" * 40)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="b" * 40)
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     fixture.schema_version = len(load_migrations())
     after = await fixture.inspect(snapshot_sql)
     assert after == before
     edges = await fixture.inspect("SELECT resource_id,revision,depends_on,depends_revision "
-                                   "FROM nova_meta.viz_revision_dependencies")
+                                   "FROM lakespace_meta.viz_revision_dependencies")
     assert {(e["resource_id"], e["revision"], e["depends_on"], e["depends_revision"])
             for e in edges} == {
         (board.dashboard_id, 1, figure.chart_id, 1), (figure.chart_id, 1, source.dataset_id, 1),
@@ -1030,12 +1047,12 @@ async def test_canvas_upgrade_keeps_schema_2_revisions_and_reads_them_as_canvas(
     await environment.bootstrap()
     previous = tuple(m for m in load_migrations() if m.version <= 62)
     for migration in previous:
-        (tmp_path / migration.name).write_text(migration.statement)
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="a" * 40,
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
                   directory=tmp_path)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     fixture = VizFixture(environment, epoch, "personal", schema_version=62)
     with monkeypatch.context() as old_application:
@@ -1043,12 +1060,12 @@ async def test_canvas_upgrade_keeps_schema_2_revisions_and_reads_them_as_canvas(
         old_application.setattr(VizDocumentRepository, "_insert_revision", schema_2_revision)
         _, _, board = await graph(fixture)
     snapshot_sql = ("SELECT resource_id,revision,schema_version,definition,digest "
-                    "FROM nova_meta.viz_revisions ORDER BY resource_id,revision")
+                    "FROM lakespace_meta.viz_revisions ORDER BY resource_id,revision")
     before = await fixture.inspect(snapshot_sql)
     assert {row["schema_version"] for row in before} == {2}
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="b" * 40)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="b" * 40)
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
     fixture.schema_version = len(load_migrations())
     assert await fixture.inspect(snapshot_sql) == before
     element = board.pages[0].elements[0]
@@ -1061,7 +1078,7 @@ async def test_canvas_upgrade_keeps_schema_2_revisions_and_reads_them_as_canvas(
         ))
     rows = await fixture.inspect(
         "SELECT revision,schema_version,definition->>'schema_version' AS stored "
-        "FROM nova_meta.viz_revisions WHERE resource_id=%s ORDER BY revision",
+        "FROM lakespace_meta.viz_revisions WHERE resource_id=%s ORDER BY revision",
         (board.dashboard_id,))
     assert rows == [{"revision": 1, "schema_version": 2, "stored": "2"},
                     {"revision": 2, "schema_version": 3, "stored": "3"}]
@@ -1072,7 +1089,7 @@ async def test_canvas_upgrade_keeps_schema_2_revisions_and_reads_them_as_canvas(
             with pytest.raises(psycopg.errors.CheckViolation):
                 async with connection.transaction():
                     await connection.execute(
-                        "INSERT INTO nova_meta.viz_revisions "
+                        "INSERT INTO lakespace_meta.viz_revisions "
                         "(resource_id,revision,schema_version,definition,digest) "
                         "VALUES (%s,3,%s,%s,'x')",
                         (board.dashboard_id, version,
@@ -1086,12 +1103,12 @@ async def test_dashboard_dataset_dependency_upgrade_from_51_preserves_history(
     await environment.bootstrap()
     previous = tuple(m for m in load_migrations() if m.version <= 51)
     for migration in previous:
-        (tmp_path / migration.name).write_text(migration.statement)
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="a" * 40,
+        (tmp_path / migration.name).write_bytes((MIGRATION_DIRECTORY / migration.name).read_bytes())
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="a" * 40,
                   directory=tmp_path)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     fixture = VizFixture(environment, epoch, "personal", schema_version=51)
     source = dataset()
@@ -1109,28 +1126,29 @@ async def test_dashboard_dataset_dependency_upgrade_from_51_preserves_history(
                     operation_id=uuid4(), expected_revision=1,
                 ))
     assert await fixture.inspect(
-        "SELECT count(*) AS n FROM nova_meta.viz_revision_dependencies",
+        "SELECT count(*) AS n FROM lakespace_meta.viz_revision_dependencies",
     ) == [{"n": 0}]
-    snapshot_sql = ("SELECT resource_id,revision,digest FROM nova_meta.viz_revisions "
+    snapshot_sql = ("SELECT resource_id,revision,digest FROM lakespace_meta.viz_revisions "
                     "ORDER BY resource_id,revision")
     before = await fixture.inspect(snapshot_sql)
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     if deleted_source:
         with pytest.raises(MetadataOperationFailed):
-            await migrate(environment.role_config("nova_meta_migrator"), app_version="b" * 40)
+            await migrate(environment.role_config("lakespace_meta_migrator"), app_version="b" * 40)
         assert await fixture.inspect(
-            "SELECT max(version) AS version FROM nova_meta.schema_migrations",
+            "SELECT max(version) AS version FROM lakespace_meta.schema_migrations",
         ) == [{"version": 51}]
         assert await fixture.inspect(
-            "SELECT count(*) AS n FROM nova_meta.viz_revision_dependencies",
+            "SELECT count(*) AS n FROM lakespace_meta.viz_revision_dependencies",
         ) == [{"n": 0}]
     else:
-        await migrate(environment.role_config("nova_meta_migrator"), app_version="b" * 40)
-        await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=false")
+        await migrate(environment.role_config("lakespace_meta_migrator"), app_version="b" * 40)
+        await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET "
+                                        "maintenance=false")
         fixture.schema_version = len(load_migrations())
         assert await fixture.inspect(
             "SELECT resource_id,revision,depends_on,depends_revision "
-            "FROM nova_meta.viz_revision_dependencies",
+            "FROM lakespace_meta.viz_revision_dependencies",
         ) == [{"resource_id": board.dashboard_id, "revision": 1,
                "depends_on": source.dataset_id, "depends_revision": 1}]
         with pytest.raises(MetadataIntegrityViolation):
@@ -1189,7 +1207,7 @@ async def test_service_directory_validation_and_atomic_refusal_audit(
     with pytest.raises(MetadataPermissionDenied):
         await service.grants(reader, document.dashboard_id)
     rows = await viz.inspect(
-        "SELECT user_name,active_role,object_name,sql_text,decision FROM nova_meta.audit_log "
+        "SELECT user_name,active_role,object_name,sql_text,decision FROM lakespace_meta.audit_log "
         "WHERE event_type='viz' AND status='DENIED'"
     )
     assert rows == [{"user_name": "reader", "active_role": "VIEWER",
@@ -1203,9 +1221,10 @@ async def test_service_rejects_stale_session_without_committing_any_document(viz
     records["login-owner"] = {**stale, "security_context_version": 6}
     with pytest.raises(MetadataPermissionDenied):
         await service.read(stale, uuid4())
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 0}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 0}]
     assert await viz.inspect(
-        "SELECT count(*) AS n FROM nova_meta.audit_log WHERE event_type='viz' AND decision='DENY'"
+        "SELECT count(*) AS n FROM lakespace_meta.audit_log WHERE event_type='viz' AND "
+        "decision='DENY'"
     ) == [{"n": 1}]
 
 
@@ -1222,10 +1241,10 @@ async def test_service_workspace_admission_denials_commit_a_redacted_audit(
         else:
             await service.browse(reader, str(uuid4()))
     assert error.value.status_code == (403 if action == "CREATE" else 404)
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 0}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 0}]
     rows = await viz.inspect(
         "SELECT user_name,active_role,action,object_name,sql_text,error_message,decision "
-        "FROM nova_meta.audit_log WHERE event_type='viz' AND status='DENIED'"
+        "FROM lakespace_meta.audit_log WHERE event_type='viz' AND status='DENIED'"
     )
     assert rows == [{"user_name": "reader", "active_role": "VIEWER", "action": action,
                      "object_name": str(document.dashboard_id) if action == "CREATE"
@@ -1244,7 +1263,7 @@ async def test_http_revoked_assignment_cannot_reuse_legacy_session_roles(native_
         "workspace_id": "personal", "definition": document.model_dump(mode="json"),
     })
     assert response.status_code == 403
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 0}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 0}]
 
 
 async def create(viz, document=None):
@@ -1264,7 +1283,7 @@ async def test_personal_documents_use_existing_private_workspace_namespace(viz):
         ))
         assert (await repository.browse("personal"))[0]["resource_id"] == document.dashboard_id
     row = (await viz.inspect(
-        "SELECT workspace_namespace,shared_workspace_id FROM nova_meta.viz_resources"
+        "SELECT workspace_namespace,shared_workspace_id FROM lakespace_meta.viz_resources"
     ))[0]
     assert row == {"workspace_namespace": "owner", "shared_workspace_id": None}
     # A document grant never creates membership in another user's personal space.
@@ -1283,7 +1302,8 @@ async def test_personal_documents_use_existing_private_workspace_namespace(viz):
     async with viz.transaction() as (repository, _):
         rows = await repository.browse("personal", draft=True)
         assert [row["resource_id"] for row in rows] == [document.dashboard_id]
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.config_workspaces") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM "
+                             "lakespace_meta.config_workspaces") == [{"n": 1}]
 
 
 async def test_personal_binding_cannot_borrow_another_principals_dataset(viz):
@@ -1297,7 +1317,7 @@ async def test_personal_binding_cannot_borrow_another_principals_dataset(viz):
         async with viz.transaction(session("reader", active="VIEWER")) as (repository, _):
             await repository.create("personal", chart(source, dataset_revision=1),
                                     operation_id=uuid4())
-    assert await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_resources") == [{"n": 1}]
+    assert await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_resources") == [{"n": 1}]
 
 
 async def test_personal_namespace_cannot_be_forged_or_used_without_bound_roles(viz):
@@ -1307,12 +1327,13 @@ async def test_personal_namespace_cannot_be_forged_or_used_without_bound_roles(v
     with pytest.raises(MetadataOperationFailed):
         async with viz.transaction() as (_, connection):
             await connection.execute(
-                "UPDATE nova_meta.viz_resources SET workspace_namespace=%s WHERE resource_id=%s",
+                "UPDATE lakespace_meta.viz_resources SET workspace_namespace=%s WHERE "
+                "resource_id=%s",
                 ("reader", document.dashboard_id),
             )
     async with viz.transaction() as (_, connection):
         await connection.execute("SELECT set_config('nova.workspace_roles','',true)")
-        cursor = await connection.execute("SELECT resource_id FROM nova_meta.viz_resources")
+        cursor = await connection.execute("SELECT resource_id FROM lakespace_meta.viz_resources")
         assert await cursor.fetchall() == []
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction() as (repository, _):
@@ -1476,8 +1497,8 @@ async def test_create_commits_revision_receipt_outbox_and_redacted_audit_togethe
     async with viz.transaction() as (repo, _):
         assert (await repo.read(identity, draft=True))["definition"] == document
     for table in ("viz_revisions", "viz_operations", "viz_outbox"):
-        assert (await viz.inspect(f"SELECT count(*) AS n FROM nova_meta.{table}"))[0]["n"] == 1
-    audit = await viz.inspect("SELECT metadata_key,sql_text FROM nova_meta.audit_log "
+        assert (await viz.inspect(f"SELECT count(*) AS n FROM lakespace_meta.{table}"))[0]["n"] == 1
+    audit = await viz.inspect("SELECT metadata_key,sql_text FROM lakespace_meta.audit_log "
                              "WHERE metadata_table='viz_resources'")
     assert audit[0]["metadata_key"] == {"resource_id": str(identity)}
     assert audit[0]["sql_text"] is None
@@ -1491,7 +1512,8 @@ async def test_ack_loss_retry_returns_exact_receipt_and_changed_payload_conflict
         async with viz.transaction() as (repo, _):
             await repo.create(viz.workspace_id, document.model_copy(update={"title": "Changed"}),
                               operation_id=operation_id)
-    assert (await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations"))[0]["n"] == 1
+    assert (await viz.inspect("SELECT count(*) AS n FROM "
+                              "lakespace_meta.viz_operations"))[0]["n"] == 1
 
 
 async def test_two_edits_have_one_winner_and_one_revision_conflict(viz):
@@ -1509,8 +1531,9 @@ async def test_two_edits_have_one_winner_and_one_revision_conflict(viz):
 
     results = await asyncio.gather(edit("First"), edit("Second"))
     assert results.count("conflict") == 1
-    assert (await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_revisions"))[0]["n"] == 2
-    assert (await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_outbox"))[0]["n"] == 2
+    assert (await viz.inspect("SELECT count(*) AS n FROM "
+                              "lakespace_meta.viz_revisions"))[0]["n"] == 2
+    assert (await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_outbox"))[0]["n"] == 2
 
 
 async def test_twenty_concurrent_layout_editors_lose_no_acknowledged_operation(viz):
@@ -1551,7 +1574,7 @@ async def test_twenty_concurrent_layout_editors_lose_no_acknowledged_operation(v
     assert revisions == list(range(2, editors + 2))
     rows = await viz.inspect(
         "SELECT o.operation_id,o.base_revision,o.new_revision,count(x.event_id) AS events "
-        "FROM nova_meta.viz_operations o LEFT JOIN nova_meta.viz_outbox x "
+        "FROM lakespace_meta.viz_operations o LEFT JOIN lakespace_meta.viz_outbox x "
         "ON x.operation_id=o.operation_id WHERE o.resource_id=%s AND o.kind='edit' "
         "GROUP BY o.operation_id", (identity,))
     stored = {row["operation_id"]: row for row in rows}
@@ -1562,11 +1585,12 @@ async def test_twenty_concurrent_layout_editors_lose_no_acknowledged_operation(v
         assert row["base_revision"] == operation.expected_revision
         assert row["events"] == 1
     totals = await viz.inspect(
-        "SELECT (SELECT count(*) FROM nova_meta.viz_revisions WHERE resource_id=%s) AS revisions,"
-        " (SELECT count(*) FROM nova_meta.viz_outbox WHERE resource_id=%s) AS events,"
-        " (SELECT count(*) FROM nova_meta.viz_outbox x WHERE NOT EXISTS (SELECT 1 FROM"
-        "  nova_meta.viz_operations o WHERE o.operation_id=x.operation_id)) AS orphans,"
-        " (SELECT draft_revision FROM nova_meta.viz_resources WHERE resource_id=%s) AS head",
+        "SELECT (SELECT count(*) FROM lakespace_meta.viz_revisions WHERE resource_id=%s) AS "
+        "revisions,"
+        " (SELECT count(*) FROM lakespace_meta.viz_outbox WHERE resource_id=%s) AS events,"
+        " (SELECT count(*) FROM lakespace_meta.viz_outbox x WHERE NOT EXISTS (SELECT 1 FROM"
+        "  lakespace_meta.viz_operations o WHERE o.operation_id=x.operation_id)) AS orphans,"
+        " (SELECT draft_revision FROM lakespace_meta.viz_resources WHERE resource_id=%s) AS head",
         (identity, identity, identity))
     assert totals == [{"revisions": editors + 1, "events": editors + 1, "orphans": 0,
                        "head": editors + 1}]
@@ -1578,7 +1602,7 @@ async def test_twenty_concurrent_layout_editors_lose_no_acknowledged_operation(v
         assert legacy_widgets(final.pages[0])[0].layout == expected
         replay = await repo.apply(identity, acknowledged[0][0])
     assert replay == acknowledged[0][2]
-    assert (await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations "
+    assert (await viz.inspect("SELECT count(*) AS n FROM lakespace_meta.viz_operations "
                               "WHERE resource_id=%s", (identity,)))[0]["n"] == editors + 1
 
 
@@ -1593,7 +1617,7 @@ async def test_role_grant_is_active_only_and_workspace_membership_is_separate(vi
     async with viz.transaction(active) as (repo, connection):
         assert (await repo.read(identity))["definition"].title == "Sales"
         cursor = await connection.execute(
-            "SELECT nova_meta.viz_can(%s,'export') AS allowed", (identity,),
+            "SELECT lakespace_meta.viz_can(%s,'export') AS allowed", (identity,),
         )
         assert (await cursor.fetchone())["allowed"] is False
         with pytest.raises(MetadataPermissionDenied):
@@ -1619,7 +1643,7 @@ async def test_grant_to_a_role_outside_the_workspace_confers_nothing_until_share
     async with viz.transaction() as (repo, _):
         await repo.publish(identity, PublicationRequest(operation_id=uuid4(), expected_revision=1))
     outsider = session("outsider", active="OUTSIDERS")
-    shares = "SELECT role_name,permission FROM nova_meta.config_workspace_shares " \
+    shares = "SELECT role_name,permission FROM lakespace_meta.config_workspace_shares " \
              "WHERE workspace_id=%s AND NOT is_deleted ORDER BY role_name"
     before = await viz.inspect(shares, (viz.workspace_id,))
     assert [row["role_name"] for row in before] == ["EDITOR", "VIEWER"]
@@ -1630,9 +1654,10 @@ async def test_grant_to_a_role_outside_the_workspace_confers_nothing_until_share
         assert error.value.status_code == 404
     async with viz.transaction(outsider) as (_, connection):
         cursor = await connection.execute(
-            "SELECT nova_meta.viz_can(%s,'view') AS view, nova_meta.viz_can(%s,'edit') AS edit,"
-            " (SELECT count(*) FROM nova_meta.viz_resources) AS visible,"
-            " (SELECT count(*) FROM nova_meta.config_workspaces WHERE id=%s) AS workspaces",
+            "SELECT lakespace_meta.viz_can(%s,'view') AS view, lakespace_meta.viz_can(%s,'edit') "
+            "AS edit,"
+            " (SELECT count(*) FROM lakespace_meta.viz_resources) AS visible,"
+            " (SELECT count(*) FROM lakespace_meta.config_workspaces WHERE id=%s) AS workspaces",
             (identity, identity, viz.workspace_id))
         assert await cursor.fetchone() == {"view": False, "edit": False, "visible": 0,
                                            "workspaces": 0}
@@ -1685,7 +1710,7 @@ async def test_expired_grant_and_inactive_role_do_not_count_as_document_access(v
         "expires_at": (datetime.now(UTC) - timedelta(seconds=1)).isoformat(),
     })
     async with viz.transaction(session("viewer", active="VIEWER")) as (_, connection):
-        cursor = await connection.execute("SELECT count(*) AS n FROM nova_meta.viz_resources")
+        cursor = await connection.execute("SELECT count(*) AS n FROM lakespace_meta.viz_resources")
         assert (await cursor.fetchone())["n"] == 0
 
 
@@ -1697,7 +1722,7 @@ async def test_a_grant_stops_counting_the_moment_it_expires(viz):
         "expires_at": (datetime.now(UTC) + timedelta(seconds=2)).isoformat(),
     })
     viewer = session("viewer", active="VIEWER")
-    count = "SELECT count(*) AS n FROM nova_meta.viz_resources"
+    count = "SELECT count(*) AS n FROM lakespace_meta.viz_resources"
     async with viz.transaction(viewer) as (_, connection):
         assert (await (await connection.execute(count)).fetchone())["n"] == 1
     await asyncio.sleep(2.5)
@@ -1723,7 +1748,7 @@ async def test_interact_permission_reads_but_never_changes_the_draft(viz):
             await repo.replace(document.model_copy(update={"title": "Viewer edit"}),
                                operation_id=uuid4(), expected_revision=1)
     assert await viz.inspect(
-        "SELECT draft_revision FROM nova_meta.viz_resources WHERE resource_id=%s", (identity,),
+        "SELECT draft_revision FROM lakespace_meta.viz_resources WHERE resource_id=%s", (identity,),
     ) == [{"draft_revision": 1}]
     async with viz.transaction() as (repo, _):
         assert (await repo.read(identity, draft=True))["definition"].title == document.title
@@ -1733,10 +1758,12 @@ async def test_direct_revision_update_and_owner_spoof_are_denied(viz):
     document, _, _ = await create(viz)
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction() as (_, connection):
-            await connection.execute("UPDATE nova_meta.viz_revisions SET definition='{}'::jsonb")
+            await connection.execute("UPDATE lakespace_meta.viz_revisions SET "
+                                     "definition='{}'::jsonb")
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction() as (_, connection):
-            await connection.execute("UPDATE nova_meta.viz_resources SET owner_name='someone-else'")
+            await connection.execute("UPDATE lakespace_meta.viz_resources SET "
+                                     "owner_name='someone-else'")
     async with viz.transaction() as (repo, _):
         assert (await repo.read(document.dashboard_id, draft=True))["definition"] == document
 
@@ -1872,9 +1899,9 @@ async def test_direct_head_change_without_receipt_rolls_back(viz):
     document, _, _ = await create(viz)
     with pytest.raises(MetadataIntegrityViolation):
         async with viz.transaction() as (_, connection):
-            await connection.execute("UPDATE nova_meta.viz_resources "
+            await connection.execute("UPDATE lakespace_meta.viz_resources "
                                      "SET metadata_revision=metadata_revision+1")
-    rows = await viz.inspect("SELECT metadata_revision FROM nova_meta.viz_resources")
+    rows = await viz.inspect("SELECT metadata_revision FROM lakespace_meta.viz_resources")
     assert rows[0]["metadata_revision"] == 1
 
 
@@ -1890,7 +1917,7 @@ async def test_editor_cannot_publish_or_change_grants_even_with_direct_sql(viz):
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction(editor) as (_, connection):
             await connection.execute(
-                "INSERT INTO nova_meta.viz_acl_grants"
+                "INSERT INTO lakespace_meta.viz_acl_grants"
                 "(resource_id,subject_type,subject_id,permission) "
                 "VALUES (%s,'user','editor','manage')", (document.dashboard_id,),
             )
@@ -1911,7 +1938,7 @@ async def test_manager_can_replace_acl_and_remove_their_own_access_atomically(vi
     async with viz.transaction(session("manager", active="EDITOR")) as (repo, _):
         with pytest.raises(LakeSpaceException):
             await repo.read(document.dashboard_id, draft=True)
-    rows = await viz.inspect("SELECT subject_id,permission FROM nova_meta.viz_acl_grants")
+    rows = await viz.inspect("SELECT subject_id,permission FROM lakespace_meta.viz_acl_grants")
     assert rows == [{"subject_id": "VIEWER", "permission": "view"}]
 
 
@@ -1922,7 +1949,7 @@ async def test_acl_replacement_updates_expiry_without_duplicate_or_lost_grants(v
     expires = datetime.now(UTC) + timedelta(hours=1)
     await grant(viz, document.dashboard_id,
                 {**original, "expires_at": expires.isoformat()}, revision=2)
-    rows = await viz.inspect("SELECT subject_id,expires_at FROM nova_meta.viz_acl_grants")
+    rows = await viz.inspect("SELECT subject_id,expires_at FROM lakespace_meta.viz_acl_grants")
     assert rows == [{"subject_id": "VIEWER", "expires_at": expires}]
 
 
@@ -1933,12 +1960,12 @@ async def test_future_revision_cannot_piggyback_on_a_valid_edit_receipt(viz):
             await repo.replace(document.model_copy(update={"title": "Change"}),
                                operation_id=uuid4(), expected_revision=1)
             await connection.execute(
-                "INSERT INTO nova_meta.viz_revisions"
+                "INSERT INTO lakespace_meta.viz_revisions"
                 "(resource_id,revision,schema_version,definition,digest) "
                 "SELECT resource_id,99,schema_version,definition,digest "
-                "FROM nova_meta.viz_revisions WHERE revision=1",
+                "FROM lakespace_meta.viz_revisions WHERE revision=1",
             )
-    assert (await viz.inspect("SELECT draft_revision FROM nova_meta.viz_resources"))[0] == {
+    assert (await viz.inspect("SELECT draft_revision FROM lakespace_meta.viz_resources"))[0] == {
         "draft_revision": 1,
     }
 
@@ -1948,12 +1975,13 @@ async def test_receipt_without_a_head_transition_and_event_is_rejected(viz):
     with pytest.raises(MetadataIntegrityViolation):
         async with viz.transaction() as (_, connection):
             await connection.execute(
-                "INSERT INTO nova_meta.viz_operations"
+                "INSERT INTO lakespace_meta.viz_operations"
                 "(operation_id,resource_id,request_digest,kind,base_revision,"
                 "new_revision,event_sequence) VALUES (%s,%s,%s,'edit',1,1,2)",
                 (uuid4(), document.dashboard_id, "a" * 64),
             )
-    assert (await viz.inspect("SELECT count(*) AS n FROM nova_meta.viz_operations"))[0]["n"] == 1
+    assert (await viz.inspect("SELECT count(*) AS n FROM "
+                              "lakespace_meta.viz_operations"))[0]["n"] == 1
 
 
 async def test_published_references_cannot_be_appended_in_a_later_transaction(viz):
@@ -1967,7 +1995,7 @@ async def test_published_references_cannot_be_appended_in_a_later_transaction(vi
     with pytest.raises(MetadataIntegrityViolation):
         async with viz.transaction() as (_, connection):
             await connection.execute(
-                "INSERT INTO nova_meta.viz_publication_references"
+                "INSERT INTO lakespace_meta.viz_publication_references"
                 "(publication_id,resource_id,revision) VALUES (%s,%s,1)",
                 (publication_id, other.dashboard_id),
             )
@@ -1979,8 +2007,8 @@ async def test_cancellation_rolls_back_definition_receipt_outbox_and_audit(viz):
             await repo.create(viz.workspace_id, dashboard(), operation_id=uuid4())
             raise asyncio.CancelledError()
     for table in ("viz_resources", "viz_revisions", "viz_operations", "viz_outbox"):
-        assert (await viz.inspect(f"SELECT count(*) AS n FROM nova_meta.{table}"))[0]["n"] == 0
-    assert await viz.inspect("SELECT 1 FROM nova_meta.audit_log "
+        assert (await viz.inspect(f"SELECT count(*) AS n FROM lakespace_meta.{table}"))[0]["n"] == 0
+    assert await viz.inspect("SELECT 1 FROM lakespace_meta.audit_log "
                              "WHERE metadata_table='viz_resources'") == []
 
 
@@ -1992,7 +2020,7 @@ async def test_read_workloads_cannot_mutate_native_documents(viz, workload):
     with pytest.raises(MetadataPermissionDenied):
         async with viz.transaction(workload=workload) as (_, connection):
             await connection.execute(
-                "INSERT INTO nova_meta.viz_resources(resource_id,workspace_id,kind) "
+                "INSERT INTO lakespace_meta.viz_resources(resource_id,workspace_id,kind) "
                 "VALUES (%s,%s,'dashboard')", (uuid4(), viz.workspace_id),
             )
 
@@ -2019,7 +2047,7 @@ async def test_query_semantic_metadata_is_published_scoped_and_read_only(viz):
         assert (await repo.get_view(identity))["active_version"] == 1
         assert (await repo.get_version(identity, 1))["definition"] == {"v": 1}
         assert await repo.get_version(identity, 2) is None
-        await connection.execute("SELECT count(*) FROM nova_meta.config_entities")
+        await connection.execute("SELECT count(*) FROM lakespace_meta.config_entities")
     reader = session("reader")
     async with viz.transaction(reader, workload="query") as (_, connection):
         repo = IntelligenceMetadataRepository(connection, SecurityContext.from_session(reader))
@@ -2027,7 +2055,7 @@ async def test_query_semantic_metadata_is_published_scoped_and_read_only(viz):
         assert await repo.get_version(identity, 1) is None
     async with viz.transaction() as (_, connection):
         await connection.execute(
-            "UPDATE nova_meta.config_semantic_views SET visibility='PUBLIC',"
+            "UPDATE lakespace_meta.config_semantic_views SET visibility='PUBLIC',"
             "metadata_revision=metadata_revision+1 WHERE id=%s", (identity,),
         )
         repo = IntelligenceMetadataRepository(connection, actor)
@@ -2037,14 +2065,15 @@ async def test_query_semantic_metadata_is_published_scoped_and_read_only(viz):
         repo = IntelligenceMetadataRepository(connection, SecurityContext.from_session(reader))
         assert (await repo.get_version(identity, 1))["status"] == "DEPRECATED"
         assert (await repo.get_version(identity, 2))["status"] == "ACTIVE"
-        await connection.execute("SELECT set_config('nova.service_identity','nova_meta_web',true)")
-        cursor = await connection.execute("SELECT id FROM nova_meta.config_semantic_views")
+        await connection.execute("SELECT "
+                                 "set_config('nova.service_identity','lakespace_meta_web',true)")
+        cursor = await connection.execute("SELECT id FROM lakespace_meta.config_semantic_views")
         rows = await cursor.fetchall()
         assert rows == []
     for table in ("config_semantic_views", "config_semantic_view_versions", "config_entities"):
         with pytest.raises(MetadataPermissionDenied):
             async with viz.transaction(workload="query") as (_, connection):
-                await connection.execute(f"DELETE FROM nova_meta.{table}")
+                await connection.execute(f"DELETE FROM lakespace_meta.{table}")
     async with viz.transaction() as (_, connection):
         await IntelligenceMetadataRepository(connection, actor).deprecate(
             identity, expected_revision=4,
@@ -2084,7 +2113,7 @@ async def test_publication_pins_transitive_definitions_while_drafts_change(viz):
         await repo.replace(source.model_copy(update={"title": "New dataset draft"}),
                            operation_id=uuid4(), expected_revision=1)
     refs = await viz.inspect(
-        "SELECT resource_id,revision FROM nova_meta.viz_publication_references",
+        "SELECT resource_id,revision FROM lakespace_meta.viz_publication_references",
     )
     assert {(row["resource_id"], row["revision"]) for row in refs} == {
         (source.dataset_id, 1), (figure.chart_id, 1),
@@ -2095,7 +2124,7 @@ async def test_publication_pins_transitive_definitions_while_drafts_change(viz):
         })
     async with viz.transaction(session("viewer", active="VIEWER")) as (_, connection):
         revisions = await connection.execute(
-            "SELECT resource_id,revision FROM nova_meta.viz_revisions",
+            "SELECT resource_id,revision FROM lakespace_meta.viz_revisions",
         )
         assert {(row["resource_id"], row["revision"]) for row in await revisions.fetchall()} == {
             (source.dataset_id, 1), (figure.chart_id, 1), (board.dashboard_id, 1),
@@ -2175,7 +2204,7 @@ async def test_viewer_reads_only_the_revisions_a_visible_publication_pins(viz):
 async def _saves(viz, dashboard_id):
     rows = await viz.inspect(
         "SELECT r.draft_revision, count(o.operation_id) AS operations "
-        "FROM nova_meta.viz_resources r LEFT JOIN nova_meta.viz_operations o "
+        "FROM lakespace_meta.viz_resources r LEFT JOIN lakespace_meta.viz_operations o "
         "ON o.resource_id=r.resource_id WHERE r.resource_id=%s GROUP BY r.draft_revision",
         (dashboard_id,))
     return rows[0]
@@ -2199,12 +2228,12 @@ async def test_save_interrupted_by_a_database_restart_is_neither_lost_nor_double
     async with await psycopg.AsyncConnection.connect(
         viz.environment.config.dsn, autocommit=True,
     ) as blocker, blocker.transaction():
-        await blocker.execute("SELECT 1 FROM nova_meta.viz_resources WHERE resource_id=%s "
+        await blocker.execute("SELECT 1 FROM lakespace_meta.viz_resources WHERE resource_id=%s "
                               "FOR UPDATE", (document.dashboard_id,))
         pending = asyncio.create_task(save())
         for _ in range(200):  # Wait until the save is inside its transaction.
             waiting = await viz.inspect(
-                "SELECT pid FROM pg_stat_activity WHERE usename='nova_meta_web' "
+                "SELECT pid FROM pg_stat_activity WHERE usename='lakespace_meta_web' "
                 "AND wait_event_type='Lock'")
             if waiting:
                 break
@@ -2212,7 +2241,7 @@ async def test_save_interrupted_by_a_database_restart_is_neither_lost_nor_double
         assert waiting, "the save never reached the database"
         # A primary restart ends every client session, mid-transaction included.
         await viz.inspect("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                          "WHERE usename='nova_meta_web'")
+                          "WHERE usename='lakespace_meta_web'")
         interrupted = await pending
     assert interrupted.status_code == 503, interrupted.text
     # Nothing was acknowledged, nothing was written, and the receipt says so.
@@ -2272,7 +2301,7 @@ async def test_rebind_cutover_counts_pins_and_requires_each_field_receipt(viz):
 
     source = dataset()
     window = uuid4()
-    config = viz.environment.role_config("nova_meta_migrator")
+    config = viz.environment.role_config("lakespace_meta_migrator")
     async with viz.transaction() as (repo, _):
         await repo.create(viz.workspace_id, source, operation_id=uuid4())
         await repo.publish(source.dataset_id, PublicationRequest(operation_id=uuid4(),
@@ -2291,15 +2320,15 @@ async def test_rebind_cutover_counts_pins_and_requires_each_field_receipt(viz):
     result = await run(config, "step9", window)
     assert result["outcome"] == "approved"
     assert result["pending_dataset_revisions"] == 0
-    assert len(await viz.inspect("SELECT * FROM nova_meta.viz_publications")) == 1
-    assert len(await viz.inspect("SELECT * FROM nova_meta.viz_revisions")) == 1
+    assert len(await viz.inspect("SELECT * FROM lakespace_meta.viz_publications")) == 1
+    assert len(await viz.inspect("SELECT * FROM lakespace_meta.viz_revisions")) == 1
 
 
 async def test_step9_records_archival_publications_and_excludes_only_deleted_roots(viz):
     from app.modules.viz.rebind_cutover import run
 
     window = uuid4()
-    config = viz.environment.role_config("nova_meta_migrator")
+    config = viz.environment.role_config("lakespace_meta_migrator")
     source = dataset()
     async with viz.transaction() as (repo, _):
         await repo.create(viz.workspace_id, source, operation_id=uuid4())
@@ -2313,7 +2342,8 @@ async def test_step9_records_archival_publications_and_excludes_only_deleted_roo
     assert report["archival"] == [{"publication_id": retired, "resource_id": source.dataset_id,
                                    "owner_name": "owner"}]
     assert (await run(config, "step9", window))["outcome"] == "approved"
-    assert await viz.inspect("SELECT publication_id FROM nova_meta.viz_archival_publications") == [
+    assert await viz.inspect("SELECT publication_id FROM "
+                             "lakespace_meta.viz_archival_publications") == [
         {"publication_id": retired}]
 
 
@@ -2322,7 +2352,7 @@ async def test_live_dashboard_pins_require_review_and_pending_forces_rollback(vi
 
     source, figure, board = await graph(viz)
     window = uuid4()
-    config = viz.environment.role_config("nova_meta_migrator")
+    config = viz.environment.role_config("lakespace_meta_migrator")
     async with viz.transaction() as (repo, _):
         await repo.publish(board.dashboard_id, PublicationRequest(operation_id=uuid4(),
                            expected_revision=1))

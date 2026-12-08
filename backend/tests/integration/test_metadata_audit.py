@@ -63,7 +63,7 @@ async def test_same_event_replays_but_different_payload_or_context_conflicts(reg
     first = await append(registry, key, event(engine_query_ids=("engine-1",)))
     assert await append(registry, key, event(engine_query_ids=("engine-1",))) == first
     assert first["user_name"] == ALICE.principal and first["active_role"] == ALICE.active_role
-    assert first["security_context_version"] == 5 and first["writer_role"] == "nova_meta_web"
+    assert first["security_context_version"] == 5 and first["writer_role"] == "lakespace_meta_web"
     for actor, workload, changed in (
         (ALICE, "web", event(status="FAILED")),
         (replace(ALICE, security_context_version=6), "web", event(engine_query_ids=("engine-1",))),
@@ -106,12 +106,12 @@ async def test_metadata_audit_rolls_back_and_refusal_can_be_recorded_afterward(r
     with pytest.raises(RuntimeError, match="abort"):
         async with registry() as (repo, connection):
             await repo.create_provider("aborted", provider())
-            cursor = await connection.execute("SELECT count(*) AS n FROM nova_meta.audit_log")
+            cursor = await connection.execute("SELECT count(*) AS n FROM lakespace_meta.audit_log")
             assert (await cursor.fetchone())["n"] == 1
             raise RuntimeError("abort")
     async with registry(read_only=True) as (repo, connection):
         assert await repo.provider("aborted") is None
-        cursor = await connection.execute("SELECT count(*) AS n FROM nova_meta.audit_log")
+        cursor = await connection.execute("SELECT count(*) AS n FROM lakespace_meta.audit_log")
         assert (await cursor.fetchone())["n"] == 0
     key = identity()
     refusal = await append(registry, key, event(status="REFUSED", decision="DENY"), actor=ADMIN)
@@ -129,7 +129,7 @@ async def test_preference_audit_contains_identity_and_revision_without_value(reg
             {"account.profile": PreferenceChange(1, None, deleted=True)},
         )
         cursor = await connection.execute(
-            "SELECT * FROM nova_meta.audit_log ORDER BY metadata_revision"
+            "SELECT * FROM lakespace_meta.audit_log ORDER BY metadata_revision"
         )
         records = await cursor.fetchall()
     assert [r["action"] for r in records] == ["CREATE", "DELETE"]
@@ -148,10 +148,10 @@ async def test_ai_default_move_audits_every_changed_row_without_jobs(registry):
         alias = AliasDefinition("First", "complete", "provider-1", "model-1")
         await service.create_alias("alias-1", alias)
         await service.create_alias("alias-2", replace(alias, alias_name="Second"))
-        cursor = await connection.execute("SELECT * FROM nova_meta.audit_log")
+        cursor = await connection.execute("SELECT * FROM lakespace_meta.audit_log")
         records = await cursor.fetchall()
         # The gateway reads the selected alias per batch: nothing is queued.
-        cursor = await connection.execute("SELECT count(*) AS n FROM nova_meta.job_queue")
+        cursor = await connection.execute("SELECT count(*) AS n FROM lakespace_meta.job_queue")
         assert (await cursor.fetchone())["n"] == 0
     assert len(records) == 5
     aliases = [r for r in records if r["metadata_table"] == "config_model_aliases"]
@@ -161,7 +161,8 @@ async def test_ai_default_move_audits_every_changed_row_without_jobs(registry):
         ("alias-2", 1),
     }
     assert all(
-        r["writer_role"] == "nova_meta_web" and r["user_name"] == ADMIN.principal for r in records
+        r["writer_role"] == "lakespace_meta_web" and r["user_name"] == ADMIN.principal
+        for r in records
     )
     assert "synthetic-registry-secret" not in json.dumps(records, default=str)
     assert "enc:" not in json.dumps(records, default=str)
@@ -170,14 +171,15 @@ async def test_ai_default_move_audits_every_changed_row_without_jobs(registry):
 @pytest.mark.parametrize(
     "statement",
     [
-        "UPDATE nova_meta.audit_log SET status='CHANGED'",
-        "DELETE FROM nova_meta.audit_log",
-        "TRUNCATE nova_meta.audit_log CASCADE",
-        "SELECT * FROM nova_meta.audit_log_unpartitioned",
-        "INSERT INTO nova_meta.audit_log (event_type,user_name) VALUES ('query','other')",
-        "INSERT INTO nova_meta.audit_log (event_type,metadata_table) VALUES ('query','forged')",
-        "INSERT INTO nova_meta.audit_log (event_type) VALUES ('metadata')",
-        "ALTER TABLE nova_meta.config_ai_providers DISABLE TRIGGER provider_audit",
+        "UPDATE lakespace_meta.audit_log SET status='CHANGED'",
+        "DELETE FROM lakespace_meta.audit_log",
+        "TRUNCATE lakespace_meta.audit_log CASCADE",
+        "SELECT * FROM lakespace_meta.audit_log_unpartitioned",
+        "INSERT INTO lakespace_meta.audit_log (event_type,user_name) VALUES ('query','other')",
+        "INSERT INTO lakespace_meta.audit_log (event_type,metadata_table) VALUES "
+        "('query','forged')",
+        "INSERT INTO lakespace_meta.audit_log (event_type) VALUES ('metadata')",
+        "ALTER TABLE lakespace_meta.config_ai_providers DISABLE TRIGGER provider_audit",
         "SET session_replication_role=replica",
     ],
 )
@@ -191,14 +193,14 @@ async def test_runtime_cannot_rewrite_audit_or_forge_metadata_success(registry, 
 async def test_unscoped_connection_cannot_read_or_append(registry, environment):  # noqa: F811
     await append(registry, identity())
     async with await psycopg.AsyncConnection.connect(
-        environment.role_config("nova_meta_web").dsn,
+        environment.role_config("lakespace_meta_web").dsn,
         autocommit=True,
     ) as connection:
-        cursor = await connection.execute("SELECT count(*) FROM nova_meta.audit_log")
+        cursor = await connection.execute("SELECT count(*) FROM lakespace_meta.audit_log")
         assert await cursor.fetchone() == (0,)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             await connection.execute(
-                "INSERT INTO nova_meta.audit_log (event_type) VALUES ('query')"
+                "INSERT INTO lakespace_meta.audit_log (event_type) VALUES ('query')"
             )
 
 
@@ -207,7 +209,7 @@ async def test_duplicate_legacy_ids_and_null_actor_fields_survive_import(registr
     ids = (uuid4(), uuid4())
     for record_id in ids:
         await environment.admin.execute(
-            "INSERT INTO nova_meta.audit_log "
+            "INSERT INTO lakespace_meta.audit_log "
             "(event_time,record_id,log_id,event_type,user_name,active_role,"
             "security_context_version) "
             "VALUES (%s,%s,7,'legacy',NULL,NULL,NULL)",
@@ -216,7 +218,7 @@ async def test_duplicate_legacy_ids_and_null_actor_fields_survive_import(registr
     async with registry(read_only=True) as (_, connection):
         cursor = await connection.execute(
             "SELECT record_id,log_id,event_time,user_name "
-            "FROM nova_meta.audit_log ORDER BY record_id"
+            "FROM lakespace_meta.audit_log ORDER BY record_id"
         )
         rows = await cursor.fetchall()
     assert {r["record_id"] for r in rows} == set(ids)
@@ -258,14 +260,14 @@ async def test_current_event_uses_utc_month_and_leaf_has_no_runtime_grant(regist
     await append(registry, key)
     async with registry("web", ALICE, read_only=True) as (_, connection):
         cursor = await connection.execute(
-            "SELECT tableoid::regclass::text AS leaf FROM nova_meta.audit_log "
+            "SELECT tableoid::regclass::text AS leaf FROM lakespace_meta.audit_log "
             "WHERE event_time=%s AND record_id=%s", (key.event_time, key.record_id),
         )
         expected = "audit_log_" + key.event_time.strftime("%Y%m")
-        assert (await cursor.fetchone())["leaf"] == "nova_meta." + expected
+        assert (await cursor.fetchone())["leaf"] == "lakespace_meta." + expected
     with pytest.raises(MetadataPermissionDenied):
         async with registry(read_only=True) as (_, connection):
-            await connection.execute(sql.SQL("SELECT * FROM nova_meta.{}").format(
+            await connection.execute(sql.SQL("SELECT * FROM lakespace_meta.{}").format(
                 sql.Identifier(expected),
             ))
 
@@ -274,7 +276,7 @@ async def test_current_event_uses_utc_month_and_leaf_has_no_runtime_grant(regist
 async def test_each_workload_can_record_its_own_service_event(registry, role):
     actor = SecurityContext("audit-worker", "ANALYST", principal_type="SERVICE")
     key = identity()
-    stored = await append(registry, key, actor=actor, workload=role.removeprefix("nova_meta_"))
+    stored = await append(registry, key, actor=actor, workload=role.removeprefix("lakespace_meta_"))
     assert stored["writer_role"] == role and stored["principal_type"] == "SERVICE"
     assert stored["user_name"] == actor.principal and stored["active_role"] == actor.active_role
 
@@ -294,7 +296,7 @@ async def test_runtime_cannot_insert_nonfinite_or_empty_audit_identity(
     with pytest.raises(MetadataIntegrityViolation):
         async with registry("web", ALICE) as (_, connection):
             await connection.execute(
-                "INSERT INTO nova_meta.audit_log (event_time,record_id,event_type) "
+                "INSERT INTO lakespace_meta.audit_log (event_time,record_id,event_type) "
                 "VALUES (%s,%s,'query')", (timestamp, record_id),
             )
 
@@ -313,16 +315,16 @@ async def test_privileged_alias_import_is_not_runtime_intent_or_success_audit(
             "set_config('nova.principal_type','SERVICE',true)"
         )
         await environment.admin.execute(
-            "INSERT INTO nova_meta.config_model_aliases "
+            "INSERT INTO lakespace_meta.config_model_aliases "
             "(id,alias_name,function_type,provider_id,model_id,is_active,is_default,"
             "created_by,metadata_revision) "
             "VALUES ('imported','Imported','complete','provider-1','model-1',true,true,NULL,17)"
         )
     async with registry(read_only=True) as (_, connection):
         cursor = await connection.execute(
-            "SELECT (SELECT count(*) FROM nova_meta.ai_function_heads) AS heads, "
-            "(SELECT count(*) FROM nova_meta.job_queue) AS jobs, "
-            "(SELECT count(*) FROM nova_meta.audit_log "
+            "SELECT (SELECT count(*) FROM lakespace_meta.ai_function_heads) AS heads, "
+            "(SELECT count(*) FROM lakespace_meta.job_queue) AS jobs, "
+            "(SELECT count(*) FROM lakespace_meta.audit_log "
             "WHERE metadata_table='config_model_aliases') AS alias_audits"
         )
         assert await cursor.fetchone() == {"heads": 0, "jobs": 0, "alias_audits": 0}
@@ -335,7 +337,7 @@ async def test_privileged_alias_import_is_not_runtime_intent_or_success_audit(
         assert change.record["created_by"] is None
         assert change.registration_jobs == ()
         cursor = await connection.execute(
-            "SELECT metadata_revision FROM nova_meta.audit_log "
+            "SELECT metadata_revision FROM lakespace_meta.audit_log "
             "WHERE metadata_table='config_model_aliases'"
         )
         assert await cursor.fetchall() == [{"metadata_revision": 18}]
@@ -354,7 +356,7 @@ async def test_import_cannot_create_partial_metadata_audit_identity(
     with pytest.raises(psycopg.errors.CheckViolation):
         async with environment.admin.transaction():
             await environment.admin.execute(
-                "INSERT INTO nova_meta.audit_log "
+                "INSERT INTO lakespace_meta.audit_log "
                 "(event_type,metadata_table,metadata_key,metadata_revision) "
                 "VALUES ('metadata',%s,%s,%s)",
                 (table, Jsonb(key) if key is not None else None, revision),

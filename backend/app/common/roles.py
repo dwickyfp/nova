@@ -13,11 +13,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 ACCOUNTADMIN = "accountadmin"
-#: Roles that administer access control, as ``nova_meta.apb_security_admin()``
+#: Roles that administer access control, as ``lakespace_meta.apb_security_admin()``
 #: (metadata 0024, 0121) admits them.
 SECURITY_ADMIN_ROLES = frozenset({"accountadmin", "securityadmin", "security_admin"})
 #: Roles that administer users and roles, as
-#: ``nova_meta.user_store_administrator()`` (metadata 0065) admits them.
+#: ``lakespace_meta.user_store_administrator()`` (metadata 0065) admits them.
 USER_ADMIN_ROLES = frozenset({"accountadmin", "securityadmin", "user_admin", "security_admin"})
 
 

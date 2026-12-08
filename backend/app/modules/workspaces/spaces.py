@@ -7,7 +7,7 @@ shares with roles and people. Anyone who has one of those roles **assigned**
 the permission the share gives: ``view`` or ``edit``. The owner may also
 rename it, change its shares and delete it.
 
-Files of a shared workspace live in ``nova_meta.config_workspace_entries`` like
+Files of a shared workspace live in ``lakespace_meta.config_workspace_entries`` like
 personal files, under the namespace ``~ws/<id>`` (usernames never contain ``/``), so
 the workspace service, versions and storage work unchanged. This module is the
 one place that turns a person and a workspace, or a person and a file, into a

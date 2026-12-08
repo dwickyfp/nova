@@ -1,6 +1,6 @@
 """Per-person dashboard favourites, kept as the caller's own preference.
 
-The list lives in ``nova_meta.config_user_preferences`` under
+The list lives in ``lakespace_meta.config_user_preferences`` under
 ``dataviz.favorite_dashboards`` as a JSON array of dashboard IDs, most recently
 starred first. Starring needs view access to the dashboard; the list never
 grants access and never reveals a dashboard the caller cannot see. Writes use

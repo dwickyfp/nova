@@ -50,7 +50,7 @@ class Store:
 
     async def database(self, workload):
         if workload not in self.databases:
-            database = MetadataDatabase(self.environment.role_config("nova_meta_" + workload))
+            database = MetadataDatabase(self.environment.role_config("lakespace_meta_" + workload))
             await database.open(schema_version=VERSION, metadata_epoch=self.epoch)
             self.databases[workload] = database
         return self.databases[workload]
@@ -67,24 +67,25 @@ class Store:
 
     async def create(self, role, comment=None, **kw):
         return (await self.call(
-            "SELECT nova_meta.create_role(%s,%s) AS outcome", (role, comment), **kw))["outcome"]
+            "SELECT lakespace_meta.create_role(%s,%s) AS "
+            "outcome", (role, comment), **kw))["outcome"]
 
     async def grant(self, granted, grantee, **kw):
         return (await self.call(
-            "SELECT nova_meta.grant_role_to_role(%s,%s) AS outcome", (granted, grantee),
+            "SELECT lakespace_meta.grant_role_to_role(%s,%s) AS outcome", (granted, grantee),
             **kw))["outcome"]
 
     async def revoke(self, granted, grantee, **kw):
         return (await self.call(
-            "SELECT nova_meta.revoke_role_from_role(%s,%s) AS outcome", (granted, grantee),
+            "SELECT lakespace_meta.revoke_role_from_role(%s,%s) AS outcome", (granted, grantee),
             **kw))["outcome"]
 
     async def drop(self, role, revision, **kw):
-        await self.call("SELECT nova_meta.drop_role(%s,%s)", (role, revision), **kw)
+        await self.call("SELECT lakespace_meta.drop_role(%s,%s)", (role, revision), **kw)
 
     async def graph(self, actor=ADMIN, workload="web"):
         async with self.transaction(actor, workload) as connection:
-            cursor = await connection.execute("SELECT * FROM nova_meta.policy_store_roles()")
+            cursor = await connection.execute("SELECT * FROM lakespace_meta.policy_store_roles()")
             return await cursor.fetchall()
 
     async def roles(self):
@@ -96,11 +97,11 @@ class Store:
 
     async def revision(self):
         return (await self.inspect(
-            "SELECT revision FROM nova_meta.nova_policy_revision"))[0]["revision"]
+            "SELECT revision FROM lakespace_meta.nova_policy_revision"))[0]["revision"]
 
     async def events(self, name):
         return await self.inspect(
-            "SELECT action, user_name, metadata_table, metadata_key FROM nova_meta.audit_log "
+            "SELECT action, user_name, metadata_table, metadata_key FROM lakespace_meta.audit_log "
             "WHERE object_type='nova_role' AND object_name=%s ORDER BY log_id", (name,))
 
     async def raw(self, statement, params=()):
@@ -119,10 +120,10 @@ class Store:
 @pytest_asyncio.fixture
 async def store(environment):  # noqa: F811
     await environment.bootstrap()
-    await migrate(environment.role_config("nova_meta_migrator"), app_version="d" * 40)
+    await migrate(environment.role_config("lakespace_meta_migrator"), app_version="d" * 40)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,),
     )
     fixture = Store(environment, epoch)
     try:
@@ -181,11 +182,12 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
 
     # No login reads or writes the tables directly.
     for statement in (
-        "SELECT * FROM nova_meta.nova_roles",
-        "SELECT * FROM nova_meta.nova_role_grants",
-        "INSERT INTO nova_meta.nova_roles (role_name,created_by,updated_by) VALUES ('x','x','x')",
-        "DELETE FROM nova_meta.nova_roles WHERE role_name='analyst'",
-        "INSERT INTO nova_meta.nova_role_grants (grantee_role,granted_role,granted_by) "
+        "SELECT * FROM lakespace_meta.nova_roles",
+        "SELECT * FROM lakespace_meta.nova_role_grants",
+        "INSERT INTO lakespace_meta.nova_roles (role_name,created_by,updated_by) VALUES "
+        "('x','x','x')",
+        "DELETE FROM lakespace_meta.nova_roles WHERE role_name='analyst'",
+        "INSERT INTO lakespace_meta.nova_role_grants (grantee_role,granted_role,granted_by) "
         "VALUES ('analyst','builder','x')",
     ):
         for workload in ("web", "engine", "maintenance"):
@@ -204,9 +206,10 @@ async def test_only_administrators_on_the_web_login_change_roles(store):
         "syntax_analysis"]
     # The reader also reads the store revision, and nothing else of the store.
     async with store.transaction(READER, "engine") as conn:
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.nova_policy_revision")
+        cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.nova_policy_revision")
         assert (await cursor.fetchone())["n"] == 1
-        cursor = await conn.execute("SELECT count(*) AS n FROM nova_meta.nova_object_ownership")
+        cursor = await conn.execute("SELECT count(*) AS n FROM "
+                                    "lakespace_meta.nova_object_ownership")
         assert (await cursor.fetchone())["n"] == 0
 
 
@@ -262,7 +265,7 @@ async def test_accountadmin_is_protected(store):
     with pytest.raises(MetadataPermissionDenied):
         await store.drop("accountadmin", 1)
     with pytest.raises(MetadataPermissionDenied):
-        await store.call("SELECT nova_meta.set_role_comment('accountadmin','x',1)")
+        await store.call("SELECT lakespace_meta.set_role_comment('accountadmin','x',1)")
     assert (await store.roles())["accountadmin"]["inherits"] == ["analyst"]
 
 
@@ -272,26 +275,26 @@ async def test_dropping_a_role_checks_its_revision_and_dependants(store):
     await store.grant("reader", "analyst")
     await store.grant("analyst", "builder")
     row = await store.call(
-        "SELECT nova_meta.set_role_comment('analyst','new text',1) AS revision")
+        "SELECT lakespace_meta.set_role_comment('analyst','new text',1) AS revision")
     assert row["revision"] == 2
     with pytest.raises(MetadataConflict):  # read before the comment changed
         await store.drop("analyst", 1)
     with pytest.raises(MetadataConflict):
-        await store.call("SELECT nova_meta.set_role_comment('analyst','again',1)")
+        await store.call("SELECT lakespace_meta.set_role_comment('analyst','again',1)")
     with pytest.raises(MetadataOperationFailed):
         await store.drop("missing", 1)
 
     # Held by a user (0065) or owning an object (0066): refused.
     await store.raw(
-        "INSERT INTO nova_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
         "VALUES ('alice','reader','t','t')")
     await store.raw(
-        "INSERT INTO nova_meta.nova_user_roles (user_name,role_name,granted_by) "
+        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
         "VALUES ('alice','reader','t')")
     with pytest.raises(MetadataIntegrityViolation):
         await store.drop("reader", 1)
     await store.raw(
-        "INSERT INTO nova_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
+        "INSERT INTO lakespace_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
         "VALUES (%s,'builder','create','t')", (uuid4(),))
     with pytest.raises(MetadataIntegrityViolation):
         await store.drop("builder", 1)
@@ -333,37 +336,39 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     for path in (MIGRATION_DIRECTORY / "rollback").glob("*.sql"):
         (tmp_path / "rollback" / path.name).write_bytes(path.read_bytes())
     await environment.bootstrap()
-    migrator = environment.role_config("nova_meta_migrator")
+    migrator = environment.role_config("lakespace_meta_migrator")
     await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     epoch = str(uuid4())
     await environment.admin.execute(
-        "UPDATE nova_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
-    async with environment.actor_transaction("nova_meta_web", ADMIN) as connection:
-        await connection.execute("SELECT nova_meta.create_role('analyst',NULL)")
+        "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
+    async with environment.actor_transaction("lakespace_meta_web", ADMIN) as connection:
+        await connection.execute("SELECT lakespace_meta.create_role('analyst',NULL)")
 
     async def inspect(sql):
         cursor = await environment.admin.execute(sql)
         return await cursor.fetchall()
 
-    before = (await inspect("SELECT revision FROM nova_meta.nova_policy_revision"))[0]["revision"]
+    before = (await inspect("SELECT revision FROM "
+                            "lakespace_meta.nova_policy_revision"))[0]["revision"]
     with pytest.raises(MetadataSchemaMismatch):
         await revert(migrator, version=68, directory=tmp_path)  # not in maintenance
-    await environment.admin.execute("UPDATE nova_meta.deployment_state SET maintenance=true")
+    await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=true")
     result = await revert(migrator, version=68, directory=tmp_path)
     assert result.schema_version == 67
     assert await inspect(
-        "SELECT to_regclass('nova_meta.nova_roles') AS roles, "
-        "to_regclass('nova_meta.nova_role_grants') AS edges, "
-        "to_regprocedure('nova_meta.create_role(text,text)') AS create_fn, "
-        "(SELECT revision FROM nova_meta.nova_policy_revision) AS revision, "
-        "(SELECT schema_version FROM nova_meta.deployment_state) AS version, "
-        "(SELECT count(*) FROM nova_meta.audit_log WHERE object_type='nova_role') AS kept_audit"
+        "SELECT to_regclass('lakespace_meta.nova_roles') AS roles, "
+        "to_regclass('lakespace_meta.nova_role_grants') AS edges, "
+        "to_regprocedure('lakespace_meta.create_role(text,text)') AS create_fn, "
+        "(SELECT revision FROM lakespace_meta.nova_policy_revision) AS revision, "
+        "(SELECT schema_version FROM lakespace_meta.deployment_state) AS version, "
+        "(SELECT count(*) FROM lakespace_meta.audit_log WHERE object_type='nova_role') AS "
+        "kept_audit"
     ) == [{"roles": None, "edges": None, "create_fn": None, "revision": before,
            "version": 67, "kept_audit": 1}]
 
     reapplied = await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     assert reapplied.applied_versions == (68,)
     assert await inspect(
-        "SELECT (SELECT schema_version FROM nova_meta.deployment_state) AS version, "
-        "(SELECT array_agg(role_name::text) FROM nova_meta.nova_roles) AS roles"
+        "SELECT (SELECT schema_version FROM lakespace_meta.deployment_state) AS version, "
+        "(SELECT array_agg(role_name::text) FROM lakespace_meta.nova_roles) AS roles"
     ) == [{"version": 68, "roles": ["accountadmin"]}]

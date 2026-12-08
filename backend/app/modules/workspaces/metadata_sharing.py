@@ -115,16 +115,16 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
     async def visible(self) -> list[dict[str, Any]]:
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT *,nova_meta.workspace_permission(id) AS permission "
-            "FROM nova_meta.config_workspaces WHERE is_deleted=false ORDER BY name,id"
+            "SELECT *,lakespace_meta.workspace_permission(id) AS permission "
+            "FROM lakespace_meta.config_workspaces WHERE is_deleted=false ORDER BY name,id"
         )
         return list(await cursor.fetchall())
 
     async def get(self, identity: str) -> dict[str, Any] | None:
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT *,nova_meta.workspace_permission(id) AS permission "
-            "FROM nova_meta.config_workspaces WHERE id=%s AND is_deleted=false", (identity,),
+            "SELECT *,lakespace_meta.workspace_permission(id) AS permission "
+            "FROM lakespace_meta.config_workspaces WHERE id=%s AND is_deleted=false", (identity,),
         )
         return await cursor.fetchone()
 
@@ -134,7 +134,7 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
             "SELECT CASE WHEN principal_kind='role' THEN role_name END AS role,"
             "CASE WHEN principal_kind='user' THEN role_name END AS user,"
             "principal_kind AS kind,permission,granted_by,granted_at,metadata_revision "
-            "FROM nova_meta.config_workspace_shares "
+            "FROM lakespace_meta.config_workspace_shares "
             "WHERE workspace_id=%s AND NOT is_deleted ORDER BY principal_kind,role_name",
             (identity,),
         )
@@ -148,7 +148,7 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
         """
         await self._transaction()
         cursor = await self.connection.execute(
-            "SELECT user_name,display_name FROM nova_meta.workspace_member_names(%s)",
+            "SELECT user_name,display_name FROM lakespace_meta.workspace_member_names(%s)",
             (identity,),
         )
         return {row["user_name"]: row["display_name"]
@@ -157,7 +157,8 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
     async def create(self, name: str) -> dict[str, Any]:
         await self._transaction()
         cursor = await self.connection.execute(
-            "INSERT INTO nova_meta.config_workspaces (id,name,owner) VALUES (%s,%s,%s) RETURNING *",
+            "INSERT INTO lakespace_meta.config_workspaces (id,name,owner) VALUES (%s,%s,%s) "
+            "RETURNING *",
             (uuid4().hex, _clean_name(name), self.actor.principal),
         )
         row = await cursor.fetchone()
@@ -179,7 +180,8 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
         name = _clean_name(name)
         await self._owned_revision(identity, expected_revision)
         cursor = await self.connection.execute(
-            "UPDATE nova_meta.config_workspaces SET name=%s,metadata_revision=metadata_revision+1 "
+            "UPDATE lakespace_meta.config_workspaces SET "
+            "name=%s,metadata_revision=metadata_revision+1 "
             "WHERE id=%s AND metadata_revision=%s AND is_deleted=false RETURNING *",
             (name, identity, expected_revision),
         )
@@ -216,7 +218,7 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
         await self._owned_revision(identity, expected_revision)
         async with self.connection.transaction():
             cursor = await self.connection.execute(
-                "UPDATE nova_meta.config_workspaces SET metadata_revision=metadata_revision+1 "
+                "UPDATE lakespace_meta.config_workspaces SET metadata_revision=metadata_revision+1 "
                 "WHERE id=%s AND metadata_revision=%s AND is_deleted=false RETURNING *",
                 (identity, expected_revision),
             )
@@ -225,14 +227,14 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
                 raise MetadataConflict()
             for kind in ("role", "user"):
                 await self.connection.execute(
-                    "UPDATE nova_meta.config_workspace_shares SET is_deleted=true,"
+                    "UPDATE lakespace_meta.config_workspace_shares SET is_deleted=true,"
                     "metadata_revision=metadata_revision+1 WHERE workspace_id=%s "
                     "AND principal_kind=%s AND NOT is_deleted AND NOT (role_name=ANY(%s))",
                     (identity, kind, [name for k, name in wanted if k == kind]),
                 )
             for (kind, name), permission in sorted(wanted.items()):
                 await self.connection.execute(
-                    "INSERT INTO nova_meta.config_workspace_shares "
+                    "INSERT INTO lakespace_meta.config_workspace_shares "
                     "(workspace_id,principal_kind,role_name,permission) VALUES (%s,%s,%s,%s) "
                     "ON CONFLICT (workspace_id,principal_kind,role_name) DO UPDATE SET "
                     "permission=EXCLUDED.permission,is_deleted=false,"
@@ -247,18 +249,18 @@ class WorkspaceSharingRepository(WorkspaceMetadataScope):
         await self._owned_revision(identity, expected_revision)
         async with self.connection.transaction():
             cursor = await self.connection.execute(
-                "SELECT id FROM nova_meta.config_workspaces "
+                "SELECT id FROM lakespace_meta.config_workspaces "
                 "WHERE id=%s AND metadata_revision=%s AND is_deleted=false FOR UPDATE",
                 (identity, expected_revision),
             )
             if await cursor.fetchone() is None:
                 raise MetadataConflict()
             await self.connection.execute(
-                "UPDATE nova_meta.config_workspace_shares SET is_deleted=true,"
+                "UPDATE lakespace_meta.config_workspace_shares SET is_deleted=true,"
                 "metadata_revision=metadata_revision+1 WHERE workspace_id=%s AND NOT is_deleted",
                 (identity,),
             )
             await self.connection.execute(
-                "UPDATE nova_meta.config_workspaces SET is_deleted=true,"
+                "UPDATE lakespace_meta.config_workspaces SET is_deleted=true,"
                 "metadata_revision=metadata_revision+1 WHERE id=%s", (identity,),
             )

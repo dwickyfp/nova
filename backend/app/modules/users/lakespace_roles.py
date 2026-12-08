@@ -1,7 +1,7 @@
 """Role administration on the LakeSpace engine, over the PG policy store.
 
 On LakeSpace (``signs_in_by_identity``) roles, the role hierarchy, privileges
-and users' roles live in ``nova_meta`` (ADR-003 D1.1, D3; POLICY_STORE.md),
+and users' roles live in ``lakespace_meta`` (ADR-003 D1.1, D3; POLICY_STORE.md),
 and the gateway reads them from there. The users router sends its role
 endpoints here instead of to StarRocks, and answers in the same
 shapes, so the Access pages work on either engine.
