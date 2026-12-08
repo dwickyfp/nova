@@ -171,7 +171,7 @@ import {
 import { ROW_LIMITS, SERVER_ROW_CEILING, maxRowsFor, rowLimitLabel, useRowLimit } from "./row-limit";
 import { useMediaQuery } from "@/hooks/use-mobile";
 import { useHostedCatalogs } from "./hosted-catalogs";
-import { explainPlanFromResult } from "./explain-plan";
+import { explainPlanFromResult, explainSql } from "./explain-plan";
 import { roleSwitchFromResults } from "./session-role";
 import {
   createStarterTemplateFile,
@@ -453,7 +453,6 @@ const SQL_KEYWORDS = [
   "DESCRIBE",
   "EXPLAIN",
   "EXPLAIN VERBOSE",
-  "EXPLAIN COSTS",
   "EXPLAIN ANALYZE",
   "ANALYZE TABLE",
   "ANALYZE PROFILE",
@@ -2466,14 +2465,11 @@ export function WorkspacesPage() {
     }
   }
 
-  /** Runs the plan (EXPLAIN) or the cost estimate (EXPLAIN COSTS) of the statement at the cursor. */
-  function explainStatement(prefix: "EXPLAIN" | "EXPLAIN COSTS") {
+  /** Runs the engine's EXPLAIN of the statement at the cursor. */
+  function explainStatement() {
     if (!activeTab) return;
-    const statement = getSqlForExecution(editorContentRef.current || activeTab.content)
-      .replace(/;\s*$/, "")
-      .trim();
-    if (!statement) return;
-    void runQuery(false, /^(explain|desc|describe)\b/i.test(statement) ? statement : `${prefix} ${statement}`);
+    const sql = explainSql(getSqlForExecution(editorContentRef.current || activeTab.content));
+    if (sql) void runQuery(false, sql);
   }
 
   async function runQuery(
@@ -3787,12 +3783,12 @@ export function WorkspacesPage() {
                             <DropdownMenuShortcut>⌥↵</DropdownMenuShortcut>
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem onSelect={() => explainStatement("EXPLAIN")}>
+                          <DropdownMenuItem onSelect={() => explainStatement()}>
                             <ListTree className="size-3.5" />
                             Explain plan
                             <DropdownMenuShortcut>⌘E</DropdownMenuShortcut>
                           </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => explainStatement("EXPLAIN COSTS")}>
+                          <DropdownMenuItem onSelect={() => explainStatement()}>
                             <Gauge className="size-3.5" />
                             Estimate cost
                           </DropdownMenuItem>
@@ -4068,7 +4064,7 @@ export function WorkspacesPage() {
                       }}
                       onRun={() => runQuery()}
                       onRunAll={() => void runAll()}
-                      onExplain={() => explainStatement("EXPLAIN")}
+                      onExplain={() => explainStatement()}
                       onAttachSelection={attachEditorSelectionToAssistant}
                       proposedRewrite={
                         proposedRewrite && proposedRewrite.tabId === activeTab.id

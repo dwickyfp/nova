@@ -14,30 +14,30 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import type { QueryResponse } from '@/features/workspaces/types'
 import { fetchCreatableDatabases } from './api'
 
-/** Types the form offers; a VARCHAR needs a length, so the label maps to one. */
+/** Types the form offers, as LakeSpace SQL writes them; DECIMAL gets a precision and scale. */
 export const FUNCTION_TYPES: Array<[label: string, sql: string]> = [
-  ['VARCHAR', 'VARCHAR(65533)'],
+  ['VARCHAR', 'VARCHAR'],
   ['INT', 'INT'],
   ['BIGINT', 'BIGINT'],
   ['DOUBLE', 'DOUBLE'],
   ['DECIMAL', 'DECIMAL(38,9)'],
   ['BOOLEAN', 'BOOLEAN'],
   ['DATE', 'DATE'],
-  ['DATETIME', 'DATETIME'],
+  ['TIMESTAMP', 'TIMESTAMP'],
 ]
 const sqlType = (label: string) => FUNCTION_TYPES.find(([name]) => name === label)?.[1] ?? label
 
 export type FunctionArgument = { name: string; type: string; sample: string }
 
+/** A LakeSpace SQL function: one expression of its arguments, in a schema. */
 export type NewFunction = {
   name: string
   database: string
-  language: 'sql' | 'python'
+  schema: string
   args: FunctionArgument[]
   returns: string
   callers: string[]
@@ -45,14 +45,14 @@ export type NewFunction = {
 }
 
 /** Text and dates are written in quotes in a call. */
-const quoted = (type: string) => ['VARCHAR', 'DATE', 'DATETIME'].includes(type)
+const quoted = (type: string) => ['VARCHAR', 'DATE', 'TIMESTAMP'].includes(type)
 const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** A sample value of the given type, used until the person types their own. */
 export function sampleFor(type: string): string {
   if (type === 'DATE') return new Date().toISOString().slice(0, 10)
-  if (type === 'DATETIME') return new Date().toISOString().slice(0, 19).replace('T', ' ')
+  if (type === 'TIMESTAMP') return new Date().toISOString().slice(0, 19).replace('T', ' ')
   if (type === 'BOOLEAN') return 'true'
   if (type === 'VARCHAR') return 'text'
   return '1'
@@ -62,28 +62,29 @@ export function sampleFor(type: string): string {
 export function functionProblem(fn: NewFunction): string | null {
   if (!IDENTIFIER.test(fn.name)) return 'Name the function with letters, numbers and underscores.'
   if (!fn.database) return 'Choose a database.'
+  if (!IDENTIFIER.test(fn.schema)) return 'Name the schema with letters, numbers and underscores.'
   if (fn.args.some((arg) => !IDENTIFIER.test(arg.name))) return 'Name each argument with letters, numbers and underscores.'
   if (!fn.body.trim()) return 'Write the body.'
   return null
 }
 
-/** The argument types of the signature, as GRANT and DROP name the function. */
-export function functionSignature(fn: Pick<NewFunction, 'database' | 'name' | 'args'>): string {
-  return `${fn.database}.${fn.name}(${fn.args.map((arg) => sqlType(arg.type)).join(', ')})`
+/** The function's full name, as CREATE, GRANT and DROP name it: database.schema.name. */
+export function functionName(fn: Pick<NewFunction, 'database' | 'schema' | 'name'>): string {
+  return `${fn.database}.${fn.schema}.${fn.name}`
 }
 
+/** The body as a SQL string: a dollar-quoted string, or a quoted one when the body holds `$$`. */
+const bodyLiteral = (body: string) => (body.includes('$$') ? quote(body) : `$$${body}$$`)
+
 /**
- * CREATE FUNCTION, then one GRANT USAGE per role that may call it. The grants
- * go through the same governed grant path as any other GRANT in a SQL file.
+ * CREATE FUNCTION in LakeSpace SQL, then one GRANT USAGE per role that may
+ * call it. The grants go through the same governed grant path as any other
+ * GRANT in a SQL file.
  */
 export function buildFunctionSql(fn: NewFunction): string {
-  const qualified = `${fn.database}.${fn.name}`
-  const returns = sqlType(fn.returns)
-  const create =
-    fn.language === 'sql'
-      ? `CREATE FUNCTION ${qualified}(${fn.args.map((arg) => `${arg.name} ${sqlType(arg.type)}`).join(', ')})\nRETURNS CAST((\n  ${fn.body.trim().replace(/\n/g, '\n  ')}\n) AS ${returns});`
-      : `CREATE FUNCTION ${functionSignature(fn)}\nRETURNS ${returns}\nPROPERTIES ("symbol" = "${fn.name}", "type" = "Python", "file" = "inline")\nAS $$\n${fn.body.trim()}\n$$;`
-  const grants = fn.callers.map((role) => `GRANT USAGE ON FUNCTION ${functionSignature(fn)} TO ROLE ${role};`)
+  const args = fn.args.map((arg) => `${arg.name} ${sqlType(arg.type)}`).join(', ')
+  const create = `CREATE FUNCTION ${functionName(fn)}(${args})\nRETURNS ${sqlType(fn.returns)}\nAS ${bodyLiteral(fn.body.trim())};`
+  const grants = fn.callers.map((role) => `GRANT USAGE ON FUNCTION ${functionName(fn)} TO ROLE ${role};`)
   return [create, ...grants].join('\n\n')
 }
 
@@ -97,7 +98,7 @@ export function sampleSql(fn: NewFunction): string {
 const blank = (): NewFunction => ({
   name: '',
   database: '',
-  language: 'sql',
+  schema: 'public',
   args: [{ name: 'value', type: 'VARCHAR', sample: sampleFor('VARCHAR') }],
   returns: 'VARCHAR',
   callers: [],
@@ -216,13 +217,8 @@ export function NewFunctionDialog({
               </Select>
             </div>
             <div className='flex flex-col gap-1.5'>
-              <span id='fn-language' className='type-caption text-ink-secondary'>Language</span>
-              <Tabs value={fn.language} onValueChange={(value) => patch({ language: value as NewFunction['language'] })}>
-                <TabsList indicatorVariant='pill' aria-labelledby='fn-language'>
-                  <TabsTrigger value='sql'>SQL</TabsTrigger>
-                  <TabsTrigger value='python'>Python</TabsTrigger>
-                </TabsList>
-              </Tabs>
+              <Label htmlFor='fn-schema' className='type-caption text-ink-secondary'>Schema</Label>
+              <Input id='fn-schema' className='h-7 sm:w-[140px]' value={fn.schema} onChange={(e) => patch({ schema: e.target.value })} autoComplete='off' />
             </div>
           </div>
 
@@ -298,20 +294,19 @@ export function NewFunctionDialog({
           <div className='flex flex-col gap-1.5'>
             <div className='flex items-center justify-between'>
               <Label htmlFor='fn-body' className='type-caption text-ink-secondary'>Body</Label>
-              <span className='type-caption text-muted-foreground'>{fn.language === 'sql' ? 'SQL expression' : 'Python code'}</span>
+              <span className='type-caption text-muted-foreground'>SQL expression</span>
             </div>
             <Textarea
               id='fn-body'
               value={fn.body}
               onChange={(e) => patch({ body: e.target.value })}
-              placeholder={fn.language === 'sql' ? "CONCAT('FY', YEAR(d))" : `def ${fn.name || 'fiscal_week'}(d):\n    return str(d.year)`}
+              placeholder="CONCAT('FY', TO_VARCHAR(DATE_PART(YEAR, d)))"
               rows={3}
               className='font-mono text-[12px]'
             />
           </div>
 
-          {fn.language === 'sql' ? (
-            <div className='flex flex-wrap items-center gap-0 rounded-lg bg-subtle px-2.5 py-2 font-mono text-[12px] text-foreground'>
+          <div className='flex flex-wrap items-center gap-0 rounded-lg bg-subtle px-2.5 py-2 font-mono text-[12px] text-foreground'>
               <span>{fn.name || 'function'}(</span>
               {fn.args.map((arg, index) => (
                 <span key={index} className='flex items-center'>
@@ -333,19 +328,14 @@ export function NewFunctionDialog({
               </span>
               {result && 'value' in result ? <span className='text-success'>{result.value}</span> : null}
               {result && 'error' in result ? <span className='w-full font-sans type-caption text-danger'>{result.error}</span> : null}
-            </div>
-          ) : null}
+          </div>
           {problem && fn.name ? <p className='type-caption text-muted-foreground'>{problem}</p> : null}
         </div>
         <DialogFooter className='border-t border-border px-5 py-3 sm:justify-between'>
-          {fn.language === 'sql' ? (
-            <Button variant='outline' size='sm' className='sm:me-auto' disabled={Boolean(problem) || testing} onClick={() => void test()}>
-              <Play />
-              Test with sample values
-            </Button>
-          ) : (
-            <span />
-          )}
+          <Button variant='outline' size='sm' className='sm:me-auto' disabled={Boolean(problem) || testing} onClick={() => void test()}>
+            <Play />
+            Test with sample values
+          </Button>
           <div className='flex gap-2'>
             <Button variant='ghost' onClick={() => onOpenChange(false)}>
               Cancel

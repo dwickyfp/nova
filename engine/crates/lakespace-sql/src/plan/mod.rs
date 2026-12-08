@@ -3246,6 +3246,18 @@ pub fn engine_error(e: DataFusionError) -> LakeSpaceError {
         DataFusionError::ResourcesExhausted(_) => {
             LakeSpaceError::new(ErrorCode::ResourceExhausted, "the query ran out of memory")
         }
+        // A SQL function call whose arguments do not convert to the declared
+        // types (`sql_functions::converts_without_loss`); DataFusion reports
+        // the refusal of `coerce_types` as an execution error.
+        DataFusionError::Execution(m) if m.contains("user-defined coercion failed") => {
+            LakeSpaceError::new(
+                ErrorCode::TypeMismatch,
+                "the arguments of a function call do not fit the types it declares",
+            )
+            .with_hint(
+                "cast the argument to the declared type, for example CAST(x AS DECIMAL(10,2))",
+            )
+        }
         _ => LakeSpaceError::new(ErrorCode::Internal, "internal error"),
     }
 }

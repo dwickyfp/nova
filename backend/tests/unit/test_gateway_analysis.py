@@ -518,3 +518,73 @@ async def test_the_worksheet_shows_the_engines_execution_error(monkeypatch):
     assert result.error_code == "LAKESPACE_INVALID_PROPERTY"
     assert result.engine_error["hint"] == "add FORMAT = PARQUET"
     assert (result.engine_error["line"], result.engine_error["column"]) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_the_engine_worksheet_shows_a_statement_ended_by_backslash_g_vertically(monkeypatch):
+    """``\\G`` ends a statement on the engine path as it does on the other
+    path: the engine gets ``;``, and that statement's result is vertical."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+    from app.modules.query.repository import QueryResult
+
+    script = "SHOW QUERIES\\G\nSELECT 'a\\Gb';"
+    _, payload = golden()
+    first = payload["statements"][0]
+    second = copy.deepcopy(first)
+    first["span"].update(start=0, end=len("SHOW QUERIES"))
+    second["span"].update(start=len("SHOW QUERIES\\G\n"), end=len(script) - 1)
+    payload["statements"] = [first, second]
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+    session.execute_worksheet.side_effect = lambda *a, **k: QueryResult()
+    monkeypatch.setattr(worksheet, "_execute", worksheet._execute.__wrapped__)
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    results = await worksheet.run_worksheet(
+        script, SecurityContext("alice", "analyst"), database="lake", schema=None,
+        max_rows=10, confirm=True, allow_stage_export=False,
+    )
+    session.prepare_worksheet.assert_awaited_once_with("SHOW QUERIES; \nSELECT 'a\\Gb';", None)
+    sent = [call.args[0] for call in session.execute_worksheet.await_args_list]
+    assert sent == ["SHOW QUERIES", "SELECT 'a\\Gb'"]
+    assert [entry.result.vertical for entry in results] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_a_single_statement_ended_by_backslash_g_is_vertical(monkeypatch):
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+
+    from app.modules.access_control.security_context import SecurityContext
+    from app.modules.query import worksheet
+    from app.modules.query.repository import QueryResult
+
+    script = "SELECT CURRENT_TIMESTAMP\\G"
+    _, payload = golden()
+    statement = payload["statements"][0]
+    statement["span"].update(start=0, end=len("SELECT CURRENT_TIMESTAMP"))
+    payload["statements"] = [statement]
+    session = AsyncMock()
+    session.prepare_worksheet.return_value = parse_analysis(payload)
+    session.execute_worksheet.return_value = QueryResult()
+    monkeypatch.setattr(worksheet, "_execute", worksheet._execute.__wrapped__)
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield session
+
+    monkeypatch.setattr(worksheet, "current_engine", lambda: Mock(connect_as_caller=connect))
+    results = await worksheet.run_worksheet(
+        script, SecurityContext("alice", "analyst"), database="lake", schema=None,
+        max_rows=10, confirm=True, allow_stage_export=False,
+    )
+    session.prepare_worksheet.assert_awaited_once_with("SELECT CURRENT_TIMESTAMP; ", None)
+    assert results[0].result.vertical is True
