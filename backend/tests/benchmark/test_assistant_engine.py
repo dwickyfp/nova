@@ -61,7 +61,8 @@ _ENGINE_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
 _ENGINE_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD", "")
 _BENCH_USER = os.getenv("LAKESPACE_ORCH_BENCH_USER", "nova_admin")
 _BENCH_PASSWORD = os.getenv(
-    "LAKESPACE_ORCH_BENCH_PASSWORD", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    "LAKESPACE_ORCH_BENCH_PASSWORD",
+    os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!"),
 )
 
 #: The compose file the integration fixtures bring up. Its absence means the

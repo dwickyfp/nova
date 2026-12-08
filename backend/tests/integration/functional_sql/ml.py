@@ -137,7 +137,7 @@ class MLFixtures:
                         f"SELECT * FROM ML_FORECAST(MODEL => '{name}',HORIZON => 2)",
                         {"horizon": 2, "dates": ["2024-02-06", "2024-02-07"], "value": 7.0},
                         "forecast",
-                        statement_rules=("novaForecastStatement",),
+                        statement_rules=("lakespaceForecastStatement",),
                     )
                 )
             else:

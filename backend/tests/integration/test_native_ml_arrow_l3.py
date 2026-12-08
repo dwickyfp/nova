@@ -148,7 +148,7 @@ async def test_real_worker_fetches_arrow_without_api_table(
         password=root_password(),
         autocommit=True,
     )
-    database = f"nova_ml_worker_{uuid4().hex[:10]}"
+    database = f"lakespace_ml_worker_{uuid4().hex[:10]}"
     username, role = f"{database}_user", f"{database}_role"
     password = secrets.token_urlsafe(24)
     security = MLSecurityContext(username, password, database=database, role=role)

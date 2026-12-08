@@ -3,7 +3,7 @@
 Feature View tables are written in the caller's own gateway session and AI
 Search projections by the AI Search service principal under its own role.
 Neither reaches the StarRocks administrative connection on the gateway, and
-StarRocks keeps ``_NOVA_FEATURES`` and ``_NOVA_AI_SEARCH`` until W5.
+StarRocks keeps ``_LAKESPACE_FEATURES`` and ``_LAKESPACE_AI_SEARCH`` until W5.
 """
 
 from __future__ import annotations

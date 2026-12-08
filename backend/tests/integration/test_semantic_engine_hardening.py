@@ -24,7 +24,7 @@ async def semantic_engine(docker_services):
         password=root_password(),
         autocommit=True,
     )
-    database = "nova_semantic_qa_" + uuid4().hex[:12]
+    database = "lakespace_semantic_qa_" + uuid4().hex[:12]
     try:
         async with connection.cursor() as cursor:
             await cursor.execute(f"CREATE DATABASE `{database}`")

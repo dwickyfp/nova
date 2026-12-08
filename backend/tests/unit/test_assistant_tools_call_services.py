@@ -40,6 +40,6 @@ def test_only_external_services_get_an_http_client():
     assert sorted(set(offenders) - EXTERNAL_HTTP) == []
 
 
-def test_no_tool_or_prompt_names_a_nova_route():
+def test_no_tool_or_prompt_names_a_lakespace_route():
     offenders = [name for name, text in _sources() if SELF_ROUTE.search(text)]
     assert sorted(set(offenders) - OTHER_SERVICE_ROUTES) == []

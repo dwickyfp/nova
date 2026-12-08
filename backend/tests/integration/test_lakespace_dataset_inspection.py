@@ -27,12 +27,12 @@ from app.sql_frontend.engine.assertion import sign_assertion
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine, LakeSpaceSession
 
-from .test_nova_gateway_e2e import KEY, _studio_user, running_gateway
+from .test_lakespace_gateway_e2e import KEY, _studio_user, running_gateway
 
 pytestmark = pytest.mark.gateway
 
 
-class RecordingNovaEngine(LakeSpaceEngine):
+class RecordingLakeSpaceEngine(LakeSpaceEngine):
     """The LakeSpace engine, recording each identity it signs an assertion for."""
 
     def __init__(self, location: str) -> None:
@@ -107,7 +107,7 @@ def warehouse(tmp_path, monkeypatch, request):
     }
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
         client = GatewayClient("grpc://" + address)
-        engine = RecordingNovaEngine("grpc://" + address)
+        engine = RecordingLakeSpaceEngine("grpc://" + address)
         monkeypatch.setattr(selection, "_ENGINE", engine)  # what current_engine() returns
         try:
             assertion = sign_assertion(KEY, principal="owner", role="builder",

@@ -85,7 +85,7 @@ class StageFixtures:
                     f"LIST @{left}",
                     {name: len(content) for name, content in payloads.items()},
                     "file_listing",
-                    statement_rules=("novaListStatement",),
+                    statement_rules=("lakespaceListStatement",),
                 ),
                 Case("stage.glob", "stage", f"SELECT COUNT(*) FROM @{left}/*.parquet", [[2]]),
                 Case("stage.glob_csv", "stage", f"SELECT COUNT(*) FROM @{left}/*.csv", [[2]]),
@@ -118,7 +118,7 @@ class StageFixtures:
                         "PROPERTIES('replication_num'='1')",
                         f"COPY INTO stage_loaded FROM @{left}.values.parquet",
                     ),
-                    statement_rules=("novaCopyStatement",),
+                    statement_rules=("lakespaceCopyStatement",),
                 ),
             ]
         )

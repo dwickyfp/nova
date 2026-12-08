@@ -249,6 +249,13 @@ scope = "The notebook kernel attaches LakeSpace's own tables as lakespace (lakes
 names = ["mysql_(?:query|execute)\\(\\s*'nova'"]
 
 [[phases]]
+id = "R8a"
+done = true
+scope = "The names the backend's tests own: test modules, test functions, fixtures, helpers and test data (scripts/rebrand/r8a-backend-tests.py). Names the tests share with the application, the metadata store, service principals, StarRocks (W5 B2) and ticket IDs move with their owner or stay as history."
+paths = ["backend/tests/**"]
+names = ['(?<![A-Za-z0-9])test_(?:nova|neva)_(?!system_)']
+
+[[phases]]
 id = "R8"
 done = false
 scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions."

@@ -56,7 +56,7 @@ async def query(scope, statement, **kwargs):
     return await QueryService().execute(
         statement,
         scope.principal,
-        encrypt_password(os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")),
+        encrypt_password(os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")),
         database=scope.database,
         role=scope.active_role,
         **kwargs,
@@ -99,7 +99,7 @@ async def test_disposable_resource_trial_preserves_enrolled_group(app):
         parameters={"resource_group": name, "properties": {"concurrency_limit": 1}},
     )
     runtime = AuthorizedSQL()
-    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
     async with current_engine().connect_as_caller(scope.principal, password) as connection:
 
         async def execute(statement, **kwargs):
@@ -196,7 +196,7 @@ async def test_profile_plan_and_statistics_use_authenticated_connection(autopilo
     scope = autopilot_engine
     sql = AuthorizedSQL()
     async with current_engine().connect_as_caller(
-        scope.principal, os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        scope.principal, os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
     ) as connection:
         await sql.execute(
             "SET enable_profile=true", scope, connection=connection, category="diagnostic"
@@ -302,7 +302,7 @@ async def test_baseline_engine_identity_and_exact_owned_cleanup(autopilot_engine
         policy_version=1,
     )
     async with current_engine().connect_as_caller(
-        scope.principal, os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        scope.principal, os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
     ) as conn:
         assert not (await baseline_for_sample(sql, sample, scope, conn)).exists
         owned = None

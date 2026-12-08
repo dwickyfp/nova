@@ -130,7 +130,7 @@ async def contention_case(
     durable_ids = []
     durable_scope = None
     durable_family = None
-    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
     saved, phases = {}, {}
     reference = None
     failure = None

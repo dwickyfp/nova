@@ -298,7 +298,7 @@ async def test_a_join_run_profiles_as_the_caller_and_scores_against_known_joins(
     assert getattr(denied.value, "status_code", None) == 404
 
 
-async def test_names_nova_cannot_quote_are_skipped_and_reported_not_fatal(monkeypatch):
+async def test_names_lakespace_cannot_quote_are_skipped_and_reported_not_fatal(monkeypatch):
     from app.modules.ontology import access
     from app.modules.ontology.evaluation.service import EvaluationService
     from app.modules.ontology.evidence.discovery import JoinRunRequest

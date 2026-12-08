@@ -137,8 +137,8 @@ change their password, before anything is signed.
   takes `current_password` on the gateway engine; sign-in there never answers
   `SETUP_REQUIRED`, only `PASSWORD_CHANGE_REQUIRED`, whose form sends it.
 
-`backend/tests/unit/test_nova_sign_in.py` covers each refusal, and
-`backend/tests/integration/test_nova_sign_in_e2e.py` runs sign-in, the forced
+`backend/tests/unit/test_lakespace_sign_in.py` covers each refusal, and
+`backend/tests/integration/test_lakespace_sign_in_e2e.py` runs sign-in, the forced
 change, a role switch, the role list and a governed query against the store on PG17 and the
 `lakespace-gateway` binary in CI's "LakeSpace gateway end to end" job.
 
@@ -220,7 +220,7 @@ same token signs in through the sandbox's own client: the notebook runtime's
 pinned DuckDB and its `mysql` extension, attached by `lakespace_runtime`'s
 `_attach_nova` with the proxy's CA, as a sandbox does.
 `backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's
-refusals. `backend/tests/integration/test_metadata_nova_users.py` covers
+refusals. `backend/tests/integration/test_metadata_lakespace_users.py` covers
 0067's grants and its reversal.
 
 ## The first administrator
@@ -284,7 +284,7 @@ stays.
 
 ## Tests
 
-- `backend/tests/integration/test_metadata_nova_users.py`, on PG17 in CI's
+- `backend/tests/integration/test_metadata_lakespace_users.py`, on PG17 in CI's
   metadata job, covers:
   - grants and row security;
   - sign-in, the stored roles and role folding;
@@ -298,7 +298,7 @@ stays.
     returned, other workloads and service actors refused, revert and reapply.
 - `backend/tests/integration/test_metadata_lakespace_users_admin.py` covers
   administration, including a password reset that ends the user's sessions.
-- `backend/tests/unit/test_nova_user_store.py` covers the hashing policy and
+- `backend/tests/unit/test_lakespace_user_store.py` covers the hashing policy and
   its measured cost, identity and assertion refusals, and the sign-in flow's
   transactions and audit.
 

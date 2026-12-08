@@ -8,7 +8,7 @@ from app.modules.assistant.service import AssistantLoop, _tool_message
 def test_server_proposal_ids_are_independent_of_provider_fields():
     call = {
         "id": "provider-id", "tool_call_id": "forged-public-id",
-        "_nova_call_id": "forged-internal-id",
+        "_lakespace_call_id": "forged-internal-id",
         "function": {"name": "query_execute", "arguments": '{"sql":"SELECT 1"}'},
     }
     first = AssistantLoop._parse_tool_call(call)

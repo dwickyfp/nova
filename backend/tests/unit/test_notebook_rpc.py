@@ -82,7 +82,7 @@ def statements(monkeypatch):
     return ran
 
 
-async def test_a_nova_append_runs_as_the_user_with_escaped_values(caller, statements):
+async def test_a_lakespace_append_runs_as_the_user_with_escaped_values(caller, statements):
     files = _sandbox(
         {"op": "write", "mode": "append",
          "target": {"catalog": "default_catalog", "schema": "sales", "table": "t"}},
@@ -98,7 +98,7 @@ async def test_a_nova_append_runs_as_the_user_with_escaped_values(caller, statem
     assert "'it''s'" in sql and "\\\\" in sql  # quote doubled, backslash escaped
 
 
-async def test_a_nova_merge_refuses_duplicate_keys_before_running(caller, statements):
+async def test_a_lakespace_merge_refuses_duplicate_keys_before_running(caller, statements):
     files = _sandbox(
         {"op": "merge", "on": ["id"],
          "target": {"catalog": "default_catalog", "schema": "s", "table": "t"}},
@@ -109,7 +109,7 @@ async def test_a_nova_merge_refuses_duplicate_keys_before_running(caller, statem
     assert statements == []
 
 
-async def test_a_nova_merge_uses_novas_merge(caller, statements):
+async def test_a_lakespace_merge_uses_lakespaces_merge(caller, statements):
     files = _sandbox(
         {"op": "merge", "on": ["ID"],
          "target": {"catalog": "default_catalog", "schema": "s", "table": "t"}},

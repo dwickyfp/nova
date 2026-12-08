@@ -23,7 +23,7 @@ async def test_lookup_queries_the_source_as_the_caller(monkeypatch):
 
     async def version(_name, _version, user):
         return {
-            "relation_name": "`_NOVA_FEATURES`.`FV_abc_V1`",
+            "relation_name": "`_LAKESPACE_FEATURES`.`FV_abc_V1`",
             "definition": {
                 "source_relation": "sales.orders",
                 "feature_columns": ["orders_7d"],

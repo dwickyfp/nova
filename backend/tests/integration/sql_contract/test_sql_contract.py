@@ -89,7 +89,7 @@ async def test_error_contract(app, analyst_token) -> None:
     assert not deviations, "\n" + "\n".join(deviations)
 
 
-async def test_session_time_zone_is_novas_pinned_zone(app, analyst_token) -> None:
+async def test_session_time_zone_is_lakespaces_pinned_zone(app, analyst_token) -> None:
     """Every caller session runs in the zone LakeSpace pins, not the engine default.
 
     The temporal contracts above read naive DATETIME values in that zone.

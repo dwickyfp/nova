@@ -217,6 +217,17 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   kernel tests in the notebook runtime image cover both names. Open: the dev
   profile's default bucket keeps the earlier name; prod-local has not been
   upgraded.
+- R8a: the names the backend's tests own lose nova and neva
+  (`scripts/rebrand/r8a-backend-tests.py`): 14 test modules move
+  (`test_lakespace_gateway_e2e.py` and the rest, with CI and the architecture
+  docs that cite them), and test functions, fixtures, helpers and test data
+  follow. A name the tests share with the application, the engine, Docker or
+  the frontend, or one the code builds from a prefix (`nova_q{i}`,
+  `__nova_`), moves with its owner in R8b to R8f; service principals follow
+  the application's `nova_*` convention (R8b); the metadata store's tables
+  are R8f; StarRocks names stay until W5 B2; ticket IDs stay. The guard's
+  phase R8a blocks `test_nova_*` names under `backend/tests`. Backend unit and
+  eval suites pass locally; integration suites run in CI.
 
 ## Implementation order from this checkpoint
 

@@ -148,7 +148,7 @@ class TestStatusContractIsUnchanged:
 class TestHandlerStaysOnTheSanitizingBoundary:
     """Guards against the response class being swapped back to ``JSONResponse``."""
 
-    def test_base_nova_exception_is_sanitized_too(self, error_client):
+    def test_base_lakespace_exception_is_sanitized_too(self, error_client):
         """The class of bug, not just ``StarRocksError``."""
 
         app = FastAPI()

@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(
 
 async def test_entity_create_read_deprecate_with_caller_source_probe():
     suffix = uuid4().hex[:12]
-    table = f"NOVA_SYSTEM.NOVA_ENTITY_TEST_{suffix}"
+    table = f"NOVA_SYSTEM.LAKESPACE_ENTITY_TEST_{suffix}"
     name = f"entity_test_{suffix}"
     user = {
         "username": settings.STARROCKS_ROOT_USER,

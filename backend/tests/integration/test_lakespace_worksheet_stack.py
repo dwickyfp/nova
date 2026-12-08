@@ -28,8 +28,8 @@ from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayClient
 from app.sql_frontend.engine.lakespace import LakeSpaceEngine
 
-from .test_nova_dataset_inspection import catalog_config
-from .test_nova_gateway_e2e import KEY, running_gateway
+from .test_lakespace_dataset_inspection import catalog_config
+from .test_lakespace_gateway_e2e import KEY, running_gateway
 
 pytestmark = pytest.mark.gateway
 

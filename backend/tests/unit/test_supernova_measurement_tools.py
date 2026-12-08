@@ -9,7 +9,7 @@ from tests.benchmark.fk_schemas import load
 from tests.benchmark.supernova_ontology import judge_challenge
 
 
-def test_identifiers_nova_refuses_are_rewritten_the_same_way_everywhere():
+def test_identifiers_lakespace_refuses_are_rewritten_the_same_way_everywhere():
     assert load.identifier("Order Details") == "Order_Details"
     assert load.identifier("Free Meal Count (K-12)") == "Free_Meal_Count__K_12_"
     assert load.identifier("2nd") == "c_2nd"

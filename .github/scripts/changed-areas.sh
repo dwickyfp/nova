@@ -45,7 +45,7 @@ while IFS= read -r f; do
     backend/app/modules/viz/dataset_service.py | backend/app/proxy/* \
       | backend/app/modules/streams/gateway.py \
       | backend/app/sql_frontend/engine/* \
-      | backend/tests/integration/test_nova_dataset_inspection.py \
+      | backend/tests/integration/test_lakespace_dataset_inspection.py \
       | backend/tests/integration/test_mysql_gateway_transactions.py \
       | backend/tests/integration/*_stack.py)
       backend=true engine_stack=true ;;

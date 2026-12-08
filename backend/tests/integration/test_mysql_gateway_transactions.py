@@ -26,8 +26,8 @@ from app.sql_frontend.engine import selection
 from app.sql_frontend.engine.gateway import GatewayFailure, GatewaySessionExpired
 from tests.unit.test_proxy_engine_login import _certificate
 
-from .test_nova_dataset_inspection import RecordingNovaEngine
-from .test_nova_gateway_e2e import KEY, running_gateway
+from .test_lakespace_dataset_inspection import RecordingLakeSpaceEngine
+from .test_lakespace_gateway_e2e import KEY, running_gateway
 
 pytestmark = pytest.mark.gateway
 
@@ -126,7 +126,7 @@ def lake(tmp_path, monkeypatch):
         ],
     }
     with running_gateway(config, tmp_path, tmp_path / "gateway.log") as address:
-        engine = RecordingNovaEngine(f"grpc://{address}")
+        engine = RecordingLakeSpaceEngine(f"grpc://{address}")
         monkeypatch.setattr(selection, "_ENGINE", engine)
         realm = {"Polaris-Realm": values["LAKESPACE_POLARIS_REALM"]}
         with httpx.Client(base_url=uri + "/", headers=realm) as rest:

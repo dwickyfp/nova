@@ -42,7 +42,7 @@ LOCATOR = previews.Locator(thread_id="notebook:nb-1", message_id="e1", content_i
 TABLE = {"schema": [{"name": "region"}], "rows": [["Jakarta"]], "origin": "local_duckdb"}
 
 
-async def test_a_checked_nova_query_can_be_added(monkeypatch):
+async def test_a_checked_lakespace_query_can_be_added(monkeypatch):
     _setup(monkeypatch, table={**TABLE, "nova_sql": "SELECT region FROM default_catalog.s.t"})
     resolved = await previews._resolve_notebook(LOCATOR, USER)
     assert resolved.sql == "SELECT region FROM default_catalog.s.t"
@@ -89,7 +89,7 @@ def nova(monkeypatch):
     return ran, answer
 
 
-async def test_the_worker_keeps_a_candidate_only_when_nova_accepts_it(nova):
+async def test_the_worker_keeps_a_candidate_only_when_lakespace_accepts_it(nova):
     ran, answer = nova
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
     job = {"session_id": "s1", "source": "SELECT 1", "engine": None}
@@ -101,7 +101,7 @@ async def test_the_worker_keeps_a_candidate_only_when_nova_accepts_it(nova):
     assert await worker._nova_sql(job, {}, {}) is None
 
 
-async def test_an_old_nova_engine_cell_keeps_its_source(nova):
+async def test_an_old_lakespace_engine_cell_keeps_its_source(nova):
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
     job = {"session_id": "s1", "source": "SELECT 1;", "engine": "nova"}
     assert await worker._nova_sql(job, {}, {"origin": "nova"}) == "SELECT 1"

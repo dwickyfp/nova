@@ -38,7 +38,7 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F401
 
 from . import policy_store_seed as seed
-from .test_nova_gateway_e2e import KEY, running_gateway
+from .test_lakespace_gateway_e2e import KEY, running_gateway
 from .test_users_lakespace_privileges_stack import _config
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]

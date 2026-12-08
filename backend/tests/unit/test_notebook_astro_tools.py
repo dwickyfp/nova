@@ -53,7 +53,7 @@ async def test_python_that_does_not_parse_is_sent_back():
     assert not outcome.ok and outcome.recoverable and "parse" in outcome.error
 
 
-async def test_sql_over_nova_catalogs_and_a_title_go_to_the_page():
+async def test_sql_over_lakespace_catalogs_and_a_title_go_to_the_page():
     outcome = await invoke_client_capability_tool.run(
         _propose(kind="sql", title="Orders by region",
                  source="SELECT region, count(*) FROM pg_shop.public.orders GROUP BY 1"),

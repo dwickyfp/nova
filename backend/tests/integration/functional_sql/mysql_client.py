@@ -12,16 +12,21 @@ async def compatibility_cases(target: Target, database: str, stages: list[dict])
     checks = [
         ("literal", "SELECT 42;", "42", None),
         ("unicode_null", "SELECT 'Jakarta 🐘',NULL;", "Jakarta 🐘\tNULL", None),
-        ("session_script", "SET @nova_cli='saved'; SELECT @nova_cli; SELECT 2;", "saved\n2", None),
+        (
+            "session_script",
+            "SET @lakespace_cli='saved'; SELECT @lakespace_cli; SELECT 2;",
+            "saved\n2",
+            None,
+        ),
         (
             "variable_expression",
-            "SET @nova_cli=1; SET @nova_cli=@nova_cli+1; SELECT @nova_cli;",
+            "SET @lakespace_cli=1; SET @lakespace_cli=@lakespace_cli+1; SELECT @lakespace_cli;",
             "2",
             None,
         ),
         (
             "variable_snapshot",
-            "SET @nova_cli=rand(); SELECT @nova_cli=@nova_cli;",
+            "SET @lakespace_cli=rand(); SELECT @lakespace_cli=@lakespace_cli;",
             "1",
             None,
         ),

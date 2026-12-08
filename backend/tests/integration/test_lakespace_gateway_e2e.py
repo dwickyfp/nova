@@ -364,7 +364,7 @@ async def _run(user: dict, sql: str, **extra):
         )
 
 
-async def test_studio_runs_the_first_select_on_nova(nova, audited) -> None:
+async def test_studio_runs_the_first_select_on_lakespace(nova, audited) -> None:
     result = await _run(
         _studio_user(), "SELECT name, salary FROM nova.public.emp ORDER BY name"
     )
@@ -380,7 +380,7 @@ async def test_studio_runs_the_first_select_on_nova(nova, audited) -> None:
     assert success and event.engine_query_ids == tuple(result.engine_query_ids)
 
 
-async def test_dataviz_reads_through_one_held_session_on_nova(nova, audited) -> None:
+async def test_dataviz_reads_through_one_held_session_on_lakespace(nova, audited) -> None:
     from app.modules.viz.dataset_service import held_engine_session
 
     user = _studio_user()
@@ -537,7 +537,7 @@ async def _run_script(user: dict, sql: str, **extra):
         )
 
 
-async def test_a_worksheet_script_runs_each_statement_on_nova(nova, audited) -> None:
+async def test_a_worksheet_script_runs_each_statement_on_lakespace(nova, audited) -> None:
     results = await _run_script(
         _studio_user(),
         "SELECT count(*) AS n FROM nova.public.emp;\n"
@@ -563,7 +563,7 @@ async def test_a_worksheet_session_statement_is_refused_before_anything_runs(
     assert [success for _, _, success in audited] == [False]
 
 
-async def test_worksheet_state_left_from_starrocks_does_not_break_a_nova_run(
+async def test_worksheet_state_left_from_starrocks_does_not_break_a_lakespace_run(
     nova, audited, monkeypatch
 ) -> None:
     """Redis sessions outlive a restart that switches the engine. A worksheet
@@ -949,7 +949,9 @@ async def test_a_feature_view_build_reaches_the_owner_check_and_is_audited(
     assert "eyJ" not in gateway_audit.read_text()
 
 
-async def test_owner_work_without_a_recorded_role_and_reference_is_refused_on_nova(nova) -> None:
+async def test_owner_work_without_a_recorded_role_and_reference_is_refused_on_lakespace(
+    nova,
+) -> None:
     from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
     # Autopilot, automations and delegation record neither yet (W5 R7).
@@ -1370,7 +1372,7 @@ async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
         )
 
 
-async def test_routine_load_is_refused_as_retired_on_nova(nova, audited) -> None:
+async def test_routine_load_is_refused_as_retired_on_lakespace(nova, audited) -> None:
     """W5 R8: routine load is retired. The gateway refuses the statement at
     parsing, and the worksheet names the retirement and what to use."""
     from app.modules.query.native import ROUTINE_LOAD_RETIRED as RETIRED

@@ -332,7 +332,7 @@ logs in with the service account, activates and confirms its role, and
 impersonates the owner with `EXECUTE AS`. `adopt_authenticated` is refused
 until the W5 cutover. No product setting
 selects `LakeSpaceEngine`: the W2 end-to-end test
-(`backend/tests/integration/test_nova_gateway_e2e.py`) sets it inside the
+(`backend/tests/integration/test_lakespace_gateway_e2e.py`) sets it inside the
 test and runs Studio's and Dataviz's query path against the `lakespace-gateway`
 binary.
 A password sign-in against the LakeSpace user store reaches the same signer:

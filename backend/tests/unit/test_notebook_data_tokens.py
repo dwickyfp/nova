@@ -155,7 +155,7 @@ def _notebook(database: str | None = None) -> ProxyQueryExecutor:
     return ProxyQueryExecutor(session)
 
 
-async def test_a_notebook_writes_to_nova_as_the_user(engine):
+async def test_a_notebook_writes_to_lakespace_as_the_user(engine):
     service, _ = engine
     written = await _notebook().execute(
         "DELETE FROM sales.t WHERE id = 1", username="alice", connection=object()

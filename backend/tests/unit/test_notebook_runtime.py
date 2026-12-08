@@ -298,7 +298,7 @@ async def started(env) -> state.RuntimeState:
 
 
 @starrocks_path
-async def test_start_is_idempotent_and_reaches_ready_with_nova_attached(env):
+async def test_start_is_idempotent_and_reaches_ready_with_lakespace_attached(env):
     first = await env["service"].start(env["user"], "nb-1")
     second = await env["service"].start(env["user"], "nb-1")
     assert first["runtime"]["runtime_id"] == second["runtime"]["runtime_id"]
@@ -491,7 +491,7 @@ async def test_a_stalled_trusted_call_does_not_wedge_the_runtime(env, monkeypatc
     assert await state.active_runtime(CH) is None
 
 
-async def test_a_kernel_that_died_is_restarted_with_nova_bootstrapped(env):
+async def test_a_kernel_that_died_is_restarted_with_lakespace_bootstrapped(env):
     await started(env)
     env["document"].cells[1].source = "oom"
     await env["service"].run(env["user"], "nb-1", mode="cell", cell_id="c1",
@@ -518,7 +518,7 @@ async def test_cells_queued_before_a_restart_do_not_run_after_it(env):
 
 
 @starrocks_path
-async def test_stop_kills_the_sandbox_and_revokes_nova_access(env):
+async def test_stop_kills_the_sandbox_and_revokes_lakespace_access(env):
     runtime = await started(env)
     assert await env["redis"].keys("lakespace:nb:token:*")
     await env["service"].stop(env["user"], "nb-1")

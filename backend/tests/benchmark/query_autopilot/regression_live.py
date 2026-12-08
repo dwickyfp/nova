@@ -114,7 +114,7 @@ def regression_case(contention: dict) -> dict:
         if natural
         else "NOT_RUN",
         "clock_method": "three 40-sample complete history windows and two 30-sample recent windows",
-        "history_written_to_nova": bool(contention.get("durable_pipeline")),
+        "history_written_to_lakespace": bool(contention.get("durable_pipeline")),
         "absolute_slow_expected": absolute_slow_expected,
         "baseline": asdict(baseline),
         "findings": serialize_findings(findings),

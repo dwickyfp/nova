@@ -1,4 +1,4 @@
-"""The ``nova_bench`` Semantic View used by the Studio accuracy benchmark.
+"""The ``lakespace_bench`` Semantic View used by the Studio accuracy benchmark.
 
 Built as an Ossie document (the same format a user publishes) and parsed with
 LakeSpace's own parser, so the benchmark exercises the production path. Synonyms
@@ -82,7 +82,7 @@ def _metric(
 def bench_definition(database: str = DATABASE) -> dict[str, Any]:
     return {
         "version": "0.1.1",
-        "name": "nova_bench",
+        "name": "lakespace_bench",
         "description": "Benchmark commerce model: orders, customers, products, marketing.",
         "datasets": [
             {
