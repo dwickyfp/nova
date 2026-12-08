@@ -1368,7 +1368,7 @@ async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
 async def test_routine_load_is_refused_as_retired_on_nova(nova, audited) -> None:
     """W5 R8: routine load is retired. The gateway refuses the statement at
     parsing, and the worksheet names the retirement and what to use."""
-    from app.modules.routine_load.service import RETIRED
+    from app.modules.query.native import ROUTINE_LOAD_RETIRED as RETIRED
 
     results = await _run_script(
         _studio_user(),

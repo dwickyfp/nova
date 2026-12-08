@@ -27,7 +27,6 @@ import {
   createForeignCatalog,
   createInternalCatalog,
   deleteConnection,
-  setConnectionRoles,
   setConnectionCredentials,
   setConnectionWriteCredentials,
   clearConnectionWriteCredentials,
@@ -439,9 +438,7 @@ export function AddConnectionDialog({
             />
           </div>
           <p className='rounded-xl bg-subtle px-3 py-2.5 type-caption text-ink-secondary'>
-            {source.catalog
-              ? 'Use an account that can only read. Access to each table is still decided by the access policies of the person querying it.'
-              : 'After adding it, choose the roles that may load from it. Loads still need write access to their table.'}
+            Use an account that can only read. Access to each table is still decided by the access policies of the person querying it.
           </p>
         </div>
         )}
@@ -898,82 +895,5 @@ export function DropConnectionDialog({
       isLoading={submitting}
       handleConfirm={handleDrop}
     />
-  )
-}
-
-// ── Roles that may load from a Kafka connection ──────────────────────────
-
-/** Replace the roles allowed to create routine loads from a Kafka connection. */
-export function ConnectionRolesDialog({
-  connection,
-  onOpenChange,
-  onSaved,
-}: {
-  connection: ConnectionSummary | null
-  onOpenChange: (open: boolean) => void
-  onSaved?: () => void
-}) {
-  const [roles, setRoles] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    setRoles((connection?.roles ?? []).join(', '))
-  }, [connection])
-
-  const handleSave = async () => {
-    if (!connection) return
-    setSubmitting(true)
-    try {
-      const list = roles
-        .split(',')
-        .map((role) => role.trim())
-        .filter(Boolean)
-      await setConnectionRoles(connection.name, list)
-      toast.success(`Roles for "${connection.name}" saved`)
-      onOpenChange(false)
-      onSaved?.()
-    } catch (err) {
-      toast.error(errorMessage(err, 'Could not save the roles'))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <Dialog open={!!connection} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-lg'>
-        <DialogHeader>
-          <DialogTitle>Roles that can load</DialogTitle>
-          <DialogDescription>
-            People acting in these roles can create routine loads from{' '}
-            {connection?.name ?? 'this connection'}. Removing a role pauses its running
-            loads within about a minute.
-          </DialogDescription>
-        </DialogHeader>
-        <div className='space-y-1.5 py-2'>
-          <Label htmlFor='connection-roles'>Roles</Label>
-          <Input
-            id='connection-roles'
-            value={roles}
-            onChange={(e) => setRoles(e.target.value)}
-            placeholder='marketing, finance'
-            autoComplete='off'
-            spellCheck={false}
-          />
-          <p className='type-caption text-muted-foreground'>
-            Separate roles with commas. Security admins can always load.
-          </p>
-        </div>
-        <DialogFooter>
-          <Button variant='ghost' onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={handleSave} disabled={submitting}>
-            {submitting ? <Loader2 className='animate-spin' /> : null}
-            Save roles
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }

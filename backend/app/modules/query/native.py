@@ -87,15 +87,20 @@ def _failure(sql: str, message: str, code: str, item: AnalyzedStatement | None =
     return result
 
 
+#: Why the gateway refuses a routine load statement: pipes load files instead.
+ROUTINE_LOAD_RETIRED = (
+    "Routine load is retired on the LakeSpace engine. Load files from a stage "
+    "with COPY INTO, or create a pipe to load new files as they arrive"
+)
+
+
 def retired_syntax(error: AnalysisError) -> str | None:
     """The app's message for syntax the gateway refuses because it is retired
     on LakeSpace (W5 R8: routine load), from the grammar words the gateway
     names; ``None`` for any other refusal."""
     command = error.worksheet_command or ""
     if "ROUTINE LOAD" in command:
-        from app.modules.routine_load.service import RETIRED
-
-        return RETIRED
+        return ROUTINE_LOAD_RETIRED
     return None
 
 

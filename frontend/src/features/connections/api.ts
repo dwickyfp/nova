@@ -20,8 +20,6 @@ export type ConnectionSummary = {
   owner: string | null
   comment: string | null
   catalogs: string[]
-  /** Kafka connections: the roles that may create routine loads from it. */
-  roles?: string[]
   created_at: string | null
   updated_at: string | null
 }
@@ -45,7 +43,7 @@ export type CreateConnectionInput = {
 } & (
   | { credentials: ConnectionCredentials; secret_ref?: undefined }
   | { secret_ref: string; credentials?: undefined }
-  /** A source that needs no credential, such as a PLAINTEXT Kafka cluster. */
+  /** A source whose address needs no credential. */
   | { credentials?: undefined; secret_ref?: undefined }
 )
 
@@ -86,11 +84,6 @@ export function clearConnectionWriteCredentials(name: string) {
 
 /** Source types LakeSpace can write to from notebooks. */
 export const WRITABLE_TYPES = new Set(['postgres', 'snowflake'])
-
-/** The roles that may create routine loads from a Kafka connection (replaces the list). */
-export function setConnectionRoles(name: string, roles: string[]) {
-  return api.put<ConnectionSummary>(`${BASE}/${encodeURIComponent(name)}/roles`, { roles })
-}
 
 export function deleteConnection(name: string) {
   return api.delete<{ success: boolean; message: string }>(

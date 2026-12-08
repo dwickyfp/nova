@@ -139,7 +139,7 @@ jobs:
               tests/integration/test_metadata_process.py
               tests/integration/test_metadata_query_autopilot.py
               tests/integration/test_metadata_retained_legacy.py
-              tests/integration/test_metadata_routine_loads.py
+              tests/integration/test_metadata_retire_routine_load.py
               tests/integration/test_metadata_task_failure_notifications.py
               tests/integration/test_metadata_viz.py
               tests/integration/test_metadata_viz_widget_count.py

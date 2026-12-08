@@ -5,7 +5,6 @@ import type { ConnectionSummary } from './api'
 import {
   AddCatalogDialog,
   AddConnectionDialog,
-  ConnectionRolesDialog,
   DropConnectionDialog,
 } from './connection-dialogs'
 
@@ -14,13 +13,11 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const createConnection = vi.fn()
 const createForeignCatalog = vi.fn()
 const createInternalCatalog = vi.fn()
-const setConnectionRoles = vi.fn()
 vi.mock('./api', async (original) => ({
   ...(await original<typeof import('./api')>()),
   createConnection: (...args: unknown[]) => createConnection(...args),
   createForeignCatalog: (...args: unknown[]) => createForeignCatalog(...args),
   createInternalCatalog: (...args: unknown[]) => createInternalCatalog(...args),
-  setConnectionRoles: (...args: unknown[]) => setConnectionRoles(...args),
 }))
 
 const connection = (overrides: Partial<ConnectionSummary> = {}): ConnectionSummary => ({
@@ -40,7 +37,6 @@ beforeEach(() => {
   createConnection.mockReset()
   createForeignCatalog.mockReset()
   createInternalCatalog.mockReset()
-  setConnectionRoles.mockReset()
 })
 
 describe('AddConnectionDialog', () => {
@@ -88,10 +84,12 @@ describe('AddConnectionDialog', () => {
 
   it('offers exactly the supported sources', async () => {
     await render(<AddConnectionDialog open onOpenChange={() => {}} />)
-    for (const label of ['StarRocks', 'PostgreSQL', 'Snowflake', 'Iceberg', 'Kafka']) {
+    for (const label of ['StarRocks', 'PostgreSQL', 'Snowflake', 'Iceberg']) {
       await expect.element(page.getByRole('radio', { name: label })).toBeVisible()
     }
-    await expect.element(page.getByRole('radio', { name: 'MySQL' })).not.toBeInTheDocument()
+    for (const label of ['MySQL', 'Kafka']) {
+      await expect.element(page.getByRole('radio', { name: label })).not.toBeInTheDocument()
+    }
   })
 
   it('asks Iceberg for the catalog URI, storage settings and a storage key', async () => {
@@ -116,45 +114,6 @@ describe('AddConnectionDialog', () => {
       comment: undefined,
       credentials: { username: 'AKIA', password: 'secret' },
     })
-  })
-
-  it('adds a Kafka cluster without credentials unless it signs in with SASL', async () => {
-    createConnection.mockResolvedValue(connection({ connector_type: 'kafka' }))
-    await render(<AddConnectionDialog open onOpenChange={() => {}} />)
-    await page.getByRole('radio', { name: 'Kafka' }).click()
-    await page.getByRole('button', { name: 'Continue' }).click()
-    await page.getByLabelText('Name', { exact: true }).fill('events_kafka')
-    await page.getByLabelText('Brokers').fill('kafka-1:9092, kafka-2:9092')
-    await expect.element(page.getByLabelText('SASL username')).not.toBeInTheDocument()
-    await expect
-      .element(page.getByLabelText('SASL mechanism'))
-      .not.toBeInTheDocument()
-    await page.getByRole('button', { name: 'Add connection' }).click()
-    expect(createConnection).toHaveBeenCalledWith({
-      name: 'events_kafka',
-      connector_type: 'kafka',
-      endpoint: 'kafka-1:9092,kafka-2:9092',
-      comment: undefined,
-    })
-  })
-
-  it('needs the SASL username and password for a SASL Kafka cluster', async () => {
-    createConnection.mockResolvedValue(connection({ connector_type: 'kafka' }))
-    await render(<AddConnectionDialog open onOpenChange={() => {}} />)
-    await page.getByRole('radio', { name: 'Kafka' }).click()
-    await page.getByRole('button', { name: 'Continue' }).click()
-    await page.getByLabelText('Name', { exact: true }).fill('secure_kafka')
-    await page.getByLabelText('Brokers').fill('b1:9093')
-    await page.getByLabelText('Security protocol').click()
-    await page.getByRole('option', { name: 'SASL_SSL' }).click()
-    await expect.element(page.getByRole('button', { name: 'Add connection' })).toBeDisabled()
-    await page.getByLabelText('SASL username').fill('loader')
-    await page.getByLabelText('SASL password').fill('pw')
-    await page.getByRole('button', { name: 'Add connection' }).click()
-    expect(createConnection).toHaveBeenCalledWith(expect.objectContaining({
-      endpoint: 'b1:9093?security_protocol=SASL_SSL&sasl_mechanism=PLAIN',
-      credentials: { username: 'loader', password: 'pw' },
-    }))
   })
 
   it('opens on details for a source picked beforehand and goes back to the type', async () => {
@@ -284,8 +243,8 @@ describe('AddCatalogDialog', () => {
   })
 })
 
-describe('Kafka connections', () => {
-  it('are never offered as a catalog source', async () => {
+describe('A Kafka connection left from before', () => {
+  it('is never offered as a catalog source', async () => {
     await render(
       <AddCatalogDialog
         open
@@ -295,24 +254,6 @@ describe('Kafka connections', () => {
     )
     await expect.element(page.getByRole('radio', { name: 'Iceberg' })).toBeVisible()
     await expect.element(page.getByRole('radio', { name: 'Kafka' })).not.toBeInTheDocument()
-  })
-
-  it('save the roles that may load from them', async () => {
-    setConnectionRoles.mockResolvedValue(connection({ connector_type: 'kafka', roles: ['marketing'] }))
-    const onSaved = vi.fn()
-    await render(
-      <ConnectionRolesDialog
-        connection={connection({ name: 'events_kafka', connector_type: 'kafka', roles: ['finance'] })}
-        onOpenChange={() => {}}
-        onSaved={onSaved}
-      />
-    )
-    const roles = page.getByLabelText('Roles', { exact: true })
-    await expect.element(roles).toHaveValue('finance')
-    await roles.fill('marketing, finance ,')
-    await page.getByRole('button', { name: 'Save roles' }).click()
-    expect(setConnectionRoles).toHaveBeenCalledWith('events_kafka', ['marketing', 'finance'])
-    expect(onSaved).toHaveBeenCalled()
   })
 })
 

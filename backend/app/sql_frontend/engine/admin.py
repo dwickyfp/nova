@@ -36,7 +36,7 @@ ADMIN_PURPOSES = frozenset({
     "catalog_metadata",        # descriptive catalog metadata, filtered for the caller elsewhere
     "engine_monitoring",       # cluster, query and load monitoring
     "access_administration",   # users, roles, grants and privileges
-    "object_lifecycle",        # routine loads, streams, tasks, functions
+    "object_lifecycle",        # streams, tasks, functions
     "query_administration",    # system statements issued by the query owner
     "ai_functions",            # AI_* function setup
     "migration_target",        # schema migration into this engine

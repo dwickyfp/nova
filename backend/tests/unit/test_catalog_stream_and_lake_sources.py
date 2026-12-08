@@ -1,9 +1,8 @@
-"""The Iceberg REST and Kafka connection sources (added 2026-11-16).
+"""The Iceberg REST connection source (added 2026-11-16).
 
-Each is one ``CatalogSource`` subclass. Iceberg builds the engine's Iceberg
-REST catalog with the storage key pair; Kafka backs no catalog and gives
-Routine Load its broker list and SASL settings. Endpoints never carry a
-credential, and credential-bearing properties are refused.
+It is one ``CatalogSource`` subclass that builds the engine's Iceberg REST
+catalog with the storage key pair. Endpoints never carry a credential, and
+credential-bearing properties are refused.
 """
 
 from __future__ import annotations
@@ -151,57 +150,3 @@ async def test_iceberg_object_kinds_come_from_the_rest_service(monkeypatch):
     }
     assert any("/v1/main/namespaces/sales%20db/tables" in url for url in calls)
     assert all(SECRET not in url for url in calls)
-
-
-# ── Kafka ─────────────────────────────────────────────────────────────────
-
-
-def test_kafka_endpoint_lists_brokers_and_security_settings():
-    source = source_for("kafka")
-    plain = source.parse_endpoint("kafka-1:9092,kafka-2:9093,kafka-1:9092")
-    assert plain.host == "kafka-1:9092,kafka-2:9093" and plain.port == 9092
-    assert plain.options == {"security_protocol": "PLAINTEXT"}
-    assert not source.requires_credentials(plain)
-    sasl = source.parse_endpoint("b:9092?security_protocol=sasl_ssl&sasl_mechanism=scram-sha-512")
-    assert sasl.options == {"security_protocol": "SASL_SSL", "sasl_mechanism": "SCRAM-SHA-512"}
-    assert source.requires_credentials(sasl)
-    assert source.parse_endpoint("b?security_protocol=SASL_PLAINTEXT").options[
-        "sasl_mechanism"] == "PLAIN"
-    assert not source.provides_catalog
-
-
-@pytest.mark.parametrize(
-    "value",
-    ["user:pw@b:9092", "SASL_SSL://b:9092", "b:9092?sasl.password=x", "b:notaport",
-     "b:9092?security_protocol=KERBEROS", "b:9092?sasl_mechanism=PLAIN",
-     "b:9092?security_protocol=SASL_SSL&sasl_mechanism=GSSAPI", ",".join(["b:1"] * 2) + ",",
-     ",".join(f"b{i}:9092" for i in range(40)), ""],
-)
-def test_kafka_endpoint_refuses_credentials_and_bad_values(value):
-    with pytest.raises(CatalogError):
-        source_for("kafka").parse_endpoint(value)
-
-
-def test_kafka_routine_load_properties_carry_sasl_only_when_needed():
-    source = source_for("kafka")
-    plain = source.parse_endpoint("kafka:9092")
-    assert source.routine_load_properties(plain, None) == {"kafka_broker_list": "kafka:9092"}
-    ssl = source.parse_endpoint("kafka:9093?security_protocol=SSL")
-    assert source.routine_load_properties(ssl, None) == {
-        "kafka_broker_list": "kafka:9093", "property.security.protocol": "SSL",
-    }
-    sasl = source.parse_endpoint("kafka:9094?security_protocol=SASL_SSL&sasl_mechanism=PLAIN")
-    with pytest.raises(CatalogError, match="SASL credentials"):
-        source.routine_load_properties(sasl, None)
-    props = source.routine_load_properties(sasl, Credentials("loader", SECRET))
-    assert props["property.sasl.username"] == "loader"
-    assert props["property.sasl.password"] == SECRET
-    assert props["property.sasl.mechanism"] == "PLAIN"
-
-
-def test_kafka_connections_back_no_catalog():
-    source = source_for("kafka")
-    with pytest.raises(CatalogError, match="does not back a catalog"):
-        source.build_catalog_sql("k", source.parse_endpoint("kafka:9092"), KEYS)
-    with pytest.raises(CatalogError):
-        connector_for("kafka")

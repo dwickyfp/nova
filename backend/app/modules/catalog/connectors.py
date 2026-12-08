@@ -117,7 +117,7 @@ class JdbcConnector:
 _ALL: list[CatalogConnector] = [
     StarRocksNativeConnector(),
     *(JdbcConnector(source_type) for source_type, source in SOURCES.items()
-      if source.provides_catalog and source_type != "iceberg"),
+      if source_type != "iceberg"),
     # Iceberg and Hive catalogs made in raw SQL before Iceberg became a source
     # keep their metastore rules; one built from a connection uses the source's.
     LakehouseConnector("iceberg"),
@@ -139,7 +139,7 @@ def connector_for(catalog_type: str, *, connection_backed: bool = False) -> Cata
     """
     key = (catalog_type or "").strip().lower()
     source = SOURCES.get(key)
-    if connection_backed and source is not None and source.provides_catalog:
+    if connection_backed and source is not None:
         return JdbcConnector(key)
     connector = _CONNECTORS.get(key)
     if connector is None:

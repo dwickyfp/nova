@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils'
 
 /**
  * Kit pieces of the explorer object pages (explorer.mjs `insightsBar`, `spark`,
- * `itemRow`, kit `props`), shared by the stream, pipe, routine load and task
+ * `itemRow`, kit `props`), shared by the stream, pipe and task
  * pages (frames 04l–04o).
  */
 
