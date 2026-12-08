@@ -858,6 +858,14 @@ class GatewayClient:
         if tls_root_certs is not None:
             options["tls_root_certs"] = tls_root_certs
         self._flight = flight.FlightClient(location, **options)
+        # Sign-ins use a client of their own, one at a time. Arrow's
+        # ``authenticate`` replaces the client's auth handler, which every
+        # later call on that client reads from its own thread; replacing it
+        # while other threads call freed it under them and crashed the
+        # process (std::bad_alloc, signal 11). The client that serves
+        # statements never holds an auth handler.
+        self._sign_in = flight.FlightClient(location, **options)
+        self._sign_in_lock = threading.Lock()
         self._timeout = timeout_seconds
 
     def _options(self, headers: list[tuple[bytes, bytes]]) -> flight.FlightCallOptions:
@@ -877,8 +885,9 @@ class GatewayClient:
         name, value = authorization_header(assertion)
         handler = _HandshakeOnly()
         options = self._options([(name.encode(), value.encode())])
-        self._call(lambda: self._flight.authenticate(handler, options), signing_in=True)
-        bearer = self._recorder.latest.get("authorization") or []
+        with self._sign_in_lock:
+            self._call(lambda: self._sign_in.authenticate(handler, options), signing_in=True)
+            bearer = self._recorder.latest.get("authorization") or []
         token = _text(bearer[0]).removeprefix("Bearer ") if bearer else _text(handler.token)
         if not token:
             raise GatewaySignInRefused("The gateway opened no session")
@@ -897,4 +906,5 @@ class GatewayClient:
         return _text(results[0].body.to_pybytes()) if results else ""
 
     def close(self) -> None:
+        self._sign_in.close()
         self._flight.close()

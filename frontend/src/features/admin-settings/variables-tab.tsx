@@ -66,6 +66,10 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
     [globalQuery.data]
   )
   const isSession = scope === 'session'
+  // Why the engine reports no account values, when it cannot; nothing can
+  // then be saved for everyone either.
+  const accountNote = isSession ? globalQuery.data?.note : variablesQuery.data?.note
+  const accountOpen = !accountNote
 
   useEffect(() => {
     if (variablesQuery.error) {
@@ -117,8 +121,10 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
     <div className='flex flex-col gap-4'>
       {isSession ? (
         <Callout tone='info'>
-          Session values are what your queries start with, beside the global value. A value set
-          here does not carry over to your later queries; use Global for a lasting change.
+          Session values are what your queries start with.{' '}
+          {accountOpen
+            ? 'A value set here does not carry over to your later queries; use Global for a lasting change.'
+            : 'A value set here does not carry over to your later queries.'}
         </Callout>
       ) : null}
       <Toolbar>
@@ -152,12 +158,18 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
           <LakeEmpty
             icon={AlertCircle}
             title='Could not load variables'
-            description='The variables API did not respond. Check the connection and retry.'
+            description={variablesQuery.error?.message || 'The variables could not be read. Check the connection and retry.'}
             action={
               <Button variant='outline' onClick={() => void variablesQuery.refetch()}>
                 Retry
               </Button>
             }
+          />
+        ) : items.length === 0 && !term && view === 'all' && variablesQuery.data?.note ? (
+          <LakeEmpty
+            icon={SlidersHorizontal}
+            title={`No ${scope} values to show`}
+            description={variablesQuery.data.note}
           />
         ) : items.length === 0 ? (
           <LakeEmpty
@@ -282,7 +294,7 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
         )}
       </TableCard>
 
-      {isSession ? null : (
+      {isSession || !accountOpen ? null : (
         <p className='type-caption text-muted-foreground'>
           Global values affect every session on this engine.
         </p>
@@ -315,30 +327,32 @@ export function VariablesTab({ scope }: { scope: VariableScope }) {
                 className='type-mono'
               />
             </div>
-            <div className='flex flex-col gap-1.5'>
-              <span id='variable-apply-to' className='type-caption text-ink-secondary'>
-                Apply to
-              </span>
-              <RadioGroup
-                aria-labelledby='variable-apply-to'
-                value={applyTo}
-                onValueChange={(value) => setApplyTo(value as VariableScope)}
-                className='gap-2'
-              >
-                <OptionCard
-                  value='session'
-                  selected={applyTo === 'session'}
-                  title='My session'
-                  description='One connection only. Your later queries do not keep it.'
-                />
-                <OptionCard
-                  value='global'
-                  selected={applyTo === 'global'}
-                  title='Everyone'
-                  description='New sessions for every user. Open sessions keep their value.'
-                />
-              </RadioGroup>
-            </div>
+            {accountOpen ? (
+              <div className='flex flex-col gap-1.5'>
+                <span id='variable-apply-to' className='type-caption text-ink-secondary'>
+                  Apply to
+                </span>
+                <RadioGroup
+                  aria-labelledby='variable-apply-to'
+                  value={applyTo}
+                  onValueChange={(value) => setApplyTo(value as VariableScope)}
+                  className='gap-2'
+                >
+                  <OptionCard
+                    value='session'
+                    selected={applyTo === 'session'}
+                    title='My session'
+                    description='One connection only. Your later queries do not keep it.'
+                  />
+                  <OptionCard
+                    value='global'
+                    selected={applyTo === 'global'}
+                    title='Everyone'
+                    description='New sessions for every user. Open sessions keep their value.'
+                  />
+                </RadioGroup>
+              </div>
+            ) : null}
             {applyTo === 'global' ? (
               <Callout tone='warning'>
                 This changes the engine for every new session. The change is recorded in

@@ -1,11 +1,11 @@
-"""Variables & settings API router.
+"""Settings API router: the engine's parameters.
 
 Endpoints under ``/api/v1/variables``:
-  GET  /                  → browse ``SHOW [GLOBAL] VARIABLES`` (search + page)
-  POST /set               → ``SET [SESSION|GLOBAL] <name> = <value|DEFAULT>``
+  GET  /                  → the parameters of a scope (search + page)
+  POST /set               → ``ALTER SESSION SET|UNSET`` or ``ALTER ACCOUNT SET``
 
-``SET`` runs as the caller through the shared pipeline, so the engine's
-``GLOBAL`` privilege is the authority and the mutation is audited.
+A change runs as the caller through the shared pipeline, so the engine
+decides who may change the account and the change is audited.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ async def list_variables(
     response_class=SanitizingJSONResponse,
 )
 async def set_variable(body: VariableSetRequest, user: CurrentUser):
-    """``SET`` a session or global variable, or reset it to its default."""
+    """Set a session or account parameter, or unset a session one."""
     try:
         result = await variable_service.set_variable(body, **_caller(user))
     except VariableError as exc:

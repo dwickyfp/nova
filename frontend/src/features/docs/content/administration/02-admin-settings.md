@@ -1,70 +1,63 @@
 ---
 title: Admin settings
-description: Look up and change the query engine's variables, such as the query timeout, for the whole engine.
+description: Look up the query engine's parameters, such as the statement timeout and time zone, and change them for your session.
 ---
 
 ## What it is
 
-The query engine has hundreds of **variables**: named settings such as
-`query_timeout` (how many seconds a query may run before it is stopped). The
-**Admin Settings** page lists them and lets an administrator change them.
+The query engine has a few **parameters**: named settings your queries start
+with. The **Admin Settings** page lists them:
 
-There are two scopes:
-
-| Scope | Meaning |
+| Parameter | What it sets |
 | --- | --- |
-| **Session** | The values your queries start with. |
-| **Global** | The engine-wide values. Changing one affects every user's new queries. |
+| `TIMEZONE` | The time zone dates and times are shown in. |
+| `QUERY_TAG` | A label recorded with each query. |
+| `STATEMENT_TIMEOUT` | How long a statement may run, for example `30 SECONDS`. |
+| `DATE_OUTPUT_FORMAT` | How dates are written in results. |
+| `TIMESTAMP_OUTPUT_FORMAT` | How timestamps are written in results. |
+| `BINARY_OUTPUT_FORMAT` | How binary values are written: `HEX`, `BASE64` or `UTF8`. |
+
+A value can be set for the whole account, for one user, or for one session.
+A session uses its own value first, then the user's, then the account's.
+
+There are two tabs:
+
+| Tab | Meaning |
+| --- | --- |
+| **Session** | The value each parameter has in a session of yours: what your queries use. An empty value means none is set. |
+| **Global** | The account's values. The engine does not report them on their own yet, so this tab lists none and says so. |
 
 ## Before you start
 
 - Reading the lists works for any signed-in user.
-- Changing a global variable needs a role the engine allows to change global
-  settings, such as `ACCOUNTADMIN`.
 
-## Find a variable
+## Find a parameter
 
 1. In the sidebar, under **Admin**, click **Admin Settings**.
-2. Choose the **Session** or **Global** tab.
+2. Stay on the **Session** tab.
 3. Type part of the name in **Search variables**, for example `timeout`.
 
-Each row shows the **Variable**, the current **Value**, and the engine's
-**Default** when the engine reports one. On the **Session** tab the columns
-are **This session** and **Global**, so you can compare the two; a row whose
-values differ shows **Session only**. When the engine reports a default and
-the value differs from it, the row shows **Changed**. Click **Changed** above
-the table to list only those variables; **All** lists every one. Each choice
-shows how many variables it holds.
+Each row shows the parameter and the value your session has.
 
-## Change a global variable
+## Change a value for your session
 
-1. Find the variable on either tab.
-2. Click the **...** button at the end of its row, then **Edit value**. The
-   **Edit ...** window opens with the default under its name.
-3. Type the new **Value**.
-4. In **Apply to**, choose **Everyone**. The window warns that the change
-   applies to every new session and is recorded in Audit.
-5. Click **Save for everyone**. LakeSpace shows, for example, *query_timeout
-   updated*.
+1. Click the **...** button at the end of the parameter's row, then **Edit
+   value**.
+2. Type the new **Value**, for example `90 SECONDS` for `STATEMENT_TIMEOUT`,
+   `Europe/Berlin` for `TIMEZONE`, or `BASE64` for `BINARY_OUTPUT_FORMAT`.
+3. Click **Save for my session**. LakeSpace shows, for example,
+   *STATEMENT_TIMEOUT updated*.
 
-To return a changed variable to the engine default, click **Reset to default**
-in the window, or in the row's **...** menu. Leaving **Value** empty and saving
-does the same.
-
-The new value applies to queries that start after the change.
-
-> **Warning:** A global change affects everyone using this LakeSpace. Note the old
-> value before you change it.
+Leaving **Value** empty and saving removes your session's own value.
 
 ## Limits and errors
 
-- **Session changes do not carry over.** LakeSpace runs each statement on its own
-  connection, so a value set on the **Session** tab does not reach
-  your later queries, even though LakeSpace reports it as updated. Use this tab to
-  look values up, and use the **Global** tab when you need a
-  lasting change. In a worksheet, `SET query_timeout = ...` is refused for the
-  same reason; see [Add, change, and delete rows](/docs/sql/changing-data#limits-and-errors).
-- A name the engine does not know is refused, for example: *Unknown system
-  variable 'no_such_variable_docsqa', the most similar variables are ...*.
-- Many variables do not report a **Default**, so they show **—** there and
-  never show **Changed** or **Reset to default**.
+- **Session changes do not carry over.** LakeSpace opens a new session for
+  each request, so a value set here does not reach your later queries, even
+  though LakeSpace reports it as updated. In a worksheet,
+  `ALTER SESSION SET STATEMENT_TIMEOUT = 90 SECONDS` changes the value for
+  the statements that follow it in the same run.
+- A name that is not one of the parameters above is refused: *Unknown
+  parameter 'query_timeout': use one of TIMEZONE, QUERY_TAG, ...*.
+- A value of the wrong kind is refused before it reaches the engine, for
+  example *STATEMENT_TIMEOUT takes a duration such as 30 SECONDS*.

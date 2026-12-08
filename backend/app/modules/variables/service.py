@@ -1,22 +1,23 @@
-"""Variables & settings service — browse/search/paginate + ``SET`` validation.
+"""Settings service: the engine's parameters, read and set as the caller.
 
-Design constraints (roadmap #8, ``docs/22-variables-settings.md``):
+The LakeSpace engine has six parameters (grammar/ddl.md §8): ``TIMEZONE``,
+``QUERY_TAG``, ``STATEMENT_TIMEOUT``, ``DATE_OUTPUT_FORMAT``,
+``TIMESTAMP_OUTPUT_FORMAT`` and ``BINARY_OUTPUT_FORMAT``. Each resolves
+account, then user, then session.
 
-- **The engine is the source of truth.** Values are read back with
-  ``SHOW [GLOBAL] VARIABLES``; LakeSpace never caches or invents a default.
-- **RBAC is StarRocks-native.** ``SET GLOBAL`` runs on the caller's connection
-  through the shared ``QueryService`` pipeline, so the engine's ``GLOBAL``
-  privilege decides who may change a system variable and the mutation is
-  audited in ``NOVA_SYSTEM.AUDIT_LOG``.
-- **Search/paginate is LakeSpace-side.** The engine's ``SHOW VARIABLES`` returns the
-  full set (there is no OFFSET/LIMIT on it), so filtering and paging happen
-  over the engine's rows and never over a stored copy.
+- **The engine is the source of truth.** The Session tab reads each
+  parameter's value with ``DESCRIBE SESSION`` in the caller's own session;
+  LakeSpace never caches or invents a value.
+- **No statement reads the account level on its own.** ``DESCRIBE SESSION``
+  shows what a session resolves to, so the Global tab lists nothing and says
+  why, rather than failing.
+- **Writes run as the caller.** ``ALTER SESSION SET|UNSET`` and ``ALTER
+  ACCOUNT SET`` go through the shared ``QueryService`` pipeline, so the
+  engine decides who may change the account and the change is audited.
 
-Session-vs-global caveat: LakeSpace's request pipeline opens a connection per
-statement, so ``SET SESSION`` applies to that request's connection and is not
-carried into later requests. ``SET GLOBAL`` is what genuinely persists. The
-service returns the engine's current value for each scope and does not pretend
-a session SET survived.
+Each request opens its own session, so a session value applies to that
+request only and does not carry into later ones; the service says so rather
+than pretending it lasts.
 """
 
 from __future__ import annotations
@@ -30,35 +31,63 @@ from .schemas import VariableScope, VariableSetRequest
 
 log = logging.getLogger(__name__)
 
-_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
-#: A value that LakeSpace renders bare. Anything else is quoted as a string literal.
-_BARE_VALUE = re.compile(r"^-?[0-9]+(\.[0-9]+)?$|^(true|false)$|^NULL$", re.IGNORECASE)
+#: The engine's parameters and the kind of value each takes.
+PARAMETERS: dict[str, str] = {
+    "TIMEZONE": "string",
+    "QUERY_TAG": "string",
+    "STATEMENT_TIMEOUT": "duration",
+    "DATE_OUTPUT_FORMAT": "string",
+    "TIMESTAMP_OUTPUT_FORMAT": "string",
+    "BINARY_OUTPUT_FORMAT": "HEX|BASE64|UTF8",
+}
+
+#: Why the Global tab lists nothing.
+NO_ACCOUNT_READ = (
+    "The engine has no statement that reads the account's parameter values on "
+    "their own; the Session tab shows what your queries use."
+)
+
+_DURATION = re.compile(
+    r"^(\d+)\s*(SECONDS?|MINUTES?|HOURS?|DAYS?)$", re.IGNORECASE
+)
+
 
 class VariableError(ValueError):
     """A variable operation the service refused before or after the engine."""
 
 
-def _safe_name(name: str) -> str:
-    if not _NAME.match(name or ""):
-        raise VariableError(f"Invalid variable name: {name!r}")
-    return name
+def _parameter(name: str) -> str:
+    key = (name or "").upper()
+    if key not in PARAMETERS:
+        raise VariableError(
+            f"Unknown parameter {name!r}: use one of {', '.join(PARAMETERS)}"
+        )
+    return key
 
 
-def _render_value(value: str) -> str:
-    """Render a ``SET`` value safely: a bare numeric/bool/NULL or a quoted string.
+def _render_value(key: str, value: str) -> str:
+    """The value as the engine's literal for ``key``'s kind."""
+    kind = PARAMETERS[key]
+    text = value.strip()
+    if kind == "duration":
+        match = _DURATION.match(text)
+        if not match:
+            raise VariableError(f"{key} takes a duration such as 30 SECONDS")
+        return f"{match.group(1)} {match.group(2).upper()}"
+    if kind != "string":
+        word = text.upper()
+        if word not in kind.split("|"):
+            raise VariableError(f"{key} takes one of {kind.replace('|', ', ')}")
+        return word
+    return "'" + text.replace("'", "''") + "'"
 
-    The value has already passed the schema's character allow-list, so it can
-    never contain a quote or semicolon; this second step decides whether it is
-    a number-like token or a string literal.
-    """
-    if _BARE_VALUE.match(value):
-        return value
-    escaped = value.replace("\\", "\\\\").replace("'", "''")
-    return f"'{escaped}'"
 
-
-def _value_to_str(value: object) -> str:
-    return "" if value is None else str(value)
+def _shown(value: object) -> str:
+    """A ``DESCRIBE SESSION`` value as written: a string loses its quotes."""
+    text = "" if value is None else str(value)
+    if len(text) >= 2 and text[0] == text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    return text
 
 
 class VariableService:
@@ -116,14 +145,18 @@ class VariableService:
         session_id: str | None,
         role: str | None = None,
     ) -> dict:
-        """Browse ``SHOW [GLOBAL] VARIABLES`` with search + pagination.
+        """The engine's parameters for ``scope``, searched and paged here.
 
-        Filtering and paging are applied to the engine's rows; the total is the
-        count of matching rows, so the UI can page without a second shape.
+        Session: every parameter with the value ``DESCRIBE SESSION`` reports
+        (empty when none is set). Global: nothing, with the reason.
         """
-        statement = "SHOW GLOBAL VARIABLES" if scope is VariableScope.GLOBAL else "SHOW VARIABLES"
+        if scope is VariableScope.GLOBAL:
+            return {
+                "variables": [], "count": 0, "total": 0, "limit": limit,
+                "offset": offset, "note": NO_ACCOUNT_READ,
+            }
         result = await self._query(
-            statement,
+            "DESCRIBE SESSION",
             username=username,
             encrypted_password=encrypted_password,
             session_id=session_id,
@@ -141,6 +174,7 @@ class VariableService:
             "total": total,
             "limit": limit,
             "offset": offset,
+            "note": None,
         }
 
     async def set_variable(
@@ -152,17 +186,23 @@ class VariableService:
         session_id: str | None,
         role: str | None = None,
     ) -> dict:
-        """``SET [SESSION|GLOBAL] <name> = <value>`` (or ``= DEFAULT``)."""
-        name = _safe_name(request.name)
-        prefix = "GLOBAL " if request.scope is VariableScope.GLOBAL else "SESSION "
+        """``ALTER SESSION SET|UNSET`` or ``ALTER ACCOUNT SET`` one parameter."""
+        key = _parameter(request.name)
+        target = "ACCOUNT" if request.scope is VariableScope.GLOBAL else "SESSION"
         if request.reset:
-            rendered = "DEFAULT"
+            if target == "ACCOUNT":
+                raise VariableError(
+                    "The engine has no statement that unsets an account parameter; "
+                    "set the value you want instead"
+                )
+            statement, rendered = f"ALTER SESSION UNSET {key}", None
         else:
             if request.value is None:
                 raise VariableError("A value is required unless reset is true")
-            rendered = _render_value(request.value)
+            rendered = _render_value(key, request.value)
+            statement = f"ALTER {target} SET {key} = {rendered}"
         await self._run(
-            f"SET {prefix}{name} = {rendered}",
+            statement,
             username=username,
             encrypted_password=encrypted_password,
             session_id=session_id,
@@ -170,44 +210,30 @@ class VariableService:
         )
         return {
             "success": True,
-            "name": name,
+            "name": key,
             "scope": request.scope,
-            "value": None if request.reset else rendered,
-            "message": f"{name} {'reset to default' if request.reset else 'updated'}",
+            "value": rendered,
+            "message": f"{key} {'reset' if request.reset else 'updated'}",
         }
 
     @staticmethod
     def _rows_to_items(result, *, scope: VariableScope | None = None) -> list[dict]:
-        """Normalize ``SHOW VARIABLES`` rows to ``{name, value, default}``.
+        """Every parameter, with its value from the ``DESCRIBE SESSION`` rows.
 
-        StarRocks returns two columns (``Variable_name``, ``Value``); some
-        builds add a ``Default`` column. The mapping is positional-first so a
-        renamed label cannot silently swap name and value.
+        The rows are ``(property, value)``; the session's identity rows (user,
+        role, database, schema, policy revision) are not parameters.
         """
-        columns = [str(c) for c in result.columns]
-        name_index = 0
-        value_index = 1
-        default_index: int | None = None
-        for index, column in enumerate(columns):
-            lowered = column.lower()
-            if lowered in ("variable_name", "name", "variable"):
-                name_index = index
-            elif lowered in ("value",):
-                value_index = index
-            elif lowered in ("default", "default_value"):
-                default_index = index
-
-        items: list[dict] = []
+        columns = [str(c).lower() for c in result.columns]
+        name_index = columns.index("property") if "property" in columns else 0
+        value_index = columns.index("value") if "value" in columns else 1
+        values: dict[str, str] = {}
         for row in result.rows or []:
-            values = list(row)
-            name = _value_to_str(values[name_index]) if name_index < len(values) else ""
-            value = _value_to_str(values[value_index]) if value_index < len(values) else ""
-            default = (
-                _value_to_str(values[default_index])
-                if default_index is not None and default_index < len(values)
-                else None
-            )
-            item = {"name": name, "value": value, "default": default}
+            cells = list(row)
+            if max(name_index, value_index) < len(cells):
+                values[str(cells[name_index]).upper()] = _shown(cells[value_index])
+        items: list[dict] = []
+        for name in PARAMETERS:
+            item = {"name": name, "value": values.get(name, ""), "default": None}
             if scope is not None:
                 item["scope"] = scope
             items.append(item)

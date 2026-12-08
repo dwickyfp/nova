@@ -75,13 +75,48 @@ class BlockedEndpointError(ValueError):
     block, never the resolved address or other internal detail.
     """
 
-    def __init__(self, reason: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self, reason: str, *, retryable: bool = False, kind: str = "forbidden"
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
+        #: Which rule refused the endpoint; :func:`endpoint_refusal` says it
+        #: to the person who typed it.
+        self.kind = kind
         # DNS can fail transiently. Callers may retry this condition, but must
         # still fail closed if resolution never succeeds. Policy failures such
         # as a private, loopback, or malformed endpoint are never retryable.
         self.retryable = retryable
+
+
+#: What each kind of refusal tells the person who typed the endpoint. None
+#: names a resolved address, so a refusal reveals nothing about the network.
+_REFUSALS = {
+    "malformed": "The endpoint is not a valid URL. Write it as http://host:port/path.",
+    "scheme": (
+        "The endpoint must start with http:// or https://, for example "
+        "http://localhost:11434/v1."
+    ),
+    "host": "The endpoint has no host name. Write it as http://host:port/path.",
+    "port": "The endpoint's port is not a valid number.",
+    "unresolved": (
+        "The LakeSpace server could not find the endpoint's host name. Use a name "
+        "or address the server itself can reach, not one only your computer knows."
+    ),
+    "private": (
+        "Only an administrator can use an endpoint on this machine or the local "
+        "network. Switch to an administrator role, or use an endpoint on the internet."
+    ),
+    "forbidden": (
+        "The endpoint points at a reserved or link-local address, such as a cloud "
+        "metadata service, which LakeSpace never calls."
+    ),
+}
+
+
+def endpoint_refusal(error: BlockedEndpointError) -> str:
+    """Why ``error`` refused an endpoint, said so the person can fix it."""
+    return _REFUSALS.get(error.kind, _REFUSALS["forbidden"])
 
 
 @dataclass(frozen=True)
@@ -154,7 +189,9 @@ def _resolve_host(host: str, port: int) -> tuple[IPAddress, ...]:
     try:
         infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except (socket.gaierror, UnicodeError, OSError) as exc:
-        raise BlockedEndpointError("Endpoint host could not be resolved", retryable=True) from exc
+        raise BlockedEndpointError(
+            "Endpoint host could not be resolved", retryable=True, kind="unresolved"
+        ) from exc
 
     addresses: list[IPAddress] = []
     for info in infos:
@@ -162,10 +199,14 @@ def _resolve_host(host: str, port: int) -> tuple[IPAddress, ...]:
         try:
             addresses.append(ipaddress.ip_address(sockaddr[0]))
         except ValueError as exc:
-            raise BlockedEndpointError("Endpoint host resolved to an invalid address") from exc
+            raise BlockedEndpointError(
+                "Endpoint host resolved to an invalid address", kind="unresolved"
+            ) from exc
 
     if not addresses:
-        raise BlockedEndpointError("Endpoint host could not be resolved", retryable=True)
+        raise BlockedEndpointError(
+            "Endpoint host could not be resolved", retryable=True, kind="unresolved"
+        )
     return tuple(addresses)
 
 
@@ -184,29 +225,29 @@ def resolve_and_validate_url(
     ``host.docker.internal``); every other non-public address is still refused.
     """
     if not url or not url.strip():
-        raise BlockedEndpointError("Endpoint must not be empty")
+        raise BlockedEndpointError("Endpoint must not be empty", kind="malformed")
 
     # ``urlsplit`` does not raise on garbage, so validate each component.
     try:
         parsed = urlsplit(url)
     except ValueError as exc:
-        raise BlockedEndpointError("Endpoint is not a valid URL") from exc
+        raise BlockedEndpointError("Endpoint is not a valid URL", kind="malformed") from exc
 
     scheme = parsed.scheme.lower()
     if scheme not in _ALLOWED_SCHEMES:
-        raise BlockedEndpointError("Endpoint must use http or https")
+        raise BlockedEndpointError("Endpoint must use http or https", kind="scheme")
 
     host = parsed.hostname
     if not host:
-        raise BlockedEndpointError("Endpoint must include a host")
+        raise BlockedEndpointError("Endpoint must include a host", kind="host")
 
     if host in _LOCAL_HOSTNAMES and not allow_private_network:
-        raise BlockedEndpointError("Endpoint host is not allowed")
+        raise BlockedEndpointError("Endpoint host is not allowed", kind="private")
 
     try:
         port = parsed.port or (443 if scheme == "https" else 80)
     except ValueError as exc:
-        raise BlockedEndpointError("Endpoint has an invalid port") from exc
+        raise BlockedEndpointError("Endpoint has an invalid port", kind="port") from exc
 
     try:
         literal = ipaddress.ip_address(host)
@@ -223,7 +264,10 @@ def resolve_and_validate_url(
                 "Blocked outbound test-connection attempt to non-public address %s",
                 address,
             )
-            raise BlockedEndpointError("Endpoint host is not allowed")
+            private = _is_private_network_address(address)
+            raise BlockedEndpointError(
+                "Endpoint host is not allowed", kind="private" if private else "forbidden"
+            )
 
     return ResolvedEndpoint(
         url=url,
@@ -251,7 +295,7 @@ class _GuardedTransport(httpx.AsyncHTTPTransport):
         self._loopback_host = loopback_host or None
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if self._loopback_host and _is_loopback_host(request.url.host):
+        if self._loopback_host and is_loopback_host(request.url.host):
             # The Host header keeps the name the caller used.
             request.url = request.url.copy_with(host=self._loopback_host)
         resolve_and_validate_url(
@@ -260,7 +304,8 @@ class _GuardedTransport(httpx.AsyncHTTPTransport):
         return await super().handle_async_request(request)
 
 
-def _is_loopback_host(host: str) -> bool:
+def is_loopback_host(host: str) -> bool:
+    """Whether ``host`` names this machine: a local name or a loopback address."""
     if host.lower() in _LOCAL_HOSTNAMES:
         return True
     try:

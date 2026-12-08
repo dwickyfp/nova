@@ -525,14 +525,6 @@ class ExplorerService:
             available=True, snapshots=[s for s in map(_snapshot, rows) if s is not None]
         )
 
-    async def get_stage_id(self, database: str, stage_name: str, user: dict) -> str | None:
-        """The id of the one stage with this name in ``database``, if exactly one."""
-        from app.core.metadata_scope import actor_for
-        from app.modules.stages.service import discover_stages
-
-        rows = await discover_stages(actor_for(user), database=database, name=stage_name)
-        return str(rows[0]["id"]) if len(rows) == 1 else None
-
 
 async def _intelligence_objects(
     user: dict, catalog: str, database: str

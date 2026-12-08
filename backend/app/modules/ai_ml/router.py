@@ -27,7 +27,11 @@ from pydantic import BaseModel, Field
 from app.common import roles
 from app.common.audit import write_audit_log
 from app.common.metadata_actors import session_actor
-from app.common.ssrf_guard import BlockedEndpointError, resolve_and_validate_url
+from app.common.ssrf_guard import (
+    BlockedEndpointError,
+    endpoint_refusal,
+    resolve_and_validate_url,
+)
 from app.core.deps import get_current_user
 from app.core.exceptions import LakeSpaceException
 from app.core.metadata_scope import actor_for, metadata_transaction
@@ -77,20 +81,14 @@ def _validate_provider_endpoint(endpoint: str) -> None:
     """Reject a link-local, metadata or malformed endpoint before it is stored.
 
     Provider writes are admin-only, so a model served on localhost or the
-    private network is accepted. The message is fixed and carries no resolved
-    address, matching the wording in ``ai_ml.service.test_connection``
-    (NOVA-107).
+    private network is accepted. The message says which rule refused the
+    endpoint and carries no resolved address, as in
+    ``ai_ml.service.test_connection`` (NOVA-107).
     """
     try:
         resolve_and_validate_url(endpoint, allow_private_network=True)
-    except BlockedEndpointError:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Endpoint is not allowed: use an http(s) URL on the internet "
-                "or your local network"
-            ),
-        ) from None
+    except BlockedEndpointError as blocked:
+        raise HTTPException(status_code=400, detail=endpoint_refusal(blocked)) from None
 
 
 # ── Providers ──────────────────────────────────────────────────

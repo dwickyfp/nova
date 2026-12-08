@@ -12,6 +12,8 @@
 #    from the script's commit are refused when a build input changed between
 #    the two, and allowed when only other files changed or with
 #    --allow-image-commit-mismatch.
+# 3. Local-only settings. render.py sets AI_PROVIDER_LOOPBACK_HOST; the
+#    production template does not.
 #
 # Needs docker (a throwaway alpine container writes the files as root, as the
 # script does) and git. Run from anywhere: bash deploy/production/local/check-upgrade-guards.sh
@@ -154,6 +156,23 @@ expect "a newer commit that changed a build input is refused" 1 "refusing: .*bac
 expect "the override runs it with a warning" 0 "WARNING: .*--allow-image-commit-mismatch" -- "$backend_changed" "$built" true
 expect "images without the label are refused" 1 "has no org.opencontainers.image.revision label" -- "$built" "" false
 expect "images from a commit this checkout lacks are refused" 1 "which this checkout does not have" -- "$built" 0123456789abcdef0123456789abcdef01234567 false
+
+# 3. Local-only settings. The rendered local file sends an AI provider at
+#    localhost to the host machine; the production template leaves it unset.
+rendered=$work/rendered.yaml
+python3 -I "$root/deploy/production/local/render.py" "$root/deploy/production/compose.yaml" \
+  "$rendered" --tag t --host lakespace.localhost --schema 1 --epoch e --deployment-id d \
+  --release r --worker w --notebook-proxy-address 192.168.65.254 --cpus 4
+if grep -q '^  AI_PROVIDER_LOOPBACK_HOST: host.docker.internal$' "$rendered"; then
+  pass "the local stack sends a provider at localhost to the host"
+else
+  fail "the rendered local file does not set AI_PROVIDER_LOOPBACK_HOST"
+fi
+if grep -q 'AI_PROVIDER_LOOPBACK_HOST' "$root/deploy/production/compose.yaml"; then
+  fail "the production template sets AI_PROVIDER_LOOPBACK_HOST"
+else
+  pass "production leaves localhost as the container"
+fi
 
 if ((failures)); then
   echo "$failures check(s) failed"

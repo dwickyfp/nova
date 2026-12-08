@@ -524,7 +524,7 @@ class TestProviderEndpointValidatedAtStoreTime:
         with _as(app, ADMIN_USER) as client:
             resp = client.post(f"{PREFIX}/providers", json={**CREATE_BODY, "endpoint": endpoint})
         assert resp.status_code == 400, resp.text
-        assert "not allowed" in resp.json()["detail"]
+        assert "LakeSpace never calls" in resp.json()["detail"]
         assert spy.create_calls == [], "a private endpoint was persisted"
 
     @pytest.mark.parametrize("endpoint", BLOCKED_ENDPOINTS)
@@ -532,7 +532,7 @@ class TestProviderEndpointValidatedAtStoreTime:
         with _as(app, ADMIN_USER) as client:
             resp = client.put(f"{PREFIX}/providers/p1", json={"endpoint": endpoint})
         assert resp.status_code == 400, resp.text
-        assert "not allowed" in resp.json()["detail"]
+        assert "LakeSpace never calls" in resp.json()["detail"]
         assert spy.update_calls == [], "a private endpoint was persisted"
 
     @pytest.mark.parametrize("endpoint", LOCAL_NETWORK_ENDPOINTS)

@@ -26,6 +26,7 @@ import pytest
 
 from app.common.ssrf_guard import (
     BlockedEndpointError,
+    endpoint_refusal,
     guarded_async_client,
     resolve_and_validate_url,
 )
@@ -204,7 +205,10 @@ async def test_service_rejects_private_endpoints_without_calling_out(
         provider_type="openai", endpoint=endpoint, api_key="sk-test"
     )
     assert result["success"] is False
-    assert "not allowed" in result["message"]
+    # A non-administrator is told a local endpoint needs an administrator;
+    # the metadata service is never called by anyone.
+    expected = "never calls" if "169.254" in endpoint else "Only an administrator"
+    assert expected in result["message"]
     assert called is False, "the HTTP client was constructed for a blocked endpoint"
 
 
@@ -361,7 +365,7 @@ async def test_service_allows_a_local_endpoint_only_when_asked(monkeypatch):
         allow_private_network=True,
     )
 
-    assert refused["success"] is False and "not allowed" in refused["message"]
+    assert refused["success"] is False and "Only an administrator" in refused["message"]
     assert allowed["success"] is True and allowed["models"] == ["llama3"]
     assert seen == [True]
 
@@ -514,3 +518,98 @@ async def test_without_a_loopback_host_localhost_stays_local(monkeypatch):
     )
 
     assert str(sent[0].url) == "http://localhost:20128/v1/models"
+
+
+# ── A refusal says which rule refused the endpoint ──────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("url", "private", "kind", "says"),
+    [
+        # The owner's form value without its scheme: urlsplit reads "localhost"
+        # as the scheme.
+        ("localhost:20128/v1", True, "scheme", "must start with http:// or https://"),
+        ("ftp://models.example/v1", True, "scheme", "must start with http:// or https://"),
+        ("http:///v1", True, "host", "has no host name"),
+        ("http://localhost:99999/v1", True, "port", "port is not a valid number"),
+        ("http://models.invalid/v1", True, "unresolved", "could not find the endpoint's host"),
+        ("http://localhost:20128/v1", False, "private", "Only an administrator"),
+        ("http://192.168.1.10:8000/v1", False, "private", "Only an administrator"),
+        ("http://169.254.169.254/latest", True, "forbidden", "LakeSpace never calls"),
+        ("", True, "malformed", "not a valid URL"),
+    ],
+)
+def test_each_refusal_names_its_reason(monkeypatch, url, private, kind, says):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def resolver(host, port, *args, **kwargs):
+        if host == "models.invalid":
+            raise socket.gaierror("Name or service not known")
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolver)
+    with pytest.raises(BlockedEndpointError) as blocked:
+        resolve_and_validate_url(url, allow_private_network=private)
+    assert blocked.value.kind == kind
+    message = endpoint_refusal(blocked.value)
+    assert says in message
+    for detail in ("127.0.0.1", "::1", "169.254.169.254", "192.168"):
+        if detail not in url:
+            assert detail not in message
+
+
+async def test_the_owners_endpoint_reaches_the_host_on_the_local_stack(monkeypatch):
+    # http://localhost:20128/v1 (a model server on the Mac): prod-local sets
+    # AI_PROVIDER_LOOPBACK_HOST, so the request goes to the host machine.
+    from app.core.config import settings
+    from app.modules.ai_ml.service import AIService
+
+    sent = _capture_sent(monkeypatch)
+    monkeypatch.setattr(settings, "AI_PROVIDER_LOOPBACK_HOST", "host.docker.internal")
+    result = await AIService().test_connection(
+        provider_type="openai_compatible", endpoint="http://localhost:20128/v1",
+        api_key=None, allow_private_network=True,
+    )
+    assert result == {
+        "success": True, "message": "Connection successful — 1 model(s) available",
+        "models": ["local-model"],
+    }
+    assert str(sent[0].url) == "http://host.docker.internal:20128/v1/models"
+
+
+async def test_without_a_loopback_host_a_refused_localhost_says_it_is_the_server(monkeypatch):
+    from app.core.config import settings
+    from app.modules.ai_ml.service import LOOPBACK_IS_THE_SERVER, AIService
+
+    async def refuse(self, request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
+    monkeypatch.setattr(settings, "AI_PROVIDER_LOOPBACK_HOST", "")
+    result = await AIService().test_connection(
+        provider_type="openai_compatible", endpoint="http://localhost:20128/v1",
+        api_key=None, allow_private_network=True,
+    )
+    assert result == {"success": False, "message": LOOPBACK_IS_THE_SERVER, "models": []}
+
+
+def test_saving_the_owners_endpoint_without_its_scheme_says_so(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.core import deps
+    from app.modules.ai_ml import router as ai_router
+
+    app = FastAPI()
+    app.include_router(ai_router.router, prefix="/api/v1/ai")
+
+    async def current_user():
+        return {"username": "admin", "roles": ["ACCOUNTADMIN"], "active_role": "ACCOUNTADMIN"}
+
+    app.dependency_overrides[deps.get_current_user] = current_user
+    resp = TestClient(app).post(
+        "/api/v1/ai/providers",
+        json={"name": "local", "type": "openai_compatible", "endpoint": "localhost:20128/v1"},
+    )
+    assert resp.status_code == 400, resp.text
+    assert "must start with http:// or https://" in resp.json()["detail"]
