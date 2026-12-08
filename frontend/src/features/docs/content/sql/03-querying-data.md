@@ -1,51 +1,27 @@
 ---
 title: Query data with SELECT
-description: Filter, sort, join, group, and summarize data with SELECT, including CTEs, window functions, and common functions.
+description: Filter, sort, join, group, and summarize data with SELECT, including CTEs, window functions, JSON values and common functions.
 ---
 
 ## What it is
 
 `SELECT` reads data. It never changes anything, so you can experiment freely.
-The examples on this page use two small tables, `customers` and `orders`,
-created in [Create databases and tables](/docs/sql/databases-and-tables).
+The examples on this page use the tables `customers`, `orders` and `events`
+created in [Create schemas and tables](/docs/sql/databases-and-tables).
 
 ## Before you start
 
-- Your active role needs read access to the tables you query.
-- Choose the database in the worksheet, or run `USE DOCS_QA_SQL;` first.
-- After creating the tables, run both examples under
-  [Insert rows](/docs/sql/changing-data#insert-rows). Run them once: inserting
-  the customers again adds duplicate rows. The examples below assume that
-  you have not yet run the update and delete examples.
-
-## Inspect a result schema
-
-Use `EXPLAIN SCHEMA` to inspect a query's column names, SQL types and nullability
-without reading its result rows. Your active role still needs access to every
-source. The schema also works when a query would return no rows.
-
-```sql
-EXPLAIN SCHEMA
-SELECT CAST(NULL AS BIGINT) AS optional_id,
-       CAST('12.50' AS DECIMAL(10,2)) AS amount;
-```
-
-| ordinal | name | physical_type | nullable |
-| --- | --- | --- | --- |
-| 1 | optional_id | bigint(20) | YES |
-| 2 | amount | decimal(10, 2) | YES |
-
-`YES` means the SQL analyzer allows a NULL result; it does not mean that every
-row is NULL. Give expressions clear aliases when using their schema in a dataset.
-
-This command accepts one read-only `SELECT` or `WITH ... SELECT` query, with at
-most 512 output columns. Mutations, recursive queries, stage access, external
-output, query hints and functions outside the supported read-only set are
-refused. Named parameters are not supported by this command.
+- Run the examples on [Create schemas and tables](/docs/sql/databases-and-tables)
+  first. The results below assume that you have not yet run the examples on
+  [Add, change, and delete rows](/docs/sql/changing-data).
+- Your active role needs `SELECT` on the tables you query. Row filters and
+  column masks on a table apply to what you read.
 
 ## Filter and sort
 
 ```sql
+USE SCHEMA lake.sql_demo;
+
 SELECT name, city
 FROM customers
 WHERE city = 'Jakarta'
@@ -62,6 +38,23 @@ Skip rows and limit how many come back:
 
 ```sql
 SELECT order_id FROM orders ORDER BY amount DESC LIMIT 2 OFFSET 1;
+```
+
+```text
+order_id
+101
+102
+```
+
+Write "not equal" as `<>`, and text in single quotes. Dates and times are
+compared with typed values such as `DATE '2026-05-03'`; text is not turned
+into a date by itself:
+
+```sql
+SELECT order_id, amount
+FROM orders
+WHERE order_date >= DATE '2026-05-03' AND customer_id <> 4
+ORDER BY order_id;
 ```
 
 ## Join tables
@@ -101,9 +94,9 @@ Citra  104
 Dewi   NULL
 ```
 
-You can also join a table to a table in a connected source by using its full
-name, `catalog.database.table`. See
-[Connections and external catalogs](/docs/data/connections-and-catalogs).
+You can also join to a table of another database by its full name,
+`database.schema.table`, for example a database linked to a connected
+source. See [Connections and external catalogs](/docs/data/connections-and-catalogs).
 
 ## Subqueries, CTEs, and UNION
 
@@ -117,7 +110,7 @@ WITH spend AS (
 )
 SELECT c.city, AVG(s.total) AS avg_spend
 FROM spend s
-JOIN customers c USING (customer_id)
+JOIN customers c ON c.customer_id = s.customer_id
 GROUP BY c.city
 ORDER BY c.city;
 ```
@@ -127,8 +120,14 @@ SELECT name FROM customers
 WHERE customer_id IN (SELECT customer_id FROM orders WHERE amount > 100)
 ORDER BY name;
 
-SELECT city FROM customers UNION SELECT 'Medan' ORDER BY city;
+SELECT city FROM customers
+UNION
+SELECT 'Medan'
+ORDER BY city;
 ```
+
+`UNION` removes repeated rows; `UNION ALL` keeps them. `UNION BY NAME`
+matches the columns of the two queries by name instead of by position.
 
 ## Window functions
 
@@ -167,60 +166,102 @@ ORDER BY order_date, order_id;
 SELECT order_id,
   CASE WHEN amount >= 100 THEN 'large'
        WHEN amount >= 40 THEN 'medium'
-       ELSE 'small' END AS size
+       ELSE 'small' END AS size,
+  IFF(amount > 100, 'review', 'ok') AS check_result
 FROM orders
 ORDER BY order_id;
 ```
 
-## Common functions
+## Join text from many rows
 
-| Kind | Examples that ran in LakeSpace |
-| --- | --- |
-| Text | `UPPER(name)`, `LOWER(city)`, `CONCAT(name, ' (', city, ')')`, `LENGTH(name)`, `SUBSTR(name, 1, 2)`, `REPLACE(city, 'a', 'A')` |
-| Missing values | `COALESCE(NULL, city)`, `IFNULL(NULL, 'x')` |
-| Numbers | `ROUND(310.256, 2)` gives `310.26`, `CAST('42' AS INT)` |
-| Dates | `DATE_TRUNC('month', order_date)`, `DATE_FORMAT(order_date, '%Y-%m')`, `DATEDIFF('2026-06-01', order_date)`, `YEAR(order_date)`, `NOW()`, `CURRENT_DATE()` |
-| Aggregates | `COUNT(*)`, `COUNT(DISTINCT city)`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT(name ORDER BY name SEPARATOR ', ')` |
-| JSON | `payload->'user'`, `get_json_string(payload, '$.user')`, `parse_json('{"a": 1}')` |
+`LISTAGG` joins the values of a group into one text:
 
 ```sql
-SELECT city, GROUP_CONCAT(name ORDER BY name SEPARATOR ', ')
+SELECT city, LISTAGG(name, ', ') WITHIN GROUP (ORDER BY name) AS names
 FROM customers
 GROUP BY city
 ORDER BY city;
 ```
 
 ```text
-city      group_concat(...)
+city      names
 Bandung   Budi
 Jakarta   Ana, Citra
 Surabaya  Dewi
 ```
 
-Read fields from a JSON column:
+## Read JSON values
+
+A `VARIANT` column holds JSON values. Read a field with `:` and its name, and
+cast it with `::` to use it as text or a number:
 
 ```sql
 SELECT event_type,
-  payload->'user' AS user_json,
-  get_json_string(payload, '$.user') AS user_name
+  payload:user::VARCHAR AS user_name,
+  payload:amount::DECIMAL(10,2) AS amount
 FROM events
 ORDER BY event_time;
 ```
 
 ```text
-event_type  user_json  user_name
-login       "ana"      ana
-purchase    "budi"     budi
+event_type  user_name  amount
+login       ana        NULL
+purchase    budi       120.00
 ```
 
-## Date and time values
+A missing field reads as `NULL`. Field names are case-sensitive.
+`GET_PATH(payload, 'user')` is the same as `payload:user`, and
+`PARSE_JSON('{"a": 1}')` makes a `VARIANT` from text.
 
-Write dates as `DATE '2026-05-01'` or just `'2026-05-01'`. LakeSpace also accepts
-the standard `TIMESTAMP '...'` form and treats it as a date and time:
+## Dates and times
+
+Units such as `MONTH` and `DAY` are written as words, not in quotes, and
+always come first:
 
 ```sql
-SELECT TIMESTAMP '2026-05-01 10:00:00' AS ts;
+SELECT order_id,
+  DATE_TRUNC(MONTH, order_date) AS month_start,
+  DATE_PART(DAY, order_date) AS day_of_month,
+  DATE_ADD(DAY, 30, order_date) AS due_date,
+  DATE_DIFF(DAY, order_date, DATE '2026-06-01') AS days_to_june
+FROM orders
+ORDER BY order_id;
 ```
+
+Use `CURRENT_DATE` and `CURRENT_TIMESTAMP` for today and now:
+
+```sql
+SELECT CURRENT_DATE AS today, CURRENT_TIMESTAMP AS right_now,
+  TIMESTAMP '2026-05-01 10:00:00' AS fixed_time;
+```
+
+## Common functions
+
+| Kind | Functions |
+| --- | --- |
+| Text | `UPPER`, `LOWER`, `INITCAP`, `CONCAT(a, b)` and `a \|\| b`, `LENGTH`, `SUBSTRING(s, start, length)`, `REPLACE`, `TRIM`, `SPLIT_PART`, `REGEXP_LIKE` |
+| Missing values | `COALESCE(a, b)`, `NULLIF(a, b)`, `IFF(condition, a, b)` |
+| Numbers | `ROUND(310.256, 2)` gives `310.26`, `ABS`, `FLOOR`, `CEIL`, `MOD`, `CAST('42' AS INT)`, `TRY_CAST` |
+| Dates | `DATE_TRUNC(unit, d)`, `DATE_PART(unit, d)`, `DATE_ADD(unit, n, d)`, `DATE_DIFF(unit, a, b)`, `LAST_DAY(d)`, `TO_VARCHAR(d)`, `TO_DATE(text)` |
+| Aggregates | `COUNT(*)`, `COUNT(DISTINCT city)`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT_IF`, `MEDIAN`, `LISTAGG`, `ARRAY_AGG` |
+| JSON | `v:field`, `GET_PATH(v, 'a.b')`, `PARSE_JSON(text)`, `TO_JSON(v)`, `OBJECT_CONSTRUCT(...)`, `FLATTEN` |
+
+Each function has one name. A name LakeSpace does not use is refused, and
+the message names the one to use: `NOW()` is `CURRENT_TIMESTAMP`, `NVL` and
+`IFNULL` are `COALESCE`, `GROUP_CONCAT` is `LISTAGG`, `DATEDIFF` is
+`DATE_DIFF`, `DATE_FORMAT` is `TO_VARCHAR`, `YEAR(d)` is
+`DATE_PART(YEAR, d)` and `SUBSTR` is `SUBSTRING`.
+
+## See how a query runs
+
+`EXPLAIN` shows the plan of a query without running it:
+
+```sql
+EXPLAIN SELECT city, COUNT(*) FROM customers GROUP BY city;
+```
+
+**Explain plan** (**Cmd+E**) in the worksheet does the same for the query
+you run. See [Use the SQL worksheet](/docs/sql/sql-workspace).
 
 ## Query files and other sources
 
@@ -231,9 +272,15 @@ SELECT TIMESTAMP '2026-05-01 10:00:00' AS ts;
 
 ## Limits and errors
 
+| Message | What it means |
+| --- | --- |
+| `now is not LakeSpace SQL` | The function has another name in LakeSpace. The hint under the message names it. |
+| `the -> operator is not LakeSpace SQL` | Read JSON fields with `v:field` or `GET_PATH`. |
+| `table ... does not exist` | Check the name and the current schema, or write the full `database.schema.table` name. A table your role may not read is answered the same way. |
+| `LAKESPACE_AMBIGUOUS_NAME` | Two columns of a result, or of a new table, have one name. Give each its own name with `AS`. |
+
 - The worksheet shows at most 500 rows per query. See
   [Use the SQL worksheet](/docs/sql/sql-workspace#read-the-results).
-- `Unknown table` means the table is not in the current database: check the
-  database picker or use the full `database.table` name.
-- `Access denied` means your active role may not read the table or one of its
-  columns.
+- Dividing a whole number by a whole number gives a `DECIMAL`, never a
+  rounded-down whole number. Dividing by zero is an error; write
+  `a / NULLIF(b, 0)` to get `NULL` instead.

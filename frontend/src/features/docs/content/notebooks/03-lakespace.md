@@ -37,6 +37,12 @@ Your active role needs permission on the tables you use. Create an example
 database and table in the SQL worksheet first. Replace `notebook_examples`
 consistently if that name is already in use.
 
+> **Note:** This example is from the earlier engine. On the LakeSpace engine,
+> `CREATE DATABASE`, `PRIMARY KEY`, `DISTRIBUTED BY` and `PROPERTIES` are
+> refused: create a schema in a database you may use and write only the
+> columns, as in
+> [Create schemas and tables](/docs/sql/databases-and-tables).
+
 ```sql
 CREATE DATABASE notebook_examples;
 CREATE TABLE notebook_examples.orders (id INT, amount INT)

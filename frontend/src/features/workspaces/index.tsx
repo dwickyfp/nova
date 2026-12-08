@@ -215,7 +215,7 @@ import type {
   WorkspaceTreeResponse,
 } from "./types";
 import { queryErrorMessages, refusedQueryResults } from "./query-messages";
-import { parseEngineProblem, QueryErrorView, useColumnSuggestion, type EngineProblem } from "./query-error";
+import { QueryErrorView, resultProblem, useColumnSuggestion, type EngineProblem } from "./query-error";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -3284,12 +3284,7 @@ export function WorkspacesPage() {
   // The running statement's clock: elapsedMs restarts with each statement.
   const startTimeNow =
     (runSteps?.find((step) => step.state === "running")?.startedAt ?? 0) + elapsedMs;
-  const problem = failedResult
-    ? parseEngineProblem(
-        failedResult.error ?? queryErrorMessages(failedResult)[0],
-        failedResult.original_sql,
-      )
-    : null;
+  const problem = failedResult ? resultProblem(failedResult) : null;
   const columnSuggestion = useColumnSuggestion(
     problem,
     failedResult?.original_sql ?? "",
@@ -3528,7 +3523,7 @@ export function WorkspacesPage() {
           result={failed}
           role={sessionRole}
           queryId={failed.engine_query_ids?.[0] ?? failed.nova_execution_id ?? null}
-          problem={null}
+          problem={resultProblem(failed)}
           suggestion={null}
           table={null}
           onReplace={null}

@@ -5,6 +5,12 @@ description: Load CSV, Parquet, ORC and JSON files from a stage into tables with
 
 ## What it is
 
+> **Note:** Broker Load is not available on the LakeSpace engine. `LOAD
+> LABEL`, `SHOW LOAD`, `ALTER LOAD` and `CANCEL LOAD` stop with the message
+> `load is not a LakeSpace statement`. Load files from a stage with
+> `COPY INTO` (see [Load data from files](/docs/sql/load-data-from-files)),
+> or create a [pipe](/docs/sql/pipes) to load new files as they arrive.
+
 **Broker Load** loads files from a [stage](/docs/data/stages) into one or more
 tables as a **load job**. You start the job with `LOAD LABEL`; the job runs in
 the background, and you follow it with `SHOW LOAD`. All files of one job load

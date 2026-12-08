@@ -5,6 +5,12 @@ description: Keep snapshots of databases and tables in a stage folder with BACKU
 
 ## What it is
 
+> **Note:** Backups are not available on the LakeSpace engine. `BACKUP`,
+> `RESTORE` and the repository statements are refused, for example with
+> `backup is not a LakeSpace statement`. A dropped table can be restored
+> with `UNDROP TABLE` while it is within its retention; see
+> [Remove and restore tables](/docs/sql/databases-and-tables#remove-and-restore-tables).
+
 A **backup** copies tables, with their data and definitions, into files. A
 **restore** brings them back, into the same database or under new names.
 
