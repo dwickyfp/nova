@@ -621,6 +621,23 @@ class GatewaySession:
 
         self._client._call(ask, first=True)
 
+    def authorize_create_semantic_view(self) -> None:
+        """Ask whether the active role may create a semantic view in the current schema.
+
+        The gateway's policy engine decides (``CREATE SEMANTIC VIEW`` on the
+        schema, granted or through its ownership) and audits the answer; a
+        refusal is a ``GatewayFailure`` with ``LAKESPACE_PERMISSION_DENIED``.
+        """
+
+        def ask() -> list:
+            return list(
+                self._client._flight.do_action(
+                    flight.Action("AuthorizeCreateSemanticView", b""), self._options()
+                )
+            )
+
+        self._client._call(ask, first=True)
+
     def catalog_lineage(self, request: dict[str, Any]) -> dict[str, Any]:
         action = flight.Action("CatalogLineage", json.dumps(request).encode())
         results = self._client._call(

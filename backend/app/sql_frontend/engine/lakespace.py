@@ -101,6 +101,14 @@ class EngineIdentityRefused(StarRocksError):
         super().__init__("The engine refused the caller's identity")
 
 
+class SemanticViewCreationRefused(StarRocksError):
+    """The gateway's policy engine refused ``CREATE SEMANTIC VIEW`` to the active
+    role (``LAKESPACE_PERMISSION_DENIED``). A refusal, answered 403."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=403)
+
+
 class ModelCreationRefused(StarRocksError):
     """The gateway's policy engine refused ``CREATE MODEL`` to the active role
     (``LAKESPACE_PERMISSION_DENIED``). A refusal, answered 403, never an outage."""
@@ -574,6 +582,26 @@ class LakeSpaceSession:
                 if failure.code != "LAKESPACE_PERMISSION_DENIED":
                     raise
                 raise ModelCreationRefused(_engine_error(failure).message) from None
+
+        await self._run(ask)
+
+    async def authorize_create_semantic_view(self, database: str, schema: str) -> None:
+        """Whether this session's role may create a semantic view in ``database.schema``.
+
+        As :meth:`authorize_create_model`: the schema is selected first, so the
+        gateway resolves it as any name. A refusal raises
+        ``SemanticViewCreationRefused``; any other failure the usual error.
+        """
+        await self.select_database(database)
+        await self.select_schema(schema)
+
+        def ask(gateway: GatewaySession) -> None:
+            try:
+                gateway.authorize_create_semantic_view()
+            except GatewayFailure as failure:
+                if failure.code != "LAKESPACE_PERMISSION_DENIED":
+                    raise
+                raise SemanticViewCreationRefused(_engine_error(failure).message) from None
 
         await self._run(ask)
 

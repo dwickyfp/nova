@@ -18,6 +18,10 @@ The app keeps only what it owns (coordinator decisions, 6 December 2026):
 * ``CREATE MODEL ... AS query``, from the analysis's ``model`` detail: the
   app's ML engine trains it as the caller after the gateway's
   ``AuthorizeCreateModel`` (``app.modules.ml_engine.gateway_models``).
+* ``CALL SYSTEM$...``, from the analysis's ``procedure`` detail: the app
+  creates a semantic view from Ossie YAML after the gateway's
+  ``AuthorizeCreateSemanticView``, or reads one back as Ossie YAML
+  (``app.modules.intelligence.ossie_procedures``).
 
 The gateway answers ``TABLE(FORECAST(...))`` and ``TABLE(PREDICT(...))`` itself,
 asking the app's internal ML API as the caller
@@ -294,6 +298,23 @@ async def run_statement(
 
             await audit("ERROR", text=text, error=_redact_error_message(str(exc)))
             raise
+        result = QueryResult(
+            columns=columns, rows=rows, row_count=len(rows),
+            elapsed_ms=(time.monotonic() - started) * 1000,
+            original_sql=redact_for_output(sql), executed_sql=redact_for_output(sql),
+        )
+        await audit("SUCCESS", text=text, result=result)
+    elif item.procedure is not None:
+        from app.modules.intelligence.ossie_procedures import ProcedureRefused, run_procedure
+
+        started = time.monotonic()
+        try:
+            columns, rows = await run_procedure(
+                item.procedure, security=security, session_id=session_id,
+            )
+        except ProcedureRefused as exc:
+            await audit("ERROR", text=text, error=str(exc))
+            return _failure(sql, str(exc), "procedure_refused", item)
         result = QueryResult(
             columns=columns, rows=rows, row_count=len(rows),
             elapsed_ms=(time.monotonic() - started) * 1000,
