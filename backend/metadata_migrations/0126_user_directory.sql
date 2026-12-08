@@ -11,7 +11,7 @@
 -- password material, lock state, default role or grant is returned. Only a
 -- bound USER actor on the web login may call them.
 --
--- Reversal: rollback/0125_user_directory.sql (metadata migrator --revert 125).
+-- Reversal: rollback/0126_user_directory.sql (metadata migrator --revert 126).
 
 CREATE FUNCTION nova_meta.directory_users() RETURNS TABLE (user_name text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog SET row_security=on AS $body$
