@@ -471,6 +471,13 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
         None => None,
     };
     let readable = Arc::new(match &governance {
+        // With the policy store, the configuration grants nothing (W5 R2):
+        // grants are keyed by live object IDs in the store, so a listing
+        // opens every table and the session's policy, answered by the
+        // store, keeps what the active role may read.
+        None if config.policy_store.is_some() => {
+            Readable::granting(Arc::new(|_: &str| true), governed)
+        }
         // Listings open only tables some role of the script may read.
         Some(g) => {
             let governed = g
