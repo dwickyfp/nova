@@ -582,6 +582,11 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
     assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e:?}");
 }
 
+/// The policy store's tables, by their physical names.
+const ROLES: &str = "nova_roles"; // rebrand-r2: keep (a PG table name until W5)
+const ROLE_GRANTS: &str = "nova_role_grants"; // rebrand-r2: keep (a PG table name until W5)
+const SCOPE_GRANTS: &str = "nova_scope_privileges"; // rebrand-r2: keep (a PG table name until W5)
+
 /// Adds `roles` to the store as an administrator's setup would, with
 /// `holds` as `(grantee, granted)` role grants. Test setup only: the store's
 /// triggers are off for these rows.
@@ -591,8 +596,10 @@ async fn seed_roles(db: &tokio_postgres::Client, roles: &[&str], holds: &[(&str,
         .unwrap();
     for role in roles {
         db.execute(
-            "INSERT INTO lakespace_meta.nova_roles (role_name,created_by,updated_by) \
-             VALUES ($1,'test','test') ON CONFLICT DO NOTHING",
+            &format!(
+                "INSERT INTO lakespace_meta.{ROLES} (role_name,created_by,updated_by) \
+                 VALUES ($1,'test','test') ON CONFLICT DO NOTHING"
+            ),
             &[role],
         )
         .await
@@ -600,8 +607,11 @@ async fn seed_roles(db: &tokio_postgres::Client, roles: &[&str], holds: &[(&str,
     }
     for (grantee, granted) in holds {
         db.execute(
-            "INSERT INTO lakespace_meta.nova_role_grants (grantee_role,granted_role,granted_by) \
-             VALUES ($1,$2,'test') ON CONFLICT DO NOTHING",
+            &format!(
+                "INSERT INTO lakespace_meta.{ROLE_GRANTS} \
+                 (grantee_role,granted_role,granted_by) \
+                 VALUES ($1,$2,'test') ON CONFLICT DO NOTHING"
+            ),
             &[grantee, granted],
         )
         .await
@@ -612,8 +622,10 @@ async fn seed_roles(db: &tokio_postgres::Client, roles: &[&str], holds: &[(&str,
 
 async fn database_grants(db: &tokio_postgres::Client, database: &str) -> Vec<(String, String)> {
     db.query(
-        "SELECT privilege, grantee_role FROM lakespace_meta.nova_scope_privileges \
-         WHERE scope = 'database' AND database_name = $1 ORDER BY privilege",
+        &format!(
+            "SELECT privilege, grantee_role FROM lakespace_meta.{SCOPE_GRANTS} \
+             WHERE scope = 'database' AND database_name = $1 ORDER BY privilege"
+        ),
         &[&database],
     )
     .await
@@ -670,8 +682,10 @@ async fn the_creator_of_a_database_is_granted_its_use() {
     // The migration's seed: accountadmin may create databases.
     let seeded: i64 = db
         .query_one(
-            "SELECT count(*) FROM lakespace_meta.nova_scope_privileges WHERE scope = \
-             'account' AND privilege = 'CREATE DATABASE' AND grantee_role = 'accountadmin'",
+            &format!(
+                "SELECT count(*) FROM lakespace_meta.{SCOPE_GRANTS} WHERE scope = \
+                 'account' AND privilege = 'CREATE DATABASE' AND grantee_role = 'accountadmin'"
+            ),
             &[],
         )
         .await
@@ -743,10 +757,9 @@ async fn the_creator_of_a_database_is_granted_its_use() {
     assert_eq!(store_revision(&db).await, start + 1);
     let audited: i64 = db
         .query_one(
-            "SELECT count(*) FROM lakespace_meta.audit_log WHERE metadata_table = \
-             'nova_scope_privileges' AND object_name = $1 AND action = 'GRANT_PRIVILEGE' \
-             AND user_name = 'cy'",
-            &[&database],
+            "SELECT count(*) FROM lakespace_meta.audit_log WHERE metadata_table = $2 \
+             AND object_name = $1 AND action = 'GRANT_PRIVILEGE' AND user_name = 'cy'",
+            &[&database, &SCOPE_GRANTS],
         )
         .await
         .unwrap()

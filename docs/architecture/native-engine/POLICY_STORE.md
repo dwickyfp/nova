@@ -87,6 +87,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 | `grant_object_privilege(object, kind, privilege, role, grant_option)` | `granted`, or `already_granted` when nothing changes; granting with grant option a privilege held without it adds the option |
 | `revoke_object_privilege(object, privilege, role, grant_option_only)` | `revoked` or `not_granted`; `REVOKE GRANT OPTION FOR` keeps the privilege |
 | `grant_scope_privilege(scope, database, schema, kind, privilege, role, grant_option)` and `revoke_scope_privilege(...)` | The same for grants by name; `scope` is `account`, `database`, `all` or `future` |
+| `grant_database_creator(database, role)` | `granted`: `USAGE` and `CREATE SCHEMA` on a new internal database for the role that created it (0127, below) |
 | `retire_object_privileges(objects)` | Removes the grants of objects the catalog no longer has; returns the objects that had grants |
 | `policy_store_privileges()` | Every grant, with the store revision it was read at (`scope` `object` for a grant on one object) |
 
@@ -492,6 +493,23 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   gateway reads the store again, so the next statement sees it. Grants on
   connections, functions, models by name, users, policies, and `ALL`
   databases or schemas are refused (`LAKESPACE_FEATURE_UNSUPPORTED`).
+- **A new database's creator (0127).** `CREATE DATABASE d` (an internal
+  database, grammar/ddl.md section 2) grants the creating role `USAGE` and
+  `CREATE SCHEMA` on `d` through `grant_database_creator(d, role)`
+  (`GrantLookup::grant_database_creator`), not `GRANT`: a grant on a
+  database is an administrator role's, and the creator often is not one.
+  Only the engine's login calls it, as the signed-in USER whose active role
+  is `role` and holds `CREATE DATABASE` (or `ALL`) on the account, directly
+  or through the hierarchy, and only for a database with no grant yet;
+  anything else is `42501`. Each grant is audited and the revision bumped.
+  A refusal leaves the database made and the statement's notice
+  (`lakespace.warning`) says what was not granted; the Explorer's Add
+  catalog shows it. 0127 also grants `accountadmin` `CREATE DATABASE` on the
+  account. Tests: `the_creator_of_a_database_is_granted_its_use` in
+  lakespace-gateway's `tests/it/policy_store.rs` on PG17 (CI's "Engine
+  policy store" job). Reverse with
+  `rollback/0127_database_creator_grant.sql` (`--revert 127`); grants
+  already made stay.
 - **SHOW GRANTS TO ROLE.** `SHOW GRANTS TO ROLE r` lists the privileges
   granted to `r` directly, from the same snapshot (fresh, or
   `LAKESPACE_STORAGE_UNAVAILABLE`): `privilege`, `granted_on` (`account`,
