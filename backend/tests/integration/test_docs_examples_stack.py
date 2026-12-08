@@ -344,7 +344,7 @@ async def test_the_ossie_docs_examples_create_query_and_read_a_semantic_view(
 
         entries = await run_worksheet(
             sql, SecurityContext.from_session(user), database=scope[0], schema=scope[1],
-            max_rows=200, confirm=True,
+            max_rows=200, confirm=True, allow_stage_export=False,
         )
         assert isinstance(entries, list), "an example changed the role"
         return [entry.result for entry in entries]
