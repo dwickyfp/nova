@@ -24,6 +24,8 @@ from fastapi import HTTPException
 
 from app.core import security
 from app.core.config import settings
+from app.core.metadata_scope import acting_as
+from app.modules.access_control.security_context import SecurityContext
 from app.modules.task_orchestration import router, schemas
 from app.modules.task_orchestration.repository import task_orchestration_repository
 from app.sql_frontend.engine import selection
@@ -150,67 +152,75 @@ async def _runs(graph_id: str) -> schemas.GraphRunListResponse:
 
 
 async def test_a_task_made_in_a_worksheet_is_listed_with_its_graph(graph) -> None:
-    listed = await router.list_graphs(_builder())
-    summary = next(g for g in listed.graphs if g.graph_id == graph["graph_id"])
-    assert (summary.root_task, summary.node_count, summary.owner_role, summary.can_run) == (
-        "nightly", 2, "builder", True
-    )
-    # A gateway task is created suspended.
-    assert (summary.schedule_kind, summary.lifecycle_state) == ("interval", "SUSPENDED")
-    # The task after the root is a node of its graph, not a graph of its own.
-    assert not any(g.graph_id == graph["child"] for g in listed.graphs)
+    # The caller's identity, as a signed-in request carries it.
+    async with acting_as(SecurityContext.from_session(_builder())):
+        listed = await router.list_graphs(_builder())
+        summary = next(g for g in listed.graphs if g.graph_id == graph["graph_id"])
+        assert (summary.root_task, summary.node_count, summary.owner_role, summary.can_run) == (
+            "nightly", 2, "builder", True
+        )
+        # A gateway task is created suspended.
+        assert (summary.schedule_kind, summary.lifecycle_state) == ("interval", "SUSPENDED")
+        # The task after the root is a node of its graph, not a graph of its own.
+        assert not any(g.graph_id == graph["child"] for g in listed.graphs)
 
-    detail = await router.get_graph(graph["graph_id"], _builder())
-    assert [node.name for node in detail.nodes] == ["nightly", "publish"]
-    assert [(e.parent_task, e.child_task, e.edge_kind) for e in detail.edges] == [
-        ("nightly", "publish", "after")
-    ]
-    sql = await router.get_task_sql(graph["graph_id"], graph["child"], _builder())
-    assert "SELECT 2" in (sql.sql or "")
+        detail = await router.get_graph(graph["graph_id"], _builder())
+        assert [node.name for node in detail.nodes] == ["nightly", "publish"]
+        assert [(e.parent_task, e.child_task, e.edge_kind) for e in detail.edges] == [
+            ("nightly", "publish", "after")
+        ]
+        sql = await router.get_task_sql(graph["graph_id"], graph["child"], _builder())
+        assert "SELECT 2" in (sql.sql or "")
 
 
 async def test_a_role_without_a_grant_sees_no_gateway_task(graph) -> None:
-    listed = await router.list_graphs(_reader())
-    assert all(g.graph_id != graph["graph_id"] for g in listed.graphs)
-    with pytest.raises(HTTPException) as refused:
-        await router.get_graph(graph["graph_id"], _reader())
-    assert refused.value.status_code == 404
+    # The caller's identity, as a signed-in request carries it.
+    async with acting_as(SecurityContext.from_session(_reader())):
+        listed = await router.list_graphs(_reader())
+        assert all(g.graph_id != graph["graph_id"] for g in listed.graphs)
+        with pytest.raises(HTTPException) as refused:
+            await router.get_graph(graph["graph_id"], _reader())
+        assert refused.value.status_code == 404
 
 
 async def test_run_now_runs_the_graph_on_the_gateway_and_lists_the_run(graph) -> None:
-    started = await router.run_graph(graph["graph_id"], _builder())
-    assert started.id and started.trigger_type == "manual"
-    for _ in range(60):
-        runs = await _runs(graph["graph_id"])
-        finished = [run for run in runs.runs if run.id == started.id and run.state == "success"]
-        if finished:
-            break
-        await asyncio.sleep(1)
-    else:
-        raise AssertionError(f"the run did not succeed: {runs}")
-    detail = await router.get_graph_run(started.id, _builder())
-    assert (detail.run.graph_id, detail.run.state) == (graph["graph_id"], "success")
+    # The caller's identity, as a signed-in request carries it.
+    async with acting_as(SecurityContext.from_session(_builder())):
+        started = await router.run_graph(graph["graph_id"], _builder())
+        assert started.id and started.trigger_type == "manual"
+        for _ in range(60):
+            runs = await _runs(graph["graph_id"])
+            finished = [run for run in runs.runs if run.id == started.id and run.state == "success"]
+            if finished:
+                break
+            await asyncio.sleep(1)
+        else:
+            raise AssertionError(f"the run did not succeed: {runs}")
+        detail = await router.get_graph_run(started.id, _builder())
+        assert (detail.run.graph_id, detail.run.state) == (graph["graph_id"], "success")
 
 
 async def test_resume_suspend_and_delete_go_through_the_gateway(graph) -> None:
-    async def listed_state() -> str:
+    # The caller's identity, as a signed-in request carries it.
+    async with acting_as(SecurityContext.from_session(_builder())):
+        async def listed_state() -> str:
+            listed = await router.list_graphs(_builder())
+            return next(
+                g for g in listed.graphs if g.graph_id == graph["graph_id"]
+            ).lifecycle_state
+
+        resumed = await router.set_graph_lifecycle(
+            graph["graph_id"], schemas.LifecycleRequest(state="STARTED"), _builder()
+        )
+        assert resumed.lifecycle_state == "STARTED"
+        assert await listed_state() == "STARTED"
+        suspended = await router.set_graph_lifecycle(
+            graph["graph_id"], schemas.LifecycleRequest(state="SUSPENDED"), _builder()
+        )
+        assert suspended.lifecycle_state == "SUSPENDED"
+        assert await listed_state() == "SUSPENDED"
+
+        dropped = await router.drop_graph(graph["graph_id"], _builder())
+        assert dropped.dropped == ["publish", "nightly"]
         listed = await router.list_graphs(_builder())
-        return next(
-            g for g in listed.graphs if g.graph_id == graph["graph_id"]
-        ).lifecycle_state
-
-    resumed = await router.set_graph_lifecycle(
-        graph["graph_id"], schemas.LifecycleRequest(state="STARTED"), _builder()
-    )
-    assert resumed.lifecycle_state == "STARTED"
-    assert await listed_state() == "STARTED"
-    suspended = await router.set_graph_lifecycle(
-        graph["graph_id"], schemas.LifecycleRequest(state="SUSPENDED"), _builder()
-    )
-    assert suspended.lifecycle_state == "SUSPENDED"
-    assert await listed_state() == "SUSPENDED"
-
-    dropped = await router.drop_graph(graph["graph_id"], _builder())
-    assert dropped.dropped == ["publish", "nightly"]
-    listed = await router.list_graphs(_builder())
-    assert all(g.graph_id != graph["graph_id"] for g in listed.graphs)
+        assert all(g.graph_id != graph["graph_id"] for g in listed.graphs)
