@@ -91,7 +91,7 @@ async def test_an_owner_writes_tracks_and_loads_its_own_objects(
 
         # A stream on the owned table, described and read by its owner.
         await _step(own, f"CREATE STREAM {stream} ON TABLE {table}")
-        cleanup.push_async_callback(own, f"DROP STREAM IF EXISTS {stream}")
+        # The stream and the pipe are dropped below, as their owner.
         described = await _step(own, f"DESCRIBE STREAM {stream}")
         assert described, "DESCRIBE STREAM returned no properties"
         await _step(own, f"INSERT INTO {table} VALUES (4, 'new')")
@@ -108,7 +108,6 @@ async def test_an_owner_writes_tracks_and_loads_its_own_objects(
         cleanup.push_async_callback(own, f"DROP STAGE IF EXISTS {stage}")
         await _step(own, f"CREATE PIPE {pipe} AS COPY INTO {table} FROM @{stage}/orders/ "
                          "FORMAT = (TYPE = CSV HEADER = TRUE)")
-        cleanup.push_async_callback(own, f"DROP PIPE IF EXISTS {pipe}")
         shown = await _step(own, f"SHOW PIPES IN SCHEMA {schema}")
         assert {str(r["name"]) for r in shown} == {"orders_pipe"}, shown
         for action in ("RESUME", "REFRESH", "SUSPEND"):
