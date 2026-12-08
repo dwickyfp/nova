@@ -168,12 +168,10 @@ impl LakeSpaceSession {
             let (principal, role, _) = self.refresh_context()?;
             self.authorize_link(&db, &link).await?;
             let source = TableReference::full(db.clone(), schema.clone(), table.clone());
-            self.policy
-                .as_ref()
-                .ok_or_else(|| {
-                    LakeSpaceError::new(ErrorCode::PermissionDenied, "missing access policy")
-                })?
-                .table_policy(&source, &role)?;
+            let provider = self.policy.as_ref().ok_or_else(|| {
+                LakeSpaceError::new(ErrorCode::PermissionDenied, "missing access policy")
+            })?;
+            super::policy::read_policy(provider.as_ref(), &source, &role).await?;
             let (sid, scv) = self.reader_session.as_ref().ok_or_else(|| {
                 LakeSpaceError::new(ErrorCode::PermissionDenied, "missing reader session")
             })?;

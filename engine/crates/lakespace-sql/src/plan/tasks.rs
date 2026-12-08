@@ -542,7 +542,7 @@ impl LakeSpaceSession {
                         "a task condition on a stream of another database",
                     ));
                 }
-                self.check_stream_grant(&stream)?;
+                self.check_stream_grant(&stream).await?;
                 let def = hook.stream(&stream).await?.ok_or_else(|| {
                     LakeSpaceError::new(
                         ErrorCode::ObjectNotFound,

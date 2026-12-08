@@ -735,6 +735,30 @@ pub(crate) async fn read_access(
     }
 }
 
+/// The policy `role` reads `table` under, decided as a scan of it is
+/// ([`read_access`]): the provider's answer, or the table's policies for its
+/// owner or a role granted `SELECT` in the policy store. A write, a stream
+/// and time travel check their table with it, so a role reads, changes and
+/// tracks the tables it owns or is granted in the store alike. A role the
+/// store gives nothing keeps the provider's refusal.
+pub(crate) async fn read_policy(
+    provider: &dyn PolicyProvider,
+    table: &TableReference,
+    role: &str,
+) -> Result<TablePolicy> {
+    let refusal = match provider.table_policy(table, role) {
+        Ok(policy) => return Ok(policy),
+        Err(e) if e.code == ErrorCode::PermissionDenied => e,
+        Err(e) => return Err(e),
+    };
+    let (owners, grants) = (provider.owners(), provider.grants());
+    match store_read(owners.as_ref(), grants.as_ref(), table, role).await? {
+        Some(true) => provider.owner_table_policy(table, role),
+        Some(false) => provider.granted_table_policy(table, role),
+        None => Err(refusal),
+    }
+}
+
 /// Whether `role` holds `privilege` (or `OWNERSHIP`) on `object`, as a
 /// statement is authorized: granted by the provider or in its
 /// [`grants`](PolicyProvider::grants), or as the object's owner in its

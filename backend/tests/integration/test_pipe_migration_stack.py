@@ -257,6 +257,15 @@ async def test_a_migrated_pipe_runs_as_its_owner_and_loads_each_file_once(
                 last = result["run_id"]
                 if result["state"] != "succeeded":
                     result["refusal"] = await _load_as_owner(stage, table)
+                    # What the gateway holds for the owner role, and what it
+                    # logged, so a refusal names its cause.
+                    try:
+                        grants = await rows("SHOW GRANTS TO ROLE sales_etl")
+                    except Exception as e:  # noqa: BLE001 - part of the diagnosis
+                        grants = [{"error": str(e)}]
+                    logged = (tmp_path / "audit.log").read_text(errors="replace")
+                    result["refusal"] += (f"; grants to sales_etl {grants!r}; "
+                                          f"gateway stderr {logged.splitlines()[-15:]!r}")
                 assert (result["state"], result["owner"], result["role"]) == (
                     "succeeded", "alice", "sales_etl"), (
                     f"run {result['state']} ({result.get('error_code')}) as "

@@ -405,7 +405,7 @@ impl LakeSpaceSession {
                 .await?;
         }
         if let Some(range) = &staged.consumed {
-            self.check_stream_grant(&range.stream.name)?;
+            self.check_stream_grant(&range.stream.name).await?;
             let source = range.stream.source.as_ref().ok_or_else(|| {
                 LakeSpaceError::new(ErrorCode::StreamStale, "the stream source is unavailable")
             })?;
@@ -415,7 +415,7 @@ impl LakeSpaceSession {
                     "consuming a stream requires an access policy",
                 )
             })?;
-            policy.table_policy(source, &staged.context.1)?;
+            super::policy::read_policy(policy.as_ref(), source, &staged.context.1).await?;
             let streams = self.table_ddl.as_ref().ok_or_else(|| {
                 LakeSpaceError::new(
                     ErrorCode::FeatureUnsupported,

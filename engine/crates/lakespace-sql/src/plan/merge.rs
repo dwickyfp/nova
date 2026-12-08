@@ -521,7 +521,10 @@ impl LakeSpaceSession {
                 "MERGE requires an active role and access policy",
             ));
         };
-        if !policy.table_policy(table, role)?.is_empty() {
+        if !super::policy::read_policy(policy.as_ref(), table, role)
+            .await?
+            .is_empty()
+        {
             return Err(LakeSpaceError::new(
                 ErrorCode::PermissionDenied,
                 "MERGE requires unfiltered and unmasked read access to its target",

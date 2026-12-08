@@ -2997,6 +2997,11 @@ impl TableDdl for IcebergDdl {
                 .with_hint("create the stream at a later point"));
             }
         }
+        // The creating role owns the stream in the policy store, as with
+        // every other object; a replaced stream keeps its owner.
+        writer
+            .grant_on_create(&created.id, created.owner_role.as_deref())
+            .await;
         Ok(())
     }
 
