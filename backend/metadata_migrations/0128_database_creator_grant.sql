@@ -17,7 +17,7 @@
 --   audit trigger refuses a row without an actor, so it is off for this
 --   statement only, inside the migration's transaction.
 --
--- Reversal: rollback/0127_database_creator_grant.sql (metadata migrator --revert 127).
+-- Reversal: rollback/0128_database_creator_grant.sql (metadata migrator --revert 128).
 
 CREATE FUNCTION lakespace_meta.grant_database_creator(p_database text, p_role text)
 RETURNS text

@@ -423,7 +423,7 @@ pub trait PrivilegeWriter: Send + Sync {
 
     async fn read(&self) -> Result<StoredPrivileges>;
 
-    /// Grants a new internal database's creator its privileges (0127).
+    /// Grants a new internal database's creator its privileges (0128).
     async fn grant_database_creator(
         &self,
         database: &str,

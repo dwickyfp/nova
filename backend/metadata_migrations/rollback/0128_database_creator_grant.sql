@@ -1,5 +1,5 @@
--- Reverses 0127_database_creator_grant.sql. Run only by the metadata
--- migrator (--revert 127), in maintenance, as the schema owner. Grants made
+-- Reverses 0128_database_creator_grant.sql. Run only by the metadata
+-- migrator (--revert 128), in maintenance, as the schema owner. Grants made
 -- through the function stay: they are ordinary database grants an
 -- administrator may revoke. accountadmin keeps CREATE DATABASE only when an
 -- administrator granted it besides the seed; as in the forward migration,

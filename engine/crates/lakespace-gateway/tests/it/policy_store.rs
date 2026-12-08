@@ -645,7 +645,7 @@ async fn store_revision(db: &tokio_postgres::Client) -> i64 {
     .get(0)
 }
 
-/// The creator of an internal database may use it (0127): a role that is
+/// The creator of an internal database may use it (0128): a role that is
 /// not an administrator and holds `CREATE DATABASE` on the account, here
 /// through the role hierarchy, receives `USAGE` and `CREATE SCHEMA` on the
 /// database it created, audited and bumping the store revision, where a
@@ -711,7 +711,7 @@ async fn the_creator_of_a_database_is_granted_its_use() {
         .await
         .unwrap();
 
-    // Before 0127 the creator granted itself by name, which only an
+    // Before 0128 the creator granted itself by name, which only an
     // administrator role may do.
     let by_name = StoreTarget::Scope {
         scope: "database",
