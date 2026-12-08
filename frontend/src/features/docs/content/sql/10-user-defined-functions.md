@@ -34,7 +34,7 @@ USE SCHEMA lake.sql_demo;
 CREATE FUNCTION with_tax(amount DECIMAL(10,2), rate DECIMAL(4,2))
   RETURNS DECIMAL(12,2)
   COMMENT = 'Amount with tax added'
-  AS 'amount * (1 + rate)';
+  AS 'amount + amount * rate';
 
 CREATE FUNCTION order_label(order_id BIGINT, status VARCHAR)
   RETURNS VARCHAR
@@ -92,7 +92,7 @@ use the new formula from their next run:
 CREATE OR REPLACE FUNCTION with_tax(amount DECIMAL(10,2), rate DECIMAL(4,2))
   RETURNS DECIMAL(12,2)
   COMMENT = 'Amount with tax added, rounded to cents'
-  AS 'ROUND(amount * (1 + rate), 2)';
+  AS 'ROUND(amount + amount * rate, 2)';
 ```
 
 ## Let another role call a function
