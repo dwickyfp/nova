@@ -178,10 +178,9 @@ or `USE ROLE analyst`. You can always name a table in full instead, as
    the statement under your cursor, or the text you have selected.
 3. The arrow next to **Run** (**More ways to run**) also has **Run selection**
    (**Alt+Enter**, for the text you selected), **Explain plan** (**Cmd+E**,
-   the plan of the statement under your cursor), **Estimate cost** (the same
-   plan: the LakeSpace engine has no separate cost estimate), and **Row limit**: **100 rows**, **1,000 rows** (the
-   default), **10,000 rows** or **No limit**, which still stops at 10,000
-   rows. The row limit is remembered in this browser.
+   the plan of the statement under your cursor), and **Row limit**:
+   **100 rows**, **1,000 rows** (the default), **10,000 rows** or
+   **No limit**, which still stops at 10,000 rows. The row limit is remembered in this browser.
 4. To run every statement in the file from top to bottom, click the arrow next
    to **Run** (**More ways to run**) and choose **Run all**
    (**Shift+Cmd+Enter**). The gutter marks each statement as done, running,

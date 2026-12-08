@@ -33,9 +33,8 @@ export function explainPlanFromResult(result: QueryResponse): string | null {
 /**
  * The EXPLAIN statement for the statement at the cursor, in the form the
  * LakeSpace engine serves: `EXPLAIN statement`, which returns the optimized
- * plan. The engine has no separate cost form (no `EXPLAIN COSTS`), and
- * `EXPLAIN ANALYZE` would run the query, so Explain plan and Estimate cost
- * both send `EXPLAIN`.
+ * plan. The engine has no cost form (no `EXPLAIN COSTS`), and
+ * `EXPLAIN ANALYZE` would run the query.
  * A statement that already is an EXPLAIN or DESCRIBE is sent as written.
  */
 export function explainSql(statement: string): string | null {

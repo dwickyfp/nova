@@ -26,7 +26,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import {
   Activity,
-  Check,
   ChevronDown,
   ChevronUp,
   ChevronLeft,
@@ -38,10 +37,7 @@ import {
   Database,
   Ellipsis,
   FolderClosed,
-  Gauge,
   ListChecks,
-  ListTree,
-  TextCursorInput,
   LoaderCircle,
   Download,
   ImageDown,
@@ -168,7 +164,8 @@ import {
   TableItemWithPopover,
   TablePopoverProvider,
 } from "./table-item-with-popover";
-import { ROW_LIMITS, SERVER_ROW_CEILING, maxRowsFor, rowLimitLabel, useRowLimit } from "./row-limit";
+import { maxRowsFor, useRowLimit } from "./row-limit";
+import { RunOptionsMenuContent } from "./run-options-menu";
 import { useMediaQuery } from "@/hooks/use-mobile";
 import { useHostedCatalogs } from "./hosted-catalogs";
 import { explainPlanFromResult, explainSql } from "./explain-plan";
@@ -183,7 +180,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
@@ -3763,50 +3759,14 @@ export function WorkspacesPage() {
                             <ChevronDown className="size-3" />
                           </button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start" alignOffset={-31} sideOffset={4} className="w-[252px]">
-                          <DropdownMenuItem onSelect={() => runQuery()}>
-                            <Play className="size-3.5" />
-                            Run statement
-                            <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => void runAll()}>
-                            <Play className="size-3.5" />
-                            Run all
-                            <DropdownMenuShortcut>⇧⌘↵</DropdownMenuShortcut>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem disabled={!runMenuHasSelection} onSelect={() => runQuery()}>
-                            <TextCursorInput className="size-3.5" />
-                            Run selection
-                            <DropdownMenuShortcut>⌥↵</DropdownMenuShortcut>
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem onSelect={() => explainStatement()}>
-                            <ListTree className="size-3.5" />
-                            Explain plan
-                            <DropdownMenuShortcut>⌘E</DropdownMenuShortcut>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => explainStatement()}>
-                            <Gauge className="size-3.5" />
-                            Estimate cost
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuLabel>Row limit</DropdownMenuLabel>
-                          {ROW_LIMITS.map((limit) => (
-                            <DropdownMenuItem
-                              key={limit ?? "none"}
-                              role="menuitemradio"
-                              aria-checked={rowLimit === limit}
-                              onSelect={() => setRowLimit(limit)}
-                            >
-                              <span aria-hidden className="size-3.5 shrink-0" />
-                              <span className="flex-1">{rowLimitLabel(limit)}</span>
-                              {limit === null ? (
-                                <DropdownMenuShortcut>Up to {SERVER_ROW_CEILING.toLocaleString("en-US")}</DropdownMenuShortcut>
-                              ) : null}
-                              {rowLimit === limit ? <Check className="size-3.5 text-lake" /> : null}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
+                        <RunOptionsMenuContent
+                          hasSelection={runMenuHasSelection}
+                          rowLimit={rowLimit}
+                          onRun={() => runQuery()}
+                          onRunAll={() => void runAll()}
+                          onExplain={() => explainStatement()}
+                          onRowLimit={setRowLimit}
+                        />
                       </DropdownMenu>
                     </div>
                   )}
