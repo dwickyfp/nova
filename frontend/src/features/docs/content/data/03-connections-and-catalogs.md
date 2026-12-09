@@ -162,8 +162,10 @@ read yet.
 
 ## Keep a catalog up to date
 
-LakeSpace reads each catalog's list of schemas, tables, and columns and keeps it
-for search and browsing. When tables are added or changed in the source:
+LakeSpace reads the list of schemas, tables, and columns of each catalog added
+from a connection, signed in with that connection's credentials, and keeps it
+for search and browsing. It reads the list again every few minutes. When tables
+are added or changed in the source and you need them sooner:
 
 - click **Refresh metadata** on the catalog in Database Explorer; or
 - run `REFRESH CATALOG` in a worksheet:
@@ -176,6 +178,11 @@ REFRESH CATALOG pg_shop SCHEMA public TABLE customers;
 Catalog  Status  Databases  Relations  Error
 pg_shop  ok      1          6          NULL
 ```
+
+LakeSpace's own databases are not refreshed: Database Explorer reads them as
+you browse, so new tables show up straight away. Refreshing one returns
+`This catalog is read live in your session; only a catalog made from a
+connection is refreshed`.
 
 ## Manage with SQL
 

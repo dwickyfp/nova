@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from .base import (
     MATERIALIZED_VIEW,
     TABLE,
     VIEW,
     CatalogSource,
+    Columns,
     Credentials,
     Endpoint,
     JdbcDriver,
@@ -35,6 +36,22 @@ _RELATIONS_SQL = (
 )
 
 
+_SCHEMAS_SQL = (
+    "SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname !~ '^pg_' ORDER BY nspname"
+)
+
+_COLUMNS_SQL = (
+    "SELECT c.table_schema, c.table_name, c.ordinal_position, c.column_name, c.data_type, "
+    "c.is_nullable, pg_catalog.col_description(a.attrelid, a.attnum) "
+    "FROM information_schema.columns c "
+    "JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema "
+    "JOIN pg_catalog.pg_class r ON r.relnamespace = n.oid AND r.relname = c.table_name "
+    "JOIN pg_catalog.pg_attribute a ON a.attrelid = r.oid AND a.attname = c.column_name "
+    "WHERE c.table_schema = ANY(%s) "
+    "ORDER BY c.table_schema, c.table_name, c.ordinal_position"
+)
+
+
 class PostgresSource(CatalogSource):
     connector_type = "postgres"
     label = "PostgreSQL"
@@ -50,13 +67,12 @@ class PostgresSource(CatalogSource):
         {"sslmode", "connectTimeout", "socketTimeout", "ApplicationName"}
     )
 
-    async def read_objects(
-        self, endpoint: Endpoint, credentials: Credentials, databases: Sequence[str]
-    ) -> ObjectKinds:
+    async def _read(
+        self, endpoint: Endpoint, credentials: Credentials, sql: str, params: list[Any]
+    ) -> list[tuple]:
+        """Rows of one metadata read, on a read-only connection with the credential."""
         import psycopg
 
-        if not databases:
-            return {}
         async with await psycopg.AsyncConnection.connect(
             host=endpoint.direct_host,
             port=endpoint.port,
@@ -65,14 +81,38 @@ class PostgresSource(CatalogSource):
             password=credentials.password,
             sslmode=endpoint.options.get("sslmode", "prefer"),
             connect_timeout=self.connect_timeout,
-            application_name="nova-catalog",
+            application_name="lakespace-catalog",
         ) as connection:
             # A metadata read only: never leave a transaction open on the source.
             await connection.set_read_only(True)
-            cursor = await connection.execute(
-                _RELATIONS_SQL, [list(RELKINDS), list(databases)]
-            )
-            rows = await cursor.fetchall()
+            cursor = await connection.execute(sql, params)
+            return list(await cursor.fetchall())
+
+    async def read_databases(self, endpoint: Endpoint, credentials: Credentials) -> list[str]:
+        return [str(row[0]) for row in await self._read(endpoint, credentials, _SCHEMAS_SQL, [])]
+
+    async def read_columns(
+        self, endpoint: Endpoint, credentials: Credentials, databases: Sequence[str]
+    ) -> Columns:
+        if not databases:
+            return {}
+        columns: Columns = {}
+        rows = await self._read(endpoint, credentials, _COLUMNS_SQL, [list(databases)])
+        for schema, table, ordinal, name, data_type, nullable, comment in rows:
+            columns.setdefault((str(schema), str(table)), []).append({
+                "ordinal": int(ordinal), "column_name": str(name), "data_type": data_type,
+                "is_nullable": str(nullable).upper() == "YES", "column_comment": comment or None,
+            })
+        return columns
+
+    async def read_objects(
+        self, endpoint: Endpoint, credentials: Credentials, databases: Sequence[str]
+    ) -> ObjectKinds:
+        if not databases:
+            return {}
+        rows = await self._read(
+            endpoint, credentials, _RELATIONS_SQL, [list(RELKINDS), list(databases)]
+        )
         return {
             (str(schema), str(name)): RELKINDS[str(kind)]
             for schema, name, kind in rows

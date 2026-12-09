@@ -9,7 +9,10 @@ system:
   :meth:`build_catalog_sql`), with the driver bundled in the FE and BE images;
 * how to classify its relations (:meth:`read_objects`). The engine reports
   every JDBC relation as a plain table, so a source reads its own metadata to
-  tell tables, views, and materialized views apart.
+  tell tables, views, and materialized views apart;
+* what the catalog holds (:meth:`harvest`): its databases, relations and
+  columns, read from the source itself with the connection's credential. The
+  catalog sync stores that description; nothing is read from the engine.
 
 Adding a source type is one subclass plus its entry in
 :data:`app.modules.catalog.sources.SOURCES`; the connection service, the
@@ -18,11 +21,13 @@ foreign-catalog DDL, the sync, and the explorer pick it up from there.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import Any, ClassVar
 from urllib.parse import parse_qsl, urlencode
 
 from app.common.sql_guard import is_credential_property
@@ -41,6 +46,36 @@ JDBC_DRIVER_DIR = "/opt/starrocks/drivers"
 OBJECT_GROUPS: tuple[str, ...] = ("tables", "views", "materialized_views")
 
 TABLE, VIEW, MATERIALIZED_VIEW = "table", "view", "materialized_view"
+
+#: A source's columns: ``(database, relation)`` → its columns in order, each
+#: ``{"ordinal", "column_name", "data_type", "is_nullable", "column_comment"}``.
+Columns = dict[tuple[str, str], list[dict[str, Any]]]
+
+
+@dataclass
+class Relation:
+    """One relation of a catalog, as its source describes it."""
+
+    database: str
+    name: str
+    object_type: str
+    engine: str | None = None
+    comment: str | None = None
+    row_count: int | None = None
+    data_size: int | None = None
+    columns: list[dict] = field(default_factory=list)
+
+    def fingerprint(self) -> str:
+        payload = json.dumps(self.columns, sort_keys=True, default=str)
+        return hashlib.sha256(payload.encode()).hexdigest()
+
+
+@dataclass
+class Harvest:
+    """What one catalog holds: its databases and their relations."""
+
+    databases: list[str]
+    relations: list[Relation]
 
 _HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.\-]{0,252}[A-Za-z0-9])?$")
 _DATABASE = re.compile(r"^[A-Za-z0-9_$][A-Za-z0-9_$.\-]{0,127}$")
@@ -263,6 +298,37 @@ class CatalogSource(ABC):
         raise WriteRefused(f"LakeSpace cannot write to {self.label} catalogs")
 
     # ── Source metadata ──────────────────────────────────────────
+
+    async def harvest(self, endpoint: Endpoint, credentials: Credentials) -> Harvest:
+        """The catalog's databases, relations and columns, read from the source.
+
+        A source's own catalog schemas (:attr:`system_schemas`) are left out.
+        """
+        databases = [
+            name for name in await self.read_databases(endpoint, credentials)
+            if name not in self.system_schemas
+        ]
+        kinds = await self.read_objects(endpoint, credentials, databases)
+        columns = await self.read_columns(endpoint, credentials, databases)
+        relations = [
+            Relation(
+                database=database, name=name, object_type=kind.object_type, engine=kind.label,
+                columns=columns.get((database, name), []),
+            )
+            for (database, name), kind in sorted(kinds.items())
+        ]
+        return Harvest(databases=databases, relations=relations)
+
+    @abstractmethod
+    async def read_databases(self, endpoint: Endpoint, credentials: Credentials) -> list[str]:
+        """The names the catalog lists as databases (schemas for Postgres and Snowflake)."""
+
+    async def read_columns(
+        self, endpoint: Endpoint, credentials: Credentials, databases: Sequence[str]
+    ) -> Columns:
+        """Columns of the relations in ``databases``; none when the source keeps no list."""
+        del endpoint, credentials, databases
+        return {}
 
     @abstractmethod
     async def read_objects(

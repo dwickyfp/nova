@@ -28,6 +28,7 @@ from .base import (
     TABLE,
     VIEW,
     CatalogSource,
+    Columns,
     Credentials,
     Endpoint,
     JdbcDriver,
@@ -129,6 +130,67 @@ class SnowflakeSource(CatalogSource):
         params["TIMEZONE"] = configured_timezone()
         return f"jdbc:snowflake://{endpoint.host}{_DOMAIN}/?" + urlencode(params)
 
+    def _connect(self, endpoint: Endpoint, credentials: Credentials) -> Any:
+        import snowflake.connector
+
+        return snowflake.connector.connect(
+            account=endpoint.host,
+            user=credentials.username,
+            password=credentials.password,
+            role=endpoint.options.get("role"),
+            login_timeout=self.connect_timeout,
+            network_timeout=self.connect_timeout * 4,
+            application="LakeSpace",
+            client_session_keep_alive=False,
+        )
+
+    async def read_databases(self, endpoint: Endpoint, credentials: Credentials) -> list[str]:
+        return await asyncio.to_thread(self._read_databases, endpoint, credentials)
+
+    def _read_databases(self, endpoint: Endpoint, credentials: Credentials) -> list[str]:
+        from snowflake.connector import DictCursor
+
+        connection = self._connect(endpoint, credentials)
+        try:
+            cursor = connection.cursor(DictCursor)
+            cursor.execute(f"SHOW SCHEMAS IN DATABASE {quote_identifier(endpoint.database or '')}")
+            return [str(row["name"]) for row in cursor.fetchall() if row.get("name")]
+        finally:
+            connection.close()
+
+    async def read_columns(
+        self, endpoint: Endpoint, credentials: Credentials, databases: Sequence[str]
+    ) -> Columns:
+        if not databases:
+            return {}
+        return await asyncio.to_thread(self._read_columns, endpoint, credentials, list(databases))
+
+    def _read_columns(
+        self, endpoint: Endpoint, credentials: Credentials, schemas: list[str]
+    ) -> Columns:
+        connection = self._connect(endpoint, credentials)
+        columns: Columns = {}
+        try:
+            cursor = connection.cursor()
+            placeholders = ", ".join(["%s"] * len(schemas))
+            cursor.execute(
+                "SELECT TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, DATA_TYPE, "
+                "IS_NULLABLE, COMMENT FROM "
+                f"{quote_identifier(endpoint.database or '')}.INFORMATION_SCHEMA.COLUMNS "
+                f"WHERE TABLE_SCHEMA IN ({placeholders}) "
+                "ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION",
+                schemas,
+            )
+            for schema, table, ordinal, name, data_type, nullable, comment in cursor.fetchall():
+                columns.setdefault((str(schema), str(table)), []).append({
+                    "ordinal": int(ordinal), "column_name": str(name), "data_type": data_type,
+                    "is_nullable": str(nullable).upper() == "YES",
+                    "column_comment": comment or None,
+                })
+        finally:
+            connection.close()
+        return columns
+
     async def read_objects(
         self, endpoint: Endpoint, credentials: Credentials, databases: Sequence[str]
     ) -> ObjectKinds:
@@ -139,21 +201,11 @@ class SnowflakeSource(CatalogSource):
     def _read_objects(
         self, endpoint: Endpoint, credentials: Credentials, schemas: set[str]
     ) -> ObjectKinds:
-        import snowflake.connector
         from snowflake.connector import DictCursor
         from snowflake.connector.errors import ProgrammingError
 
         kinds: ObjectKinds = {}
-        connection = snowflake.connector.connect(
-            account=endpoint.host,
-            user=credentials.username,
-            password=credentials.password,
-            role=endpoint.options.get("role"),
-            login_timeout=self.connect_timeout,
-            network_timeout=self.connect_timeout * 4,
-            application="LakeSpace",
-            client_session_keep_alive=False,
-        )
+        connection = self._connect(endpoint, credentials)
         try:
             cursor = connection.cursor(DictCursor)
             database = quote_identifier(endpoint.database or "")

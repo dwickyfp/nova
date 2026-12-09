@@ -62,8 +62,6 @@ TRANSITIONAL = {
     "app/core/config.py": "B",
     "app/core/database.py": "B",
     "app/modules/assistant/measurements.py": "B",
-    "app/modules/catalog/service.py": "B",
-    "app/modules/catalog/sync.py": "B",
     "app/modules/pipes/runner.py": "B",
     "app/modules/query/service.py": "B",
     "app/modules/stages/access.py": "B",

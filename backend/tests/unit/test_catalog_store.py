@@ -24,7 +24,7 @@ from app.modules.catalog import refresher, service, sync, visibility
 from app.modules.catalog.metadata_repository import CatalogMetadataRepository
 from app.modules.catalog.repository import row_id
 from app.modules.catalog.router import router
-from app.modules.catalog.sync import EngineHarvester, Harvest, Relation
+from app.modules.catalog.sync import Harvest, Relation
 from tests.unit.single_engine import starrocks_path
 
 ADMIN = {
@@ -310,18 +310,22 @@ def catalog_service(_repo):
 
 
 class FakeHarvester:
-    def __init__(self, catalogs=None, harvests=None, error=None):
-        self._catalogs = catalogs or []
+    def __init__(self, harvests=None, error=None):
         self.harvests = harvests or {}
         self.error = error
 
-    async def catalogs(self):
-        return self._catalogs
-
-    async def harvest(self, name):
+    async def harvest(self, catalog):
         if self.error:
             raise self.error
-        return self.harvests[name]
+        return self.harvests[catalog["name"]]
+
+
+def _lake(**extra):
+    """A catalog made from a connection: the only kind a sync reads."""
+    return {
+        "name": "lake", "catalog_type": "iceberg", "kind": "foreign",
+        "properties": {"nova.connection": "lake_rest"}, **extra,
+    }
 
 
 def _orders(columns=(("id", "bigint"),)):
@@ -343,7 +347,7 @@ def _orders(columns=(("id", "bigint"),)):
 
 
 async def test_sync_records_objects_columns_and_the_run(memory_repo):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    repo = memory_repo([_lake()])
     harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders()])})
 
     run = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
@@ -368,7 +372,7 @@ async def test_sync_records_objects_columns_and_the_run(memory_repo):
 
 
 async def test_unchanged_columns_are_not_rewritten_and_changes_are(memory_repo):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    repo = memory_repo([_lake()])
     harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders()])})
     await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
     again = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
@@ -385,7 +389,7 @@ async def test_unchanged_columns_are_not_rewritten_and_changes_are(memory_repo):
 
 
 async def test_objects_no_longer_seen_are_marked_dropped_and_return(memory_repo):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    repo = memory_repo([_lake()])
     harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders()])})
     await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
 
@@ -404,7 +408,7 @@ async def test_objects_no_longer_seen_are_marked_dropped_and_return(memory_repo)
 
 
 async def test_a_sync_records_which_objects_were_added_changed_and_dropped(memory_repo):
-    memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    memory_repo([_lake()])
     refunds = Relation(database="sales", name="refunds", object_type="table", columns=[])
     harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders(), refunds])})
     await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
@@ -423,7 +427,7 @@ async def test_a_sync_records_which_objects_were_added_changed_and_dropped(memor
 
 
 async def test_a_run_records_at_most_twenty_changes(memory_repo):
-    memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    memory_repo([_lake()])
     many = [Relation(database="sales", name=f"t{i}", object_type="table") for i in range(25)]
     harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], many)})
     run = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
@@ -450,7 +454,7 @@ async def test_sync_runs_name_only_changes_the_caller_lists(memory_repo, lake_vi
 
 
 async def test_sync_error_is_redacted_on_the_run_and_the_catalog(memory_repo):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    repo = memory_repo([_lake()])
     harvester = FakeHarvester(error=RuntimeError("failed: 'aws.s3.secret_key' = 'SECRET_SENTINEL'"))
 
     run = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
@@ -461,96 +465,57 @@ async def test_sync_error_is_redacted_on_the_run_and_the_catalog(memory_repo):
     assert repo.catalogs["lake"]["status"] == "error"
 
 
-async def test_reconcile_records_raw_sql_catalogs_and_marks_missing_ones(memory_repo):
+def _live_object(catalog, database, name=""):
+    kind = "relation" if name else "database"
+    key = row_id(catalog, database, name, kind)
+    return key, {
+        "id": key, "catalog_name": catalog, "database_name": database, "object_name": name,
+        "object_type": "table" if name else "database", "dropped_at": None,
+    }
+
+
+async def test_reconcile_syncs_connection_catalogs_and_retires_every_other(memory_repo):
+    """Only a catalog made from a connection is read, from its source; an
+    earlier engine harvest's inventory (here of ``default_catalog``) is
+    retired, and its row is left as it is."""
     repo = memory_repo(
-        [
-            {"name": "default_catalog", "catalog_type": "internal", "kind": "native"},
-            {"name": "gone", "catalog_type": "hive", "kind": "external"},
-        ]
+        [{"name": "default_catalog", "catalog_type": "internal", "kind": "native"}, _lake()]
     )
-    harvester = FakeHarvester(
-        catalogs=[
-            {"name": "default_catalog", "type": "Internal", "comment": None},
-            {"name": "raw_lake", "type": "Iceberg", "comment": "made in SQL"},
-        ],
-        harvests={
-            "default_catalog": Harvest([], []),
-            "raw_lake": Harvest(["sales"], [_orders()]),
-        },
-    )
+    key, row = _live_object("default_catalog", "analytics", "sales")
+    repo.objects[key] = row
+    harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders()])})
 
     runs = await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
 
-    raw = repo.catalogs["raw_lake"]
-    assert (raw["source"], raw["managed"], raw["kind"], raw["catalog_type"]) == (
-        "engine",
-        False,
-        "external",
-        "iceberg",
-    )
-    assert repo.catalogs["gone"]["dropped_at"] is not None
-    assert {run["catalog_name"] for run in runs} == {"default_catalog", "raw_lake"}
+    assert [run["catalog_name"] for run in runs] == ["lake"]
+    assert repo.objects[key]["dropped_at"] is not None
+    assert repo.catalogs["default_catalog"].get("dropped_at") is None
+    assert ("lake", "sales", "orders") in repo.columns
 
 
-async def test_reconcile_retires_the_objects_and_columns_of_a_vanished_catalog(memory_repo):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg", "kind": "external"}])
-    harvester = FakeHarvester(
-        catalogs=[{"name": "lake", "type": "Iceberg", "comment": None}],
-        harvests={"lake": Harvest(["sales"], [_orders()])},
-    )
+async def test_reconcile_retires_the_objects_and_columns_of_a_dropped_catalog(memory_repo):
+    repo = memory_repo([_lake()])
+    harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders()])})
     await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
     assert ("lake", "sales", "orders") in repo.columns
 
-    harvester._catalogs = []
-    await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
+    # A drop through LakeSpace marks the row first; the next pass retires the rest.
+    repo.catalogs["lake"]["dropped_at"] = sync.nova_now()
+    runs = await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
 
-    assert repo.catalogs["lake"]["dropped_at"] is not None
+    assert runs == []
     assert repo.objects and all(o["dropped_at"] is not None for o in repo.objects.values())
     assert not repo.columns
 
 
-async def test_reconcile_retires_objects_of_a_catalog_already_marked_dropped(memory_repo):
-    # A drop through LakeSpace marks the catalog row first; the next pass must
-    # still retire the objects it left live.
-    repo = memory_repo(
-        [
-            {
-                "name": "lake",
-                "catalog_type": "iceberg",
-                "kind": "external",
-                "dropped_at": sync.nova_now(),
-            }
-        ]
-    )
-    key = row_id("lake", "sales", "orders", "relation")
-    repo.objects[key] = {
-        "id": key,
-        "catalog_name": "lake",
-        "database_name": "sales",
-        "object_name": "orders",
-        "object_type": "table",
-        "dropped_at": None,
-    }
-    repo.columns[("lake", "sales", "orders")] = [{"column_name": "id"}]
-    live = row_id("default_catalog", "d", "", "database")
-    repo.objects[live] = {
-        "id": live,
-        "catalog_name": "default_catalog",
-        "database_name": "d",
-        "object_name": "",
-        "object_type": "database",
-        "dropped_at": None,
-    }
-    harvester = FakeHarvester(
-        catalogs=[{"name": "default_catalog", "type": "Internal", "comment": None}],
-        harvests={"default_catalog": Harvest(["d"], [])},
-    )
+async def test_a_catalog_without_a_connection_is_read_live_not_synced(memory_repo):
+    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg", "kind": "external"}])
+    harvester = FakeHarvester(error=AssertionError("must not be read"))
 
-    await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
+    run = await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
 
-    assert repo.objects[key]["dropped_at"] is not None
-    assert ("lake", "sales", "orders") not in repo.columns
-    assert repo.objects[live]["dropped_at"] is None
+    assert (run["status"], run["error"]) == ("error", sync.READ_LIVE)
+    assert not repo.objects and not repo.runs
 
 
 async def test_retire_catalog_objects_marks_live_rows_and_deletes_columns(recording_db):
@@ -563,97 +528,43 @@ async def test_retire_catalog_objects_marks_live_rows_and_deletes_columns(record
     recording_db.repo._fence.assert_awaited_once_with("lake", 5)
 
 
-async def test_reconcile_revives_a_recreated_catalog(memory_repo):
-    repo = memory_repo(
-        [
-            {
-                "name": "lake",
-                "catalog_type": "iceberg",
-                "kind": "external",
-                "dropped_at": sync.nova_now(),
-            }
-        ]
-    )
-    harvester = FakeHarvester(
-        catalogs=[{"name": "lake", "type": "Iceberg", "comment": None}],
-        harvests={"lake": Harvest([], [])},
-    )
-    await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
-    assert repo.catalogs["lake"]["dropped_at"] is None
+# ── A source's harvest ───────────────────────────────────────────────
 
 
-# ── Harvester: information_schema first, SHOW/DESC fallback ─────────────
+async def test_a_source_harvest_reads_databases_kinds_and_columns(monkeypatch):
+    from app.modules.catalog.sources import SOURCES, Credentials, Endpoint, ObjectKind
 
+    source = SOURCES["postgres"]
+    reads = []
 
-async def test_internal_catalog_is_harvested_from_information_schema():
-    responses = {
-        "SHOW DATABASES": {"rows": [["analytics"], ["information_schema"], ["sys"]]},
-        "information_schema.tables": {
-            "rows": [
-                ["analytics", "sales", "BASE TABLE", "StarRocks", 10, 100, ""],
-                ["analytics", "sales_mv", "VIEW", None, None, None, ""],
-                ["analytics", "v", "VIEW", None, None, None, "a view"],
-            ]
-        },
-        "information_schema.columns": {
-            "rows": [
-                ["analytics", "sales", 1, "id", "bigint", "NO", ""],
-                ["analytics", "sales", 2, "city", "varchar(32)", "YES", "City"],
-            ]
-        },
-        "materialized_views": {"rows": [["analytics", "sales_mv"]]},
-    }
-    calls = []
+    async def databases(endpoint, credentials):
+        reads.append(("databases", credentials.username))
+        return ["public", "pg_catalog", "information_schema", "sales"]
 
-    async def execute(sql, params=None):
-        calls.append((sql, params))
-        for marker, result in responses.items():
-            if marker in sql:
-                return result
-        raise AssertionError(sql)
+    async def objects(endpoint, credentials, names):
+        reads.append(("objects", list(names)))
+        return {("sales", "orders"): ObjectKind("table", "Partitioned table"),
+                ("public", "v"): ObjectKind("view", "View")}
 
-    harvest = await EngineHarvester(execute).harvest("default_catalog")
+    async def columns(endpoint, credentials, names):
+        reads.append(("columns", list(names)))
+        return {("sales", "orders"): [{"ordinal": 1, "column_name": "id", "data_type": "bigint",
+                                       "is_nullable": False, "column_comment": None}]}
 
-    assert harvest.databases == ["analytics"]
-    kinds = {r.name: r.object_type for r in harvest.relations}
-    assert kinds == {"sales": "table", "sales_mv": "materialized_view", "v": "view"}
-    sales = next(r for r in harvest.relations if r.name == "sales")
-    assert [(c["column_name"], c["is_nullable"]) for c in sales.columns] == [
-        ("id", False),
-        ("city", True),
+    monkeypatch.setattr(source, "read_databases", databases)
+    monkeypatch.setattr(source, "read_objects", objects)
+    monkeypatch.setattr(source, "read_columns", columns)
+
+    harvest = await source.harvest(Endpoint("pg", 5432, "shop"), Credentials("reader", "pw"))
+
+    # The source's own catalog schemas are never read past the listing.
+    assert harvest.databases == ["public", "sales"]
+    assert reads == [("databases", "reader"), ("objects", ["public", "sales"]),
+                     ("columns", ["public", "sales"])]
+    assert [(r.database, r.name, r.object_type, r.engine) for r in harvest.relations] == [
+        ("public", "v", "view", "View"), ("sales", "orders", "table", "Partitioned table"),
     ]
-    assert all(params in (None, ["analytics"]) for _, params in calls)
-
-
-async def test_external_catalog_falls_back_to_show_and_desc():
-    async def execute(sql, params=None):
-        if sql.startswith("SHOW DATABASES"):
-            return {"rows": [["sales"]]}
-        if "information_schema" in sql:
-            raise RuntimeError("information_schema not supported")
-        if sql.startswith("SHOW FULL TABLES"):
-            return {"rows": [["orders", "BASE TABLE"]]}
-        if sql.startswith("DESC"):
-            assert sql == "DESC `lake`.`sales`.`orders`"
-            return {"rows": [["id", "bigint", "Yes", "true", None, ""]]}
-        raise AssertionError(sql)
-
-    harvest = await EngineHarvester(execute).harvest("lake")
-
-    assert [(r.database, r.name, r.object_type) for r in harvest.relations] == [
-        ("sales", "orders", "table")
-    ]
-    assert harvest.relations[0].columns[0]["column_name"] == "id"
-
-
-async def test_harvest_refuses_an_unsafe_catalog_name():
-    from app.common.identifiers import InvalidIdentifierError
-
-    with pytest.raises(InvalidIdentifierError):
-        await EngineHarvester(AsyncMock()).harvest("x`; DROP TABLE t; --")
-
-
-# ── Visibility cache ─────────────────────────────────────────────────────
+    assert harvest.relations[1].columns[0]["column_name"] == "id"
 
 
 class FakeRedis:
@@ -754,7 +665,7 @@ async def test_refresh_requires_a_security_admin_role_and_audits_the_refusal(
 
 
 async def test_admin_refresh_syncs_and_audits(memory_repo, monkeypatch, audits):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    repo = memory_repo([_lake()])
     run = {"id": "r1", "catalog_name": "lake", "trigger": "manual", "status": "ok"}
     sync_one = AsyncMock(return_value=run)
     monkeypatch.setattr(service, "sync_catalog", sync_one)
@@ -777,7 +688,7 @@ async def test_refresh_of_an_unknown_catalog_is_an_error(memory_repo, monkeypatc
 async def test_a_role_that_may_refresh_one_catalog_syncs_it_as_itself(
     memory_repo, monkeypatch, audits
 ):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    repo = memory_repo([_lake()])
     run = {"id": "r1", "catalog_name": "lake", "trigger": "manual", "status": "ok"}
     sync_one = AsyncMock(return_value=run)
     monkeypatch.setattr(service, "sync_catalog", sync_one)
@@ -795,7 +706,7 @@ async def test_a_role_that_may_refresh_one_catalog_syncs_it_as_itself(
 async def test_a_role_without_ownership_or_refresh_is_refused_before_any_sync(
     memory_repo, monkeypatch, audits
 ):
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
+    repo = memory_repo([_lake()])
     sync_one = AsyncMock()
     monkeypatch.setattr(service, "sync_catalog", sync_one)
     monkeypatch.setattr(service, "may_refresh", AsyncMock(return_value=False))
@@ -805,6 +716,26 @@ async def test_a_role_without_ownership_or_refresh_is_refused_before_any_sync(
 
     sync_one.assert_not_awaited()
     assert audits[-1]["status"] == "DENIED"
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+async def test_a_catalog_read_live_is_not_refreshed(memory_repo, monkeypatch, audits, recorded):
+    """A LakeSpace database (recorded without a connection, or seen only in the
+    caller's session) has nothing to refresh; it is read live."""
+    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}] if recorded else [])
+    sync_one, reconcile = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(service, "sync_catalog", sync_one)
+    monkeypatch.setattr(service, "reconcile_catalogs", reconcile)
+    monkeypatch.setattr(
+        service.CatalogService, "_read_live", AsyncMock(return_value=not recorded)
+    )
+
+    with pytest.raises(service.CatalogError, match="read live"):
+        await catalog_service(repo).refresh("lake", ADMIN)
+
+    sync_one.assert_not_awaited()
+    reconcile.assert_not_awaited()
+    assert audits[-1]["status"] == "ERROR"
 
 
 async def test_only_a_security_admin_reconciles_an_unrecorded_catalog(
@@ -1160,11 +1091,12 @@ def test_unlisted_objects_and_unknown_runs_are_404(client, monkeypatch):
     assert client.get("/api/v1/catalog/catalogs/x/databases/d/objects").status_code == 404
 
 
-# ── Source classification of foreign catalogs ───────────────────────────
+# ── Foreign catalogs read from their source ─────────────────────────
 
 
-def _source_env(monkeypatch, *, kinds=None, error=None):
-    """A Postgres connection whose source reports ``kinds`` (or raises)."""
+def _source_env(monkeypatch, *, databases=None, kinds=None, columns=None, error=None):
+    """A Postgres connection whose source lists ``databases`` and reports
+    ``kinds`` and ``columns`` (or raises ``error``)."""
     from app.modules.catalog import connections
     from app.modules.catalog.sources import SOURCES, Credentials
 
@@ -1179,24 +1111,34 @@ def _source_env(monkeypatch, *, kinds=None, error=None):
             "port": 5432,
             "database_name": "shop",
             "options": {},
-            "secret_ref": f"nova://{name}",
+            "secret_ref": f"lakespace://{name}",
         }
 
     async def resolve(connection, stored):
         return Credentials("reader", "pw")
 
-    async def read_objects(endpoint, credentials, databases):
-        calls["read"] = (endpoint.host, credentials.username, list(databases))
+    async def read_databases(endpoint, credentials):
+        calls["databases"] = (endpoint.host, credentials.username)
         if error:
             raise error
+        return list(databases if databases is not None else ["public"])
+
+    async def read_objects(endpoint, credentials, names):
+        calls["objects"] = list(names)
         return kinds or {}
 
+    async def read_columns(endpoint, credentials, names):
+        return columns or {}
+
+    source = SOURCES["postgres"]
     monkeypatch.setattr(MemoryRepo, "get_connection", lambda self, name: get(name))
     monkeypatch.setattr(
         connections.connection_service, "stored_credentials", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(connections.connection_service, "credentials_for", resolve)
-    monkeypatch.setattr(SOURCES["postgres"], "read_objects", read_objects)
+    monkeypatch.setattr(source, "read_databases", read_databases)
+    monkeypatch.setattr(source, "read_objects", read_objects)
+    monkeypatch.setattr(source, "read_columns", read_columns)
     return calls
 
 
@@ -1209,17 +1151,9 @@ def _pg_catalog():
     }
 
 
-def _pg_harvest():
-    return Harvest(
-        ["public"],
-        [
-            Relation(database="public", name="orders", object_type="table", engine="JDBC"),
-            Relation(database="public", name="jakarta_orders", object_type="table", engine="JDBC"),
-        ],
-    )
-
-
-async def test_foreign_catalog_relations_get_their_kinds_from_the_source(memory_repo, monkeypatch):
+async def test_a_foreign_catalog_is_read_from_its_source_with_the_connection(
+    memory_repo, monkeypatch
+):
     from app.modules.catalog.sources import ObjectKind
 
     calls = _source_env(
@@ -1228,12 +1162,16 @@ async def test_foreign_catalog_relations_get_their_kinds_from_the_source(memory_
             ("public", "orders"): ObjectKind("table", "Partitioned table"),
             ("public", "jakarta_orders"): ObjectKind("view", "View"),
         },
+        columns={("public", "orders"): [
+            {"ordinal": 1, "column_name": "id", "data_type": "bigint", "is_nullable": False,
+             "column_comment": "Order id"},
+        ]},
     )
     repo = memory_repo([_pg_catalog()])
-    harvester = FakeHarvester(harvests={"pg_shop": _pg_harvest()})
 
-    await sync.sync_catalog("pg_shop", actor=ACTOR, harvester=harvester)
+    run = await sync.sync_catalog("pg_shop", actor=ACTOR, harvester=sync.SourceHarvester(ACTOR))
 
+    assert run["status"] == "ok"
     stored = {o["object_name"]: o for o in repo.objects.values() if o["object_name"]}
     assert (stored["orders"]["object_type"], stored["orders"]["engine"]) == (
         "table",
@@ -1243,88 +1181,60 @@ async def test_foreign_catalog_relations_get_their_kinds_from_the_source(memory_
         "view",
         "View",
     )
-    assert calls == {"connection": "shop_pg", "read": ("pg", "reader", ["public"])}
+    assert ("pg_shop", "public", "orders") in repo.columns
+    assert calls == {
+        "connection": "shop_pg", "databases": ("pg", "reader"), "objects": ["public"]
+    }
 
 
-async def test_an_unreachable_source_keeps_the_kinds_of_the_last_sync(memory_repo, monkeypatch):
+async def test_an_unreachable_source_records_an_error_and_keeps_the_last_sync(
+    memory_repo, monkeypatch
+):
     from app.modules.catalog.sources import ObjectKind
 
     _source_env(monkeypatch, kinds={("public", "jakarta_orders"): ObjectKind("view", "View")})
     repo = memory_repo([_pg_catalog()])
-    harvester = FakeHarvester(harvests={"pg_shop": _pg_harvest()})
+    harvester = sync.SourceHarvester(ACTOR)
     await sync.sync_catalog("pg_shop", actor=ACTOR, harvester=harvester)
 
-    _source_env(monkeypatch, error=RuntimeError("password authentication failed: pw=SENTINEL"))
-    harvester.harvests["pg_shop"] = _pg_harvest()
+    _source_env(monkeypatch, error=RuntimeError("could not connect to postgresql://reader:pw@pg/shop"))
     run = await sync.sync_catalog("pg_shop", actor=ACTOR, harvester=harvester)
 
-    assert run["status"] == "ok"
+    assert run["status"] == "error"
+    assert "reader:***@pg" in run["error"] and ":pw@" not in str(run)
     view = repo.objects[row_id("pg_shop", "public", "jakarta_orders", "relation")]
-    assert (view["object_type"], view["engine"]) == ("view", "View")
+    assert (view["object_type"], view["engine"], view["dropped_at"]) == ("view", "View", None)
 
 
-async def test_catalogs_without_a_connection_are_not_classified(memory_repo, monkeypatch):
-    calls = _source_env(monkeypatch)
-    repo = memory_repo([{"name": "lake", "catalog_type": "iceberg"}])
-    harvester = FakeHarvester(harvests={"lake": Harvest(["sales"], [_orders()])})
-
-    await sync.sync_catalog("lake", actor=ACTOR, harvester=harvester)
-
-    assert calls == {}
-    assert repo.objects[row_id("lake", "sales", "orders", "relation")]["object_type"] == "table"
-
-
-@pytest.mark.parametrize(
-    "stored",
-    [
-        {},
-        # A row an earlier sync rewrote with the engine's type is healed.
-        {"catalog_type": "jdbc", "kind": "external"},
-    ],
-)
-async def test_reconcile_keeps_a_foreign_catalogs_source_type(memory_repo, monkeypatch, stored):
-    """The engine reports every foreign catalog as ``jdbc``; the store keeps
-    ``postgres`` so the catalog is still presented and altered as its source."""
+async def test_a_vanished_connection_records_an_error(memory_repo, monkeypatch):
     _source_env(monkeypatch)
-    repo = memory_repo([{**_pg_catalog(), **stored}])
-    harvester = FakeHarvester(
-        catalogs=[{"name": "pg_shop", "type": "Jdbc", "comment": None}],
-        harvests={"pg_shop": Harvest([], [])},
-    )
+    monkeypatch.setattr(MemoryRepo, "get_connection", AsyncMock(return_value=None))
+    memory_repo([_pg_catalog()])
 
-    await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
+    run = await sync.sync_catalog("pg_shop", actor=ACTOR, harvester=sync.SourceHarvester(ACTOR))
+
+    assert run["status"] == "error"
+    assert "shop_pg" in run["error"] and "no longer exists" in run["error"]
+
+
+async def test_reconcile_keeps_a_foreign_catalogs_source_type(memory_repo, monkeypatch):
+    """A row an earlier engine sync rewrote as ``jdbc`` is healed to its source type."""
+    _source_env(monkeypatch)
+    repo = memory_repo([{**_pg_catalog(), "catalog_type": "jdbc", "kind": "external"}])
+
+    await sync.reconcile_catalogs(actor=ACTOR, harvester=sync.SourceHarvester(ACTOR))
 
     stored = repo.catalogs["pg_shop"]
     assert (stored["catalog_type"], stored["kind"]) == ("postgres", "foreign")
 
 
-async def test_reconcile_retypes_an_external_catalog_the_engine_changed(memory_repo):
-    repo = memory_repo([{"name": "lake", "catalog_type": "hive", "kind": "external"}])
-    harvester = FakeHarvester(
-        catalogs=[{"name": "lake", "type": "Iceberg", "comment": None}],
-        harvests={"lake": Harvest([], [])},
-    )
-    await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
-    assert repo.catalogs["lake"]["catalog_type"] == "iceberg"
-
-
 async def test_a_sources_own_system_schemas_are_not_synced(memory_repo, monkeypatch):
-    _source_env(monkeypatch)
+    calls = _source_env(monkeypatch, databases=["public", "pg_catalog", "information_schema"])
     repo = memory_repo([_pg_catalog()])
-    harvester = FakeHarvester(
-        harvests={
-            "pg_shop": Harvest(
-                ["public", "pg_catalog", "information_schema"],
-                [
-                    Relation(database="public", name="orders", object_type="table"),
-                    Relation(database="pg_catalog", name="pg_class", object_type="table"),
-                ],
-            )
-        }
-    )
 
-    await sync.sync_catalog("pg_shop", actor=ACTOR, harvester=harvester)
+    await sync.sync_catalog("pg_shop", actor=ACTOR, harvester=sync.SourceHarvester(ACTOR))
 
+    assert calls["objects"] == ["public"]
     assert {o["database_name"] for o in repo.objects.values()} == {"public"}
 
 
