@@ -138,6 +138,10 @@ fn parse_statement_inner(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
             }
             Ok(Statement::Get(stage))
         }
+        "PUT" => {
+            p.next_token();
+            parse_put(p).map(Statement::Put)
+        }
         "LIST" | "REMOVE" => {
             p.next_token();
             let stage = parse_stage_ref(p)?;
@@ -1849,6 +1853,83 @@ fn parse_revoke(p: &mut Parser) -> Result<Statement> {
 
 // ---------------------------------------------------------------------------
 // Stages and COPY
+
+/// `PUT 'file://<name>' @stage[/path] [OVERWRITE = TRUE|FALSE]`, after
+/// `PUT`. The file is named in quotes: unquoted, `//` would start a comment.
+/// Only the last part of the name is kept (`file:///tmp/a.csv` is `a.csv`);
+/// the client sends the file's bytes with the statement.
+fn parse_put(p: &mut Parser) -> Result<StagePut> {
+    let at = p.peek_token();
+    let source = match &at.token {
+        Token::SingleQuotedString(s) => {
+            p.next_token();
+            s.clone()
+        }
+        _ if is_word(&at, "FILE") => {
+            return Err(syntax_at(&at, "PUT names the file in quotes")
+                .with_hint("write PUT 'file://orders.csv' @stage"));
+        }
+        _ => {
+            return Err(syntax_at(
+                &at,
+                format!("expected 'file://<name>', found {}", describe(&at)),
+            )
+            .with_hint("write PUT 'file://orders.csv' @stage"));
+        }
+    };
+    let scheme = "file://";
+    let named = source
+        .get(..scheme.len())
+        .filter(|s| s.eq_ignore_ascii_case(scheme))
+        .map(|_| &source[scheme.len()..])
+        .ok_or_else(|| {
+            syntax_at(&at, "PUT sends a local file, named 'file://<name>'")
+                .with_hint("write PUT 'file://orders.csv' @stage")
+        })?;
+    let file = named.rsplit(['/', '\\']).next().unwrap_or_default();
+    if file.is_empty() || file == "." || file == ".." || file.chars().any(char::is_control) {
+        return Err(syntax_at(
+            &at,
+            "PUT names one file, such as 'file://orders.csv'",
+        ));
+    }
+    let stage = parse_stage_ref(p)?;
+    let mut overwrite = false;
+    loop {
+        let tok = p.peek_token();
+        if eat(p, "OVERWRITE") {
+            expect_token(p, Token::Eq)?;
+            let value = p.next_token();
+            overwrite = match word_upper(&value).as_deref() {
+                Some("TRUE") => true,
+                Some("FALSE") => false,
+                _ => {
+                    return Err(syntax_at(
+                        &value,
+                        format!("OVERWRITE is TRUE or FALSE, found {}", describe(&value)),
+                    ));
+                }
+            };
+        } else if let Some(option) = word_upper(&tok).filter(|w| {
+            matches!(
+                w.as_str(),
+                "AUTO_COMPRESS" | "SOURCE_COMPRESSION" | "PARALLEL"
+            )
+        }) {
+            return Err(
+                syntax_at(&tok, format!("PUT takes OVERWRITE only, not {option}"))
+                    .with_hint("the file is stored as it is sent"),
+            );
+        } else {
+            break;
+        }
+    }
+    Ok(StagePut {
+        file: file.to_owned(),
+        stage,
+        overwrite,
+    })
+}
 
 pub(crate) fn parse_stage_ref(p: &mut Parser) -> Result<StageRef> {
     let tok = p.next_token();

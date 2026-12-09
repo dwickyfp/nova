@@ -247,7 +247,8 @@ An approved external source shows **Mapped to** beside its native table name. Ea
 ## Stages in the tree
 
 Each database can have **Stages**: named folders of files. Click a stage to
-see its files and delete old ones. Search the files or show
+see its files and delete old ones. **Upload** adds files from your computer
+to the open folder or one inside it. Search the files or show
 only **CSV**, **Parquet** or **JSON** files; click a folder to open it and the
 path on the right to go back. **All** and the row count under the list count
 the files in every folder of the stage, not only the open one. Click a file to see its path, size and a query
@@ -322,8 +323,11 @@ editor.
   the filter.
 - `<name> is not listed for your role in <database>` after a search means the
   object exists but your active role cannot see it.
-- **Upload** on a stage is refused: files reach a stage with `COPY INTO @stage`.
-  See [Stages](/docs/data/stages).
+- **Upload** stops with the reason when your role has no `WRITE` on the
+  stage, when a file is larger than 2 MB, or when the stage reads a
+  connection's storage. **Already in this folder** means a file of the same
+  name is there; click **Replace** to upload over it. See
+  [Stages](/docs/data/stages).
 - A stage your role cannot see answers *Stage '<name>' not found in <database>*.
 - **Lineage** on a table the catalog has not recorded yet says *The catalog
   has no record of this table yet*. Any other refusal shows its reason after

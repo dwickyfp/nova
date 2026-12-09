@@ -1,6 +1,6 @@
 ---
 title: Stages
-description: Create a stage, put files in it, list and remove them, and use them in SQL.
+description: Create a stage, put or upload files in it, list and remove them, and use them in SQL.
 ---
 
 ## What it is
@@ -83,7 +83,31 @@ Each `COPY INTO @stage` writes new files named `data_<id>_<n>.csv` (or
 `.parquet`, `.json`) below the path and never replaces a file. See
 [Unload data to a stage](/docs/sql/unload-data-to-stages).
 
-Uploading files from your computer is not available yet.
+### Upload files from your computer
+
+In the **Database Explorer**, open the stage and click **Upload**. Drop files
+or browse for them, and choose the folder they go in. Each file can be
+queried as soon as it finishes. Uploading needs `WRITE` on the stage, and a
+file can be at most 2 MB (the same limit as `GET`). A stage that reads a
+connection's storage takes no uploads.
+
+If the folder already has a file of the same name, the upload stops with
+**Already in this folder** and keeps the file that is there. Click **Replace**
+to upload it again over that file.
+
+A client that sends a file with its statement, such as the Explorer, uploads
+it with `PUT`. The file's name is in quotes; only the name is kept, not its
+folders on your computer:
+
+```sql no-run
+PUT 'file://orders.csv' @landing/orders;
+PUT 'file://orders.csv' @landing/orders OVERWRITE = TRUE;
+```
+
+`PUT` reports the file's `source` name, its `target` path below the stage,
+its `size` and `UPLOADED`. Without `OVERWRITE = TRUE` a file of the same name
+is kept and `PUT` fails. The file is stored as it was sent; `PUT` does not
+compress it. A worksheet sends no file, so `PUT` typed there is refused.
 
 ## List, get and remove files
 

@@ -126,7 +126,7 @@ async def test_an_escaping_path_is_refused_before_any_statement(engine, action):
         elif action == "write":
             await explorer.upload_stage_file(
                 "sales", "landing", SimpleNamespace(filename="../private", file=object()),
-                USER, filename=None,
+                USER, filename=None, overwrite=False,
             )
         elif action == "delete":
             await explorer.delete_stage_file("sales", "landing", "../private", USER)
@@ -136,15 +136,105 @@ async def test_an_escaping_path_is_refused_before_any_statement(engine, action):
     assert engine.statements == []
 
 
-async def test_upload_says_how_files_reach_a_stage(engine):
+class Upload:
+    """A browser's file part, read in chunks the way ``UploadFile`` is."""
+
+    def __init__(self, filename: str, content: bytes) -> None:
+        self.filename = filename
+        self._content = content
+
+    async def read(self, size: int = -1) -> bytes:
+        size = len(self._content) if size < 0 else size
+        chunk, self._content = self._content[:size], self._content[size:]
+        return chunk
+
+
+class Putter:
+    """The caller's gateway session for ``PUT``: its limit, its answer."""
+
+    def __init__(self, limit: int | None = 64) -> None:
+        self.limit = limit
+        self.sent: list[tuple[str, bytes, bool]] = []
+        self.refusal: Exception | None = None
+
+    async def upload_limit(self, actor: Any) -> int | None:
+        return self.limit
+
+    async def put_file(self, stage, filename, content, actor, *, overwrite=False):
+        self.sent.append((filename, content, overwrite))
+        if self.refusal is not None:
+            raise self.refusal
+        return {"name": filename, "size": len(content)}
+
+
+@pytest.fixture
+def putter(engine, monkeypatch) -> tuple[Putter, list[tuple[str, str, str]]]:
+    from app.modules.stages import router as stages
+
+    fake = Putter()
+    monkeypatch.setattr(gateway, "upload_limit", fake.upload_limit)
+    monkeypatch.setattr(gateway, "put_file", fake.put_file)
+    audits: list[tuple[str, str, str]] = []
+
+    async def audit(**fields):
+        audits.append((fields["action"], fields["object_name"], fields["status"]))
+
+    monkeypatch.setattr(stages, "write_audit_log", audit)
+    return fake, audits
+
+
+async def test_upload_puts_the_file_into_the_chosen_folder_and_is_audited(engine, putter):
+    fake, audits = putter
+    answer = await explorer.upload_stage_file(
+        "sales", "landing", Upload("orders.csv", b"id\n1\n"), USER,
+        filename="2026/orders.csv", overwrite=False, catalog="lake",
+    )
+    assert answer == {"success": True, "filename": "2026/orders.csv", "size": 5}
+    assert fake.sent == [("2026/orders.csv", b"id\n1\n", False)]
+    object_name = f"{LANDING['object_id']}/2026/orders.csv"
+    assert audits == [
+        ("UPLOAD_STAGE_FILE", object_name, "ATTEMPTED"),
+        ("UPLOAD_STAGE_FILE", object_name, "SUCCESS"),
+    ]
+
+
+async def test_upload_keeps_the_gateways_status_and_message(engine, putter):
+    fake, audits = putter
+    fake.refusal = gateway.GatewayStageError(
+        "file orders.csv already exists in stage landing", status_code=409)
+    with pytest.raises(HTTPException) as exists:
+        await explorer.upload_stage_file(
+            "sales", "landing", Upload("orders.csv", b"x"), USER, filename=None, overwrite=False)
+    assert (exists.value.status_code, exists.value.detail) == (
+        409, "file orders.csv already exists in stage landing")
+    assert audits[-1][2] == "ERROR"
+
+    fake.refusal = None
+    answer = await explorer.upload_stage_file(
+        "sales", "landing", Upload("orders.csv", b"x"), USER, filename=None, overwrite=True)
+    assert answer["filename"] == "orders.csv"
+    assert fake.sent[-1] == ("orders.csv", b"x", True)
+
+
+async def test_upload_over_the_gateways_limit_is_refused_before_put(engine, putter):
+    fake, _ = putter
+    fake.limit = 4
+    with pytest.raises(HTTPException) as large:
+        await explorer.upload_stage_file(
+            "sales", "landing", Upload("big.csv", b"12345"), USER, filename=None, overwrite=False)
+    assert large.value.status_code == 413
+    assert "larger than 4 bytes" in large.value.detail
+    assert fake.sent == []
+
+
+async def test_upload_says_when_the_gateway_does_not_store_stage_files(engine, putter):
+    fake, _ = putter
+    fake.limit = None
     with pytest.raises(HTTPException) as refused:
         await explorer.upload_stage_file(
-            "sales", "landing", SimpleNamespace(filename="new.csv", file=object()),
-            USER, filename=None,
-        )
-    assert refused.value.status_code == 400
-    assert refused.value.detail == gateway.NO_FILE_TRANSFER
-    assert engine.statements == ["SHOW STAGES IN ACCOUNT"]
+            "sales", "landing", Upload("a.csv", b"x"), USER, filename=None, overwrite=False)
+    assert (refused.value.status_code, refused.value.detail) == (501, gateway.NO_UPLOAD)
+    assert fake.sent == []
 
 
 async def test_delete_removes_the_file_and_is_audited(engine, monkeypatch):

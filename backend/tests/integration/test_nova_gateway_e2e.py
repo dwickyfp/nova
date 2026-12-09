@@ -1276,11 +1276,13 @@ async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
     """W5 R8: the Stages API lists stages with ``SHOW STAGES`` and a stage's
     files with ``LIST`` in the caller's own gateway session, and the gateway's
     own answer comes back. This gateway has no stage catalog, so it answers
-    that stages are not served here; upload never opens a session."""
-    from fastapi import HTTPException
+    that stages are not served here, to an upload as well."""
+    from io import BytesIO
+
+    from fastapi import HTTPException, UploadFile
 
     from app.modules.stages import router
-    from app.modules.stages.gateway import NO_FILE_TRANSFER, GatewayStageError
+    from app.modules.stages.gateway import GatewayStageError
 
     user = _studio_user()
     with pytest.raises(GatewayStageError, match="STAGE on this gateway is not served yet"):
@@ -1289,9 +1291,12 @@ async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
         await router.list_files("stage-id", prefix="", user=user)
     assert nova.opened == [("alice", "analyst", 3)] * 2
     with pytest.raises(HTTPException) as upload:
-        await router.upload_file("stage-id", file=None, user=user)  # type: ignore[arg-type]
-    assert upload.value.detail == NO_FILE_TRANSFER
-    assert nova.opened == [("alice", "analyst", 3)] * 2
+        await router.upload_file(
+            "stage-id", file=UploadFile(BytesIO(b"id\n1\n"), filename="a.csv"), user=user,
+            path="", overwrite=False,
+        )
+    assert "STAGE on this gateway is not served yet" in upload.value.detail
+    assert nova.opened == [("alice", "analyst", 3)] * 3
 
 
 async def test_from_a_stage_asks_the_gateway_what_it_serves_as_the_caller(nova) -> None:

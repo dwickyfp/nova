@@ -188,8 +188,12 @@ pub struct LakeSpaceSession {
     reader_session: Option<(String, u64)>,
     /// Keeps the databases' stages, and reads their files.
     stages: Option<Arc<dyn stages::StageCatalog>>,
-    /// The largest file `GET @stage/path` returns, in bytes.
+    /// The largest file `GET @stage/path` returns, and `PUT` accepts, in
+    /// bytes.
     stage_get_max_bytes: u64,
+    /// The file the client sent with the statement being run, for `PUT`
+    /// ([`LakeSpaceSession::set_upload`]); taken by the `PUT` that writes it.
+    upload: std::sync::Mutex<Option<Vec<u8>>>,
     stage_storage: Option<Arc<dyn stages::StageStorage>>,
     /// Keeps the databases' SQL functions.
     functions: Option<Arc<dyn sql_functions::FunctionCatalog>>,
@@ -295,6 +299,7 @@ impl LakeSpaceSession {
             stages: None,
             stage_storage: None,
             stage_get_max_bytes: stages::STAGE_GET_MAX_BYTES,
+            upload: std::sync::Mutex::new(None),
             functions: None,
             function_stack: std::sync::Mutex::new(Vec::new()),
             queries: None,
@@ -484,6 +489,24 @@ impl LakeSpaceSession {
     /// ([`stages::STAGE_GET_MAX_BYTES`] unless set).
     pub fn set_stage_get_max_bytes(&mut self, bytes: u64) {
         self.stage_get_max_bytes = bytes;
+    }
+
+    /// The file the client sends with the next statement, a `PUT`, which
+    /// writes it to a stage. The protocol layer sets it before running the
+    /// statement and clears it after ([`clear_upload`](Self::clear_upload)),
+    /// so a file never reaches another statement.
+    pub fn set_upload(&self, content: Vec<u8>) {
+        *self.upload.lock().unwrap_or_else(|e| e.into_inner()) = Some(content);
+    }
+
+    /// Drops a file sent with a statement that did not take it.
+    pub fn clear_upload(&self) {
+        self.upload.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    /// The file sent with this statement, taken once.
+    pub(crate) fn take_upload(&self) -> Option<Vec<u8>> {
+        self.upload.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// `GET @stage/path` is served: the session reads stage files, and
@@ -3232,7 +3255,7 @@ fn account_or_stage(statement: &Statement) -> bool {
             ObjectKind::Connection | ObjectKind::Stage | ObjectKind::Function
         ),
         Statement::Alter(a) => matches!(a.kind, ObjectKind::Connection | ObjectKind::Stage),
-        Statement::List(_) | Statement::Remove(_) | Statement::Get(_) => true,
+        Statement::List(_) | Statement::Remove(_) | Statement::Get(_) | Statement::Put(_) => true,
         _ => false,
     }
 }
@@ -3290,6 +3313,7 @@ impl LakeSpaceSession {
             Statement::List(files) => rows_of(self.list_stage(files).await?),
             Statement::Remove(files) => rows_of(self.remove_stage_files(files).await?),
             Statement::Get(stage) => rows_of(self.get_stage_file(stage).await?),
+            Statement::Put(put) => rows_of(self.put_stage_file(put).await?),
             _ => {
                 return Err(LakeSpaceError::new(
                     ErrorCode::Internal,

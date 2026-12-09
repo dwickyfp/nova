@@ -8,9 +8,12 @@ decides who may see, create, drop, list or remove, and it issues the storage
 keys for the one stage a statement names. The app never reads the stage's
 storage location or credentials. A stage's ID is its gateway ``object_id``.
 
-The gateway has no statement that uploads or downloads a file, so on LakeSpace
-the API refuses those. Files reach a stage with ``COPY INTO @stage`` and are
-read with ``SELECT ... FROM @stage``.
+A file is uploaded with ``PUT 'file://<name>' @stage[/folder]``: the bytes
+travel with the statement to the gateway, which checks the role's ``WRITE`` on
+the stage and the size, then stores the file (``put_file``). The largest file
+is the gateway's own limit, the one ``GET`` reads up to, from its
+``Capabilities`` answer. Downloading a whole file is not offered here; files are
+read with ``GET @stage/path`` or ``SELECT ... FROM @stage``.
 """
 
 from __future__ import annotations
@@ -23,11 +26,22 @@ from app.common.identifiers import check_identifier
 from app.core.exceptions import LakeSpaceException
 from app.modules.access_control.security_context import SecurityContext
 
-#: The answer to a file upload or download on LakeSpace.
-NO_FILE_TRANSFER = (
-    "On LakeSpace, files reach a stage with COPY INTO @stage and are read with "
-    "SELECT ... FROM @stage; the stage has no upload or download"
+#: The answer to a file download on LakeSpace.
+NO_FILE_DOWNLOAD = (
+    "On LakeSpace a stage's files are read with GET @stage/path or "
+    "SELECT ... FROM @stage; this page does not download them"
 )
+#: The answer to an upload where the gateway does not store stage files.
+NO_UPLOAD = "This LakeSpace gateway does not store files in stages, so uploads are not available"
+#: The HTTP status of the gateway's refusal of a ``PUT``, by its error code.
+_PUT_STATUS = {
+    "LAKESPACE_OBJECT_EXISTS": 409,
+    "LAKESPACE_PERMISSION_DENIED": 403,
+    "LAKESPACE_OBJECT_NOT_FOUND": 404,
+    "LAKESPACE_FEATURE_UNSUPPORTED": 501,
+}
+#: How much of an upload is read at a time.
+_READ_BYTES = 1024 * 1024
 #: A path inside a stage that ``@stage/path`` can name: the gateway reads the
 #: path up to the first space, comma, parenthesis or semicolon.
 _PATH_SEGMENT = re.compile(r"[A-Za-z0-9._=-]+")
@@ -267,3 +281,96 @@ async def remove_file(stage: dict[str, Any], filename: str, actor: SecurityConte
     if removed == 0:
         raise LookupError(f"File '{filename}' not found")
     return removed
+
+
+async def upload_limit(actor: SecurityContext) -> int | None:
+    """The largest file the caller's gateway session accepts with ``PUT``, or
+    ``None`` when it does not store stage files (its ``Capabilities`` answer)."""
+    from app.sql_frontend.engine import current_engine
+
+    # The LakeSpace session's own action; the engine port does not name it.
+    caller: Any = current_engine().connect_as_caller(actor.principal, "", identity=actor)
+    try:
+        async with caller as session:
+            answer = await session.gateway_capabilities()
+    except Exception:  # noqa: BLE001 - no Capabilities action: not served
+        return None
+    if answer.get("format") != "lakespace-capabilities/1" or answer.get("stage_put") is not True:
+        return None
+    limit = answer.get("stage_put_max_bytes")
+    usable = isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
+    return limit if usable else None
+
+
+async def read_upload(upload: Any, limit: int, filename: str) -> bytes:
+    """The uploaded file's bytes, refused (413) as soon as it passes ``limit``."""
+    content = bytearray()
+    while chunk := await upload.read(_READ_BYTES):
+        content.extend(chunk)
+        if len(content) > limit:
+            raise GatewayStageError(
+                f"{filename} is larger than {limit:,} bytes, the largest file "
+                "this LakeSpace gateway accepts in a stage",
+                status_code=413,
+            )
+    return bytes(content)
+
+
+def put_statement(stage: dict[str, Any], filename: str, *, overwrite: bool) -> str:
+    """``PUT 'file://<name>' @stage[/folder] OVERWRITE = ...`` for ``filename``,
+    a path below the stage whose last part is the file's name."""
+    path = stage_path(filename)
+    folder, _, name = path.rpartition("/")
+    target = f"@{_qualified(stage)}" + (f"/{folder}" if folder else "")
+    return (
+        f"PUT {_string('file://' + name)} {target} "
+        f"OVERWRITE = {'TRUE' if overwrite else 'FALSE'}"
+    )
+
+
+async def put_file(
+    stage: dict[str, Any],
+    filename: str,
+    content: bytes,
+    actor: SecurityContext,
+    *,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Stores ``content`` as ``filename`` below the stage with ``PUT``, in the
+    caller's gateway session under the active role. The gateway decides: a
+    role without ``WRITE`` is refused (403), a file of the same name is kept
+    unless ``overwrite`` (409), and a file over its limit is refused."""
+    from app.common.sql_guard import redact_sql_credentials
+    from app.sql_frontend.engine import current_engine
+
+    sql = put_statement(stage, filename, overwrite=overwrite)
+    caller: Any = current_engine().connect_as_caller(actor.principal, "", identity=actor)
+    try:
+        async with caller as session:
+            await session.put_file(sql, content, role=actor.active_role)
+    except Exception as exc:  # noqa: BLE001 - the engine's refusal, redacted
+        fields = getattr(exc, "engine_error", None) or {}
+        status = _PUT_STATUS.get(str(fields.get("code") or ""), 400)
+        message = str(fields.get("message") or exc)
+        raise GatewayStageError(
+            redact_sql_credentials(message)[:2000], status_code=status
+        ) from None
+    return {"name": stage_path(filename), "size": len(content)}
+
+
+async def upload_file(
+    stage: dict[str, Any],
+    filename: str,
+    upload: Any,
+    actor: SecurityContext,
+    *,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """An uploaded file stored in the stage: the gateway's limit is asked
+    first, the file is read up to it, then ``PUT`` runs."""
+    stage_path(filename)
+    limit = await upload_limit(actor)
+    if limit is None:
+        raise GatewayStageError(NO_UPLOAD, status_code=501)
+    content = await read_upload(upload, limit, filename)
+    return await put_file(stage, filename, content, actor, overwrite=overwrite)

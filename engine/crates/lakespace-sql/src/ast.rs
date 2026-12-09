@@ -74,6 +74,10 @@ pub enum Statement {
     Remove(StageFiles),
     /// `GET @stage/path`: one file's bytes, read with `READ` on the stage.
     Get(StageRef),
+    /// `PUT 'file://<name>' @stage[/path] [OVERWRITE = TRUE|FALSE]`: one
+    /// file the client sends with the statement, written with `WRITE` on an
+    /// internal stage.
+    Put(StagePut),
     /// `CANCEL QUERY '<query id>'`.
     CancelQuery(String),
     /// `CALL SYSTEM$<procedure>(<arguments>)` (ddl.md §12): a system
@@ -207,6 +211,7 @@ impl Statement {
             Statement::List(_) => "list".into(),
             Statement::Remove(_) => "remove".into(),
             Statement::Get(_) => "get".into(),
+            Statement::Put(_) => "put".into(),
             Statement::CancelQuery(_) => "cancel query".into(),
             Statement::Call(_) => "call".into(),
         }
@@ -961,6 +966,17 @@ impl fmt::Display for StageRead {
     }
 }
 
+/// `PUT 'file://<name>' @stage[/path] [OVERWRITE = TRUE|FALSE]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StagePut {
+    /// The file's name, after `file://`: one name, never a folder.
+    pub file: String,
+    /// The stage, and the folder within it the file is written to.
+    pub stage: StageRef,
+    /// Replace a file of the same name; without it such a file is refused.
+    pub overwrite: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StageFiles {
     pub stage: StageRef,
@@ -1372,6 +1388,13 @@ impl fmt::Display for Statement {
                 Ok(())
             }
             Statement::Get(stage) => write!(f, "GET {stage}"),
+            Statement::Put(put) => write!(
+                f,
+                "PUT {} {} OVERWRITE = {}",
+                quote_string(&format!("file://{}", put.file)),
+                put.stage,
+                if put.overwrite { "TRUE" } else { "FALSE" }
+            ),
             Statement::CancelQuery(id) => write!(f, "CANCEL QUERY {}", quote_string(id)),
             Statement::Call(c) => write!(f, "{c}"),
         }

@@ -40,7 +40,7 @@ use sqlparser::ast::ObjectName;
 
 use crate::ast::{
     Alter, AlterAction, Create, CreateBody, Drop, Property, PropertyValue, Show, StageFiles,
-    StageRef,
+    StagePut, StageRef,
 };
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
@@ -1081,6 +1081,93 @@ impl LakeSpaceSession {
                 Arc::new(StringArray::from(vec![file.path.clone()])),
                 Arc::new(Int64Array::from(vec![file.size as i64])),
                 Arc::new(arrow::array::BinaryArray::from(vec![content.as_slice()])),
+            ],
+        )
+        .map_err(|e| engine_error(e.into()))
+    }
+
+    /// `PUT 'file://<name>' @s[/path] [OVERWRITE = TRUE|FALSE]`: writes the
+    /// file the client sent with the statement ([`LakeSpaceSession::set_upload`])
+    /// to `path/<name>` below an internal stage, with `WRITE` on the stage.
+    /// An external stage is read-only, and a role that cannot see the stage
+    /// is told it does not exist, as for `REMOVE`. A file larger than the
+    /// session's limit (the one `GET` reads up to) is refused before
+    /// anything is written; so is a file of the same name unless `OVERWRITE
+    /// = TRUE`. Two `PUT`s of one name at the same moment may both pass that
+    /// check: the later write wins. Returns one row: `source`, `target`
+    /// (the path below the stage), `size` and `status` (`UPLOADED`).
+    pub(crate) async fn put_stage_file(&self, put: &StagePut) -> Result<RecordBatch> {
+        let content = self.take_upload().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::InvalidProperty,
+                "PUT writes the file the client sends with the statement, and none was sent",
+            )
+            .with_hint("upload the file from the stage's page, or from a client that sends it")
+        })?;
+        let resolved = self.resolve_stage(&put.stage, StageAccess::Write).await?;
+        let size = content.len() as u64;
+        if size > self.stage_get_max_bytes {
+            return Err(LakeSpaceError::new(
+                ErrorCode::InvalidProperty,
+                format!(
+                    "file {} is {size} bytes; PUT accepts files of at most {} bytes",
+                    put.file, self.stage_get_max_bytes
+                ),
+            ));
+        }
+        let storage = self
+            .stage_storage
+            .clone()
+            .ok_or_else(|| unsupported("writing the files of a stage"))?;
+        let target = match &resolved.path {
+            Some(folder) => format!("{folder}/{}", put.file),
+            None => put.file.clone(),
+        };
+        let target = stage_path(&target)?
+            .ok_or_else(|| LakeSpaceError::new(ErrorCode::InvalidProperty, "PUT names one file"))?;
+        let exists = storage
+            .list(&resolved)
+            .await?
+            .into_iter()
+            .any(|f| f.path == target);
+        if exists && !put.overwrite {
+            return Err(LakeSpaceError::new(
+                ErrorCode::ObjectExists,
+                format!("file {target} already exists in stage {}", resolved.name),
+            )
+            .with_hint("PUT ... OVERWRITE = TRUE replaces it"));
+        }
+        self.check_stage(&resolved).await?;
+        let store = storage.store(&resolved).await?;
+        let location =
+            datafusion::object_store::path::Path::from(format!("{}/{}", store.root, target));
+        store
+            .store
+            .put_opts(
+                &location,
+                datafusion::object_store::PutPayload::from(content),
+                datafusion::object_store::PutOptions::default(),
+            )
+            .await
+            .map_err(|_| {
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    format!("file {target} cannot be written to stage {}", resolved.name),
+                )
+                .with_hint("run the statement again")
+            })?;
+        RecordBatch::try_new(
+            Arc::new(Schema::new(vec![
+                Field::new("source", DataType::Utf8, false),
+                Field::new("target", DataType::Utf8, false),
+                Field::new("size", DataType::Int64, false),
+                Field::new("status", DataType::Utf8, false),
+            ])),
+            vec![
+                Arc::new(StringArray::from(vec![put.file.clone()])),
+                Arc::new(StringArray::from(vec![target])),
+                Arc::new(Int64Array::from(vec![size as i64])),
+                Arc::new(StringArray::from(vec!["UPLOADED"])),
             ],
         )
         .map_err(|e| engine_error(e.into()))

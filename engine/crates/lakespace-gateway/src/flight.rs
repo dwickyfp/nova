@@ -81,7 +81,7 @@ use datafusion::catalog::TableProvider;
 use datafusion::common::ScalarValue;
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use lakespace_sql::ast::Statement;
-use lakespace_sql::error::LakeSpaceError;
+use lakespace_sql::error::{ErrorCode, LakeSpaceError};
 use lakespace_sql::features::Phase;
 use lakespace_sql::parser::LakeSpaceParser;
 use lakespace_sql::plan::{LakeSpaceSession, ListedTable, Output, Parameters, RowStream};
@@ -717,7 +717,9 @@ pub const AUTHORIZE_CREATE_SEMANTIC_VIEW: &str = "AuthorizeCreateSemanticView";
 /// What the caller's session serves beyond the dialect, for the app to
 /// offer a feature only where it works. JSON, `lakespace-capabilities/1`:
 /// `stage_get` (`GET @stage/path` is served) and `stage_get_max_bytes` (the
-/// largest file it returns; `null` when it is not served). Nothing is read.
+/// largest file it returns; `null` when it is not served), and `stage_put`
+/// and `stage_put_max_bytes` the same for `PUT 'file://<name>' @stage`.
+/// Nothing is read.
 pub const CAPABILITIES: &str = "Capabilities";
 
 /// The `Capabilities` answer of `session`.
@@ -727,6 +729,9 @@ pub(crate) fn capabilities(session: &lakespace_sql::plan::LakeSpaceSession) -> s
         "format": "lakespace-capabilities/1",
         "stage_get": stage_get.is_some(),
         "stage_get_max_bytes": stage_get,
+        // PUT writes through the same stage storage, up to the same limit.
+        "stage_put": stage_get.is_some(),
+        "stage_put_max_bytes": stage_get,
     })
 }
 
@@ -971,6 +976,75 @@ async fn bound_values(data: PeekableFlightDataStream) -> Result<Parameters, Stat
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| Status::invalid_argument("a parameter value has an unsupported type"))?;
     Ok(Parameters::values(values))
+}
+
+/// Arrow framing a `PUT` file's batches add to its bytes, at most.
+const UPLOAD_FRAMING: u64 = 1024 * 1024;
+
+/// The file a client sends with `PUT 'file://<name>' @stage`: the DoPut
+/// stream's batches after the statement, one binary column whose values are
+/// the file's bytes in order (a zero-byte file is one empty value). `None`
+/// when the client sent the statement alone. The stream is refused while it
+/// arrives once it passes `limit` bytes, before the file is held whole, and
+/// a file sent with any statement but `PUT` is refused.
+async fn uploaded_file(
+    mut data: impl Stream<Item = Result<FlightData, Status>> + Unpin,
+    limit: u64,
+    sql: &str,
+) -> Result<Option<Vec<u8>>, LakeSpaceError> {
+    let invalid = |m: String| LakeSpaceError::new(ErrorCode::InvalidProperty, m);
+    let too_large = || {
+        invalid(format!(
+            "the file is larger than {limit} bytes, the most PUT accepts"
+        ))
+    };
+    let mut messages = Vec::new();
+    let mut received: u64 = 0;
+    while let Some(message) = data.next().await {
+        let message = message
+            .map_err(|e| invalid(format!("the file could not be received: {}", e.message())))?;
+        received += message.data_body.len() as u64;
+        if received > limit.saturating_add(UPLOAD_FRAMING) {
+            return Err(too_large());
+        }
+        messages.push(message);
+    }
+    // A client without a file sends the descriptor, or an empty schema, alone.
+    if messages.iter().all(|m| m.data_header.is_empty()) {
+        return Ok(None);
+    }
+    let batches: Vec<RecordBatch> = FlightRecordBatchStream::new_from_flight_data(stream::iter(
+        messages.into_iter().map(Ok::<_, FlightError>),
+    ))
+    .try_collect()
+    .await
+    .map_err(|_| invalid("the file is not sent as Arrow batches".into()))?;
+    if batches.iter().all(|b| b.num_rows() == 0) {
+        return Ok(None);
+    }
+    let put = LakeSpaceParser::new()
+        .parse_one(sql)
+        .is_ok_and(|s| matches!(s.statement, Statement::Put(_)));
+    if !put {
+        return Err(invalid("only PUT sends a file with the statement".into()));
+    }
+    let mut content = Vec::new();
+    for batch in &batches {
+        let values = (batch.num_columns() == 1)
+            .then(|| {
+                arrow::array::Array::as_any(batch.column(0).as_ref())
+                    .downcast_ref::<arrow::array::BinaryArray>()
+            })
+            .flatten()
+            .ok_or_else(|| invalid("PUT sends the file as one binary column".into()))?;
+        for value in values.iter().flatten() {
+            if (content.len() + value.len()) as u64 > limit {
+                return Err(too_large());
+            }
+            content.extend_from_slice(value);
+        }
+    }
+    Ok(Some(content))
 }
 
 #[tonic::async_trait]
@@ -1276,6 +1350,26 @@ impl FlightSqlService for FlightSqlGateway {
             .role()
             .unwrap_or(&session.principal.role)
             .to_owned();
+        // `PUT` sends its file after the statement; anything else sends none.
+        let limit = lakespace
+            .stage_get()
+            .unwrap_or(lakespace_sql::plan::stages::STAGE_GET_MAX_BYTES);
+        match uploaded_file(request.into_inner(), limit, &update.query).await {
+            Ok(Some(content)) => lakespace.set_upload(content),
+            Ok(None) => {}
+            Err(refused) => {
+                statement_done(
+                    &self.metrics,
+                    &session,
+                    &role,
+                    None,
+                    started,
+                    Some(&refused),
+                    Some(&update.query),
+                );
+                return Err(status(&refused));
+            }
+        }
         let mut pending = Pending::new(&self.metrics, &session, &role);
         let mut chosen = Chosen::new(&lakespace, &update.query);
         let work = lakespace.execute(&update.query);
@@ -1292,6 +1386,8 @@ impl FlightSqlService for FlightSqlGateway {
             open.finish(Outcome::Succeeded);
             batches
         });
+        // A file the statement did not take never reaches the next one.
+        lakespace.clear_upload();
         pending.done();
         let query_id = chosen.id.to_string();
         statement_done(
@@ -1969,7 +2065,8 @@ mod capability_tests {
         assert_eq!(
             none,
             serde_json::json!({"format": "lakespace-capabilities/1",
-                               "stage_get": false, "stage_get_max_bytes": null})
+                               "stage_get": false, "stage_get_max_bytes": null,
+                               "stage_put": false, "stage_put_max_bytes": null})
         );
         let mut session = LakeSpaceSession::new();
         session.set_stage_storage(Arc::new(NoFiles));
@@ -1977,5 +2074,103 @@ mod capability_tests {
         let served = super::capabilities(&session);
         assert_eq!(served["stage_get"], true);
         assert_eq!(served["stage_get_max_bytes"], 1024);
+        assert_eq!(served["stage_put"], true);
+        assert_eq!(served["stage_put_max_bytes"], 1024);
+    }
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use std::sync::Arc;
+
+    use arrow::array::{BinaryArray, Int64Array};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::record_batch::RecordBatch;
+    use arrow_flight::FlightData;
+    use arrow_flight::encode::FlightDataEncoderBuilder;
+    use futures::{TryStreamExt, stream};
+    use tonic::Status;
+
+    use super::uploaded_file;
+
+    const PUT: &str = "PUT 'file://a.csv' @sales.public.landing";
+
+    fn chunks(values: &[&[u8]]) -> RecordBatch {
+        let schema = Schema::new(vec![Field::new("content", DataType::Binary, false)]);
+        let values = BinaryArray::from_iter_values(values.iter().copied());
+        RecordBatch::try_new(Arc::new(schema), vec![Arc::new(values)]).unwrap()
+    }
+
+    /// The messages a client's DoPut sends for these batches.
+    async fn sent(
+        batches: Vec<RecordBatch>,
+    ) -> impl futures::Stream<Item = Result<FlightData, Status>> + Unpin {
+        let messages: Vec<FlightData> = FlightDataEncoderBuilder::new()
+            .build(stream::iter(batches.into_iter().map(Ok)))
+            .try_collect()
+            .await
+            .unwrap();
+        stream::iter(messages.into_iter().map(Ok::<_, Status>))
+    }
+
+    #[tokio::test]
+    async fn a_statement_without_a_file_sends_none() {
+        let empty = stream::iter(Vec::<Result<FlightData, Status>>::new());
+        assert_eq!(uploaded_file(empty, 16, "SELECT 1").await.unwrap(), None);
+        let schema_only = sent(vec![chunks(&[])]).await;
+        assert_eq!(
+            uploaded_file(schema_only, 16, "SELECT 1").await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn the_file_is_its_chunks_in_order() {
+        let data = sent(vec![chunks(&[b"id\n", b"1\n"]), chunks(&[b"2\n"])]).await;
+        let file = uploaded_file(data, 16, PUT).await.unwrap();
+        assert_eq!(file.as_deref(), Some(&b"id\n1\n2\n"[..]));
+        let empty = sent(vec![chunks(&[b""])]).await;
+        assert_eq!(uploaded_file(empty, 16, PUT).await.unwrap(), Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_file_over_the_limit_is_refused() {
+        let data = sent(vec![chunks(&[b"12345", b"6"])]).await;
+        let refused = uploaded_file(data, 5, PUT).await.unwrap_err();
+        assert!(
+            refused.message.contains("larger than 5 bytes"),
+            "{}",
+            refused.message
+        );
+        let big = vec![0u8; 3 * 1024 * 1024];
+        let data = sent(vec![chunks(&[&big])]).await;
+        let refused = uploaded_file(data, 1024, PUT).await.unwrap_err();
+        assert!(refused.message.contains("larger than 1024 bytes"));
+    }
+
+    #[tokio::test]
+    async fn only_put_sends_a_file() {
+        for sql in ["INSERT INTO t VALUES (1)", "PUT file://a.csv @s", "not sql"] {
+            let data = sent(vec![chunks(&[b"x"])]).await;
+            let refused = uploaded_file(data, 16, sql).await.unwrap_err();
+            assert_eq!(
+                refused.message, "only PUT sends a file with the statement",
+                "{sql}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_file_is_one_binary_column() {
+        let schema = Schema::new(vec![Field::new("content", DataType::Int64, false)]);
+        let numbers = RecordBatch::try_new(
+            Arc::new(schema),
+            vec![Arc::new(Int64Array::from(vec![1_i64]))],
+        )
+        .unwrap();
+        let refused = uploaded_file(sent(vec![numbers]).await, 16, PUT)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.message, "PUT sends the file as one binary column");
     }
 }

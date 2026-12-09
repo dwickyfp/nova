@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CircleCheck, CloudUpload, File, FileBraces, FileText, RefreshCw, X } from 'lucide-react'
-import { api } from '@/lib/api-client'
+import { CircleCheck, CloudUpload, File, FileBraces, FileText, RefreshCw, Replace, X } from 'lucide-react'
+import { api, ApiError } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -8,7 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { formatBytes } from './helpers'
 import { stageUrl } from './stage-url'
 
-type UploadState = 'uploading' | 'done' | 'error'
+/** `exists`: the stage already holds a file of that name; the user may replace it. */
+type UploadState = 'uploading' | 'done' | 'error' | 'exists'
 
 export type StageUpload = {
   id: number
@@ -18,6 +19,8 @@ export type StageUpload = {
   state: UploadState
   error: string | null
   startedAt: number
+  /** Replace a file of the same name in the stage. */
+  overwrite: boolean
 }
 
 /** "40 s left" from the bytes sent so far; nothing until the rate settles. */
@@ -32,6 +35,7 @@ export function timeLeft(loaded: number, total: number, elapsedMs: number): stri
 /** The status line of one upload row (frame 06a). */
 export function uploadStatus(upload: Pick<StageUpload, 'file' | 'loaded' | 'state' | 'error' | 'startedAt'>, now: number): string {
   if (upload.state === 'done') return `${formatBytes(upload.file.size)} · Uploaded`
+  if (upload.state === 'exists') return 'Already in this folder'
   if (upload.state === 'error') return `Stopped · ${(upload.error ?? 'upload failed').replace(/^./, (c) => c.toLowerCase())}`
   const left = timeLeft(upload.loaded, upload.file.size, now - upload.startedAt)
   return `${formatBytes(upload.loaded)} of ${formatBytes(upload.file.size)}${left ? ` · ${left}` : ''}`
@@ -97,6 +101,7 @@ export function StageUploadDialog({
       const form = new FormData()
       form.append('file', upload.file)
       form.append('filename', upload.target)
+      form.append('overwrite', upload.overwrite ? 'true' : 'false')
       api
         .uploadWithProgress(
           stageUrl({ catalog, database, name: stage }, 'files'),
@@ -111,6 +116,10 @@ export function StageUploadDialog({
         .catch((caught: unknown) => {
           if (caught instanceof DOMException && caught.name === 'AbortError') {
             setUploads((current) => current.filter((item) => item.id !== upload.id))
+            return
+          }
+          if (caught instanceof ApiError && caught.status === 409 && !upload.overwrite) {
+            patch(upload.id, { state: 'exists', error: caught.message })
             return
           }
           patch(upload.id, { state: 'error', error: caught instanceof Error ? caught.message : 'upload failed' })
@@ -130,13 +139,14 @@ export function StageUploadDialog({
       state: 'uploading' as const,
       error: null,
       startedAt: started,
+      overwrite: false,
     }))
     setUploads((current) => [...current, ...added])
     added.forEach(send)
   }
 
-  const retry = (upload: StageUpload) => {
-    const again = { ...upload, loaded: 0, state: 'uploading' as const, error: null, startedAt: Date.now() }
+  const retry = (upload: StageUpload, overwrite = upload.overwrite) => {
+    const again = { ...upload, loaded: 0, state: 'uploading' as const, error: null, startedAt: Date.now(), overwrite }
     patch(upload.id, again)
     send(again)
   }
@@ -232,6 +242,11 @@ export function StageUploadDialog({
                       </span>
                       {upload.state === 'done' ? (
                         <CircleCheck aria-label='Uploaded' className='size-3.5 shrink-0 text-success' />
+                      ) : upload.state === 'exists' ? (
+                        <Button variant='ghost' size='sm' aria-label={`Replace ${upload.file.name}`} onClick={() => retry(upload, true)}>
+                          <Replace />
+                          Replace
+                        </Button>
                       ) : upload.state === 'error' ? (
                         <Button variant='ghost' size='icon-sm' aria-label={`Retry ${upload.file.name}`} onClick={() => retry(upload)}>
                           <RefreshCw />
@@ -247,7 +262,7 @@ export function StageUploadDialog({
                         </Button>
                       )}
                     </div>
-                    {upload.state === 'done' ? null : (
+                    {upload.state === 'done' || upload.state === 'exists' ? null : (
                       <div className='h-1 w-full overflow-hidden rounded-sm bg-muted' role='progressbar' aria-label={`${upload.file.name} progress`} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
                         <div className={cn('h-full rounded-sm', upload.state === 'error' ? 'bg-danger' : 'bg-lake')} style={{ width: `${pct}%` }} />
                       </div>
