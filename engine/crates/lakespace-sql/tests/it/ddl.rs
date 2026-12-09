@@ -1762,12 +1762,12 @@ fn show_grants_to_role_lists_the_policy_store_rows() {
         .join()
         .unwrap();
     let expected = "\
-+-----------+------------+----------+--------+------+--------------+---------+
-| privilege | granted_on | database | schema | name | grant_option | grantee |
-+-----------+------------+----------+--------+------+--------------+---------+
-| SELECT    | table      | lakespace     | public | t    | true         | reader  |
-| USAGE     | database   | lakespace     |        |      | false        | reader  |
-+-----------+------------+----------+--------+------+--------------+---------+";
++-----------+------------+-----------+--------+------+--------------+---------+
+| privilege | granted_on | database  | schema | name | grant_option | grantee |
++-----------+------------+-----------+--------+------+--------------+---------+
+| SELECT    | table      | lakespace | public | t    | true         | reader  |
+| USAGE     | database   | lakespace |        |      | false        | reader  |
++-----------+------------+-----------+--------+------+--------------+---------+";
     assert_eq!(shown, expected);
     let e = grant_as(
         Arc::new(Recording(Arc::default())),
