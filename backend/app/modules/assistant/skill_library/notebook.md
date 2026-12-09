@@ -3,7 +3,7 @@ name: notebook
 title: Work in a notebook
 summary: Help with a LakeSpace Notebook - read its cells, explain results and errors, write Python, SQL or Markdown cells for review, read and write LakeSpace, Postgres and Snowflake data with lakespace, and run cells only with approval.
 triggers: notebook, ipynb, cell, python, pandas, polars, duckdb, lakespace, con.write, merge_into, con.put, con.lakespace, mysql_execute, mysql_query, catalogs, dataframe, plot, chart in python, matplotlib, pygwalker, jupyter, sel, kernel, runtime, package, install, pip, read_csv, parquet, merge into, upsert, write back, stage
-source: docs/arch-20-nova-notebook.md
+source: docs/arch-20-lakespace-notebook.md
 audience: assistant
 ---
 

@@ -485,7 +485,7 @@ memiliki gate tersendiri; jangan menganggap snapshot StarRocks memulihkan PG Lak
 
 File `.ipynb` di Workspaces terbuka sebagai notebook: sel Python, SQL, dan
 Markdown yang berjalan di runtime terisolasi, satu container OpenSandbox per
-notebook aktif ([arsitektur](docs/arch-20-nova-notebook.md)). DuckDB di dalam
+notebook aktif ([arsitektur](docs/arch-20-lakespace-notebook.md)). DuckDB di dalam
 kernel membaca data LakeSpace lewat proxy MySQL dengan role aktif user, read-only.
 
 Sekali saja:
@@ -690,7 +690,7 @@ stream `BLOCKED` sampai dibuat ulang. Perubahan yang belum dikonsumsi disimpan
 `STREAM_RETENTION_DAYS` hari (default 14); lewat dari itu stream menjadi `STALE`.
 Scheduler menjalankan pemeliharaan stream (tandai stale, bersihkan journal,
 perbarui metrik) setiap `STREAM_MAINTENANCE_INTERVAL_SECONDS` (default 300).
-Detail: `docs/sql_docs/13-nova-streams.md`.
+Detail: `docs/sql_docs/13-lakespace-streams.md`.
 
 Amati graph dan node run lewat read API berikut serta audit LakeSpace.
 Metadata PG tidak tersedia melalui SQL pengguna; salinan `NOVA_SYSTEM`

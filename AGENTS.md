@@ -222,7 +222,7 @@ Read cross-scope guides even when the edited file is outside their directory.
 | Assistant loop, providers, consent, tools | [Assistant](backend/app/modules/assistant/AGENTS.md) |
 | Studio agents, Missions, automations, resources, memory | [Agents](backend/app/modules/agents/AGENTS.md), [Studio](docs/arch-15-governed-studio.md) |
 | Workspace files, versions, shares, object publication | [Workspaces](backend/app/modules/workspaces/AGENTS.md) |
-| Notebook documents/runtime, OpenSandbox, `lakespace_runtime`, data tokens | [Notebooks](backend/app/modules/notebooks/AGENTS.md), [architecture](docs/arch-20-nova-notebook.md), [Access control](backend/app/modules/access_control/AGENTS.md) |
+| Notebook documents/runtime, OpenSandbox, `lakespace_runtime`, data tokens | [Notebooks](backend/app/modules/notebooks/AGENTS.md), [architecture](docs/arch-20-lakespace-notebook.md), [Access control](backend/app/modules/access_control/AGENTS.md) |
 | Query Autopilot and recommendation/apply lifecycle | [Autopilot](backend/app/modules/query_autopilot/AGENTS.md) |
 | Studio Dataviz tab, Dataviz assistant and role-scoped dashboards | [Native visualization](backend/app/modules/viz/AGENTS.md), [Dataviz](docs/arch-19-studio-dataviz.md), `frontend/src/features/studio/dataviz/`, `frontend/src/features/native-dataviz/` |
 | Native datasets, chart/dashboard definitions, source authoring, preview or native document API | [Native visualization](backend/app/modules/viz/AGENTS.md), [implementation boundary](docs/architecture/native-dataviz/IMPLEMENTATION.md), [Access control](backend/app/modules/access_control/AGENTS.md) |

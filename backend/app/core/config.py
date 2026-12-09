@@ -309,7 +309,7 @@ class Settings(BaseSettings):
     #: addition to loopback. Empty means loopback only.
     LAKESPACE_INTERNAL_TRUSTED_PROXY: str = ""
 
-    # ── LakeSpace Notebook runtimes (docs/arch-20-nova-notebook.md) ─────────────
+    # ── LakeSpace Notebook runtimes (docs/arch-20-lakespace-notebook.md) ─────────────
     #: The OpenSandbox lifecycle server that creates one sandbox per active
     #: notebook runtime (``host:port``). Only the backend talks to it.
     OPENSANDBOX_DOMAIN: str = "127.0.0.1:8090"
@@ -376,7 +376,7 @@ class Settings(BaseSettings):
     )
     #: Package indexes a sandbox may reach while an approved install runs.
     NOTEBOOK_PACKAGE_INDEX_HOSTS: str = "pypi.org,files.pythonhosted.org"
-    # ── LakeSpace Streams (docs/sql_docs/13-nova-streams.md) ────────────────────
+    # ── LakeSpace Streams (docs/sql_docs/13-lakespace-streams.md) ────────────────────
     #: The dedicated account that commits captured writes to stream sources
     #: together with their change journal on StarRocks.
     #: Unset means Streams cannot be created (fail closed).

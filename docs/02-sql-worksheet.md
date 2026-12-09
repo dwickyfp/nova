@@ -107,7 +107,7 @@ User writes:
 
 Backend rewrites:
   SELECT * FROM FILES(
-      'path' = 's3://nova-stages/datalake/bronze/stage1/data_pembayaran.csv',
+      'path' = 's3://lakespace-stages/datalake/bronze/stage1/data_pembayaran.csv',
       'format' = 'csv',
       'csv.column_separator' = ',',
       'aws.s3.endpoint' = 'http://minio:9000',

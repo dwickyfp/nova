@@ -117,7 +117,7 @@ statement on that connection must be read-only (MySQL error 1792 otherwise,
 audited), and `START TRANSACTION READ ONLY` is answered by the proxy. The
 scanner's catalog queries follow LakeSpace's catalog rule rather than raw
 `information_schema` (`notebook_metadata.py`); see
-[the notebook architecture](../../../docs/arch-20-nova-notebook.md#proxy-compatibility).
+[the notebook architecture](../../../docs/arch-20-lakespace-notebook.md#proxy-compatibility).
 
 ### User variables
 

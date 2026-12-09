@@ -49,17 +49,17 @@ WHERE order_date >= '2026-01-01';
 
 ```sql
 -- Consumer creates catalog pointing to shared data
-CREATE EXTERNAL CATALOG shared_data_from_nova
+CREATE EXTERNAL CATALOG shared_data_from_lakespace
 PROPERTIES(
     "type" = "hive",
-    "hive.metastore.uris" = "thrift://nova-hms:9083",
+    "hive.metastore.uris" = "thrift://lakespace-hms:9083",
     "aws.s3.endpoint" = "http://lakespace-minio:9000",
     "aws.s3.access_key" = "***",
     "aws.s3.secret_key" = "***"
 );
 
 -- Consumer queries shared data
-SELECT * FROM shared_data_from_nova.analytics.order_summary;
+SELECT * FROM shared_data_from_lakespace.analytics.order_summary;
 ```
 
 ---

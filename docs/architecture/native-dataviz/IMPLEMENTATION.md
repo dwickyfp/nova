@@ -51,7 +51,7 @@ workspace registry or implicit shared workspace.
 
 | Boundary | Current owner | Required integration |
 | --- | --- | --- |
-| Dataviz | `frontend/src/features/studio/dataviz/dataviz-workspace.tsx` | Native dashboard list and editor with Neva beside it; no embedded frame |
+| Dataviz | `frontend/src/features/studio/dataviz/dataviz-workspace.tsx` | Native dashboard list and editor with Astro beside it; no embedded frame |
 | Studio artifacts | `frontend/src/features/studio/studio-artifacts.tsx` | Same editor and stable document IDs |
 | Add to Dataviz | `backend/app/modules/viz/studio_publish.py` | Capability check and publish through the native document service as the caller (Superset removed 2026-11-16) |
 | Native definitions | `backend/app/modules/viz/contracts/` | Canonical v2 definitions; generated browser schemas |
@@ -59,7 +59,7 @@ workspace registry or implicit shared workspace.
 | Workspace membership | `backend/app/modules/workspaces/metadata_sharing.py` | Existing assigned-role membership; separate artifact action ACL |
 | Data execution | `backend/app/modules/query/service.py` | Caller identity and exactly one active role; StarRocks/Ranger enforcement |
 | Formula language | `backend/app/modules/viz/calc/` and `compiler.py` | Extend the existing language, not a second parser |
-| Neva | `backend/app/modules/assistant/` and `modules/agents/tools/` | Same command service and receipts, one selected agent |
+| Astro | `backend/app/modules/assistant/` and `modules/agents/tools/` | Same command service and receipts, one selected agent |
 | Payloads and long jobs | Existing storage and worker owners | Private verified export objects and durable execution intent |
 
 The legacy Viz compute path still probes sample rows, limits results to 500, and
@@ -124,7 +124,7 @@ parameter so a sensitive default cannot be persisted through a dashboard.
 All tables force RLS. Workload logins cannot assume the schema owner. Fixed
 security-definer functions use `pg_catalog` search paths, actor validation, and
 restricted grants. Web is the current command workload; query and agent logins
-have read grants only. Neva's command admission/wiring remains pending and must
+have read grants only. Astro's command admission/wiring remains pending and must
 not be implemented by handing the agent owner credentials.
 
 Deferred constraints reject a head transition without its receipt/event,
@@ -146,7 +146,7 @@ the transaction, then rechecks the session and management when committing.
 Refusal audits contain the actor, action and resource ID, without definitions
 or parameter values. They also cover stale sessions and workspace lookup refusals
 before a document transaction is opened. HTTP routes now call this service;
-Neva tools remain pending.
+Astro tools remain pending.
 Dataset authoring uses the governed source-validation integration described below;
 published semantic sources use the same path. Parameterized SQL previews bind
 typed values through the existing QueryService; sensitive parameters are refused.
@@ -647,7 +647,7 @@ keyboard-only editor test and the editor browser suites. Part 3 is tested by
 image browser tests; it is active only where migration 0064 is applied, and
 SVG or pictures over 2 MB only where 0082 is applied. Open:
 reference scenario 9 on the shared development database after 0064 is applied,
-resolving data-point anchors and value bindings, and P3 Neva on canvas
+resolving data-point anchors and value bindings, and P3 Astro on canvas
 operations.
 
 ## Dataviz assistant tools

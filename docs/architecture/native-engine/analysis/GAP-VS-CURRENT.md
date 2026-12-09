@@ -200,7 +200,7 @@ views, Autopilot) produces StarRocks backtick SQL.
 
 | Area | Coupling today | Impact of the spec |
 |---|---|---|
-| Studio / Neva assistant tools | `query_execute` runs StarRocks SELECT/SHOW/DESCRIBE as the user, maps StarRocks 52xx error codes and points to `information_schema.views` (`modules/assistant/tools/query_execute.py`) | Prompts, skill library, error mapping and eval trajectories rewritten |
+| Studio / Astro assistant tools | `query_execute` runs StarRocks SELECT/SHOW/DESCRIBE as the user, maps StarRocks 52xx error codes and points to `information_schema.views` (`modules/assistant/tools/query_execute.py`) | Prompts, skill library, error mapping and eval trajectories rewritten |
 | Semantic views / agent semantic layer | `SemanticCompiler` emits StarRocks SQL (`DATE_TRUNC`, `DATE_ADD`, backticks); `create_semantic_view` validates with engine `EXPLAIN` | Multi-dialect compiler or port |
 | Ontology | Uses `StarRocksParser` directly for aggregation analysis (`modules/ontology/derived.py`) | Port to the new AST |
 | Dataviz (native and legacy) | Worksheet compiler emits one StarRocks SELECT; dataset binding through `StarRocksCatalogProvider`; per-user engine sessions (`modules/viz/`) | Port compiler and binding; migrate saved dashboards |

@@ -126,7 +126,7 @@ covers the wording.
 ## One Studio renderer
 
 - **Pages.** `runtime/components/layout-view.tsx` renders `nova-layout-1`
-  blocks in Studio and Neva.
+  blocks in Studio and Astro.
 - **Registry components.** Native `DatavizChart`, `KpiTiles`, `GeoMap` and
   the rest render from `runtime/components/registry.tsx`; a page uses the same
   `DatavizChart` and the same KPI tile (`figure-tile.tsx`).

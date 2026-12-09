@@ -23,7 +23,7 @@ staying in StarRocks:
   their names are not listed either) keeps them from every other principal
   except `ACCOUNTADMIN`, the SQL frontend refuses user SQL
   naming `__nova_stream_*`, and a `DROPPED` source's journal tables and writer
-  policy are removed (see `docs/sql_docs/13-nova-streams.md`);
+  policy are removed (see `docs/sql_docs/13-lakespace-streams.md`);
 - engine observations: `SourceRegistry.engine_identity`, `partition_versions`,
   `columns`, `StreamService._table_exists` and `TargetCommitVerifier`
   (`information_schema.loads`, `SHOW TRANSACTION`).

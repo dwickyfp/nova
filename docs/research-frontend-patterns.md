@@ -430,7 +430,7 @@ type ExplorerNode = {
 ```
 1. User signs in → POST /api/v1/auth/login
    → Returns JWT access token
-   → Token stored in cookie (nova_access_token) via Zustand
+   → Token stored in cookie (lakespace_access_token) via Zustand
 
 2. AuthenticatedLayout (route guard):
    → beforeLoad: checks useAuthStore.auth.accessToken exists
