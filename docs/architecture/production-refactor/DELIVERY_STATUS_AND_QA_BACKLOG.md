@@ -271,7 +271,7 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   Open: the backend still writes `nova://` connection references (R8b), and
   the policy store's session settings and actor names wait for R8f2.
 - R8e part 1 (`scripts/rebrand/r8e1-docs-frontend.py`, guard phase R8e1):
-  Nova and Neva in the prose of the current docs say LakeSpace and Astro;
+  the prose of the current docs names LakeSpace and Astro;
   `arch-20-lakespace-notebook.md`, `sql_docs/13-lakespace-streams.md`,
   `arch-09-astro-application-assistant.md` and the support asset are
   renamed with their links; example hosts, buckets and secrets say
