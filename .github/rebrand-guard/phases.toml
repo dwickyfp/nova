@@ -269,6 +269,13 @@ paths = ["docker/*", "docker/catalog-test/**", "docker/frontend/**", "docker/gat
 names = ['(?i)nova|neva']
 
 [[phases]]
+id = "R8c"
+done = true
+scope = "The engine workspace (scripts/rebrand/r8c-engine.py): the Iceberg table properties and snapshot summary keys it writes become lakespace.*, with staged table names, write prefixes, the dynamic-table policy digest domain, the managed credential scheme lakespace://, wire magic, the Spark Connect error domain, the migration report format, the Flight listing keys lakespace.table_uuid and lakespace.schema_id (with the backend reader), fixture and test catalogs, the test stack and the ADR-002 file name. Tables, connections and dynamic tables written before read through two compat modules (lakespace-iceberg/src/legacy.rs, lakespace-sql/src/legacy.rs). The R1/R2 refusal of old engine settings is removed: LakeSpace starts fresh. Upgrade paths for a stack created before keep their names on lines marked rebrand-r8c: keep. The policy store's PostgreSQL names move with R8f and R8f2."
+paths = ["engine/**"]
+names = ['(?i)nova|neva']
+
+[[phases]]
 id = "R8"
 done = false
 scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions. It activates by itself once only R7 and R9 remain: every old name outside the allowlist then counts, except R7's and R9's names, against a baseline recorded when it activates that may only go down to zero."
