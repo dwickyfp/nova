@@ -36,32 +36,6 @@ impl std::fmt::Debug for Stack {
     }
 }
 
-/// Engine settings renamed `NOVA_*` -> `LAKESPACE_*` (rebrand R1).
-const RENAMED_PREFIXES: [&str; 4] = [
-    "NOVA_ENGINE_",    // rebrand-r1: keep
-    "NOVA_GATEWAY_",   // rebrand-r1: keep
-    "NOVA_DR_",        // rebrand-r1: keep
-    "NOVA_PROXY_E2E_", // rebrand-r1: keep
-];
-const RENAMED_NAMES: [&str; 3] = [
-    "NOVA_CATALOG_NAME",        // rebrand-r1: keep
-    "NOVA_CATALOG_POLARIS_URI", // rebrand-r1: keep
-    "NOVA_CATALOG_S3_ENDPOINT", // rebrand-r1: keep
-];
-
-/// The old engine setting names among `keys`, sorted. There is no fallback
-/// to them: a stack or process that still sets one is refused.
-pub(crate) fn renamed_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut old: Vec<String> = keys
-        .into_iter()
-        .filter(|k| RENAMED_PREFIXES.iter().any(|p| k.starts_with(p)) || RENAMED_NAMES.contains(k))
-        .map(str::to_owned)
-        .collect();
-    old.sort();
-    old.dedup();
-    old
-}
-
 /// `KEY=VALUE` lines; anything else is skipped.
 fn parse_env(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
     text.lines()
@@ -81,17 +55,6 @@ impl Stack {
                 .await
                 .map_err(|_| fail(format!("{file} is missing in {}", dir.display())))?;
             env.extend(parse_env(&text));
-        }
-        let process: Vec<String> = std::env::vars_os()
-            .filter_map(|(k, _)| k.into_string().ok())
-            .collect();
-        let old = renamed_keys(env.keys().chain(&process).map(String::as_str));
-        if !old.is_empty() {
-            return Err(fail(format!(
-                "{} renamed to LAKESPACE_*: rename them in the environment or run \
-                 scripts/rebrand/r1-engine-contracts.sh --env-file <file> on the stack's env files",
-                old.join(", ")
-            )));
         }
         if let Ok(db) = std::env::var("LAKESPACE_ENGINE_DB_NAME") {
             env.insert("LAKESPACE_ENGINE_DB_NAME".into(), db);
@@ -133,7 +96,7 @@ impl Stack {
             POLARIS_DB.into(),
             "lakespace_engine".into(),
             // The engine database of a deployment from before rebrand R7b.
-            "nova_engine".into(), // rebrand-r7b: keep
+            "nova_engine".into(), // rebrand-r7b: keep, rebrand-r8c: keep
             self.env
                 .get("LAKESPACE_METADATA_DATABASE")
                 .cloned()
@@ -393,26 +356,5 @@ mod tests {
     fn env_files_are_key_value_lines() {
         let got: Vec<_> = parse_env("# c\nA=1\n B = x=y \nnoise\n\n").collect();
         assert_eq!(got, [("A".into(), "1".into()), ("B".into(), "x=y".into())]);
-    }
-
-    #[test]
-    fn old_engine_settings_are_named_and_never_used() {
-        assert_eq!(
-            renamed_keys([
-                "NOVA_ENGINE_DB_HOST", // rebrand-r1: keep
-                "LAKESPACE_ENGINE_DB_HOST",
-                "NOVA_CATALOG_NAME",      // rebrand-r1: keep
-                "NOVA_CATALOG_CONFLICT",  // rebrand-r1: keep
-                "NOVA_DR_CHECKPOINT_DIR", // rebrand-r1: keep
-                "LAKESPACE_PLANNER_CLIENT_ID",
-                "NOVA_ENGINE_DB_HOST", // rebrand-r1: keep
-            ]),
-            [
-                "NOVA_CATALOG_NAME",      // rebrand-r1: keep
-                "NOVA_DR_CHECKPOINT_DIR", // rebrand-r1: keep
-                "NOVA_ENGINE_DB_HOST"     // rebrand-r1: keep
-            ]
-        );
-        assert!(renamed_keys(["LAKESPACE_ENGINE_DB_NAME", "POLARIS_TOKEN_KEY"]).is_empty());
     }
 }

@@ -24,8 +24,8 @@ const DEFAULTS: [(&str, &str); 4] = [
         "LAKESPACE_TEST_POLARIS_URI",
         "http://127.0.0.1:28191/api/catalog",
     ),
-    ("LAKESPACE_TEST_CATALOG", "nova_test"),
-    ("LAKESPACE_TEST_BUCKET", "nova-test"),
+    ("LAKESPACE_TEST_CATALOG", "lakespace_test"),
+    ("LAKESPACE_TEST_BUCKET", "lakespace-test"),
 ];
 
 pub struct TestStack {
@@ -41,7 +41,6 @@ impl TestStack {
 
     /// Loads the stack's secrets; panics with a setup hint when missing.
     pub fn load() -> Self {
-        crate::refuse_renamed_engine_env([]);
         let path = Self::env_file();
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
             panic!("Polaris/MinIO test stack not configured: set LAKESPACE_ENGINE_TEST_STACK_ENV to its env file")
@@ -51,7 +50,6 @@ impl TestStack {
             .filter_map(|l| l.split_once('='))
             .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
             .collect::<HashMap<_, _>>();
-        crate::refuse_renamed_engine_env(env.keys().map(String::as_str));
         Self { env }
     }
 
