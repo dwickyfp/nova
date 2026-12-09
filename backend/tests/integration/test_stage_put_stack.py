@@ -98,7 +98,7 @@ def stage(tmp_path, monkeypatch):
                   (("owner", "maker"), ("carol", "loader"), ("alice", "analyst"),
                    ("bob", "reader"))],
         "roles": [
-            {"name": "maker", "grants": [], "privileges": [
+            {"name": "maker", "grants": [{"table": schema + ".orders"}], "privileges": [
                 {"privilege": "create", "on": "lake"}, {"privilege": "create", "on": schema},
                 {"privilege": "ownership", "on": schema},
                 {"privilege": "ownership", "on": schema + ".orders"},
