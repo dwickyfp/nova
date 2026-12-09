@@ -2,7 +2,6 @@
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -91,14 +90,6 @@ async def test_semantic_usage_without_role_or_version_fails_closed(monkeypatch):
         )
     assert actors == []
     repo.record_semantic_usage.assert_not_awaited()
-
-
-def test_additive_migration_preserves_legacy_agent_fields():
-    root = Path(__file__).resolve().parents[2]
-    sql = (root / "migrations" / "20260921_agent_semantic_intelligence.sql").read_text()
-    assert "ALTER TABLE NOVA_SYSTEM.CONFIG_AGENTS ADD COLUMN discoverable_skills" in sql
-    assert "DROP COLUMN" not in sql.upper()
-    assert "CONFIG_SEMANTIC_VERIFIED_QUERIES" in sql
 
 
 @pytest.mark.parametrize("scope", [

@@ -3,8 +3,7 @@
 > Status: HISTORICAL DESIGN, NON-NORMATIVE. The nested schema diagram and
 > persistence/credential claims below are superseded. Current relational names
 > are flat tables in `NOVA_SYSTEM`; Redis holds runtime state and managed storage
-> holds object payloads. Inspect [bootstrap SQL](../docker/init-nova.sql), the
-> owning schema initialization, and [root contracts](../AGENTS.md).
+> holds object payloads. Inspect the owning schema initialization and [root contracts](../AGENTS.md).
 > The approved [production migration](architecture/production-refactor/ACCEPTANCE.md)
 > replaces this historical placement rule with PG17 after verified cutover.
 > Consult its [baseline](architecture/production-refactor/BASELINE_AUDIT.md) and

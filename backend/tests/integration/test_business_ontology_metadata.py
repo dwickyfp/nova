@@ -1,6 +1,5 @@
 """Real PG/Redis acceptance for ontology revisions and the release alias."""
 
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,7 +8,6 @@ import pytest
 from app.core.config import settings
 from app.core.database import db
 from app.core.metadata_db import MetadataConflict
-from app.core.metadata_migrations import migrate
 from app.core.metadata_scope import acting_as, declare_actor
 from app.core.redis import session_store
 from app.modules.access_control.security_context import SecurityContext
@@ -47,51 +45,6 @@ async def ontology_db(request, monkeypatch, docker_services):
     finally:
         await session_store.close()
         await db.close_system_pool()
-
-
-async def test_bootstrap_ddl_matches_the_migration_and_is_idempotent(ontology_db, engine_metadata):
-    migration = Path("migrations/20261106_business_ontology.sql").read_text()
-    for _ in range(2):
-        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
-    header = "-- Supernova Business Ontology: append-only revisions of shared business meaning"
-    bootstrap = (
-        Path("../docker/init-nova.sql")
-        .read_text()
-        .split(header, 1)[1]
-        .split("-- End Supernova Business Ontology schema", 1)[0]
-        .strip()
-    )
-    assert bootstrap == migration.split("\n", 1)[1].strip()
-
-
-async def test_derived_layer_ddl_matches_its_migration(ontology_db, engine_metadata):
-    migration = Path("migrations/20261107_ontology_derived_layer.sql").read_text()
-    for _ in range(2):
-        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
-    bootstrap = (
-        Path("../docker/init-nova.sql")
-        .read_text()
-        .split("-- Supernova derived ontology layer:", 1)[1]
-        .split("\n", 1)[1]
-        .split("-- End Supernova derived ontology layer", 1)[0]
-        .strip()
-    )
-    assert bootstrap == migration.split("\n", 1)[1].strip()
-
-
-async def test_evaluation_ddl_matches_its_migration(ontology_db, engine_metadata):
-    migration = Path("migrations/20261108_ontology_evaluation.sql").read_text()
-    for _ in range(2):
-        await migrate(engine_metadata.role_config("lakespace_meta_migrator"), app_version="e" * 40)
-    bootstrap = (
-        Path("../docker/init-nova.sql")
-        .read_text()
-        .split("-- Supernova ontology evaluation:", 1)[1]
-        .split("\n", 1)[1]
-        .split("-- End Supernova ontology evaluation", 1)[0]
-        .strip()
-    )
-    assert bootstrap == migration.split("\n", 1)[1].strip()
 
 
 async def test_a_batch_write_appends_only_changed_records(ontology_db):

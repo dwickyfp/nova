@@ -57,7 +57,7 @@ Effectiveness reports keep forecast error, coverage, policy compliance, timing
 and attribution separate. Monetary aggregates require the same metric, currency
 and semantic version.
 
-Apply `backend/migrations/20261001_intelligence_engine.sql` before deploying
+Publish the metadata schema with the one-shot metadata migrator before deploying
 the compatible API and workers, then deploy Studio surfaces. New schedules are
 disabled by default. Enabling monitoring or outcome schedules requires the
 current principal's authorized role execution binding; the default cadence is
@@ -146,7 +146,7 @@ Users must activate `ACCOUNTADMIN` for role-based management of Intelligence obj
 
 ## Implementation Notes
 
-Migrations are `backend/migrations/20260923_intelligence_entities.sql`, `20260923_ai_embedding_models.sql`, `20260923_ai_search.sql`, `20260923_semantic_views.sql`, `20260923_feature_store.sql`, and `20260924_agent_semantic_view_binding.sql`. Existing deployments must apply migrations before starting the updated API. The runtime Semantic View schema check adds the `visibility` column to existing tables. The bootstrap SQL in `docker/init-nova.sql` carries matching new-install tables. Ranking on the gateway is exact (vector similarity or distance, and whole-word matching), so no engine index flags are needed.
+The tables live in the PostgreSQL control metadata; the one-shot metadata migrator installs them. Existing deployments publish the schema before starting the updated API. Ranking on the gateway is exact (vector similarity or distance, and whole-word matching), so no engine index flags are needed.
 
 At startup, `semantic_migration.py` copies legacy Agent Studio definitions and verified queries into Semantic View versions with the original IDs. Imported Views are private to their owners; a shared agent can use one only when its role grant and bound View ID are verified, and every query still checks the caller's source access. The agent binding backfill fills `semantic_view_ids` only when it is SQL NULL, preserving an explicit empty list. An unsupported or invalid legacy Ossie definition remains a private, review-only draft with its original content visible; the owner must add a valid 0.1.1 version before validation and publication. Legacy authoring routes are deprecated so new edits go through versioned Semantic Views.
 

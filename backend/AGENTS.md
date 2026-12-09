@@ -118,8 +118,6 @@ them. Do not select free ports merely to make automatic provisioning succeed.
 After verifying the target is the existing disposable test stack, from `backend/`:
 
 ```bash
-docker pull mysql:8.0
-bash tests/integration/seed_engine.sh
 uv run pytest tests/integration -m engine -v -rs --log-cli-level=WARNING --junit-xml=integration.xml
 ```
 

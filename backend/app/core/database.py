@@ -30,7 +30,6 @@ def _discard_interrupted_connection(conn: asyncmy.Connection) -> None:
 
 
 #: Session timezone pinned on every connection when ``LAKESPACE_TIMEZONE`` is unset.
-#: Matches ``init-nova.sql``'s ``SET GLOBAL time_zone``.
 DEFAULT_TIMEZONE = "Asia/Jakarta"
 
 

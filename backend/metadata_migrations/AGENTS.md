@@ -13,7 +13,7 @@ Read the [acceptance contract](../../docs/architecture/production-refactor/ACCEP
 [column transforms](../../docs/architecture/production-refactor/COLUMN_TRANSFORMS.csv)
 and the owning domain's review. Inspect its actual schema and every writer,
 including bootstrap, SQL/proxy, API, workers, import, repair and retention paths.
-Use `common/nova_system.py`, `docker/init-nova.sql` and domain DDL as source
+Use `common/nova_system.py` and domain DDL as source
 evidence, not a generic table template.
 
 Record source and target authority separately. A prepared PG repository or

@@ -37,8 +37,7 @@ commands run from the repository root unless stated otherwise. Read
   processes reach it as `docker/lakespace-engine/README.md` describes.
 - Use the current image/build pins. The gateway image is built from
   `docker/lakespace-gateway.Dockerfile` at the delivered engine source.
-- `docker/init-nova.sql` retains engine initialization and the historical
-  metadata schema needed by source exports and engine fixtures. Runtime
+- No StarRocks bootstrap ships with LakeSpace. Runtime
   `init_nova_system` and task initialization only probe the installed PG
   authority; they do not create metadata tables. Preserve engine role guards,
   authentication defaults and Stream journals that commit with analytical data.
@@ -123,9 +122,6 @@ start another stack next to them.
     Startup checks that state; restarting is not a PG migration or cutover.
     Keep remaining engine-side initialization with its owning domain until
     its verified cutover.
-  - After seed or test-schema changes, rerun
-    `backend/tests/integration/seed_engine.sh` with `COMPOSE_PROJECT_NAME` and
-    `STARROCKS_PORT` set to the running test project.
   - For image, Dockerfile, patch, or service configuration changes, rebuild and
     recreate only the changed service inside the same project:
     `docker compose -p <project> -f <files> up -d --build --no-deps <service>`.

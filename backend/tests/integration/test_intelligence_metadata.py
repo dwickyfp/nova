@@ -1,8 +1,6 @@
 """Real StarRocks/Redis acceptance for lifecycle journals and immutable memory."""
 
-import re
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -65,21 +63,6 @@ async def intelligence_db(request, monkeypatch, docker_services, engine_metadata
     finally:
         await session_store.close()
         await db.close_system_pool()
-
-
-async def test_runtime_bootstrap_and_migration_are_idempotent(intelligence_db):
-    await ensure_engine_schema()
-    migration = Path("migrations/20261001_intelligence_engine.sql").read_text()
-    await memory_repository.ensure_schema()
-    # The section markers carry the product name, which the Docker files
-    # rename separately (R5e), so they are matched without it.
-    bootstrap = re.search(
-        r"^-- \w+ Intelligence Engine: immutable revisions and governed lifecycle\n"
-        r"(.*?)^-- End \w+ Intelligence Engine schema",
-        Path("../docker/init-nova.sql").read_text(),
-        re.DOTALL | re.MULTILINE,
-    ).group(1).strip()
-    assert bootstrap == migration.split("\n", 1)[1].strip()
 
 
 async def test_full_size_ids_roundtrip_and_foreign_principal_isolation(intelligence_db):

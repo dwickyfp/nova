@@ -1041,7 +1041,7 @@ Suite integrasi memakai fixture PG nyata dan engine patched/Ranger sesuai
 [CI](.github/workflows/ci.yml). Fixture dapat memasang ulang schema, menulis data
 uji atau mengganti akun melalui seed. Jalankan suite reseed/fault hanya di CI
 atau environment disposable yang sudah diotorisasi. Jangan menunjuknya ke
-metadata PG hasil cutover atau menjalankan `seed_engine.sh` pada stack dev.
+metadata PG hasil cutover.
 
 Sebelum perintah Docker, periksa `docker compose ls` dan `docker ps`, lalu
 identifikasi setup/teardown fixture. Jangan membuat stack engine kedua untuk
