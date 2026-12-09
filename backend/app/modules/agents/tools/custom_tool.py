@@ -381,7 +381,7 @@ class CustomToolRunner:
             ok=True,
             summary="\n".join(_render_result(result) for result in results)[:8000],
             table=_table_from_results(results),
-            metadata={"execution_source": "nova_sql_frontend", "evidence_kind": evidence_kind},
+            metadata={"execution_source": "lakespace_sql_frontend", "evidence_kind": evidence_kind},
         )
 
     def _description(self) -> str:

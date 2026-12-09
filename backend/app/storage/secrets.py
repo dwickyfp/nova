@@ -8,7 +8,7 @@ secret store instead of carrying the value inline::
         aws_prod:
           type: s3
           bucket: my-bucket
-          secret_ref: arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/s3
+          secret_ref: arn:aws:secretsmanager:us-east-1:123456789012:secret:lakespace/s3
 
 LakeSpace stores the *reference* — never the value. ``resolve_secret_reference``
 turns a reference into an ``(access_key, secret_key)`` pair at the moment a
@@ -236,7 +236,7 @@ _SCHEME_ALIASES: dict[str, str] = {
 #: drains the buffer and persists it — the fact survives the sync/async
 #: boundary without a background task whose completion nothing waits for.
 _resolution_facts: contextvars.ContextVar[tuple[SecretResolutionRecord, ...]] = (
-    contextvars.ContextVar("nova_secret_resolution_facts", default=())
+    contextvars.ContextVar("lakespace_secret_resolution_facts", default=())
 )
 
 

@@ -103,7 +103,7 @@ async def evaluation_counts(
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.monitoring import gateway
 
-    if not gateway.on_nova():
+    if not gateway.on_lakespace():
         return None
     ids: list[str] = []
     for row in rows:

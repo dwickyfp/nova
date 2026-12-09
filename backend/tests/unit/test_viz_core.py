@@ -134,7 +134,7 @@ def test_compile_grouped_aggregation_with_sort_and_limit() -> None:
     compiled = compile_worksheet(spec, known_columns=COLUMNS)
     assert compiled.sql == (
         "SELECT `region`, SUM(`revenue`) AS `sum(revenue)` FROM (SELECT * FROM sales) "
-        "AS nova_source GROUP BY `region` ORDER BY `sum(revenue)` DESC LIMIT 10"
+        "AS lakespace_source GROUP BY `region` ORDER BY `sum(revenue)` DESC LIMIT 10"
     )
     assert [pill.label for pill in compiled.output_fields] == ["region", "sum(revenue)"]
 
@@ -183,8 +183,8 @@ def test_compile_table_calcs_become_window_functions() -> None:
     spec = worksheet(table_calcs=[TableCalc(kind="percent_of_total", field="revenue")])
     sql = compile_worksheet(spec, known_columns=COLUMNS).sql
     # The aggregate is hoisted, then the quick calc runs over the whole table.
-    assert "SUM(`revenue`) AS `__nova_a0`" in sql
-    assert "SUM(`__nova_a0`) OVER ()" in sql
+    assert "SUM(`revenue`) AS `__lakespace_a0`" in sql
+    assert "SUM(`__lakespace_a0`) OVER ()" in sql
     assert "AS `percent_of_total(sum(revenue))`" in sql
 
 
@@ -201,7 +201,7 @@ def test_compile_table_source_and_probe() -> None:
         ],
     )
     compiled = compile_worksheet(spec, known_columns=["region", "revenue"])
-    assert "FROM `sales`.`orders` AS nova_source" in compiled.sql
+    assert "FROM `sales`.`orders` AS lakespace_source" in compiled.sql
     assert "COUNT(`revenue`)" in compiled.sql
     assert source_probe_sql(spec).startswith("SELECT * FROM SELECT")
 

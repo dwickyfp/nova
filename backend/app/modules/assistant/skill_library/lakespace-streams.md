@@ -1,12 +1,12 @@
 ---
-name: nova-streams
+name: lakespace-streams
 title: Explain, draft and run LakeSpace Streams SQL
 summary: Create, read, consume and drop LakeSpace Streams (table change tracking) and trigger tasks from them, within their supported sources and limits.
 triggers: streams, create stream, drop stream, show streams, describe stream, change tracking, change data capture, cdc, stale stream, stream has data, lakespace$action, metadata$action, system$stream_has_data, show_initial_rows, buat stream, hapus stream, perubahan tabel
 source: frontend/src/features/docs/content/tasks/07-streams.md
 ---
 
-# Skill: nova-streams
+# Skill: lakespace-streams
 
 A Stream records the row changes of one table so a query or task can read what
 changed since the Stream was last consumed. It keeps a bookmark (its offset),

@@ -15,7 +15,7 @@ from app.modules.catalog.sources.writes import (
 )
 
 CATALOG = {"name": "pg_shop", "kind": "foreign", "dropped_at": None,
-           "properties": {"nova.connection": "shop_pg"}}
+           "properties": {"lakespace.connection": "shop_pg"}}
 CONNECTION = {"name": "shop_pg", "connector_type": "postgres", "host": "db", "port": 5432,
               "database_name": "shop", "options": {}, "secret_ref": "nova://shop_pg"}
 
@@ -235,8 +235,8 @@ async def test_postgres_merge_loads_with_copy_and_binds_no_values(monkeypatch):
     result = await source.write_rows(Endpoint("db", 5432, "shop"), Credentials("w", "s3cret-pw"),
                                      request)
     text = "\n".join(connection.statements)
-    assert 'COPY "nova_writeback_load" ("id", "v") FROM STDIN' in text
-    assert 'MERGE INTO "public"."orders" t USING "nova_writeback_load" s ON t."id" = s."id"' in text
+    assert 'COPY "lakespace_writeback_load" ("id", "v") FROM STDIN' in text
+    assert 'MERGE INTO "public"."orders" t USING "lakespace_writeback_load" s ON t."id" = s."id"' in text
     assert "DROP TABLE" not in text  # values only travel through COPY
     assert connection.copied == [(1, "x'); DROP TABLE orders; --")]
     assert result.updated == 1 and result.inserted == 1

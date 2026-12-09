@@ -86,7 +86,7 @@ async def start_one(label: str) -> tuple[Sandbox, CodeInterpreter, Any, float]:
         connection_config=connection(),
         entrypoint=["/opt/lakespace/entrypoint.sh"],
         env={"JUPYTER_TOKEN": secrets.token_urlsafe(24)},
-        metadata={"nova.spike": label},
+        metadata={"lakespace.spike": label},
         resource={"cpu": "1", "memory": "1Gi"},
         timeout=timedelta(minutes=15),
         ready_timeout=timedelta(seconds=120),
@@ -133,7 +133,7 @@ async def main() -> int:
             "import matplotlib.pyplot as plt\n"
             "from IPython.display import display\n"
             "plt.plot([1,2,3]); plt.show()\n"
-            "display({'application/vnd.nova.dataframe+json': {'k': 1},\n"
+            "display({'application/vnd.lakespace.dataframe+json': {'k': 1},\n"
             "         'text/plain': 'df'}, raw=True)\n"
             "display({'text/html': '<b>hi</b>', 'text/plain': 'hi'}, raw=True)\n"
             "import pandas as pd\n"

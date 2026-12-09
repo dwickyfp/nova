@@ -18,7 +18,7 @@ from app.core.metadata_schema import (
     {}, {"0002_gap.sql": "SELECT 1;"}, {"0000_zero.sql": "SELECT 1;"},
     {"revision.sql": "SELECT 1;"}, {"0001_empty.sql": " "},
     {"0001_first.sql": "SELECT 1;", "0001_duplicate.sql": "SELECT 2;"},
-    {"0001_first.sql": "$nova_schema_revision$"},
+    {"0001_first.sql": "$lakespace_schema_revision$"},
 ])
 def test_invalid_manifest_refused_before_connecting(tmp_path, files):
     for name, content in files.items():
@@ -65,7 +65,7 @@ def test_a_reversal_ships_beside_its_migration_and_is_checked_like_one(tmp_path)
         load_reversal(migration, tmp_path)  # none shipped
     (tmp_path / "rollback").mkdir()
     reversal = tmp_path / "rollback" / "0001_first.sql"
-    for content in (b" ", b"\xff", b"$nova_schema_revision$", b"SELECT 1;\x00"):
+    for content in (b" ", b"\xff", b"$lakespace_schema_revision$", b"SELECT 1;\x00"):
         reversal.write_bytes(content)
         with pytest.raises(SchemaManifestError):
             load_reversal(migration, tmp_path)

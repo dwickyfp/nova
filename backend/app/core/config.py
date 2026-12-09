@@ -130,7 +130,7 @@ class Settings(BaseSettings):
     #: hostname/load balancer than the web UI.
     PROXY_PUBLIC_HOST: str = ""
     #: The proxy's TLS certificate chain and private key (PEM files). Required
-    #: when ``LAKESPACE_ENGINE`` is ``nova``: clients then sign in with
+    #: when ``LAKESPACE_ENGINE`` is ``lakespace``: clients then sign in with
     #: ``caching_sha2_password`` over TLS only, and the proxy does not start
     #: without them. Unused on StarRocks.
     PROXY_TLS_CERT_FILE: str = ""
@@ -197,7 +197,7 @@ class Settings(BaseSettings):
     # --- Task orchestration: Redis Streams transport (lakespace-scheduler → workers) ---
     # Redis is ephemeral transport only; NOVA_SYSTEM is the source of truth.
     TASK_STREAM_KEY: str = "lakespace:tasks:graph_runs"
-    TASK_STREAM_GROUP: str = "nova-workers"
+    TASK_STREAM_GROUP: str = "lakespace-workers"
     TASK_STREAM_MAXLEN: int = 10000
 
     # --- Task orchestration: worker process (lakespace-worker) ---
@@ -436,7 +436,7 @@ class Settings(BaseSettings):
     ML_JOB_POLL_SECONDS: float = 0.25
     ML_WORKER_PROCESSES: int = 2
     ML_ARTIFACT_STORAGE_CONNECTION: str = "production"
-    ML_ARTIFACT_PREFIX: str = "nova/ml-artifacts"
+    ML_ARTIFACT_PREFIX: str = "lakespace/ml-artifacts"
     ML_MODEL_CACHE_MAX_MODELS: int = 32
     ML_MODEL_CACHE_MAX_BYTES: int = 1024 * 1024 * 1024
     ML_MODEL_CACHE_MEMORY_MULTIPLIER: float = 4.0
@@ -468,7 +468,7 @@ class Settings(BaseSettings):
     S3_ENDPOINT: str = "http://localhost:9000"
     S3_ACCESS_KEY: str = "minioadmin"
     S3_SECRET_KEY: str = "minioadmin"
-    S3_BUCKET: str = "nova-stages"
+    S3_BUCKET: str = "lakespace-stages"
     LAKESPACE_CONFIG_PATH: str = str(
         Path(__file__).resolve().parents[3] / "docker" / "lakespace.yaml"
     )

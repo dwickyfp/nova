@@ -16,7 +16,7 @@ def _entry(results):
     return EphemeralEntry(
         run_id="run", fingerprint="f" * 64, scope_key="scope", artifact_sha256="s",
         expires_at=time.monotonic() + 60, task="route_optimization",
-        output=TrainingOutput(bundle={}, engine="nova_routing", algorithm="nn+2opt",
+        output=TrainingOutput(bundle={}, engine="lakespace_routing", algorithm="nn+2opt",
                               metrics={}, feature_columns=[], training_rows=len(results),
                               results=results),
     )

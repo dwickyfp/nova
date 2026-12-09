@@ -42,8 +42,8 @@ class MetadataScope:
     task: asyncio.Task[Any] | None
 
 
-_scope: ContextVar[MetadataScope | None] = ContextVar("nova_metadata_scope", default=None)
-_actor: ContextVar[SecurityContext | None] = ContextVar("nova_metadata_actor", default=None)
+_scope: ContextVar[MetadataScope | None] = ContextVar("lakespace_metadata_scope", default=None)
+_actor: ContextVar[SecurityContext | None] = ContextVar("lakespace_metadata_actor", default=None)
 
 
 def _same_actor(left: SecurityContext, right: SecurityContext) -> bool:

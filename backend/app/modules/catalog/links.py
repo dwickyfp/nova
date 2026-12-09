@@ -32,7 +32,7 @@ from typing import Any
 from .metadata_repository import catalog_transaction
 from .repository import row_id
 from .securables import relation_id
-from .sync import nova_now
+from .sync import lakespace_now
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +165,7 @@ async def reconcile_links(repo: LinkRepository | None = None) -> dict[str, int]:
     must not erase the links that were recorded.
     """
     repo = repo or link_repo
-    now = nova_now()
+    now = lakespace_now()
     wanted: dict[str, dict] = {}
     for loader in _LOADERS.values():
         wanted.update({link["id"]: link for link in await loader(now)})
@@ -186,7 +186,7 @@ async def refresh_owner_links(owner_type: str, owner_id: str) -> None:
     or a drop, so the relation page is current before the next catalog pass.
     """
     try:
-        links = await _LOADERS[owner_type](nova_now(), owner_id)
+        links = await _LOADERS[owner_type](lakespace_now(), owner_id)
         await link_repo.replace_owner(owner_type, owner_id, links)
     except Exception:  # noqa: BLE001 - the next catalog pass reconciles
         log.warning("Could not link %s %s to securables", owner_type, owner_id, exc_info=True)

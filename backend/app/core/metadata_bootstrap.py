@@ -303,7 +303,7 @@ async def bootstrap(
     try:
         async with await psycopg.AsyncConnection.connect(
             config.dsn, autocommit=True, row_factory=dict_row, prepare_threshold=None,
-            application_name="nova-metadata-bootstrap",
+            application_name="lakespace-metadata-bootstrap",
             connect_timeout=max(1, int(config.acquire_timeout)),
             options=(
                 f"-c statement_timeout={config.statement_timeout_ms} "
@@ -414,7 +414,7 @@ async def bootstrap(
                 async with await psycopg.AsyncConnection.connect(
                     make_conninfo(config.dsn, user=role, password=password.get_secret_value()),
                     autocommit=True, connect_timeout=max(1, int(config.acquire_timeout)),
-                    application_name="nova-metadata-bootstrap-verification",
+                    application_name="lakespace-metadata-bootstrap-verification",
                     row_factory=dict_row,
                 ) as login:
                     if (

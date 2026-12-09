@@ -50,7 +50,7 @@ CONSOLE_SKILLS = {
     "create-user",
     "debug-sql",
     "native-ml",
-    "nova-streams",
+    "lakespace-streams",
     "scope-boundary",
     "sql-reference",
     "stage-query",

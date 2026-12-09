@@ -29,7 +29,7 @@ def publication_lease(monkeypatch):
 
 def _fixture():
     definition = parse_ossie(
-        Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+        Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     ).as_dict()
     plan = SemanticPlan(metrics=("total_revenue",))
     sql = SemanticCompiler().compile(SemanticModelIR.from_ossie(definition), plan).sql

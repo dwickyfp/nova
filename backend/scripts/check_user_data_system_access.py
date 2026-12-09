@@ -19,7 +19,7 @@ def main() -> int:
     for directory in USER_DATA_PATHS:
         for path in directory.rglob("*.py"):
             for line_number, line in enumerate(path.read_text().splitlines(), 1):
-                if "nova-control-plane" in line:
+                if "lakespace-control-plane" in line:
                     continue
                 if any(token in line for token in FORBIDDEN):
                     findings.append(f"{path.relative_to(ROOT)}:{line_number}: {line.strip()}")

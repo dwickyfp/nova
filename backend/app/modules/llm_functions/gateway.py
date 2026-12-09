@@ -67,7 +67,7 @@ def alias_from_token(token: str) -> str | None:
 
 def _signature(alias_id: str) -> str:
     key = settings.SECRET_KEY.encode()
-    return hmac.new(key, b"nova-llm-function:" + alias_id.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(key, b"lakespace-llm-function:" + alias_id.encode(), hashlib.sha256).hexdigest()
 
 
 def gateway_endpoint() -> str:
@@ -307,6 +307,6 @@ async def chat_completions(request: Request) -> JSONResponse:
     except GatewayRefusal as refusal:
         return JSONResponse(
             status_code=refusal.status_code,
-            content={"error": {"message": refusal.message, "type": "nova_gateway_error"}},
+            content={"error": {"message": refusal.message, "type": "lakespace_gateway_error"}},
         )
     return JSONResponse(status_code=status_code, content=content)

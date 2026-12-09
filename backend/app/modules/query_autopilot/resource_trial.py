@@ -22,8 +22,8 @@ def validate_resource_baseline(production, production_name: str, sandbox, sandbo
         raise ValueError("production_resource_group_unavailable")
     # Identity and classifiers belong to the production binding. The replay
     # selects its sandbox group explicitly, so compare the effective limits.
-    before = trial_group_statement(production, production_name, "nova_ap_comparison", {})
-    budget = trial_group_statement(sandbox, sandbox_name, "nova_ap_comparison", {})
+    before = trial_group_statement(production, production_name, "lakespace_ap_comparison", {})
+    budget = trial_group_statement(sandbox, sandbox_name, "lakespace_ap_comparison", {})
     if before != budget:
         raise ValueError("sandbox_resource_baseline_differs_from_production")
     return state

@@ -55,7 +55,7 @@ def _node_run_id(graph_run_id: str, task_id: str, attempt: int) -> str:
     so two concurrent creators collide on the same row instead of each inserting
     a duplicate (the double-execution defect).
     """
-    key = f"nova:task_run:{graph_run_id}:{task_id}:{attempt}"
+    key = f"lakespace:task_run:{graph_run_id}:{task_id}:{attempt}"
     return str(uuid5(NAMESPACE_URL, key))
 
 

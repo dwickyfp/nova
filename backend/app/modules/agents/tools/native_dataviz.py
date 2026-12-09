@@ -95,7 +95,7 @@ from app.modules.viz.contracts.http import DatasetPublication
 
 logger = logging.getLogger(__name__)
 
-NAMESPACE = uuid5(NAMESPACE_URL, "nova:dataviz:native-assistant")
+NAMESPACE = uuid5(NAMESPACE_URL, "lakespace:dataviz:native-assistant")
 #: Bounds on what one result carries back to the model.
 MAX_DASHBOARDS = 50
 MAX_WORKSPACES = 20

@@ -19,8 +19,8 @@ from typing import Any
 
 from app.modules.notebooks.runtime.provider import KernelEvent
 
-PAYLOAD_MIME = "application/vnd.nova.payload+json"
-TABLE_MIME = "application/vnd.nova.dataframe+json"
+PAYLOAD_MIME = "application/vnd.lakespace.payload+json"
+TABLE_MIME = "application/vnd.lakespace.dataframe+json"
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _IMAGE_MIMES = ("image/png", "image/jpeg")
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -161,7 +161,7 @@ class OutputCollector:
         self.error = {"name": record["ename"], "message": record["evalue"]}
         return self._add(record, at=at)
 
-    def nova_error(self, name: str, message: str) -> dict[str, Any] | None:
+    def lakespace_error(self, name: str, message: str) -> dict[str, Any] | None:
         self.error = {"name": name, "message": message}
         return self._add({"type": "error", "ename": name, "evalue": message, "traceback": []})
 

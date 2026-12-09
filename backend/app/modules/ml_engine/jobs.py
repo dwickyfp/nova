@@ -113,9 +113,9 @@ def job_definition(job: dict[str, Any]) -> JobDefinition:
         definition_ref=job_id,
         definition_version=1,
         definition_digest=definition_digest(job),
-        idempotency_key=uuid5(NAMESPACE_URL, f"nova:ml:training:{job_id}"),
+        idempotency_key=uuid5(NAMESPACE_URL, f"lakespace:ml:training:{job_id}"),
         # One training attempt reserves its own model version.
-        resource_key=_sha256(f"nova:ml:training:{job_id}"),
+        resource_key=_sha256(f"lakespace:ml:training:{job_id}"),
         external_effect=True,
     )
 
@@ -351,7 +351,7 @@ class MLJobStore:
                 "visible",
                 EffectProof(
                     uuid5(
-                        NAMESPACE_URL, f"nova:ml:version:{version['model_id']}:{version['version']}"
+                        NAMESPACE_URL, f"lakespace:ml:version:{version['model_id']}:{version['version']}"
                     ),
                     str(version["artifact_sha256"]),
                 ),
@@ -366,7 +366,7 @@ class MLJobStore:
     @staticmethod
     def _absent(token: str, reason: str) -> EffectProof:
         return EffectProof(
-            uuid5(NAMESPACE_URL, f"nova:ml:reservation:{token}"),
+            uuid5(NAMESPACE_URL, f"lakespace:ml:reservation:{token}"),
             _sha256(f"absent:{token}:{reason}"),
         )
 

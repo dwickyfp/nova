@@ -47,7 +47,7 @@ from app.modules.viz.calc.syntax import (
 DataType = Literal["number", "string", "date", "datetime", "boolean", "null", "unknown"]
 Level = Literal["const", "row", "aggregate", "table"]
 
-RESERVED_PREFIX = "__nova_"
+RESERVED_PREFIX = "__lakespace_"
 
 #: An internal function: ``COUNT(*)``, the record-count measure. User
 #: formulas cannot name it (the parser reserves leading double underscores).

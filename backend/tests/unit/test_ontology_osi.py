@@ -47,7 +47,7 @@ async def test_every_bound_metric_carries_its_official_meaning(world):
     revenue = next(item for item in document["metrics"] if item["name"] == "total_revenue")
     assert {"omzet bersih", "penjualan bersih"} <= set(revenue["synonyms"])
     assert revenue["description"] == "The official meaning of NetRevenue."
-    assert revenue["ai_context"]["nova_concept"]["label"] == "Net revenue"
+    assert revenue["ai_context"]["lakespace_concept"]["label"] == "Net revenue"
 
 
 async def test_reading_the_documents_back_reproduces_the_release_manifest(world):

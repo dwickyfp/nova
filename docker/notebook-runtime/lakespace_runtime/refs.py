@@ -8,7 +8,7 @@ formatting or ``eval``:
 * only ``{{identifier}}`` outside string literals, quoted identifiers and
   comments is a reference;
 * a table-like value becomes a registered relation under a generated name
-  (``__nova_ref_<name>``), so user text never becomes SQL text;
+  (``__lakespace_ref_<name>``), so user text never becomes SQL text;
 * a scalar becomes a ``?`` parameter bound by DuckDB.
 """
 
@@ -99,7 +99,7 @@ def resolve(sql: str, namespace: dict[str, Any]) -> Resolved:
         value = namespace[name]
         names.append(name)
         if kind_of(value) is not None:
-            registered = f"__nova_ref_{name}"
+            registered = f"__lakespace_ref_{name}"
             relations[registered] = value
             out.append(f'"{registered}"')
         elif value is None or isinstance(value, _SCALARS):

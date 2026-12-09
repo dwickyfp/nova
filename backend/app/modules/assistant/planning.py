@@ -537,7 +537,7 @@ async def plan_turn(
     ]
     response_format = {
         "type": "json_schema",
-        "json_schema": {"name": "nova_turn_plan", "strict": True, "schema": schema},
+        "json_schema": {"name": "lakespace_turn_plan", "strict": True, "schema": schema},
     }
     for attempt in range(2):
         message = await provider_client.complete(

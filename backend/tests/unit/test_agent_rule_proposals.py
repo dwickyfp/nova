@@ -15,7 +15,7 @@ from app.modules.intelligence.semantic_views import semantic_view_service
 
 @pytest.fixture
 def sales_definition() -> dict:
-    source = Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+    source = Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     return parse_ossie(source).as_dict()
 
 

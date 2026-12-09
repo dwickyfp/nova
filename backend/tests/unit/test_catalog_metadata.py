@@ -375,7 +375,7 @@ async def test_reconcile_drops_a_dropped_catalog_and_everything_under_it(monkeyp
     store.retire_catalog_objects = AsyncMock()
     actor = SecurityContext("catalog-sync", "PUBLIC", principal_type="SERVICE")
     lake = {"name": "lake", "catalog_type": "postgres", "kind": "foreign",
-            "properties": {"nova.connection": "shop_pg"}, "dropped_at": None}
+            "properties": {"lakespace.connection": "shop_pg"}, "dropped_at": None}
 
     @asynccontextmanager
     async def transaction(bound):

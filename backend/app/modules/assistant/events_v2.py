@@ -34,7 +34,7 @@ Part types are ``reasoning``, ``text``, ``tool``, ``guard``, ``hitl_request``
 and the authored content blocks ``table``, ``chart``, ``component``,
 ``citation``, ``dashboard`` and ``ui``.
 
-A ``reasoning`` part has a ``source``: ``nova`` for LakeSpace's own phase labels,
+A ``reasoning`` part has a ``source``: ``lakespace`` for LakeSpace's own phase labels,
 ``model`` for the provider's reasoning summary (opened with empty text, grown
 by ``part.delta`` while the model call runs, sealed when it ends; none for a
 provider that sends no reasoning) and ``narration`` for what the model said
@@ -413,7 +413,7 @@ class StudioStreamEncoder:
             self._reasoning = (current[0], phase, text)
             return [self._frame(PART_DELTA, {"part_id": current[0], "text": text, "replace": True})]
         frames = self._close_reasoning()
-        part_id, opened = self._start("reasoning", source="nova", phase=phase, text=text)
+        part_id, opened = self._start("reasoning", source="lakespace", phase=phase, text=text)
         frames.append(opened)
         if status == "done":
             frames.append(self._end(part_id))
@@ -461,7 +461,7 @@ class StudioStreamEncoder:
             return [self._frame(PART_DELTA, {"part_id": self._plan, "text": text, "replace": True})]
         frames = self._close_reasoning()
         part_id, opened = self._start(
-            "reasoning", source="nova", phase="plan", text=text, plan_steps=len(steps),
+            "reasoning", source="lakespace", phase="plan", text=text, plan_steps=len(steps),
         )
         self._plan = part_id
         self._plan_text = text

@@ -48,7 +48,7 @@ The body is one of:
   it; use one `MERGE` for an atomic change.
 - `WHEN STREAM s HAS DATA` is checked before each run; a false check skips the
   run. The body should consume the stream, for example
-  `INSERT ... SELECT ... FROM <stream>`. Load `nova-streams` for stream rules.
+  `INSERT ... SELECT ... FROM <stream>`. Load `lakespace-streams` for stream rules.
 - A Python task runs in its own runtime, like a notebook:
   `con = lakespace.connect()` reads what the role can read, and `con.write`,
   `con.merge_into` and `con.put` write back. Packages must be on the approved

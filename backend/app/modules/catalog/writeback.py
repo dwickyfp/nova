@@ -115,7 +115,7 @@ async def write(
         if catalog.get("kind") != "foreign" or not connection_name:
             raise WriteRefused(
                 f"{parsed.catalog} is not an external catalog LakeSpace manages; write LakeSpace "
-                "tables through the nova catalog"
+                "tables through the lakespace catalog"
             )
         connection = await connection_repo.get(connection_name)
         source = SOURCES.get(connection["connector_type"]) if connection else None

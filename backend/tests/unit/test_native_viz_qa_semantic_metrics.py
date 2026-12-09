@@ -94,7 +94,7 @@ def test_native_count_distinct_aggregates_over_the_dataset_rows():
     assert "COUNT(DISTINCT `order_id`) AS `m0`" in plan.sql
     assert "COUNT(`order_id`) AS `m1`" in plan.sql
     assert plan.sql.startswith("SELECT `city` AS `d0`")
-    assert f"FROM ({joined}\n) AS `nova_dataset`" in plan.sql
+    assert f"FROM ({joined}\n) AS `lakespace_dataset`" in plan.sql
     assert [column.logical_type for column in plan.columns] == ["string", "integer", "integer"]
 
 

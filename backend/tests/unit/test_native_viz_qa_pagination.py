@@ -27,7 +27,7 @@ from tests.unit.test_native_viz_qa_dataset_query import query_setup  # noqa: F40
 
 # 47 distinct ids; id k appears (k % 3) + 1 times, so row counts tie heavily.
 IDS = range(1, 48)
-INNER = re.compile(r"FROM \(.*?\n\) AS `nova_dataset`", re.DOTALL)
+INNER = re.compile(r"FROM \(.*?\n\) AS `lakespace_dataset`", re.DOTALL)
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def engine(query_setup):  # noqa: F811
         if "row_sink" not in kwargs:
             return await original(**kwargs)
         statements.append(kwargs["sql"])
-        sql, count = INNER.subn("FROM orders AS `nova_dataset`", kwargs["sql"])
+        sql, count = INNER.subn("FROM orders AS `lakespace_dataset`", kwargs["sql"])
         assert count == 1
         cursor = database.execute(sql)
         names = [item[0] for item in cursor.description]

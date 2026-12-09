@@ -208,7 +208,7 @@ def test_cycles_and_name_clashes_are_rejected() -> None:
     with pytest.raises(CalcError, match="same name as a column"):
         analyze_calculations(COLUMNS, {"sales": "1"})
     with pytest.raises(CalcError, match="cannot start with"):
-        analyze_calculations(COLUMNS, {"__nova_x": "1"})
+        analyze_calculations(COLUMNS, {"__lakespace_x": "1"})
 
 
 def test_check_formula_replaces_the_calculation_being_edited() -> None:
@@ -353,7 +353,7 @@ def test_a_plain_view_with_calculations_stays_one_select() -> None:
     assert compiled.sql == (
         "SELECT (CASE WHEN (`sales` >= 100) THEN 'Big' ELSE 'Small' END) AS `Tier`, "
         "YEAR(`order_date`) AS `year(order_date)`, (SUM(`profit`) / SUM(`sales`)) AS `Margin` "
-        "FROM (SELECT * FROM sales) AS nova_source "
+        "FROM (SELECT * FROM sales) AS lakespace_source "
         "GROUP BY (CASE WHEN (`sales` >= 100) THEN 'Big' ELSE 'Small' END), YEAR(`order_date`)"
     )
     resolved = compiled.spec
@@ -387,25 +387,25 @@ def test_fixed_runs_after_context_and_before_dimension_filters() -> None:
         ],
     )
     sql = compile_sql(spec)
-    context = sql.index("nova_context AS (SELECT * FROM nova_source WHERE (`state` IN ('NY')))")
+    context = sql.index("lakespace_context AS (SELECT * FROM lakespace_source WHERE (`state` IN ('NY')))")
     fixed = sql.index(
-        "nova_lod_0 AS (SELECT `region` AS `__nova_k0`, SUM(`sales`) AS `__nova_v` FROM "
-        "nova_context GROUP BY `region`)"
+        "lakespace_lod_0 AS (SELECT `region` AS `__lakespace_k0`, SUM(`sales`) AS `__lakespace_v` FROM "
+        "lakespace_context GROUP BY `region`)"
     )
     joined = sql.index(
-        "nova_rows_0 AS (SELECT nova_context.*, nova_lod_0.`__nova_v` AS `__nova_lod_0` FROM "
-        "nova_context LEFT JOIN nova_lod_0 ON `region` <=> nova_lod_0.`__nova_k0`)"
+        "lakespace_rows_0 AS (SELECT lakespace_context.*, lakespace_lod_0.`__lakespace_v` AS `__lakespace_lod_0` FROM "
+        "lakespace_context LEFT JOIN lakespace_lod_0 ON `region` <=> lakespace_lod_0.`__lakespace_k0`)"
     )
     dimension = sql.index(
-        "nova_filtered AS (SELECT * FROM nova_rows_0 WHERE (`customer` IN ('c1')))"
+        "lakespace_filtered AS (SELECT * FROM lakespace_rows_0 WHERE (`customer` IN ('c1')))"
     )
     assert context < fixed < joined < dimension
     # MAX over a pure LOD reads each region's value once.
     assert (
-        "SELECT DISTINCT `region` AS `__nova_g0`, `__nova_lod_0` AS `__nova_v` FROM nova_filtered"
+        "SELECT DISTINCT `region` AS `__lakespace_g0`, `__lakespace_lod_0` AS `__lakespace_v` FROM lakespace_filtered"
         in sql
     )
-    assert "MAX(`__nova_v`) AS `__nova_v`" in sql
+    assert "MAX(`__lakespace_v`) AS `__lakespace_v`" in sql
 
 
 def test_include_and_exclude_follow_the_view_dimensions() -> None:
@@ -423,20 +423,20 @@ def test_include_and_exclude_follow_the_view_dimensions() -> None:
     )
     sql = compile_sql(spec)
     include = (
-        "nova_lod_0 AS (SELECT `region` AS `__nova_k0`, YEAR(`order_date`) AS `__nova_k1`, "
-        "`customer` AS `__nova_k2`, SUM(`sales`) AS `__nova_v` FROM nova_filtered"
+        "lakespace_lod_0 AS (SELECT `region` AS `__lakespace_k0`, YEAR(`order_date`) AS `__lakespace_k1`, "
+        "`customer` AS `__lakespace_k2`, SUM(`sales`) AS `__lakespace_v` FROM lakespace_filtered"
     )
     # EXCLUDE [order_date] drops YEAR([order_date]) from the view's level.
     exclude = (
-        "nova_lod_1 AS (SELECT `region` AS `__nova_k0`, SUM(`sales`) AS `__nova_v` "
-        "FROM nova_rows_0 GROUP BY `region`)"
+        "lakespace_lod_1 AS (SELECT `region` AS `__lakespace_k0`, SUM(`sales`) AS `__lakespace_v` "
+        "FROM lakespace_rows_0 GROUP BY `region`)"
     )
     assert include in sql
     assert exclude in sql
     # Pure LOD aggregates count each LOD group once, not once per row.
     assert (
-        "SELECT DISTINCT `region` AS `__nova_g0`, YEAR(`order_date`) AS `__nova_g1`, `customer` "
-        "AS `__nova_g2`" in sql
+        "SELECT DISTINCT `region` AS `__lakespace_g0`, YEAR(`order_date`) AS `__lakespace_g1`, `customer` "
+        "AS `__lakespace_g2`" in sql
     )
 
 
@@ -450,8 +450,8 @@ def test_table_calculations_partition_by_unaddressed_dimensions() -> None:
         ],
     )
     compiled = compile_worksheet(spec, known_columns=list(COLUMNS), column_types=COLUMNS)
-    assert "RANK() OVER (PARTITION BY `__nova_d0` ORDER BY `__nova_a0` DESC)" in compiled.sql
-    assert "SUM(`__nova_a0`) OVER () AS `__nova_t1`" in compiled.sql
+    assert "RANK() OVER (PARTITION BY `__lakespace_d0` ORDER BY `__lakespace_a0` DESC)" in compiled.sql
+    assert "SUM(`__lakespace_a0`) OVER () AS `__lakespace_t1`" in compiled.sql
     assert compiled.sql.endswith("ORDER BY `region`, `state`")
     assert compiled.ordered is True
 
@@ -466,9 +466,9 @@ def test_nested_table_calculations_compute_in_layers() -> None:
         ],
     )
     sql = compile_sql(spec)
-    assert "nova_table_1 AS (SELECT nova_view.*, SUM(`__nova_a0`) OVER (ORDER BY `__nova_d0`" in sql
+    assert "lakespace_table_1 AS (SELECT lakespace_view.*, SUM(`__lakespace_a0`) OVER (ORDER BY `__lakespace_d0`" in sql
     assert (
-        "nova_table_2 AS (SELECT nova_table_1.*, AVG(`__nova_t0`) OVER (ORDER BY `__nova_d0` ROWS "
+        "lakespace_table_2 AS (SELECT lakespace_table_1.*, AVG(`__lakespace_t0`) OVER (ORDER BY `__lakespace_d0` ROWS "
         "BETWEEN 1 PRECEDING AND CURRENT ROW)" in sql
     )
 
@@ -480,7 +480,7 @@ def test_total_of_an_average_reaggregates_sums_and_counts() -> None:
         calculations=[{"name": "T", "formula": "TOTAL(AVG([sales]))"}],
     )
     sql = compile_sql(spec)
-    assert "(SUM(`__nova_a1`) OVER () / NULLIF(SUM(`__nova_a2`) OVER (), 0))" in sql
+    assert "(SUM(`__lakespace_a1`) OVER () / NULLIF(SUM(`__lakespace_a2`) OVER (), 0))" in sql
     with pytest.raises(CompileError, match="TOTAL supports"):
         compile_sql(
             sheet(
@@ -503,8 +503,8 @@ def test_measure_filters_apply_after_aggregation() -> None:
     )
     sql = compile_sql(spec)
     assert (
-        "nova_measures AS (SELECT * FROM nova_view WHERE `__nova_a0` >= 150.0 AND (`__nova_a1` / "
-        "`__nova_a0`) <= 0.5)" in sql
+        "lakespace_measures AS (SELECT * FROM lakespace_view WHERE `__lakespace_a0` >= 150.0 AND (`__lakespace_a1` / "
+        "`__lakespace_a0`) <= 0.5)" in sql
     )
 
 
@@ -564,7 +564,7 @@ def test_calculation_errors_name_the_field() -> None:
 
 def test_reserved_column_names_are_rejected() -> None:
     with pytest.raises(CompileError, match="cannot start with"):
-        compile_worksheet(sheet(columns=[pill("__nova_d0")]), known_columns=["__nova_d0"])
+        compile_worksheet(sheet(columns=[pill("__lakespace_d0")]), known_columns=["__lakespace_d0"])
 
 
 def test_without_known_columns_formula_fields_are_still_quoted() -> None:

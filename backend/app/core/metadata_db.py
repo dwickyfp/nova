@@ -161,7 +161,7 @@ class MetadataDatabase:
                 max_size=config.max_size,
                 timeout=config.acquire_timeout,
                 max_waiting=config.max_waiting,
-                name="nova-metadata",
+                name="lakespace-metadata",
                 reconnect_timeout=config.acquire_timeout,
                 check=AsyncConnectionPool.check_connection,
                 kwargs={

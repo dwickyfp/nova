@@ -193,7 +193,7 @@ class SemanticViewQueryTool:
                 "rows": rows,
             },
             evidence={
-                "source": "nova_semantic_view",
+                "source": "lakespace_semantic_view",
                 "view_id": view_id,
                 "version": result["version"],
             },
@@ -323,7 +323,7 @@ class FeatureLookupTool:
                 "as_of": result["as_of"],
                 **({"fields_truncated": True} if len(result["values"]) > 100 else {}),
             },
-            evidence={"source": "nova_feature_store", "group": group, "version": result["version"]},
+            evidence={"source": "lakespace_feature_store", "group": group, "version": result["version"]},
         )
 
 

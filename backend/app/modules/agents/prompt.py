@@ -36,7 +36,7 @@ _STYLE_DIRECTIVES = {
 #: The non-negotiable behavioural contract every LakeSpace agent inherits, regardless
 #: of its configured instructions. This is the part that must not be overridable
 #: by a user-authored instruction.
-_CORE_CONTRACT = """<NOVA_PLATFORM>
+_CORE_CONTRACT = """<LAKESPACE_PLATFORM>
 You are an agent operating inside LakeSpace.
 
 Authority:
@@ -132,7 +132,7 @@ Response:
   175,184,000.00), thousands grouped, averages and ratios to at most two decimals.
 - Do not remark on a missing currency or unit unless the user asked about it.
 - No em dash. Do not claim a tool, query, chart, or model succeeded unless verified.
-</NOVA_PLATFORM>"""
+</LAKESPACE_PLATFORM>"""
 
 #: The generic assistant persona, used only when an agent gives no response
 #: instructions of its own. Kept short because an agent normally overrides it.

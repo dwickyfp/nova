@@ -73,8 +73,8 @@ export type RuntimeInfo = {
   generation?: number;
   idle_seconds?: number;
   active_role?: string;
-  nova_attached?: boolean;
-  nova_error?: string | null;
+  lakespace_attached?: boolean;
+  lakespace_error?: string | null;
   error?: string | null;
   reason?: string | null;
   current_execution?: string | null;
@@ -102,7 +102,7 @@ export type TablePayload = {
   truncated: boolean;
   origin: "local_duckdb" | "nova" | "python_memory" | string;
   /** The LakeSpace statement that reproduces this table, checked by LakeSpace when it ran. */
-  nova_sql?: string | null;
+  lakespace_sql?: string | null;
 };
 
 export type CellOutput =

@@ -769,7 +769,7 @@ async def test_a_question_without_its_business_words_never_enters_the_set(lab, m
     assert run.status == "COMPLETED"
     answerable = [c for c in await lab.service.cases("vocab") if c.kind == "answerable"]
     assert answerable and all(c.status == "REJECTED" for c in answerable)
-    assert all(any(r.reviewer == "nova:vocabulary" for r in c.reviews) for c in answerable)
+    assert all(any(r.reviewer == "lakespace:vocabulary" for r in c.reviews) for c in answerable)
 
 
 @pytest.mark.requires_gateway

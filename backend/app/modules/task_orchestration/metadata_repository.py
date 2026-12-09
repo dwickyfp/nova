@@ -42,7 +42,7 @@ TERMINAL_NODE = ("success", "failed", "skipped", "suspended")
 
 def node_run_id(graph_run_id: str, task_id: str, attempt: int) -> str:
     """The same deterministic node-attempt id the source repository uses."""
-    return str(uuid5(NAMESPACE_URL, f"nova:task_run:{graph_run_id}:{task_id}:{attempt}"))
+    return str(uuid5(NAMESPACE_URL, f"lakespace:task_run:{graph_run_id}:{task_id}:{attempt}"))
 
 
 def _states(states: list[str] | tuple[str, ...]) -> list[str]:

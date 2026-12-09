@@ -78,4 +78,4 @@ def test_execute_response_carries_types_and_time_split(monkeypatch):
     assert body["column_types"] == ["VARCHAR", "DECIMAL(18,2)"]
     assert body["engine_roundtrip_ms"] >= 140.0
     assert body["fetch_ms"] >= 5.0
-    assert body["total_ms"] >= body["nova_ms"] >= 0
+    assert body["total_ms"] >= body["lakespace_ms"] >= 0

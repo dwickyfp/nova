@@ -19,9 +19,9 @@ HANDLE = SandboxHandle(sandbox_id="sb", context_id="ctx")
 
 def test_markers_are_taken_out_of_stderr_even_when_cut():
     reader = rpc.MarkerReader()
-    text, ids = reader.feed(f"warn\n\x1enova-rpc {RID}\x1e\nmore")
+    text, ids = reader.feed(f"warn\n\x1elakespace-rpc {RID}\x1e\nmore")
     assert text == "warn\nmore" and ids == [RID]
-    first, none = reader.feed(f"x\x1enova-rpc {RID[:10]}")
+    first, none = reader.feed(f"x\x1elakespace-rpc {RID[:10]}")
     assert first == "x" and none == []
     rest, found = reader.feed(f"{RID[10:]}\x1e\n")
     assert rest == "" and found == [RID]
@@ -237,7 +237,7 @@ async def test_an_unexpected_failure_reaches_the_kernel_as_a_safe_message(caller
 async def test_the_worker_reads_large_displays_back_and_refuses_odd_paths(monkeypatch):
     from app.modules.notebooks.runtime.worker import NotebookRuntimeWorker
 
-    good = "/tmp/nova/displays/" + "b" * 32 + ".json"
+    good = "/tmp/lakespace/displays/" + "b" * 32 + ".json"
     files = Files({good: json.dumps({"text/html": "<div>chart</div>"}).encode()})
     worker = NotebookRuntimeWorker(provider=files)
     runtime = SimpleNamespace(id="rt", sandbox_id="sb", context_id="ctx")

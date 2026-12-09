@@ -28,7 +28,7 @@ EXPECTED_SKILLS = {
     "debug-sql",
     "native-ml",
     "notebook",
-    "nova-streams",
+    "lakespace-streams",
     "scope-boundary",
     "sql-reference",
     "stage-query",

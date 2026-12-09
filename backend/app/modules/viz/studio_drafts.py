@@ -54,7 +54,7 @@ _MAX_REF = 1024
 _ID = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
 _PRODUCERS = frozenset({"semantic_query", "query_execute"})
 #: Namespace of draft dataset ids: one per thread and producing chart call.
-DRAFT_NAMESPACE = uuid5(NAMESPACE_URL, "https://nova/studio/draft-dataset")
+DRAFT_NAMESPACE = uuid5(NAMESPACE_URL, "https://lakespace/studio/draft-dataset")
 #: A draft dataset has one revision: the statement it was drawn from.
 DRAFT_REVISION = 1
 
@@ -73,7 +73,7 @@ def draft_dataset_id(thread_id: str, tool_call_id: str) -> UUID:
 def _key() -> bytes:
     if not settings.SECRET_KEY:
         raise DraftError("Draft charts need the deployment signing key.", status_code=503)
-    return hmac.new(settings.SECRET_KEY.encode(), b"nova.studio.draft.v1", hashlib.sha256).digest()
+    return hmac.new(settings.SECRET_KEY.encode(), b"lakespace.studio.draft.v1", hashlib.sha256).digest()
 
 
 def _b64(data: bytes) -> str:

@@ -423,7 +423,7 @@ def test_route_rejects_callers_without_a_valid_token(client, headers):
     response = http.post(gateway.GATEWAY_PATH, json=REQUEST, headers=headers)
 
     assert response.status_code == 401 and provider.calls == []
-    assert response.json()["error"]["type"] == "nova_gateway_error"
+    assert response.json()["error"]["type"] == "lakespace_gateway_error"
 
 
 def test_route_rejects_a_body_that_is_not_json(client):

@@ -325,7 +325,7 @@ async def test_controlled_native_turn_scoring_and_projection_performance(monkeyp
     path = Path(
         os.environ.get(
             "LAKESPACE_GOVERNED_PERFORMANCE_REPORT",
-            "/tmp/nova-governed-studio-performance.json",
+            "/tmp/lakespace-governed-studio-performance.json",
         )
     )
     assert path.is_absolute() and str(path).startswith("/tmp/")

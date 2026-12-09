@@ -58,7 +58,7 @@ _RECONCILE_SECONDS = 60
 
 
 def owner_hash(user: str) -> str:
-    return hashlib.sha256(f"nova-notebook:{user}".encode()).hexdigest()[:16]
+    return hashlib.sha256(f"lakespace-notebook:{user}".encode()).hexdigest()[:16]
 
 
 def proxy_port() -> int:
@@ -89,8 +89,8 @@ def proxy_trust() -> str | None:
 
 
 #: Where the kernel leaves displays too large for its result (``end()``).
-DISPLAY_FILE = re.compile(r"/tmp/nova/displays/[0-9a-f]{32}\.json")
-#: Catalogs a runtime attaches at most; the rest stay reachable via con.nova().
+DISPLAY_FILE = re.compile(r"/tmp/lakespace/displays/[0-9a-f]{32}\.json")
+#: Catalogs a runtime attaches at most; the rest stay reachable via con.lakespace().
 MAX_ATTACHED_CATALOGS = 20
 #: How long a runtime start waits for one external catalog to answer.
 CATALOG_CHECK_SECONDS = 20
@@ -348,13 +348,13 @@ class NotebookRuntimeWorker:
         try:
             session = await data_tokens.resolve_session(runtime.session_id)
         except data_tokens.DataTokenError as exc:
-            runtime.nova_error = "Sign in again to read LakeSpace data in this notebook"
+            runtime.lakespace_error = "Sign in again to read LakeSpace data in this notebook"
             logger.info("Notebook runtime %s has no usable session: %s", runtime.id, exc)
             return None
         try:
             trust = proxy_trust()
         except ProxyTrustUnavailable as exc:
-            runtime.nova_error = "Data cannot be reached from notebooks on this deployment"
+            runtime.lakespace_error = "Data cannot be reached from notebooks on this deployment"
             logger.warning("Notebook runtime %s has no proxy trust: %s", runtime.id, exc)
             return None
         issued = await data_tokens.mint(
@@ -364,7 +364,7 @@ class NotebookRuntimeWorker:
             max_per_principal=settings.NOTEBOOK_MAX_ACTIVE_RUNTIMES * 2,
             subject=runtime.id,
         )
-        path = f"/tmp/nova/.cred-{secrets.token_hex(12)}.json"
+        path = f"/tmp/lakespace/.cred-{secrets.token_hex(12)}.json"
         body = json.dumps(
             {
                 "host": settings.NOTEBOOK_PROXY_ADDRESS,
@@ -407,22 +407,22 @@ class NotebookRuntimeWorker:
         )
         if not result.get("ready"):
             raise ProviderError("The runtime's DuckDB did not start")
-        nova = result.get("nova") or {}
-        runtime.nova_attached = bool(nova.get("attached"))
-        if not runtime.nova_attached and not runtime.nova_error:
-            runtime.nova_error = (
+        lakespace = result.get("lakespace") or {}
+        runtime.lakespace_attached = bool(lakespace.get("attached"))
+        if not runtime.lakespace_attached and not runtime.lakespace_error:
+            runtime.lakespace_error = (
                 "LakeSpace data is not set up for notebooks on this deployment"
                 if not settings.NOTEBOOK_PROXY_ADDRESS
                 else "LakeSpace data is not reachable from this runtime"
             )
-        if runtime.nova_attached:
-            runtime.nova_error = ""
+        if runtime.lakespace_attached:
+            runtime.lakespace_error = ""
         python = result.get("python")
         runtime.python_version = python if isinstance(python, str) else ""
         await state.update(
             runtime.id,
-            nova_attached=runtime.nova_attached,
-            nova_error=runtime.nova_error,
+            lakespace_attached=runtime.lakespace_attached,
+            lakespace_error=runtime.lakespace_error,
             python_version=runtime.python_version,
         )
         return result
@@ -448,10 +448,10 @@ class NotebookRuntimeWorker:
         if path is None:
             return
         result = await self.call(runtime, kernel_calls.rotate(path))
-        runtime.nova_attached = bool(result.get("rotated"))
-        runtime.nova_error = "" if runtime.nova_attached else str(result.get("error") or "")
+        runtime.lakespace_attached = bool(result.get("rotated"))
+        runtime.lakespace_error = "" if runtime.lakespace_attached else str(result.get("error") or "")
         await state.update(
-            runtime.id, nova_attached=runtime.nova_attached, nova_error=runtime.nova_error
+            runtime.id, lakespace_attached=runtime.lakespace_attached, lakespace_error=runtime.lakespace_error
         )
         if role_changed:
             await events.publish(runtime.channel, "runtime.status", runtime.public())
@@ -770,7 +770,7 @@ class NotebookRuntimeWorker:
             status, message = "lost", "The runtime stopped unexpectedly"
         except ProviderError as exc:
             status, message = "failed", str(exc)
-            collector.nova_error("RuntimeError", str(exc))
+            collector.lakespace_error("RuntimeError", str(exc))
 
         restart_after = status == "timeout_restart"
         if restart_after:
@@ -783,7 +783,7 @@ class NotebookRuntimeWorker:
         # until the person restarted the runtime. Restart it the LakeSpace way.
         kernel_died = (collector.error or {}).get("name") == KERNEL_DIED
         if kernel_died:
-            collector.nova_error("KernelRestarted", KERNEL_DIED_MESSAGE)
+            collector.lakespace_error("KernelRestarted", KERNEL_DIED_MESSAGE)
             message = KERNEL_DIED_MESSAGE
         ended = time.time()
         records = collector.final()
@@ -942,7 +942,7 @@ class NotebookRuntimeWorker:
                 run.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await run
-                collector.nova_error(
+                collector.lakespace_error(
                     "KernelRestarted",
                     "The cell did not stop when asked; the kernel was restarted and "
                     "variables were cleared",
@@ -953,20 +953,20 @@ class NotebookRuntimeWorker:
             if isinstance(exc, SandboxGone):
                 return "lost", str(exc)
             if isinstance(exc, ProviderError):
-                collector.nova_error("RuntimeError", str(exc))
+                collector.lakespace_error("RuntimeError", str(exc))
                 return "failed", str(exc)
             raise exc
         if job["cell_kind"] == "sql" and outcome[0] == "succeeded":
             error = sql_result.get("error")
             if isinstance(error, dict):
-                collector.nova_error(str(error.get("name") or "Error"), str(error.get("message")))
+                collector.lakespace_error(str(error.get("name") or "Error"), str(error.get("message")))
                 return "failed", str(error.get("message"))
             kind = sql_result.get("kind")
             if kind == "table" and isinstance(sql_result.get("table"), dict):
                 table = dict(sql_result["table"])
-                nova_sql = await self._nova_sql(job, sql_result, table)
-                if nova_sql:
-                    table["nova_sql"] = nova_sql
+                lakespace_sql = await self._lakespace_sql(job, sql_result, table)
+                if lakespace_sql:
+                    table["lakespace_sql"] = lakespace_sql
                 record = {"type": "table", "table": table, "name": sql_result.get("name")}
                 collector.record(record, at=time.time())
             elif kind == "status":
@@ -977,7 +977,7 @@ class NotebookRuntimeWorker:
                 )
                 collector.record({"type": "status", "text": text}, at=time.time())
         if outcome[0] != "succeeded":
-            collector.nova_error(
+            collector.lakespace_error(
                 "Cancelled" if outcome[0] == "cancelled" else "Timeout", outcome[1]
             )
         return outcome
@@ -1005,7 +1005,7 @@ class NotebookRuntimeWorker:
                 logger.info("A large display of runtime %s could not be read", runtime.id)
         return out
 
-    async def _nova_sql(
+    async def _lakespace_sql(
         self, job: dict[str, Any], sql_result: dict[str, Any], table: dict[str, Any]
     ) -> str | None:
         """The LakeSpace statement that reproduces this table, checked in LakeSpace, or ``None``.
@@ -1013,9 +1013,9 @@ class NotebookRuntimeWorker:
         Dataviz keeps a result up to date by running it again in LakeSpace, so only
         a statement LakeSpace accepts as this user, under this role, qualifies.
         """
-        if job.get("engine") == "nova" and table.get("origin") == "nova":
+        if job.get("engine") == "lakespace" and table.get("origin") == "lakespace":
             return str(job["source"]).strip().rstrip(";").strip()
-        candidate = str(sql_result.get("nova_candidate") or "").strip().rstrip(";").strip()
+        candidate = str(sql_result.get("lakespace_candidate") or "").strip().rstrip(";").strip()
         if not candidate:
             return None
         from app.modules.query.service import query_service
@@ -1023,7 +1023,7 @@ class NotebookRuntimeWorker:
         try:
             session = await data_tokens.resolve_session(job.get("session_id") or "")
             results = await query_service.execute_statements(
-                sql=f"SELECT * FROM ({candidate}) AS nova_check LIMIT 0",
+                sql=f"SELECT * FROM ({candidate}) AS lakespace_check LIMIT 0",
                 username=session.username,
                 encrypted_password=session.encrypted_password,
                 role=session.active_role,

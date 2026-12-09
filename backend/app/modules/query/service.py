@@ -113,7 +113,7 @@ def _observe_sql_execution(
                         if identity.engine_roundtrip_ms:
                             result.engine_roundtrip_ms = identity.engine_roundtrip_ms
                             result.fetch_ms = identity.fetch_ms
-                        result.nova_ms = max(0, elapsed - (result.engine_roundtrip_ms or 0))
+                        result.lakespace_ms = max(0, elapsed - (result.engine_roundtrip_ms or 0))
                     observed_sql = str(bound.get("sql", ""))
                     shape = identity.gateway_shape
                     if (provenance is None and collector.observes(observed_sql)
@@ -319,7 +319,7 @@ def _mask_literals_and_comments(sql: str) -> str:
 #: Owner-bound connection for a scheduled automation run, which has no session.
 #: Set by the automation runner for one run; used only for the matching username.
 _DELEGATED: contextvars.ContextVar[tuple[str, Any] | None] = contextvars.ContextVar(
-    "nova_delegated_connection", default=None
+    "lakespace_delegated_connection", default=None
 )
 
 

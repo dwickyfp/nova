@@ -411,7 +411,7 @@ async def _bootstrap(
         max_per_principal=max(settings.WORKER_MAX_PARALLEL_NODES * 2, 4),
         subject=runtime_id,
     )
-    path = f"/tmp/nova/.cred-{secrets.token_hex(12)}.json"
+    path = f"/tmp/lakespace/.cred-{secrets.token_hex(12)}.json"
     body = json.dumps(
         {
             "host": settings.NOTEBOOK_PROXY_ADDRESS,
@@ -443,7 +443,7 @@ async def _bootstrap(
         raise NodeExecutionError(f"The Python runtime did not start: {exc}") from None
     if not result.get("ready"):
         raise NodeExecutionError("The Python runtime's DuckDB did not start")
-    if not (result.get("nova") or {}).get("attached"):
+    if not (result.get("lakespace") or {}).get("attached"):
         raise NodeExecutionError("The Python runtime could not reach LakeSpace data")
 
 
@@ -514,7 +514,7 @@ async def _install(
     versions = result.get("versions") or {}
     installed = ", ".join(f"{name} {version}" for name, version in sorted(versions.items()))
     if installed:
-        output.add(f"[nova] installed {installed}\n")
+        output.add(f"[lakespace] installed {installed}\n")
 
 
 async def _run_code(

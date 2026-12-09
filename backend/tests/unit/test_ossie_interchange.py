@@ -22,7 +22,7 @@ from app.modules.agents.semantic.ossie_interchange import (
 from app.modules.agents.semantic.serialize import to_ossie_document
 
 TPCDS = Path(__file__).parents[1] / "fixtures" / "ossie" / "tpcds_semantic_model.yaml"
-LAKESPACE_EXAMPLE = Path("app/modules/agents/examples/nova_sales.ossie.yaml")
+LAKESPACE_EXAMPLE = Path("app/modules/agents/examples/lakespace_sales.ossie.yaml")
 
 
 def _official() -> dict:

@@ -39,7 +39,7 @@ from app.core.config import settings
 
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 _HOSTS = frozenset({"commons.wikimedia.org"})
-_USER_AGENT = "NovaStudio/1.0 (LakeStudio public image check; +https://www.mediawiki.org/wiki/API:Etiquette)"
+_USER_AGENT = "LakeSpaceStudio/1.0 (LakeStudio public image check; +https://www.mediawiki.org/wiki/API:Etiquette)"
 _CONTACT = re.compile(r"^(?:https://[\x21-\x7e]{1,190}|mailto:[\x21-\x7e]{3,190}|[^\s@()<>;]{1,64}@[^\s@()<>;]{1,128})$")
 _IMAGE_HOSTS = frozenset({"upload.wikimedia.org"})
 _TIMEOUT_S = 8.0

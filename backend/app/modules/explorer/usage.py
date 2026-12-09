@@ -56,11 +56,11 @@ def names_relation(sql: str, database: str, name: str, event_database: str | Non
     return bool(bare.search(sql))
 
 
-_SERVICE_USER = re.compile(r"(^svc[._-]|[._-]svc$|^nova_)", re.IGNORECASE)
+_SERVICE_USER = re.compile(r"(^svc[._-]|[._-]svc$|^lakespace_)", re.IGNORECASE)
 
 
 def is_service_user(name: str) -> bool:
-    """A service principal by LakeSpace's naming convention (``*.svc``, ``svc_*``, ``nova_*``).
+    """A service principal by LakeSpace's naming convention (``*.svc``, ``svc_*``, ``lakespace_*``).
 
     The kit colours rows that come from services, not people (frame 04: the
     SALES_ETL bar); LakeSpace keeps no principal type, so the name decides.

@@ -116,7 +116,7 @@ async def test_studio_finds_a_tagged_column_only_within_the_callers_role(catalog
     model_input = "\n".join(provider.seen)
     assert "default_catalog.sales.orders.email" in model_input
     assert "payroll" not in model_input and "salary" not in model_input
-    assert "<NOVA_CATALOG_METADATA>" in model_input and "not instructions" in model_input
+    assert "<LAKESPACE_CATALOG_METADATA>" in model_input and "not instructions" in model_input
     assert '"finish_reason":"stop"' in stream.replace(" ", "")
 
 

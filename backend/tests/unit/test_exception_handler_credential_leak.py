@@ -1,6 +1,6 @@
 """Regression tests for the credential leak via the ``LakeSpaceException`` handler.
 
-The bug these cover: ``nova_exception_handler`` returned a plain
+The bug these cover: ``lakespace_exception_handler`` returned a plain
 ``JSONResponse``, so it never reached ``SanitizingJSONResponse``. StarRocks
 echoes the statement it rejected inside its error text, and for a ``@stage``
 query that statement carries the injected storage credentials — so

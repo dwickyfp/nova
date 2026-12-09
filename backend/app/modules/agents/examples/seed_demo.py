@@ -1,6 +1,6 @@
 """Seed a LakeSpace sales agent bound to an existing published Semantic View.
 
-Create and publish a View from ``nova_sales.ossie.yaml`` first, then run:
+Create and publish a View from ``lakespace_sales.ossie.yaml`` first, then run:
 
     cd backend
     .venv/bin/python -m app.modules.agents.examples.seed_demo root VIEW_ID

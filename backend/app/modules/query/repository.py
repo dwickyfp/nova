@@ -123,7 +123,7 @@ class QueryResult:
     fetch_ms: float | None = None
     engine_roundtrip_ms: float | None = None
     engine_ms: float | None = None
-    nova_ms: float | None = None
+    lakespace_ms: float | None = None
     total_ms: float | None = None
     #: The statement ended with ``\G``: the worksheet shows one record per block.
     vertical: bool = False

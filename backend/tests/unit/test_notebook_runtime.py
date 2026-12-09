@@ -36,7 +36,7 @@ from app.modules.notebooks.runtime.service import NotebookRuntimeError, Notebook
 from app.modules.notebooks.runtime.worker import NotebookRuntimeWorker
 from tests.unit.single_engine import starrocks_path
 
-PAYLOAD = "application/vnd.nova.payload+json"
+PAYLOAD = "application/vnd.lakespace.payload+json"
 
 
 class FakeProvider:
@@ -304,14 +304,14 @@ async def test_start_is_idempotent_and_reaches_ready_with_lakespace_attached(env
     assert first["runtime"]["runtime_id"] == second["runtime"]["runtime_id"]
     await drain(env["worker"])
     runtime = await state.active_runtime(CH)
-    assert runtime.status == "READY" and runtime.nova_attached
+    assert runtime.status == "READY" and runtime.lakespace_attached
     assert len(env["provider"].created) == 1
     spec = env["provider"].created[0]
     assert spec.egress == [("0.250.250.254", settings.PROXY_PORT)]
     assert set(spec.env) == {"JUPYTER_TOKEN"}  # no data credential in the environment
     # The data token travelled as a one-time file, never in code.
     credential = next(
-        v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
+        v for k, v in env["provider"].files.items() if k.startswith("/tmp/lakespace/.cred-")
     )
     token = json.loads(credential)["token"]
     assert not any(token in code for code in env["provider"].ran)
@@ -686,7 +686,7 @@ async def test_on_the_gateway_engine_the_sandbox_gets_the_proxys_ca(env, monkeyp
     monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", cert)
     await started(env)
     credential = next(
-        v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
+        v for k, v in env["provider"].files.items() if k.startswith("/tmp/lakespace/.cred-")
     )
     with open(cert, encoding="ascii") as handle:
         assert json.loads(credential)["tls_ca"] == handle.read()
@@ -701,7 +701,7 @@ async def test_a_ca_file_names_the_certificate_sandboxes_trust(env, monkeypatch,
     monkeypatch.setattr(settings, "PROXY_TLS_CA_FILE", cert)
     await started(env)
     credential = next(
-        v for k, v in env["provider"].files.items() if k.startswith("/tmp/nova/.cred-")
+        v for k, v in env["provider"].files.items() if k.startswith("/tmp/lakespace/.cred-")
     )
     assert json.loads(credential)["tls_ca"].startswith("-----BEGIN CERTIFICATE-----")
 
@@ -712,7 +712,7 @@ async def test_without_a_readable_ca_no_token_is_minted(env, monkeypatch, tmp_pa
     await env["service"].start(env["user"], "nb-1")
     await drain(env["worker"])
     runtime = await state.active_runtime(CH)
-    assert runtime is not None and not runtime.nova_attached
-    assert runtime.nova_error == "Data cannot be reached from notebooks on this deployment"
-    assert not any(k.startswith("/tmp/nova/.cred-") for k in env["provider"].files)
+    assert runtime is not None and not runtime.lakespace_attached
+    assert runtime.lakespace_error == "Data cannot be reached from notebooks on this deployment"
+    assert not any(k.startswith("/tmp/lakespace/.cred-") for k in env["provider"].files)
     assert await env["redis"].keys(f"{data_tokens.NOTEBOOK.token_prefix}*") == []

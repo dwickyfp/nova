@@ -107,12 +107,12 @@ async def main() -> int:
              "source": "print('rows', regions.df().shape[0])\nregions.df()"},
             {"kind": "sql", "id": "c-ref", "name": "big",
              "source": "SELECT region FROM {{regions}} WHERE amount > 150"},
-            {"kind": "sql", "id": "c-nova", "name": "roles",
-             "source": "SELECT CURRENT_ROLE() AS role, 1 + 1 AS two", "engine": "nova"},
-            {"kind": "sql", "id": "c-nova-scan",
+            {"kind": "sql", "id": "c-lakespace", "name": "roles",
+             "source": "SELECT CURRENT_ROLE() AS role, 1 + 1 AS two", "engine": "lakespace"},
+            {"kind": "sql", "id": "c-lakespace-scan",
              "source": "SELECT count(*) AS schemas FROM information_schema.schemata "
-                       "WHERE catalog_name = 'nova'"},
-            {"kind": "sql", "id": "c-write", "engine": "nova",
+                       "WHERE catalog_name = 'lakespace'"},
+            {"kind": "sql", "id": "c-write", "engine": "lakespace",
              "source": "CREATE TABLE should_not_exist (x INT)"},
             {"kind": "python", "id": "c-error", "source": "1/0"},
             {"kind": "python", "id": "c-plot",
@@ -139,8 +139,8 @@ async def main() -> int:
         checks.check("runtime ready", runtime.get("status") == "READY",
                      f"{runtime.get('status')} in {time.monotonic() - started:.1f}s "
                      f"{runtime.get('error') or ''}")
-        checks.check("nova attached", bool(runtime.get("nova_attached")),
-                     str(runtime.get("nova_error")))
+        checks.check("lakespace attached", bool(runtime.get("lakespace_attached")),
+                     str(runtime.get("lakespace_error")))
         if runtime.get("status") != "READY":
             return 1
 
@@ -171,14 +171,14 @@ async def main() -> int:
         checks.check("{{ref}} chains SQL to SQL", table is not None
                      and table["table"]["rows"] == [["Bandung"]],
                      f"{r['status']} {r.get('error_message')} {json.dumps(r['outputs'])[:300]}")
-        r = results["c-nova"]
+        r = results["c-lakespace"]
         table = first(r["outputs"], "table")
         checks.check("LakeSpace engine runs as the active role", table is not None
-                     and table["table"]["origin"] == "nova", json.dumps(r["outputs"])[:300])
+                     and table["table"]["origin"] == "lakespace", json.dumps(r["outputs"])[:300])
         print("      role seen by LakeSpace:", table and table["table"]["rows"])
-        r = results["c-nova-scan"]
+        r = results["c-lakespace-scan"]
         table = first(r["outputs"], "table")
-        checks.check("DuckDB lists governed nova schemas", table is not None
+        checks.check("DuckDB lists governed lakespace schemas", table is not None
                      and (table["table"]["rows"][0][0] or 0) > 0, json.dumps(r["outputs"])[:300])
         r = results["c-write"]
         checks.check("writes to LakeSpace are refused", r["status"] == "failed",

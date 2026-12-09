@@ -57,8 +57,8 @@ class _Cursor:
             return {"lakespace_effective_user": self.confirmed_user}
         if "CURRENT_ROLE" in self.last:
             return {"lakespace_active_role": self.current_role}
-        if "nova_when" in self.last:
-            return {"nova_when": 1}
+        if "lakespace_when" in self.last:
+            return {"lakespace_when": 1}
         return None
 
 

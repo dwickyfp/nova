@@ -19,7 +19,7 @@ WHEN_MATCHED = ("update", "delete", "ignore")
 WHEN_NOT_MATCHED = ("insert", "ignore")
 
 #: Name of the session-scoped table a write is first loaded into.
-LOAD_TABLE = "nova_writeback_load"
+LOAD_TABLE = "lakespace_writeback_load"
 
 
 class WriteRefused(CatalogError):

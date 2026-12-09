@@ -48,7 +48,7 @@ def client() -> aioredis.Redis:
 
 def viewer_key(session_id: str) -> str:
     """A stable, non-reversible id for one browser session on one dashboard."""
-    return hashlib.sha256(f"nova-viz-presence:{session_id}".encode()).hexdigest()[:24]
+    return hashlib.sha256(f"lakespace-viz-presence:{session_id}".encode()).hexdigest()[:24]
 
 
 def _cursor(value: Mapping[str, Any] | None) -> dict[str, float] | None:

@@ -66,12 +66,12 @@ def test_index_compensation_drops_in_the_target_database_not_its_schema(target, 
         update={
             "kind": ActionKind.ADD_INDEX,
             "targets": [target],
-            "parameters": {"name": "nova_ap_orders_idx"},
+            "parameters": {"name": "lakespace_ap_orders_idx"},
             "scope": candidate.scope.model_copy(update={"database": "scope_db"}),
         }
     )
     assert compensation_sql(candidate) == (
-        f"ALTER TABLE `{database}`.`orders` DROP INDEX `nova_ap_orders_idx`"
+        f"ALTER TABLE `{database}`.`orders` DROP INDEX `lakespace_ap_orders_idx`"
     )
 
 

@@ -132,8 +132,8 @@ class RuntimeState:
     execution_counter: int = 0
     current_execution: str = ""
     error: str = ""
-    nova_attached: bool = False
-    nova_error: str = ""
+    lakespace_attached: bool = False
+    lakespace_error: str = ""
     #: The kernel's Python version, as its bootstrap reported it.
     python_version: str = ""
     token_minted_at: float = 0.0
@@ -188,8 +188,8 @@ class RuntimeState:
             "last_activity": self.last_activity,
             "idle_seconds": int(idle_for),
             "active_role": self.active_role,
-            "nova_attached": self.nova_attached,
-            "nova_error": self.nova_error or None,
+            "lakespace_attached": self.lakespace_attached,
+            "lakespace_error": self.lakespace_error or None,
             "python_version": self.python_version or None,
             "error": self.error or None,
             "current_execution": self.current_execution or None,

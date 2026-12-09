@@ -42,7 +42,7 @@ def request(**values):
 
 def plan(req, now=None):
     return plan_aggregate("SELECT * FROM sales", FIELDS, req, dataset_id=str(DATASET),
-                          reserved_parameters={"nova_q0"}, now=now)
+                          reserved_parameters={"lakespace_q0"}, now=now)
 
 
 def test_relative_windows_are_half_open_calendar_ranges():
@@ -63,8 +63,8 @@ def test_relative_windows_are_half_open_calendar_ranges():
         expression=predicate("f_at", "relative_date",
                              relative={"unit": "month", "mode": "previous", "timezone": zone}))),
         now=now)
-    assert "(`sold``at` >= :nova_q0_ AND `sold``at` < :nova_q1)" in result.sql
-    start = dict(result.values)["nova_q0_"]
+    assert "(`sold``at` >= :lakespace_q0_ AND `sold``at` < :lakespace_q1)" in result.sql
+    start = dict(result.values)["lakespace_q0_"]
     assert start.isoformat() == "2024-02-01T00:00:00+07:00"
 
 
@@ -111,10 +111,10 @@ def test_date_bounds_on_timestamps_use_the_fields_own_midnight():
         predicate("f_at", "lt", {"type": "date", "value": "2024-03-01"}),
     ]})
     result = plan(request(measures=[{"aggregation": "count"}], filters=tree))
-    assert "(`sold``at` >= :nova_q0_)" in result.sql and "(`sold``at` < :nova_q1)" in result.sql
+    assert "(`sold``at` >= :lakespace_q0_)" in result.sql and "(`sold``at` < :lakespace_q1)" in result.sql
     values = dict(result.values)
-    assert values["nova_q0_"].isoformat() == "2024-02-01T00:00:00+07:00"
-    assert values["nova_q1"].isoformat() == "2024-03-01T00:00:00+07:00"
+    assert values["lakespace_q0_"].isoformat() == "2024-02-01T00:00:00+07:00"
+    assert values["lakespace_q1"].isoformat() == "2024-03-01T00:00:00+07:00"
     assert [spec.type for spec in result.specs] == ["timestamp", "timestamp"]
 
 
@@ -127,7 +127,7 @@ def test_only_a_measure_filter_has_no_where_and_ranges_work():
             {"type": "integer", "value": "9"}, stage="aggregate")),
     ))
     assert "WHERE" not in result.sql
-    assert "HAVING (COUNT(`qty`) BETWEEN :nova_q0_ AND :nova_q1)" in result.sql
+    assert "HAVING (COUNT(`qty`) BETWEEN :lakespace_q0_ AND :lakespace_q1)" in result.sql
 
 
 @pytest.mark.parametrize(("expression", "measures", "message"), [

@@ -12,7 +12,7 @@ from typing import Any
 
 from .jsonsafe import cell_value
 
-TABLE_MIME = "application/vnd.nova.dataframe+json"
+TABLE_MIME = "application/vnd.lakespace.dataframe+json"
 
 
 def _arrow_preview(table: Any, limit: int) -> tuple[list[dict], list[list], bool]:

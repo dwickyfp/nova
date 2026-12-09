@@ -61,7 +61,7 @@ def test_agent_prompt_is_compiled_once_and_describes_only_real_tools():
         skill_bodies=["UNIQUE_REVENUE_PROCEDURE"],
         actual_tools=["semantic_query"],
     )
-    assert prompt.count("<NOVA_PLATFORM>") == 1
+    assert prompt.count("<LAKESPACE_PLATFORM>") == 1
     assert prompt.count("UNIQUE_REVENUE_PROCEDURE") == 1
     assert prompt.count("semantic_query(question)") == 1
     assert "query_execute(sql)" not in prompt

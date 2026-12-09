@@ -4,7 +4,7 @@ LakeSpace has no materialized views and no transparent rewrite of a query
 onto a dynamic table, so on the LakeSpace gateway a ``MATERIALIZED_VIEW``
 candidate is handled in two parts:
 
-- **Trial.** The experiment creates a ``nova_ap_*`` dynamic table in the
+- **Trial.** The experiment creates a ``lakespace_ap_*`` dynamic table in the
   enrolled sandbox, in the session of the enrollment's sandbox principal and
   role, refreshes it and waits for its first publication. It replays the
   family against the base tables and reads the dynamic table, both in that

@@ -5,7 +5,7 @@ The contract is docs/architecture/native-engine/IDENTITY_ASSERTION.md
 one principal, its one active role, the LakeSpace session's security context
 version and the session; the LakeSpace gateway verifies it before it opens a
 session. The LakeSpace implementation of the Engine Port, selected with
-``LAKESPACE_ENGINE=nova`` (``selection.py``), is the one caller that signs;
+``LAKESPACE_ENGINE=lakespace`` (``selection.py``), is the one caller that signs;
 StarRocks stays the default engine until the W5 cutover.
 
 An assertion never carries a password or any other credential, and the

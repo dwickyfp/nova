@@ -145,8 +145,8 @@ class NotebookContextTool:
             "more_cells": max(0, len(document.cells) - _MAX_CELLS),
             "runtime": {
                 "status": runtime.get("status"),
-                "nova_data_role": runtime.get("active_role"),
-                "nova_data_available": runtime.get("nova_attached"),
+                "lakespace_data_role": runtime.get("active_role"),
+                "lakespace_data_available": runtime.get("lakespace_attached"),
             },
             "variables": (latest.get("variables") or [])[:60],
             "how_it_works": (

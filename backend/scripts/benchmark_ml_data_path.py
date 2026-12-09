@@ -118,7 +118,7 @@ def synthetic_worker_pipeline(training_rows: int, inference_rows: int, batch_siz
                 values = np.arange(offset, min(offset + batch_size, rows), dtype=np.float64)
                 yield pa.record_batch({"value": values, "target": values * 0.5})
 
-    with tempfile.TemporaryDirectory(prefix="nova-ml-benchmark-") as directory:
+    with tempfile.TemporaryDirectory(prefix="lakespace-ml-benchmark-") as directory:
 
         class LocalStore:
             def put(self, key, payload):

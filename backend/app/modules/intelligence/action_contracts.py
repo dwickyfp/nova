@@ -168,7 +168,7 @@ class Action(Record):
     configuration: ActionConfiguration
     mission_id: str | None = Field(default=None, min_length=1, max_length=64)
     side_effect_class: Literal["destructive"] = "destructive"
-    idempotency_mode: Literal["nova_guarded"] = "nova_guarded"
+    idempotency_mode: Literal["lakespace_guarded"] = "lakespace_guarded"
     expected_effect: str = "Create an authorized metric monitor and its schedule"
     policy: PolicyResult
     approval: ActionApproval | None = None

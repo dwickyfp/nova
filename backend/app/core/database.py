@@ -77,7 +77,7 @@ class StarRocksConnectionFactory:
     async def init_system_pool(self) -> None:
         """Create the system connection pool.
 
-        StarRocks' lifecycle calls it at startup. Under ``LAKESPACE_ENGINE=nova``
+        StarRocks' lifecycle calls it at startup. Under ``LAKESPACE_ENGINE=lakespace``
         nothing does: the first ``system_conn`` opens it, so a process
         starts without StarRocks and only a StarRocks surface needs it.
         """

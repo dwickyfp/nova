@@ -41,7 +41,7 @@ class ModelRuntime:
             ttl_seconds=settings.ML_MODEL_CACHE_TTL_SECONDS,
             memory_multiplier=settings.ML_MODEL_CACHE_MEMORY_MULTIPLIER,
         )
-        self.executor = executor or BoundedMLExecutor(name="nova-ml-inference")
+        self.executor = executor or BoundedMLExecutor(name="lakespace-ml-inference")
 
     async def resolve_alias(
         self, alias: str, *, owner_name: str, database_name: str | None, tenant: str = "default"

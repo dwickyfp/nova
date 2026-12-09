@@ -75,7 +75,7 @@ class AuthService:
         credential_epoch = await session_store.credential_epoch(username)
         if credential_epoch.startswith("pending:"):
             raise InvalidCredentialsError()
-        return await self._login_nova(username, password, credential_epoch)
+        return await self._login_lakespace(username, password, credential_epoch)
 
     async def switch_role(self, session_id: str, requested_role: str) -> dict:
         session = await session_store.get(session_id)
@@ -83,7 +83,7 @@ class AuthService:
             raise InvalidCredentialsError("Session expired")
 
         roles = session.get("assigned_roles") or session.get("roles", [])
-        return await self._switch_role_nova(session_id, session, roles, requested_role)
+        return await self._switch_role_lakespace(session_id, session, roles, requested_role)
 
     async def setup(
         self,
@@ -158,7 +158,7 @@ class AuthService:
     # ── the LakeSpace engine (ADR-003 D3) ─────────────────────────────────
 
     @staticmethod
-    async def _nova_sign_in(username: str, password: str) -> StoredUser:
+    async def _lakespace_sign_in(username: str, password: str) -> StoredUser:
         """The user store's verdict. Every failure reads the same; an outage is not one."""
         try:
             return await LakeSpaceSignIn(metadata_db()).authenticate(username, password)
@@ -186,8 +186,8 @@ class AuthService:
             logger.warning("Sign-in check failed: engine unavailable")
             raise SignInUnavailableError() from None
 
-    async def _login_nova(self, username: str, password: str, credential_epoch: str) -> dict:
-        user = await self._nova_sign_in(username, password)
+    async def _login_lakespace(self, username: str, password: str, credential_epoch: str) -> dict:
+        user = await self._lakespace_sign_in(username, password)
         roles = sorted(session_role(role) for role in user.roles)
         default_role = session_role(user.default_role)
         security = {
@@ -241,7 +241,7 @@ class AuthService:
             **security,
         }
 
-    async def _switch_role_nova(
+    async def _switch_role_lakespace(
         self, session_id: str, session: dict, roles: list[str], requested_role: str
     ) -> dict:
         wanted = session_role(fold_role(requested_role.strip()))

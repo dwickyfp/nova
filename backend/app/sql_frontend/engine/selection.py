@@ -5,7 +5,7 @@ fails closed when its configuration is incomplete. The first call, which every p
 startup, raises ``EngineConfigurationError`` for a missing gateway location,
 plain ``grpc://`` to a host that is not loopback or an unreadable CA file,
 and ``MissingSecretError`` for a missing or invalid assertion key. Nothing
-falls back to another engine. A process that still sets a ``NOVA_GATEWAY_*``
+falls back to another engine. A process that still sets a ``LAKESPACE_GATEWAY_*``
 variable, renamed ``LAKESPACE_GATEWAY_*`` in rebrand R1, refuses to start.
 """
 

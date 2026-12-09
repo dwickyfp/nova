@@ -51,7 +51,7 @@ const overview: Overview = {
     persisted: 100,
     failed_batches: 0,
   },
-  latency_basis: "nova_total_ms",
+  latency_basis: "lakespace_total_ms",
 };
 const candidate: RecordItem = {
   id: "candidate-1",
@@ -258,7 +258,7 @@ it("shows structural plan changes with planner estimates and measured outcomes",
     ordinal: 0,
     operator: "OlapScanNode",
     estimates: { cardinality: 30 },
-    attributes: { rollup: "nova_ap_trial" },
+    attributes: { rollup: "lakespace_ap_trial" },
   };
   vi.mocked(autopilot.detail).mockResolvedValue({
     ...candidate,
@@ -283,7 +283,7 @@ it("shows structural plan changes with planner estimates and measured outcomes",
   await expect
     .element(view.getByText(/1 operator positions changed/))
     .toBeVisible();
-  await expect.element(view.getByText("rollup: nova_ap_trial")).toBeVisible();
+  await expect.element(view.getByText("rollup: lakespace_ap_trial")).toBeVisible();
   await expect.element(view.getByText(/30 measured repetitions/)).toBeVisible();
   expect(view.container.textContent).toContain("planner estimates");
   expect(view.container.textContent).toContain(

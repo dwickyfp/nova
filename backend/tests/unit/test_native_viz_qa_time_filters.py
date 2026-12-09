@@ -146,8 +146,8 @@ def test_the_same_relative_filter_moves_with_the_evaluation_time():
     first = _plan(seven_days, now=datetime(2024, 3, 10, 5, tzinfo=UTC))
     second = _plan(seven_days, now=datetime(2024, 3, 17, 5, tzinfo=UTC))
     assert first.sql == second.sql  # same SQL text, only the bound values move
-    assert dict(first.values) == {"nova_q0": date(2024, 3, 4), "nova_q1": date(2024, 3, 11)}
-    assert dict(second.values) == {"nova_q0": date(2024, 3, 11), "nova_q1": date(2024, 3, 18)}
+    assert dict(first.values) == {"lakespace_q0": date(2024, 3, 4), "lakespace_q1": date(2024, 3, 11)}
+    assert dict(second.values) == {"lakespace_q0": date(2024, 3, 11), "lakespace_q1": date(2024, 3, 18)}
     assert dict(first.values) != dict(second.values)
 
 
@@ -165,8 +165,8 @@ def test_the_server_clock_is_used_when_no_time_is_given(monkeypatch):
     first = dict(_plan(seven_days).values)
     Frozen.current = datetime(2024, 5, 27, 5, tzinfo=UTC)
     second = dict(_plan(seven_days).values)
-    assert first == {"nova_q0": date(2024, 5, 14), "nova_q1": date(2024, 5, 21)}
-    assert second == {"nova_q0": date(2024, 5, 21), "nova_q1": date(2024, 5, 28)}
+    assert first == {"lakespace_q0": date(2024, 5, 14), "lakespace_q1": date(2024, 5, 21)}
+    assert second == {"lakespace_q0": date(2024, 5, 21), "lakespace_q1": date(2024, 5, 28)}
 
 
 @pytest.mark.parametrize("name", ["now", "as_of", "evaluated_at"])
@@ -186,6 +186,6 @@ UNICODE = ["Café", "Café", "東京", "Zürich 🚀", "O'Brien \"quoted\"", " 
 def test_unicode_text_entry_escapes_only_like_wildcards():
     result = _plan(_predicate("f_city", "like_literal",
                               {"type": "string", "value": "東京_50%\\Café"}))
-    assert "(`city` LIKE :nova_q0)" in result.sql
-    assert dict(result.values)["nova_q0"] == "%東京\\_50\\%\\\\Café%"
+    assert "(`city` LIKE :lakespace_q0)" in result.sql
+    assert dict(result.values)["lakespace_q0"] == "%東京\\_50\\%\\\\Café%"
     assert "東京" not in result.sql

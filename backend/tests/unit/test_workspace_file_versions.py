@@ -138,7 +138,7 @@ def _service(
     )
     monkeypatch.setattr(
         "app.modules.workspaces.service.get_storage_connection",
-        lambda _name: type("Conn", (), {"bucket": "nova-stages", "endpoint": "", "region": ""})(),
+        lambda _name: type("Conn", (), {"bucket": "lakespace-stages", "endpoint": "", "region": ""})(),
     )
     return service, repo, storage
 

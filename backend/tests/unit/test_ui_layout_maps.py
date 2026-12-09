@@ -272,7 +272,7 @@ def test_public_requests_name_a_generic_client_and_the_operator_contact(monkeypa
 
     monkeypatch.setattr(settings, "PUBLIC_CONTENT_CONTACT_URL", "")
     agent = ui_public.user_agent()
-    assert agent.startswith("NovaStudio/1.0 (") and agent.endswith(")")
+    assert agent.startswith("LakeSpaceStudio/1.0 (") and agent.endswith(")")
     assert "@" not in agent and "github" not in agent.lower()
     for contact in ("https://data.example.org/contact", "ops@example.org"):
         monkeypatch.setattr(settings, "PUBLIC_CONTENT_CONTACT_URL", contact)

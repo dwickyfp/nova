@@ -102,7 +102,7 @@ def test_capability_help_context_compiler_uses_same_surface_ranking():
         route=TurnRoute(TurnIntent.CAPABILITY_HELP),
     )
     reference_message = next(
-        str(item["content"]) for item in messages if "<NOVA_REFERENCE_DATA>" in item["content"]
+        str(item["content"]) for item in messages if "<LAKESPACE_REFERENCE_DATA>" in item["content"]
     )
     assert "# Authentication, access, governance" in reference_message
     assert "knowledge:security-governance" not in reference_message

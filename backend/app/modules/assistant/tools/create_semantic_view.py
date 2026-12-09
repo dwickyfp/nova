@@ -283,7 +283,7 @@ class CreateSemanticViewTool:
                 "version": 1,
                 "validation": {"valid": bool(report.get("valid")), "errors": warnings},
             },
-            evidence={"source": "nova_semantic_view", "view_id": view_id, "version": 1},
+            evidence={"source": "lakespace_semantic_view", "view_id": view_id, "version": 1},
             warnings=warnings,
         )
 

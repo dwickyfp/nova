@@ -42,7 +42,7 @@ def test_every_system_instruction_reaches_the_model_as_one_leading_message():
     messages = [
         {"role": "system", "content": "platform prompt"},
         {"role": "system",
-         "content": "<NOVA_APPLICATION_CONTEXT>editor</NOVA_APPLICATION_CONTEXT>"},
+         "content": "<LAKESPACE_APPLICATION_CONTEXT>editor</LAKESPACE_APPLICATION_CONTEXT>"},
         {"role": "user", "content": "q"},
         {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
         {"role": "tool", "tool_call_id": "c1", "content": "rows"},
@@ -51,7 +51,7 @@ def test_every_system_instruction_reaches_the_model_as_one_leading_message():
     sent = AssistantProviderClient._request_body(config, messages, None)["messages"]
     assert [message["role"] for message in sent] == ["system", "user", "assistant", "tool"]
     assert sent[0]["content"] == (
-        "platform prompt\n\n<NOVA_APPLICATION_CONTEXT>editor</NOVA_APPLICATION_CONTEXT>"
+        "platform prompt\n\n<LAKESPACE_APPLICATION_CONTEXT>editor</LAKESPACE_APPLICATION_CONTEXT>"
         "\n\nCompose from recorded evidence only."
     )
     assert sent[2]["tool_calls"] == [{"id": "c1"}]

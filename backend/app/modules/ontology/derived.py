@@ -37,7 +37,7 @@ from app.modules.ontology.contracts import Actor, ConceptKind, OntologyRecord, R
 
 logger = logging.getLogger(__name__)
 
-COMPILER_VERSION = "nova-derived:2"
+COMPILER_VERSION = "lakespace-derived:2"
 #: Field types that hold amounts and counts; they feed metrics, not breakdowns.
 NUMERIC = frozenset(
     {"integer", "int", "bigint", "smallint", "tinyint", "decimal", "double", "float",

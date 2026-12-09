@@ -187,7 +187,7 @@ async def run(args) -> int:
     if not __debug__:
         raise RuntimeError("Functional SQL verification requires Python assertions enabled")
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid4().hex[:8]
-    directory = Path(args.report_dir or f"/tmp/nova-functional-sql/{run_id}")
+    directory = Path(args.report_dir or f"/tmp/lakespace-functional-sql/{run_id}")
     password = os.getenv("LAKESPACE_SQL_TEST_PASSWORD", "")
     if not password and sys.stdin.isatty():
         password = getpass.getpass("LakeSpace test account password: ")
@@ -640,7 +640,7 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--configure-ai", action="store_true", help="Persist the approved Kenari aliases"
     )
-    parser.add_argument("--ai-ledger", default="/tmp/nova-functional-sql/ai-budget.json")
+    parser.add_argument("--ai-ledger", default="/tmp/lakespace-functional-sql/ai-budget.json")
     parser.add_argument(
         "--strict", action="store_true", help="Failures and blockers always exit nonzero"
     )

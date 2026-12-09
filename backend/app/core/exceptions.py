@@ -134,7 +134,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     """Register all custom exception handlers on the FastAPI app."""
 
     @app.exception_handler(LakeSpaceException)
-    async def nova_exception_handler(
+    async def lakespace_exception_handler(
         request: Request, exc: LakeSpaceException
     ) -> "SanitizingJSONResponse":
         # Deliberately *not* a plain ``JSONResponse``: ``exc.message`` can carry

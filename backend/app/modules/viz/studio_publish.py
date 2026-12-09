@@ -46,7 +46,7 @@ from .studio_results import (
 
 logger = logging.getLogger(__name__)
 
-NAMESPACE = uuid5(NAMESPACE_URL, "nova:dataviz:studio-publish")
+NAMESPACE = uuid5(NAMESPACE_URL, "lakespace:dataviz:studio-publish")
 MAX_BATCH = 50
 PAGE_SIZE = 20
 MAX_WORKSPACES = 20

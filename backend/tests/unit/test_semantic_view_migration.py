@@ -38,7 +38,7 @@ class _LegacyStore:
 
     def __init__(self, *, collision: bool = False, count: int = 2):
         definition = parse_ossie(
-            Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+            Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
         ).as_dict()
         ir = SemanticModelIR.from_ossie(definition)
         plan = SemanticPlan(metrics=("total_revenue",))

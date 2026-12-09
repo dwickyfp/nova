@@ -45,7 +45,7 @@ def test_managed_append_is_not_full_cdc():
 
 
 @pytest.mark.parametrize("changes", [
-    {"coverage": Coverage.NOVA_WRITES_ONLY}, {"coverage": Coverage.UNAVAILABLE},
+    {"coverage": Coverage.LAKESPACE_WRITES_ONLY}, {"coverage": Coverage.UNAVAILABLE},
     {"write_fence": False}, {"schema_compatible": False}, {"governance_supported": False},
 ])
 def test_incomplete_coverage_never_admits_stream(changes):

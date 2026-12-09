@@ -98,7 +98,7 @@ def test_duplicate_imported_ids_and_names_are_repaired():
     assert [c.name for c in doc.cells] == ["a", None]
 
 
-@pytest.mark.parametrize("name", ["db", "duckdb", "print", "class", "__nova_x", "1abc", "a-b"])
+@pytest.mark.parametrize("name", ["db", "duckdb", "print", "class", "__lakespace_x", "1abc", "a-b"])
 def test_reserved_or_invalid_names_are_refused(name):
     with pytest.raises(NotebookFormatError):
         validate_name(name, kind="sql")

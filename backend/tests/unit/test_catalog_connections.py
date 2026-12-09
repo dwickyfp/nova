@@ -257,7 +257,7 @@ async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connect
     assert "'user' = 'reader'" in sql and "'password' =" in sql
     row = svc.catalogs.rows["pg_x"]
     assert row["kind"] == "foreign" and row["catalog_type"] == "postgres"
-    assert row["properties"]["nova.connection"] == "pg_shop"
+    assert row["properties"]["lakespace.connection"] == "pg_shop"
     assert "s3cr3t" not in json.dumps(row, default=str)
     assert all("s3cr3t" not in json.dumps(a, default=str) for a in audits)
     summary = await svc.describe("pg_shop", ADMIN)

@@ -80,7 +80,7 @@ class TaskSpec:
 
 def native_attempt_name(run_id: str) -> str:
     """The reconciler's lookup name for one durable node attempt."""
-    return f"nova_{uuid5(NAMESPACE_URL, f'nova/task-run/{run_id}').hex}"
+    return f"lakespace_{uuid5(NAMESPACE_URL, f'lakespace/task-run/{run_id}').hex}"
 
 
 def _dict_cursor(conn: NodeConnection) -> Any:
@@ -150,15 +150,15 @@ class DelegateExecutor:
         ):
             try:
                 await self._prepare_task_session(cur, spec)
-                await cur.execute(f"SELECT ({expression}) AS nova_when")
+                await cur.execute(f"SELECT ({expression}) AS lakespace_when")
                 row = await cur.fetchone()
             except Exception as exc:
                 raise NodeExecutionError(
                     f"WHEN evaluation failed for {spec.name!r}: {_redact(str(exc))}"
                 ) from exc
-        if not isinstance(row, dict) or "nova_when" not in row:
+        if not isinstance(row, dict) or "lakespace_when" not in row:
             raise NodeExecutionError(f"WHEN expression for {spec.name!r} did not return a value")
-        return _truthy(row["nova_when"])
+        return _truthy(row["lakespace_when"])
 
     def owner_connection(
         self, owner: str, *, role: str | None = None, work: str | None = None

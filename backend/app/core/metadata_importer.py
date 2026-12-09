@@ -338,7 +338,7 @@ async def _target_digest(connection, table, columns, converters):
     )
     digest = TableDigest()
     async with connection.cursor(
-        name="nova_import_verify", row_factory=psycopg.rows.tuple_row
+        name="lakespace_import_verify", row_factory=psycopg.rows.tuple_row
     ) as cursor:
         await cursor.execute(statement)
         async for row in cursor:

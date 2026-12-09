@@ -337,7 +337,7 @@ def derive_worksheet(
 
 def legacy_dashboard_artifact_id(dashboard_id: str) -> str:
     """Deterministic artifact id for a migrated legacy dashboard."""
-    return str(uuid5(NAMESPACE_URL, f"nova:viz:legacy-dashboard:{dashboard_id}"))
+    return str(uuid5(NAMESPACE_URL, f"lakespace:viz:legacy-dashboard:{dashboard_id}"))
 
 
 def zones_from_legacy_tiles(tiles: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -381,7 +381,7 @@ class AssistantProviderClient:
             body["response_format"] = response_format
         if config.capabilities.supports_prompt_cache_key and isinstance(system, str):
             # The platform and agent prompt is the stable prefix of every call.
-            body["prompt_cache_key"] = "nova-" + hashlib.sha256(system.encode()).hexdigest()[:32]
+            body["prompt_cache_key"] = "lakespace-" + hashlib.sha256(system.encode()).hexdigest()[:32]
         if config.capabilities.reasoning_effort:
             body["reasoning_effort"] = config.capabilities.reasoning_effort
         return body

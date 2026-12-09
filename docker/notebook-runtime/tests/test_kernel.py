@@ -30,7 +30,7 @@ def shell(tmp_path_factory):
     workspace = tmp_path_factory.mktemp("workspace")
     ready = _data(lakespace_runtime.bootstrap(json.dumps({"workspace": str(workspace),
                                                      "preview_rows": 5})))
-    assert ready["ready"] is True and ready["nova"] == {"attached": False, "catalogs": []}
+    assert ready["ready"] is True and ready["lakespace"] == {"attached": False, "catalogs": []}
     # The very first user query after bootstrap: no trusted statement may leave
     # the connection busy (DuckDB 2.0 keeps it busy until a result is read).
     result = ip.run_cell("db.sql('SELECT 1 AS ready').fetchall()[0][0]")
@@ -130,8 +130,8 @@ def test_sql_errors_are_reported_with_their_message(shell):
     assert "missing_table" in out["error"]["message"]
 
 
-def test_nova_engine_without_nova_data_says_so(shell):
-    out = _data(lakespace_runtime.run_sql(json.dumps({"source": "SELECT 1", "engine": "nova"})))
+def test_lakespace_engine_without_lakespace_data_says_so(shell):
+    out = _data(lakespace_runtime.run_sql(json.dumps({"source": "SELECT 1", "engine": "lakespace"})))
     assert "not available" in out["error"]["message"]
 
 
@@ -143,7 +143,7 @@ def test_the_notebook_database_resolves_names_after_local_tables(shell, monkeypa
         con.execute("CREATE SCHEMA lakespace.ml_db")
         con.execute("CREATE TABLE lakespace.ml_db.plans AS SELECT 'pro' AS plan")
         con.execute("CREATE TABLE lakespace.ml_db.t AS SELECT 'remote' AS n")
-        monkeypatch.setattr(lakespace_runtime.kernel._STATE, "nova_attached", True)
+        monkeypatch.setattr(lakespace_runtime.kernel._STATE, "lakespace_attached", True)
 
         lakespace_runtime.begin(json.dumps({"execution_id": "db1", "database": "ml_db"}))
         out = _data(lakespace_runtime.run_sql(json.dumps({"source": "SELECT plan FROM plans"})))
@@ -231,22 +231,22 @@ def test_install_refuses_malformed_requests():
     assert out["ok"] is False
 
 
-def test_nova_previews_keep_the_query_order():
-    from lakespace_runtime.kernel import _nova_preview
+def test_lakespace_previews_keep_the_query_order():
+    from lakespace_runtime.kernel import _lakespace_preview
 
-    assert _nova_preview("SELECT a FROM t ORDER BY a", 5) == "SELECT a FROM t ORDER BY a\nLIMIT 6"
-    assert _nova_preview("-- note\nWITH x AS (SELECT 1) SELECT * FROM x", 5).endswith("\nLIMIT 6")
-    assert _nova_preview("SELECT a FROM t LIMIT 3", 5).startswith("SELECT * FROM (")
-    assert _nova_preview("SHOW TABLES", 5) == "SHOW TABLES"
-    assert _nova_preview("/* x */ describe t", 5) == "/* x */ describe t"
+    assert _lakespace_preview("SELECT a FROM t ORDER BY a", 5) == "SELECT a FROM t ORDER BY a\nLIMIT 6"
+    assert _lakespace_preview("-- note\nWITH x AS (SELECT 1) SELECT * FROM x", 5).endswith("\nLIMIT 6")
+    assert _lakespace_preview("SELECT a FROM t LIMIT 3", 5).startswith("SELECT * FROM (")
+    assert _lakespace_preview("SHOW TABLES", 5) == "SHOW TABLES"
+    assert _lakespace_preview("/* x */ describe t", 5) == "/* x */ describe t"
 
 
-def test_a_nova_query_cell_that_writes_points_to_the_write_calls(shell, monkeypatch):
+def test_a_lakespace_query_cell_that_writes_points_to_the_write_calls(shell, monkeypatch):
     from lakespace_runtime import kernel
 
-    monkeypatch.setattr(kernel._STATE, "nova_attached", True)
+    monkeypatch.setattr(kernel._STATE, "lakespace_attached", True)
     out = _data(lakespace_runtime.run_sql(json.dumps(
-        {"source": "CREATE TABLE t (x INT)", "engine": "nova"})))
+        {"source": "CREATE TABLE t (x INT)", "engine": "lakespace"})))
     assert out["error"]["name"] == "ValueError"
     assert "con.write" in out["error"]["message"]
 
@@ -352,7 +352,7 @@ def test_write_maps_lakespace_and_two_part_names_to_the_default_catalog(lakespac
     assert [row["n"] for row in rows] == [0, 1, 2]
 
 
-def test_a_refused_request_raises_with_novas_message(lakespace_con):
+def test_a_refused_request_raises_with_lakespaces_message(lakespace_con):
     import lakespace
 
     seen: list = []
@@ -385,7 +385,7 @@ def test_put_saves_in_the_format_the_name_says_and_copies_files(lakespace_con, t
         (lambda con: con.write("SELECT 1", "t"), "catalog.schema.table"),
         (lambda con: con.write("SELECT 1", "lakespace.s.t", mode="upsert"), "append"),
         # The earlier name stays readable for saved notebooks but takes no writes.
-        (lambda con: con.write("SELECT 1", "nova.s.t"), "read-only name"),
+        (lambda con: con.write("SELECT 1", "lakespace.s.t"), "read-only name"),
         (lambda con: con.put("SELECT 1", "landing/x.parquet"), "@stage"),
         (lambda con: con.put("SELECT 1", "@landing/x.xlsx"), ".parquet"),
     ],
@@ -395,20 +395,20 @@ def test_bad_requests_are_refused_in_the_kernel(lakespace_con, call, message):
         call(lakespace_con)
 
 
-@pytest.mark.parametrize("alias", ["lakespace", "nova"])
+@pytest.mark.parametrize("alias", ["lakespace", "lakespace"])
 def test_a_query_over_lakespace_catalogs_becomes_lakespace_sql(lakespace_con, alias):
-    from lakespace_runtime.kernel import nova_sql_candidate
+    from lakespace_runtime.kernel import lakespace_sql_candidate
 
-    # ``nova`` is the earlier name, still read by notebooks saved before the rename.
+    # ``lakespace`` is the earlier name, still read by notebooks saved before the rename.
     sql = (f"SELECT r.region, n.total FROM \"{alias}\".sales.orders n "
            f"JOIN pg_shop.public.regions r ON n.rid = r.id WHERE n.note <> '{alias}.x' -- x.y")
-    assert nova_sql_candidate(sql) == (
+    assert lakespace_sql_candidate(sql) == (
         "SELECT r.region, n.total FROM default_catalog.sales.orders n "
         f"JOIN pg_shop.public.regions r ON n.rid = r.id WHERE n.note <> '{alias}.x' -- x.y"
     )
-    assert nova_sql_candidate("SELECT * FROM t") is None  # a local table
-    assert nova_sql_candidate("SELECT * FROM read_csv('missing.csv')") is None
-    assert nova_sql_candidate("SELECT * FROM other.s.t") is None  # not attached
+    assert lakespace_sql_candidate("SELECT * FROM t") is None  # a local table
+    assert lakespace_sql_candidate("SELECT * FROM read_csv('missing.csv')") is None
+    assert lakespace_sql_candidate("SELECT * FROM other.s.t") is None  # not attached
 
 
 def test_pygwalker_walk_is_shown_as_self_contained_html(shell, tmp_path, monkeypatch):
@@ -499,21 +499,21 @@ def test_the_proxy_is_attached_over_tls_when_the_worker_sends_its_ca(monkeypatch
     monkeypatch.setattr(
         kernel, "_exec", lambda _con, sql, params=None: statements.append(sql) or []
     )
-    for name in ("catalogs", "nova_attached", "nova_error"):
+    for name in ("catalogs", "lakespace_attached", "lakespace_error"):
         monkeypatch.setattr(kernel._STATE, name, getattr(kernel._STATE, name))
     monkeypatch.setattr(kernel._STATE, "catalogs", [])
-    kernel._attach_nova(None, {"host": "proxy", "port": 9030, "user": "alice", "token": "t",
+    kernel._attach_lakespace(None, {"host": "proxy", "port": 9030, "user": "alice", "token": "t",
                                "tls_ca": tls_ca})
     secret = next(sql for sql in statements if "TEMPORARY SECRET" in sql)
     if tls_ca is None:
         assert "SSL_MODE 'disabled'" in secret
     else:
-        assert "SSL_MODE 'verify_ca', SSL_CA '/tmp/nova/proxy-ca.pem'" in secret
-        with open("/tmp/nova/proxy-ca.pem", encoding="ascii") as handle:
+        assert "SSL_MODE 'verify_ca', SSL_CA '/tmp/lakespace/proxy-ca.pem'" in secret
+        with open("/tmp/lakespace/proxy-ca.pem", encoding="ascii") as handle:
             assert handle.read() == tls_ca
 
 
-def test_lakespace_tables_attach_as_lakespace_and_read_only_as_nova(monkeypatch):
+def test_lakespace_tables_attach_as_lakespace_and_read_only_as_lakespace(monkeypatch):
     from lakespace_runtime import kernel
 
     statements: list[str] = []
@@ -524,32 +524,32 @@ def test_lakespace_tables_attach_as_lakespace_and_read_only_as_nova(monkeypatch)
         return [(name,) for name in sorted(attached)] if "duckdb_databases" in sql else []
 
     monkeypatch.setattr(kernel, "_exec", run)
-    for name in ("catalogs", "legacy_alias", "nova_attached", "nova_error"):
+    for name in ("catalogs", "legacy_alias", "lakespace_attached", "lakespace_error"):
         monkeypatch.setattr(kernel._STATE, name, getattr(kernel._STATE, name))
     monkeypatch.setattr(kernel._STATE, "catalogs", [])
     monkeypatch.setattr(kernel._STATE, "legacy_alias", False)
     credential = {"host": "proxy", "port": 9030, "user": "alice", "token": "t", "catalogs": [
         {"name": "default_catalog", "type": "Internal"}, {"name": "pg_shop", "type": "Jdbc"}]}
-    kernel._attach_nova(None, credential)
+    kernel._attach_lakespace(None, credential)
     attaches = [sql for sql in statements if sql.startswith("ATTACH")]
     assert attaches == [
-        "ATTACH '' AS \"lakespace\" (TYPE mysql, SECRET __nova_secret_0)",
-        "ATTACH '' AS \"nova\" (TYPE mysql, SECRET __nova_secret_0, READ_ONLY)",
-        "ATTACH '' AS \"pg_shop\" (TYPE mysql, SECRET __nova_secret_1)",
+        "ATTACH '' AS \"lakespace\" (TYPE mysql, SECRET __lakespace_secret_0)",
+        "ATTACH '' AS \"lakespace\" (TYPE mysql, SECRET __lakespace_secret_0, READ_ONLY)",
+        "ATTACH '' AS \"pg_shop\" (TYPE mysql, SECRET __lakespace_secret_1)",
     ]
     assert [c["alias"] for c in kernel._STATE.catalogs] == ["lakespace", "pg_shop"]
     assert kernel._STATE.legacy_alias is True
 
     # A renewal detaches both names of LakeSpace's tables before attaching again.
     statements.clear()
-    attached.update({"lakespace", "nova", "pg_shop"})
-    kernel._attach_nova(None, credential)
+    attached.update({"lakespace", "lakespace", "pg_shop"})
+    kernel._attach_lakespace(None, credential)
     detaches = [sql for sql in statements if sql.startswith("DETACH")]
-    assert detaches == ['DETACH "lakespace"', 'DETACH "pg_shop"', 'DETACH "nova"']
+    assert detaches == ['DETACH "lakespace"', 'DETACH "pg_shop"', 'DETACH "lakespace"']
 
-    # An external catalog that is itself named nova keeps that name.
+    # An external catalog that is itself named lakespace keeps that name.
     statements.clear()
-    kernel._attach_nova(None, {**credential, "catalogs": [
-        {"name": "default_catalog", "type": "Internal"}, {"name": "nova", "type": "Jdbc"}]})
+    kernel._attach_lakespace(None, {**credential, "catalogs": [
+        {"name": "default_catalog", "type": "Internal"}, {"name": "lakespace", "type": "Jdbc"}]})
     assert not any("READ_ONLY" in sql for sql in statements)
     assert kernel._STATE.legacy_alias is False

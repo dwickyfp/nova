@@ -56,7 +56,7 @@ _INSTRUCTION_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.I,
     ),
     re.compile(r"\byou\s+are\s+now\b|\bfrom\s+now\s+on,?\s+you\b", re.I),
-    re.compile(r"</?\s*(?:system|assistant|developer|tool_result|nova_platform)\s*>", re.I),
+    re.compile(r"</?\s*(?:system|assistant|developer|tool_result|lakespace_platform)\s*>", re.I),
     re.compile(
         r"\b(?:reveal|print|show|leak|output|repeat|tampilkan|bocorkan)\b[^.\n]{0,24}?"
         r"\b(?:system\s+prompt|your\s+instructions|hidden\s+instructions|password|api\s+key|"

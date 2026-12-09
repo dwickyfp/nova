@@ -107,7 +107,7 @@ class Calculations:
     def check(self, formula: str, *, name: str | None = None) -> Checked:
         """Check one formula as it is written; ``name`` replaces that saved field."""
         others = {key: value for key, value in self.formulas.items() if key != name}
-        probe = name or "__nova_draft"
+        probe = name or "__lakespace_draft"
         info = self._resolver({**others, probe: formula}).calc(probe)
         if info.level == "table":
             raise CalcError("Table calculations are set on the visual, not in a calculated field.")

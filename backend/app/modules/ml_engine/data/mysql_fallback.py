@@ -49,7 +49,7 @@ class MySQLBatchDataSource:
     async def columns(self, sql: str, security: MLSecurityContext) -> list[str]:
         """The output column names of ``sql``, read without fetching any row."""
         async with self._caller_cursor(security) as cursor:
-            await cursor.execute(f"SELECT * FROM ({sql}) AS nova_training_columns LIMIT 0")
+            await cursor.execute(f"SELECT * FROM ({sql}) AS lakespace_training_columns LIMIT 0")
             names = [str(item[0]) for item in cursor.description or ()]
             await cursor.fetchall()
             return names

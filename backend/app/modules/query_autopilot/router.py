@@ -64,7 +64,7 @@ async def overview(user: Reader):
         "counts": counts,
         "collection": collector.health(),
         "collection_scope": "this_backend_process",
-        "latency_basis": "nova_total_ms",
+        "latency_basis": "lakespace_total_ms",
         "engine_time_availability": "requires_profile_evidence",
     }
 

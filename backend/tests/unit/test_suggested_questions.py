@@ -20,7 +20,7 @@ FINANCE = {**SESSION, "username": "bob", "active_role": "FINANCE", "assigned_rol
 
 
 def _definition(questions: list[tuple[str, str]]) -> dict:
-    text = Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+    text = Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     document = copy.deepcopy(parse_ossie(text).as_dict())
     document["verified_queries"] = [
         {"verified_query_id": f"q{i}", "question": q, "semantic_plan": {"metrics": [m]}}

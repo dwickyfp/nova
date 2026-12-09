@@ -62,7 +62,7 @@ export type QueryResponse = {
   /** The whole run as LakeSpace measured it, and its parts: LakeSpace's own work
    * (parse, bind, policy), the engine round trip, and reading rows. */
   total_ms?: number | null;
-  nova_ms?: number | null;
+  lakespace_ms?: number | null;
   engine_roundtrip_ms?: number | null;
   fetch_ms?: number | null;
   /** Of the engine round trip, the wait for a place in the workload pool; absent when not reported. */

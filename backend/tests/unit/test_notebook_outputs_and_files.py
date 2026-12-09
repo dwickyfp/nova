@@ -23,7 +23,7 @@ from app.modules.notebooks.uploads import validate_upload
 
 def test_bundles_prefer_tables_then_images_then_html_then_text():
     table = {"schema": [{"name": "a", "type": "INT"}], "rows": [[1]], "total_rows": 1}
-    assert from_bundle({"application/vnd.nova.dataframe+json": json.dumps(table),
+    assert from_bundle({"application/vnd.lakespace.dataframe+json": json.dumps(table),
                         "text/html": "<table/>"})["type"] == "table"
     assert from_bundle({"image/png": "iVBORw0KGgo=", "text/plain": "<Figure>"})["type"] == "image"
     html = from_bundle({"text/html": "<b>x</b>", "text/plain": "x"})
@@ -54,7 +54,7 @@ def test_kernel_errors_keep_a_bounded_clean_traceback():
 
 def test_payload_results_are_not_shown_as_output():
     collector = OutputCollector(max_bytes=10_000)
-    bundle = {"application/vnd.nova.payload+json": json.dumps({"x": 1}), "text/plain": "<nova>"}
+    bundle = {"application/vnd.lakespace.payload+json": json.dumps({"x": 1}), "text/plain": "<nova>"}
     assert collector.accept(KernelEvent(type="result", bundle=bundle)) is None
     assert payload_of(bundle) == {"x": 1} and collector.final() == []
 

@@ -593,7 +593,7 @@ class EvaluationService:
             if question and missing:
                 # A vocabulary case that does not use its words tests nothing.
                 reviews.append(Review(
-                    reviewer="nova:vocabulary", kind="model", verdict="no",
+                    reviewer="lakespace:vocabulary", kind="model", verdict="no",
                     reason="the question does not use " + ", ".join(repr(t) for t in missing),
                 ))
             updated.append((case.model_copy(update={
@@ -1398,10 +1398,10 @@ def agreement(results: list) -> dict:
     pairs: dict[str, tuple[list[str], list[str]]] = {}
     for item in results:
         reviews = list(getattr(item, "reviews", []) or [])
-        # Deterministic checks (``nova:*``) are not a judge; agreement is between judges.
+        # Deterministic checks (``lakespace:*``) are not a judge; agreement is between judges.
         # The newest model verdict: a re-judged item is compared under the current rubric.
         model = next((r for r in reversed(reviews)
-                      if r.kind == "model" and not r.reviewer.startswith("nova:")), None)
+                      if r.kind == "model" and not r.reviewer.startswith("lakespace:")), None)
         if model is None:
             continue
         for review in reviews:

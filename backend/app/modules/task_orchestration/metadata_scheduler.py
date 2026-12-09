@@ -81,7 +81,7 @@ class ScheduledOccurrence:
             ensure_ascii=True,
             separators=(",", ":"),
         )
-        return uuid5(NAMESPACE_URL, "nova:scheduled-task:v1:" + identity)
+        return uuid5(NAMESPACE_URL, "lakespace:scheduled-task:v1:" + identity)
 
 
 class SchedulerRepository:

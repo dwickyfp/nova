@@ -287,7 +287,7 @@ async def test_a_notebook_sandbox_reads_through_the_gateway_with_its_token(
 ) -> None:
     """The sandbox's own client (DuckDB ``mysql``) signs in over TLS with a data token.
 
-    ``_attach_nova`` verifies the proxy against the CA the worker sends and
+    ``_attach_lakespace`` verifies the proxy against the CA the worker sends and
     authenticates with ``caching_sha2_password`` full authentication; the
     query runs as the session the token was minted for. A stopped runtime's
     token no longer attaches.

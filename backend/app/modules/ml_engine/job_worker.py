@@ -102,7 +102,7 @@ class MLJobWorker:
             if claimed.action == "skip":
                 continue
             self._active[f"{claimed.job_id}:{uuid4()}"] = asyncio.create_task(
-                self.process_claimed(claimed), name=f"nova-ml-job-{claimed.job_id}"
+                self.process_claimed(claimed), name=f"lakespace-ml-job-{claimed.job_id}"
             )
         return processed
 

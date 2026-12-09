@@ -1,6 +1,6 @@
 """Materialized-view candidates as dynamic tables on the LakeSpace gateway (W5 R11).
 
-The experiment creates and refreshes a ``nova_ap_*`` dynamic table in the
+The experiment creates and refreshes a ``lakespace_ap_*`` dynamic table in the
 enrolled sandbox as the sandbox principal and role, replays the family against
 the base tables and reads the dynamic table, records both measurements and
 drops it. The table owner gets the reviewed ``CREATE DYNAMIC TABLE``; Autopilot
@@ -63,10 +63,10 @@ def enrollment():
 def test_the_recommendation_is_a_dynamic_table_the_owner_runs(gateway):  # noqa: F811
     statement, = actions.action_sql(candidate(), sample_sql=SAMPLE + ";")
     assert statement == (
-        'CREATE DYNAMIC TABLE "retail"."public"."nova_ap_c" TARGET_LAG = 1 HOUR AS ' + SAMPLE)
-    named, = actions.action_sql(candidate(parameters={"name": "nova_ap_daily"}),
+        'CREATE DYNAMIC TABLE "retail"."public"."lakespace_ap_c" TARGET_LAG = 1 HOUR AS ' + SAMPLE)
+    named, = actions.action_sql(candidate(parameters={"name": "lakespace_ap_daily"}),
                                 sample_sql=SAMPLE)
-    assert named.startswith('CREATE DYNAMIC TABLE "retail"."public"."nova_ap_daily" ')
+    assert named.startswith('CREATE DYNAMIC TABLE "retail"."public"."lakespace_ap_daily" ')
     with pytest.raises(ValueError, match="replay_sample_required"):
         actions.action_sql(candidate())
     with pytest.raises(ValueError, match="autopilot_owned_object_required"):
@@ -86,21 +86,21 @@ def test_production_apply_is_refused_without_a_transparent_rewrite(gateway):  # 
 
 
 def _row(**update):
-    row = dict(zip(DT_COLUMNS, ["nova_ap_x", "snapshot", "public", "active", False, "auto",
+    row = dict(zip(DT_COLUMNS, ["lakespace_ap_x", "snapshot", "public", "active", False, "auto",
                                 "full", None, 4, 0, 0, "succeeded", None, "full"], strict=True))
     return {**row, **update}
 
 
 def test_the_trial_table_is_ready_once_published():
-    trial = candidate(parameters={"name": "nova_ap_x"})
+    trial = candidate(parameters={"name": "lakespace_ap_x"})
 
     def state(*rows):
         return dynamic_tables.state(
             QueryResult(columns=DT_COLUMNS, rows=[list(r.values()) for r in rows]), trial)
 
-    published = state(_row(name="nova_ap_xy"), _row())
+    published = state(_row(name="lakespace_ap_xy"), _row())
     assert published.exists and published.ready
-    assert published.identity == "snapshot.public.nova_ap_x"
+    assert published.identity == "snapshot.public.lakespace_ap_x"
     # A refresh changes the published snapshot, not the table's identity.
     assert state(_row(visible_snapshot=9)).binding == published.binding
     assert not state(_row(visible_snapshot=None)).ready
@@ -111,11 +111,11 @@ def test_the_trial_table_is_ready_once_published():
 
 
 def test_the_sandbox_object_is_listed_and_dropped_in_its_own_database(gateway):  # noqa: F811
-    trial = candidate(parameters={"name": "nova_ap_x"})
+    trial = candidate(parameters={"name": "lakespace_ap_x"})
     assert dynamic_tables.inventory(trial, "snapshot") == (
-        "SHOW DYNAMIC TABLES LIKE 'nova_ap_x' IN SCHEMA \"snapshot\".\"public\"")
+        "SHOW DYNAMIC TABLES LIKE 'lakespace_ap_x' IN SCHEMA \"snapshot\".\"public\"")
     assert engine_state.compensation_sql(trial, database="snapshot") == (
-        'DROP DYNAMIC TABLE "snapshot"."public"."nova_ap_x"')
+        'DROP DYNAMIC TABLE "snapshot"."public"."lakespace_ap_x"')
 
 
 class _Sandbox:
@@ -236,7 +236,7 @@ async def test_the_dynamic_table_is_measured_against_the_base_in_the_sandbox(
     assert stored["experiment_id"] == "experiment:c"
 
     name = record["trial_candidate"]["parameters"]["name"]
-    assert name.startswith("nova_ap_")
+    assert name.startswith("lakespace_ap_")
     path = f'"snapshot"."public"."{name}"'
     sent = [sql for sql, _, _ in sandbox.statements]
     create = sent.index(f"CREATE DYNAMIC TABLE {path} TARGET_LAG = DOWNSTREAM AS {REPLAY}")
@@ -282,7 +282,7 @@ async def test_no_gain_is_not_ready_for_approval(gateway, monkeypatch):  # noqa:
 
 async def test_an_existing_trial_name_is_left_for_reconciliation(gateway, monkeypatch):  # noqa: F811
     sandbox = _Sandbox()
-    sandbox.table = '"snapshot"."public"."nova_ap_' + module.digest(
+    sandbox.table = '"snapshot"."public"."lakespace_ap_' + module.digest(
         ["c", "experiment:c"])[:24] + '"'
 
     with pytest.raises(ValueError, match="requires_reconciliation"):
@@ -356,7 +356,7 @@ async def test_the_experiment_reviews_the_owner_statement_before_the_trial(
     assert await service.run_experiment(trial, value, policy, {"id": "experiment:c"}) == {
         "state": "COMPLETED", "reason": None}
 
-    reviewed = f'CREATE DYNAMIC TABLE "retail"."public"."nova_ap_c" TARGET_LAG = 1 HOUR AS {SAMPLE}'
+    reviewed = f'CREATE DYNAMIC TABLE "retail"."public"."lakespace_ap_c" TARGET_LAG = 1 HOUR AS {SAMPLE}'
     assert analyzed == [("analyst", reviewed)]
     assert seen["application_definition_digest"] == module.digest((reviewed,))
     assert (seen["replay"], seen["control"]) == (REPLAY, CONTROL)

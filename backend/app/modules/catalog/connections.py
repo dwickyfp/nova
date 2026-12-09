@@ -52,7 +52,7 @@ from .sources import (
     parse_endpoint,
     validate_connector_type,
 )
-from .sync import nova_now
+from .sync import lakespace_now
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ __all__ = [
 
 MANAGED_SCHEME = "nova://"
 #: The property a LakeSpace foreign catalog stores its connection name under.
-CONNECTION_PROPERTY = "nova.connection"
+CONNECTION_PROPERTY = "lakespace.connection"
 
 _ARN = re.compile(r"^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[\w/+=.@-]+$")
 _SCHEMED = re.compile(r"^([a-z][a-z0-9_-]{0,31})://[\w/+=.@:-]{1,1000}$")
@@ -328,7 +328,7 @@ class ConnectionService:
                 if if_not_exists:
                     return await self.describe(name, user)
                 raise CatalogConnectionError(f"Connection '{name}' already exists")
-            now = nova_now()
+            now = lakespace_now()
             await self.repo.upsert(
                 {
                     "name": name,
@@ -387,7 +387,7 @@ class ConnectionService:
                 await self.repo.put_credentials(name, username, password, security.principal)
             if row["secret_ref"] != _managed_ref(name):
                 await self.repo.upsert(
-                    {**row, "secret_ref": _managed_ref(name), "updated_at": nova_now()}
+                    {**row, "secret_ref": _managed_ref(name), "updated_at": lakespace_now()}
                 )
         except Exception as exc:
             await _audit(user, "SET_CONNECTION_CREDENTIALS", name, "ERROR", str(exc))
@@ -531,7 +531,7 @@ class ConnectionService:
                 properties=properties,
             )
             await catalog_service._run_as_caller(sql, user)
-            now = nova_now()
+            now = lakespace_now()
             await self.catalogs.upsert_catalog(
                 {
                     "name": name,
