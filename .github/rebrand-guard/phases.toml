@@ -276,6 +276,13 @@ paths = ["engine/**"]
 names = ['(?i)nova|neva']
 
 [[phases]]
+id = "R8b"
+done = true
+scope = "The backend's own names outside its tests and the applied migrations, and the notebook kernel that shares its runtime protocol (scripts/rebrand/r8b-backend-modules.py): modules, functions, classes, prompt tags, evidence sources, task and Redis stream names, identity seeds, response fields (lakespace_ms) and their frontend readers, the notebook metadata key, the SQL engine value lakespace and the kernel's rpc and file paths. Notebooks saved before keep opening through one compat module on each side (legacy_notebooks.py). Names the metadata store or the engine also holds stay on the allowlist until R8f2 and R8c."
+paths = ["backend/app/**", "backend/scripts/**", "backend/metadata_import/**", "backend/metadata_migrations/AGENTS.md", "backend/*", "docker/notebook-runtime/**"]
+names = ['(?i)nova|neva']
+
+[[phases]]
 id = "R8"
 done = false
 scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions. It activates by itself once only R7 and R9 remain: every old name outside the allowlist then counts, except R7's and R9's names, against a baseline recorded when it activates that may only go down to zero."

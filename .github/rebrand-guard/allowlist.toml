@@ -148,7 +148,7 @@ reason = "Paths to historical evidence written with the old persona name, and th
 removed_in = "never"
 
 [[tokens]]
-pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|\bunevalua\w*|\bgeneva\b'
+pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|unevalua\w*|\bgeneva\b'
 reason = "Ordinary words that contain the letters nova/neva."
 removed_in = "never"
 
@@ -181,11 +181,41 @@ reason = "Paths of historical specs named after their NOVA-<n> ticket, which sta
 removed_in = "never"
 
 [[tokens]]
-pattern = 'arch-20-nova-notebook\.md'
-reason = "Docs page path renamed with the docs in R8e."
+pattern = '\bnoValue\b'
+reason = "Grafana's field option noValue is an ordinary word that contains the letters nova."
+removed_in = "never"
+
+[[tokens]]
+pattern = '\bnova\.(?:principal(?:_type)?|active_role|security_context_version|session_id|request_id|service_identity|workspace_roles|stage_(?:database|schema|action)|catalog_sync_(?:catalog|generation)|edit_source|news_enabled|must_change_password)\b|``nova\.``'
+reason = "Session settings and preference keys that applied metadata functions and row policies read; a metadata migration renames them."
+removed_in = "R8f2"
+
+[[tokens]]
+pattern = '\^nova_\)|``nova_\*`` covers|__nova__|NOVA_(?:WORKER|SERVICE)\b|nova-(?:sign-in|service:|workspace-objects|pipes|reconciler|worker\b|ai\b|\{workload\})|\bnova_(?:settings_reader|learning|service|task_service_|task_worker(?:_role)?)\b'
+reason = "Service principals, roles and the built-in owner stored in metadata rows and row policies; a metadata migration renames them."
+removed_in = "R8f2"
+
+[[tokens]]
+pattern = 'nova-skill-body:v1:|nova-control-bootstrap:v1:|\bnova_execution_id\b|nova/stages/|"source": "nova"|``nova`` or ``engine``|__nova_artifact__|nova-artifact\b|nova://'
+reason = "Values stored in metadata rows or checked by metadata triggers (skill bodies, the bootstrap marker, the audit column, managed stage prefixes, the catalog source, model artifacts, the managed connection scheme, which the engine also checks); a metadata migration renames them."
+removed_in = "R8f2"
+
+[[tokens]]
+pattern = '\bnova\.(?:table_uuid|schema_id)\b'
+reason = "Flight metadata keys the engine sends; the engine and the backend reader rename them together."
+removed_in = "R8c"
+
+[[tokens]]
+pattern = 'arch-20-nova-notebook\.md|13-nova-streams\.md'
+reason = "Docs pages that move with the docs."
 removed_in = "R8e"
 
 [[tokens]]
-pattern = '\bnoValue\b'
-reason = "Grafana's field option noValue is an ordinary word that contains the letters nova."
+pattern = 'NOVA_(?:SYSTEM|DEMO|CATALOG)\b'
+reason = "removed in W5 B2"
+removed_in = "W5"
+
+[[tokens]]
+pattern = 'docs/benchmarks/[\w.-]+'
+reason = "Paths of historical benchmark results."
 removed_in = "never"
