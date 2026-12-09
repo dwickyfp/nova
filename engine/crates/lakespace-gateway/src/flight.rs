@@ -44,6 +44,9 @@
 //!   (`CREATE MODEL`, granted or through the schema's ownership). An empty
 //!   result allows it; `LAKESPACE_PERMISSION_DENIED` refuses it. Each answer is
 //!   audited (`authorize_create_model`).
+//! - The `AuthorizeCreateSemanticView` action asks the same for a semantic
+//!   view (`CREATE SEMANTIC VIEW`), before the LakeSpace app stores one from
+//!   Ossie YAML. Each answer is audited (`authorize_create_semantic_view`).
 //!
 //! Transactions are not served yet and fail as unimplemented.
 
@@ -704,6 +707,12 @@ pub const METRICS: &str = "Metrics";
 /// current schema (`CREATE MODEL`), before the LakeSpace app trains one. An empty
 /// result allows it; `LAKESPACE_PERMISSION_DENIED` refuses it. Audited either way.
 pub const AUTHORIZE_CREATE_MODEL: &str = "AuthorizeCreateModel";
+
+/// Asks whether the session's active role may create a semantic view in its
+/// current schema (`CREATE SEMANTIC VIEW`), before the LakeSpace app stores one
+/// (`SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML`). An empty result allows
+/// it; `LAKESPACE_PERMISSION_DENIED` refuses it. Audited either way.
+pub const AUTHORIZE_CREATE_SEMANTIC_VIEW: &str = "AuthorizeCreateSemanticView";
 
 /// What the caller's session serves beyond the dialect, for the app to
 /// offer a feature only where it works. JSON, `lakespace-capabilities/1`:
@@ -1622,11 +1631,20 @@ impl FlightSqlService for FlightSqlGateway {
                 })]));
             return Ok(Response::new(output));
         }
-        if request.get_ref().r#type == AUTHORIZE_CREATE_MODEL {
+        let authorizing = match request.get_ref().r#type.as_str() {
+            AUTHORIZE_CREATE_MODEL => Some("authorize_create_model"),
+            AUTHORIZE_CREATE_SEMANTIC_VIEW => Some("authorize_create_semantic_view"),
+            _ => None,
+        };
+        if let Some(event) = authorizing {
             let session = self.session(request.metadata())?;
             let decided = {
                 let lakespace = session.lakespace.lock().await;
-                lakespace.authorize_create_model().await
+                if event == "authorize_create_model" {
+                    lakespace.authorize_create_model().await
+                } else {
+                    lakespace.authorize_create_semantic_view().await
+                }
             };
             let role = active_role(&session).await;
             let error = decided.as_ref().err();
@@ -1634,7 +1652,7 @@ impl FlightSqlService for FlightSqlGateway {
                 code: error.map(|e| e.code.as_str()),
                 sqlstate: error.map(|e| e.sqlstate()),
                 ..session_record(
-                    "authorize_create_model",
+                    event,
                     if error.is_some() { "denied" } else { "ok" },
                     &session,
                     &role,
@@ -1726,6 +1744,12 @@ impl FlightSqlService for FlightSqlGateway {
                 r#type: AUTHORIZE_CREATE_MODEL.into(),
                 description: "Whether the active role may create an ML model in its current schema"
                     .into(),
+            }),
+            Ok(ActionType {
+                r#type: AUTHORIZE_CREATE_SEMANTIC_VIEW.into(),
+                description:
+                    "Whether the active role may create a semantic view in its current schema"
+                        .into(),
             }),
         ])
     }

@@ -211,6 +211,18 @@ def _legacy_review_draft(view: dict, row: dict, user: dict) -> bool:
     )
 
 
+#: The catalog semantic views are kept under.
+DEFAULT_CATALOG = "default_catalog"
+
+
+def _flat_for_create(definition: dict) -> dict:
+    """A stored definition as the flat document ``parse_ossie`` reads again:
+    expressions in their dialect envelopes."""
+    from app.modules.agents.semantic.serialize import to_ossie_document
+
+    return to_ossie_document(definition)
+
+
 #: Metric names a view listing carries for the Studio @ menu.
 MAX_LISTED_METRICS = 50
 
@@ -1317,6 +1329,176 @@ class SemanticViewService:
             "elapsed_ms": round((time.monotonic() - started) * 1000),
         }
 
+    # ── Apache Ossie interchange (grammar/ddl.md section 12) ──────────
+
+    @staticmethod
+    async def _authorize_create(database: str, schema: str, user: dict) -> str | None:
+        """Why the caller may not create a semantic view in ``database.schema``,
+        or ``None``: ``CREATE SEMANTIC VIEW`` on the schema, as the gateway's
+        policy engine answers on the caller's own session."""
+        from app.sql_frontend.engine import current_engine
+        from app.sql_frontend.engine.lakespace import (
+            LakeSpaceSession,
+            SemanticViewCreationRefused,
+        )
+
+        identity = SecurityContext(
+            user["username"], cast(str, user.get("active_role")),
+            session_id=user.get("session_id"),
+            security_context_version=int(user.get("security_context_version") or 1),
+        )
+        async with current_engine().connect_as_caller(
+            user["username"], "", identity=identity,
+        ) as session:
+            if not isinstance(session, LakeSpaceSession):
+                return "Semantic views are created on the LakeSpace engine"
+            try:
+                await session.authorize_create_semantic_view(database, schema)
+            except SemanticViewCreationRefused:
+                return (f"The active role may not create a semantic view in {database}.{schema}; "
+                        "it needs CREATE SEMANTIC VIEW on the schema")
+            except Exception:
+                return (f"The schema {database}.{schema} does not exist, or the active role "
+                        "may not use it")
+        return None
+
+    async def import_ossie(
+        self, schema: str, text: str, user: dict, *, validate_only: bool,
+    ) -> dict[str, Any]:
+        """Create a semantic view in ``schema`` from Ossie YAML, as ``user``.
+
+        Every problem is returned with its YAML path; nothing is stored unless
+        the document, the privilege and every source pass. With
+        ``validate_only`` the same checks run and nothing is stored. A created
+        view is checked and published at once, so it is queryable like one
+        published from its page; the creator owns it.
+        """
+        from app.modules.agents.semantic.ossie_interchange import Problem, import_ossie_yaml
+
+        def answer(result: Any, *, created: bool = False, published: bool = False,
+                   status: str, view: dict | None = None) -> dict[str, Any]:
+            return {
+                **result.as_dict(), "valid": not result.errors, "created": created,
+                "published": published, "status": status, "view": view,
+            }
+
+        parts = schema.split(".") if isinstance(schema, str) else []
+        imported = import_ossie_yaml(text)
+        if len(parts) != 2 or not all(_IDENT.fullmatch(part) for part in parts):
+            imported.errors.insert(0, Problem(
+                "", "The schema is written '<database>.<schema>', without quotes"))
+            return answer(imported, status="The schema name is not valid")
+        database, schema_name = (part.lower() for part in parts)
+        if imported.errors or imported.definition is None:
+            return answer(imported, status="The Ossie YAML has problems; nothing was created")
+        definition = imported.definition
+        name = str(definition["name"])
+        full_name = f"{database}.{schema_name}.{name}"
+        ir = SemanticModelIR.from_ossie(definition)
+        checked = validate_semantic_model_ir(ir)
+        imported.errors.extend(Problem("semantic_model[0]", e) for e in checked.errors)
+        imported.warnings.extend(Problem("semantic_model[0]", w) for w in checked.warnings)
+        refusal = await self._authorize_create(database, schema_name, user)
+        if refusal:
+            imported.errors.insert(0, Problem("", refusal))
+            return answer(imported, status=refusal)
+        if not imported.errors:
+            for index, dataset in enumerate(definition.get("datasets") or []):
+                if not await self._source_access({"datasets": [dataset]}, user):
+                    imported.errors.append(Problem(
+                        f"semantic_model[0].datasets[{index}].source",
+                        f"The active role cannot read {dataset.get('source')}",
+                    ))
+            if not imported.errors and not await self._entity_access(ir, user):
+                imported.errors.append(
+                    Problem("semantic_model[0]", "A shared entity reference is unavailable"))
+        if not imported.errors:
+            async with intelligence_metadata(_reader(user), read_only=True) as repo:
+                if await repo.find_view(DEFAULT_CATALOG, database, schema_name, name):
+                    imported.errors.append(Problem(
+                        "semantic_model[0].name",
+                        f"A semantic view {full_name} already exists; drop it or add a "
+                        "version from its page",
+                    ))
+        if imported.errors:
+            await self._audit_import(full_name, user, validate_only, "ERROR")
+            return answer(imported, status="The Ossie YAML has problems; nothing was created")
+        if validate_only:
+            await self._audit_import(full_name, user, validate_only, "SUCCESS")
+            return answer(imported, status=(
+                f"The Ossie YAML is valid for creating semantic view {full_name}. "
+                "No object has been created yet."))
+        try:
+            created = await self.create(SemanticViewCreate(
+                name=name, catalog=DEFAULT_CATALOG, database=database,
+                schema_name=schema_name,
+                definition=json.dumps(_flat_for_create(definition)),
+            ), user)
+        except HTTPException as exc:
+            imported.errors.append(Problem("", str(exc.detail)))
+            return answer(imported, status="The semantic view was not created")
+        view_id = str(created["id"])
+        report = await self.validate(view_id, 1, user)
+        if not report.get("valid"):
+            imported.warnings.extend(Problem("", str(e)) for e in report.get("errors") or [])
+            return answer(imported, created=True, status=(
+                f"Semantic view {full_name} was created from Ossie YAML as a draft; its check "
+                "found problems, listed in the warnings"), view=created)
+        published = await self.publish(view_id, 1, user)
+        return answer(imported, created=True, published=True, view=published, status=(
+            f"Semantic view {full_name} was successfully created from Ossie YAML."))
+
+    async def _audit_import(
+        self, name: str, user: dict, validate_only: bool, status: str,
+    ) -> None:
+        await write_audit_log(
+            event_type="SEMANTIC_VIEW", user_name=user["username"],
+            action="VALIDATE_OSSIE" if validate_only else "IMPORT_OSSIE",
+            object_type="SEMANTIC_VIEW", object_name=name, status=status,
+            session_id=user.get("session_id"), active_role=user.get("active_role"),
+            security_context_version=user.get("security_context_version"),
+        )
+
+    async def export_ossie(self, view_id: str, user: dict) -> dict[str, Any]:
+        """The view's definition as Ossie 0.1.1 YAML, for a caller who can see it:
+        the active version, or the newest draft for its manager."""
+        from app.modules.agents.semantic.ossie_interchange import export_ossie_yaml
+
+        view = await self._visible(view_id, user)
+        version = view["active_version"]
+        if version is None and can_manage(view["owner_name"], user):
+            version = await self._latest(view_id, user) or None
+        row = await self._version(view_id, version, user) if version else None
+        if not row:
+            raise HTTPException(status_code=404, detail="Semantic View not found")
+        definition = row["definition"]
+        if str(definition.get("version") or "") not in SUPPORTED_VERSIONS:
+            raise HTTPException(
+                status_code=422, detail="This legacy version cannot be exported as Ossie YAML")
+        await self._audit("EXPORT_OSSIE", view["name"], user)
+        return {
+            "name": view["name"],
+            "full_name": f"{view['database_name']}.{view['schema_name']}.{view['name']}",
+            "version": version,
+            "filename": f"{view['name']}.ossie.yaml",
+            "yaml": export_ossie_yaml(definition),
+        }
+
+    async def export_ossie_by_name(self, full_name: str, user: dict) -> dict[str, Any]:
+        """:meth:`export_ossie` for ``'<database>.<schema>.<view>'``."""
+        parts = full_name.split(".") if isinstance(full_name, str) else []
+        if len(parts) != 3 or not all(_IDENT.fullmatch(part) for part in parts):
+            raise HTTPException(
+                status_code=422,
+                detail="The semantic view is written '<database>.<schema>.<view>', without quotes",
+            )
+        database, schema_name, name = (part.lower() for part in parts)
+        async with intelligence_metadata(_reader(user), read_only=True) as repo:
+            row = await repo.find_view(DEFAULT_CATALOG, database, schema_name, name)
+        if not row:
+            raise HTTPException(status_code=404, detail="Semantic View not found")
+        return await self.export_ossie(str(row["id"]), user)
+
     @staticmethod
     async def _audit(action: str, name: str, user: dict) -> None:
         await write_audit_log(
@@ -1350,6 +1532,33 @@ async def list_semantic_views(user: CurrentUser):
 @router.post("", status_code=201, response_class=SanitizingJSONResponse)
 async def create_semantic_view(body: SemanticViewCreate, user: CurrentUser):
     return await semantic_view_service.create(body, user)
+
+
+class OssieImport(BaseModel):
+    """Ossie YAML for a new semantic view in ``schema`` (``<database>.<schema>``)."""
+
+    schema_name: str = Field(min_length=1, max_length=257)
+    yaml: str = Field(min_length=1, max_length=1_000_000)
+
+
+@router.post("/ossie/validate", response_class=SanitizingJSONResponse)
+async def validate_ossie_yaml(body: OssieImport, user: CurrentUser):
+    return await semantic_view_service.import_ossie(
+        body.schema_name, body.yaml, user, validate_only=True)
+
+
+@router.post("/ossie/import", response_class=SanitizingJSONResponse)
+async def import_ossie_yaml(body: OssieImport, user: CurrentUser):
+    result = await semantic_view_service.import_ossie(
+        body.schema_name, body.yaml, user, validate_only=False)
+    if not result["created"]:
+        return SanitizingJSONResponse(status_code=422, content=result)
+    return SanitizingJSONResponse(status_code=201, content=result)
+
+
+@router.get("/{view_id}/ossie", response_class=SanitizingJSONResponse)
+async def export_ossie_yaml(view_id: str, user: CurrentUser):
+    return await semantic_view_service.export_ossie(view_id, user)
 
 
 @router.get("/{view_id}", response_class=SanitizingJSONResponse)

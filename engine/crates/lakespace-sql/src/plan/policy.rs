@@ -426,6 +426,9 @@ pub enum Privilege {
     CreateDynamicTable,
     /// Create an ML model in a schema; models are trained by the LakeSpace app.
     CreateModel,
+    /// Create a semantic view in a schema; semantic views are kept by the
+    /// LakeSpace app.
+    CreateSemanticView,
     Select,
     Monitor,
     Alter,
@@ -462,6 +465,7 @@ impl Privilege {
             Privilege::Create => "CREATE",
             Privilege::CreateDynamicTable => "CREATE DYNAMIC TABLE",
             Privilege::CreateModel => "CREATE MODEL",
+            Privilege::CreateSemanticView => "CREATE SEMANTIC VIEW",
             Privilege::Select => "SELECT",
             Privilege::CreateTask => "CREATE TASK",
             Privilege::Monitor => "MONITOR",
@@ -796,6 +800,7 @@ pub(crate) async fn holds(
             | Privilege::CreateTask
             | Privilege::CreateDynamicTable
             | Privilege::CreateModel
+            | Privilege::CreateSemanticView
             | Privilege::CreateDatabase
             | Privilege::CreateConnection
             | Privilege::CreateStage

@@ -379,3 +379,51 @@ async def test_a_script_is_checked_whole_then_runs_on_one_session(
     assert [r.error for r in ran] == [None, None]
     assert session.executed == [use, select]
     assert engine.opened == 2, "one session per script"
+
+
+async def test_a_system_procedure_is_answered_by_the_app_as_the_caller(
+    monkeypatch, audits, no_app_grammar,
+) -> None:
+    sql = "CALL SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW('sales.public.orders_model')"
+    call = _kind(SELECT, "call", detail={"procedure": {
+        "name": "SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW",
+        "arguments": ["sales.public.orders_model"],
+    }})
+    session = _Session({sql: _analysis(call)})
+    service, _ = _service(monkeypatch, session)
+    asked = []
+
+    async def run(procedure, *, security, session_id):
+        asked.append((procedure.name, procedure.arguments, security.principal))
+        return ["ossie_yaml"], [["version: 0.1.1\n"]]
+
+    monkeypatch.setattr("app.modules.intelligence.ossie_procedures.run_procedure", run)
+    result = await _run(service, sql)
+    assert asked and asked[0][:2] == (
+        "SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW", ("sales.public.orders_model",))
+    assert result.columns == ["ossie_yaml"] and result.rows == [["version: 0.1.1\n"]]
+    assert result.statement_kind == "call"
+    assert session.executed == []
+
+
+async def test_a_refused_procedure_is_a_failed_result_naming_the_yaml_path(
+    monkeypatch, audits, no_app_grammar,
+) -> None:
+    from app.modules.intelligence.ossie_procedures import ProcedureRefused
+
+    sql = "CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML('sales.public', 'x')"
+    call = _kind(SELECT, "call", detail={"procedure": {
+        "name": "SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML",
+        "arguments": ["sales.public", "x"],
+    }})
+    session = _Session({sql: _analysis(call)})
+    service, _ = _service(monkeypatch, session)
+
+    async def run(procedure, *, security, session_id):
+        raise ProcedureRefused("version: 'version' is required")
+
+    monkeypatch.setattr("app.modules.intelligence.ossie_procedures.run_procedure", run)
+    result = await _run(service, sql)
+    assert result.error == "version: 'version' is required"
+    assert result.error_code == "procedure_refused"
+    assert session.executed == []

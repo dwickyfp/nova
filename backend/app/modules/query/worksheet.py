@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 
 from app.common.sql_guard import redact_sql_credentials
 from app.modules.access_control.security_context import SecurityContext
-from app.modules.query.native import retired_syntax
+from app.modules.query.native import answer_procedure, retired_syntax
 from app.modules.query.repository import QueryResult, _text_rows
 from app.modules.query.service import _observe_sql_execution
 from app.observability.metrics import SQL_SOURCE
@@ -155,6 +155,8 @@ async def run_worksheet(
                 if len(analysis.statements) != 1 or explain:
                     return refused("Run USE ROLE on its own", "security_rejection", stmt)
                 return WorksheetRoleChange(guard.switch_role)
+            if explain and stmt.procedure is not None:
+                return refused("EXPLAIN does not apply to CALL", "syntax_error", stmt)
             if explain and not stmt.read_only:
                 return refused("EXPLAIN requires a read-only query", "security_rejection", stmt)
             if guard.stage_export and not allow_stage_export:
@@ -187,7 +189,13 @@ async def run_worksheet(
             try:
                 token = SQL_SOURCE.set("web")
                 try:
-                    if stmt.target and stmt.target.kind == "connection":
+                    if stmt.procedure is not None:
+                        # CALL SYSTEM$...: the app answers it as the caller
+                        # (the gateway refuses it on its own connection).
+                        result = await answer_procedure(
+                            query, stmt, security=identity, session_id=identity.session_id,
+                        )
+                    elif stmt.target and stmt.target.kind == "connection":
                         # Connection DDL can contain a rejected endpoint or secret.
                         # Keep its SQL out of telemetry and history even on failure.
                         result = await session.execute_worksheet(

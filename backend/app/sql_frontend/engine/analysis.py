@@ -173,6 +173,17 @@ class ModelDefinition:
 
 
 @dataclass(frozen=True)
+class ProcedureCall:
+    """A ``CALL SYSTEM$<procedure>(...)``: the app answers it as the caller
+    (grammar/ddl.md section 12)."""
+
+    #: Upper case, as the gateway names it.
+    name: str
+    #: Strings and booleans, in order, as the gateway checked them.
+    arguments: tuple[str | bool, ...]
+
+
+@dataclass(frozen=True)
 class AnalyzedStatement:
     index: int
     #: Byte offsets into the UTF-8 script, end exclusive, without the ``;``.
@@ -202,6 +213,7 @@ class AnalyzedStatement:
     task: TaskDefinition | None = None
     task_alter: TaskAlteration | None = None
     model: ModelDefinition | None = None
+    procedure: ProcedureCall | None = None
 
     worksheet: WorksheetRequirements | None = None
     #: With ``bind`` and ``references``: per table a query reads, the columns
@@ -421,6 +433,13 @@ def _detail(value: Any) -> dict[str, Any]:
             query=_require(m.get("query"), str, "model.query"),
             or_replace=_require(m.get("or_replace", False), bool, "model.or_replace"),
             if_not_exists=_require(m.get("if_not_exists", False), bool, "model.if_not_exists"),
+        )}
+    if "procedure" in d:
+        c = _require(d["procedure"], Mapping, "detail.procedure")
+        arguments = _require(c.get("arguments"), list, "procedure.arguments")
+        return {"procedure": ProcedureCall(
+            name=_require(c.get("name"), str, "procedure.name"),
+            arguments=tuple(_require(a, (str, bool), "procedure.arguments") for a in arguments),
         )}
     raise AnalysisFormatError("detail is not valid")
 

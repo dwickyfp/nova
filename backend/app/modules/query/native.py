@@ -18,6 +18,10 @@ The app keeps only what it owns (coordinator decisions, 6 December 2026):
 * ``CREATE MODEL ... AS query``, from the analysis's ``model`` detail: the
   app's ML engine trains it as the caller after the gateway's
   ``AuthorizeCreateModel`` (``app.modules.ml_engine.gateway_models``).
+* ``CALL SYSTEM$...``, from the analysis's ``procedure`` detail: the app
+  creates a semantic view from Ossie YAML after the gateway's
+  ``AuthorizeCreateSemanticView``, or reads one back as Ossie YAML
+  (``app.modules.intelligence.ossie_procedures``).
 
 The gateway answers ``TABLE(FORECAST(...))`` and ``TABLE(PREDICT(...))`` itself,
 asking the app's internal ML API as the caller
@@ -84,6 +88,31 @@ def _failure(sql: str, message: str, code: str, item: AnalyzedStatement | None =
         result.statement_kind = item.kind
         result.effects = asdict(item.effects)
         result.destructive = confirmation_policy(item.effects)
+    return result
+
+
+async def answer_procedure(
+    sql: str, item: AnalyzedStatement, *, security: SecurityContext, session_id: str | None,
+) -> QueryResult:
+    """A ``CALL SYSTEM$...`` answered by the app as the caller, from the
+    analysis's ``procedure`` detail: its one row, or a ``procedure_refused``
+    failure naming each problem. Used by statements and worksheet scripts."""
+    from app.modules.intelligence.ossie_procedures import ProcedureRefused, run_procedure
+
+    assert item.procedure is not None
+    started = time.monotonic()
+    try:
+        columns, rows = await run_procedure(
+            item.procedure, security=security, session_id=session_id,
+        )
+    except ProcedureRefused as exc:
+        return _failure(sql, str(exc), "procedure_refused", item)
+    result = QueryResult(
+        columns=columns, rows=rows, row_count=len(rows),
+        elapsed_ms=(time.monotonic() - started) * 1000,
+        original_sql=redact_for_output(sql), executed_sql=redact_for_output(sql),
+    )
+    result.statement_kind = item.kind
     return result
 
 
@@ -299,6 +328,12 @@ async def run_statement(
             elapsed_ms=(time.monotonic() - started) * 1000,
             original_sql=redact_for_output(sql), executed_sql=redact_for_output(sql),
         )
+        await audit("SUCCESS", text=text, result=result)
+    elif item.procedure is not None:
+        result = await answer_procedure(sql, item, security=security, session_id=session_id)
+        if result.error:
+            await audit("ERROR", text=text, error=result.error)
+            return result
         await audit("SUCCESS", text=text, result=result)
     elif await app_owned_task(item, database, schema):
         from app.modules.task_orchestration.ddl import TaskDDLError

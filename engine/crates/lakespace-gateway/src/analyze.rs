@@ -752,6 +752,15 @@ pub fn detail_json(stmt: &Statement) -> Option<Value> {
             "name": d.name.to_string(),
             "if_exists": d.if_exists,
         }})),
+        // The app answers system procedures as the caller (ddl.md §12): a
+        // create asks `AuthorizeCreateSemanticView` before it stores a view.
+        Statement::Call(c) => Some(json!({"procedure": {
+            "name": c.procedure.sql_name(),
+            "arguments": c.arguments.iter().map(|a| match a {
+                lakespace_sql::ast::CallArgument::String(s) => json!(s),
+                lakespace_sql::ast::CallArgument::Boolean(b) => json!(b),
+            }).collect::<Vec<_>>(),
+        }})),
         _ => None,
     }
 }
@@ -1019,6 +1028,21 @@ mod detail_tests {
         assert_eq!(m["query"], "SELECT day, store, units FROM sales");
         let clustering = detail("CREATE MODEL segments TYPE = CLUSTERING AS SELECT * FROM c");
         assert_eq!(clustering["model"]["properties"]["TYPE"], "CLUSTERING");
+    }
+
+    #[test]
+    fn a_system_procedure_carries_its_name_and_arguments() {
+        let create = detail(
+            "CALL system$create_semantic_view_from_ossie_yaml('sales.public', \
+             $$version: \"0.1.1\"$$, TRUE)",
+        );
+        let p = &create["procedure"];
+        assert_eq!(p["name"], "SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML");
+        assert_eq!(p["arguments"][0], "sales.public");
+        assert_eq!(p["arguments"][1], "version: \"0.1.1\"");
+        assert_eq!(p["arguments"][2], true);
+        let read = detail("CALL SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW('sales.public.orders')");
+        assert_eq!(read["procedure"]["arguments"][0], "sales.public.orders");
     }
 
     #[test]

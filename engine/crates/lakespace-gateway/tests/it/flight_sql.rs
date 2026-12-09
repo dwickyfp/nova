@@ -1483,7 +1483,11 @@ impl lakespace_sql::plan::policy::PolicyProvider for Models {
         object: &lakespace_sql::plan::policy::Securable,
     ) -> lakespace_sql::error::Result<bool> {
         Ok(role == "analyst"
-            && privilege == lakespace_sql::plan::policy::Privilege::CreateModel
+            && matches!(
+                privilege,
+                lakespace_sql::plan::policy::Privilege::CreateModel
+                    | lakespace_sql::plan::policy::Privilege::CreateSemanticView
+            )
             && matches!(
                 object,
                 lakespace_sql::plan::policy::Securable::Schema { .. }
@@ -1532,6 +1536,50 @@ fn authorize_create_model_answers_for_the_active_role() {
             let nobody = raw_action(&channel, "not-a-token", "AuthorizeCreateModel", vec![])
                 .await
                 .unwrap_err();
+            assert_eq!(nobody.code(), Code::Unauthenticated);
+        },
+    );
+}
+
+/// `AuthorizeCreateSemanticView` answers the same way for `CREATE SEMANTIC
+/// VIEW`, before the app stores a semantic view from Ossie YAML.
+#[test]
+fn authorize_create_semantic_view_answers_for_the_active_role() {
+    with_gateway_on(
+        Arc::new(Sessions::new(Duration::from_secs(60))),
+        modeling,
+        |channel| async move {
+            let alice = signed_in(&channel, "alice", "alice-pw").await;
+            let allowed = raw_action(
+                &channel,
+                alice.token().unwrap(),
+                "AuthorizeCreateSemanticView",
+                vec![],
+            )
+            .await
+            .unwrap();
+            assert!(allowed.is_empty());
+
+            let bob = signed_in(&channel, "bob", "bob-pw").await;
+            let refused = raw_action(
+                &channel,
+                bob.token().unwrap(),
+                "AuthorizeCreateSemanticView",
+                vec![],
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(refused.code(), Code::PermissionDenied);
+            assert_eq!(lakespace_code(&refused), "LAKESPACE_PERMISSION_DENIED");
+
+            let nobody = raw_action(
+                &channel,
+                "not-a-token",
+                "AuthorizeCreateSemanticView",
+                vec![],
+            )
+            .await
+            .unwrap_err();
             assert_eq!(nobody.code(), Code::Unauthenticated);
         },
     );

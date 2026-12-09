@@ -668,6 +668,11 @@ impl Analyzer<'_> {
                 READS.or(EXTERNAL)
             }
             Statement::CancelQuery(_) => METADATA,
+            // The procedure names its schema or view in a string: the app
+            // resolves it as the caller. A check or a read changes nothing;
+            // a create adds an object to a schema.
+            Statement::Call(c) if c.changes_nothing() => READS,
+            Statement::Call(_) => SCHEMA.or(READS),
         }
     }
 

@@ -291,6 +291,7 @@ def _normalise(document: dict) -> dict[str, Any]:
                 "synonyms": dataset.get("synonyms") or [],
                 "ai_context": dataset.get("ai_context"),
                 "fields": [_normalise_field(f) for f in dataset.get("fields") or []],
+                **_interchange(dataset),
             }
         )
 
@@ -306,6 +307,7 @@ def _normalise(document: dict) -> dict[str, Any]:
                 "cardinality": rel.get("cardinality") or "unknown",
                 "preferred": bool(rel.get("preferred", False)),
                 "ai_context": rel.get("ai_context"),
+                **_interchange(rel),
             }
         )
 
@@ -339,6 +341,7 @@ def _normalise(document: dict) -> dict[str, Any]:
                 # certified; kept only when the document sets them.
                 **({"label": metric["label"]} if isinstance(metric.get("label"), str) else {}),
                 **({"certified": True} if metric.get("certified") is True else {}),
+                **_interchange(metric),
             }
         )
 
@@ -371,6 +374,7 @@ def _normalise(document: dict) -> dict[str, Any]:
         ],
         "question_routing_instructions": document.get("question_routing_instructions", ""),
         "query_generation_instructions": document.get("query_generation_instructions", ""),
+        **_interchange(document),
     }
 
 
@@ -386,7 +390,21 @@ def _normalise_field(field: dict) -> dict[str, Any]:
         "sample_values": field.get("sample_values") or [],
         "search_strategy": field.get("search_strategy"),
         "ai_context": field.get("ai_context"),
+        **({"label": field["label"]} if isinstance(field.get("label"), str) else {}),
+        **_interchange(field),
     }
+
+
+def _interchange(item: dict) -> dict[str, Any]:
+    """What an Ossie import keeps for export only, when the item has it:
+    other vendors' ``custom_extensions`` and expressions in dialects other
+    than the one LakeSpace runs (``ossie_interchange``)."""
+    kept: dict[str, Any] = {}
+    for key in ("custom_extensions", "other_dialects"):
+        value = item.get(key)
+        if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            kept[key] = value
+    return kept
 
 
 def _expression_text(expression: Any) -> str:

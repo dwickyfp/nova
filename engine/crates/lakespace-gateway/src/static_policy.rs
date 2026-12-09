@@ -437,6 +437,7 @@ pub async fn build(config: &GatewayConfig, text: &str) -> Result<Built, String> 
                     "select" => Privilege::Select,
                     "create dynamic table" => Privilege::CreateDynamicTable,
                     "create model" => Privilege::CreateModel,
+                    "create semantic view" => Privilege::CreateSemanticView,
                     "alter" => Privilege::Alter,
                     "drop" => Privilege::Drop,
                     "operate" => Privilege::Operate,

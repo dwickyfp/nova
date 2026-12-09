@@ -153,6 +153,7 @@ fn parse_statement_inner(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
                 Statement::Remove(files)
             })
         }
+        "CALL" => parse_call(p).map(Statement::Call),
         "CANCEL" => {
             p.next_token();
             let at = p.peek_token();
@@ -1629,6 +1630,7 @@ fn create_privileges_for(kind: Option<ObjectKind>) -> &'static [ObjectKind] {
             ObjectKind::Function,
             ObjectKind::Pipe,
             ObjectKind::Model,
+            ObjectKind::SemanticView,
             ObjectKind::RowAccessPolicy,
             ObjectKind::MaskingPolicy,
         ],
@@ -1922,4 +1924,145 @@ fn parse_copy(p: &mut Parser, ctx: &mut Ctx) -> Result<Copy> {
         from,
         properties,
     })
+}
+
+// ---------------------------------------------------------------------------
+// CALL (ddl.md §12)
+
+/// `CALL SYSTEM$<procedure>(<arguments>)`. Only the system procedures are
+/// callable; each argument is a string (`'...'` or `$$...$$`) or `TRUE` /
+/// `FALSE`, checked against the procedure's signature here so a mistake is
+/// a syntax error at the argument, before the app is asked.
+fn parse_call(p: &mut Parser) -> Result<Call> {
+    p.next_token();
+    let name_tok = p.next_token();
+    let procedure = match &name_tok.token {
+        Token::Word(w) if w.quote_style.is_none() => SystemProcedure::of(&w.value),
+        _ => None,
+    };
+    let Some(procedure) = procedure else {
+        let known = SystemProcedure::ALL
+            .iter()
+            .map(|x| x.sql_name())
+            .collect::<Vec<_>>()
+            .join(" and ");
+        return Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            format!(
+                "CALL runs a system procedure; {} is not one",
+                describe(&name_tok)
+            ),
+        )
+        .with_hint(format!("the system procedures are {known}"))
+        .at(location(&name_tok)));
+    };
+    expect_token(p, Token::LParen)?;
+    let mut arguments = Vec::new();
+    let mut toks = Vec::new();
+    if p.peek_token().token != Token::RParen {
+        loop {
+            let tok = p.next_token();
+            let argument = match &tok.token {
+                Token::SingleQuotedString(s) => CallArgument::String(s.clone()),
+                Token::DollarQuotedString(s) => CallArgument::String(s.value.clone()),
+                Token::Word(w)
+                    if w.quote_style.is_none() && w.value.eq_ignore_ascii_case("TRUE") =>
+                {
+                    CallArgument::Boolean(true)
+                }
+                Token::Word(w)
+                    if w.quote_style.is_none() && w.value.eq_ignore_ascii_case("FALSE") =>
+                {
+                    CallArgument::Boolean(false)
+                }
+                _ => {
+                    return Err(syntax_at(
+                        &tok,
+                        format!(
+                            "an argument of {} is a string or TRUE or FALSE, found {}",
+                            procedure.sql_name(),
+                            describe(&tok)
+                        ),
+                    ));
+                }
+            };
+            arguments.push(argument);
+            toks.push(tok);
+            if p.peek_token().token == Token::Comma {
+                p.next_token();
+            } else {
+                break;
+            }
+        }
+    }
+    let close = p.peek_token();
+    expect_token(p, Token::RParen)?;
+    check_call_arguments(procedure, &arguments, &toks, &close)?;
+    Ok(Call {
+        procedure,
+        arguments,
+    })
+}
+
+/// The arguments of `SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML`: whether
+/// each is a string, and its name for messages.
+const CREATE_FROM_OSSIE: &[(bool, &str)] = &[
+    (true, "the schema, '<database>.<schema>'"),
+    (true, "the Ossie YAML"),
+    (false, "validate_only, TRUE or FALSE"),
+];
+/// The argument of `SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW`.
+const READ_OSSIE: &[(bool, &str)] = &[(true, "the semantic view, '<database>.<schema>.<view>'")];
+
+/// Each procedure's signature: its argument kinds, the optional ones last.
+fn check_call_arguments(
+    procedure: SystemProcedure,
+    arguments: &[CallArgument],
+    toks: &[TokenWithSpan],
+    close: &TokenWithSpan,
+) -> Result<()> {
+    // (is a string, the argument's name), and how many are required.
+    let (signature, required) = match procedure {
+        SystemProcedure::CreateSemanticViewFromOssieYaml => (CREATE_FROM_OSSIE, 2),
+        SystemProcedure::ReadOssieYamlFromSemanticView => (READ_OSSIE, 1),
+    };
+    let usage = || {
+        let written = signature
+            .iter()
+            .enumerate()
+            .map(|(i, (_, name))| {
+                if i < required {
+                    (*name).to_owned()
+                } else {
+                    format!("[{name}]")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("write CALL {}({written})", procedure.sql_name())
+    };
+    if arguments.len() < required || arguments.len() > signature.len() {
+        return Err(syntax_at(
+            close,
+            format!(
+                "{} takes {} argument{}{}",
+                procedure.sql_name(),
+                required,
+                if required == 1 { "" } else { "s" },
+                if signature.len() > required {
+                    format!(" and {} optional", signature.len() - required)
+                } else {
+                    String::new()
+                }
+            ),
+        )
+        .with_hint(usage()));
+    }
+    for ((argument, tok), (string, name)) in arguments.iter().zip(toks).zip(signature) {
+        let ok = matches!(argument, CallArgument::String(_)) == *string;
+        if !ok {
+            return Err(syntax_at(tok, format!("this argument is {name}")).with_hint(usage()));
+        }
+    }
+    Ok(())
 }

@@ -612,6 +612,7 @@ impl Governance {
                     "CREATE TASK"
                     | "CREATE DYNAMIC TABLE"
                     | "CREATE MODEL"
+                    | "CREATE SEMANTIC VIEW"
                     | "CREATE STAGE"
                     | "CREATE FUNCTION"
                     | "CREATE PIPE",
