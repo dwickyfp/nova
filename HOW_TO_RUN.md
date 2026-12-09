@@ -572,7 +572,7 @@ SCHEDULER_LEADER_LOCK_TTL_SECONDS=60
 # SCHEDULER_ENGINE_TIMEZONE=Asia/Jakarta
 
 TASK_STREAM_KEY=lakespace:tasks:graph_runs
-TASK_STREAM_GROUP=nova-workers
+TASK_STREAM_GROUP=lakespace-workers
 TASK_STREAM_MAXLEN=10000
 ```
 
@@ -628,7 +628,7 @@ Setting yang dibutuhkan (default sudah cukup untuk development):
 REDIS_URL=redis://:lakespace_redis_2026@localhost:6379/0
 
 TASK_STREAM_KEY=lakespace:tasks:graph_runs
-TASK_STREAM_GROUP=nova-workers
+TASK_STREAM_GROUP=lakespace-workers
 
 WORKER_NAME=lakespace-worker
 WORKER_TASK_POLL_INTERVAL_SECONDS=1
@@ -735,7 +735,7 @@ definisi task pemilik lain — `when_expr`, jadwal, dan `created_by`-nya.
 Untuk memverifikasi worker mengonsumsi:
 
 ```bash
-docker exec -it lakespace-redis redis-cli -a lakespace_redis_2026 XPENDING lakespace:tasks:graph_runs nova-workers
+docker exec -it lakespace-redis redis-cli -a lakespace_redis_2026 XPENDING lakespace:tasks:graph_runs lakespace-workers
 ```
 
 ### Rekonsiliasi native (NOVA-37)

@@ -140,7 +140,8 @@ def test_engine_change_changes_the_source_revision():
     cell = make_cell(kind="sql", source="SELECT 1")
     before = cell.source_revision
     doc = _doc(cell)
-    assert apply_edits(doc, [{"op": "update", "cell_id": cell.id, "engine": "lakespace"}]) == [cell.id]
+    edit = {"op": "update", "cell_id": cell.id, "engine": "lakespace"}
+    assert apply_edits(doc, [edit]) == [cell.id]
     assert doc.cells[0].source_revision != before
 
 
