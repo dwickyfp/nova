@@ -20,6 +20,8 @@ format_spec  ::= '(' TYPE '=' ( PARQUET | CSV | JSON | AVRO | ORC ) property* ')
 list_stmt    ::= LIST stage_ref [ LIKE string_literal ]
 remove_stmt  ::= REMOVE stage_ref [ LIKE string_literal ]
 get_stmt     ::= GET stage_ref   -- stage_ref names one file: @stage/path/to/file
+put_stmt     ::= PUT string_literal stage_ref [ OVERWRITE '=' boolean ]
+-- string_literal: 'file://<name>'; stage_ref names the folder the file goes in
 ```
 
 - `GET @stage/path` returns one file as one row: `path` (below the stage),
@@ -29,6 +31,28 @@ get_stmt     ::= GET stage_ref   -- stage_ref names one file: @stage/path/to/fil
   than the gateway's `stage_get_max_bytes` (2 MiB unless set) is refused
   before it is read. The `Capabilities` Flight action reports whether a
   session serves `GET` and its limit.
+
+- `PUT 'file://<name>' @stage[/folder] [OVERWRITE = TRUE | FALSE]` stores
+  the file the client sends with the statement as `<folder>/<name>` in an
+  internal stage. The client sends the statement as a Flight SQL update
+  (`DoPut`) whose stream is the file, as Arrow batches of one `binary`
+  column, `content`, in chunks of 1 MiB or less; the gateway refuses a
+  file sent with any other statement, and `PUT` without a file. Only the
+  name after the last `/` or `\` is kept. The name is quoted because `//`
+  starts a comment in the dialect; an unquoted `file://` is refused with a
+  hint. It needs `WRITE` on the stage (a role that cannot see the stage is
+  told it does not exist); an external stage is read-only
+  (`LAKESPACE_FEATURE_UNSUPPORTED`). `OVERWRITE` is `FALSE` unless given: a
+  file of the same name is then kept and `PUT` fails with
+  `LAKESPACE_OBJECT_EXISTS` (Snowflake skips it instead). The check and the
+  write are not one atomic step: two `PUT`s of one name at once both
+  succeed and the later write wins. A file over `stage_get_max_bytes` is
+  refused. The file is stored as sent: `AUTO_COMPRESS`,
+  `SOURCE_COMPRESSION` and `PARALLEL` are refused. It returns one row:
+  `source`, `target`, `size` and `status` (`UPLOADED`). The gateway audits
+  it as a statement without its text. `Capabilities` reports `stage_put`
+  and `stage_put_max_bytes`. The Database Explorer's and Stage Manager's
+  **Upload** send `PUT` this way, after the app checks the same limit.
 
 - Users name files through `@stage` and connection names only, never physical
   storage locations.

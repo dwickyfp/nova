@@ -1033,3 +1033,156 @@ async fn get_refuses_a_path_that_leaves_its_folder() {
     assert_eq!(e.code, ErrorCode::ObjectNotFound);
     assert!(e.message.contains("file 2026 "), "{e}");
 }
+
+/// The bytes stored at `path` of stage `id`, or `None`.
+async fn stored(files: &Files, id: &str, path: &str) -> Option<Vec<u8>> {
+    use datafusion::object_store::ObjectStoreExt;
+    let location = datafusion::object_store::path::Path::from(format!("{id}/{path}"));
+    let found = files.objects.get(&location).await.ok()?;
+    Some(found.bytes().await.unwrap().to_vec())
+}
+
+/// `PUT 'file://<name>' @stage[/path]` (W5, stage upload): the file the
+/// client sends with the statement, written with `WRITE` on the stage.
+#[tokio::test]
+async fn put_writes_the_sent_file_below_the_stage_with_write() {
+    let (store, files) = landing().await;
+    let mut writer = session("writer", &store, Some(&files));
+    writer.set_upload(b"id\n3\n".to_vec());
+    assert_eq!(
+        rows(
+            &mut writer,
+            "put 'file:///tmp/drops/c.csv' @sales.public.landing/2026"
+        )
+        .await
+        .unwrap(),
+        vec![vec!["c.csv", "2026/c.csv", "5", "UPLOADED"]]
+    );
+    assert_eq!(
+        stored(&files, "stage-1", "2026/c.csv").await,
+        Some(b"id\n3\n".to_vec())
+    );
+    // At the stage's top, with an empty file.
+    writer.set_upload(Vec::new());
+    assert_eq!(
+        rows(&mut writer, "put 'file://empty.txt' @sales.public.landing")
+            .await
+            .unwrap(),
+        vec![vec!["empty.txt", "empty.txt", "0", "UPLOADED"]]
+    );
+    assert_eq!(
+        stored(&files, "stage-1", "empty.txt").await,
+        Some(Vec::new())
+    );
+    // The file is taken once: a PUT the client sent nothing with is refused.
+    let e = rows(&mut writer, "put 'file://d.csv' @sales.public.landing")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidProperty);
+    assert!(e.message.contains("none was sent"), "{e}");
+    assert_eq!(stored(&files, "stage-1", "d.csv").await, None);
+}
+
+#[tokio::test]
+async fn put_keeps_a_file_of_the_same_name_unless_overwrite_is_true() {
+    let (store, files) = landing().await;
+    let mut writer = session("writer", &store, Some(&files));
+    for sql in [
+        "put 'file://a.csv' @sales.public.landing/2026",
+        "put 'file://a.csv' @sales.public.landing/2026 overwrite = false",
+    ] {
+        writer.set_upload(b"id\n9\n".to_vec());
+        let e = rows(&mut writer, sql).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::ObjectExists, "{sql}: {e}");
+        assert!(e.message.contains("2026/a.csv already exists"), "{e}");
+        assert_eq!(
+            e.hint.as_deref(),
+            Some("PUT ... OVERWRITE = TRUE replaces it")
+        );
+        assert_eq!(
+            stored(&files, "stage-1", "2026/a.csv").await,
+            Some(b"id\n1\n".to_vec())
+        );
+    }
+    writer.set_upload(b"id\n9\n".to_vec());
+    rows(
+        &mut writer,
+        "put 'file://a.csv' @sales.public.landing/2026 overwrite = true",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        stored(&files, "stage-1", "2026/a.csv").await,
+        Some(b"id\n9\n".to_vec())
+    );
+}
+
+#[tokio::test]
+async fn put_needs_write_on_the_stage_and_respects_the_session_limit() {
+    let (store, files) = landing().await;
+    // READ is not WRITE; a role that cannot see the stage is told it is missing.
+    for (role, code) in [
+        ("reader", ErrorCode::PermissionDenied),
+        ("viewer", ErrorCode::PermissionDenied),
+        ("nobody", ErrorCode::ObjectNotFound),
+    ] {
+        let mut s = session(role, &store, Some(&files));
+        s.set_upload(b"x".to_vec());
+        let e = rows(&mut s, "put 'file://x.csv' @sales.public.landing")
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, code, "{role}: {e}");
+    }
+    assert_eq!(stored(&files, "stage-1", "x.csv").await, None);
+    let mut writer = session("writer", &store, Some(&files));
+    writer.set_stage_get_max_bytes(4);
+    writer.set_upload(b"12345".to_vec());
+    let e = rows(&mut writer, "put 'file://x.csv' @sales.public.landing")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidProperty);
+    assert!(e.message.contains("at most 4 bytes"), "{e}");
+    assert_eq!(stored(&files, "stage-1", "x.csv").await, None);
+    // Without stage storage nothing is written.
+    let mut bare = session("writer", &store, None);
+    bare.set_upload(b"x".to_vec());
+    let e = rows(&mut bare, "put 'file://x.csv' @sales.public.landing")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported);
+}
+
+#[tokio::test]
+async fn put_names_one_quoted_file_and_takes_overwrite_only() {
+    let (store, files) = landing().await;
+    let mut writer = session("writer", &store, Some(&files));
+    for (sql, says) in [
+        // Unquoted, `//` would start a comment.
+        ("put file://a.csv @sales.public.landing", "in quotes"),
+        ("put 'a.csv' @sales.public.landing", "'file://<name>'"),
+        ("put 'file:///tmp/' @sales.public.landing", "one file"),
+        ("put 'file://..' @sales.public.landing", "one file"),
+        (
+            "put 'file://a.csv' @sales.public.landing auto_compress = true",
+            "OVERWRITE only",
+        ),
+        (
+            "put 'file://a.csv' @sales.public.landing overwrite = maybe",
+            "TRUE or FALSE",
+        ),
+    ] {
+        writer.set_upload(b"x".to_vec());
+        let e = rows(&mut writer, sql).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::SyntaxError, "{sql}: {e}");
+        assert!(e.message.contains(says), "{sql}: {e}");
+        writer.clear_upload();
+    }
+    let parsed = lakespace_sql::parser::LakeSpaceParser::new()
+        .parse_one("PUT 'file:///tmp/a.csv' @sales.public.landing/2026 OVERWRITE = TRUE")
+        .unwrap();
+    assert_eq!(
+        parsed.statement.to_string(),
+        "PUT 'file://a.csv' @sales.public.landing/2026 OVERWRITE = TRUE"
+    );
+    assert_eq!(parsed.statement.kind_name(), "put");
+}

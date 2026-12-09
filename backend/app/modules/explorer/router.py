@@ -488,14 +488,31 @@ async def upload_stage_file(
     file: UploadFile,
     user: CurrentUser,
     filename: str | None = Form(None),
+    overwrite: bool = Form(False),
     catalog: str | None = None,
 ):
-    """Refused: the gateway has no statement that uploads a file to a stage."""
-    from app.modules.stages import gateway
+    """Upload a file with ``PUT``: ``filename`` is its path below the stage.
 
-    _stage_relative(filename or file.filename or "unnamed", "filename")
-    await _gateway_stage(database, stage, user, catalog)
-    raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
+    The gateway checks the active role's ``WRITE`` on the stage, keeps a file
+    of the same name unless ``overwrite``, and refuses a file over its limit
+    (413), which is read from its ``Capabilities`` answer first.
+    """
+    from app.core.metadata_scope import actor_for
+    from app.modules.stages import gateway
+    from app.modules.stages.router import _stage_mutation_audit
+
+    target = _stage_relative(filename or file.filename or "unnamed", "filename")
+    found = await _gateway_stage(database, stage, user, catalog)
+    try:
+        async with _stage_mutation_audit(
+            found, user, "UPLOAD_STAGE_FILE", f"{found['id']}/{target}"
+        ):
+            stored = await gateway.upload_file(
+                found, target, file, actor_for(user), overwrite=overwrite
+            )
+    except gateway.GatewayStageError as exc:
+        raise _stage_refusal(exc) from exc
+    return {"success": True, "filename": stored["name"], "size": stored["size"]}
 
 
 @router.delete("/databases/{database}/stages/{stage}/files/{filename:path}")

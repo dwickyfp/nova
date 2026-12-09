@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
-import { api } from '@/lib/api-client'
+import { api, ApiError } from '@/lib/api-client'
 import { StageUploadDialog, timeLeft, uploadStatus } from './stage-upload-dialog'
 
 vi.mock('@/lib/api-client', async (importOriginal) => ({
@@ -63,5 +63,49 @@ describe('StageUploadDialog', () => {
     await page.getByRole('button', { name: 'Retry events_eu.parquet' }).click()
     await expect.element(page.getByText('Stopped · connection lost')).not.toBeInTheDocument()
     expect(uploaded).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers to replace a file the stage already holds and resends it with overwrite', async () => {
+    const upload = vi.mocked(api.uploadWithProgress)
+    upload.mockReset()
+    upload.mockImplementation(async (_path, form) => {
+      if (form.get('overwrite') !== 'true') throw new ApiError(409, 'file crm/orders.csv already exists in stage raw_stage')
+      return {} as never
+    })
+    const uploaded = vi.fn()
+    render(<StageUploadDialog open onOpenChange={() => {}} database='sales_db' stage='raw_stage' folder={['crm']} onUploaded={uploaded} />)
+
+    await expect.element(page.getByText('Files can be queried as soon as they finish.')).toBeVisible()
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    const transfer = new DataTransfer()
+    transfer.items.add(file('orders.csv', 512))
+    input.files = transfer.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+
+    await expect.element(page.getByText('Already in this folder')).toBeVisible()
+    expect(uploaded).not.toHaveBeenCalled()
+    await page.getByRole('button', { name: 'Replace orders.csv' }).click()
+    await expect.element(page.getByText('512 B · Uploaded')).toBeVisible()
+    expect(upload.mock.calls.map(([, form]) => form.get('overwrite'))).toEqual(['false', 'true'])
+    expect(uploaded).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the reason a refused upload stopped', async () => {
+    const upload = vi.mocked(api.uploadWithProgress)
+    upload.mockReset()
+    upload.mockRejectedValue(new ApiError(413, 'big.parquet is larger than 2,097,152 bytes, the largest file this LakeSpace gateway accepts in a stage'))
+    render(<StageUploadDialog open onOpenChange={() => {}} database='sales_db' stage='raw_stage' folder={[]} onUploaded={() => {}} />)
+
+    await expect.element(page.getByText('Files can be queried as soon as they finish.')).toBeVisible()
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    const transfer = new DataTransfer()
+    transfer.items.add(file('big.parquet', 64))
+    input.files = transfer.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+
+    await expect
+      .element(page.getByText('Stopped · big.parquet is larger than 2,097,152 bytes, the largest file this LakeSpace gateway accepts in a stage'))
+      .toBeVisible()
+    expect(page.getByRole('button', { name: 'Replace big.parquet' }).query()).toBeNull()
   })
 })

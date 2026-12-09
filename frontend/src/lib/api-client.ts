@@ -303,7 +303,7 @@ export const api = {
           body = null
         }
         if (xhr.status < 200 || xhr.status >= 300) {
-          reject(new Error(errorDetail(body?.detail ?? xhr.statusText, 'Upload failed')))
+          reject(new ApiError(xhr.status, errorDetail(body?.detail ?? xhr.statusText, 'Upload failed'), body))
           return
         }
         resolve(body as T)

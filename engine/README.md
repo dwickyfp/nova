@@ -375,7 +375,15 @@ in one JSON file, kept outside Git with the deployment's other files:
   stage, up to `stage_get_max_bytes` (default 2 MiB, the app's attachment
   limit; 1 byte to 64 MiB). The `Capabilities` Flight action answers, for the
   caller's session, `{"format": "lakespace-capabilities/1", "stage_get":
-  true|false, "stage_get_max_bytes": <bytes>|null}`.
+  true|false, "stage_get_max_bytes": <bytes>|null, "stage_put": true|false,
+  "stage_put_max_bytes": <bytes>|null}`.
+- `PUT 'file://<name>' @stage[/folder] [OVERWRITE = TRUE|FALSE]` stores the
+  file a client sends with the statement in an internal stage, for a role
+  with `WRITE` on it, up to the same `stage_get_max_bytes`. The client sends
+  the statement as a Flight SQL update whose `DoPut` stream is the file: Arrow
+  batches of one `binary` column `content`, chunks of 1 MiB or less. Any
+  other statement sent with a file is refused. See
+  [pipelines grammar](../docs/architecture/native-engine/grammar/pipelines.md).
 - The process prints `lakespace-gateway listening on <address>` once it accepts
   connections and stops on SIGINT or SIGTERM. Stopping first drains:
   `/ready` turns `503`, new statements are refused with the retryable

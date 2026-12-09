@@ -73,6 +73,16 @@ class Session:
             self.engine.stages.append(stage_row("landing", "stg-new"))
         return result
 
+    async def gateway_capabilities(self) -> dict:
+        return self.engine.capabilities
+
+    async def put_file(self, sql: str, content: bytes, *, role: str) -> int:
+        self.engine.statements.append((sql, role))
+        self.engine.uploaded.append(content)
+        if self.engine.put_refusal is not None:
+            raise self.engine.put_refusal
+        return 1
+
 
 class Engine:
     name = "nova"
@@ -85,6 +95,12 @@ class Engine:
         self.files: list[list] = []
         self.removed = 1
         self.refuse = ""
+        self.capabilities: dict = {
+            "format": "lakespace-capabilities/1", "stage_put": True,
+            "stage_put_max_bytes": 16,
+        }
+        self.uploaded: list[bytes] = []
+        self.put_refusal: Exception | None = None
 
     def connect_as_caller(self, username, password, *, database=None, identity=None):
         self.opened.append((username, password, identity))
@@ -277,13 +293,121 @@ async def test_a_path_the_gateway_cannot_name_is_refused_before_any_statement(
     assert not any(sql.startswith("REMOVE") for sql, _ in engine.statements)
 
 
-async def test_upload_and_download_are_refused_on_lakespace(engine) -> None:
-    for call in (
-        router.upload_file("stg-1", file=None, user=USER),  # type: ignore[arg-type]
-        router.download_file("stg-1", "a.csv", USER),
-    ):
-        with pytest.raises(HTTPException) as refused:
-            await call
-        assert refused.value.status_code == 400
-        assert "COPY INTO @stage" in refused.value.detail
+class Upload:
+    def __init__(self, filename: str, content: bytes) -> None:
+        self.filename = filename
+        self._content = content
+
+    async def read(self, size: int = -1) -> bytes:
+        size = len(self._content) if size < 0 else size
+        chunk, self._content = self._content[:size], self._content[size:]
+        return chunk
+
+
+def test_put_names_the_file_and_the_folder_below_the_stage() -> None:
+    stage = {"database_name": "sales", "schema_name": "public", "name": "landing"}
+    assert gateway.put_statement(stage, "2026/q4/a_1.csv", overwrite=False) == (
+        "PUT 'file://a_1.csv' @\"sales\".\"public\".\"landing\"/2026/q4 OVERWRITE = FALSE"
+    )
+    assert gateway.put_statement(stage, "a.csv", overwrite=True) == (
+        "PUT 'file://a.csv' @\"sales\".\"public\".\"landing\" OVERWRITE = TRUE"
+    )
+    for unsafe in ("../a.csv", "it's.csv", ""):
+        with pytest.raises(GatewayStageError, match="Invalid filename"):
+            gateway.put_statement(stage, unsafe, overwrite=False)
+
+
+async def test_upload_puts_the_file_as_the_caller_and_audits_it(engine, audit) -> None:
+    engine.stages = [stage_row("landing", "stg-1")]
+    answer = await router.upload_file(
+        "stg-1", file=Upload("C:\\drops\\a.csv", b"id\n1\n"), user=USER, path="2026/",
+        overwrite=False,
+    )
+    assert answer == {"success": True, "filename": "2026/a.csv", "size": 5}
+    assert engine.statements[-1] == (
+        "PUT 'file://a.csv' @\"sales\".\"public\".\"landing\"/2026 OVERWRITE = FALSE",
+        "LOADER",
+    )
+    assert engine.uploaded == [b"id\n1\n"]
+    assert [call.kwargs["status"] for call in audit.await_args_list] == ["ATTEMPTED", "SUCCESS"]
+    assert {call.kwargs["action"] for call in audit.await_args_list} == {"UPLOAD_STAGE_FILE"}
+    assert audit.await_args_list[0].kwargs["object_name"] == "stg-1/2026/a.csv"
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        ("LAKESPACE_OBJECT_EXISTS", 409),
+        ("LAKESPACE_PERMISSION_DENIED", 403),
+        ("LAKESPACE_OBJECT_NOT_FOUND", 404),
+        ("LAKESPACE_FEATURE_UNSUPPORTED", 501),
+        ("LAKESPACE_INVALID_PROPERTY", 400),
+    ],
+)
+async def test_the_gateways_refusal_of_put_keeps_its_message_and_status(
+    engine, audit, code, status
+) -> None:
+    engine.stages = [stage_row("landing", "stg-1")]
+    engine.put_refusal = StarRocksError(
+        "raw transport text", engine_error={"code": code, "message": "the gateway says no"}
+    )
+    with pytest.raises(HTTPException) as refused:
+        await router.upload_file(
+            "stg-1", file=Upload("a.csv", b"x"), user=USER, path="", overwrite=False
+        )
+    assert (refused.value.status_code, refused.value.detail) == (status, "the gateway says no")
+    assert audit.await_args_list[-1].kwargs["status"] == "ERROR"
+
+
+async def test_a_file_over_the_gateways_limit_is_refused_before_put(engine, audit) -> None:
+    engine.stages = [stage_row("landing", "stg-1")]
+    with pytest.raises(HTTPException) as large:
+        await router.upload_file(
+            "stg-1", file=Upload("big.csv", b"x" * 17), user=USER, path="", overwrite=False
+        )
+    assert large.value.status_code == 413
+    assert large.value.detail == (
+        "big.csv is larger than 16 bytes, the largest file this LakeSpace gateway "
+        "accepts in a stage"
+    )
+    assert engine.uploaded == []
+
+
+@pytest.mark.parametrize(
+    "capabilities",
+    [
+        {"format": "lakespace-capabilities/1", "stage_put": False, "stage_put_max_bytes": None},
+        {"format": "lakespace-capabilities/1"},
+        {"format": "lakespace-capabilities/1", "stage_put": True, "stage_put_max_bytes": True},
+        {"format": "other/1", "stage_put": True, "stage_put_max_bytes": 16},
+    ],
+)
+async def test_upload_is_not_available_where_the_gateway_stores_no_files(
+    engine, audit, capabilities
+) -> None:
+    engine.stages = [stage_row("landing", "stg-1")]
+    engine.capabilities = capabilities
+    with pytest.raises(HTTPException) as refused:
+        await router.upload_file(
+            "stg-1", file=Upload("a.csv", b"x"), user=USER, path="", overwrite=False
+        )
+    assert (refused.value.status_code, refused.value.detail) == (501, gateway.NO_UPLOAD)
+    assert engine.uploaded == []
+
+
+async def test_a_stage_the_role_cannot_see_takes_no_upload(engine, audit) -> None:
+    with pytest.raises(HTTPException) as missing:
+        await router.upload_file(
+            "stg-9", file=Upload("a.csv", b"x"), user=USER, path="", overwrite=False
+        )
+    assert missing.value.status_code == 404
+    assert engine.uploaded == []
+    audit.assert_not_awaited()
+
+
+async def test_download_is_refused_on_lakespace(engine) -> None:
+    with pytest.raises(HTTPException) as refused:
+        await router.download_file("stg-1", "a.csv", USER)
+    assert refused.value.status_code == 400
+    assert refused.value.detail == gateway.NO_FILE_DOWNLOAD
     assert engine.statements == []

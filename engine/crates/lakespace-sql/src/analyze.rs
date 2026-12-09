@@ -667,6 +667,10 @@ impl Analyzer<'_> {
                 self.object(Some(ObjectKind::Stage), &stage.stage, Access::Read);
                 READS.or(EXTERNAL)
             }
+            Statement::Put(put) => {
+                self.target(Some(ObjectKind::Stage), &put.stage.stage, Access::Write);
+                WRITES.or(EXTERNAL)
+            }
             Statement::CancelQuery(_) => METADATA,
             // The procedure names its schema or view in a string: the app
             // resolves it as the caller. A check or a read changes nothing;

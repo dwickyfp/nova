@@ -13,7 +13,7 @@ statement ::= create_stmt | alter_stmt | drop_stmt | undrop_stmt
             | show_stmt | describe_stmt | use_stmt | session_stmt | explain_stmt
             | query | dml_stmt | transaction_stmt            -- query.md, dml.md
             | grant_stmt | revoke_stmt                       -- governance.md
-            | copy_stmt | list_stmt | remove_stmt | get_stmt | execute_task_stmt  -- pipelines.md
+            | copy_stmt | list_stmt | remove_stmt | get_stmt | put_stmt | execute_task_stmt  -- pipelines.md
             | call_stmt                                     -- section 12
 
 -- [v1] general form; each kind below narrows it

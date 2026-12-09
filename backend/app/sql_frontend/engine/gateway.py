@@ -106,6 +106,10 @@ ERROR_FIELDS = (
 # ── protobuf wire format (the few messages Flight SQL needs) ─────────────
 
 
+#: The largest piece of a ``PUT`` file in one Flight message (gRPC's limit is 4 MiB).
+PUT_CHUNK_BYTES = 1024 * 1024
+
+
 def _varint(value: int) -> bytes:
     out = bytearray()
     while True:
@@ -592,6 +596,34 @@ class GatewaySession:
             return answer.to_pybytes() if answer is not None else b""
 
         # The gateway checks the session before it reads the statement.
+        return _update_count(self._client._call(put, first=True))
+
+    def put(self, sql: str, content: bytes) -> int:
+        """Run ``PUT 'file://<name>' @stage`` with the file's bytes.
+
+        The bytes follow the statement on the same DoPut stream as batches of
+        one binary column, in order and below gRPC's message size; an empty
+        file is one empty value. The gateway checks the session, the size
+        and the role's ``WRITE`` on the stage before anything is stored.
+        """
+        descriptor = flight.FlightDescriptor.for_command(_statement("CommandStatementUpdate", sql))
+        schema = pa.schema([("content", pa.binary())])
+        chunks = [
+            content[start:start + PUT_CHUNK_BYTES]
+            for start in range(0, len(content), PUT_CHUNK_BYTES)
+        ] or [b""]
+
+        def put() -> bytes:
+            writer, metadata = self._client._flight.do_put(descriptor, schema, self._options())
+            for chunk in chunks:
+                writer.write_batch(
+                    pa.record_batch([pa.array([chunk], pa.binary())], schema=schema)
+                )
+            writer.done_writing()
+            answer = metadata.read()
+            writer.close()
+            return answer.to_pybytes() if answer is not None else b""
+
         return _update_count(self._client._call(put, first=True))
 
     def check_autopilot_sandbox(self, principal: str, role: str, database: str) -> None:

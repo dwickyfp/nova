@@ -423,6 +423,11 @@ class LakeSpaceSession:
         await self._run(partial(GatewaySession.check_autopilot_sandbox, principal=principal,
                                 role=fold_role(role), database=database))
 
+    async def put_file(self, sql: str, content: bytes, *, role: str) -> int:
+        """``PUT 'file://<name>' @stage`` with the file's bytes, under ``role``."""
+        self._require_role(role)
+        return await self._run(partial(GatewaySession.put, sql=sql, content=content))
+
     async def gateway_capabilities(self) -> dict[str, Any]:
         """What this gateway session serves (``lakespace-capabilities/1``)."""
         return await self._run(GatewaySession.capabilities)

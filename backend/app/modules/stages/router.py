@@ -14,8 +14,9 @@ Endpoints:
 
 On LakeSpace the stages are the gateway's (``gateway.py``): each route runs
 the stage statement in the caller's gateway session, a stage's ID is its
-``object_id``, and file upload and download are refused. A chat attachment
-is read with ``GET @stage/path`` in that same session (``attachments.py``).
+``object_id``, an upload is ``PUT 'file://<name>' @stage`` with the file's
+bytes, and a whole-file download is refused. A chat attachment is read with
+``GET @stage/path`` in that same session (``attachments.py``).
 """
 
 import hashlib
@@ -172,9 +173,29 @@ async def upload_file(
     file: UploadFile,
     user: dict = require_user,
     path: Annotated[str, Form()] = "",
+    overwrite: Annotated[bool, Form()] = False,
 ):
-    """Upload a file to the stage's storage path."""
-    raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
+    """Upload a file into ``path`` (a folder below the stage) with ``PUT``.
+
+    The gateway checks the active role's ``WRITE`` on the stage, keeps a file
+    of the same name unless ``overwrite``, and refuses a file over its limit.
+    """
+    name = (file.filename or "").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    target = "/".join(part for part in (path.rstrip("/"), name) if part)
+    try:
+        if path.startswith("/"):
+            raise gateway.GatewayStageError(
+                "Invalid path: a folder is below the stage, so it does not start with '/'"
+            )
+        gateway.stage_path(target or "unnamed")
+        stage = await _authorized_stage(stage_id, user, "write")
+        async with _stage_mutation_audit(stage, user, "UPLOAD_STAGE_FILE", f"{stage_id}/{target}"):
+            stored = await gateway.upload_file(
+                stage, target, file, actor_for(user), overwrite=overwrite
+            )
+    except gateway.GatewayStageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {"success": True, "filename": stored["name"], "size": stored["size"]}
 
 
 @router.get("/{stage_id}/attachment/{filename:path}")
@@ -211,8 +232,8 @@ async def download_file(
     filename: str,
     user: dict = require_user,
 ):
-    """Download a file from the stage's storage path."""
-    raise HTTPException(status_code=400, detail=gateway.NO_FILE_TRANSFER)
+    """Refused: a stage's files are read with ``GET`` or ``SELECT ... FROM @stage``."""
+    raise HTTPException(status_code=400, detail=gateway.NO_FILE_DOWNLOAD)
 
 
 @router.delete("/{stage_id}/files/{filename:path}")

@@ -120,6 +120,8 @@ class FakeGateway(flight.FlightServerBase):
         self.not_ready: str | None = None
         self.ready_asked: list[str] = []
         self.action_reply: dict[str, str] = {}
+        # What each DoPut sent with its statement, batch by batch.
+        self.put_tables: list[pa.Table] = []
         super().__init__(
             self.uri, auth_handler=_NoAuth(), middleware={"calls": _Calls(self)}
         )
@@ -161,7 +163,7 @@ class FakeGateway(flight.FlightServerBase):
         kind, query = _unpack(descriptor.command)
         self.statements.append((kind, query))
         next(self.handles)
-        reader.read_all()
+        self.put_tables.append(reader.read_all())
         writer.write(pa.py_buffer(bytes([0x08, 0x05])))  # DoPutUpdateResult{record_count: 5}
 
     def do_action(self, context, action):
@@ -268,6 +270,26 @@ def test_an_update_returns_its_row_count(server, client) -> None:
     session = client.open_session(server.accepted_assertion)
     assert session.update("USE sales") == 5
     assert server.statements == [("CommandStatementUpdate", "USE sales")]
+
+
+def test_put_streams_the_file_with_its_statement_in_chunks(server, client, monkeypatch) -> None:
+    from app.sql_frontend.engine import gateway as gateway_module
+
+    monkeypatch.setattr(gateway_module, "PUT_CHUNK_BYTES", 4)
+    session = client.open_session(server.accepted_assertion)
+    sql = "PUT 'file://a.csv' @s.p.landing OVERWRITE = FALSE"
+    assert session.put(sql, b"id\n1\n2\n") == 5
+    assert server.statements == [("CommandStatementUpdate", sql)]
+    sent = server.put_tables[0]
+    assert sent.schema == pa.schema([("content", pa.binary())])
+    assert [batch.num_rows for batch in sent.to_batches()] == [1, 1]
+    assert b"".join(sent.column("content").to_pylist()) == b"id\n1\n2\n"
+
+
+def test_put_sends_an_empty_file_as_one_empty_value(server, client) -> None:
+    session = client.open_session(server.accepted_assertion)
+    session.put("PUT 'file://e.csv' @s.p.landing OVERWRITE = FALSE", b"")
+    assert server.put_tables[0].column("content").to_pylist() == [b""]
 
 
 def test_a_refused_assertion_never_opens_a_session(server, client) -> None:
