@@ -336,6 +336,14 @@ async def test_the_ossie_docs_examples_create_query_and_read_a_semantic_view(
     await seed.user(store, modeler_name, [modeler_role])
     await seed.user(store, viewer_name, [viewer_role])
     config = await _config(store, database)
+    # A semantic view's metric expressions are read by the syntax analysis
+    # service, as on a deployment (docker/lakespace-engine/bootstrap.py): its
+    # identity is in the gateway configuration and its role holds nothing.
+    config["users"] = [{
+        "name": settings.LAKESPACE_SYNTAX_ANALYSIS_PRINCIPAL, "kind": "service",
+        "purposes": ["syntax_analysis"], "roles": [settings.LAKESPACE_SYNTAX_ANALYSIS_ROLE],
+    }]
+    config["roles"] = [{"name": settings.LAKESPACE_SYNTAX_ANALYSIS_ROLE, "grants": []}]
     for role in (modeler_role, viewer_role):
         await seed.on_database(store, database, role, "USAGE")
 
@@ -394,7 +402,11 @@ async def test_the_ossie_docs_examples_create_query_and_read_a_semantic_view(
                 # Validate only: every check ran and nothing was created.
                 assert "No object has been created yet" in last.rows[0][0]
                 assert await named(f"{schema}.store_revenue") is None, example.label
-        assert not failures, "\n".join(failures)
+        if failures:
+            # A refusal's reason is only in the gateway's audit.
+            audit_log = (tmp_path / "audit.log").read_text(errors="replace").splitlines()
+            refusals = [line for line in audit_log if 'refused' in line]
+            raise AssertionError("\n".join([*failures, *refusals[-10:]]))
 
         # The created view is published and its query returns the page's numbers.
         exported = await named(f"{schema}.store_revenue")
