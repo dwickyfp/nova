@@ -24,7 +24,7 @@ use iceberg::io::FileIO;
 use iceberg::spec::MAIN_BRANCH;
 use iceberg::table::Table;
 use iceberg::{Error, Result, TableIdent};
-use lakespace_iceberg::StorageProfiles;
+use lakespace_iceberg::{StorageProfiles, legacy};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -130,7 +130,10 @@ fn marked_snapshot(table: &Table, intent: &Intent) -> Option<i64> {
         Some(id) => table
             .metadata()
             .snapshot_by_id(id)
-            .filter(|s| s.summary().additional_properties.get(TXN_PROPERTY) == Some(&intent.txn_id))
+            .filter(|s| {
+                legacy::get(&s.summary().additional_properties, TXN_PROPERTY)
+                    == Some(&intent.txn_id)
+            })
             .map(|_| id),
         None => find_txn_snapshot(table, &intent.txn_id),
     }
@@ -248,7 +251,8 @@ impl Coordinator {
         let base = self.load(&ident).await?;
         let txn_id = Uuid::now_v7().to_string();
         let md = base.metadata();
-        if md.properties().contains_key(producer::DYNAMIC_OBJECT) && operation != "dynamic-refresh"
+        if legacy::contains(md.properties(), producer::DYNAMIC_OBJECT)
+            && operation != "dynamic-refresh"
         {
             return Err(err("dynamic tables are read-only"));
         }
@@ -261,7 +265,7 @@ impl Coordinator {
             base_snapshot_id: md.snapshot_for_ref(MAIN_BRANCH).map(|s| s.snapshot_id()),
             base_schema_id: md.current_schema_id(),
             write_prefix: format!(
-                "{}/data/nova-txn-{txn_id}",
+                "{}/data/lakespace-txn-{txn_id}",
                 md.location().trim_end_matches('/')
             ),
             data_files: vec![],
@@ -731,10 +735,7 @@ impl Coordinator {
         props.insert(TXN_PROPERTY.to_string(), intent.txn_id.clone());
         loop {
             let table = self.reload_intent(ident, intent).await?;
-            if table
-                .metadata()
-                .properties()
-                .contains_key(producer::DYNAMIC_OBJECT)
+            if legacy::contains(table.metadata().properties(), producer::DYNAMIC_OBJECT)
                 && (intent.operation != "dynamic-refresh" || change.write_base.is_none())
             {
                 return Err(err("a dynamic table requires a fenced refresh"));

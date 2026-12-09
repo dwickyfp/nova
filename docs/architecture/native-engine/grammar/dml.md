@@ -1,6 +1,6 @@
 # DML and transaction grammar
 
-Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation and
+Target grammar from [ADR-002](../ADR-002-lakespace-sql-dialect.md). Notation and
 lexical rules are in [README.md](README.md). Every write to a managed table
 commits one Iceberg v3 snapshot; row-level changes are written as deletion
 vectors.
@@ -48,7 +48,7 @@ What the engine serves today (`lakespace-sql` with `lakespace-gateway`):
     `LAKESPACE_NUMERIC_OUT_OF_RANGE`, and a `VARCHAR(n)` value longer than `n`
     characters with `LAKESPACE_VALUE_TOO_LONG`. Iceberg stores these columns as
     `int` and `string`; the declared type is kept by field ID in the table
-    property `nova.declared-types`, which `CREATE TABLE` sets and
+    property `lakespace.declared-types`, which `CREATE TABLE` sets and
     `ALTER TABLE` changes in the same commit as the schema (`ADD COLUMN`
     declares, `DROP COLUMN` and `SET DATA TYPE` remove the declaration, a
     rename keeps it). A property that does not parse refuses every write.

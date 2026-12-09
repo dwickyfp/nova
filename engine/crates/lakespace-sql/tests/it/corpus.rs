@@ -89,7 +89,7 @@ fn lakespace_outcome(sql: &str) -> String {
 }
 
 fn golden() -> String {
-    let mut out = String::from("id\tupstream\tdisplay\tast\tnova\n");
+    let mut out = String::from("id\tupstream\tdisplay\tast\tlakespace\n");
     for (id, sql) in corpus() {
         let (upstream, display, ast) = match Parser::parse_sql(&LakeSpaceDialect::new(), &sql) {
             Ok(stmts) => {

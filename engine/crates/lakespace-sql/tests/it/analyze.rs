@@ -7,7 +7,7 @@ use lakespace_sql::analyze::{Access, StatementAnalysis, analyze};
 
 fn one(sql: &str) -> StatementAnalysis {
     let parsed = LakeSpaceParser::new().parse_one(sql).unwrap();
-    analyze(&parsed.statement, "nova", "public")
+    analyze(&parsed.statement, "lakespace", "public")
 }
 
 fn effects(a: &StatementAnalysis) -> Vec<&'static str> {
@@ -85,8 +85,8 @@ fn queries_read_their_relations_not_their_ctes() {
     assert_eq!(
         objects(&a),
         [
-            o("relation", "nova.sales.orders", "read"),
-            o("relation", "nova.public.customers", "read"),
+            o("relation", "lakespace.sales.orders", "read"),
+            o("relation", "lakespace.public.customers", "read"),
         ]
     );
     assert_eq!(a.objects[1].written, "Customers");
@@ -105,8 +105,8 @@ fn a_change_after_with_is_that_change() {
     assert_eq!(
         objects(&a),
         [
-            o("table", "nova.public.orders", "write"),
-            o("relation", "nova.public.archive", "read"),
+            o("table", "lakespace.public.orders", "write"),
+            o("relation", "lakespace.public.archive", "read"),
         ]
     );
     assert_eq!(a.target, Some(0));
@@ -121,8 +121,8 @@ fn dml_effects_targets_and_parameters() {
     assert_eq!(
         objects(&insert),
         [
-            o("table", "nova.public.t", "write"),
-            o("relation", "nova.public.s", "read"),
+            o("table", "lakespace.public.t", "write"),
+            o("relation", "lakespace.public.s", "read"),
         ]
     );
     assert_eq!(insert.parameters.positional, 1);
@@ -139,7 +139,10 @@ fn dml_effects_targets_and_parameters() {
         ["reads_data", "writes_data", "updates_rows"]
     );
     assert_eq!(update.parameters.positional, 2);
-    assert_eq!(objects(&update), [o("table", "nova.public.t", "write")]);
+    assert_eq!(
+        objects(&update),
+        [o("table", "lakespace.public.t", "write")]
+    );
 
     let named = one("select * from identifier(:tbl) where a = ?");
     assert_eq!(named.parameters.named, ["tbl"]);
@@ -150,7 +153,10 @@ fn dml_effects_targets_and_parameters() {
 fn ddl_security_session_and_transaction_statements() {
     let drop = one("drop table sales.orders");
     assert_eq!(effects(&drop), ["changes_schema", "drops_objects"]);
-    assert_eq!(objects(&drop), [o("table", "nova.sales.orders", "drop")]);
+    assert_eq!(
+        objects(&drop),
+        [o("table", "lakespace.sales.orders", "drop")]
+    );
     assert!(!drop.allowed_in_transaction);
 
     let grant = one("grant select on table t to role r");
@@ -158,7 +164,7 @@ fn ddl_security_session_and_transaction_statements() {
     assert_eq!(
         objects(&grant),
         [
-            o("table", "nova.public.t", "grant"),
+            o("table", "lakespace.public.t", "grant"),
             o("role", "r", "grant")
         ]
     );
@@ -185,10 +191,10 @@ fn ddl_security_session_and_transaction_statements() {
 #[test]
 fn a_secret_property_is_flagged() {
     let a = one("create connection shared type = postgres \
-         endpoint = 'pg.internal:5432/sales' secret = 'aws://nova/sales-reader'");
+         endpoint = 'pg.internal:5432/sales' secret = 'aws://lakespace/sales-reader'");
     assert!(a.carries_secret);
     assert_eq!(objects(&a), [o("connection", "shared", "create")]);
-    assert!(!format!("{a:?}").contains("aws://nova/sales-reader"));
+    assert!(!format!("{a:?}").contains("aws://lakespace/sales-reader"));
     assert!(!one("select 1").carries_secret);
 }
 

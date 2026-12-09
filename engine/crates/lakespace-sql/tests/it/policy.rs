@@ -25,7 +25,7 @@ impl PolicyProvider for Rules {
         role: &str,
     ) -> lakespace_sql::error::Result<TablePolicy> {
         // The planner asks with the full name, whatever the query wrote.
-        if table.to_string() != "nova.public.emp" {
+        if table.to_string() != "lakespace.public.emp" {
             return Ok(TablePolicy::default());
         }
         match role {
@@ -153,7 +153,7 @@ fn policies_apply_wherever_the_table_is_read() {
         ["2|NULL"]
     );
     // A partial or full name is the same table under the same policy.
-    for name in ["public.emp", "nova.public.emp"] {
+    for name in ["public.emp", "lakespace.public.emp"] {
         assert_eq!(
             rows(
                 "analyst",
@@ -412,7 +412,10 @@ fn nsql_show_007_describe_session() {
         after.contains(&"TIMEZONE|Asia/Jakarta".to_string()),
         "{after:?}"
     );
-    assert!(after.contains(&"DATABASE|nova".to_string()), "{after:?}");
+    assert!(
+        after.contains(&"DATABASE|lakespace".to_string()),
+        "{after:?}"
+    );
     assert!(after.contains(&"SCHEMA|public".to_string()), "{after:?}");
 
     // No active role is shown as NULL, never as another role.
@@ -483,7 +486,7 @@ fn nsql_sess_006_explain_redacts_policy_expressions() {
         plan.iter()
             .filter(|r| r.starts_with("lakespace_policy|"))
             .collect::<Vec<_>>(),
-        ["lakespace_policy|the active role's access policy applies to nova.public.emp"]
+        ["lakespace_policy|the active role's access policy applies to lakespace.public.emp"]
     );
     // Same for EXPLAIN LOGICAL; a role without policy gets no policy row.
     assert_eq!(
@@ -772,7 +775,7 @@ async fn check_materialized_aggregate_access() {
     session.set_user("alice");
     session.set_role("builder");
     session.set_policy_provider(grants.clone());
-    let source = TableReference::full("nova", "public", "pay");
+    let source = TableReference::full("lakespace", "public", "pay");
     let field = |name: &str, ty, id: &str| {
         Field::new(name, ty, false).with_metadata([(
             datafusion::parquet::arrow::PARQUET_FIELD_ID_META_KEY.to_owned(),
@@ -786,11 +789,11 @@ async fn check_materialized_aggregate_access() {
     let digest = session
         .source_policy_digest(&source, &schema, false)
         .unwrap();
-    let zoned = TableReference::full("nova", "public", "zoned");
+    let zoned = TableReference::full("lakespace", "public", "zoned");
     let original_zone = session
         .source_policy_digest(&zoned, &schema, false)
         .unwrap();
-    let intermediate = TableReference::full("nova", "public", "intermediate");
+    let intermediate = TableReference::full("lakespace", "public", "intermediate");
     let result_schema = Arc::new(Schema::new(vec![field("total", DataType::Int32, "1")]));
     let intermediate_policy = session
         .source_policy_digest(&intermediate, &result_schema, true)
@@ -936,7 +939,7 @@ impl PolicyProvider for StoreOwned {
         table: &TableReference,
         _: &str,
     ) -> lakespace_sql::error::Result<TablePolicy> {
-        assert_eq!(table.to_string(), "nova.public.emp");
+        assert_eq!(table.to_string(), "lakespace.public.emp");
         Ok(TablePolicy {
             row_filter: None,
             column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
@@ -957,7 +960,7 @@ impl PolicyProvider for StoreOwned {
     }
 }
 
-/// `builder` owns `nova.public.emp` in the policy store; with `broken`,
+/// `builder` owns `lakespace.public.emp` in the policy store; with `broken`,
 /// every lookup fails.
 #[derive(Debug, Default)]
 struct StoreOwners {
@@ -975,7 +978,7 @@ impl OwnerLookup for StoreOwners {
                 "the policy store cannot be reached",
             ));
         }
-        let emp = Securable::Table(TableReference::full("nova", "public", "emp"));
+        let emp = Securable::Table(TableReference::full("lakespace", "public", "emp"));
         Ok((*object == emp).then(|| "builder".to_owned()))
     }
 }
@@ -1035,7 +1038,7 @@ fn the_owner_in_the_policy_store_reads_its_table_under_its_policies() {
     );
     assert_eq!(
         *owners.asked.lock().unwrap(),
-        ["table nova.public.emp".to_owned()]
+        ["table lakespace.public.emp".to_owned()]
     );
     // Through a subquery too.
     assert_eq!(
@@ -1143,7 +1146,7 @@ impl GrantLookup for OwnerUsage {
     ) -> lakespace_sql::error::Result<Option<bool>> {
         assert_eq!(
             (role, table.to_string().as_str()),
-            ("builder", "nova.public.emp")
+            ("builder", "lakespace.public.emp")
         );
         Ok(self.0)
     }
@@ -1205,7 +1208,7 @@ impl PolicyProvider for StoreGranted {
         table: &TableReference,
         _: &str,
     ) -> lakespace_sql::error::Result<TablePolicy> {
-        assert_eq!(table.to_string(), "nova.public.emp");
+        assert_eq!(table.to_string(), "lakespace.public.emp");
         Ok(TablePolicy {
             row_filter: None,
             column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
@@ -1226,7 +1229,7 @@ impl PolicyProvider for StoreGranted {
     }
 }
 
-/// `analyst` holds `SELECT` on `nova.public.emp` in the policy store; with
+/// `analyst` holds `SELECT` on `lakespace.public.emp` in the policy store; with
 /// `broken`, every lookup fails.
 #[derive(Debug, Default)]
 struct StoreSelects {
@@ -1252,7 +1255,7 @@ impl GrantLookup for StoreSelects {
                 "the policy store cannot be reached",
             ));
         }
-        let emp = Securable::Table(TableReference::full("nova", "public", "emp"));
+        let emp = Securable::Table(TableReference::full("lakespace", "public", "emp"));
         Ok(role == "analyst" && privilege == Privilege::Select && *object == emp)
     }
 }
@@ -1271,7 +1274,7 @@ fn a_select_granted_in_the_policy_store_reads_under_the_tables_policies() {
     );
     assert_eq!(
         *grants.asked.lock().unwrap(),
-        ["analyst SELECT table nova.public.emp".to_owned()]
+        ["analyst SELECT table lakespace.public.emp".to_owned()]
     );
     let refused = execute_with(provider.clone(), "stranger", q).unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied, "{refused}");
@@ -1349,7 +1352,7 @@ impl GrantLookup for InspectedGrants {
         privilege: Privilege,
         object: &Securable,
     ) -> lakespace_sql::error::Result<bool> {
-        let emp = Securable::Table(TableReference::full("nova", "public", "emp"));
+        let emp = Securable::Table(TableReference::full("lakespace", "public", "emp"));
         Ok(role == "analyst"
             && *object == emp
             && matches!(privilege, Privilege::Select | Privilege::Insert))

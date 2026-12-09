@@ -22,7 +22,7 @@ fi
 settings=()
 if [ -n "${LAKESPACE_MAVEN_MIRROR:-}" ]; then
   cat >"$tools/settings.xml" <<XML
-<settings><mirrors><mirror><id>nova-central-mirror</id><mirrorOf>central</mirrorOf>
+<settings><mirrors><mirror><id>lakespace-central-mirror</id><mirrorOf>central</mirrorOf>
 <url>$LAKESPACE_MAVEN_MIRROR</url></mirror></mirrors></settings>
 XML
   settings=(-s "$tools/settings.xml")

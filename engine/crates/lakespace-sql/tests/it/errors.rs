@@ -9,7 +9,7 @@ use lakespace_sql::{CommitOutcome, ErrorCode, LakeSpaceError, Position, Retry};
 /// the gateway.
 #[test]
 fn nsql_err_004_catalog_matches_adr_002() {
-    let adr = support::read_doc("ADR-002-nova-sql-dialect.md");
+    let adr = support::read_doc("ADR-002-lakespace-sql-dialect.md");
     let rows = support::table_rows(&adr, |c| c.starts_with("`LAKESPACE_"));
     assert_eq!(
         rows.len(),

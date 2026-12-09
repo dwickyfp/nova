@@ -1909,12 +1909,12 @@ fn analyze_statements_reports_errors_and_refuses_bad_requests() {
         );
 
         let secret = "create connection shared type = postgres \
-                      endpoint = 'pg.internal:5432/sales' secret = 'aws://nova/sales-reader'";
+                      endpoint = 'pg.internal:5432/sales' secret = 'aws://lakespace/sales-reader'";
         let a = analyze(&channel, &token, analysis_request(secret, false))
             .await
             .unwrap();
         assert_eq!(a["statements"][0]["carries_secret"], true);
-        assert!(!a.to_string().contains("aws://nova/sales-reader"));
+        assert!(!a.to_string().contains("aws://lakespace/sales-reader"));
 
         for body in [
             b"{}".to_vec(),

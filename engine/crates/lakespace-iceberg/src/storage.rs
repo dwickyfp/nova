@@ -718,7 +718,7 @@ mod tests {
     async fn vended_profiles_never_use_a_static_key() {
         let catalog = RestCatalogConfig {
             uri: "http://127.0.0.1:9/api/catalog".into(),
-            warehouse: "nova".into(),
+            warehouse: "lakespace".into(),
             credential: "id:secret-value".into(),
             scope: "PRINCIPAL_ROLE:ALL".into(),
         };

@@ -334,7 +334,7 @@ async fn orphan_sweep_deletes_only_unreferenced_files() {
     for d in &deleted {
         assert!(!refs_before.contains(d), "deleted a referenced file {d}");
         assert!(
-            !d.contains("/nova-txn-") || !d.contains(&inflight.intent.txn_id),
+            !d.contains("/lakespace-txn-") || !d.contains(&inflight.intent.txn_id),
             "{d}"
         );
     }

@@ -22,7 +22,7 @@ fn intent(txn_id: &str) -> Intent {
         state: TxnState::Open,
         base_snapshot_id: None,
         base_schema_id: 0,
-        write_prefix: format!("s3://lake/warehouse/writes/pg_store/data/nova-txn-{txn_id}"),
+        write_prefix: format!("s3://lake/warehouse/writes/pg_store/data/lakespace-txn-{txn_id}"),
         data_files: vec![],
         delete_files: vec![],
         change_json: None,

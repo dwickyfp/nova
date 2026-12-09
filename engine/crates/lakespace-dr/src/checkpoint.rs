@@ -1,4 +1,4 @@
-//! A quiesced checkpoint (NOVA_RECOVERY_PROTOCOL §3; DR-002).
+//! A quiesced checkpoint (recovery protocol §3; DR-002).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn catalog_names_written_into_sql_are_plain() {
-        assert!(plain("nova_lake-1").is_ok());
+        assert!(plain("lakespace_lake-1").is_ok());
         assert!(plain("x'; drop").is_err());
         assert!(plain("").is_err());
     }

@@ -57,7 +57,7 @@ dst_pg=$(POSTGRES_PASSWORD="$CATALOG_DB_ADMIN_PASSWORD" \
 ready "$dst_pg"
 replacement_id=$(psql_admin "$dst_pg" "$system_id")
 [[ $replacement_id =~ ^[0-9]+$ && $replacement_id != "$original_id" ]]
-[[ $(psql_admin "$dst_pg" "SELECT count(*) FROM pg_database WHERE datname LIKE 'nova_%'") == 0 ]]
+[[ $(psql_admin "$dst_pg" "SELECT count(*) FROM pg_database WHERE datname LIKE 'lakespace_%'") == 0 ]]
 [[ $(docker exec "$dst_pg" psql -XAt -U catalog_admin -d polaris -c \
     "SELECT count(*) FROM pg_tables WHERE schemaname='polaris_schema'") == 0 ]]
 

@@ -17,10 +17,11 @@ use iceberg::spec::{
 };
 use iceberg::table::Table;
 use iceberg::{Error, ErrorKind, Result, TableRequirement, TableUpdate};
+use lakespace_iceberg::legacy;
 use uuid::Uuid;
 
 /// Summary property that marks a snapshot as the commit of one LakeSpace transaction.
-pub const TXN_PROPERTY: &str = "nova.txn-id";
+pub const TXN_PROPERTY: &str = "lakespace.txn-id";
 /// Error prefix for changes that no longer apply to the current table.
 pub const CONFLICT: &str = "LAKESPACE_WRITE_CONFLICT";
 
@@ -131,7 +132,7 @@ pub struct Change {
 }
 
 /// Stable LakeSpace object ID of a managed refresh target.
-pub const DYNAMIC_OBJECT: &str = "nova.dynamic-table.object-id";
+pub const DYNAMIC_OBJECT: &str = "lakespace.dynamic-table.object-id";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WriteBase {
@@ -693,10 +694,7 @@ pub fn find_txn_snapshot(table: &Table, txn_id: &str) -> Option<i64> {
     let metadata = table.metadata();
     let mut cur = metadata.snapshot_for_ref(MAIN_BRANCH).cloned();
     while let Some(s) = cur {
-        if s.summary()
-            .additional_properties
-            .get(TXN_PROPERTY)
-            .map(String::as_str)
+        if legacy::get(&s.summary().additional_properties, TXN_PROPERTY).map(String::as_str)
             == Some(txn_id)
         {
             return Some(s.snapshot_id());

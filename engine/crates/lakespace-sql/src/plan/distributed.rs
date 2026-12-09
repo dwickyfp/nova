@@ -37,7 +37,7 @@ use prost::Message;
 use super::{context, datetime, flatten, object, sample, semantics, variant};
 
 /// Marks a function definition written by LakeSpace.
-const MAGIC: &[u8] = b"nova1";
+const MAGIC: &[u8] = b"lakespace1";
 
 /// Every LakeSpace function a plan can carry that has no parameters beyond its
 /// name. Built afresh for each lookup: a function with per-plan state

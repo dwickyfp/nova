@@ -39,7 +39,7 @@ use crate::objects::{BatchClaim, BatchState, Claimed, ObjectCatalog, StreamBatch
 
 /// The sink snapshot summary property that names the batches a consuming
 /// commit completes (comma-separated batch IDs).
-pub const MARKER: &str = "nova.stream-batches";
+pub const MARKER: &str = "lakespace.stream-batches";
 
 /// How long a claim holds its streams before another statement may take
 /// its statement to be gone. Longer than the longest statement the

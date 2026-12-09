@@ -35,8 +35,8 @@ use lakespace_sql::plan::streams::{
 };
 use lakespace_sql::plan::travel::TravelPoint;
 
-const EMP: &str = "nova.public.emp";
-const SINK: &str = "nova.public.sink";
+const EMP: &str = "lakespace.public.emp";
+const SINK: &str = "lakespace.public.sink";
 
 /// `owner` reads everything and may create, alter, drop, insert and
 /// delete; `analyst` may insert, and reads `emp` through a row filter and
@@ -619,8 +619,14 @@ fn a_stream_trigger_check_runs_show_streams_and_nothing_else() {
     let store = with_stream("");
     // The scheduler's check as the task's owner reads the same rows.
     assert_eq!(
-        run_as(&store, "owner", "show streams in schema nova.public", true).unwrap(),
-        ok(&store, "owner", "show streams in schema nova.public")
+        run_as(
+            &store,
+            "owner",
+            "show streams in schema lakespace.public",
+            true
+        )
+        .unwrap(),
+        ok(&store, "owner", "show streams in schema lakespace.public")
     );
     for sql in [
         "select name from emp",
@@ -657,16 +663,16 @@ fn creating_a_stream_records_its_source_mode_and_owner() {
         "create stream s2 on table emp at (snapshot => 1)",
     );
     let c = store.0.lock().unwrap();
-    let s = &c.streams["nova.public.s"];
+    let s = &c.streams["lakespace.public.s"];
     assert_eq!(s.new.source.to_string(), EMP);
     assert_eq!(s.new.mode, StreamMode::AppendOnly);
     assert!(s.new.initial_rows);
     assert_eq!(s.new.at, None);
     assert_eq!(s.new.owner_role.as_deref(), Some("owner"));
     assert_eq!(s.new.comment.as_deref(), Some("hires"));
-    assert_eq!(c.streams["nova.public.s2"].new.mode, StreamMode::All);
+    assert_eq!(c.streams["lakespace.public.s2"].new.mode, StreamMode::All);
     assert_eq!(
-        c.streams["nova.public.s2"].new.at,
+        c.streams["lakespace.public.s2"].new.at,
         Some(TravelPoint::Snapshot(1))
     );
 }
@@ -700,7 +706,7 @@ fn create_checks_privileges_names_and_properties() {
         "owner",
         "create or replace stream s on table emp mode = append_only",
     );
-    assert_eq!(store.offset("nova.public.s"), 3);
+    assert_eq!(store.offset("lakespace.public.s"), 3);
     assert_eq!(
         code(run(
             &store,
@@ -727,14 +733,14 @@ fn reading_a_stream_does_not_move_its_offset() {
     let first = ok(&store, "owner", EVENTS);
     assert_eq!(first.len(), 5, "{first:?}");
     assert_eq!(ok(&store, "owner", EVENTS), first);
-    assert_eq!(store.offset("nova.public.s"), 1);
+    assert_eq!(store.offset("lakespace.public.s"), 1);
     assert_eq!(store.reads(), 2);
     // A newer commit adds to what the next read returns.
     store.commit(vec![event("eng", "fay", 600, "INSERT")]);
     let third = ok(&store, "owner", EVENTS);
     assert_eq!(third.len(), 6, "{third:?}");
     assert_eq!(third[..5], first[..]);
-    assert_eq!(store.offset("nova.public.s"), 1);
+    assert_eq!(store.offset("lakespace.public.s"), 1);
 }
 
 /// NSQL-STRM-003: `MODE = ALL` reports an update as a delete and an insert,
@@ -868,7 +874,7 @@ fn a_stale_stream_fails_and_is_never_reset() {
     let store = with_stream("");
     store.0.lock().unwrap().oldest = 2;
     assert_eq!(code(run(&store, "owner", EVENTS)), ErrorCode::StreamStale);
-    assert_eq!(store.offset("nova.public.s"), 1);
+    assert_eq!(store.offset("lakespace.public.s"), 1);
     let show = ok(&store, "owner", "show streams");
     assert_eq!(show.len(), 1);
     assert!(show[0].contains("|STALE|true|"), "{show:?}");
@@ -895,19 +901,19 @@ fn show_and_describe_report_state_offset_and_lag() {
     assert_eq!(
         ok(&store, "owner", "show streams"),
         [
-            "hires|nova|public|nova.public.emp|APPEND_ONLY|false|ACTIVE|false|NULL|3|3|0|owner|NULL|NULL",
-            "s|nova|public|nova.public.emp|ALL|false|ACTIVE|false|NULL|1|3|2|owner|NULL|all changes",
+            "hires|lakespace|public|lakespace.public.emp|APPEND_ONLY|false|ACTIVE|false|NULL|3|3|0|owner|NULL|NULL",
+            "s|lakespace|public|lakespace.public.emp|ALL|false|ACTIVE|false|NULL|1|3|2|owner|NULL|all changes",
         ]
     );
     assert_eq!(ok(&store, "owner", "show streams like 'h%'").len(), 1);
     assert_eq!(
-        ok(&store, "owner", "show streams in database nova").len(),
+        ok(&store, "owner", "show streams in database lakespace").len(),
         2
     );
     // NSQL-SHOW-001: information_schema.streams holds the SHOW rows.
     assert_eq!(
         ok(&store, "owner", "select * from information_schema.streams"),
-        ok(&store, "owner", "show streams in database nova")
+        ok(&store, "owner", "show streams in database lakespace")
     );
     assert!(
         ok(
@@ -923,9 +929,9 @@ fn show_and_describe_report_state_offset_and_lag() {
         ok(&store, "owner", "describe stream hires"),
         [
             "name|hires|NULL|SYSTEM",
-            "database_name|nova|NULL|SYSTEM",
+            "database_name|lakespace|NULL|SYSTEM",
             "schema_name|public|NULL|SYSTEM",
-            "table_name|nova.public.emp|NULL|USER",
+            "table_name|lakespace.public.emp|NULL|USER",
             "mode|APPEND_ONLY|ALL|USER",
             "initial_rows|false|false|DEFAULT",
             "state|ACTIVE|NULL|SYSTEM",
@@ -960,7 +966,7 @@ fn alter_sets_only_the_comment_and_drop_removes_the_stream() {
     let store = with_stream("");
     ok(&store, "owner", "alter stream s set comment = 'feed'");
     assert_eq!(
-        store.0.lock().unwrap().streams["nova.public.s"]
+        store.0.lock().unwrap().streams["lakespace.public.s"]
             .new
             .comment
             .as_deref(),
@@ -968,7 +974,9 @@ fn alter_sets_only_the_comment_and_drop_removes_the_stream() {
     );
     ok(&store, "owner", "alter stream s unset comment");
     assert_eq!(
-        store.0.lock().unwrap().streams["nova.public.s"].new.comment,
+        store.0.lock().unwrap().streams["lakespace.public.s"]
+            .new
+            .comment,
         None
     );
     // NSQL-STRM-007 is the parser's: MODE is fixed at CREATE.
@@ -1031,7 +1039,7 @@ fn an_insert_that_reads_a_stream_consumes_the_range_it_read() {
         store.consumed(),
         [vec![("s1".to_owned(), Some(1), Some(3))]]
     );
-    assert_eq!(store.offset("nova.public.s"), 3);
+    assert_eq!(store.offset("lakespace.public.s"), 3);
     assert_eq!(ok(&store, "owner", EVENTS), Vec::<String>::new());
 
     // Under the source's policy: analyst copies the eng rows, masked. The
@@ -1049,7 +1057,7 @@ fn an_insert_that_reads_a_stream_consumes_the_range_it_read() {
         ["1"]
     );
     assert_eq!(store.sink()[3..], ["eng|fay|NULL"]);
-    assert_eq!(store.offset("nova.public.s"), 4);
+    assert_eq!(store.offset("lakespace.public.s"), 4);
     // A query that returns nothing still consumes its range.
     store.commit(vec![event("ops", "hal", 800, "INSERT")]);
     assert_eq!(
@@ -1060,7 +1068,7 @@ fn an_insert_that_reads_a_stream_consumes_the_range_it_read() {
         ),
         ["0"]
     );
-    assert_eq!(store.offset("nova.public.s"), 5);
+    assert_eq!(store.offset("lakespace.public.s"), 5);
     assert_eq!(store.sink().len(), 4);
 }
 
@@ -1081,7 +1089,7 @@ fn a_stream_read_twice_in_one_insert_is_one_range() {
         [vec![("s1".to_owned(), Some(1), Some(3))]]
     );
     assert_eq!(store.reads(), 1);
-    assert_eq!(store.offset("nova.public.s"), 3);
+    assert_eq!(store.offset("lakespace.public.s"), 3);
 }
 
 /// A consuming `INSERT` that fails moves no offset: a `NULL` in a
@@ -1116,7 +1124,7 @@ fn a_failed_consuming_insert_moves_no_offset() {
     );
     assert!(store.consumed().is_empty());
     assert!(store.sink().is_empty());
-    assert_eq!(store.offset("nova.public.s"), 1);
+    assert_eq!(store.offset("lakespace.public.s"), 1);
     assert_eq!(ok(&store, "owner", EVENTS).len(), 5);
 }
 
@@ -1196,7 +1204,7 @@ fn create_with_unbound_policy(store: &Arc<Store>, sql: &str) -> Result<Vec<Strin
             let policy = Arc::new(BindsOnOpen::default());
             let mut s = LakeSpaceSession::new();
             s.context()
-                .catalog("nova")
+                .catalog("lakespace")
                 .unwrap()
                 .register_schema("public", Arc::new(OpeningSchema(policy.clone())))
                 .unwrap();
@@ -1219,7 +1227,7 @@ fn a_stream_on_a_governed_table_not_yet_read_binds_its_policy() {
     create_with_unbound_policy(&store, "create stream s on table emp")
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        store.0.lock().unwrap().streams["nova.public.s"]
+        store.0.lock().unwrap().streams["lakespace.public.s"]
             .new
             .source
             .to_string(),

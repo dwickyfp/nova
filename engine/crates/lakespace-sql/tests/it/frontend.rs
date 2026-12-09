@@ -488,7 +488,7 @@ fn nsql_type_004_decimal_without_precision() {
 /// casts, returns `LAKESPACE_SYNONYM_NOT_ALLOWED` with the canonical name.
 #[test]
 fn nsql_type_012_rejected_type_spellings() {
-    let adr = support::read_doc("ADR-002-nova-sql-dialect.md");
+    let adr = support::read_doc("ADR-002-lakespace-sql-dialect.md");
     let start = adr
         .find("Rejected type spellings")
         .expect("ADR-002 §3 table");
@@ -1168,7 +1168,7 @@ fn nsql_err_005_statement_index() {
 /// `LAKESPACE_SYNONYM_NOT_ALLOWED` and names a canonical call of its row.
 #[test]
 fn nsql_fn_002_rejected_function_spellings() {
-    let adr = support::read_doc("ADR-002-nova-sql-dialect.md");
+    let adr = support::read_doc("ADR-002-lakespace-sql-dialect.md");
     let start = adr
         .find("The v1 canonical list.")
         .expect("ADR-002 §4 table");

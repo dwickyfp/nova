@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use iceberg::spec::TableMetadata;
 use lakespace_gateway::consume::MARKER;
+use lakespace_iceberg::legacy;
 use lakespace_iceberg_write::producer::TXN_PROPERTY;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -216,9 +217,8 @@ impl History {
                 return Err(fail("the table has a cycle in its snapshot ancestry"));
             }
             let props = &snapshot.summary().additional_properties;
-            if let Some(ids) = props.get(MARKER) {
-                let txn = props
-                    .get(TXN_PROPERTY)
+            if let Some(ids) = legacy::get(props, MARKER) {
+                let txn = legacy::get(props, TXN_PROPERTY)
                     .ok_or_else(|| fail("a stream sink marker has no transaction"))?;
                 for id in ids.split(',') {
                     let id = uuid::Uuid::parse_str(id)

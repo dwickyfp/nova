@@ -19,7 +19,7 @@ fn table(v: i32) -> Arc<MemTable> {
     Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
 }
 
-/// `nova.public.t` = 1, `sales.public.t` = 2, `sales.q1.t` = 3 and
+/// `lakespace.public.t` = 1, `sales.public.t` = 2, `sales.q1.t` = 3 and
 /// `sales.q1.only_q1` = 4.
 fn session() -> LakeSpaceSession {
     let s = LakeSpaceSession::new();
@@ -89,7 +89,7 @@ fn nsql_name_001_names_complete_from_use() {
         Ok("2".into())
     );
     assert_eq!(
-        run(&["use schema sales.q1", "select v from nova.public.t"]),
+        run(&["use schema sales.q1", "select v from lakespace.public.t"]),
         Ok("1".into())
     );
     assert_eq!(

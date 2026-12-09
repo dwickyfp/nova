@@ -16,6 +16,7 @@ pub mod expression;
 pub mod features;
 pub mod functions;
 pub mod joins;
+pub mod legacy;
 pub mod parser;
 pub mod plan;
 pub mod types;

@@ -12,7 +12,7 @@
   and the production topology, once the Rust engine replaces StarRocks.
 - Related:
   - [ADR-001](ADR-001-engine-strategy.md): engine strategy. This ADR decides ADR-001 Q5, Q6, Q7 and Q9.
-  - [ADR-002](ADR-002-nova-sql-dialect.md): LakeSpace SQL dialect. This ADR changes where ADR-002's policies are enforced.
+  - [ADR-002](ADR-002-lakespace-sql-dialect.md): LakeSpace SQL dialect. This ADR changes where ADR-002's policies are enforced.
 
 ## Decisions
 

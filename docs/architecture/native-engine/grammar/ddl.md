@@ -1,6 +1,6 @@
 # DDL, discovery and session grammar
 
-Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation,
+Target grammar from [ADR-002](../ADR-002-lakespace-sql-dialect.md). Notation,
 lexical rules, names and `property` are defined in [README.md](README.md).
 
 ## 1. Common object forms
@@ -172,7 +172,7 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
 - `SMALLINT` and `VARCHAR(n)` columns, also inside `ARRAY`, `MAP` and
   `STRUCT`, are stored as Iceberg `int` and `string`. `CREATE TABLE` and
   `ADD COLUMN` record the declared type by field ID in the table property
-  `nova.declared-types`, and every write checks it ([dml.md §1](dml.md)).
+  `lakespace.declared-types`, and every write checks it ([dml.md §1](dml.md)).
   `SET DATA TYPE INT` (or `VARCHAR`) widens such a column by removing its
   declaration; narrowing a column is `LAKESPACE_TYPE_MISMATCH`. Reads still
   return these columns as `INT` and `VARCHAR`.
@@ -218,8 +218,8 @@ column_change ::= SET DATA TYPE data_type      -- only Iceberg-safe promotions
   table without a snapshot. `OR REPLACE` with `AS query`, and a query
   that reads a stream, are `LAKESPACE_FEATURE_UNSUPPORTED`. Known limit: a
   gateway that stops between the staged create and the rename leaves the
-  staged table (`<name>_nova_creating_<id>`) in the schema, as an
-  interrupted `CREATE OR REPLACE TABLE` leaves `<name>_nova_replacing_<id>`;
+  staged table (`<name>_lakespace_creating_<id>`) in the schema, as an
+  interrupted `CREATE OR REPLACE TABLE` leaves `<name>_lakespace_replacing_<id>`;
   drop it with `DROP TABLE`.
 - `CREATE OR REPLACE TABLE` on an existing table makes a new, empty table
   from the definition, with a new object ID and a location of its own, and
@@ -307,7 +307,9 @@ Implemented now (NSQL-DDL-021):
 - `SECRET` is a reference in the form the control plane resolves storage
   and catalog connections with: `aws://<name>` (or `aws-sm://`,
   `secretsmanager://`, `aws_secrets_manager://`), an AWS Secrets Manager
-  ARN, or `nova://<connection>` for a credential entered through LakeSpace.
+  ARN, or `lakespace://<connection>` for a credential entered through
+  LakeSpace (connections created before rebrand R8c keep their earlier
+  scheme, which is still accepted).
   Anything else is `LAKESPACE_INVALID_PROPERTY`, and so is an `ENDPOINT` with user
   information or a query string; neither error repeats the value written.
   Connection DDL stores and returns the reference. An authorized PostgreSQL scan resolves it through the private control-plane broker.

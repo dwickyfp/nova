@@ -2,7 +2,7 @@
 
 - Date: 2026-11-30.
 - Decision record: [ADR-001](ADR-001-engine-strategy.md). Dialect:
-  [ADR-002](ADR-002-nova-sql-dialect.md).
+  [ADR-002](ADR-002-lakespace-sql-dialect.md).
 - Scope: steps S1 to S5 and the C1 exit gate as amended on 2026-11-30 (no
   StarRocks testing; focus on LakeSpace).
 

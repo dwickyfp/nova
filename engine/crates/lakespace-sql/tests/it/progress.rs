@@ -28,7 +28,10 @@ impl StatementObserver for Plans {
 /// temporary directory (removed when the guard drops). A file scan reports
 /// its output rows and bytes; an in-memory table reports neither.
 async fn session(rows: i64) -> (LakeSpaceSession, Arc<Plans>, Removed) {
-    let dir = std::env::temp_dir().join(format!("nova-progress-{}", uuid::Uuid::new_v4().simple()));
+    let dir = std::env::temp_dir().join(format!(
+        "lakespace-progress-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, false)]));
     let batch = RecordBatch::try_new(

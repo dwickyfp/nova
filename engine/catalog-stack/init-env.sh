@@ -23,7 +23,7 @@ if [ -f .env ]; then
   # A stack from before the realm setting keeps the realm it was created
   # with: Polaris cannot rename one.
   if ! grep -q '^LAKESPACE_POLARIS_REALM=' .env; then
-    echo 'LAKESPACE_POLARIS_REALM=nova' >> .env  # rebrand-r7c: keep
+    echo 'LAKESPACE_POLARIS_REALM=nova' >> .env  # rebrand-r7c: keep, rebrand-r8c: keep
     echo ".env exists; kept the stack's Polaris realm"
     kept=
   fi

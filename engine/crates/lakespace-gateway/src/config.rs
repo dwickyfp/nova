@@ -1186,11 +1186,11 @@ mod tests {
         format!(
             r#"{{
               "listen": "{listen}",
-              "tables": [{{"name": "nova.public.t", "parquet": "/x"}}],
+              "tables": [{{"name": "lakespace.public.t", "parquet": "/x"}}],
               "users": [{{"name": "alice", "salt": "00ff",
                           "password_sha256": "{h}",
                           "default_role": "analyst", "roles": ["analyst"]}}],
-              "roles": [{{"name": "analyst", "grants": [{{"table": "nova.public.t"}}]}}]
+              "roles": [{{"name": "analyst", "grants": [{{"table": "lakespace.public.t"}}]}}]
               {extra}
             }}"#,
             h = "ab".repeat(32)
@@ -1217,7 +1217,7 @@ mod tests {
         assert!(e.contains("unknown field"), "{e}");
         let c = config("127.0.0.1:0", "");
         for (from, to) in [
-            ("nova.public.t\", \"parquet", "t\", \"parquet"),
+            ("lakespace.public.t\", \"parquet", "t\", \"parquet"),
             ("\"roles\": [\"analyst\"]", "\"roles\": [\"admin\"]"),
             (
                 "\"default_role\": \"analyst\"",
@@ -1239,17 +1239,22 @@ mod tests {
     fn create_model_is_held_on_a_served_schema() {
         let with = |on: &str| {
             GatewayConfig::parse(&config("127.0.0.1:0", "").replacen(
-                r#""grants": [{"table": "nova.public.t"}]"#,
+                r#""grants": [{"table": "lakespace.public.t"}]"#,
                 &format!(
-                    r#""grants": [{{"table": "nova.public.t"}}],
+                    r#""grants": [{{"table": "lakespace.public.t"}}],
                        "privileges": [{{"privilege": "create model", "on": "{on}"}}]"#
                 ),
                 1,
             ))
         };
-        let c = with("nova.public").unwrap();
+        let c = with("lakespace.public").unwrap();
         assert_eq!(c.roles[0].privileges[0].privilege, "create model");
-        for bad in ["nova", "nova.public.t", "nova.other", "elsewhere.public"] {
+        for bad in [
+            "lakespace",
+            "lakespace.public.t",
+            "lakespace.other",
+            "elsewhere.public",
+        ] {
             let e = with(bad).err().unwrap();
             assert!(e.contains("not on"), "{bad}: {e}");
         }
@@ -1668,9 +1673,9 @@ mod tests {
         let ddl = r#", "ddl_credential": "wid:wsecret", "engine_db": "host=db password=p""#;
         let with_privileges = |c: String, privileges: &str| {
             c.replacen(
-                r#""grants": [{"table": "nova.public.t"}]"#,
+                r#""grants": [{"table": "lakespace.public.t"}]"#,
                 &format!(
-                    r#""grants": [{{"table": "nova.public.t"}}, {{"table": "lake.sales.later"}}],
+                    r#""grants": [{{"table": "lakespace.public.t"}}, {{"table": "lake.sales.later"}}],
                        "privileges": [{privileges}]"#
                 ),
                 1,
@@ -1793,19 +1798,19 @@ mod tests {
             ),
             (
                 ok.replacen(
-                    r#""name": "nova.public.t""#,
+                    r#""name": "lakespace.public.t""#,
                     r#""name": "lake.public.t""#,
                     1,
                 )
                 .replacen(
-                    r#"{"table": "nova.public.t"}"#,
+                    r#"{"table": "lakespace.public.t"}"#,
                     r#"{"table": "lake.public.t"}"#,
                     1,
                 ),
                 "an iceberg catalog serves",
             ),
             (
-                ok.replacen(r#""on": "lake.sales"}"#, r#""on": "nova.public"}"#, 1),
+                ok.replacen(r#""on": "lake.sales"}"#, r#""on": "lakespace.public"}"#, 1),
                 "not on",
             ),
             (

@@ -20,7 +20,7 @@ use lakespace_iceberg_write::rest::{CommitOutcome, CommitPort};
 use lakespace_testkit::test_stack::TestStack;
 use lakespace_testkit::write_support::*;
 
-const REJECTED: &str = "nova-test-rejected-token";
+const REJECTED: &str = "lakespace-test-rejected-token";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the Polaris + MinIO test stack (LAKESPACE_ENGINE_TEST_STACK_ENV)"]
@@ -46,7 +46,7 @@ async fn a_rejected_token_is_replaced_and_the_request_sent_once_more() {
             &ident,
             vec![],
             vec![TableUpdate::SetProperties {
-                updates: HashMap::from([("nova.test.token".to_string(), "1".to_string())]),
+                updates: HashMap::from([("lakespace.test.token".to_string(), "1".to_string())]),
             }],
         )
         .await
@@ -54,7 +54,7 @@ async fn a_rejected_token_is_replaced_and_the_request_sent_once_more() {
     assert_eq!(outcome, CommitOutcome::Committed);
     let t = c.load(&ident).await.unwrap();
     assert_eq!(
-        t.metadata().properties().get("nova.test.token"),
+        t.metadata().properties().get("lakespace.test.token"),
         Some(&"1".to_string())
     );
 

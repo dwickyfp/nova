@@ -14,7 +14,7 @@ use tonic::Status;
 use tonic_types::{ErrorDetails, StatusExt};
 
 /// The domain of every LakeSpace error detail.
-pub const DOMAIN: &str = "nova";
+pub const DOMAIN: &str = "lakespace";
 
 /// The Spark exception class a client raises for `code`.
 pub fn exception_class(code: ErrorCode) -> &'static str {

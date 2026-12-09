@@ -3,7 +3,7 @@
 - Status: accepted for Q1, Q2, Q4 (direction), Q10, Q12, Q13 and Q14. Q5, Q6,
   Q7 and Q9 are decided in [ADR-003](ADR-003-access-protocol-platform.md). Q3,
   Q8 and Q11 are open. The Q4 dialect details are in
-  [ADR-002](ADR-002-nova-sql-dialect.md).
+  [ADR-002](ADR-002-lakespace-sql-dialect.md).
   No StarRocks testing is done for the engine change (owner, 2026-11-30): the
   StarRocks baseline is not run and verification item V1 is dropped. Phase C1
   (steps S1 to S5 below) is in progress; nothing in this ADR changes product

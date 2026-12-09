@@ -465,7 +465,7 @@ fn gateway_errors_are_classified_by_error_code_and_commit_outcome() {
         classify(status(
             Code::InvalidArgument,
             &[
-                ("lakespace-code", "NOVA_INTERNAL"),
+                ("lakespace-code", "LAKESPACE_INTERNAL"),
                 ("lakespace-commit-outcome", "committed")
             ]
         )),

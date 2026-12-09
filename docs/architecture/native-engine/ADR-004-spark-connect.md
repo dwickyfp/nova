@@ -8,7 +8,7 @@
   what it promises about DataFrame semantics, and how it stays compatible
   with the client.
 - Related:
-  - [ADR-002](ADR-002-nova-sql-dialect.md): the LakeSpace SQL dialect, which
+  - [ADR-002](ADR-002-lakespace-sql-dialect.md): the LakeSpace SQL dialect, which
     `spark.sql()` uses.
   - [ADR-003](ADR-003-access-protocol-platform.md): the gateway, identity
     assertion and policy engine Spark Connect runs on.

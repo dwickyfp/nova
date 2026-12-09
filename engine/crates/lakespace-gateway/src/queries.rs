@@ -248,7 +248,7 @@ impl QueryLog {
             .map_err(|_| unavailable())?;
         // Starts of one name take turns; each fences what came before it.
         tx.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended('nova-gateway-instance:' || $1, 0))",
+            "SELECT pg_advisory_xact_lock(hashtextextended('lakespace-gateway-instance:' || $1, 0))",
             &[&name],
         )
         .await

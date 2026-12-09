@@ -1,6 +1,6 @@
 # Table maintenance grammar
 
-Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Decision Q8:
+Target grammar from [ADR-002](../ADR-002-lakespace-sql-dialect.md). Decision Q8:
 maintenance is an action on `ALTER TABLE`, following the common object form,
 not a separate top-level verb. The illustrative `OPTIMIZE TABLE t` form in
 the source spec (Master spec §3.4) is replaced by this grammar.

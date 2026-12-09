@@ -1,7 +1,7 @@
 # LakeSpace SQL grammar
 
 This folder holds the normative grammar for the LakeSpace SQL dialect decided in
-[ADR-002](../ADR-002-nova-sql-dialect.md). It is a **target**: no parser in the
+[ADR-002](../ADR-002-lakespace-sql-dialect.md). It is a **target**: no parser in the
 product path implements it yet, and today's StarRocks dialect stays the only
 product dialect until the cutover in [ADR-001](../ADR-001-engine-strategy.md)
 is approved.

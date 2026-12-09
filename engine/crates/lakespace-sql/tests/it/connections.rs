@@ -155,7 +155,7 @@ async fn rows(s: &mut LakeSpaceSession, sql: &str) -> Result<Vec<Vec<String>>> {
 }
 
 const SHARED: &str = "create connection shared type = postgres \
-    endpoint = 'pg.internal:5432/sales' secret = 'aws://nova/sales-reader' \
+    endpoint = 'pg.internal:5432/sales' secret = 'aws://lakespace/sales-reader' \
     comment = 'sales replica'";
 
 /// NSQL-DDL-021: the connection keeps the reference; `DESCRIBE` and `SHOW`
@@ -178,7 +178,7 @@ async fn nsql_ddl_021_a_connection_keeps_only_its_secret_reference() {
             ["name", "shared", "NULL", "SYSTEM"],
             ["type", "POSTGRES", "NULL", "USER"],
             ["endpoint", "pg.internal:5432/sales", "NULL", "USER"],
-            ["secret", "aws://nova/sales-reader", "NULL", "USER"],
+            ["secret", "aws://lakespace/sales-reader", "NULL", "USER"],
             ["owner_role", "admin", "NULL", "SYSTEM"],
             ["created_at", "NULL", "NULL", "SYSTEM"],
             ["comment", "sales replica", "NULL", "USER"],
@@ -202,7 +202,7 @@ async fn nsql_ddl_021_a_connection_keeps_only_its_secret_reference() {
             "shared",
             "POSTGRES",
             "pg.internal:5432/sales",
-            "aws://nova/sales-reader"
+            "aws://lakespace/sales-reader"
         ]
     );
     let mut stranger = session("stranger", &store);
@@ -233,7 +233,7 @@ async fn nsql_ddl_021_a_connection_keeps_only_its_secret_reference() {
     assert_eq!(e.code, ErrorCode::PermissionDenied);
     rows(
         &mut admin,
-        "alter connection shared set secret = 'nova://shared' comment = 'rotated'",
+        "alter connection shared set secret = 'lakespace://shared' comment = 'rotated'",
     )
     .await
     .unwrap();
@@ -242,7 +242,7 @@ async fn nsql_ddl_021_a_connection_keeps_only_its_secret_reference() {
         .unwrap();
     assert_eq!(
         (shown[0][3].as_str(), shown[0][6].as_str()),
-        ("nova://shared", "rotated")
+        ("lakespace://shared", "rotated")
     );
     rows(&mut admin, "alter connection shared unset comment")
         .await
@@ -310,20 +310,20 @@ async fn a_credential_is_never_stored_or_repeated() {
             "pg.internal:5432/sales",
         ),
         ("aws://", "pg.internal:5432/sales"),
-        ("nova://bad name", "pg.internal:5432/sales"),
+        ("lakespace://bad name", "pg.internal:5432/sales"),
         (
             "arn:aws:secretsmanager:us-east-1:12:secret:x",
             "pg.internal:5432/sales",
         ),
         (
-            "aws://nova/s3",
+            "aws://lakespace/s3",
             "postgres://sales:hunter2-secret@pg.internal:5432/sales",
         ),
         (
-            "aws://nova/s3",
+            "aws://lakespace/s3",
             "pg.internal:5432/sales?password=hunter2-secret",
         ),
-        ("aws://nova/s3", "pg internal hunter2-secret"),
+        ("aws://lakespace/s3", "pg internal hunter2-secret"),
     ] {
         let sql = format!(
             "create connection c type = postgres endpoint = '{address}' secret = '{secret}'"
@@ -357,12 +357,12 @@ async fn a_credential_is_never_stored_or_repeated() {
 
     // The forms the control plane resolves.
     for good in [
-        "aws://nova/s3",
+        "aws://lakespace/s3",
         "aws-sm://prod/reader",
         "secretsmanager://prod/reader",
         "aws_secrets_manager://prod/reader",
-        "nova://sales_replica",
-        "arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/s3-AbCdEf",
+        "lakespace://sales_replica",
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:lakespace/s3-AbCdEf",
         "arn:aws-us-gov:secretsmanager:us-gov-west-1:123456789012:secret:x",
     ] {
         assert_eq!(secret_reference(good).unwrap(), good);
@@ -383,12 +383,12 @@ async fn a_connection_has_a_one_part_name() {
     let mut admin = session("admin", &store);
     let e = rows(
         &mut admin,
-        "create connection nova.public.c type = s3 endpoint = 's3://b' secret = 'aws://x'",
+        "create connection lakespace.public.c type = s3 endpoint = 's3://b' secret = 'aws://x'",
     )
     .await
     .unwrap_err();
     assert_eq!(e.code, ErrorCode::SyntaxError);
-    let e = rows(&mut admin, "show connections in schema nova.public")
+    let e = rows(&mut admin, "show connections in schema lakespace.public")
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::SyntaxError);

@@ -9,10 +9,10 @@ use datafusion::error::{DataFusionError, Result};
 use prost::Message;
 use sha2::{Digest, Sha256};
 
-/// Prefix of every LakeSpace codec payload. The first byte (0x4E, wire type 6) can
+/// Prefix of every LakeSpace codec payload. The first byte (0x4C, wire type 4) can
 /// never start a valid protobuf message, so LakeSpace payloads cannot be confused
 /// with Ballista or DataFusion codec payloads.
-pub const MAGIC: &[u8; 8] = b"NOVAICE\x01";
+pub const MAGIC: &[u8; 14] = b"LAKESPACE-ICE\x01";
 
 /// Current scan descriptor version. Bump on any incompatible change.
 pub const SCAN_DESCRIPTOR_VERSION: u32 = 2;

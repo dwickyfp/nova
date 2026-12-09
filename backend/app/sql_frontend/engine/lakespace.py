@@ -795,8 +795,8 @@ class LakeSpaceCatalogProvider:
                     raise ValueError
                 revision = view_revision
             else:
-                physical_id = str(uuid.UUID(metadata[b"nova.table_uuid"].decode("ascii")))
-                revision = int(metadata[b"nova.schema_id"])
+                physical_id = str(uuid.UUID(metadata[b"lakespace.table_uuid"].decode("ascii")))
+                revision = int(metadata[b"lakespace.schema_id"])
                 if revision < 0:
                     raise ValueError
         except (ValueError, KeyError):

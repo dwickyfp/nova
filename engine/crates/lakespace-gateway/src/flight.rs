@@ -1876,8 +1876,8 @@ pub(crate) fn listing_schema(
     columns: &SchemaRef,
 ) -> SchemaRef {
     use sha2::{Digest, Sha256};
-    const UUID: &str = "nova.table_uuid";
-    const VERSION: &str = "nova.schema_id";
+    const UUID: &str = "lakespace.table_uuid";
+    const VERSION: &str = "lakespace.schema_id";
     let mut metadata = columns.metadata().clone();
     metadata.remove("lakespace.lineage_endpoint");
     metadata.remove(UUID);

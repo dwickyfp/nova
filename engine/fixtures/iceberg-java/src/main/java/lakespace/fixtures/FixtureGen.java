@@ -89,7 +89,7 @@ public final class FixtureGen {
    */
   static final String CANARY_KEY = "s3.secret-access-key";
 
-  static final String CANARY = "nova-canary-" + UUID.randomUUID();
+  static final String CANARY = "lakespace-canary-" + UUID.randomUUID();
 
   private static final OffsetDateTime EPOCH = OffsetDateTime.of(1970, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
   private static final LocalDateTime EPOCH_LOCAL = LocalDateTime.of(1970, 1, 1, 0, 0);
@@ -108,7 +108,7 @@ public final class FixtureGen {
       this.ns = "fixtures";
     } else {
       this.catalog = new HadoopCatalog(new Configuration(), out.resolve("warehouse").toUri().toString());
-      this.ns = "nova";
+      this.ns = "lakespace";
     }
   }
 
@@ -118,7 +118,7 @@ public final class FixtureGen {
    */
   static org.apache.iceberg.rest.RESTCatalog polarisCatalog() {
     Map<String, String> p = new TreeMap<>();
-    String catalog = envOr("LAKESPACE_TEST_CATALOG", "nova_test");
+    String catalog = envOr("LAKESPACE_TEST_CATALOG", "lakespace_test");
     p.put("uri", envOr("LAKESPACE_TEST_POLARIS_URI", "http://127.0.0.1:28191/api/catalog"));
     p.put("warehouse", catalog);
     p.put("credential", "root:" + env("POLARIS_ROOT_SECRET"));

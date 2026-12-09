@@ -24,7 +24,7 @@ use lakespace_sql::plan::sql_functions::{
 };
 use lakespace_sql::plan::{LakeSpaceSession, Output};
 
-/// `maker` may create functions in `nova.public`; `caller` holds `USAGE`
+/// `maker` may create functions in `lakespace.public`; `caller` holds `USAGE`
 /// on `add_one`; `stranger` holds nothing.
 #[derive(Debug)]
 struct Grants;
@@ -45,7 +45,7 @@ impl PolicyProvider for Grants {
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         Ok(match (role, privilege, object) {
             ("maker", Privilege::CreateFunction, Securable::Schema { database, schema }) => {
-                database == "nova" && schema == "public"
+                database == "lakespace" && schema == "public"
             }
             ("caller", Privilege::Usage, Securable::Function(f)) => f.table() == "add_one",
             _ => false,
@@ -256,7 +256,7 @@ async fn calls() {
     let mut s = session("maker", &store);
     s.execute(ADD_ONE).await.unwrap();
     assert_eq!(one(&mut s, "select add_one(41)").await, "42");
-    assert_eq!(one(&mut s, "select nova.public.add_one(1)").await, "2");
+    assert_eq!(one(&mut s, "select lakespace.public.add_one(1)").await, "2");
     assert_eq!(one(&mut s, "select public.add_one(add_one(1))").await, "3");
     assert_eq!(
         one(&mut s, "select sum(add_one(v)) from t where v < 3").await,
@@ -426,7 +426,7 @@ async fn governed() {
         shown[0][..8],
         [
             "add_one",
-            "nova",
+            "lakespace",
             "public",
             "(x BIGINT)",
             "BIGINT",
@@ -531,7 +531,7 @@ async fn counted() {
     let calls = plans.0.lock().unwrap().last().unwrap().function_calls();
     assert_eq!(
         calls,
-        Some(BTreeMap::from([("nova.public.add_one".to_owned(), 4)]))
+        Some(BTreeMap::from([("lakespace.public.add_one".to_owned(), 4)]))
     );
 }
 

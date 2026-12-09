@@ -94,7 +94,7 @@ fn the_analysis_says_what_a_call_changes() {
     let parsed = |sql: &str| LakeSpaceParser::new().parse_one(sql).unwrap().statement;
     let create = analyze(
         &parsed("CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML('a.b', 'y')"),
-        "nova",
+        "lakespace",
         "public",
     );
     assert_eq!(create.kind, "call");
@@ -102,13 +102,13 @@ fn the_analysis_says_what_a_call_changes() {
     assert!(create.effects.mutates());
     let check = analyze(
         &parsed("CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML('a.b', 'y', TRUE)"),
-        "nova",
+        "lakespace",
         "public",
     );
     assert!(!check.effects.mutates());
     let read = analyze(
         &parsed("CALL SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW('a.b.c')"),
-        "nova",
+        "lakespace",
         "public",
     );
     assert!(!read.effects.mutates());

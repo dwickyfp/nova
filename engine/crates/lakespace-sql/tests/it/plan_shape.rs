@@ -190,7 +190,7 @@ fn nsql_val_007_time_travel_scans_the_snapshot_of_its_point() {
         let scans = scans(&plan);
         assert_eq!(scans.len(), 1, "{sql}: {plan}");
         // The scan reads that point's provider, under the table's own name.
-        assert_eq!(scans[0].0, "nova.public.t", "{sql}");
+        assert_eq!(scans[0].0, "lakespace.public.t", "{sql}");
         assert!(Arc::ptr_eq(&scans[0].1, &served[0].2), "{sql}: {plan}");
     }
 
@@ -244,7 +244,7 @@ fn nsql_val_007_changes_scan_the_changes_of_its_range() {
         let scans = scans(&plan);
         assert_eq!(scans.len(), 1, "{sql}: {plan}");
         // The scan reads the range's changes, under the table's own name.
-        assert_eq!(scans[0].0, "nova.public.t", "{sql}");
+        assert_eq!(scans[0].0, "lakespace.public.t", "{sql}");
         assert!(Arc::ptr_eq(&scans[0].1, &served[0].3), "{sql}: {plan}");
     }
 }

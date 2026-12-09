@@ -24,8 +24,8 @@ use lakespace_sql::plan::ddl::{
 use lakespace_sql::plan::internal::InternalDatabases;
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
-/// `builder` may create databases and schemas in `nova`, drop
-/// `nova.staging` and use the empty database `lake` and the internal
+/// `builder` may create databases and schemas in `lakespace`, drop
+/// `lakespace.staging` and use the empty database `lake` and the internal
 /// database `sales` when it is made; `reader` holds no DDL
 /// privilege. Every role reads
 /// every table.
@@ -47,15 +47,15 @@ impl PolicyProvider for Grants {
 
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         let staging = Securable::Schema {
-            database: "nova".into(),
+            database: "lakespace".into(),
             schema: "staging".into(),
         };
         let public = Securable::Schema {
-            database: "nova".into(),
+            database: "lakespace".into(),
             schema: "public".into(),
         };
         Ok(match (role, privilege) {
-            ("builder", Privilege::Create) => object == &Securable::Database("nova".into()),
+            ("builder", Privilege::Create) => object == &Securable::Database("lakespace".into()),
             ("builder", Privilege::Drop) => object == &staging || object == &public,
             ("builder", Privilege::Usage) => {
                 object == &Securable::Database("lake".into())
@@ -67,7 +67,7 @@ impl PolicyProvider for Grants {
     }
 }
 
-/// Records what reaches it. `nova.staging` exists; `nova.public` has a
+/// Records what reaches it. `lakespace.staging` exists; `lakespace.public` has a
 /// record owned by `builder`.
 #[derive(Debug, Default)]
 struct Recorder {
@@ -120,7 +120,7 @@ impl TableDdl for Recorder {
     }
 
     async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
-        if database != "nova" {
+        if database != "lakespace" {
             return Ok(vec![]); // `lake` is empty
         }
         Ok(vec![
@@ -202,11 +202,11 @@ fn create_schema_needs_create_on_its_database() {
         comment: Some("sales data".into()),
         retention_days: Some(7),
     };
-    assert_eq!(calls, [format!("create nova.sales {expected:?}")]);
+    assert_eq!(calls, [format!("create lakespace.sales {expected:?}")]);
     // Two parts name the database.
-    let (out, _, calls) = run("builder", "create schema nova.raw");
+    let (out, _, calls) = run("builder", "create schema lakespace.raw");
     out.unwrap();
-    assert!(calls[0].starts_with("create nova.raw "), "{calls:?}");
+    assert!(calls[0].starts_with("create lakespace.raw "), "{calls:?}");
     // A role without CREATE on the database changes nothing.
     let (out, _, calls) = run("reader", "create schema sales");
     assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
@@ -229,13 +229,13 @@ fn if_not_exists_on_an_existing_schema_is_a_notice() {
 fn drop_schema_needs_drop_on_the_schema_and_keeps_public() {
     let (out, _, calls) = run("builder", "drop schema staging");
     out.unwrap();
-    assert_eq!(calls, ["drop nova.staging"]);
+    assert_eq!(calls, ["drop lakespace.staging"]);
     let (out, _, calls) = run("builder", "drop schema staging restrict");
     out.unwrap();
-    assert_eq!(calls, ["drop nova.staging"]);
-    let (out, _, calls) = run("builder", "drop schema nova.staging cascade");
+    assert_eq!(calls, ["drop lakespace.staging"]);
+    let (out, _, calls) = run("builder", "drop schema lakespace.staging cascade");
     out.unwrap();
-    assert_eq!(calls, ["drop nova.staging cascade"]);
+    assert_eq!(calls, ["drop lakespace.staging cascade"]);
     let (out, _, calls) = run("reader", "drop schema staging");
     assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
     assert!(calls.is_empty());
@@ -247,7 +247,7 @@ fn drop_schema_needs_drop_on_the_schema_and_keeps_public() {
     assert!(calls.is_empty());
     // IF EXISTS on a schema that does not exist drops nothing for a role
     // that uses the database, and the hook is not asked.
-    let (out, notice, calls) = run("builder", "drop schema if exists nova.staging_old");
+    let (out, notice, calls) = run("builder", "drop schema if exists lakespace.staging_old");
     out.unwrap();
     assert!(notice.unwrap().contains("does not exist"));
     assert!(calls.is_empty());
@@ -424,7 +424,7 @@ fn create_database_makes_an_internal_database_for_the_active_role() {
 #[test]
 fn create_database_refuses_taken_names_and_unserved_forms() {
     for (sql, expected) in [
-        ("create database nova", ErrorCode::ObjectExists),
+        ("create database lakespace", ErrorCode::ObjectExists),
         ("create database lake", ErrorCode::ObjectExists),
         ("create database taken", ErrorCode::ObjectExists),
         ("create database a.b", ErrorCode::SyntaxError),
@@ -439,7 +439,7 @@ fn create_database_refuses_taken_names_and_unserved_forms() {
         assert!(made.is_empty(), "{sql}");
     }
     for sql in [
-        "create database if not exists nova",
+        "create database if not exists lakespace",
         "create database if not exists taken",
     ] {
         let (out, notice, made, _) = run_internal("builder", sql);
@@ -536,8 +536,8 @@ fn show_databases_lists_the_empty_databases_a_role_may_use() {
             })
             .collect()
     };
-    assert_eq!(names("builder"), ["lake", "nova"]);
-    assert_eq!(names("reader"), ["nova"]);
+    assert_eq!(names("builder"), ["lake", "lakespace"]);
+    assert_eq!(names("reader"), ["lakespace"]);
 }
 
 /// `SHOW SCHEMAS` lists a recorded schema without tables (a new one) to the

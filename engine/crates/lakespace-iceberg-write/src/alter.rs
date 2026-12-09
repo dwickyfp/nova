@@ -30,6 +30,7 @@ use iceberg::spec::{
 };
 use iceberg::table::Table;
 use iceberg::{Error, ErrorKind, Result, TableIdent, TableRequirement, TableUpdate};
+use lakespace_iceberg::legacy;
 
 use crate::intent::GATE_BUSY;
 use crate::rest::CommitOutcome;
@@ -390,20 +391,20 @@ pub async fn alter_schema(
             ],
         };
         // Declared types change in the same commit as the schema.
-        if md.properties().get(DECLARED_TYPES) != declared.as_ref() {
+        if legacy::get(md.properties(), DECLARED_TYPES) != declared.as_ref() {
             updates.push(match &declared {
                 Some(value) => TableUpdate::SetProperties {
                     updates: [(DECLARED_TYPES.to_string(), value.clone())].into(),
                 },
                 None => TableUpdate::RemoveProperties {
-                    removals: vec![DECLARED_TYPES.to_string()],
+                    removals: legacy::removals(DECLARED_TYPES),
                 },
             });
         }
         let landed = |t: &Table| {
             let s = t.metadata().current_schema();
             (same_schema(s, &target)
-                && t.metadata().properties().get(DECLARED_TYPES) == declared.as_ref())
+                && legacy::get(t.metadata().properties(), DECLARED_TYPES) == declared.as_ref())
             .then_some(s.schema_id())
         };
         send(c, &ident, table, requirements, updates, landed).await

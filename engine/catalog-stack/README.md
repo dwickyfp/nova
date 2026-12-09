@@ -37,7 +37,7 @@ A new `.env` names the realm and the catalog `lakespace` and the bucket
 `lakespace-lake`. A stack created before keeps its realm, catalog and bucket,
 since Polaris renames neither a realm nor a catalog: `init-env.sh` adds the
 earlier realm to an existing `.env` that lacks the setting. The engine
-principals had the `nova_` prefix before; `bootstrap.sh` grants the current
+principals had another prefix before rebrand R7c; `bootstrap.sh` grants the current
 ones every catalog role the earlier ones held, in every catalog, then
 removes the earlier principals and their lines in `principals.env`.
 

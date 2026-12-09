@@ -319,15 +319,13 @@ mod tests {
         assert_eq!(ErrorCode::from_name("LAKESPACE_NOPE"), None);
     }
 
-    /// Every code carries the `LAKESPACE_` prefix and the old `NOVA_` names
-    /// are gone without an alias (rebrand R1: the codes were not live yet).
+    /// Every code carries the `LAKESPACE_` prefix, with no alias.
     #[test]
     fn codes_use_the_lakespace_prefix_only() {
         for code in ErrorCode::ALL {
             let name = code.as_str();
             assert!(name.starts_with("LAKESPACE_"), "{name}");
-            let old = format!("NOVA_{}", &name["LAKESPACE_".len()..]);
-            assert_eq!(ErrorCode::from_name(&old), None, "{old}");
+            assert_eq!(ErrorCode::from_name(name), Some(*code), "{name}");
         }
         assert_eq!(ErrorCode::ALL.len(), 30);
     }

@@ -65,7 +65,7 @@ fn customers(ids: &[i64]) -> RecordBatch {
     RecordBatch::try_new(Arc::new(schema), columns).unwrap()
 }
 
-/// `sales_owner` may create tables, views and tasks in `nova.sales`;
+/// `sales_owner` may create tables, views and tasks in `lakespace.sales`;
 /// nothing else.
 #[derive(Debug)]
 struct Owner;
@@ -88,7 +88,7 @@ impl PolicyProvider for Owner {
             && matches!(privilege, Privilege::Create | Privilege::CreateTask)
             && *object
                 == Securable::Schema {
-                    database: "nova".into(),
+                    database: "lakespace".into(),
                     schema: "sales".into(),
                 })
     }
@@ -118,7 +118,7 @@ impl LocalDdl {
 
     /// The object ID of a table or view, by full name.
     fn id_of(&self, name: &TableReference) -> Option<String> {
-        if name.catalog() == Some("nova")
+        if name.catalog() == Some("lakespace")
             && name.schema() == Some("sales")
             && self.created.lock().unwrap().contains_key(name.table())
         {
@@ -134,7 +134,7 @@ impl LocalDdl {
     /// The full name of the object with ID `id`.
     fn name_of(&self, id: &str) -> Option<TableReference> {
         if let Some(t) = id.strip_prefix("table-") {
-            return Some(TableReference::full("nova", "sales", t.to_owned()));
+            return Some(TableReference::full("lakespace", "sales", t.to_owned()));
         }
         self.views
             .lock()
@@ -276,7 +276,7 @@ fn owner_session(hook: &Arc<LocalDdl>) -> LakeSpaceSession {
     session
 }
 
-/// Makes the loaded tables readable in `session` as `nova.sales.<name>`,
+/// Makes the loaded tables readable in `session` as `lakespace.sales.<name>`,
 /// each through the gateway's Iceberg provider at its verified snapshot.
 async fn read_loaded(session: &mut LakeSpaceSession, root: &Path, pinned: &[(&str, String, i64)]) {
     let profiles = Arc::new(
@@ -292,7 +292,7 @@ async fn read_loaded(session: &mut LakeSpaceSession, root: &Path, pinned: &[(&st
         })
         .unwrap();
     let ctx = session.context().clone();
-    ctx.catalog("nova")
+    ctx.catalog("lakespace")
         .unwrap()
         .register_schema("sales", Arc::new(MemorySchemaProvider::new()))
         .unwrap();
@@ -311,7 +311,7 @@ async fn read_loaded(session: &mut LakeSpaceSession, root: &Path, pinned: &[(&st
         .await
         .unwrap();
         ctx.register_table(
-            TableReference::full("nova", "sales", (*name).to_owned()),
+            TableReference::full("lakespace", "sales", (*name).to_owned()),
             Arc::new(provider),
         )
         .unwrap();
@@ -437,7 +437,7 @@ async fn runbook() {
     for (name, planned) in [("orders", orders), ("customers", customers_plan)] {
         let columns = planned["columns_sql"].as_str().unwrap();
         session
-            .execute(&format!("CREATE TABLE nova.sales.{name} ({columns})"))
+            .execute(&format!("CREATE TABLE lakespace.sales.{name} ({columns})"))
             .await
             .unwrap_or_else(|e| panic!("CREATE TABLE {name} ({columns}): {e}"));
     }
@@ -548,7 +548,7 @@ async fn runbook() {
     let names = dir.path().join("names.json");
     std::fs::write(
         &names,
-        json!({"databases": {"sales": "nova.sales"}}).to_string(),
+        json!({"databases": {"sales": "lakespace.sales"}}).to_string(),
     )
     .unwrap();
     let (views, code) = lakespace_migrate(&[
@@ -579,19 +579,23 @@ async fn runbook() {
     assert_eq!(
         rows(
             &mut session,
-            "SELECT id FROM nova.sales.big_orders ORDER BY id"
+            "SELECT id FROM lakespace.sales.big_orders ORDER BY id"
         )
         .await,
         ["20", "21", "22", "23", "24"]
     );
     assert_eq!(
-        rows(&mut session, "SELECT n FROM nova.sales.big_order_count").await,
+        rows(
+            &mut session,
+            "SELECT n FROM lakespace.sales.big_order_count"
+        )
+        .await,
         ["5"]
     );
     assert_eq!(
         rows(
             &mut session,
-            "SELECT name FROM nova.sales.customer_names WHERE name = 'n/a'"
+            "SELECT name FROM lakespace.sales.customer_names WHERE name = 'n/a'"
         )
         .await,
         ["n/a"]
@@ -625,16 +629,16 @@ async fn runbook() {
     assert_eq!(code, 0, "{planned:#}");
     assert_eq!(planned["result"], "TRANSLATED");
     let task = &planned["tasks"][0];
-    assert_eq!(task["target"], "nova.sales.copy_refunds", "{task:#}");
+    assert_eq!(task["target"], "lakespace.sales.copy_refunds", "{task:#}");
     let body = task["statements"][0].as_str().unwrap();
     assert!(!body.to_lowercase().contains("ifnull"), "{body}");
     session
         .execute(&format!(
-            "CREATE TASK nova.sales.copy_refunds SCHEDULE = EVERY 1 DAY AS {body}"
+            "CREATE TASK lakespace.sales.copy_refunds SCHEDULE = EVERY 1 DAY AS {body}"
         ))
         .await
         .unwrap_or_else(|e| panic!("CREATE TASK ... AS {body}: {e}"));
-    let created = hook.tasks.lock().unwrap()["nova.sales.copy_refunds"].clone();
+    let created = hook.tasks.lock().unwrap()["lakespace.sales.copy_refunds"].clone();
     assert_eq!(created.body, [body]);
     assert_eq!(created.run_role, OWNER);
     assert_eq!(created.owner_principal, OWNER_USER);
@@ -794,7 +798,7 @@ async fn a_json_table_moves_as_variant_and_is_verified() {
     let mut session = owner_session(&hook);
     let columns = t["columns_sql"].as_str().unwrap();
     session
-        .execute(&format!("CREATE TABLE nova.sales.events ({columns})"))
+        .execute(&format!("CREATE TABLE lakespace.sales.events ({columns})"))
         .await
         .unwrap_or_else(|e| panic!("CREATE TABLE events ({columns}): {e}"));
     let location = hook.created.lock().unwrap()["events"].0.clone();
