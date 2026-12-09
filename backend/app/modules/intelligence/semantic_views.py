@@ -348,7 +348,9 @@ class SemanticViewService:
                                     + " LIMIT 1",
                                     username=user["username"],
                                     encrypted_password=user["encrypted_password"],
-                                    database=source.split(".")[-2],
+                                    # The source's database: ``db.table`` or
+                                    # ``db.schema.table`` (an Ossie source).
+                                    database=source.split(".")[0],
                                     role=user.get("active_role"),
                                     session_id=user.get("session_id"),
                                     security_context_version=int(

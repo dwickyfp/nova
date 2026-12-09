@@ -204,3 +204,25 @@ def test_a_sql_caller_sees_the_warnings_after_the_status():
     many = {"errors": [{"path": f"p{i}", "message": "m"} for i in range(23)]}
     refused = str(ossie_procedures._refusal(many))
     assert refused.startswith("p0: m; p1: m") and refused.endswith("p19: m; and 3 more")
+
+
+@pytest.mark.parametrize(("source", "database"), [
+    ("tpcds.public.store_sales", "tpcds"),  # an Ossie source: database.schema.table
+    ("sales_db.orders", "sales_db"),
+])
+async def test_the_source_check_plans_the_read_in_the_sources_database(
+    monkeypatch, source, database,
+):
+    from types import SimpleNamespace
+
+    from app.modules.access_control.service import access_control_service
+
+    monkeypatch.setattr(access_control_service, "effective_access",
+                        AsyncMock(return_value={"object_access": {"SELECT"}}))
+    planned = AsyncMock(return_value=SimpleNamespace(error=None))
+    monkeypatch.setattr(module.query_service, "execute", planned)
+    user = {**_user(), "session_id": f"s-{source}"}
+    assert await SemanticViewService._source_access({"datasets": [{"source": source}]}, user)
+    assert planned.await_args.kwargs["database"] == database
+    quoted = ".".join(f"`{part}`" for part in source.split("."))
+    assert planned.await_args.kwargs["sql"] == f"EXPLAIN SELECT * FROM {quoted} LIMIT 1"
