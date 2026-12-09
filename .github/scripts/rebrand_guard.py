@@ -15,6 +15,14 @@ Names of phases that are not done yet (everything else that still says
 ``nova`` or ``neva``) are allowed, so work in flight keeps using the names
 the code has today; their total is reported for information only.
 
+A phase with ``blocks_when_only = [...]`` is the final, blocking guard (R8).
+It becomes active by itself once every other phase except the listed ones is
+done, without being marked done. Its names then count everywhere except the
+names of the listed phases (still allowed until they land). The change that
+activates it records the measured counts as a blocking baseline
+(``"blocking": true``); from then on every area may only go down, as before,
+until it reaches zero.
+
 The spelling ``Lakespace`` (lowercase ``s``) is refused outright; types use
 ``LakeSpace``.
 
@@ -58,6 +66,10 @@ class Phase:
     names: tuple[re.Pattern[str], ...]
     # Where the names count; empty means everywhere.
     paths: tuple[re.Pattern[str], ...] = ()
+    # For the blocking phase: the phases that may still be pending when it
+    # activates, and their names, which it does not count.
+    blocks_when_only: tuple[str, ...] = ()
+    exempt: tuple[re.Pattern[str], ...] = ()
 
     def applies_to(self, path: str) -> bool:
         return not self.paths or any(p.match(path) for p in self.paths)
@@ -73,6 +85,8 @@ class Allowlist:
     tokens: tuple[re.Pattern[str], ...]
     # Names of finished phases; empty until the first phase is done.
     enforced: tuple[Phase, ...] = ()
+    # True once a blocking phase is active: every old name counts.
+    blocking: bool = False
 
 
 def glob_regex(glob: str) -> re.Pattern[str]:
@@ -121,11 +135,37 @@ def load_phases(text: str) -> tuple[Phase, ...]:
         paths = entry.get("paths", [])
         if not isinstance(paths, list):
             raise ValueError(f"phase {pid} paths must be a list of globs")
+        pending = entry.get("blocks_when_only", [])
+        if not isinstance(pending, list):
+            raise ValueError(f"phase {pid} blocks_when_only must be a list of phase ids")
         phases.append(Phase(
             pid, entry["done"], tuple(re.compile(n) for n in names),
-            tuple(glob_regex(g) for g in paths),
+            tuple(glob_regex(g) for g in paths), tuple(str(p) for p in pending),
         ))
+    by_id = {p.id: p for p in phases}
+    for index, phase in enumerate(phases):
+        unknown = [p for p in phase.blocks_when_only if p not in by_id or p == phase.id]
+        if unknown:
+            raise ValueError(f"phase {phase.id} blocks_when_only names unknown phases {unknown}")
+        if phase.blocks_when_only:
+            exempt = tuple(n for p in phase.blocks_when_only for n in by_id[p].names)
+            phases[index] = Phase(
+                phase.id, phase.done, phase.names, phase.paths, phase.blocks_when_only, exempt
+            )
     return tuple(phases)
+
+
+def blocking_phases(phases: tuple[Phase, ...]) -> tuple[Phase, ...]:
+    """Blocking phases that are active: every phase but them and the ones they
+    wait for is done."""
+    active = []
+    for phase in phases:
+        if not phase.blocks_when_only:
+            continue
+        waiting = {phase.id, *phase.blocks_when_only}
+        if all(p.done for p in phases if p.id not in waiting):
+            active.append(phase)
+    return tuple(active)
 
 
 def load_allowlist(text: str, phases: tuple[Phase, ...] = ()) -> Allowlist:
@@ -147,10 +187,12 @@ def load_allowlist(text: str, phases: tuple[Phase, ...] = ()) -> Allowlist:
                     f"allowlist {section} entry {entry[key]!r} outlived phase"
                     f" {entry['removed_in']}, which is done: remove it"
                 )
+    blocking = blocking_phases(phases)
     return Allowlist(
         paths=tuple(glob_regex(e["glob"]) for e in data.get("paths", [])),
         tokens=tuple(re.compile(e["pattern"]) for e in data.get("tokens", [])),
-        enforced=tuple(p for p in phases if p.done),
+        enforced=tuple(p for p in phases if p.done and p not in blocking) + blocking,
+        blocking=bool(blocking),
     )
 
 
@@ -182,9 +224,15 @@ def counts_line(line: str, allow: Allowlist, path: str = "") -> bool:
     return any(
         phase.applies_to(path)
         and phase.keep_marker not in line
-        and any(n.search(rest) for n in phase.names)
+        and any(n.search(_without(rest, phase.exempt)) for n in phase.names)
         for phase in allow.enforced
     )
+
+
+def _without(line: str, names: tuple[re.Pattern[str], ...]) -> str:
+    for name in names:
+        line = name.sub("", line)
+    return line
 
 
 def scan_text(path: str, text: str, allow: Allowlist) -> tuple[int, int, list[str]]:
@@ -244,12 +292,17 @@ def scan(files: list[str], allow: Allowlist) -> tuple[Counter[str], int, list[st
 
 def baseline_at(rev: str) -> dict[str, int] | None:
     """The committed baseline at a revision, or None before the guard existed."""
+    data = baseline_file_at(rev)
+    return None if data is None else data["counts"]
+
+
+def baseline_file_at(rev: str) -> dict | None:
     shown = subprocess.run(
         ["git", "show", f"{rev}:{BASELINE.as_posix()}"], capture_output=True
     )
     if shown.returncode != 0:
         return None
-    return json.loads(shown.stdout)["counts"]
+    return json.loads(shown.stdout)
 
 
 def added_lines(base: str, allow: Allowlist) -> list[str]:
@@ -288,15 +341,29 @@ def main(argv: list[str] | None = None) -> int:
     report = {key: current[key] for key in sorted(current)}
 
     if args.update:
-        BASELINE.write_text(json.dumps({"counts": report}, indent=2) + "\n")
-        print(f"baseline written: {report}")
+        written: dict = {"counts": report}
+        if allow.blocking:
+            written["blocking"] = True
+        BASELINE.write_text(json.dumps(written, indent=2) + "\n")
+        print(f"baseline written: {written}")
         return 0
 
-    committed = json.loads(BASELINE.read_text())["counts"]
+    stored = json.loads(BASELINE.read_text())
+    committed = stored["counts"]
     limit = dict(committed)
+    if allow.blocking and not stored.get("blocking"):
+        print(
+            "::error::the final guard (R8) is active: run .github/scripts/rebrand_guard.py"
+            " --update to record its baseline, which then may only go down"
+        )
+        return 1
     if args.base:
-        before = baseline_at(args.base)
-        if before is not None:
+        base_file = baseline_file_at(args.base)
+        before = None if base_file is None else base_file["counts"]
+        # The change that activates the final guard counts every old name for
+        # the first time: its baseline starts the ratchet instead of being
+        # compared with the narrower one before it.
+        if before is not None and bool(base_file.get("blocking")) == allow.blocking:
             raised = compare(Counter(committed), before)
             for item in raised:
                 print(f"::error::the baseline may only go down; {item}")

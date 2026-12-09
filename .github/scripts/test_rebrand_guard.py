@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -135,6 +136,73 @@ class LineTest(unittest.TestCase):
         self.assertEqual(len(bad), 1)
 
 
+FINAL = """
+[[phases]]
+id = "R1"
+done = true
+scope = "engine error codes"
+names = ['\\bNOVA_SYNTAX_ERROR\\b']
+
+[[phases]]
+id = "R6"
+done = false
+scope = "frontend"
+names = ['\\bNova\\b']
+
+[[phases]]
+id = "R7"
+done = false
+scope = "W5 physical names"
+names = ['\\bnova_meta\\b']
+
+[[phases]]
+id = "R8"
+done = false
+scope = "final guard"
+blocks_when_only = ["R7", "R9"]
+names = ['(?i)nova|neva']
+
+[[phases]]
+id = "R9"
+done = false
+scope = "repository rename"
+names = ['dwickyfp/nova\\b']
+"""
+
+
+# The guard's own configuration names the old names it looks for.
+CONFIG = """
+[[paths]]
+glob = ".github/rebrand-guard/**"
+reason = "the guard's configuration"
+removed_in = "never"
+"""
+
+
+class FinalGuardTest(unittest.TestCase):
+    def test_it_waits_while_another_phase_is_pending(self) -> None:
+        allow = guard.load_allowlist(ALLOW, guard.load_phases(FINAL))
+        self.assertFalse(allow.blocking)
+        self.assertFalse(guard.counts_line("useNevaSurface", allow))
+
+    def test_once_only_r7_and_r9_remain_every_other_old_name_counts(self) -> None:
+        phases = guard.load_phases(FINAL.replace('id = "R6"\ndone = false', 'id = "R6"\ndone = true'))
+        allow = guard.load_allowlist(ALLOW, phases)
+        self.assertTrue(allow.blocking)
+        for line in ("useNevaSurface", "nova-page", "Nova"):
+            self.assertTrue(guard.counts_line(line, allow), line)
+        # R7's and R9's names wait for their phases; allowlisted tokens and
+        # kept lines stay free.
+        for line in ("SELECT 1 FROM nova_meta.x", "github.com/dwickyfp/nova", "see NOVA-54",
+                     "useNevaSurface  # rebrand-r8: keep"):
+            self.assertFalse(guard.counts_line(line, allow), line)
+        self.assertTrue(guard.counts_line("nova_meta and Nova", allow))
+
+    def test_unknown_waiting_phases_are_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown phases"):
+            guard.load_phases(FINAL.replace('["R7", "R9"]', '["R7", "R10"]'))
+
+
 class CompareTest(unittest.TestCase):
     def test_any_area_above_the_baseline_fails(self) -> None:
         self.assertEqual(guard.compare(Counter(engine=3, docs=1), {"engine": 3, "docs": 2}), [])
@@ -194,6 +262,52 @@ class RepositoryTest(unittest.TestCase):
     def test_the_baseline_cannot_be_raised(self) -> None:
         (self.root / "engine/b.rs").write_text("NOVA_SYNTAX_ERROR\n")
         self.git("add", "-A")
+        guard.main(["--update"])
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "raise")
+        self.assertEqual(guard.main(["--base", "HEAD~1"]), 1)
+
+    def activate_final_guard(self) -> None:
+        # Only R7 and R9 pending: R8 counts every other old name.
+        phases = FINAL.replace('id = "R6"\ndone = false', 'id = "R6"\ndone = true')
+        (self.root / guard.PHASES).write_text(phases)
+        (self.root / guard.ALLOWLIST).write_text(ALLOW + CONFIG)
+
+    def test_the_final_guard_needs_its_own_baseline(self) -> None:
+        # The narrower baseline allows NovaError; the final guard asks for its
+        # own baseline before it passes.
+        self.activate_final_guard()
+        self.assertEqual(guard.main([]), 1)
+        self.assertEqual(guard.main(["--update"]), 0)
+        self.assertTrue(json.loads((self.root / guard.BASELINE).read_text())["blocking"])
+        self.assertEqual(guard.main([]), 0)
+
+    def test_the_change_that_activates_it_starts_the_ratchet(self) -> None:
+        self.activate_final_guard()
+        guard.main(["--update"])
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "activate")
+        # Higher than the narrower baseline before it, and still passes.
+        self.assertEqual(guard.main(["--base", "HEAD~1"]), 0)
+        # From then on the counts may only go down.
+        (self.root / "engine/b.rs").write_text("NevaPanel\n")
+        self.git("add", "-A")
+        self.assertEqual(guard.main(["--base", "HEAD"]), 1)
+        (self.root / "engine/b.rs").unlink()
+        (self.root / "engine/a.rs").write_text("LakeSpaceError\nok\n")
+        self.git("add", "-A")
+        self.assertEqual(guard.main(["--base", "HEAD"]), 0)
+        guard.main(["--update"])
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "lower")
+        self.assertEqual(json.loads((self.root / guard.BASELINE).read_text())["counts"]["engine"], 0)
+
+    def test_the_final_baseline_cannot_be_raised(self) -> None:
+        self.activate_final_guard()
+        guard.main(["--update"])
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "activate")
+        (self.root / "engine/b.rs").write_text("NevaPanel\n")
         guard.main(["--update"])
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "raise")

@@ -264,7 +264,8 @@ names = ['(?<![A-Za-z0-9_])(?:audit_)?nova_(?:users|user_roles|roles|role_grants
 [[phases]]
 id = "R8"
 done = false
-scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions."
+scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions. It activates by itself once only R7 and R9 remain: every old name outside the allowlist then counts, except R7's and R9's names, against a baseline recorded when it activates that may only go down to zero."
+blocks_when_only = ["R7", "R9"]
 names = ['(?i)nova|neva']
 
 [[phases]]
