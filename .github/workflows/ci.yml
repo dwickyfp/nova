@@ -1069,8 +1069,8 @@ jobs:
           # realm and the lake catalog keep the earlier name (a deployment
           # keeps both; the realm stays a setting, the catalog is found).
           {
-            echo "LAKESPACE_POLARIS_REALM=nova"  # rebrand-r7c: keep
-            echo "LAKESPACE_CATALOG_NAME=nova"  # rebrand-r7c: keep
+            echo "LAKESPACE_POLARIS_REALM=nova"  # rebrand-r7c: keep, rebrand-r8d: keep
+            echo "LAKESPACE_CATALOG_NAME=nova"  # rebrand-r7c: keep, rebrand-r8d: keep
           } >> "$GITHUB_ENV"
 
       - name: Write the gateway check
@@ -1131,7 +1131,7 @@ jobs:
         # and the result is the fresh install's schema with the same ledger.
         run: |
           export LAKESPACE_CATALOG_NAME=  # the catalog is found, not set
-          old=nova_engine  # rebrand-r7b: keep
+          old=nova_engine  # rebrand-r7b: keep, rebrand-r8d: keep
           sql() { $COMPOSE exec -T lakespace-catalog-db psql -qtA -v ON_ERROR_STOP=1 -U catalog_admin -d "$1"; }
           dump() {
             $COMPOSE exec -T lakespace-catalog-db pg_dump -U catalog_admin --schema-only "$1" \
@@ -1168,7 +1168,7 @@ jobs:
           spec = importlib.util.spec_from_file_location("earlier", "/tmp/earlier.py")
           earlier = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(earlier)
-          old = "nova"  # rebrand-r7c: keep
+          old = "nova"  # rebrand-r7c: keep, rebrand-r8d: keep
           earlier.polaris("http://lakespace-polaris:8181", old,
                           f"s3://{os.environ['LAKE_BUCKET']}/warehouse", "http://lakespace-lake:9000")
           api = "http://lakespace-polaris:8181"
@@ -1204,9 +1204,9 @@ jobs:
           grep -q "$old: renamed the schema to lakespace_engine" "$RUNNER_TEMP/upgrade.log"
           grep -q "$old: 0 migration(s) applied" "$RUNNER_TEMP/upgrade.log"
           for function in planner writer maintenance; do
-            grep -q "polaris: moved nova_$function to lakespace_$function" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep
+            grep -q "polaris: moved nova_$function to lakespace_$function" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep, rebrand-r8d: keep
           done
-          grep -q "polaris: catalog nova ready" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep
+          grep -q "polaris: catalog nova ready" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep, rebrand-r8d: keep
           $COMPOSE up -d --wait lakespace-gateway
           dump "$old" | diff "$RUNNER_TEMP/fresh.sql" -
           ledger "$old" | diff "$RUNNER_TEMP/fresh-ledger" -

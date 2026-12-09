@@ -2,8 +2,8 @@
 
 Grafana and Prometheus are provisioned from files in this directory. The six
 dashboards open in Grafana's **LakeSpace** folder. Metric names use the
-`lakespace_` prefix (they were `nova_*` before rebrand R5c); dashboard UIDs and
-URLs are unchanged:
+`lakespace_` prefix (since rebrand R5c), and dashboard UIDs and URLs start with
+`lakespace-` (since rebrand R8d):
 
 | Dashboard | What to inspect |
 | --- | --- |

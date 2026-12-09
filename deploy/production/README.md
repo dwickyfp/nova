@@ -1,8 +1,8 @@
 # LakeSpace production Compose (W5 R12)
 
 [`compose.yaml`](compose.yaml) is the single-host production deployment for
-after the W5 cutover. Governed SQL runs on the LakeSpace engine
-(`LAKESPACE_ENGINE=lakespace`) through `lakespace-gateway`. Polaris is the Iceberg
+after the W5 cutover. Governed SQL runs on the LakeSpace engine through
+`lakespace-gateway`. Polaris is the Iceberg
 catalog, RustFS is the object store, and PostgreSQL 17 holds the metadata
 database (`lakespace_control`) and the engine database. The file has no
 StarRocks and no Ranger.
@@ -68,21 +68,21 @@ them into `engine_tls` before the upgrade, or the engine bootstrap issues a
 new set.
 
 A deployment created before `LAKESPACE_METADATA_DATABASE` existed has its
-metadata in `nova_control`. Set that name on the setting's line in the new <!-- rebrand-r7: keep -->
+metadata in `nova_control`. Set that name on the setting's line in the new <!-- rebrand-r7: keep, rebrand-r8d: keep -->
 file:
 
 ```yaml
-  LAKESPACE_METADATA_DATABASE: &metadata-database nova_control  # rebrand-r7: keep
+  LAKESPACE_METADATA_DATABASE: &metadata-database nova_control  # rebrand-r7: keep, rebrand-r8d: keep
 ```
 
 Its secrets already name that database, and nothing renames it.
 
 A deployment created before `LAKESPACE_POLARIS_REALM` existed has its catalog
-in the Polaris realm `nova`, which cannot be renamed. Set that name on the
+in the Polaris realm `nova`, which cannot be renamed. Set that name on the <!-- rebrand-r8d: keep -->
 setting's line in the new file, or Polaris starts an empty realm:
 
 ```yaml
-      LAKESPACE_POLARIS_REALM: &polaris-realm nova
+      LAKESPACE_POLARIS_REALM: &polaris-realm nova  # rebrand-r8d: keep
 ```
 
 A release that brings new metadata revisions migrates only in maintenance
@@ -178,8 +178,8 @@ environment still holds one exits with code 78 and names the variable.
 | `NOTEBOOK_PROXY_ADDRESS` | `x-app-environment` | The IP notebook runtimes reach the edge's port 4406 at: Docker's host gateway as a container sees it (`docker run --rm --add-host h:host-gateway alpine getent hosts h`). Not a name: a sandbox's network policy refuses names |
 | `WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_ROLE` | `x-app-environment` | The dedicated account and role that scheduled work runs through, impersonating each owner. Never an administrator |
 | `LAKESPACE_METADATA_SCHEMA_VERSION`, `LAKESPACE_METADATA_EPOCH` (the epoch three times: the app, the outbox worker and `lakespace-engine-bootstrap`, the same value in all three) | `x-app-environment`, `lakespace-outbox-worker`, `lakespace-engine-bootstrap` | The metadata schema revision and the epoch this release serves; the gateway's policy store refuses any other epoch. See [First start](#first-start) |
-| `LAKESPACE_POLARIS_REALM` | `lakespace-polaris-bootstrap` (`&polaris-realm`) | The Polaris realm, `lakespace` by default. Polaris, its bootstrap and the engine bootstrap take it from this line. A deployment keeps the realm it was created with: changing it later starts an empty one. A deployment created before this setting keeps `lakespace` |
-| `LAKESPACE_METADATA_DATABASE` | `x-app-environment` (`&metadata-database`) | The metadata database's name, `lakespace_control` by default. Set once: every service that reaches the database, its `POSTGRES_DB` and the connection strings `init-secrets.sh` writes take it from this line, so run `init-secrets.sh` after it is set. A deployment keeps the name it was created with; changing it later does not rename the database. A deployment created before this setting keeps `nova_control` | <!-- rebrand-r7: keep -->
+| `LAKESPACE_POLARIS_REALM` | `lakespace-polaris-bootstrap` (`&polaris-realm`) | The Polaris realm, `lakespace` by default. Polaris, its bootstrap and the engine bootstrap take it from this line. A deployment keeps the realm it was created with: changing it later starts an empty one. A deployment created before this setting keeps `nova` | <!-- rebrand-r8d: keep -->
+| `LAKESPACE_METADATA_DATABASE` | `x-app-environment` (`&metadata-database`) | The metadata database's name, `lakespace_control` by default. Set once: every service that reaches the database, its `POSTGRES_DB` and the connection strings `init-secrets.sh` writes take it from this line, so run `init-secrets.sh` after it is set. A deployment keeps the name it was created with; changing it later does not rename the database. A deployment created before this setting keeps `nova_control` | <!-- rebrand-r7: keep, rebrand-r8d: keep -->
 | `LAKESPACE_METADATA_BOOTSTRAP_DEPLOYMENT_ID` | `lakespace-metadata-bootstrap` | A random UUID, generated once and kept for the life of the deployment |
 | `LAKESPACE_RELEASE` | `lakespace-metadata-migrate` | The release commit, recorded with the schema |
 
@@ -330,9 +330,9 @@ What `up` does:
   `secrets/` from `init-secrets.sh` (run as root in a throwaway container),
   `local-ca/` with a local CA and the self-signed edge certificate it
   signs, `local.state` (image tag, epoch, deployment ID and the metadata
-  database name: `lakespace_control` for a new install, `nova_control` for a <!-- rebrand-r7: keep -->
+  database name: `lakespace_control` for a new install, `nova_control` for a <!-- rebrand-r7: keep, rebrand-r8d: keep -->
   stack created before the setting; the Polaris realm: `lakespace` for a new
-  install, `nova` for a stack created before the setting; both kept on every
+  install, `nova` for a stack created before the setting; both kept on every <!-- rebrand-r8d: keep -->
   upgrade) and `admin-password`.
 - The rendered file ([`local/render.py`](local/render.py)) fills every
   `__REQUIRED__`, publishes the edge on `127.0.0.1` only (HTTPS on 8443,

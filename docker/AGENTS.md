@@ -38,7 +38,7 @@ commands run from the repository root unless stated otherwise. Read
 - Use the current image/build pins. The gateway image is built from
   `docker/lakespace-gateway.Dockerfile` at the delivered engine source.
 - No StarRocks bootstrap ships with LakeSpace. Runtime
-  `init_nova_system` and task initialization only probe the installed PG
+  metadata and task initialization only probe the installed PG
   authority; they do not create metadata tables. Preserve engine role guards,
   authentication defaults and Stream journals that commit with analytical data.
   PG provisioning and installation belong to the separate restricted bootstrap

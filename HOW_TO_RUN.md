@@ -183,7 +183,7 @@ STARROCKS_FE_MYSQL_PORT=29030
 STARROCKS_ROOT_USER=root
 STARROCKS_ROOT_PASSWORD=
 
-REDIS_URL=redis://:nova_redis_2026@localhost:6379/0
+REDIS_URL=redis://:lakespace_redis_2026@localhost:6379/0
 
 SECRET_KEY=<hasil openssl rand -hex 32>
 # Wajib diisi. Backend menolak start bila kosong atau masih memakai nilai
@@ -563,7 +563,7 @@ StarRocks dan Redis dapat dijangkau. Startup tidak membuat tabel metadata.
 Setting yang dibutuhkan (default sudah cukup untuk development):
 
 ```dotenv
-REDIS_URL=redis://:nova_redis_2026@localhost:6379/0
+REDIS_URL=redis://:lakespace_redis_2026@localhost:6379/0
 
 SCHEDULER_POLL_INTERVAL_SECONDS=15
 SCHEDULER_LEADER_LOCK_TTL_SECONDS=60
@@ -595,7 +595,7 @@ sama — instance lain menunggu leader-lock dan tidak akan enqueue.
 Untuk memverifikasi job masuk stream:
 
 ```bash
-docker exec -it lakespace-redis redis-cli -a nova_redis_2026 XLEN lakespace:tasks:graph_runs
+docker exec -it lakespace-redis redis-cli -a lakespace_redis_2026 XLEN lakespace:tasks:graph_runs
 ```
 
 ---
@@ -625,7 +625,7 @@ Prasyarat:
 Setting yang dibutuhkan (default sudah cukup untuk development):
 
 ```dotenv
-REDIS_URL=redis://:nova_redis_2026@localhost:6379/0
+REDIS_URL=redis://:lakespace_redis_2026@localhost:6379/0
 
 TASK_STREAM_KEY=lakespace:tasks:graph_runs
 TASK_STREAM_GROUP=nova-workers
@@ -735,7 +735,7 @@ definisi task pemilik lain — `when_expr`, jadwal, dan `created_by`-nya.
 Untuk memverifikasi worker mengonsumsi:
 
 ```bash
-docker exec -it lakespace-redis redis-cli -a nova_redis_2026 XPENDING lakespace:tasks:graph_runs nova-workers
+docker exec -it lakespace-redis redis-cli -a lakespace_redis_2026 XPENDING lakespace:tasks:graph_runs nova-workers
 ```
 
 ### Rekonsiliasi native (NOVA-37)

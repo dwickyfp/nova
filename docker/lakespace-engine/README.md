@@ -3,7 +3,7 @@
 Status: **pre-cutover.** This profile runs the Rust engine next to the
 default stack. StarRocks and Ranger stay in the Compose file and stay the
 default engine; nothing here changes what the app uses unless a deployment
-sets `LAKESPACE_ENGINE=lakespace`. Switching the production default is the W5 cutover
+points it at the gateway. Switching the production default is the W5 cutover
 decision ([ADR-003](../../docs/architecture/native-engine/ADR-003-access-protocol-platform.md)).
 Which app paths serve the LakeSpace engine is tracked in the
 [Engine Port cutover audit](../../docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md).
@@ -91,7 +91,7 @@ docker compose -f docker/docker-compose-engine.yml --profile lakespace-engine \
   up -d --build --wait lakespace-gateway
 ```
 
-To point the app at it, a deployment sets `LAKESPACE_ENGINE=lakespace`,
+To point the app at it, a deployment sets
 `LAKESPACE_GATEWAY_LOCATION=grpc+tls://lakespace-gateway:32010` and
 `LAKESPACE_GATEWAY_TLS_ROOT_CERTS` to the CA file from the state volume
 (`/lakespace-engine/tls/ca.crt` when the volume is mounted read-only at
@@ -134,10 +134,10 @@ so a deployment keeps the ones it was created with:
   the engine bootstrap. A profile created before the setting sets it to
   `lakespace`.
 - The lake catalog is `LAKESPACE_CATALOG_NAME` when set. Otherwise the
-  bootstrap uses `lakespace` if it exists, then `nova` if that exists, and
+  bootstrap uses `lakespace` if it exists, then the earlier catalog name if that exists, and
   creates `lakespace` on a new install.
 
-An earlier deployment's principals had the `nova_` prefix. The bootstrap
+An earlier deployment's principals had the earlier product prefix. The bootstrap
 creates the current principals, grants each the catalog roles its earlier
 principal role held, in the lake catalog and in every internal database's
 catalog, then removes the earlier principal and its role and drops its
@@ -183,7 +183,7 @@ client trust configuration.
 
 The bootstrap also updates the three S3 endpoint fields in the existing Polaris catalog
 (`endpoint`, `endpointInternal`, and `stsEndpoint`). Each field moves from
-`http://nova-lake:9000` to `http://lakespace-lake:9000` on an exact match. <!-- rebrand-r5b: keep -->
+`http://nova-lake:9000` to `http://lakespace-lake:9000` on an exact match. <!-- rebrand-r5b: keep, rebrand-r8d: keep -->
 It uses the catalog version read from Polaris. A version conflict stops the update so the
 next bootstrap can read the new state.
 The update preserves the bucket, allowed locations, storage role and custom endpoints.
