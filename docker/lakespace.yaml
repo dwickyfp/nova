@@ -18,7 +18,7 @@ proxy:
 
 auth:
   session_ttl: 86400           # 24 hours
-  default_password: "nova"     # First login password
+  default_password: "lakespace"     # First login password
   min_password_length: 8
   max_login_attempts: 5
   lockout_duration: 300        # 5 minutes
@@ -42,7 +42,7 @@ storage:
       # Empty endpoint and keys: the app's S3_ENDPOINT, S3_ACCESS_KEY and
       # S3_SECRET_KEY (the object store) apply.
       endpoint: ""
-      bucket: nova-backup
+      bucket: lakespace-backup
       access_key: ""
       secret_key: ""
       region: ""
@@ -71,13 +71,13 @@ storage:
     #   region: us-east-1
     #   path_style: false
     #   ssl: true
-    #   secret_ref: arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/s3-prod
+    #   secret_ref: arn:aws:secretsmanager:us-east-1:123456789012:secret:lakespace/s3-prod
 
     # ── Uncomment for Azure Blob ──
     # azure_backup:
     #   type: azure_blob
     #   endpoint: mystorageaccount
-    #   container: nova-backup
+    #   container: lakespace-backup
     #   access_key: ${AZURE_STORAGE_KEY}
     #   secret_key: ""
 

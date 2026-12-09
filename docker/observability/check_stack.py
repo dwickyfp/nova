@@ -44,11 +44,11 @@ SPLIT_TARGETS = {
 CORE_JOBS = ("prometheus", "redis", "node-exporter")
 PROBES = ("stage-storage",)
 DASHBOARDS = {
-    "nova-overview": "nova-7c-operations-overview",
-    "nova-api-sql": "nova-7c-api-and-sql",
-    "nova-jobs-agents": "nova-7c-jobs-and-agents",
-    "nova-host-system": "nova-7c-host-system",
-    "nova-dependencies": "nova-7c-dependencies",
+    "lakespace-overview": "lakespace-7c-operations-overview",
+    "lakespace-api-sql": "lakespace-7c-api-and-sql",
+    "lakespace-jobs-agents": "lakespace-7c-jobs-and-agents",
+    "lakespace-host-system": "lakespace-7c-host-system",
+    "lakespace-dependencies": "lakespace-7c-dependencies",
 }
 
 

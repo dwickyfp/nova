@@ -41,7 +41,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-STATE = Path(os.environ.get("LAKESPACE_ENGINE_STATE", "/nova-engine"))
+STATE = Path(os.environ.get("LAKESPACE_ENGINE_STATE", "/lakespace-engine"))
 GATEWAY_UID = 10010  # the lakespace-gateway image's user
 #: The app's user, which reads the MySQL proxy's key; unset keeps it root's.
 APP_UID = int(os.environ["LAKESPACE_APP_UID"]) if os.environ.get("LAKESPACE_APP_UID") else None

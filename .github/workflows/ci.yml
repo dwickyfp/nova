@@ -205,12 +205,12 @@ jobs:
         env:
           SHARD_TESTS: ${{ matrix.tests }}
         run: |
-          mkdir -m 700 "$RUNNER_TEMP/nova-metadata-report"
+          mkdir -m 700 "$RUNNER_TEMP/lakespace-metadata-report"
           docker run --rm -i --network host --user "$(id -u):$(id -g)" \
             --cap-drop ALL --security-opt no-new-privileges \
             -e RUNNER_TEMP -e SHARD_TESTS \
             -v "$RUNNER_TEMP/lakespace-metadata-pg:$RUNNER_TEMP/lakespace-metadata-pg:ro" \
-            -v "$RUNNER_TEMP/nova-metadata-report:/reports" \
+            -v "$RUNNER_TEMP/lakespace-metadata-report:/reports" \
             lakespace-metadata-test:ci - <<'PY'
           import json
           import os
@@ -233,7 +233,7 @@ jobs:
           import os
           from pathlib import Path
           from xml.etree import ElementTree as ET
-          report = Path(os.environ["RUNNER_TEMP"]) / "nova-metadata-report/metadata-pg.xml"
+          report = Path(os.environ["RUNNER_TEMP"]) / "lakespace-metadata-report/metadata-pg.xml"
           suites = list(ET.parse(report).getroot().iter("testsuite"))
           assert sum(int(s.attrib["tests"]) for s in suites) > 0, "No PG tests executed"
           for suite in suites:
@@ -245,16 +245,16 @@ jobs:
         run: |
           umask 077
           docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" \
-            logs --no-color lakespace-metadata-db > "$RUNNER_TEMP/nova-metadata-server.log" 2>&1
-          uv run python tests/integration/check_metadata_logs.py "$RUNNER_TEMP/nova-metadata-server.log" \
-            > "$RUNNER_TEMP/nova-metadata-report/log-scan.json"
+            logs --no-color lakespace-metadata-db > "$RUNNER_TEMP/lakespace-metadata-server.log" 2>&1
+          uv run python tests/integration/check_metadata_logs.py "$RUNNER_TEMP/lakespace-metadata-server.log" \
+            > "$RUNNER_TEMP/lakespace-metadata-report/log-scan.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: metadata-pg-report-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/nova-metadata-report/metadata-pg.xml
-            ${{ runner.temp }}/nova-metadata-report/log-scan.json
+            ${{ runner.temp }}/lakespace-metadata-report/metadata-pg.xml
+            ${{ runner.temp }}/lakespace-metadata-report/log-scan.json
       - name: Remove this job's disposable database
         if: always()
         run: |
@@ -1019,7 +1019,7 @@ jobs:
       - name: Start all services and call AI_COMPLETE through Flight SQL
         run: bash deploy/production/check-full-stack.sh
 
-  nova-engine-compose:
+  lakespace-engine-compose:
     # The `lakespace-engine` Compose profile (docker/lakespace-engine/README.md): the
     # Rust gateway, Polaris, the lake and the engine database start from a
     # fresh volume, the bootstrap reruns idempotently, a stack from before
@@ -1090,7 +1090,7 @@ jobs:
           key = load_assertion_key(os.environ["LAKESPACE_ASSERTION_SIGNING_KEY"],
                                    os.environ["LAKESPACE_ASSERTION_KEY_ID"])
           client = GatewayClient("grpc+tls://lakespace-gateway:32010",
-                                 tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
+                                 tls_root_certs=Path("/lakespace-engine/tls/ca.crt").read_bytes())
           session = client.open_session(sign_assertion(
               key, principal="compose_check", role="checker", security_context_version=1,
               session=f"compose-ci-{mode}"))

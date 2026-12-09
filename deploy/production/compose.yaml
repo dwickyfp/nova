@@ -1,7 +1,7 @@
 # LakeSpace production deployment (W5 R12), single host.
 #
 # The post-cutover target: governed SQL runs on the LakeSpace engine
-# (LAKESPACE_ENGINE=nova) through lakespace-gateway, with Polaris as the Iceberg
+# (LAKESPACE_ENGINE=lakespace) through lakespace-gateway, with Polaris as the Iceberg
 # catalog, RustFS as the object store and PostgreSQL 17 for the metadata
 # database and the engine database. There is no StarRocks and no Ranger in this file.
 #
@@ -86,7 +86,6 @@ x-app: &app
 x-app-environment: &app-environment
   HOME: /tmp
   LOG_LEVEL: INFO
-  LAKESPACE_ENGINE: nova
   LAKESPACE_GATEWAY_LOCATION: grpc+tls://lakespace-gateway:32010
   LAKESPACE_GATEWAY_TLS_ROOT_CERTS: /lakespace-engine/tls/ca.crt
   LAKESPACE_ASSERTION_KEY_ID: &assertion-key-id lakespace-app-1

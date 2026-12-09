@@ -47,7 +47,7 @@ services:
     container_name: lakespace-redis-exporter
     environment:
       REDIS_ADDR: redis://redis:6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-novaredis}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-lakespaceredis}
     restart: unless-stopped
     networks:
       - lakespace
@@ -86,11 +86,11 @@ services:
         condition: service_healthy
       object-store:
         condition: service_healthy
-    environment: &nova-runtime-env
-      REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
+    environment: &lakespace-runtime-env
+      REDIS_URL: redis://:${REDIS_PASSWORD:-lakespaceredis}@redis:6379/0
       S3_ENDPOINT: http://object-store:9000
-      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-nova}
-      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-novasecret}
+      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-lakespace}
+      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-lakespacesecret}
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml

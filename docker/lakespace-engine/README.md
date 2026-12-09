@@ -1,9 +1,9 @@
-# LakeSpace engine Compose profile (`nova-engine`)
+# LakeSpace engine Compose profile (`lakespace-engine`)
 
 Status: **pre-cutover.** This profile runs the Rust engine next to the
 default stack. StarRocks and Ranger stay in the Compose file and stay the
 default engine; nothing here changes what the app uses unless a deployment
-sets `LAKESPACE_ENGINE=nova`. Switching the production default is the W5 cutover
+sets `LAKESPACE_ENGINE=lakespace`. Switching the production default is the W5 cutover
 decision ([ADR-003](../../docs/architecture/native-engine/ADR-003-access-protocol-platform.md)).
 Which app paths serve the LakeSpace engine is tracked in the
 [Engine Port cutover audit](../../docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md).
@@ -11,7 +11,7 @@ Which app paths serve the LakeSpace engine is tracked in the
 ## Services
 
 All of them are in `docker/docker-compose-engine.yml` under the
-`lakespace-engine` profile, on the `nova` network, with no host port.
+`lakespace-engine` profile, on the `lakespace` network, with no host port.
 
 | Service | Role |
 |---|---|
@@ -49,7 +49,7 @@ Optional bootstrap settings, used by the production Compose
 | `LAKESPACE_AI_*`, `LAKESPACE_ML_*`, `LAKESPACE_GATEWAY_POOL_*`, `LAKESPACE_GATEWAY_DRAIN_SECS` | The gateway's AI and ML function limits, its default pool and its drain time, written into the gateway configuration. Each must be a whole number. Unset, the gateway's built-in value is used. The names and the production values are in [deploy/production](../../deploy/production/README.md#settings-the-owner-fills-in) |
 
 Engine principal secrets that Polaris issues are kept in the
-`docker_nova_engine_state` volume (`principals.json`, mode 600).
+`docker_lakespace_engine_state` volume (`principals.json`, mode 600).
 
 ## TLS
 
@@ -91,11 +91,11 @@ docker compose -f docker/docker-compose-engine.yml --profile lakespace-engine \
   up -d --build --wait lakespace-gateway
 ```
 
-To point the app at it, a deployment sets `LAKESPACE_ENGINE=nova`,
+To point the app at it, a deployment sets `LAKESPACE_ENGINE=lakespace`,
 `LAKESPACE_GATEWAY_LOCATION=grpc+tls://lakespace-gateway:32010` and
 `LAKESPACE_GATEWAY_TLS_ROOT_CERTS` to the CA file from the state volume
-(`/nova-engine/tls/ca.crt` when the volume is mounted read-only at
-`/nova-engine`). The app refuses to start with an incomplete gateway
+(`/lakespace-engine/tls/ca.crt` when the volume is mounted read-only at
+`/lakespace-engine`). The app refuses to start with an incomplete gateway
 configuration.
 
 CI's "LakeSpace engine Compose profile" job starts the profile from fresh volumes,
@@ -132,7 +132,7 @@ so a deployment keeps the ones it was created with:
 
 - The realm is `LAKESPACE_POLARIS_REALM`, read by Polaris, its bootstrap and
   the engine bootstrap. A profile created before the setting sets it to
-  `nova`.
+  `lakespace`.
 - The lake catalog is `LAKESPACE_CATALOG_NAME` when set. Otherwise the
   bootstrap uses `lakespace` if it exists, then `nova` if that exists, and
   creates `lakespace` on a new install.

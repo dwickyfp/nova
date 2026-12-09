@@ -28,7 +28,7 @@ execd_image = "opensandbox/execd:release-1.2.0@sha256:c75836c46ef4302afccec182d5
 
 [storage]
 # Notebook sandboxes get no host bind mounts.
-allowed_host_paths = ["/nonexistent-nova-no-host-binds"]
+allowed_host_paths = ["/nonexistent-lakespace-no-host-binds"]
 
 [store]
 type = "sqlite"

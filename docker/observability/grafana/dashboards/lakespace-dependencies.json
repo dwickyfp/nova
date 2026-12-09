@@ -1,6 +1,6 @@
 {
   "id": null,
-  "uid": "nova-dependencies",
+  "uid": "lakespace-dependencies",
   "title": "LakeSpace | Dependencies",
   "description": "Cache and queue, stage storage, and metrics collection.",
   "tags": [
@@ -29,28 +29,28 @@
     {
       "type": "link",
       "title": "Overview",
-      "url": "/d/nova-overview/nova-7c-operations-overview",
+      "url": "/d/lakespace-overview/lakespace-7c-operations-overview",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "API & SQL",
-      "url": "/d/nova-api-sql/nova-7c-api-and-sql",
+      "url": "/d/lakespace-api-sql/lakespace-7c-api-and-sql",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Jobs & agents",
-      "url": "/d/nova-jobs-agents/nova-7c-jobs-and-agents",
+      "url": "/d/lakespace-jobs-agents/lakespace-7c-jobs-and-agents",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Host system",
-      "url": "/d/nova-host-system/nova-7c-host-system",
+      "url": "/d/lakespace-host-system/lakespace-7c-host-system",
       "includeVars": false,
       "keepTime": true
     }
@@ -91,7 +91,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -167,7 +167,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -243,7 +243,7 @@
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -332,7 +332,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -393,7 +393,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -454,7 +454,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -515,7 +515,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -591,7 +591,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -652,7 +652,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -713,7 +713,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -787,7 +787,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -848,7 +848,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {

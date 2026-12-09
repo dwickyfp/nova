@@ -119,11 +119,11 @@ class StackAcceptanceTests(unittest.TestCase):
         self.assertFalse(check_stack.check_instant_vector({"data": []}, "Probe").ok)
 
     def test_missing_rule_and_wrong_dashboard_slug_fail(self) -> None:
-        rules = {"data": {"groups": [{"rules": [{"name": "NovaA", "health": "ok"}]}]}}
-        checks = check_stack.check_rules(rules, {"NovaA", "NovaB"})
+        rules = {"data": {"groups": [{"rules": [{"name": "LakeSpaceA", "health": "ok"}]}]}}
+        checks = check_stack.check_rules(rules, {"LakeSpaceA", "LakeSpaceB"})
         self.assertFalse(checks[0].ok)
         dashboards = [
-            {"uid": "nova-overview", "type": "dash-db", "url": "/d/nova-overview/wrong-slug"}
+            {"uid": "lakespace-overview", "type": "dash-db", "url": "/d/lakespace-overview/wrong-slug"}
         ]
         self.assertFalse(check_stack.check_dashboards(dashboards)[0].ok)
 
@@ -151,13 +151,13 @@ class StackAcceptanceTests(unittest.TestCase):
         root = Path(__file__).resolve().parent
         expressions = [
             target["expr"]
-            for path in (root / "grafana" / "dashboards").glob("nova-*.json")
+            for path in (root / "grafana" / "dashboards").glob("lakespace-*.json")
             for panel in json.loads(path.read_text(encoding="utf-8"))["panels"]
             for target in panel.get("targets", [])
         ]
         expressions.append((root / "prometheus" / "alerts.yml").read_text(encoding="utf-8"))
         for expression in expressions:
-            for match in re.finditer(r"\b(nova_[A-Za-z0-9_]+)(\{[^}]*\})?", expression):
+            for match in re.finditer(r"\b(lakespace_[A-Za-z0-9_]+)(\{[^}]*\})?", expression):
                 self.assertIn("job=", match.group(2) or "", expression)
 
 

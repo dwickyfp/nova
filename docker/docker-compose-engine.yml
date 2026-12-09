@@ -19,7 +19,7 @@
 #   Object store console: http://localhost:9001  (see LAKESPACE_OBJECT_STORE_ROOT_USER / _PASSWORD)
 #   Object store S3 API:  http://localhost:9000
 #   MySQL proxy:     mysql -h localhost -P 4406 -u <user> -p
-#   Redis:           redis-cli -h localhost -p 6379 -a novaredis
+#   Redis:           redis-cli -h localhost -p 6379 -a lakespaceredis
 #
 # Auth Model:
 #   Users, roles and grants are in the LakeSpace user and policy stores
@@ -51,10 +51,10 @@ services:
       object-store:
         condition: service_healthy
     environment:
-      REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:-lakespaceredis}@redis:6379/0
       S3_ENDPOINT: http://object-store:9000
-      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-nova}
-      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-novasecret}
+      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-lakespace}
+      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-lakespacesecret}
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml
@@ -100,10 +100,10 @@ services:
       object-store:
         condition: service_healthy
     environment:
-      REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:-lakespaceredis}@redis:6379/0
       S3_ENDPOINT: http://object-store:9000
-      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-nova}
-      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-novasecret}
+      S3_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-lakespace}
+      S3_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-lakespacesecret}
       SECRET_KEY: ${LAKESPACE_SECRET_KEY:?set LAKESPACE_SECRET_KEY in docker/.env}
       FERNET_KEY: ${LAKESPACE_FERNET_KEY:?set LAKESPACE_FERNET_KEY in docker/.env}
       LAKESPACE_CONFIG_PATH: /opt/lakespace/config/lakespace.yaml
@@ -175,7 +175,7 @@ services:
     entrypoint: []
     command: ["python", "-m", "app.worker", "--role", "outbox"]
     environment:
-      REDIS_URL: redis://:${REDIS_PASSWORD:-novaredis}@redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:-lakespaceredis}@redis:6379/0
       LAKESPACE_METADATA_HOST: ${LAKESPACE_METADATA_HOST:-lakespace-metadata-db}
       LAKESPACE_METADATA_PORT: ${LAKESPACE_METADATA_PORT:-5432}
       LAKESPACE_METADATA_SSLROOTCERT: /opt/lakespace/metadata-tls/ca.crt
@@ -261,8 +261,8 @@ services:
       TZ: ${TZ:-Asia/Jakarta}
       LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_OBJECT_STORE_ROOT_USER:-lakespace-root}
       LAKESPACE_OBJECT_STORE_ROOT_PASSWORD: ${LAKESPACE_OBJECT_STORE_ROOT_PASSWORD:-lakespace-root-password}
-      LAKESPACE_OBJECT_STORE_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-nova}
-      LAKESPACE_OBJECT_STORE_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-novasecret}
+      LAKESPACE_OBJECT_STORE_ACCESS_KEY: ${LAKESPACE_OBJECT_STORE_ACCESS_KEY:-lakespace}
+      LAKESPACE_OBJECT_STORE_SECRET_KEY: ${LAKESPACE_OBJECT_STORE_SECRET_KEY:-lakespacesecret}
     networks:
       - lakespace
 
@@ -300,11 +300,11 @@ services:
       - "${REDIS_PORT:-6379}:6379"
     environment:
       TZ: ${TZ:-Asia/Jakarta}
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-novaredis}
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-lakespaceredis}
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-novaredis}", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-lakespaceredis}", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -323,14 +323,14 @@ services:
     hostname: catalog-test-postgres
     profiles: ["catalog-test"]
     environment:
-      POSTGRES_USER: nova_catalog_owner
-      POSTGRES_PASSWORD: ${CATALOG_TEST_POSTGRES_PASSWORD:-nova-catalog-owner-test}
+      POSTGRES_USER: lakespace_catalog_owner
+      POSTGRES_PASSWORD: ${CATALOG_TEST_POSTGRES_PASSWORD:-lakespace-catalog-owner-test}
       POSTGRES_DB: shop
-      CATALOG_TEST_READER_PASSWORD: ${CATALOG_TEST_READER_PASSWORD:-nova-catalog-reader-test}
+      CATALOG_TEST_READER_PASSWORD: ${CATALOG_TEST_READER_PASSWORD:-lakespace-catalog-reader-test}
     volumes:
       - ./catalog-test/postgres-init.sh:/docker-entrypoint-initdb.d/10-seed.sh:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "nova_catalog_owner", "-d", "shop"]
+      test: ["CMD", "pg_isready", "-U", "lakespace_catalog_owner", "-d", "shop"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -355,7 +355,7 @@ services:
       POLARIS_OWNER_PASSWORD: ${LAKESPACE_POLARIS_OWNER_PASSWORD:-}
       POLARIS_APP_PASSWORD: ${LAKESPACE_POLARIS_APP_PASSWORD:-}
     volumes:
-      - nova_catalog_db:/var/lib/postgresql/data
+      - lakespace_catalog_db:/var/lib/postgresql/data
       - ../engine/catalog-stack/db-init.sh:/docker-entrypoint-initdb.d/10-polaris.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U catalog_admin -d polaris"]
@@ -373,7 +373,7 @@ services:
     profiles: ["lakespace-engine"]
     image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     environment:
-      RUSTFS_ACCESS_KEY: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
+      RUSTFS_ACCESS_KEY: ${LAKESPACE_LAKE_ROOT_USER:-lakespace-lake-root}
       RUSTFS_SECRET_KEY: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
       RUSTFS_CONSOLE_ENABLE: "false"
       RUSTFS_REGION: us-east-1
@@ -399,9 +399,9 @@ services:
     depends_on:
       lakespace-lake: { condition: service_healthy }
     environment:
-      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}
+      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-lakespace-lake-root}
       LAKESPACE_OBJECT_STORE_ROOT_PASSWORD: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
-      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}
+      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-lakespace-lake}
       POLARIS_S3_ACCESS_KEY: ${LAKESPACE_POLARIS_S3_ACCESS_KEY:-}
       POLARIS_S3_SECRET_KEY: ${LAKESPACE_POLARIS_S3_SECRET_KEY:-}
     volumes:
@@ -484,7 +484,7 @@ services:
       LAKESPACE_ENGINE_DB_OWNER_PASSWORD: ${LAKESPACE_ENGINE_DB_OWNER_PASSWORD:-}
       LAKESPACE_ENGINE_DB_APP_PASSWORD: ${LAKESPACE_ENGINE_DB_APP_PASSWORD:-}
       POLARIS_ROOT_SECRET: ${LAKESPACE_POLARIS_ROOT_SECRET:-}
-      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}
+      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-lakespace-lake}
       LAKESPACE_POLARIS_REALM: ${LAKESPACE_POLARIS_REALM:-lakespace}
       # Empty: the lake catalog this deployment has, else lakespace.
       LAKESPACE_CATALOG_NAME: ${LAKESPACE_CATALOG_NAME:-}
@@ -494,7 +494,7 @@ services:
     volumes:
       - ./lakespace-engine/bootstrap.py:/opt/lakespace-engine/bootstrap.py:ro
       - ../engine/crates:/engine/crates:ro
-      - nova_engine_state:/nova-engine
+      - lakespace_engine_state:/lakespace-engine
       # Optional operator policy (users, roles or a governance script);
       # without it the gateway refuses every identity.
       - ${LAKESPACE_ENGINE_POLICY_FILE:-./lakespace-engine/policy.example.json}:/opt/lakespace-engine/policy.json:ro
@@ -510,9 +510,9 @@ services:
     image: lakespace-gateway:local
     depends_on:
       lakespace-engine-bootstrap: { condition: service_completed_successfully }
-    command: ["--config", "/nova-engine/gateway.json"]
+    command: ["--config", "/lakespace-engine/gateway.json"]
     volumes:
-      - nova_engine_state:/nova-engine:ro
+      - lakespace_engine_state:/lakespace-engine:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:32011/ready"]
       interval: 5s
@@ -537,9 +537,9 @@ volumes:
     name: docker_redis_data
   opensandbox_data:
     name: docker_opensandbox_data
-  nova_catalog_db:
-    name: docker_nova_catalog_db
+  lakespace_catalog_db:
+    name: docker_lakespace_catalog_db
   lakespace_lake_object_store:
     name: docker_lakespace_lake_object_store
-  nova_engine_state:
-    name: docker_nova_engine_state
+  lakespace_engine_state:
+    name: docker_lakespace_engine_state

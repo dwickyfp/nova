@@ -1,8 +1,8 @@
 {
   "id": null,
-  "uid": "nova-host-system",
-  "title": "LakeSpace | Host system",
-  "description": "CPU, memory, filesystems, disk I/O, and networking of the Docker Linux runtime.",
+  "uid": "lakespace-api-sql",
+  "title": "LakeSpace | API and SQL",
+  "description": "HTTP, SQL pipeline, and MySQL proxy behavior.",
   "tags": [
     "lakespace",
     "operations"
@@ -29,28 +29,28 @@
     {
       "type": "link",
       "title": "Overview",
-      "url": "/d/nova-overview/nova-7c-operations-overview",
-      "includeVars": false,
-      "keepTime": true
-    },
-    {
-      "type": "link",
-      "title": "API & SQL",
-      "url": "/d/nova-api-sql/nova-7c-api-and-sql",
+      "url": "/d/lakespace-overview/lakespace-7c-operations-overview",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Jobs & agents",
-      "url": "/d/nova-jobs-agents/nova-7c-jobs-and-agents",
+      "url": "/d/lakespace-jobs-agents/lakespace-7c-jobs-and-agents",
+      "includeVars": false,
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Host system",
+      "url": "/d/lakespace-host-system/lakespace-7c-host-system",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Dependencies",
-      "url": "/d/nova-dependencies/nova-7c-dependencies",
+      "url": "/d/lakespace-dependencies/lakespace-7c-dependencies",
       "includeVars": false,
       "keepTime": true
     }
@@ -61,7 +61,7 @@
       "title": "",
       "options": {
         "mode": "markdown",
-        "content": "**Docker Linux runtime**  ·  These panels measure the Linux system running Docker. On macOS with OrbStack or Docker Desktop, they describe the Linux VM and its namespaces, not the macOS kernel or total Mac resource use."
+        "content": "**API and SQL**  ·  Start with error rate and p95 latency. Use route and status breakdowns to identify the affected path."
       },
       "gridPos": {
         "h": 3,
@@ -74,7 +74,7 @@
     },
     {
       "type": "row",
-      "title": "Runtime summary",
+      "title": "Service and volume",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -87,15 +87,15 @@
     },
     {
       "type": "stat",
-      "title": "Exporter scrape",
+      "title": "API scrape",
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "max(up{job=\"node-exporter\"})",
+          "expr": "max(up{job=\"lakespace-backend\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -140,7 +140,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 4
       },
@@ -163,41 +163,51 @@
     },
     {
       "type": "stat",
-      "title": "CPU busy",
-      "description": "Five-minute share of Linux runtime CPU time spent outside idle.",
+      "title": "Proxy listener",
+      "description": "Listener readiness, independent of the HTTP API scrape. Check proxy configuration when intentionally disabled.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}[5m])))",
+          "expr": "max(lakespace_proxy_listener_up{job=~\"lakespace-backend|lakespace-proxy\"})",
           "legendFormat": "",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "none",
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
-          "min": 0,
-          "max": 100,
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Up",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "noValue": "Not configured",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
               },
               {
-                "color": "yellow",
-                "value": 75
-              },
-              {
-                "color": "red",
-                "value": 90
+                "color": "green",
+                "value": 1
               }
             ]
           }
@@ -206,8 +216,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 4
       },
       "transparent": false,
@@ -221,59 +231,40 @@
         },
         "orientation": "auto",
         "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "area",
+        "colorMode": "background",
+        "graphMode": "none",
         "justifyMode": "auto"
       },
       "id": 4
     },
     {
       "type": "stat",
-      "title": "Memory used",
-      "description": "Uses MemAvailable so reclaimable cache is not counted as pressure.",
+      "title": "HTTP requests/s",
+      "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=\"node-exporter\"} / node_memory_MemTotal_bytes{job=\"node-exporter\"})",
+          "expr": "sum(rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
           "legendFormat": "",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "reqps",
           "color": {
             "mode": "palette-classic"
-          },
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 75
-              },
-              {
-                "color": "red",
-                "value": 90
-              }
-            ]
           }
         },
         "overrides": []
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 12,
         "y": 4
       },
       "transparent": false,
@@ -295,27 +286,27 @@
     },
     {
       "type": "stat",
-      "title": "Runtime filesystem",
-      "description": "Linux root filesystem when available, otherwise Docker data at /var/lib/docker (OrbStack).",
+      "title": "HTTP 5xx rate",
+      "description": "Share of completed requests returning a server error.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "max((100 * (1 - node_filesystem_avail_bytes{job=\"node-exporter\",mountpoint=\"/\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"} / node_filesystem_size_bytes{job=\"node-exporter\",mountpoint=\"/\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"})) or on(instance) (100 * (1 - node_filesystem_avail_bytes{job=\"node-exporter\",mountpoint=\"/var/lib/docker\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"} / node_filesystem_size_bytes{job=\"node-exporter\",mountpoint=\"/var/lib/docker\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"})))",
+          "expr": "(sum(rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\",status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m])), 0.001)",
           "legendFormat": "",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "percentunit",
           "color": {
             "mode": "palette-classic"
           },
           "min": 0,
-          "max": 100,
+          "max": 1,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -325,11 +316,11 @@
               },
               {
                 "color": "yellow",
-                "value": 75
+                "value": 0.01
               },
               {
                 "color": "red",
-                "value": 90
+                "value": 0.05
               }
             ]
           }
@@ -338,9 +329,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 0,
-        "y": 8
+        "w": 6,
+        "x": 18,
+        "y": 4
       },
       "transparent": false,
       "options": {
@@ -361,32 +352,47 @@
     },
     {
       "type": "stat",
-      "title": "Load, 1 minute",
-      "description": "Linux load average is runnable or uninterruptible tasks, not a percentage.",
+      "title": "Proxy configured",
+      "description": "Shows whether a MySQL listener is expected in this deployment.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "node_load1{job=\"node-exporter\"}",
+          "expr": "max(lakespace_proxy_expected{job=~\"lakespace-backend|lakespace-proxy\"})",
           "legendFormat": "",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "none",
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Disabled",
+                  "color": "blue"
+                },
+                "1": {
+                  "text": "Enabled",
+                  "color": "green"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 0,
         "y": 8
       },
       "transparent": false,
@@ -408,15 +414,15 @@
     },
     {
       "type": "stat",
-      "title": "CPU cores",
+      "title": "Proxy sessions",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "count(count by(cpu) (node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}))",
+          "expr": "sum(lakespace_proxy_connections_active{job=~\"lakespace-backend|lakespace-proxy\"})",
           "legendFormat": "",
           "refId": "A"
         }
@@ -432,8 +438,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 6,
         "y": 8
       },
       "transparent": false,
@@ -454,104 +460,120 @@
       "id": 8
     },
     {
-      "type": "row",
-      "title": "CPU and load",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 12
-      },
-      "panels": [],
-      "id": 9
-    },
-    {
-      "type": "timeseries",
-      "title": "CPU busy over time",
+      "type": "stat",
+      "title": "In-flight HTTP",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}[5m])))",
-          "legendFormat": "CPU busy over time",
+          "expr": "sum(lakespace_http_requests_in_flight{job=~\"lakespace-backend|lakespace-query\"})",
+          "legendFormat": "",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "short",
           "color": {
             "mode": "palette-classic"
-          },
-          "min": 0,
-          "max": 100,
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
           }
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 13
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 8
       },
       "transparent": false,
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
+        "reduceOptions": {
           "calcs": [
-            "lastNotNull",
-            "max"
-          ]
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
+      },
+      "id": 9
+    },
+    {
+      "type": "stat",
+      "title": "Refused proxy sessions",
+      "description": "Connections rejected by the proxy capacity limit in the last hour.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lakespace-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(lakespace_proxy_connections_rejected_total{job=~\"lakespace-backend|lakespace-proxy\"}[1h]))",
+          "legendFormat": "",
+          "refId": "A"
         }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 8
+      },
+      "transparent": false,
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
       },
       "id": 10
     },
     {
       "type": "timeseries",
-      "title": "CPU busy by core",
+      "title": "Requests by route",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "100 * (1 - rate(node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}[5m]))",
-          "legendFormat": "Core {{cpu}}",
+          "expr": "sum by(route) (rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
+          "legendFormat": "{{route}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "reqps",
           "color": {
             "mode": "palette-classic"
           },
-          "min": 0,
-          "max": 100,
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "smooth",
@@ -572,8 +594,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 13
+        "x": 0,
+        "y": 12
       },
       "transparent": false,
       "options": {
@@ -594,32 +616,96 @@
     },
     {
       "type": "timeseries",
-      "title": "Load average",
-      "description": "Compare load with the CPU core count above.",
+      "title": "Responses by status",
+      "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "node_load1{job=\"node-exporter\"}",
-          "legendFormat": "1 minute",
+          "expr": "sum by(status) (rate(lakespace_http_requests_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
+          "legendFormat": "{{status}}",
           "refId": "A"
-        },
-        {
-          "expr": "node_load5{job=\"node-exporter\"}",
-          "legendFormat": "5 minutes",
-          "refId": "B"
-        },
-        {
-          "expr": "node_load15{job=\"node-exporter\"}",
-          "legendFormat": "15 minutes",
-          "refId": "C"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "transparent": false,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12
+    },
+    {
+      "type": "row",
+      "title": "Response time",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "panels": [],
+      "id": 13
+    },
+    {
+      "type": "timeseries",
+      "title": "HTTP latency, p50",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lakespace-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by(le) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\"}[5m])))",
+          "legendFormat": "HTTP latency, p50",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
           "color": {
             "mode": "palette-classic"
           },
@@ -661,31 +747,29 @@
           "sort": "desc"
         }
       },
-      "id": 12
+      "id": 14
     },
     {
       "type": "timeseries",
-      "title": "CPU time by mode",
+      "title": "HTTP latency, p95",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "100 * avg by(mode) (rate(node_cpu_seconds_total{job=\"node-exporter\"}[5m]))",
-          "legendFormat": "{{mode}}",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\"}[5m])))",
+          "legendFormat": "HTTP latency, p95",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "s",
           "color": {
             "mode": "palette-classic"
           },
-          "min": 0,
-          "max": 100,
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "smooth",
@@ -708,80 +792,6 @@
         "w": 12,
         "x": 12,
         "y": 21
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 13
-    },
-    {
-      "type": "row",
-      "title": "Memory and swap",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 29
-      },
-      "panels": [],
-      "id": 14
-    },
-    {
-      "type": "timeseries",
-      "title": "Memory used",
-      "description": "Used memory excludes reclaimable page cache.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "node_memory_MemTotal_bytes{job=\"node-exporter\"} - node_memory_MemAvailable_bytes{job=\"node-exporter\"}",
-          "legendFormat": "Memory used",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 30
       },
       "transparent": false,
       "options": {
@@ -802,22 +812,22 @@
     },
     {
       "type": "timeseries",
-      "title": "Available memory",
+      "title": "HTTP latency, p99 by route",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "node_memory_MemAvailable_bytes{job=\"node-exporter\"}",
-          "legendFormat": "Available memory",
+          "expr": "histogram_quantile(0.99, sum by(le, route) (rate(lakespace_http_request_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\"}[5m])))",
+          "legendFormat": "{{route}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
+          "unit": "s",
           "color": {
             "mode": "palette-classic"
           },
@@ -841,8 +851,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 30
+        "x": 0,
+        "y": 29
       },
       "transparent": false,
       "options": {
@@ -863,22 +873,96 @@
     },
     {
       "type": "timeseries",
-      "title": "Swap used",
-      "description": "Zero can mean the Linux runtime has no swap configured.",
+      "title": "SQL latency, p95 by source",
+      "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "node_memory_SwapTotal_bytes{job=\"node-exporter\"} - node_memory_SwapFree_bytes{job=\"node-exporter\"}",
-          "legendFormat": "Swap used",
+          "expr": "histogram_quantile(0.95, sum by(le, source) (rate(lakespace_sql_query_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query|lakespace-proxy\"}[5m])))",
+          "legendFormat": "{{source}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 29
+      },
+      "transparent": false,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 17
+    },
+    {
+      "type": "row",
+      "title": "SQL and proxy",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "panels": [],
+      "id": 18
+    },
+    {
+      "type": "timeseries",
+      "title": "SQL results by source and status",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lakespace-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by(source, status) (rate(lakespace_sql_queries_total{job=~\"lakespace-backend|lakespace-query|lakespace-proxy\"}[5m]))",
+          "legendFormat": "{{source}} · {{status}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
           "color": {
             "mode": "palette-classic"
           },
@@ -920,31 +1004,26 @@
           "sort": "desc"
         }
       },
-      "id": 17
+      "id": 19
     },
     {
       "type": "timeseries",
-      "title": "Swap activity",
-      "description": "Pages swapped in or out per second, when the VM reports these counters.",
+      "title": "Proxy results by status",
+      "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "rate(node_vmstat_pswpin{job=\"node-exporter\"}[5m])",
-          "legendFormat": "Pages in/s",
+          "expr": "sum by(status) (rate(lakespace_proxy_queries_total{job=~\"lakespace-backend|lakespace-proxy\"}[5m]))",
+          "legendFormat": "{{status}}",
           "refId": "A"
-        },
-        {
-          "expr": "rate(node_vmstat_pswpout{job=\"node-exporter\"}[5m])",
-          "legendFormat": "Pages out/s",
-          "refId": "B"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops",
+          "unit": "reqps",
           "color": {
             "mode": "palette-classic"
           },
@@ -970,82 +1049,6 @@
         "w": 12,
         "x": 12,
         "y": 38
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 18
-    },
-    {
-      "type": "row",
-      "title": "Filesystems",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 46
-      },
-      "panels": [],
-      "id": 19
-    },
-    {
-      "type": "timeseries",
-      "title": "Filesystem used",
-      "description": "Linux persistent filesystems only. Virtual Mac file shares are excluded.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "100 * (1 - node_filesystem_avail_bytes{job=\"node-exporter\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"} / node_filesystem_size_bytes{job=\"node-exporter\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"})",
-          "legendFormat": "{{mountpoint}} · {{device}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "max": 100,
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 47
       },
       "transparent": false,
       "options": {
@@ -1066,140 +1069,16 @@
     },
     {
       "type": "timeseries",
-      "title": "Filesystem available",
+      "title": "Open proxy sessions",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "node_filesystem_avail_bytes{job=\"node-exporter\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"}",
-          "legendFormat": "{{mountpoint}} · {{device}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 47
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 21
-    },
-    {
-      "type": "timeseries",
-      "title": "Inodes used",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "100 * (1 - node_filesystem_files_free{job=\"node-exporter\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"} / node_filesystem_files{job=\"node-exporter\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"})",
-          "legendFormat": "{{mountpoint}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "min": 0,
-          "max": 100,
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 55
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 22
-    },
-    {
-      "type": "timeseries",
-      "title": "Filesystem read errors",
-      "description": "1 means the exporter could not read a mount; inspect container mount permissions.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "node_filesystem_device_error{job=\"node-exporter\",fstype=~\"btrfs|ext4|xfs|zfs|f2fs\"}",
-          "legendFormat": "{{mountpoint}}",
+          "expr": "sum(lakespace_proxy_connections_active{job=~\"lakespace-backend|lakespace-proxy\"})",
+          "legendFormat": "Open proxy sessions",
           "refId": "A"
         }
       ],
@@ -1229,7 +1108,81 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
+        "x": 0,
+        "y": 46
+      },
+      "transparent": false,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 21
+    },
+    {
+      "type": "row",
+      "title": "API process",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "panels": [],
+      "id": 22
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU time",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lakespace-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "rate(process_cpu_seconds_total{job=\"lakespace-backend\"}[5m])",
+          "legendFormat": "CPU cores",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
         "y": 55
       },
       "transparent": false,
@@ -1250,36 +1203,84 @@
       "id": 23
     },
     {
-      "type": "row",
-      "title": "Disk I/O",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 63
-      },
-      "panels": [],
-      "id": 24
-    },
-    {
       "type": "timeseries",
-      "title": "Disk reads",
+      "title": "Resident memory",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "sum by(device) (rate(node_disk_read_bytes_total{job=\"node-exporter\"}[5m]))",
-          "legendFormat": "{{device}}",
+          "expr": "process_resident_memory_bytes{job=\"lakespace-backend\"}",
+          "legendFormat": "Memory",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "Bps",
+          "unit": "bytes",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 55
+      },
+      "transparent": false,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 24
+    },
+    {
+      "type": "timeseries",
+      "title": "Open file descriptors",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lakespace-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "process_open_fds{job=\"lakespace-backend\"}",
+          "legendFormat": "Open file descriptors",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
           "color": {
             "mode": "palette-classic"
           },
@@ -1304,7 +1305,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 64
+        "y": 63
       },
       "transparent": false,
       "options": {
@@ -1324,84 +1325,70 @@
       "id": 25
     },
     {
-      "type": "timeseries",
-      "title": "Disk writes",
+      "type": "stat",
+      "title": "Process start",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "sum by(device) (rate(node_disk_written_bytes_total{job=\"node-exporter\"}[5m]))",
-          "legendFormat": "{{device}}",
+          "expr": "process_start_time_seconds{job=\"lakespace-backend\"}",
+          "legendFormat": "",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "Bps",
+          "unit": "dateTimeAsIso",
           "color": {
             "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
           }
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 4,
         "w": 12,
         "x": 12,
-        "y": 64
+        "y": 63
       },
       "transparent": false,
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
+        "reduceOptions": {
           "calcs": [
-            "lastNotNull",
-            "max"
-          ]
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto"
       },
       "id": 26
     },
     {
       "type": "timeseries",
-      "title": "Disk operations",
+      "title": "Proxy session rejections",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "sum by(device) (rate(node_disk_reads_completed_total{job=\"node-exporter\"}[5m]) + rate(node_disk_writes_completed_total{job=\"node-exporter\"}[5m]))",
-          "legendFormat": "{{device}}",
+          "expr": "sum(rate(lakespace_proxy_connections_rejected_total{job=~\"lakespace-backend|lakespace-proxy\"}[5m]))",
+          "legendFormat": "Proxy session rejections",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops",
+          "unit": "reqps",
           "color": {
             "mode": "palette-classic"
           },
@@ -1424,9 +1411,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
-        "y": 72
+        "y": 71
       },
       "transparent": false,
       "options": {
@@ -1446,27 +1433,100 @@
       "id": 27
     },
     {
+      "type": "row",
+      "title": "Dataviz",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 79
+      },
+      "panels": [],
+      "id": 28
+    },
+    {
       "type": "timeseries",
-      "title": "Disk time busy",
-      "description": "Busy time per device; virtual disks can report this differently from physical disks.",
+      "title": "Dataviz chart queries, p95",
+      "description": "Approved target: a warm 12-widget dashboard under 3 s at p95.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "100 * rate(node_disk_io_time_seconds_total{job=\"node-exporter\"}[5m])",
-          "legendFormat": "{{device}}",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(lakespace_dataviz_read_duration_seconds_bucket{job=~\"lakespace-backend|lakespace-query\",operation=\"query\"}[5m])))",
+          "legendFormat": "Dataviz chart queries, p95",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "s",
           "color": {
             "mode": "palette-classic"
           },
-          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 80
+      },
+      "transparent": false,
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 29
+    },
+    {
+      "type": "timeseries",
+      "title": "Dataviz reads by outcome",
+      "description": "refused: the role may not read it; rejected: admission or a busy source; timeout: the engine took too long; error: anything else.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lakespace-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by(operation, outcome) (rate(lakespace_dataviz_reads_total{job=~\"lakespace-backend|lakespace-query\"}[5m]))",
+          "legendFormat": "{{operation}} · {{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "smooth",
@@ -1488,81 +1548,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 72
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 28
-    },
-    {
-      "type": "row",
-      "title": "Network",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
         "y": 80
-      },
-      "panels": [],
-      "id": 29
-    },
-    {
-      "type": "timeseries",
-      "title": "Received traffic",
-      "description": "Interfaces of the Docker Linux network namespace; not macOS Wi-Fi or Ethernet totals.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "sum by(device) (rate(node_network_receive_bytes_total{job=\"node-exporter\",device!~\"lo|veth.*|docker.*|br-.*\"}[5m]))",
-          "legendFormat": "{{device}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "Bps",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 81
       },
       "transparent": false,
       "options": {
@@ -1583,22 +1569,22 @@
     },
     {
       "type": "timeseries",
-      "title": "Transmitted traffic",
+      "title": "Scheduled exports by outcome",
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
-          "expr": "sum by(device) (rate(node_network_transmit_bytes_total{job=\"node-exporter\",device!~\"lo|veth.*|docker.*|br-.*\"}[5m]))",
-          "legendFormat": "{{device}}",
+          "expr": "sum by(outcome) (increase(lakespace_dataviz_scheduled_exports_total{job=\"lakespace-worker\"}[1h]))",
+          "legendFormat": "{{outcome}}",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "Bps",
+          "unit": "short",
           "color": {
             "mode": "palette-classic"
           },
@@ -1621,9 +1607,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 81
+        "w": 24,
+        "x": 0,
+        "y": 88
       },
       "transparent": false,
       "options": {
@@ -1641,128 +1627,6 @@
         }
       },
       "id": 31
-    },
-    {
-      "type": "timeseries",
-      "title": "Receive errors",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "sum by(device) (rate(node_network_receive_errs_total{job=\"node-exporter\",device!~\"lo|veth.*|docker.*|br-.*\"}[5m]))",
-          "legendFormat": "{{device}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 89
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 32
-    },
-    {
-      "type": "timeseries",
-      "title": "Transmit errors",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "nova-prometheus"
-      },
-      "targets": [
-        {
-          "expr": "sum by(device) (rate(node_network_transmit_errs_total{job=\"node-exporter\",device!~\"lo|veth.*|docker.*|br-.*\"}[5m]))",
-          "legendFormat": "{{device}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisPlacement": "auto",
-            "axisLabel": "",
-            "axisColorMode": "text",
-            "scaleDistribution": {
-              "type": "linear"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 89
-      },
-      "transparent": false,
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 33
     }
   ]
 }

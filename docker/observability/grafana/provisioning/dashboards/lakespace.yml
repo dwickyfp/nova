@@ -3,7 +3,7 @@ providers:
   - name: LakeSpace observability
     orgId: 1
     folder: LakeSpace
-    folderUid: nova-observability
+    folderUid: lakespace-observability
     type: file
     disableDeletion: true
     updateIntervalSeconds: 30

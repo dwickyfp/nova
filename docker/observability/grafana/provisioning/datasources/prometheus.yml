@@ -7,7 +7,7 @@ deleteDatasources:
 datasources:
   - name: LakeSpace Prometheus
     type: prometheus
-    uid: nova-prometheus
+    uid: lakespace-prometheus
     access: proxy
     url: http://prometheus:9090
     isDefault: true
