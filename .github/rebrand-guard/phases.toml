@@ -255,6 +255,17 @@ scope = "The names the backend's tests own: test modules, test functions, fixtur
 paths = ["backend/tests/**"]
 names = ['(?<![A-Za-z0-9])test_(?:nova|neva)_(?!system_)']
 
+id = "R8e1"
+done = true
+scope = "Documentation prose and frontend-only names, part 1 of R8e (scripts/rebrand/r8e1-docs-frontend.py): Nova and Neva in the prose of the current docs become LakeSpace and Astro, the notebook, streams, assistant and support asset files are renamed, example hosts, buckets and secrets say lakespace, and the frontend's table drag MIME constant, attach action id, token storage key, connection placeholder and test fixtures lose nova. API fields, the notebook format and names other areas own move with R8b, R8f and W5 B2; part 2 renames the doc references to them."
+paths = ["docs/*.md", "docs/sql_docs/**", "docs/roadmap/**", "docs/architecture/**.md", "docs/assets/**", "frontend/**"]
+names = [
+  '(?<![\w`])(?:Nova|Neva)(?![\w`])',
+  'arch-20-nova-notebook|13-nova-streams|arch-09-neva-application-assistant|support-nova',
+  'www\.nova\.io|nova-(?:stages|backup|archive-us-east-1|hms|web)\b|shared_data_from_nova|secret:nova/|nova-autopilot-retail',
+  'NOVA_TABLE_MIME|attach-to-nova|nova_access_token|aws://nova/sales-|\bnova_(?:sales_orders|mask_phone)\b|\bNOVA_(?:SVC|SALES|FIELD_SALES)\b|NOVA_EXAMPLE\.orders',
+]
+
 [[phases]]
 id = "R8f"
 done = true
