@@ -449,9 +449,13 @@ class NotebookRuntimeWorker:
             return
         result = await self.call(runtime, kernel_calls.rotate(path))
         runtime.lakespace_attached = bool(result.get("rotated"))
-        runtime.lakespace_error = "" if runtime.lakespace_attached else str(result.get("error") or "")
+        runtime.lakespace_error = (
+            "" if runtime.lakespace_attached else str(result.get("error") or "")
+        )
         await state.update(
-            runtime.id, lakespace_attached=runtime.lakespace_attached, lakespace_error=runtime.lakespace_error
+            runtime.id,
+            lakespace_attached=runtime.lakespace_attached,
+            lakespace_error=runtime.lakespace_error,
         )
         if role_changed:
             await events.publish(runtime.channel, "runtime.status", runtime.public())
@@ -498,13 +502,18 @@ class NotebookRuntimeWorker:
                     "ready_at": int(runtime.ready_at) if runtime.ready_at else None,
                     "ended_at": int(time.time()),
                     "end_reason": reason,
-                }
+                },
             )
         await events.publish(
             runtime.channel,
             "runtime.status",
-            {"runtime_id": runtime.id, "status": status, "stage": "", "reason": reason,
-             "error": error or None},
+            {
+                "runtime_id": runtime.id,
+                "status": status,
+                "stage": "",
+                "reason": reason,
+                "error": error or None,
+            },
         )
 
     async def _cancel_queue(self, runtime: state.RuntimeState, *, reason: str) -> None:
@@ -574,13 +583,18 @@ class NotebookRuntimeWorker:
                     "generation": runtime.generation,
                     "created_at": int(runtime.created_at),
                     "ready_at": int(runtime.ready_at),
-                }
+                },
             )
             await _audit(runtime.user, "RUNTIME_START", runtime.notebook_id, "SUCCESS")
         except Exception as exc:  # noqa: BLE001 - every failure ends in FAILED
-            message = str(exc) if isinstance(exc, ProviderError) else (
-                "The runtime did not start in time" if isinstance(exc, TimeoutError)
-                else "The runtime could not start"
+            message = (
+                str(exc)
+                if isinstance(exc, ProviderError)
+                else (
+                    "The runtime did not start in time"
+                    if isinstance(exc, TimeoutError)
+                    else "The runtime could not start"
+                )
             )
             logger.warning("Notebook runtime %s failed to start: %s", runtime.id, exc)
             if runtime.sandbox_id:
@@ -639,14 +653,22 @@ class NotebookRuntimeWorker:
                 {"runtime_id": runtime.id, "generation": runtime.generation, "reason": reason},
             )
         except SandboxGone:
-            await self._cleanup(runtime, status="LOST", reason="sandbox_gone",
-                                error="The runtime stopped unexpectedly")
+            await self._cleanup(
+                runtime,
+                status="LOST",
+                reason="sandbox_gone",
+                error="The runtime stopped unexpectedly",
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Kernel restart failed for %s: %s", runtime.id, exc)
             with contextlib.suppress(Exception):
                 await self._provider.kill(runtime.sandbox_id)
-            await self._cleanup(runtime, status="FAILED", reason="restart_failed",
-                                error="The kernel could not restart")
+            await self._cleanup(
+                runtime,
+                status="FAILED",
+                reason="restart_failed",
+                error="The kernel could not restart",
+            )
 
     # ── Execute ───────────────────────────────────────────────────────────
 
@@ -664,7 +686,7 @@ class NotebookRuntimeWorker:
                     "error_message": message,
                     "queued_at": int(job.get("queued_at") or now),
                     "ended_at": int(now),
-                }
+                },
             )
         await events.publish(
             state.job_channel(job),
@@ -717,8 +739,9 @@ class NotebookRuntimeWorker:
         runtime.status = "BUSY"
         runtime.current_execution = execution_id
         await events.publish(runtime.channel, "runtime.status", runtime.public())
-        await state.set_execution(execution_id, status="running", started_at=started,
-                                  execution_count=count)
+        await state.set_execution(
+            execution_id, status="running", started_at=started, execution_count=count
+        )
         await events.publish(
             runtime.channel,
             "cell.started",
@@ -737,20 +760,22 @@ class NotebookRuntimeWorker:
         variables: list[dict[str, Any]] | None = None
         try:
             await self._rotate_if_needed(runtime, job)
-            await self.call(
-                runtime, kernel_calls.begin(execution_id, database=job.get("database"))
-            )
+            await self.call(runtime, kernel_calls.begin(execution_id, database=job.get("database")))
             status, message = await self._run_user_code(runtime, job, collector)
             if status != "lost":
                 try:
+
                     async def late_output(event: KernelEvent) -> None:
                         live = collector.accept(event)
                         if live is not None:
                             await events.publish(
                                 runtime.channel,
                                 "cell.output",
-                                {"execution_id": execution_id, "cell_id": job["cell_id"],
-                                 "output": {k: v for k, v in live.items() if k != "_t"}},
+                                {
+                                    "execution_id": execution_id,
+                                    "cell_id": job["cell_id"],
+                                    "output": {k: v for k, v in live.items() if k != "_t"},
+                                },
                             )
 
                     finished = await self.call(runtime, kernel_calls.end(), late_output)
@@ -849,8 +874,12 @@ class NotebookRuntimeWorker:
             f"{job['cell_kind']} cell, {job['source_revision']}",
         )
         if status == "lost":
-            await self._cleanup(runtime, status="LOST", reason="sandbox_gone",
-                                error="The runtime stopped unexpectedly")
+            await self._cleanup(
+                runtime,
+                status="LOST",
+                reason="sandbox_gone",
+                error="The runtime stopped unexpectedly",
+            )
             return
         if restart_after:
             await self._restart_kernel(runtime, reason="timeout")
@@ -860,8 +889,9 @@ class NotebookRuntimeWorker:
             return
         latest = await state.load(runtime.id)
         if latest is not None:
-            await state.update(runtime.id, status="READY", current_execution="",
-                               last_activity=time.time())
+            await state.update(
+                runtime.id, status="READY", current_execution="", last_activity=time.time()
+            )
             latest.status, latest.current_execution = "READY", ""
             await events.publish(runtime.channel, "runtime.status", latest.public())
 
@@ -898,8 +928,10 @@ class NotebookRuntimeWorker:
                 for request_id in requests:
                     # The kernel waits for this result, so the stream waits too.
                     await rpc.handle(
-                        self._provider, self.handle_of(runtime),
-                        job.get("session_id") or runtime.session_id, request_id,
+                        self._provider,
+                        self.handle_of(runtime),
+                        job.get("session_id") or runtime.session_id,
+                        request_id,
                     )
                 if not text:
                     return
@@ -909,8 +941,11 @@ class NotebookRuntimeWorker:
                 await events.publish(
                     runtime.channel,
                     "cell.output",
-                    {"execution_id": execution_id, "cell_id": job["cell_id"], "output":
-                     {k: v for k, v in live.items() if k != "_t"}},
+                    {
+                        "execution_id": execution_id,
+                        "cell_id": job["cell_id"],
+                        "output": {k: v for k, v in live.items() if k != "_t"},
+                    },
                 )
 
         run = asyncio.create_task(self._provider.run(self.handle_of(runtime), code, sink))
@@ -925,9 +960,13 @@ class NotebookRuntimeWorker:
             timed_out = time.monotonic() > deadline
             if (cancelled or timed_out) and interrupted_at is None:
                 interrupted_at = time.monotonic()
-                outcome = ("cancelled", "Stopped") if cancelled else (
-                    "timeout",
-                    f"Stopped after {settings.NOTEBOOK_CELL_TIMEOUT_SECONDS} seconds",
+                outcome = (
+                    ("cancelled", "Stopped")
+                    if cancelled
+                    else (
+                        "timeout",
+                        f"Stopped after {settings.NOTEBOOK_CELL_TIMEOUT_SECONDS} seconds",
+                    )
                 )
                 kernel_id = (await state.get_execution(execution_id) or {}).get(
                     "kernel_execution_id"
@@ -959,7 +998,9 @@ class NotebookRuntimeWorker:
         if job["cell_kind"] == "sql" and outcome[0] == "succeeded":
             error = sql_result.get("error")
             if isinstance(error, dict):
-                collector.lakespace_error(str(error.get("name") or "Error"), str(error.get("message")))
+                collector.lakespace_error(
+                    str(error.get("name") or "Error"), str(error.get("message"))
+                )
                 return "failed", str(error.get("message"))
             kind = sql_result.get("kind")
             if kind == "table" and isinstance(sql_result.get("table"), dict):
@@ -995,8 +1036,9 @@ class NotebookRuntimeWorker:
             if not DISPLAY_FILE.fullmatch(str(path)):
                 continue
             if int(display.get("bytes") or 0) > settings.NOTEBOOK_OUTPUT_MAX_BYTES:
-                out.append({"t": display.get("t"), "data": {
-                    "text/plain": "Output too large to show"}})
+                out.append(
+                    {"t": display.get("t"), "data": {"text/plain": "Output too large to show"}}
+                )
                 continue
             try:
                 body = await self._provider.read_file(self.handle_of(runtime), str(path))
@@ -1067,8 +1109,12 @@ class NotebookRuntimeWorker:
                 if runtime.sandbox_id:
                     with contextlib.suppress(Exception):
                         await self._provider.kill(runtime.sandbox_id)
-                await self._cleanup(runtime, status="FAILED", reason="start_abandoned",
-                                    error="The runtime did not finish starting")
+                await self._cleanup(
+                    runtime,
+                    status="FAILED",
+                    reason="start_abandoned",
+                    error="The runtime did not finish starting",
+                )
             elif runtime.status == "BUSY" and runtime.current_execution:
                 # The worker that ran this cell is gone: its output stream is
                 # lost, the kernel itself may still be running it.
@@ -1081,7 +1127,8 @@ class NotebookRuntimeWorker:
                 job = await state.get_job(job_id) if job_id else None
                 if job:
                     await self._finish_without_running(
-                        job, status="cancelled",
+                        job,
+                        status="cancelled",
                         message="LakeSpace restarted while this cell ran; run it again",
                     )
                 await state.update(runtime.id, status="READY", current_execution="")
@@ -1104,8 +1151,12 @@ class NotebookRuntimeWorker:
                 and runtime.status not in state.STARTING_STATUSES
                 and not await client.exists(state.lease_key(runtime.id))
             ):
-                await self._cleanup(runtime, status="LOST", reason="sandbox_gone",
-                                    error="The runtime stopped unexpectedly")
+                await self._cleanup(
+                    runtime,
+                    status="LOST",
+                    reason="sandbox_gone",
+                    error="The runtime stopped unexpectedly",
+                )
 
 
 def _row_base(job: dict[str, Any]) -> dict[str, Any]:

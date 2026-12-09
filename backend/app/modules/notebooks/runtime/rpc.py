@@ -36,8 +36,12 @@ logger = logging.getLogger(__name__)
 
 RPC_DIR = "/tmp/lakespace/rpc"
 MARKER = re.compile(r"\x1elakespace-rpc ([0-9a-f]{32})\x1e\n?")
+_MARKER_WORD = "lakespace-rpc"
+#: A marker cut at the end of a chunk: any prefix of it, finished in the next chunk.
 _CUT_MARKER = re.compile(
-    r"\x1e(?:lakespace-rpc(?: [0-9a-f]{0,32})?|n(?:o(?:v(?:a(?:-(?:r(?:p)?)?)?)?)?)?)?$"
+    r"\x1e(?:lakespace-rpc(?: [0-9a-f]{0,32})?|"
+    + "|".join(re.escape(_MARKER_WORD[:n]) for n in range(len(_MARKER_WORD) - 1, 0, -1))
+    + r")?$"
 )
 #: Rows per statement when LakeSpace tables are written through SQL.
 INSERT_BATCH = 2000

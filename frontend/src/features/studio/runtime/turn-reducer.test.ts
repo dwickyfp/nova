@@ -217,13 +217,13 @@ describe("turn reducer", () => {
     const turn = live(parsedEvents(reasoningCase.v2));
     const reasoning = turn.run.parts.flatMap((part) => (part.type === "reasoning" ? [[part.source, part.text]] : []));
     expect(reasoning).toEqual([
-      ["nova", "Choosing the next action"],
+      ["lakespace", "Choosing the next action"],
       ["model", "The question asks for the top customers, so the orders view answers it."],
       ["narration", "I will read the orders view first."],
-      ["nova", "Using the semantic view"],
-      ["nova", "Composing from verified evidence"],
+      ["lakespace", "Using the semantic view"],
+      ["lakespace", "Composing from verified evidence"],
       ["model", "Three customers lead."],
-      ["nova", "Writing the answer"],
+      ["lakespace", "Writing the answer"],
     ]);
     // Reasoning sits between the tool and the answer, not above the whole turn.
     expect(turnSegments(turn.run.parts).map((segment) => segment.kind)).toEqual(["work", "content"]);

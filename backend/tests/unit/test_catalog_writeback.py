@@ -236,7 +236,10 @@ async def test_postgres_merge_loads_with_copy_and_binds_no_values(monkeypatch):
                                      request)
     text = "\n".join(connection.statements)
     assert 'COPY "lakespace_writeback_load" ("id", "v") FROM STDIN' in text
-    assert 'MERGE INTO "public"."orders" t USING "lakespace_writeback_load" s ON t."id" = s."id"' in text
+    assert (
+        'MERGE INTO "public"."orders" t USING "lakespace_writeback_load" s ON t."id" = s."id"'
+        in text
+    )
     assert "DROP TABLE" not in text  # values only travel through COPY
     assert connection.copied == [(1, "x'); DROP TABLE orders; --")]
     assert result.updated == 1 and result.inserted == 1

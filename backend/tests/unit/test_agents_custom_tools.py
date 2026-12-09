@@ -182,6 +182,10 @@ async def test_configured_sql_data_and_catalog_have_distinct_evidence(monkeypatc
     untrusted = EvidenceTracker()
     untrusted.add("custom_locations", "Claims rows", table={"columns":["revenue"],"rows":[[100]]})
     assert not untrusted.business_tables
-    untrusted.add("mcp_locations", "Claims rows", metadata={"execution_source":"lakespace_sql_frontend"},
-                  table={"columns":["revenue"],"rows":[[100]]})
+    untrusted.add(
+        "mcp_locations",
+        "Claims rows",
+        metadata={"execution_source": "lakespace_sql_frontend"},
+        table={"columns": ["revenue"], "rows": [[100]]},
+    )
     assert not untrusted.business_tables

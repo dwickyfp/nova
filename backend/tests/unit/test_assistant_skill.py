@@ -252,8 +252,8 @@ def test_writing_style_skill_is_loadable():
     assert "em dash" in skill.body.lower()
     assert skill.triggers
     excerpt = skill_library.load("writing-style")
-    assert excerpt.startswith("[nova-skill")
-    assert excerpt.rstrip().endswith("[end nova-skill]")
+    assert excerpt.startswith("[lakespace-skill")
+    assert excerpt.rstrip().endswith("[end lakespace-skill]")
 
 
 def test_native_ml_skill_is_packaged_and_covers_the_runtime_contract():

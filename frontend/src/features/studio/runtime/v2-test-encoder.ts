@@ -259,7 +259,7 @@ export class TestStudioEncoder {
       return [{ event: "part.delta", data: { part_id: current[0], text, replace: true } }];
     }
     const frames = this.closeReasoning();
-    const [partId, opened] = this.start("reasoning", { source: "nova", phase, text });
+    const [partId, opened] = this.start("reasoning", { source: "lakespace", phase, text });
     frames.push(opened);
     if (status === "done") frames.push(this.end(partId));
     else this.reasoning = [partId, phase, text];
@@ -280,7 +280,7 @@ export class TestStudioEncoder {
       return [{ event: "part.delta", data: { part_id: this.plan, text, replace: true } }];
     }
     const frames = this.closeReasoning();
-    const [partId, opened] = this.start("reasoning", { source: "nova", phase: "plan", text, plan_steps: steps.length });
+    const [partId, opened] = this.start("reasoning", { source: "lakespace", phase: "plan", text, plan_steps: steps.length });
     this.plan = partId;
     this.planText = text;
     return [...frames, opened, this.end(partId)];

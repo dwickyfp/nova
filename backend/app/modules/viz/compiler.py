@@ -873,7 +873,9 @@ class _Planner:
                 rolled = replace(term, args=(CalcField("__lakespace_v"), *term.args[1:]))
                 aggregate = Lowerer(types=self.types, column=quote_ident).aggregate_sql(rolled)
                 group = [f"`__lakespace_g{i}`" for i in range(len(dims))]
-                select = [f"`__lakespace_g{i}` AS {quote_ident(d.alias)}" for i, d in enumerate(dims)]
+                select = [
+                    f"`__lakespace_g{i}` AS {quote_ident(d.alias)}" for i, d in enumerate(dims)
+                ]
                 select.append(f"{aggregate} AS `__lakespace_v`")
                 query = (
                     f"SELECT {', '.join(select)} FROM (SELECT DISTINCT {', '.join(distinct)} "

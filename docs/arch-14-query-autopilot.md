@@ -118,9 +118,9 @@ advisor, refresh-policy changes) are refused before any SQL is written.
 
 A `MATERIALIZED_VIEW` candidate becomes a dynamic table on the gateway
 (`dynamic_tables.py`). Its owner recommendation is
-`CREATE DYNAMIC TABLE <schema>.nova_ap_* TARGET_LAG = 1 HOUR AS <query>`,
+`CREATE DYNAMIC TABLE <schema>.lakespace_ap_* TARGET_LAG = 1 HOUR AS <query>`,
 analyzed in the owner-acting session before the experiment, which binds its
-digest. The experiment creates a `nova_ap_*` dynamic table over the mapped
+digest. The experiment creates a `lakespace_ap_*` dynamic table over the mapped
 replay in the sandbox session of the enrollment's execution principal and role,
 refreshes it, waits for its first publication in `SHOW DYNAMIC TABLES`, and
 compares the base replay with a read of the dynamic table (rows as a set,

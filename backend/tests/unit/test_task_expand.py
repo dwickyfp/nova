@@ -485,7 +485,7 @@ class FakeSandbox:
             name = call.group(1)
             arg = json.loads(eval(call.group(2))) if call.group(2) else {}  # noqa: S307
             if name == "bootstrap":
-                payload = {"ready": True, "nova": {"attached": self.lakespace_attached}}
+                payload = {"ready": True, "lakespace": {"attached": self.lakespace_attached}}
             elif name == "install":
                 await sink(KernelEvent(type="stdout", text="Collecting tabulate\n"))
                 payload = dict(self.install_result)
@@ -598,7 +598,7 @@ class TestPythonRunner:
             _Executor(),
             provider=sandbox,
         )
-        assert output == "[nova] installed tabulate 1.0\nhello\ndone\n"
+        assert output == "[lakespace] installed tabulate 1.0\nhello\ndone\n"
         spec = sandbox.created[0]
         assert spec.runtime_id.startswith(TASK_RUNTIME_PREFIX)
         label = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$")
@@ -742,7 +742,7 @@ class TestPythonRunner:
         from tests.unit.test_proxy_engine_login import _certificate
 
         class Gateway:
-            name = "nova"
+            name = "lakespace"
 
         cert, _key = _certificate(tmp_path)
         monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: Gateway())
@@ -758,7 +758,7 @@ class TestPythonRunner:
         self, py_env, monkeypatch, tmp_path
     ):
         class Gateway:
-            name = "nova"
+            name = "lakespace"
 
         monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: Gateway())
         monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", str(tmp_path / "missing.crt"))

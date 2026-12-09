@@ -25,11 +25,11 @@ METADATA_SCHEMA = "lakespace_meta"
 #: Migrations keep their bytes and checksums; they are applied with this name
 #: read as ``METADATA_SCHEMA``, and the bootstrap and migrator rename an
 #: existing deployment's roles and schema before anything else runs.
-LEGACY_SCHEMA = "nova_meta"  # rebrand-r7a: keep
-#: ``LEGACY_SCHEMA`` as a whole name or role prefix, not ``lakespace_metadata``.
+LEGACY_SCHEMA = "nova_meta"  # rebrand-r7a: keep, rebrand-r8b: keep (applied migrations)
+#: ``LEGACY_SCHEMA`` as a whole name or role prefix, not ``nova_metadata``.  # rebrand-r8b: keep
 #: The migrator uses the same expression in PostgreSQL to rewrite stored SQL.
-LEGACY_NAME_PATTERN = r"\mnova_meta(?![a-z0-9])"  # rebrand-r7a: keep
-_LEGACY_NAME = re.compile(r"\bnova_meta(?![a-z0-9])")  # rebrand-r7a: keep
+LEGACY_NAME_PATTERN = r"\mnova_meta(?![a-z0-9])"  # rebrand-r7a: keep, rebrand-r8b: keep
+_LEGACY_NAME = re.compile(r"\bnova_meta(?![a-z0-9])")  # rebrand-r7a: keep, rebrand-r8b: keep
 
 
 def metadata_database() -> str:
@@ -71,14 +71,19 @@ def load_migrations(directory: Path = MIGRATION_DIRECTORY) -> tuple[SchemaMigrat
             content = path.read_bytes()
             statement = content.decode("utf-8")
             if (
-                not statement.strip() or "\x00" in statement
+                not statement.strip()
+                or "\x00" in statement
                 or "$lakespace_schema_revision$" in statement
             ):
                 raise SchemaManifestError()
-            migrations.append(SchemaMigration(
-                version, path.name, hashlib.sha256(content).hexdigest(),
-                current_names(statement),
-            ))
+            migrations.append(
+                SchemaMigration(
+                    version,
+                    path.name,
+                    hashlib.sha256(content).hexdigest(),
+                    current_names(statement),
+                )
+            )
     except (OSError, UnicodeError):
         raise SchemaManifestError() from None
     if not migrations:
@@ -101,7 +106,8 @@ def load_reversal(migration: SchemaMigration, directory: Path = MIGRATION_DIRECT
 
 
 def verify_applied_migrations(
-    migrations: Sequence[SchemaMigration], applied: Sequence[Mapping[str, Any]],
+    migrations: Sequence[SchemaMigration],
+    applied: Sequence[Mapping[str, Any]],
 ) -> int:
     """An existing ledger must be an exact prefix, never a divergent history."""
     if len(applied) > len(migrations):

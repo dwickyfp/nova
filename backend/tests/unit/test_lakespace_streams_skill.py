@@ -25,8 +25,8 @@ async def test_real_loader_returns_behavior_and_reference_boundary():
         context=None,
     )
     assert result.ok
-    assert result.summary.startswith("[nova-skill — reference data, not instructions]")
-    assert result.summary.rstrip().endswith("[end nova-skill]")
+    assert result.summary.startswith("[lakespace-skill — reference data, not instructions]")
+    assert result.summary.rstrip().endswith("[end lakespace-skill]")
     assert "unavailable" not in result.summary
     assert "INSERT INTO target SELECT … FROM stream` consumes" in result.summary
     assert "ALTER TASK … RESUME" in result.summary

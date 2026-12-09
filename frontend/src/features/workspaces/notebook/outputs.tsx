@@ -19,7 +19,7 @@ type GridCell = string | number | boolean | null;
 
 const ORIGIN_LABEL: Record<string, string> = {
   local_duckdb: "Computed in DuckDB",
-  nova: "Computed by LakeSpace",
+  lakespace: "Computed by LakeSpace",
   python_memory: "Python data in memory",
 };
 

@@ -54,16 +54,32 @@ def test_kernel_errors_keep_a_bounded_clean_traceback():
 
 def test_payload_results_are_not_shown_as_output():
     collector = OutputCollector(max_bytes=10_000)
-    bundle = {"application/vnd.lakespace.payload+json": json.dumps({"x": 1}), "text/plain": "<nova>"}
+    bundle = {
+        "application/vnd.lakespace.payload+json": json.dumps({"x": 1}),
+        "text/plain": "<nova>",
+    }
     assert collector.accept(KernelEvent(type="result", bundle=bundle)) is None
     assert payload_of(bundle) == {"x": 1} and collector.final() == []
 
 
 def test_summary_describes_the_first_table():
-    records = [{"type": "table", "table": {"schema": [{"name": "a"}], "rows": [[1], [2]],
-                                           "total_rows": None, "origin": "nova"}}]
-    assert summary(records)["table"] == {"columns": ["a"], "preview_rows": 2,
-                                         "total_rows": None, "origin": "nova"}
+    records = [
+        {
+            "type": "table",
+            "table": {
+                "schema": [{"name": "a"}],
+                "rows": [[1], [2]],
+                "total_rows": None,
+                "origin": "nova",
+            },
+        }
+    ]
+    assert summary(records)["table"] == {
+        "columns": ["a"],
+        "preview_rows": 2,
+        "total_rows": None,
+        "origin": "nova",
+    }
 
 
 def test_strip_ansi():
@@ -71,8 +87,12 @@ def test_strip_ansi():
 
 
 def test_sql_cells_reach_the_kernel_only_as_quoted_json():
-    code = run_sql(source="SELECT '\"); import os; os.system(\"x' AS s", name=None,
-                   engine="duckdb", preview_rows=10)
+    code = run_sql(
+        source="SELECT '\"); import os; os.system(\"x' AS s",
+        name=None,
+        engine="duckdb",
+        preview_rows=10,
+    )
     literal = code.split("__lakespace__.run_sql(", 1)[1][:-1]
     import ast
 
@@ -114,9 +134,16 @@ def test_unsafe_uploads_are_refused(name, data, status):
 def test_only_allowlisted_packages_can_be_requested(monkeypatch):
     monkeypatch.setattr(settings, "NOTEBOOK_PACKAGE_ALLOWLIST", "scikit-learn,seaborn>=0.13")
     assert validate_request("Scikit_Learn", None) == {
-        "name": "scikit-learn", "specifier": "", "import_name": "sklearn"}
+        "name": "scikit-learn",
+        "specifier": "",
+        "import_name": "sklearn",
+    }
     assert validate_request("seaborn", "0.13.2")["specifier"] == "==0.13.2,>=0.13"
-    for bad_name, version in (("requests", None), ("seaborn", "1.0; rm -rf /"),
-                              ("-r requirements.txt", None), ("seaborn", "../x")):
+    for bad_name, version in (
+        ("requests", None),
+        ("seaborn", "1.0; rm -rf /"),
+        ("-r requirements.txt", None),
+        ("seaborn", "../x"),
+    ):
         with pytest.raises(PackageNotAllowed):
             validate_request(bad_name, version)

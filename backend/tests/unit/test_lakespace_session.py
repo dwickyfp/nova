@@ -531,7 +531,7 @@ def test_engine_surface_outside_user_data(server, client) -> None:
 
 async def test_capabilities_keep_every_optional_feature_off(server, client) -> None:
     capabilities = await StandInEngine(server, client).capabilities()
-    assert capabilities.engine == "nova"
+    assert capabilities.engine == "lakespace"
     assert not (capabilities.sql_transactions or capabilities.native_merge
                 or capabilities.describe_files)
 

@@ -80,7 +80,9 @@ def deterministic_run_id(graph_id: str, due_at: datetime, root_task: str = "") -
     graph may have several scheduled roots; excluding it would make two distinct
     roots due at the same instant collide on one run.
     """
-    return str(uuid5(NAMESPACE_URL, f"lakespace:graph_run:{graph_id}:{root_task}:{due_at.isoformat()}"))
+    return str(
+        uuid5(NAMESPACE_URL, f"lakespace:graph_run:{graph_id}:{root_task}:{due_at.isoformat()}")
+    )
 
 
 @dataclass(frozen=True)
@@ -243,11 +245,13 @@ def apply_transfers(
         if transfer is None:
             kept.append(task)
         elif transfer.get("owner_scheduler") == "pg":
-            kept.append({
-                **task,
-                "_resume_floor": transfer.get("resume_floor"),
-                "_coalesced_due": transfer.get("coalesced_due"),
-            })
+            kept.append(
+                {
+                    **task,
+                    "_resume_floor": transfer.get("resume_floor"),
+                    "_coalesced_due": transfer.get("coalesced_due"),
+                }
+            )
     return kept
 
 
@@ -542,7 +546,10 @@ class SchedulerTick:
             if lease is None:
                 raise RuntimeError("A scheduled occurrence is reserved only by the leader")
             created, is_new = await repository.create_scheduled_graph_run(
-                lease, root, due.due_at, data,
+                lease,
+                root,
+                due.due_at,
+                data,
             )
         else:
             created, is_new = await repository.create_graph_run_once(data)

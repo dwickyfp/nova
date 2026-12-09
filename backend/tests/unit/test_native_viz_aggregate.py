@@ -111,7 +111,8 @@ def test_date_bounds_on_timestamps_use_the_fields_own_midnight():
         predicate("f_at", "lt", {"type": "date", "value": "2024-03-01"}),
     ]})
     result = plan(request(measures=[{"aggregation": "count"}], filters=tree))
-    assert "(`sold``at` >= :lakespace_q0_)" in result.sql and "(`sold``at` < :lakespace_q1)" in result.sql
+    assert "(`sold``at` >= :lakespace_q0_)" in result.sql
+    assert "(`sold``at` < :lakespace_q1)" in result.sql
     values = dict(result.values)
     assert values["lakespace_q0_"].isoformat() == "2024-02-01T00:00:00+07:00"
     assert values["lakespace_q1"].isoformat() == "2024-03-01T00:00:00+07:00"
@@ -119,39 +120,83 @@ def test_date_bounds_on_timestamps_use_the_fields_own_midnight():
 
 
 def test_only_a_measure_filter_has_no_where_and_ranges_work():
-    result = plan(request(
-        dimensions=[{"field_id": "f_city"}],
-        measures=[{"field_id": "f_qty", "aggregation": "count"}],
-        filters=FilterTree(expression=predicate(
-            "f_qty", "between", {"type": "integer", "value": "2"},
-            {"type": "integer", "value": "9"}, stage="aggregate")),
-    ))
+    result = plan(
+        request(
+            dimensions=[{"field_id": "f_city"}],
+            measures=[{"field_id": "f_qty", "aggregation": "count"}],
+            filters=FilterTree(
+                expression=predicate(
+                    "f_qty",
+                    "between",
+                    {"type": "integer", "value": "2"},
+                    {"type": "integer", "value": "9"},
+                    stage="aggregate",
+                )
+            ),
+        )
+    )
     assert "WHERE" not in result.sql
     assert "HAVING (COUNT(`qty`) BETWEEN :lakespace_q0_ AND :lakespace_q1)" in result.sql
 
 
-@pytest.mark.parametrize(("expression", "measures", "message"), [
-    # A measure filter for a field the query does not show.
-    (predicate("f_amount", "gt", {"type": "decimal", "value": "1"}, stage="aggregate"),
-     [{"field_id": "f_qty", "aggregation": "sum"}], "measure shown in the query"),
-    # The same field with two aggregations: which total is meant is unclear.
-    (predicate("f_amount", "gt", {"type": "decimal", "value": "1"}, stage="aggregate"),
-     [{"field_id": "f_amount", "aggregation": "sum"},
-      {"field_id": "f_amount", "aggregation": "avg"}], "more than one aggregation"),
-    # Text totals (MIN of a name) cannot be compared as numbers.
-    (predicate("f_city", "eq", {"type": "string", "value": "x"}, stage="aggregate"),
-     [{"field_id": "f_city", "aggregation": "max"}], "numeric totals"),
-    # Row and total filters joined by OR have no single stage to run in.
-    ({"type": "or", "children": [
-        predicate("f_city", "eq", {"type": "string", "value": "x"}),
-        predicate("f_amount", "gt", {"type": "decimal", "value": "1"}, stage="aggregate")]},
-     [{"field_id": "f_amount", "aggregation": "sum"}], "OR or NOT"),
-    (predicate("f_amount", "like_literal", {"type": "string", "value": "1"}, stage="aggregate"),
-     [{"field_id": "f_amount", "aggregation": "sum"}], "compared"),
-    (predicate("f_amount", "gt", {"type": "decimal", "value": "1"}, stage="post_aggregate"),
-     [{"field_id": "f_amount", "aggregation": "sum"}], "calculated results"),
-])
+@pytest.mark.parametrize(
+    ("expression", "measures", "message"),
+    [
+        # A measure filter for a field the query does not show.
+        (
+            predicate("f_amount", "gt", {"type": "decimal", "value": "1"}, stage="aggregate"),
+            [{"field_id": "f_qty", "aggregation": "sum"}],
+            "measure shown in the query",
+        ),
+        # The same field with two aggregations: which total is meant is unclear.
+        (
+            predicate("f_amount", "gt", {"type": "decimal", "value": "1"}, stage="aggregate"),
+            [
+                {"field_id": "f_amount", "aggregation": "sum"},
+                {"field_id": "f_amount", "aggregation": "avg"},
+            ],
+            "more than one aggregation",
+        ),
+        # Text totals (MIN of a name) cannot be compared as numbers.
+        (
+            predicate("f_city", "eq", {"type": "string", "value": "x"}, stage="aggregate"),
+            [{"field_id": "f_city", "aggregation": "max"}],
+            "numeric totals",
+        ),
+        # Row and total filters joined by OR have no single stage to run in.
+        (
+            {
+                "type": "or",
+                "children": [
+                    predicate("f_city", "eq", {"type": "string", "value": "x"}),
+                    predicate(
+                        "f_amount", "gt", {"type": "decimal", "value": "1"}, stage="aggregate"
+                    ),
+                ],
+            },
+            [{"field_id": "f_amount", "aggregation": "sum"}],
+            "OR or NOT",
+        ),
+        (
+            predicate(
+                "f_amount", "like_literal", {"type": "string", "value": "1"}, stage="aggregate"
+            ),
+            [{"field_id": "f_amount", "aggregation": "sum"}],
+            "compared",
+        ),
+        (
+            predicate("f_amount", "gt", {"type": "decimal", "value": "1"}, stage="post_aggregate"),
+            [{"field_id": "f_amount", "aggregation": "sum"}],
+            "calculated results",
+        ),
+    ],
+)
 def test_measure_filters_that_cannot_run_are_refused(expression, measures, message):
     with pytest.raises(SemanticError, match=message):
-        plan(request(dimensions=[{"field_id": "f_city"}], measures=measures,
-                     filters=FilterTree(expression=expression)))
+        plan(
+            request(
+                dimensions=[{"field_id": "f_city"}],
+                measures=measures,
+                filters=FilterTree(expression=expression),
+            )
+        )

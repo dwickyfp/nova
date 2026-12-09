@@ -31,6 +31,7 @@ from typing import Any
 import duckdb
 
 from . import refs, tables
+from .legacy_notebooks import LEGACY_ALIAS
 
 PAYLOAD_MIME = "application/vnd.lakespace.payload+json"
 
@@ -141,8 +142,6 @@ def _tls_options(credential: dict[str, Any]) -> str:
 
 #: The name LakeSpace's own tables are attached under in the kernel.
 LAKESPACE_ALIAS = "lakespace"
-#: The earlier name, attached read-only so notebooks saved before still run.
-LEGACY_ALIAS = "lakespace"
 
 
 def _alias(name: str) -> str:
@@ -280,7 +279,7 @@ def _patch_pygwalker(module: Any) -> None:
 
         GlobalVarManager.set_privacy("offline")
     to_html = getattr(module, "to_html", None)
-    if to_html is None or getattr(module.walk, "__nova__", False):
+    if to_html is None or getattr(module.walk, "__lakespace__", False):
         return
     keep = {"spec", "theme_key", "appearance", "default_tab", "field_specs"}
 
@@ -290,7 +289,7 @@ def _patch_pygwalker(module: Any) -> None:
         options = {k: v for k, v in kwargs.items() if k in keep}
         display(HTML(_pygwalker_page(dataset, options) or to_html(dataset, **options)))
 
-    walk.__nova__ = True  # type: ignore[attr-defined]
+    walk.__lakespace__ = True  # type: ignore[attr-defined]
     walk.__doc__ = "Explore a DataFrame interactively (shown in the notebook)."
     module.walk = walk
 

@@ -18,6 +18,7 @@ import pytest
 from IPython.core.interactiveshell import InteractiveShell
 from lakespace_runtime import refs, tables
 from lakespace_runtime.jsonsafe import cell_value
+from lakespace_runtime.legacy_notebooks import LEGACY_ALIAS, LEGACY_METHOD
 
 
 def _data(payload) -> dict:
@@ -311,7 +312,7 @@ def test_lakespace_needs_no_import(shell):
 
 
 def test_the_old_module_name_is_gone(shell):
-    old = "novaduck"  # rebrand-r3c: keep, rebrand-r3e: keep (checks it is gone)
+    old = "novaduck"  # rebrand-r3c: keep, rebrand-r3e: keep, rebrand-r8b: keep (checks it is gone)
     assert old not in shell.user_ns
     with pytest.raises(ImportError):
         __import__(old)
@@ -385,7 +386,7 @@ def test_put_saves_in_the_format_the_name_says_and_copies_files(lakespace_con, t
         (lambda con: con.write("SELECT 1", "t"), "catalog.schema.table"),
         (lambda con: con.write("SELECT 1", "lakespace.s.t", mode="upsert"), "append"),
         # The earlier name stays readable for saved notebooks but takes no writes.
-        (lambda con: con.write("SELECT 1", "lakespace.s.t"), "read-only name"),
+        (lambda con: con.write("SELECT 1", f"{LEGACY_ALIAS}.s.t"), "read-only name"),
         (lambda con: con.put("SELECT 1", "landing/x.parquet"), "@stage"),
         (lambda con: con.put("SELECT 1", "@landing/x.xlsx"), ".parquet"),
     ],
@@ -395,11 +396,11 @@ def test_bad_requests_are_refused_in_the_kernel(lakespace_con, call, message):
         call(lakespace_con)
 
 
-@pytest.mark.parametrize("alias", ["lakespace", "lakespace"])
+@pytest.mark.parametrize("alias", ["lakespace", LEGACY_ALIAS])
 def test_a_query_over_lakespace_catalogs_becomes_lakespace_sql(lakespace_con, alias):
     from lakespace_runtime.kernel import lakespace_sql_candidate
 
-    # ``lakespace`` is the earlier name, still read by notebooks saved before the rename.
+    # LEGACY_ALIAS is the earlier name, still read by notebooks saved before the rename.
     sql = (f"SELECT r.region, n.total FROM \"{alias}\".sales.orders n "
            f"JOIN pg_shop.public.regions r ON n.rid = r.id WHERE n.note <> '{alias}.x' -- x.y")
     assert lakespace_sql_candidate(sql) == (
@@ -513,7 +514,7 @@ def test_the_proxy_is_attached_over_tls_when_the_worker_sends_its_ca(monkeypatch
             assert handle.read() == tls_ca
 
 
-def test_lakespace_tables_attach_as_lakespace_and_read_only_as_lakespace(monkeypatch):
+def test_lakespace_tables_attach_as_lakespace_and_read_only_under_the_earlier_name(monkeypatch):
     from lakespace_runtime import kernel
 
     statements: list[str] = []
@@ -534,7 +535,7 @@ def test_lakespace_tables_attach_as_lakespace_and_read_only_as_lakespace(monkeyp
     attaches = [sql for sql in statements if sql.startswith("ATTACH")]
     assert attaches == [
         "ATTACH '' AS \"lakespace\" (TYPE mysql, SECRET __lakespace_secret_0)",
-        "ATTACH '' AS \"lakespace\" (TYPE mysql, SECRET __lakespace_secret_0, READ_ONLY)",
+        f"ATTACH '' AS \"{LEGACY_ALIAS}\" (TYPE mysql, SECRET __lakespace_secret_0, READ_ONLY)",
         "ATTACH '' AS \"pg_shop\" (TYPE mysql, SECRET __lakespace_secret_1)",
     ]
     assert [c["alias"] for c in kernel._STATE.catalogs] == ["lakespace", "pg_shop"]
@@ -542,14 +543,20 @@ def test_lakespace_tables_attach_as_lakespace_and_read_only_as_lakespace(monkeyp
 
     # A renewal detaches both names of LakeSpace's tables before attaching again.
     statements.clear()
-    attached.update({"lakespace", "lakespace", "pg_shop"})
+    attached.update({"lakespace", LEGACY_ALIAS, "pg_shop"})
     kernel._attach_lakespace(None, credential)
     detaches = [sql for sql in statements if sql.startswith("DETACH")]
-    assert detaches == ['DETACH "lakespace"', 'DETACH "pg_shop"', 'DETACH "lakespace"']
+    assert detaches == ['DETACH "lakespace"', 'DETACH "pg_shop"', f'DETACH "{LEGACY_ALIAS}"']
 
-    # An external catalog that is itself named lakespace keeps that name.
+    # An external catalog that is itself named like the earlier alias keeps that name.
     statements.clear()
     kernel._attach_lakespace(None, {**credential, "catalogs": [
-        {"name": "default_catalog", "type": "Internal"}, {"name": "lakespace", "type": "Jdbc"}]})
+        {"name": "default_catalog", "type": "Internal"}, {"name": LEGACY_ALIAS, "type": "Jdbc"}]})
     assert not any("READ_ONLY" in sql for sql in statements)
     assert kernel._STATE.legacy_alias is False
+
+
+def test_notebooks_saved_before_the_rename_keep_the_earlier_method_name():
+    from lakespace_runtime.lakespace import LakeSpaceConnection
+
+    assert getattr(LakeSpaceConnection, LEGACY_METHOD) is LakeSpaceConnection.lakespace

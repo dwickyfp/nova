@@ -351,7 +351,8 @@ class MLJobStore:
                 "visible",
                 EffectProof(
                     uuid5(
-                        NAMESPACE_URL, f"lakespace:ml:version:{version['model_id']}:{version['version']}"
+                        NAMESPACE_URL,
+                        f"lakespace:ml:version:{version['model_id']}:{version['version']}",
                     ),
                     str(version["artifact_sha256"]),
                 ),

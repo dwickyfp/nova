@@ -94,8 +94,12 @@ async def test_the_worker_keeps_a_candidate_only_when_lakespace_accepts_it(nova)
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
     job = {"session_id": "s1", "source": "SELECT 1", "engine": None}
     candidate = {"lakespace_candidate": "SELECT region FROM default_catalog.s.t;"}
-    assert await worker._lakespace_sql(job, candidate, {}) == "SELECT region FROM default_catalog.s.t"
-    assert ran == ["SELECT * FROM (SELECT region FROM default_catalog.s.t) AS lakespace_check LIMIT 0"]
+    assert (
+        await worker._lakespace_sql(job, candidate, {}) == "SELECT region FROM default_catalog.s.t"
+    )
+    assert ran == [
+        "SELECT * FROM (SELECT region FROM default_catalog.s.t) AS lakespace_check LIMIT 0"
+    ]
     answer["error"] = "Unknown function list_sum"
     assert await worker._lakespace_sql(job, candidate, {}) is None
     assert await worker._lakespace_sql(job, {}, {}) is None
@@ -103,5 +107,5 @@ async def test_the_worker_keeps_a_candidate_only_when_lakespace_accepts_it(nova)
 
 async def test_an_old_lakespace_engine_cell_keeps_its_source(nova):
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
-    job = {"session_id": "s1", "source": "SELECT 1;", "engine": "nova"}
-    assert await worker._lakespace_sql(job, {}, {"origin": "nova"}) == "SELECT 1"
+    job = {"session_id": "s1", "source": "SELECT 1;", "engine": "lakespace"}
+    assert await worker._lakespace_sql(job, {}, {"origin": "lakespace"}) == "SELECT 1"

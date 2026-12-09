@@ -2,7 +2,7 @@ import type { WorkspaceEntry } from "../types";
 import type { WorkspaceSpace } from "../explorer/api";
 
 export type CellKind = "python" | "sql" | "markdown";
-export type SqlEngine = "duckdb" | "nova";
+export type SqlEngine = "duckdb" | "lakespace";
 
 export type NotebookCell = {
   id: string;
@@ -100,7 +100,7 @@ export type TablePayload = {
   limit?: number | null;
   total_rows: number | null;
   truncated: boolean;
-  origin: "local_duckdb" | "nova" | "python_memory" | string;
+  origin: "local_duckdb" | "lakespace" | "python_memory" | string;
   /** The LakeSpace statement that reproduces this table, checked by LakeSpace when it ran. */
   lakespace_sql?: string | null;
 };

@@ -378,7 +378,7 @@
           "data": {
             "part_id": "run-a#0",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "plan",
             "text": "1. Understand the request",
             "plan_steps": 1,
@@ -400,7 +400,7 @@
           "data": {
             "part_id": "run-a#1",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "act",
             "text": "Reasoning about the next step",
             "run_id": "run-a",
@@ -546,7 +546,7 @@
           "data": {
             "part_id": "run-a#3",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "observe",
             "text": "Reading the result",
             "run_id": "run-a",
@@ -1021,7 +1021,7 @@
           "data": {
             "part_id": "run-b#0",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "act",
             "text": "Reading finance data",
             "run_id": "run-b",
@@ -1625,7 +1625,7 @@
           "data": {
             "part_id": "run-d#0",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "act",
             "text": "Choosing the metric",
             "run_id": "run-d",
@@ -2106,7 +2106,7 @@
           "data": {
             "part_id": "run-e#0",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "act",
             "text": "Choosing the next action",
             "run_id": "run-e",
@@ -2194,7 +2194,7 @@
           "data": {
             "part_id": "run-e#3",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "act",
             "text": "Using the semantic view",
             "run_id": "run-e",
@@ -2256,7 +2256,7 @@
           "data": {
             "part_id": "run-e#5",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "compose",
             "text": "Composing from verified evidence",
             "run_id": "run-e",
@@ -2306,7 +2306,7 @@
           "data": {
             "part_id": "run-e#7",
             "type": "reasoning",
-            "source": "nova",
+            "source": "lakespace",
             "phase": "answer",
             "text": "Writing the answer",
             "run_id": "run-e",

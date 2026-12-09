@@ -146,8 +146,13 @@ def test_the_same_relative_filter_moves_with_the_evaluation_time():
     first = _plan(seven_days, now=datetime(2024, 3, 10, 5, tzinfo=UTC))
     second = _plan(seven_days, now=datetime(2024, 3, 17, 5, tzinfo=UTC))
     assert first.sql == second.sql  # same SQL text, only the bound values move
-    assert dict(first.values) == {"lakespace_q0": date(2024, 3, 4), "lakespace_q1": date(2024, 3, 11)}
-    assert dict(second.values) == {"lakespace_q0": date(2024, 3, 11), "lakespace_q1": date(2024, 3, 18)}
+    assert dict(first.values) == {
+        "lakespace_q0": date(2024, 3, 4), "lakespace_q1": date(2024, 3, 11)
+    }
+    assert dict(second.values) == {
+        "lakespace_q0": date(2024, 3, 11),
+        "lakespace_q1": date(2024, 3, 18),
+    }
     assert dict(first.values) != dict(second.values)
 
 
@@ -160,8 +165,9 @@ def test_the_server_clock_is_used_when_no_time_is_given(monkeypatch):
             return cls.current if tz is None else cls.current.astimezone(tz)
 
     monkeypatch.setattr(module, "datetime", Frozen)
-    seven_days = _predicate("f_day", "relative_date",
-                            relative={"unit": "day", "count": 7, "timezone": ZONE})
+    seven_days = _predicate(
+        "f_day", "relative_date", relative={"unit": "day", "count": 7, "timezone": ZONE}
+    )
     first = dict(_plan(seven_days).values)
     Frozen.current = datetime(2024, 5, 27, 5, tzinfo=UTC)
     second = dict(_plan(seven_days).values)
@@ -172,20 +178,29 @@ def test_the_server_clock_is_used_when_no_time_is_given(monkeypatch):
 @pytest.mark.parametrize("name", ["now", "as_of", "evaluated_at"])
 def test_a_client_cannot_supply_the_evaluation_time(name):
     with pytest.raises(ValidationError):
-        DatasetQueryRequest(revision=1, measures=[{"aggregation": "count"}],
-                            **{name: "2020-01-01T00:00:00Z"})
+        DatasetQueryRequest(
+            revision=1, measures=[{"aggregation": "count"}], **{name: "2020-01-01T00:00:00Z"}
+        )
 
 
 # ── NDV-FILTER-006: text with escaping and Unicode ───────────────────────
 
 
-UNICODE = ["Café", "Café", "東京", "Zürich 🚀", "O'Brien \"quoted\"", "  padded  ",
-           "tab\tand\\backslash"]
+UNICODE = [
+    "Café",
+    "Café",
+    "東京",
+    "Zürich 🚀",
+    'O\'Brien "quoted"',
+    "  padded  ",
+    "tab\tand\\backslash",
+]
 
 
 def test_unicode_text_entry_escapes_only_like_wildcards():
-    result = _plan(_predicate("f_city", "like_literal",
-                              {"type": "string", "value": "東京_50%\\Café"}))
+    result = _plan(
+        _predicate("f_city", "like_literal", {"type": "string", "value": "東京_50%\\Café"})
+    )
     assert "(`city` LIKE :lakespace_q0)" in result.sql
     assert dict(result.values)["lakespace_q0"] == "%東京\\_50\\%\\\\Café%"
     assert "東京" not in result.sql

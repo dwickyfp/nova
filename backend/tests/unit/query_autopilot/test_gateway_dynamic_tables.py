@@ -356,7 +356,9 @@ async def test_the_experiment_reviews_the_owner_statement_before_the_trial(
     assert await service.run_experiment(trial, value, policy, {"id": "experiment:c"}) == {
         "state": "COMPLETED", "reason": None}
 
-    reviewed = f'CREATE DYNAMIC TABLE "retail"."public"."lakespace_ap_c" TARGET_LAG = 1 HOUR AS {SAMPLE}'
+    reviewed = (
+        f'CREATE DYNAMIC TABLE "retail"."public"."lakespace_ap_c" TARGET_LAG = 1 HOUR AS {SAMPLE}'
+    )
     assert analyzed == [("analyst", reviewed)]
     assert seen["application_definition_digest"] == module.digest((reviewed,))
     assert (seen["replay"], seen["control"]) == (REPLAY, CONTROL)

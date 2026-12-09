@@ -84,7 +84,7 @@ async def _read(actor: SecurityContext) -> None:
 async def test_the_gateway_decides_whose_statements_a_caller_sees(engine) -> None:
     alice, bob, ops = _actor("alice", "analyst"), _actor("bob", "reader"), \
         _actor("ops", "accountadmin")
-    assert monitoring.on_nova()
+    assert monitoring.on_lakespace()
     await _read(alice)
     assert {q["user_name"] for q in await _queries(alice)} == {"alice"}
     assert all(q["user_name"] != "alice" for q in await _queries(bob))

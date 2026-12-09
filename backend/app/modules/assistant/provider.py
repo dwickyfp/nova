@@ -381,7 +381,8 @@ class AssistantProviderClient:
             body["response_format"] = response_format
         if config.capabilities.supports_prompt_cache_key and isinstance(system, str):
             # The platform and agent prompt is the stable prefix of every call.
-            body["prompt_cache_key"] = "lakespace-" + hashlib.sha256(system.encode()).hexdigest()[:32]
+            digest = hashlib.sha256(system.encode()).hexdigest()[:32]
+            body["prompt_cache_key"] = "lakespace-" + digest
         if config.capabilities.reasoning_effort:
             body["reasoning_effort"] = config.capabilities.reasoning_effort
         return body
@@ -623,9 +624,7 @@ class AssistantProviderClient:
                         await self._backoff(attempt, response)
                         continue
                     self._raise_for_status(response, config)
-                    async for line in _lines_until(
-                        response, time.monotonic() + self._call_timeout
-                    ):
+                    async for line in _lines_until(response, time.monotonic() + self._call_timeout):
                         payload = parse_sse_data_line(line)
                         if payload is None:
                             continue

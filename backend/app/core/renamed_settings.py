@@ -26,7 +26,7 @@ NAMES = (
     "SEMANTIC_CATALOG_TOKENS", "WORKER_PARENT_PID", "WEB_API_URL", "QUERY_API_URL", "UI_URL",
     "SQL_MYSQL_CLI_HOST", "MAP_BENCHMARK_OUTPUT",
 )
-OLD_PREFIX = "LAKESPACE_"
+OLD_PREFIX = "NOVA_"  # rebrand-r8b: keep (refuses the names before R5a)
 NEW_PREFIX = "LAKESPACE_"
 _OLD_KEY = re.compile(
     re.escape(OLD_PREFIX)

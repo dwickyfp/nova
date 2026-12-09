@@ -38,7 +38,9 @@ _Owner = TypeVar("_Owner", bound=Callable)
 def _mark_callable(
     owner: _Owner,
     marker: Literal[
-        "__lakespace_attempt__", "__lakespace_metadata_read_observer__", "__lakespace_metadata_borrow_observer__"
+        "__lakespace_attempt__",
+        "__lakespace_metadata_read_observer__",
+        "__lakespace_metadata_borrow_observer__",
     ],
     value: AttemptMeasurements | bool,
 ) -> _Owner:

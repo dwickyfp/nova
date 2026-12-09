@@ -13,7 +13,8 @@ Reads and writes run as you, under your active role: Ranger decides what you
 may see and change, and every write is audited.
 
 For notebooks written before this, the connection still accepts the older
-calls ``write``, ``merge_into``, ``put``, ``lakespace`` and ``catalogs``. They are
+calls ``write``, ``merge_into``, ``put``, ``lakespace`` (formerly named
+differently, still accepted) and ``catalogs``. They are
 the only route for writes to Postgres or Snowflake (which refuse SQL writes
 through this connection) and for saving files into a LakeSpace stage.
 """
@@ -31,7 +32,8 @@ from typing import Any
 
 import duckdb
 
-from .kernel import LAKESPACE_ALIAS, LEGACY_ALIAS
+from .kernel import LAKESPACE_ALIAS
+from .legacy_notebooks import LEGACY_ALIAS, add_legacy_method
 
 RPC_DIR = "/tmp/lakespace/rpc"
 _FORMATS = {".parquet": "parquet", ".csv": "csv", ".json": "json"}
@@ -246,6 +248,9 @@ def _wait(path: str, timeout: float) -> dict[str, Any]:
 
 
 _CONNECTION: LakeSpaceConnection | None = None
+
+
+add_legacy_method(LakeSpaceConnection)
 
 
 def connect() -> LakeSpaceConnection:

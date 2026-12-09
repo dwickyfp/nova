@@ -22,7 +22,7 @@ def test_cache_key_is_stable_for_the_same_system_prompt():
     capabilities = ProviderCapabilities.from_mapping({"supports_prompt_cache_key": True})
     first, second = body(capabilities), body(capabilities)
     assert first["prompt_cache_key"] == second["prompt_cache_key"]
-    assert first["prompt_cache_key"].startswith("nova-")
+    assert first["prompt_cache_key"].startswith("lakespace-")
     assert "platform prompt" not in first["prompt_cache_key"]
 
 

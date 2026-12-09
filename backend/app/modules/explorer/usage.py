@@ -56,7 +56,8 @@ def names_relation(sql: str, database: str, name: str, event_database: str | Non
     return bool(bare.search(sql))
 
 
-_SERVICE_USER = re.compile(r"(^svc[._-]|[._-]svc$|^lakespace_)", re.IGNORECASE)
+#: ``nova_*`` covers the service principals created before the rename (R8f2 renames them).
+_SERVICE_USER = re.compile(r"(^svc[._-]|[._-]svc$|^lakespace_|^nova_)", re.IGNORECASE)
 
 
 def is_service_user(name: str) -> bool:

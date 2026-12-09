@@ -5,8 +5,8 @@ fails closed when its configuration is incomplete. The first call, which every p
 startup, raises ``EngineConfigurationError`` for a missing gateway location,
 plain ``grpc://`` to a host that is not loopback or an unreadable CA file,
 and ``MissingSecretError`` for a missing or invalid assertion key. Nothing
-falls back to another engine. A process that still sets a ``LAKESPACE_GATEWAY_*``
-variable, renamed ``LAKESPACE_GATEWAY_*`` in rebrand R1, refuses to start.
+falls back to another engine. A process that still sets a gateway variable
+under its name from before rebrand R1 (now ``LAKESPACE_GATEWAY_*``) refuses to start.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class EngineConfigurationError(RuntimeError):
 
 
 #: Prefix of the gateway settings before rebrand R1. There is no fallback.
-_RENAMED_PREFIX = "NOVA_GATEWAY_"  # rebrand-r1: keep
+_RENAMED_PREFIX = "NOVA_GATEWAY_"  # rebrand-r1: keep, rebrand-r8b: keep (refuses them by name)
 
 _ENGINE: Engine | None = None
 _LOCK = threading.Lock()

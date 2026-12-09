@@ -271,7 +271,7 @@ LakeSpace engine (decided 2026-12-07 by the coordinator: A, then B; C after
 W5). On feat/w5-engine-all, app side only (`query_autopilot/dynamic_tables.py`,
 `tests/unit/query_autopilot/test_gateway_dynamic_tables.py`):
 
-- **A, sandbox trial.** The experiment creates a `nova_ap_*` dynamic table
+- **A, sandbox trial.** The experiment creates a `lakespace_ap_*` dynamic table
   over the family's mapped replay in the enrolled sandbox
   (`TARGET_LAG = DOWNSTREAM`, then `ALTER DYNAMIC TABLE ... REFRESH`), in the
   `autopilot-sandbox:<job>` session of the enrollment's execution principal and
@@ -286,7 +286,7 @@ W5). On feat/w5-engine-all, app side only (`query_autopilot/dynamic_tables.py`,
   Production apply is refused: LakeSpace has no transparent rewrite onto a
   dynamic table.
 - **B, owner recommendation.** The reviewed statement is
-  `CREATE DYNAMIC TABLE <first target's schema>.nova_ap_* TARGET_LAG = 1 HOUR
+  `CREATE DYNAMIC TABLE <first target's schema>.lakespace_ap_* TARGET_LAG = 1 HOUR
   AS <the family's query>`. The gateway analyzes it in the owner-acting
   session before the trial, as for `TABLE_OPTIMIZE` and `SORT_KEY`; the
   experiment binds its digest. The table owner runs it and points the queries

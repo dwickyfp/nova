@@ -387,14 +387,19 @@ def test_fixed_runs_after_context_and_before_dimension_filters() -> None:
         ],
     )
     sql = compile_sql(spec)
-    context = sql.index("lakespace_context AS (SELECT * FROM lakespace_source WHERE (`state` IN ('NY')))")
+    context = sql.index(
+        "lakespace_context AS (SELECT * FROM lakespace_source WHERE (`state` IN ('NY')))"
+    )
     fixed = sql.index(
-        "lakespace_lod_0 AS (SELECT `region` AS `__lakespace_k0`, SUM(`sales`) AS `__lakespace_v` FROM "
+        "lakespace_lod_0 AS (SELECT `region` AS `__lakespace_k0`, SUM(`sales`) AS `__lakespace_v` "
+        "FROM "
         "lakespace_context GROUP BY `region`)"
     )
     joined = sql.index(
-        "lakespace_rows_0 AS (SELECT lakespace_context.*, lakespace_lod_0.`__lakespace_v` AS `__lakespace_lod_0` FROM "
-        "lakespace_context LEFT JOIN lakespace_lod_0 ON `region` <=> lakespace_lod_0.`__lakespace_k0`)"
+        "lakespace_rows_0 AS (SELECT lakespace_context.*, lakespace_lod_0.`__lakespace_v` AS "
+        "`__lakespace_lod_0` FROM "
+        "lakespace_context LEFT JOIN lakespace_lod_0 ON `region` <=> "
+        "lakespace_lod_0.`__lakespace_k0`)"
     )
     dimension = sql.index(
         "lakespace_filtered AS (SELECT * FROM lakespace_rows_0 WHERE (`customer` IN ('c1')))"
@@ -402,7 +407,8 @@ def test_fixed_runs_after_context_and_before_dimension_filters() -> None:
     assert context < fixed < joined < dimension
     # MAX over a pure LOD reads each region's value once.
     assert (
-        "SELECT DISTINCT `region` AS `__lakespace_g0`, `__lakespace_lod_0` AS `__lakespace_v` FROM lakespace_filtered"
+        "SELECT DISTINCT `region` AS `__lakespace_g0`, `__lakespace_lod_0` AS `__lakespace_v` "
+        "FROM lakespace_filtered"
         in sql
     )
     assert "MAX(`__lakespace_v`) AS `__lakespace_v`" in sql
@@ -423,7 +429,8 @@ def test_include_and_exclude_follow_the_view_dimensions() -> None:
     )
     sql = compile_sql(spec)
     include = (
-        "lakespace_lod_0 AS (SELECT `region` AS `__lakespace_k0`, YEAR(`order_date`) AS `__lakespace_k1`, "
+        "lakespace_lod_0 AS (SELECT `region` AS `__lakespace_k0`, YEAR(`order_date`) AS "
+        "`__lakespace_k1`, "
         "`customer` AS `__lakespace_k2`, SUM(`sales`) AS `__lakespace_v` FROM lakespace_filtered"
     )
     # EXCLUDE [order_date] drops YEAR([order_date]) from the view's level.
@@ -435,7 +442,8 @@ def test_include_and_exclude_follow_the_view_dimensions() -> None:
     assert exclude in sql
     # Pure LOD aggregates count each LOD group once, not once per row.
     assert (
-        "SELECT DISTINCT `region` AS `__lakespace_g0`, YEAR(`order_date`) AS `__lakespace_g1`, `customer` "
+        "SELECT DISTINCT `region` AS `__lakespace_g0`, YEAR(`order_date`) AS `__lakespace_g1`, "
+        "`customer` "
         "AS `__lakespace_g2`" in sql
     )
 
@@ -450,7 +458,9 @@ def test_table_calculations_partition_by_unaddressed_dimensions() -> None:
         ],
     )
     compiled = compile_worksheet(spec, known_columns=list(COLUMNS), column_types=COLUMNS)
-    assert "RANK() OVER (PARTITION BY `__lakespace_d0` ORDER BY `__lakespace_a0` DESC)" in compiled.sql
+    assert (
+        "RANK() OVER (PARTITION BY `__lakespace_d0` ORDER BY `__lakespace_a0` DESC)" in compiled.sql
+    )
     assert "SUM(`__lakespace_a0`) OVER () AS `__lakespace_t1`" in compiled.sql
     assert compiled.sql.endswith("ORDER BY `region`, `state`")
     assert compiled.ordered is True
@@ -466,9 +476,14 @@ def test_nested_table_calculations_compute_in_layers() -> None:
         ],
     )
     sql = compile_sql(spec)
-    assert "lakespace_table_1 AS (SELECT lakespace_view.*, SUM(`__lakespace_a0`) OVER (ORDER BY `__lakespace_d0`" in sql
     assert (
-        "lakespace_table_2 AS (SELECT lakespace_table_1.*, AVG(`__lakespace_t0`) OVER (ORDER BY `__lakespace_d0` ROWS "
+        "lakespace_table_1 AS (SELECT lakespace_view.*, SUM(`__lakespace_a0`) OVER (ORDER BY "
+        "`__lakespace_d0`"
+        in sql
+    )
+    assert (
+        "lakespace_table_2 AS (SELECT lakespace_table_1.*, AVG(`__lakespace_t0`) OVER (ORDER BY "
+        "`__lakespace_d0` ROWS "
         "BETWEEN 1 PRECEDING AND CURRENT ROW)" in sql
     )
 
@@ -503,7 +518,8 @@ def test_measure_filters_apply_after_aggregation() -> None:
     )
     sql = compile_sql(spec)
     assert (
-        "lakespace_measures AS (SELECT * FROM lakespace_view WHERE `__lakespace_a0` >= 150.0 AND (`__lakespace_a1` / "
+        "lakespace_measures AS (SELECT * FROM lakespace_view WHERE `__lakespace_a0` >= 150.0 AND "
+        "(`__lakespace_a1` / "
         "`__lakespace_a0`) <= 0.5)" in sql
     )
 
