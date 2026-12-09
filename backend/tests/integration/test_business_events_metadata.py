@@ -1,7 +1,6 @@
 """Real StarRocks/Redis acceptance for Business Event Hub storage and correlation reads."""
 
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -49,19 +48,6 @@ async def events_db(request, monkeypatch, docker_services, engine_metadata):
     finally:
         await session_store.close()
         await db.close_system_pool()
-
-
-async def test_event_ddl_matches_the_migration(events_db):
-    migration = Path("migrations/20261106_business_event_hub.sql").read_text()
-    header = "-- Business Event Hub: shared signals and incidents over News sources"
-    bootstrap = (
-        Path("../docker/init-nova.sql")
-        .read_text()
-        .split(header, 1)[1]
-        .split("-- End Business Event Hub schema", 1)[0]
-        .strip()
-    )
-    assert bootstrap == migration.split("\n", 1)[1].strip()
 
 
 async def test_incidents_are_found_by_population_on_the_engine(events_db):

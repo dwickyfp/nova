@@ -173,8 +173,8 @@ async def _provision_system_schema() -> None:
     """Create ``NOVA_SYSTEM.AUDIT_LOG`` on the test stack.
 
     ``query_execute`` writes an audit row on every call, so the tool cannot run
-    until the audit table exists. The dev/test engine ships without
-    ``init-nova.sql``; this reuses the integration suite's idempotent helper
+    until the audit table exists, and no bootstrap creates it on the dev/test
+    engine; this reuses the integration suite's idempotent helper
     rather than inventing a second one.
     """
     from tests.integration._nova_system_ddl import ensure_audit_log

@@ -97,8 +97,7 @@ class Settings(BaseSettings):
 
     #: The session timezone LakeSpace pins on every StarRocks connection, so ``NOW()``
     #: and naive DATETIME round-trips agree regardless of the engine's global.
-    #: ``init-nova.sql`` sets the matching global. Empty or whitespace falls back
-    #: to ``Asia/Jakarta`` (``database.DEFAULT_TIMEZONE``).
+    #: Empty or whitespace falls back to ``Asia/Jakarta`` (``database.DEFAULT_TIMEZONE``).
     LAKESPACE_TIMEZONE: str = "Asia/Jakarta"
 
     # --- Process role ---

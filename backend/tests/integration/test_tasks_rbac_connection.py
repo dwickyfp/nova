@@ -72,7 +72,7 @@ async def _admin_execute(sql: str) -> None:
         conn.close()
 
 
-# The dev/test engine ships without init-nova.sql, so ``NOVA_SYSTEM.AUDIT_LOG``
+# No bootstrap creates ``NOVA_SYSTEM.AUDIT_LOG`` on the dev/test engine, so it
 # is absent and login (which audits) fails. The DDL and provisioning live in
 # ``_nova_system_ddl`` so every suite that audits shares one definition.
 async def _ensure_audit_log() -> None:

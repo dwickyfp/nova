@@ -35,9 +35,8 @@ The seven `NOVA_SYSTEM.CONFIG_ONTOLOGY_*` tables are append-only. Each change
 inserts a revision row `(id, revision, operation_id)` with the actor, active
 role, security-context version and a JSON payload. Writes take the shared
 metadata lease, re-read the newest revision and compare the expected revision.
-Saving content that is already current is a no-op. The runtime creates the
-tables at startup. `docker/init-nova.sql` and
-`backend/migrations/20261106_business_ontology.sql` hold the same DDL.
+Saving content that is already current is a no-op. The tables live in the
+PostgreSQL control metadata, installed by the one-shot metadata migrator.
 
 LakeSpace is single-tenant per deployment, so records carry no tenant id.
 

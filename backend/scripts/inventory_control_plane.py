@@ -267,20 +267,6 @@ def scan(root: Path) -> dict[str, Any]:
             for name in CREATE.findall(string_template(node, bindings)):
                 # Unqualified names count only if metadata references establish ownership.
                 declarations[name.upper()].add(f"{relative}:{node.lineno}")
-    for file in [
-        root / "docker/init-nova.sql",
-        *sorted((root / "backend/migrations").glob("*.sql")),
-    ]:
-        relative = str(file.relative_to(root))
-        source = re.sub(r"--[^\n]*", "", file.read_text())
-        for match in QUALIFIED.finditer(source):
-            name = match.group(1).upper()
-            if not name.endswith("_"):
-                references[name].add(f"{relative}:{source[: match.start()].count(chr(10)) + 1}")
-        for match in CREATE.finditer(source):
-            declarations[match.group(1).upper()].add(
-                f"{relative}:{source[: match.start()].count(chr(10)) + 1}"
-            )
     return {
         "python_files": len(paths),
         "application_tree_sha256": tree_digest.hexdigest(),

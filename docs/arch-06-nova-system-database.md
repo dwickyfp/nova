@@ -4,8 +4,7 @@
 > absolute state/secret claims below as implementation guidance. `NOVA_SYSTEM`
 > owns durable relational LakeSpace metadata with flat table names; Redis owns runtime
 > state, storage owns object payloads, and Ranger owns its separate policy store.
-> See [bootstrap SQL](../docker/init-nova.sql), owning schema initialization,
-> and [root contracts](../AGENTS.md) for current boundaries.
+> See owning schema initialization and [root contracts](../AGENTS.md) for current boundaries.
 
 > Single database for ALL LakeSpace state: config + analytics.
 > Similar to Snowflake's SNOWFLAKE database — exists in StarRocks, queryable via SQL.
@@ -147,7 +146,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### OBJECT_TAGS
 
 Keyed by LakeSpace Catalog securable id (`CATALOG_SECURABLES.id`); see
-`docker/init-nova.sql` and `backend/app/modules/catalog/metadata.py`.
+`backend/app/modules/catalog/metadata.py`.
 
 ```sql
 CREATE TABLE NOVA_SYSTEM.CONFIG_OBJECT_TAGS (

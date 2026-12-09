@@ -29,38 +29,13 @@ scheduler/task worker for monitor/quality schedules and per-agent automations.
 Read [process startup](../HOW_TO_RUN.md#urutan-startup-harian)
 and verify ownership; a healthy API does not prove workers are running.
 
-## Additive migration and bootstrap
+## Metadata schema
 
-[20261003_governed_studio.sql](../backend/migrations/20261003_governed_studio.sql)
-adds flat tables without replacing existing journals:
-
-| Tables | Purpose |
-| --- | --- |
-| `CONFIG_AGENT_RELEASE_MANIFESTS` | Immutable dependency manifests |
-| `CONFIG_AGENT_QUALITY_CASES`, `CONFIG_AGENT_QUALITY_RUNS`, `CONFIG_AGENT_QUALITY_MONITORING`, `CONFIG_AGENT_IMPROVEMENT_PROPOSALS` | Revisioned quality records/review proposals |
-| `CONFIG_STUDIO_MISSIONS`, `CONFIG_STUDIO_DELIVERABLES` | Mission projections and evidence-backed deliverables |
-| `CONFIG_STUDIO_RESOURCES`, `CONFIG_STUDIO_RESOURCE_GRANTS` | Smart attachment grants; kept in place and unused since Smart was removed |
-| `CONFIG_INTELLIGENCE_ACTIONS`, `CONFIG_INTELLIGENCE_ACTION_EVENTS`, `CONFIG_INTELLIGENCE_COMPARISONS` | Action ledger/events and one-off comparison lineage |
-
-Fresh-install [bootstrap SQL](../docker/init-nova.sql) includes the matching
-governed Studio table block. Existing installations apply the additive migration
-through their operator control-plane connection, then run updated owning
-initializers. The SQL file creates new tables; runtime column upgrades are an
-additional step.
-
-[20261003_governed_studio_columns.sql](../backend/migrations/20261003_governed_studio_columns.sql)
-records nullable upgrades to existing agent, usage, and run tables. Apply only
-missing columns after inspecting `DESCRIBE`, or use the owning initializers
-below. Fresh bootstrap includes their current table definitions.
-
-The [agent initializer](../backend/app/modules/agents/repository.py) adds nullable
-`CONFIG_AGENTS.release_manifest_id` and semantic usage columns `active_role`,
-`security_context_version`, and `semantic_version`. The
-[assistant initializer](../backend/app/modules/assistant/repository.py) adds
-message `security_context` where absent. Mission/resource and Intelligence
-initializers create their tables. Preserve existing rows/nulls: legacy agents
-remain unevaluated, and unknown-scope historical usage cannot receive guessed
-permissions for learning.
+Governed Studio records live in the PostgreSQL control metadata
+(`lakespace_meta`). The one-shot metadata migrator installs and upgrades their
+tables; application processes never create or alter them at startup. Follow the
+[metadata guide](../backend/metadata_migrations/AGENTS.md) for migrations,
+grants and epoch activation.
 
 Lifecycle closure adds no tables or columns. Mission owner/current/historical
 bindings, exact canonical pins, continuation anchors, execution time contexts,
@@ -68,49 +43,6 @@ deliverable snapshots, and proposal application references evolve existing JSON
 payloads. Legacy Mission fields are synthesized from their original scope on
 read. Existing session/security columns remain execution metadata; historical
 canonical object scopes and proof digests remain immutable.
-
-For a configured operator environment, run this from `backend/` before serving
-workflow traffic. It uses the existing control-plane connection and initializers
-without reading caller business data:
-
-```bash
-uv run python - <<'PY'
-import asyncio
-from pathlib import Path
-from app.core.database import db
-from app.modules.agents.repository import agent_repository
-from app.modules.agents.run_journal import run_journal
-from app.modules.assistant.repository import assistant_repository
-from app.modules.agents.mission import mission_service
-from app.modules.agents.resource_delegation import resource_delegation
-from app.modules.intelligence.engine_schema import ensure_engine_schema
-
-async def upgrade():
-    await db.init_system_pool()
-    try:
-        migration = Path("migrations/20261003_governed_studio.sql").read_text()
-        for statement in migration.split(";"):
-            if statement.strip():
-                await db.execute_system(statement)
-        await agent_repository.ensure_schema()
-        await run_journal.ensure_schema()
-        await assistant_repository.ensure_schema()
-        await ensure_engine_schema()
-        await mission_service.ensure_schema()
-        await resource_delegation.ensure_schema()
-    finally:
-        await db.close_system_pool()
-
-asyncio.run(upgrade())
-PY
-```
-
-Do not serve workflow traffic if a statement/initializer fails. Startup schema checks are
-best-effort and can log warnings while the API starts; startup alone is not
-migration evidence. Acceptance must cover fresh initialization, repeat
-application, and upgrades from actual legacy tables with existing rows. The seed
-script tolerates some bootstrap errors, so its exit status alone does not prove
-the full bootstrap succeeded.
 
 ## Release promotion and production review
 
@@ -321,7 +253,6 @@ export LAKESPACE_PROXY_E2E_HOST=host.docker.internal
 docker pull mysql:8.0
 docker compose -f docker-compose.test.yml config --quiet
 docker compose -f docker-compose.test.yml up -d --wait
-bash tests/integration/seed_engine.sh
 uv run pytest tests/integration -m engine -v -rs \
   --log-cli-level=WARNING --junit-xml=integration.xml
 ```

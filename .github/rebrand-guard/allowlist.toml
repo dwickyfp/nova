@@ -74,16 +74,6 @@ glob = "engine/crates/*/migrations/**"
 reason = "Applied engine migrations are history; the W5 stack is bootstrapped with new names."
 removed_in = "never"
 
-[[paths]]
-glob = "backend/migrations/*.sql"
-reason = "Applied StarRocks migrations; StarRocks retires in W5."
-removed_in = "never"
-
-[[paths]]
-glob = "docker/init-nova.sql"
-reason = "NOVA_SYSTEM bootstrap for StarRocks; retires with StarRocks."
-removed_in = "W5"
-
 
 [[paths]]
 glob = ".github/rebrand-guard/**"

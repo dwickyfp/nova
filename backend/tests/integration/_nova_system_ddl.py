@@ -1,6 +1,6 @@
 """Shared NOVA_SYSTEM prerequisites for integration suites.
 
-The dev/test engine ships without ``init-nova.sql``, so ``NOVA_SYSTEM`` and its
+No bootstrap creates ``NOVA_SYSTEM`` on the dev/test engine, so it and its
 tables may be absent. Every suite that writes to ``NOVA_SYSTEM.AUDIT_LOG``
 (login, the MySQL proxy, the task reconciler) therefore has to provision it
 itself; this module is that provisioning in one place, so a suite never depends
@@ -13,12 +13,10 @@ import contextlib
 
 import asyncmy
 
-# The dev/test engine ships without init-nova.sql, so ``NOVA_SYSTEM.AUDIT_LOG``
-# is absent and any audited write fails with a 1064. This is a minimal stand-in
-# with the columns ``write_audit_log`` inserts; the production table
-# (partitioned, DUPLICATE KEY) lives in init-nova.sql. A Primary-Key table keeps
-# it simple and satisfies the ``log_id`` key the audit writer expects to be
-# generated.
+# No bootstrap creates ``NOVA_SYSTEM.AUDIT_LOG`` on the dev/test engine, so any
+# audited write fails with a 1064. This is a minimal stand-in with the columns
+# ``write_audit_log`` inserts. A Primary-Key table keeps it simple and satisfies
+# the ``log_id`` key the audit writer expects to be generated.
 AUDIT_LOG_DDL = """
 CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.AUDIT_LOG (
     log_id        BIGINT NOT NULL AUTO_INCREMENT,
