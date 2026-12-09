@@ -37,7 +37,7 @@ from app.core.database import configured_timezone
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext
 
-from . import securables
+from . import gateway_objects, securables
 from .errors import CatalogError
 from .metadata_repository import CatalogMetadataRepository, catalog_transaction
 from .repository import row_id
@@ -343,7 +343,8 @@ async def reconcile_catalogs(
     The live catalogs are the store's own rows built from a connection. Their
     rows are healed and their catalog securables registered, and the objects
     and securables of any other catalog (one dropped, or one an earlier engine
-    harvest recorded) are retired, in one transaction under the sync
+    harvest recorded) are retired, except a gateway database's registered on a
+    governed write (:mod:`.gateway_objects`), in one transaction under the sync
     generation each claims. Each live catalog is then synced from its source.
     """
     async with catalog_transaction(actor) as repo:
@@ -371,7 +372,14 @@ async def reconcile_catalogs(
         live_securables = {
             name for name, row in registered.items() if row.get("dropped_at") is None
         }
-        retired = (await repo.catalogs_with_live_objects() | live_securables) - live.keys()
+        # A gateway database registered on a governed write is not harvested.
+        governed = {
+            row["name"] for row in stored
+            if row.get("dropped_at") is None and gateway_objects.is_governed(row)
+        }
+        retired = (
+            (await repo.catalogs_with_live_objects() | live_securables) - live.keys() - governed
+        )
         for name in sorted(retired):
             generation = await repo.claim_sync(name)
             await repo.retire_catalog_objects(name, generation=generation)

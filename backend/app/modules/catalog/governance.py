@@ -16,6 +16,11 @@ the securable:
 Setting the owner is a governance assignment and needs a security-admin role.
 Catalogs and databases are edited by security admins only.
 
+**Gateway objects.** LakeSpace's own databases are not harvested. A name the
+store does not hold is answered from the caller's own gateway session, and the
+first write to it registers its securable (:mod:`.gateway_objects`) after the
+same authorization, so a table created in a worksheet can be tagged at once.
+
 Every change and every refusal is written to ``AUDIT_LOG`` (``event_type``
 ``CATALOG``). The row names the securable and the field. It never contains a
 tag value or comment text, and the summary still passes credential redaction.
@@ -30,7 +35,10 @@ from app.common.audit import write_audit_log
 from app.common.sql_guard import redact_sql_credentials
 from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 
+from . import gateway_objects
 from .access import CallerView
+from .errors import CatalogError
+from .gateway_objects import ObjectName
 from .links import ENTITY, SEMANTIC_VIEW, LinkRepository, link_repo
 from .metadata import MetadataRepository, metadata_repo
 from .metadata_schemas import (
@@ -49,9 +57,6 @@ from .securables import (
     SECURABLE_TYPES,
     Securable,
     SecurableRepository,
-    catalog_id,
-    column_id,
-    database_id,
     relation_id,
     securable_repo,
 )
@@ -116,15 +121,23 @@ class GovernanceService:
             raise MetadataInvalid("A column needs its database and relation")
         if object_name and not database:
             raise MetadataInvalid("A relation needs its database")
-        if column:
-            key = column_id(catalog, database or "", object_name or "", column)
-        elif object_name:
-            key = relation_id(catalog, database or "", object_name)
-        elif database:
-            key = database_id(catalog, database)
-        else:
-            key = catalog_id(catalog)
-        return await self.describe(key, user)
+        name = ObjectName(catalog, database, object_name, column)
+        row = await self.securables.get(name.id)
+        if row is None or row.dropped_at is not None:
+            # Not registered yet, or dropped and made again: what the
+            # caller's session lists now is the answer, and nothing is stored.
+            live = await _live(user, name)
+            if live is not None:
+                return await self._live_detail(live, name, CallerView(user), user)
+        return await self.describe(name.id, user)
+
+    async def _live_detail(
+        self, rows: list[Securable], name: ObjectName, view: CallerView, user: dict,
+    ) -> SecurableDetail:
+        """Detail of a gateway object from its live listing (:func:`_live`)."""
+        own = next(row for row in rows if row.id == name.id)
+        children = [row for row in rows if row.parent_id == own.id] if own.is_relation else []
+        return await self._detail(own, children, view, user)
 
     async def _summaries(self, rows: list[Securable]) -> list[SecurableSummary]:
         ids = [row.id for row in rows]
@@ -174,12 +187,30 @@ class GovernanceService:
             ],
         )
 
-    async def describe(self, securable_id: str, user: dict) -> SecurableDetail:
+    async def describe(
+        self, securable_id: str, user: dict, name: ObjectName | None = None,
+    ) -> SecurableDetail:
+        """Detail of a securable the caller sees.
+
+        With ``name``, a gateway object the cached listing does not show yet
+        (a table made a moment ago) is checked in the caller's session.
+        """
         view = CallerView(user)
-        row = await self._visible(securable_id, view)
+        try:
+            row = await self._visible(securable_id, view)
+        except MetadataNotFound:
+            listed = await self._listed(securable_id, user, name)
+            if listed is None:
+                raise
+            row = listed
         children = await self.securables.children(row.id) if row.is_relation else []
         if row.dropped_at is None:
             children = [child for child in children if child.dropped_at is None or view.admin]
+        return await self._detail(row, children, view, user)
+
+    async def _detail(
+        self, row: Securable, children: list[Securable], view: CallerView, user: dict,
+    ) -> SecurableDetail:
         summaries = await self._summaries([row, *children])
         can_edit = await self._may_edit(row, view, owner=False)
         return SecurableDetail(
@@ -258,15 +289,24 @@ class GovernanceService:
             log.exception("Could not write catalog metadata audit entry")
 
     async def _authorize(
-        self, securable_id: str, user: dict, action: str, detail: str, *, owner: bool = False
+        self, securable_id: str, user: dict, action: str, detail: str, *, owner: bool = False,
+        name: ObjectName | None = None,
     ) -> Securable:
         view = CallerView(user)
+        if name is not None and name.id == securable_id:
+            registered = await self._register(securable_id, name, view, action, detail,
+                                              owner=owner)
+            if registered is not None:
+                return registered
         try:
             row = await self._visible(securable_id, view)
         except MetadataNotFound:
-            await self._audit(user, action, securable_id, "DENIED", detail,
-                              "Securable not found or not visible")
-            raise
+            listed = await self._listed(securable_id, user, name)
+            if listed is None:
+                await self._audit(user, action, securable_id, "DENIED", detail,
+                                  "Securable not found or not visible")
+                raise
+            row = listed
         if not await self._may_edit(row, view, owner=owner):
             reason = (
                 "Setting an owner requires a security-admin active role"
@@ -277,13 +317,62 @@ class GovernanceService:
             raise MetadataDenied(reason)
         return row
 
+    async def _listed(
+        self, securable_id: str, user: dict, name: ObjectName | None,
+    ) -> Securable | None:
+        """A registered live securable the caller's session lists now.
+
+        The cached listing can trail a table made a moment ago; with the
+        object's name its own session is asked.
+        """
+        if name is None or name.id != securable_id:
+            return None
+        row = await self.securables.get(securable_id)
+        if row is None or row.dropped_at is not None:
+            return None
+        return row if await _live(user, name) is not None else None
+
+    async def _register(
+        self, securable_id: str, name: ObjectName, view: CallerView, action: str,
+        detail: str, *, owner: bool,
+    ) -> Securable | None:
+        """Register a gateway object on its first write; ``None`` when it needs none.
+
+        The caller's own session must list the object, and the caller must be
+        allowed the write, before anything is stored.
+        """
+        user = view.user
+        row = await self.securables.get(securable_id)
+        if row is not None and row.dropped_at is None:
+            return None
+        live = await _live(user, name)
+        if live is None:
+            return None
+        own = next(item for item in live if item.id == securable_id)
+        if not await self._may_edit(own, view, owner=owner):
+            reason = (
+                "Setting an owner requires a security-admin active role"
+                if owner
+                else "The active role may not change metadata of this object"
+            )
+            await self._audit(user, action, own, "DENIED", detail, reason)
+            raise MetadataDenied(reason)
+        try:
+            await gateway_objects.register(SecurityContext.from_session(user), live)
+        except CatalogError as exc:
+            await self._audit(user, "REGISTER", own, "ERROR", detail, str(exc))
+            raise MetadataInvalid(str(exc)) from exc
+        await self._audit(user, "REGISTER", own, "SUCCESS", detail)
+        return await self.securables.get(securable_id) or own
+
     # ── Writes ──────────────────────────────────────────────────
 
     async def put_tags(
-        self, securable_id: str, tags: list[TagWrite], user: dict
+        self, securable_id: str, tags: list[TagWrite], user: dict,
+        name: ObjectName | None = None,
     ) -> SecurableDetail:
         detail = "SET TAG " + ", ".join(tag.key for tag in tags)
-        row = await self._authorize(securable_id, user, "SET_TAG", detail)
+        row = await self._authorize(securable_id, user, "SET_TAG", detail, name=name)
         now = nova_now()
         try:
             for tag in tags:
@@ -294,28 +383,32 @@ class GovernanceService:
             await self._audit(user, "SET_TAG", row, "ERROR", detail, str(exc))
             raise
         await self._audit(user, "SET_TAG", row, "SUCCESS", detail)
-        return await self.describe(row.id, user)
+        return await self.describe(row.id, user, name)
 
-    async def delete_tag(self, securable_id: str, key: str, user: dict) -> SecurableDetail:
+    async def delete_tag(
+        self, securable_id: str, key: str, user: dict, name: ObjectName | None = None,
+    ) -> SecurableDetail:
         detail = f"UNSET TAG {key[:128]}"
-        row = await self._authorize(securable_id, user, "UNSET_TAG", detail)
+        row = await self._authorize(securable_id, user, "UNSET_TAG", detail, name=name)
         try:
             removed = await self.metadata.delete_tag(row.id, key)
         except Exception as exc:
             await self._audit(user, "UNSET_TAG", row, "ERROR", detail, str(exc))
             raise
         await self._audit(user, "UNSET_TAG", row, "SUCCESS" if removed else "NOOP", detail)
-        return await self.describe(row.id, user)
+        return await self.describe(row.id, user, name)
 
     async def annotate(
-        self, securable_id: str, body: AnnotationWrite, user: dict
+        self, securable_id: str, body: AnnotationWrite, user: dict,
+        name: ObjectName | None = None,
     ) -> SecurableDetail:
         changes = body.model_dump(include=body.model_fields_set, mode="json")
         if not changes:
             raise MetadataInvalid("Nothing to change")
         owner = bool({"owner_name", "owner_type"} & changes.keys())
         detail = _annotation_detail(changes)
-        row = await self._authorize(securable_id, user, "ANNOTATE", detail, owner=owner)
+        row = await self._authorize(securable_id, user, "ANNOTATE", detail, owner=owner,
+                                    name=name)
         if "classification" in changes and row.securable_type != "column":
             await self._audit(user, "ANNOTATE", row, "DENIED", detail,
                               "Only columns have a classification")
@@ -332,7 +425,7 @@ class GovernanceService:
             await self._audit(user, "ANNOTATE", row, "ERROR", detail, str(exc))
             raise
         await self._audit(user, "ANNOTATE", row, "SUCCESS", detail)
-        return await self.describe(row.id, user)
+        return await self.describe(row.id, user, name)
 
     # ── Search ──────────────────────────────────────────────────
 
@@ -425,6 +518,15 @@ class GovernanceService:
         if live_name is not None and relation_id(*live_name) != securable_id:
             raise MetadataNotFound()
         return await lookup(user, securable_id, live_name)
+
+
+async def _live(user: dict, name: ObjectName) -> list[Securable] | None:
+    """:func:`.gateway_objects.live`, failing closed when the session cannot open."""
+    try:
+        return await gateway_objects.live(user, name)
+    except Exception:  # noqa: BLE001 - no session, no answer: the object stays unseen
+        log.warning("Could not list %s in the caller's session", name.id, exc_info=True)
+        return None
 
 
 def _safe_error(error: str) -> str:

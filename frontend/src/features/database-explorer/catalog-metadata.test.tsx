@@ -141,7 +141,7 @@ describe('CatalogMetadataSection', () => {
     await userEvent.fill(input, 'pii')
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => api.putTags.mock.calls.length).toBe(1)
-    expect(api.putTags).toHaveBeenCalledWith('r'.repeat(64), [{ key: 'pii', value: null }])
+    expect(api.putTags).toHaveBeenCalledWith(expect.objectContaining({ id: 'r'.repeat(64) }), [{ key: 'pii', value: null }])
     await screen.getByRole('button', { name: 'Remove tag tier' }).click()
     await expect.poll(() => api.deleteTag.mock.calls.length).toBe(1)
     await expect.element(screen.getByText('No tags')).toBeVisible()
