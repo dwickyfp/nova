@@ -226,3 +226,16 @@ async def test_the_source_check_plans_the_read_in_the_sources_database(
     assert planned.await_args.kwargs["database"] == database
     quoted = ".".join(f"`{part}`" for part in source.split("."))
     assert planned.await_args.kwargs["sql"] == f"EXPLAIN SELECT * FROM {quoted} LIMIT 1"
+
+
+async def test_a_view_that_cannot_be_published_stays_a_draft_and_says_why(service):
+    service.publish.side_effect = HTTPException(403, "Publication execution context is unavailable")
+    result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
+    assert result["created"] and not result["published"]
+    assert result["status"] == (
+        "Semantic view tpcds.public.tpcds_retail_model was created from Ossie YAML as a draft "
+        "and was not published: Publication execution context is unavailable")
+    service.validate.side_effect = HTTPException(409, "Only validated versions may be published")
+    result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
+    assert result["created"] and "as a draft; its check found problems" in result["status"]
+    assert {"path": "", "message": "Only validated versions may be published"} in result["warnings"]

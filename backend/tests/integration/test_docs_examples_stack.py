@@ -323,14 +323,31 @@ async def test_the_ossie_docs_examples_create_query_and_read_a_semantic_view(
     modeler_name, viewer_name = f"mod_{suffix[:8]}", f"vie_{suffix[:8]}"
     monkeypatch.setattr(settings, "FERNET_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(security, "_fernet", None)
-    modeler = _studio_user(modeler_name, modeler_role)
-    viewer = _studio_user(viewer_name, viewer_role)
 
     async def persist(actor, identity, event, *, success: bool) -> None:
         return None
 
     monkeypatch.setattr(audit, "_persist", persist)
     web = await store.database("web")
+    # Signed in as on the web: publishing checks that the caller's session is
+    # still the live one in the session store.
+    import fakeredis
+
+    from app.core.redis import session_store
+    from app.core.security import encrypt_password
+
+    redis = fakeredis.aioredis.FakeRedis()
+    monkeypatch.setattr(session_store, "_redis", redis)
+
+    async def signed_in(name: str, role: str) -> dict:
+        sid = await session_store.create(
+            name, encrypt_password("never-sent"), [role], default_role=role, active_role=role)
+        session = await session_store.get(sid)
+        assert session is not None
+        return {**session, "session_id": sid}
+
+    modeler = await signed_in(modeler_name, modeler_role)
+    viewer = await signed_in(viewer_name, viewer_role)
     monkeypatch.setattr(metadata_scope, "metadata_db", lambda: web)
     await seed.roles(store, modeler_role, viewer_role)
     await seed.user(store, modeler_name, [modeler_role])
@@ -402,6 +419,11 @@ async def test_the_ossie_docs_examples_create_query_and_read_a_semantic_view(
                 # Validate only: every check ran and nothing was created.
                 assert "No object has been created yet" in last.rows[0][0]
                 assert await named(f"{schema}.store_revenue") is None, example.label
+            elif "CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML" in sql and last.success:
+                # Created, checked and published, not left a draft.
+                assert last.rows[0][0].startswith(
+                    f"Semantic view {schema}.store_revenue was successfully created"
+                ), (example.label, last.rows[0][0])
         if failures:
             # A refusal's reason is only in the gateway's audit.
             audit_log = (tmp_path / "audit.log").read_text(errors="replace").splitlines()
