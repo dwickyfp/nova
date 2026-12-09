@@ -101,6 +101,7 @@ def stage(tmp_path, monkeypatch):
             {"name": "maker", "grants": [], "privileges": [
                 {"privilege": "create", "on": "lake"}, {"privilege": "create", "on": schema},
                 {"privilege": "ownership", "on": schema},
+                {"privilege": "ownership", "on": schema + ".orders"},
                 {"privilege": "create stage", "on": schema},
             ]},
             {"name": "loader", "grants": [], "privileges": [
