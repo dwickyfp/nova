@@ -251,8 +251,10 @@ dataset's grain, are exported in one `custom_extensions` entry per item with
 
 ## Limits and errors
 
-A problem is never skipped. Errors stop the call; warnings are kept with the
-view and listed.
+A problem is never skipped. Errors stop the call and nothing is created.
+Warnings are listed after the `status` (and in the dialog), and the fields
+they name are kept in the view. If the view is created but its check or
+publication then fails, it stays a draft, and the `status` says so and why.
 
 | What | Reported as |
 | --- | --- |
