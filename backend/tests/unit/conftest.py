@@ -153,6 +153,20 @@ def _no_published_ontology(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_gateway_tasks(monkeypatch):
+    """No gateway here: the Tasks page lists no task made with plain CREATE TASK.
+
+    A test of those tasks replaces ``gateway_graphs._show`` with its own rows.
+    """
+    from app.modules.task_orchestration import gateway_graphs
+
+    async def show(user, statements):
+        return [[] for _ in statements]
+
+    monkeypatch.setattr(gateway_graphs, "_show", show)
+
+
+@pytest.fixture(autouse=True)
 def audit_events(monkeypatch):
     """Audit events this test wrote, recorded instead of sent to PostgreSQL.
 

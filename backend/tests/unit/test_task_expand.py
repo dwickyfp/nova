@@ -281,7 +281,7 @@ class _Conn:
     def __init__(self):
         self.log: list[str] = []
 
-    def cursor(self, cursor_class=None):
+    def cursor(self, cursor_class=None, **_):
         return _Cursor(self.log)
 
 
@@ -833,7 +833,7 @@ class TestPythonRunner:
                 return []
 
         class Conn(_Conn):
-            def cursor(self, cursor_class=None):
+            def cursor(self, cursor_class=None, **_):
                 return Cur(self.log)
 
         identity = python_task._Identity(session=None, connection=Conn())  # type: ignore[arg-type]

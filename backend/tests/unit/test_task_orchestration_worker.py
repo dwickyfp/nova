@@ -29,17 +29,13 @@ from app.modules.task_orchestration.credentials import (
 from app.modules.task_orchestration.dag import GraphState, NodeState
 from app.modules.task_orchestration.execution import (
     DelegateExecutor,
-    ExecutionResult,
     NodeExecutionError,
     TaskSpec,
-    build_submit_task,
-    native_attempt_name,
 )
 from app.modules.task_orchestration.worker import (
     GraphRunJob,
     GraphRunWorker,
 )
-from tests.unit.single_engine import starrocks_path
 
 
 class FakeRepository:
@@ -245,8 +241,21 @@ class FakeRepository:
         raise NotImplementedError
 
 
+@pytest.fixture(autouse=True)
+def script_runs_on_the_executor(monkeypatch):
+    """A SQL node runs as a script on the owner's gateway session; record it."""
+
+    async def run_sql_script(task, spec, owner, executor, *, heartbeat=None):
+        await executor.execute(spec, owner, heartbeat=heartbeat)
+        return ""
+
+    monkeypatch.setattr(
+        "app.modules.task_orchestration.script_task.run_sql_script", run_sql_script
+    )
+
+
 class RecordingExecutor(DelegateExecutor):
-    """An executor that records submissions instead of touching an engine."""
+    """An executor that records the nodes it runs instead of touching an engine."""
 
     def __init__(
         self,
@@ -265,7 +274,7 @@ class RecordingExecutor(DelegateExecutor):
         self.max_in_flight = 0
         self._in_flight = 0
 
-    async def execute(self, spec: TaskSpec, owner: str, *, heartbeat=None) -> ExecutionResult:
+    async def execute(self, spec: TaskSpec, owner: str, *, heartbeat=None) -> None:
         self.submissions.append((spec, owner))
         self._in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self._in_flight)
@@ -274,7 +283,6 @@ class RecordingExecutor(DelegateExecutor):
                 await asyncio.sleep(self.delay)
             if spec.name in self.fail_for:
                 raise NodeExecutionError(f"engine rejected {spec.name}", query_id="q1")
-            return ExecutionResult(query_id=f"q_{spec.name}", state="FINISHED")
         finally:
             self._in_flight -= 1
 
@@ -308,7 +316,6 @@ def make_chain(repo: FakeRepository, graph_id: str = "g1") -> str:
 
 
 class TestDagExecution:
-    @starrocks_path
     async def test_chain_runs_to_success_in_order(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -318,11 +325,8 @@ class TestDagExecution:
         )
         assert state == GraphState.SUCCESS
         assert [spec.name for spec, _ in executor.submissions] == ["A", "B", "C", "D"]
-        assert len({spec.native_name for spec, _ in executor.submissions}) == 4
-        assert all(spec.native_name for spec, _ in executor.submissions)
         assert repo.graph_runs["gr1"]["state"] == "success"
 
-    @starrocks_path
     async def test_node_failure_fails_the_graph_and_skips_descendants(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -335,7 +339,6 @@ class TestDagExecution:
         assert states["id_C"] == NodeState.SKIPPED.value
         assert states["id_D"] == NodeState.SKIPPED.value
 
-    @starrocks_path
     async def test_siblings_execute_in_parallel(self, audit):
         """Criterion 3: C and D run concurrently, not one after the other."""
         repo = FakeRepository()
@@ -346,7 +349,6 @@ class TestDagExecution:
         assert executor.max_in_flight == 2
         assert len(executor.submissions) == 4
 
-    @starrocks_path
     async def test_wide_graph_limits_in_flight_nodes(self, audit):
         repo = FakeRepository()
         repo.add_task("A")
@@ -365,7 +367,6 @@ class TestDagExecution:
         assert executor.max_in_flight == 3
         assert len(executor.submissions) == 13
 
-    @starrocks_path
     async def test_join_waits_for_both_parents(self, audit):
         repo = FakeRepository()
         for name in ("A", "B", "C", "D"):
@@ -385,7 +386,6 @@ class TestDagExecution:
 
 
 class TestWhenFalse:
-    @starrocks_path
     async def test_when_false_skips_node_and_descendants(self, audit):
         repo = FakeRepository()
         for name in ("A", "B", "C", "D"):
@@ -425,7 +425,6 @@ class TestWhenFalse:
 
 
 class TestDelegateFirst:
-    @starrocks_path
     async def test_manual_run_uses_persisted_caller_for_entire_graph(self, audit):
         repo = FakeRepository()
         repo.add_task("A", owner="nova_admin", when_expr="1=1")
@@ -475,7 +474,6 @@ class TestDelegateFirst:
         assert not executor.submissions
         assert "no execution identity" in next(iter(repo.task_runs.values()))["error_message"]
 
-    @starrocks_path
     async def test_scheduled_node_uses_service_identity_not_creator(self, audit):
         repo = FakeRepository()
         repo.add_task("A", owner="bob")
@@ -486,10 +484,9 @@ class TestDelegateFirst:
             (
                 TaskSpec(
                     name="A",
-                    body="INSERT INTO t SELECT 1",
+                    body="",
                     database=None,
                     active_role="analyst",
-                    native_name=native_attempt_name("tr_gr1_id_A"),
                     work="task:id_A",
                 ),
                 "alice",
@@ -505,7 +502,7 @@ class TestDelegateFirst:
             def __init__(self):
                 super().__init__(_DenyProvider())
 
-            async def execute(self, spec, owner):
+            async def execute(self, spec, owner, *, heartbeat=None):
                 raise CredentialUnavailable("no session")
 
         state = await GraphRunWorker(repo, Denying()).handle(GraphRunJob("gr1", "id_A"))
@@ -514,27 +511,6 @@ class TestDelegateFirst:
         assert row["state"] == "failed"
         # The node never ran — no submission was made under a fallback identity.
         assert executor_none(row)
-
-    def test_submit_task_lowers_to_the_one_shot_form(self):
-        assert build_submit_task(TaskSpec("t", "INSERT INTO x SELECT 1")) == (
-            "SUBMIT TASK `t` AS INSERT INTO x SELECT 1"
-        )
-        assert build_submit_task(TaskSpec("t", "SELECT 1", database="db")) == (
-            "SUBMIT TASK `db`.`t` AS SELECT 1"
-        )
-        first = native_attempt_name("node-run-1")
-        second = native_attempt_name("node-run-2")
-        assert first != second
-        assert first == native_attempt_name("node-run-1")
-        assert (
-            build_submit_task(
-                TaskSpec("t", "INSERT INTO x SELECT 1", database="db", native_name=first)
-            )
-            == f"SUBMIT TASK `db`.`{first}` AS INSERT INTO x SELECT 1"
-        )
-
-    def test_identifier_is_escaped(self):
-        assert build_submit_task(TaskSpec("a`b", "SELECT 1")) == ("SUBMIT TASK `a``b` AS SELECT 1")
 
 
 def executor_none(row: dict[str, Any]) -> bool:
@@ -564,7 +540,6 @@ class TestIdempotency:
         assert repo.graph_runs["gr1"]["state"] == "success"
         assert executor.submissions == []
 
-    @starrocks_path
     async def test_duplicate_delivery_executes_each_node_once(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -578,7 +553,6 @@ class TestIdempotency:
         assert len(executor.submissions) == 4
         assert len(repo.task_runs) == 4
 
-    @starrocks_path
     async def test_redelivery_after_completion_is_a_noop(self, audit):
         repo = FakeRepository()
         make_chain(repo)
@@ -589,7 +563,6 @@ class TestIdempotency:
         assert first == second == GraphState.SUCCESS
         assert len(executor.submissions) == 4
 
-    @starrocks_path
     async def test_concurrent_delivery_claims_one_run(self, audit):
         """A second delivery only proceeds if the conditional claim succeeds.
 
@@ -710,7 +683,6 @@ class TestFinalizeOwnership:
     churn).
     """
 
-    @starrocks_path
     async def test_result_is_dropped_and_not_audited_when_row_was_abandoned(self, audit):
         repo = FakeRepository()
         repo.add_task("A")
@@ -724,7 +696,6 @@ class TestFinalizeOwnership:
             async def execute(self, spec, owner, *, heartbeat=None):
                 # Simulate the reconciler abandoning the node mid-flight.
                 repo.task_runs[row["id"]]["state"] = "abandoned"
-                return ExecutionResult(query_id="q1", state="FINISHED")
 
         executor = AbandoningExecutor()
         await GraphRunWorker(repo, executor)._execute_one(
@@ -734,39 +705,6 @@ class TestFinalizeOwnership:
         assert repo.task_runs[row["id"]]["state"] == "abandoned"
         assert repo.task_runs[row["id"]].get("starrocks_query_id") is None
         assert audit == [], "no NODE_* audit may be written for a row we lost"
-
-
-class TestEngineObservationResilience:
-    """The engine's task-run surface can fail; observing it must not gate the submit.
-
-    On some FEs ``information_schema.task_runs`` is served by an internal
-    archive read that fails with a 1064 (e.g. a corrupt/absent
-    ``_statistics_.task_run_history``). A failure reading the *watermark* must
-    not stop the submit — the submit is where the owner's RBAC is enforced, and
-    a graph node on a forbidden table must surface the engine's 5203 privilege
-    refusal, not the observation error.
-    """
-
-    async def test_poll_failure_is_retried_not_fatal(self):
-        calls = {"n": 0}
-
-        executor = DelegateExecutor(
-            StaticCredentialProvider({"bob": "pw"}),
-            poll_interval=0.0,
-            poll_timeout=5.0,
-        )
-
-        async def flaky(conn, name, watermark):
-            calls["n"] += 1
-            if calls["n"] < 3:
-                raise RuntimeError("transient FE RPC failure")
-            return ExecutionResult(query_id="q1", state="FINISHED")
-
-        executor._newest_run_after = flaky  # type: ignore[method-assign]
-
-        result = await executor._await_completion(object(), "A", watermark=None)
-        assert result.state == "FINISHED"
-        assert calls["n"] == 3
 
 
 class TestCredentialInvisible:
