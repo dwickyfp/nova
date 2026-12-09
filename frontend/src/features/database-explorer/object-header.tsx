@@ -63,7 +63,7 @@ const factText = 'type-caption tabular-nums text-ink-secondary'
 
 /**
  * The header's Owner fact: the role that owns the object, linked to its page
- * under Governance › Roles, or a Semantic View's owning user. An owner
+ * under Governance › Roles in the link colour (Lake), or a Semantic View's owning user. An owner
  * LakeSpace does not know is a dash.
  */
 function OwnerFact({ owner }: { owner: ObjectOwnerResponse | null }) {
@@ -76,7 +76,7 @@ function OwnerFact({ owner }: { owner: ObjectOwnerResponse | null }) {
           to='/roles/$name'
           params={{ name: owner.owner }}
           title={`Open role ${owner.owner}`}
-          className={cn(factText, 'rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none')}
+          className='rounded-sm type-caption text-lake underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
         >
           {owner.owner}
         </Link>

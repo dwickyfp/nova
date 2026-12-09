@@ -99,13 +99,12 @@ describe('catalog query parsing', () => {
 })
 
 describe('CatalogMetadataSection', () => {
-  it('shows description, owner, tags, lineage, dependents, and column metadata read-only', async () => {
+  it('shows description, tags, lineage, dependents, and column metadata read-only', async () => {
     api.resolveSecurable.mockResolvedValue(detail())
     const screen = await render(wrap(
       <CatalogMetadataSection catalog='default_catalog' database='sales' object='orders' />,
     ))
     await expect.element(screen.getByText('Customer orders')).toBeVisible()
-    await expect.element(screen.getByText('sales_ops')).toBeVisible()
     await expect.element(screen.getByText('tier')).toBeVisible()
     await expect.element(screen.getByText('default_catalog.raw.orders')).toBeVisible()
     await expect.element(screen.getByText('Dropped')).toBeVisible()
@@ -115,6 +114,18 @@ describe('CatalogMetadataSection', () => {
     expect(api.resolveSecurable).toHaveBeenCalledWith('default_catalog', 'sales', 'orders')
     expect(screen.container.textContent).not.toContain('Add tag')
     expect(screen.container.querySelector('[aria-label^="Edit metadata"]')).toBeNull()
+  })
+
+  it('shows no owner: the object header names the policy-store owner, changed with GRANT OWNERSHIP', async () => {
+    api.resolveSecurable.mockResolvedValue(detail({ can_edit: true, can_set_owner: true }))
+    const screen = await render(wrap(
+      <CatalogMetadataSection catalog='default_catalog' database='sales' object='orders' />,
+    ))
+    await expect.element(screen.getByText('Customer orders')).toBeVisible()
+    expect(screen.container.textContent).not.toContain('sales_ops')
+    expect(screen.container.textContent).not.toMatch(/Owner|No owner assigned/)
+    expect(screen.container.querySelector('[aria-label="Owner role"]')).toBeNull()
+    expect(api.annotateSecurable).not.toHaveBeenCalled()
   })
 
   it('lets a role that may edit add and remove tags', async () => {
