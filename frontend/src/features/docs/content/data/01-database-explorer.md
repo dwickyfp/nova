@@ -212,12 +212,13 @@ databases. A managed catalog's **...** menu has
 
 Under **Details** (in the table's **...** menu), the **Business metadata** section lets you describe a
 table for other people. It does not change who can read the data; access
-rules still decide that.
+rules still decide that. The owner is not set here: the header shows the role
+that owns the table, and an administrator or the current owner changes it with
+`GRANT OWNERSHIP ON TABLE <name> TO ROLE <role>`.
 
 | Field | How to change it |
 | --- | --- |
 | **Description** | Click **Edit**, type, then **Save**. |
-| **Owner** | Click **Edit**, type a role name, then **Save**. |
 | **Tags** | Type `key` or `key=value` (for example `domain=sales`) in the tag box and press Enter. Click a tag's remove button to delete it. |
 | Column details | Click the edit button next to a column to set its **Classification** (**PUBLIC**, **INTERNAL**, **CONFIDENTIAL**, or **RESTRICTED**), **Description**, and **Tags**. |
 

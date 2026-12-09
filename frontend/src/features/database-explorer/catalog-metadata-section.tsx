@@ -239,8 +239,10 @@ function ColumnMetadataDialog({
 // ── Relation section ─────────────────────────────────────────
 
 /**
- * Tags, description, owner, column classifications, lineage, and dependents of
- * one relation, read from the LakeSpace Catalog as the signed-in role sees them.
+ * Tags, description, column classifications, lineage, and dependents of one
+ * relation, read from the LakeSpace Catalog as the signed-in role sees them. The
+ * owner is the role the policy store records, shown in the object header; it
+ * changes only with GRANT OWNERSHIP.
  */
 export function CatalogMetadataSection({
   catalog,
@@ -267,7 +269,6 @@ export function CatalogMetadataSection({
     retry: false,
   })
   const [editingComment, setEditingComment] = useState<string | null>(null)
-  const [editingOwner, setEditingOwner] = useState<string | null>(null)
   const [column, setColumn] = useState<SecurableSummary | null>(null)
 
   const update = useMutation({
@@ -275,7 +276,6 @@ export function CatalogMetadataSection({
     onSuccess: (next) => {
       queryClient.setQueryData(key, next)
       setEditingComment(null)
-      setEditingOwner(null)
     },
     onError: (error) => toast.error(message(error, 'Could not save metadata')),
   })
@@ -311,13 +311,12 @@ export function CatalogMetadataSection({
   const data = detail.data
   const busy = update.isPending
   const commentDraft = editingComment
-  const ownerDraft = editingOwner
 
   return (
     <section aria-labelledby={`catalog-metadata-${object}`} className='rounded-xl border border-surface-border bg-surface-2 p-5'>
       {header}
       <div className='grid gap-x-6 gap-y-5 md:grid-cols-2'>
-        <div className='space-y-1.5'>
+        <div className='space-y-1.5 md:col-span-2'>
           <div className='flex items-center gap-2'>
             <p className='text-sm text-muted-foreground'>Description</p>
             {data.can_edit && commentDraft === null && (
@@ -356,56 +355,6 @@ export function CatalogMetadataSection({
           )}
           {data.engine_comment && (
             <p className='text-xs text-muted-foreground'>Source comment: {data.engine_comment}</p>
-          )}
-        </div>
-
-        <div className='space-y-1.5'>
-          <div className='flex items-center gap-2'>
-            <p className='text-sm text-muted-foreground'>Owner</p>
-            {data.can_set_owner && ownerDraft === null && (
-              <Button variant='ghost' size='sm' className='h-7 px-2' onClick={() => setEditingOwner(data.owner_name ?? '')}>
-                <Pencil className='me-1 h-3.5 w-3.5' />
-                Edit
-              </Button>
-            )}
-          </div>
-          {ownerDraft !== null ? (
-            <div className='flex flex-wrap items-center gap-2'>
-              <Input
-                aria-label='Owner role'
-                value={ownerDraft}
-                onChange={(event) => setEditingOwner(event.target.value)}
-                placeholder='Role name'
-                className='h-8 max-w-56 text-sm'
-              />
-              <Button
-                size='sm'
-                disabled={busy}
-                onClick={() =>
-                  update.mutate(() =>
-                    annotateSecurable(data.id, ownerDraft.trim()
-                      ? { owner_name: ownerDraft.trim(), owner_type: 'role' }
-                      : { owner_name: null }),
-                  )
-                }
-              >
-                Save
-              </Button>
-              <Button size='sm' variant='outline' disabled={busy} onClick={() => setEditingOwner(null)}>
-                Cancel
-              </Button>
-            </div>
-          ) : (
-            <p className='text-sm'>
-              {data.owner_name ? (
-                <>
-                  {data.owner_name}
-                  <span className='text-muted-foreground'> · {data.owner_type ?? 'role'}</span>
-                </>
-              ) : (
-                <span className='text-muted-foreground'>No owner assigned</span>
-              )}
-            </p>
           )}
         </div>
 

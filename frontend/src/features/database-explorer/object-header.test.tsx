@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { page } from 'vitest/browser'
 import { api, ApiError } from '@/lib/api-client'
+import '@/styles/index.css'
 import { ObjectHeader } from './object-header'
 import { ownerQueryOf } from './object-owner'
 import type { ExplorerNode } from './types'
@@ -61,6 +62,24 @@ describe('ObjectHeader owner fact', () => {
     expect(link.element().getAttribute('href')).toBe('/roles/sales_eng')
     await expect.element(facts()).toHaveTextContent(/^Table\s*Owner\s*sales_eng\s*3 columns$/)
     expect(get).toHaveBeenCalledWith('/explorer/owner?kind=table&catalog=lake&database=sales&name=orders')
+  })
+
+  it('marks the role as a link at rest with the Lake link colour, unlike the plain facts', async () => {
+    get.mockResolvedValue({ owner: 'sales_eng', owner_type: 'role' })
+    await renderHeader(table)
+
+    const link = page.getByRole('link', { name: 'sales_eng' })
+    await expect.element(link).toBeVisible()
+    const label = page.getByText('Owner', { exact: true }).element()
+    const lake = getComputedStyle(document.documentElement).getPropertyValue('--accent-lake').trim()
+    const probe = document.createElement('span')
+    probe.style.color = lake
+    document.body.append(probe)
+    const expected = getComputedStyle(probe).color
+    probe.remove()
+    expect(lake).not.toBe('')
+    expect(getComputedStyle(link.element()).color).toBe(expected)
+    expect(getComputedStyle(link.element()).color).not.toBe(getComputedStyle(label).color)
   })
 
   it('shows a Semantic View owner that is a user as text, not a role link', async () => {
