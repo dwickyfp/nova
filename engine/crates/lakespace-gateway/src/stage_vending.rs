@@ -229,14 +229,12 @@ impl StageVendor {
             StageLocation::Internal { prefix, profile } => {
                 let vendor = self.vendor(profile, stage)?;
                 let key = vendor.stage_key(prefix, &stage.id)?;
-                Ok((
-                    vendor,
-                    Place {
-                        bucket: vendor.bucket.clone(),
-                        root: key.clone(),
-                        granted: key,
-                    },
-                ))
+                let place = Place {
+                    bucket: vendor.bucket.clone(),
+                    root: key.clone(),
+                    granted: key,
+                };
+                Ok((vendor, place))
             }
             StageLocation::External { url, .. } => {
                 if stage.access != StageAccess::Read {
