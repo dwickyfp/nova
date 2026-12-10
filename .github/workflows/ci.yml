@@ -1157,8 +1157,9 @@ jobs:
           earlier=563c2addd7208d833f0528040b2a8a0bc3a62959
           git fetch -q --depth=1 origin "$earlier"
           git show "$earlier:docker/lakespace-engine/bootstrap.py" > "$RUNNER_TEMP/earlier_bootstrap.py"
+          # The earlier bootstrap's default state mount was renamed in R8d.
           $COMPOSE run --rm -T --no-deps -v "$RUNNER_TEMP/earlier_bootstrap.py:/tmp/earlier.py:ro" \
-            --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
+            -e LAKESPACE_ENGINE_STATE=/lakespace-engine --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
           import importlib.util
           import json
           import os
