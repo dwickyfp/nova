@@ -10,7 +10,7 @@ from contextvars import ContextVar
 
 from prometheus_client import Counter, Gauge, Histogram, start_http_server
 
-SQL_SOURCE: ContextVar[str] = ContextVar("nova_sql_metric_source", default="internal")
+SQL_SOURCE: ContextVar[str] = ContextVar("lakespace_sql_metric_source", default="internal")
 
 HTTP_REQUESTS = Counter(
     "lakespace_http_requests_total",

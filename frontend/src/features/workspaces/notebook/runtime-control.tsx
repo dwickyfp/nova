@@ -324,8 +324,8 @@ export function RuntimeControl({
             ) : null}
             <p className="type-caption text-muted-foreground">
               {summary}
-              {runtime.nova_attached === false && runtime.nova_error
-                ? ` ${runtime.nova_error}.`
+              {runtime.lakespace_attached === false && runtime.lakespace_error
+                ? ` ${runtime.lakespace_error}.`
                 : ""}
             </p>
             {detail ? (

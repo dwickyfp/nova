@@ -14,7 +14,7 @@ class NotebookCell(BaseModel):
     kind: Literal["python", "sql", "markdown"]
     source: str
     name: str | None = None
-    engine: Literal["duckdb", "nova"] | None = None
+    engine: Literal["duckdb", "lakespace"] | None = None
     title: str | None = None
     source_revision: str
 

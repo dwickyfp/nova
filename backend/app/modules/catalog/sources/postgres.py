@@ -141,7 +141,7 @@ class PostgresSource(CatalogSource):
             password=credentials.password,
             sslmode=endpoint.options.get("sslmode", "prefer"),
             connect_timeout=self.connect_timeout,
-            application_name="nova-writeback",
+            application_name="lakespace-writeback",
         ) as connection, connection.transaction():
             await connection.execute(
                 sql.SQL("SET LOCAL statement_timeout = {}").format(

@@ -114,7 +114,8 @@ STOPPED_REPORTING_MESSAGE = (
 )
 #: The same message as written before the rename; stored runs may still carry it.
 _LEGACY_STOPPED_REPORTING_MESSAGE = (
-    "This step stopped reporting progress; Nova is confirming its outcome "  # rebrand-r3f: keep
+    "This step stopped reporting progress; "
+    "Nova is confirming its outcome "  # rebrand-r3f: keep, rebrand-r8b: keep (R8f2 rewrites runs)
     "and will not repeat it"
 )
 
@@ -563,8 +564,11 @@ class Reconciler:
             return report
 
         tasks = {str(t["id"]): t for t in await self._repository.list_tasks()}
-        running = [row for row in running
-                   if (tasks.get(str(row.get("task_id")), {}).get("handler") or "sql") == "sql"]
+        running = [
+            row
+            for row in running
+            if (tasks.get(str(row.get("task_id")), {}).get("handler") or "sql") == "sql"
+        ]
         names = sorted(
             {
                 _native_lookup_name(row, tasks[str(row["task_id"])])
@@ -731,7 +735,9 @@ class Reconciler:
 
 
 def _is_stale_native_row(
-    row: dict[str, Any], observed: NativeRun, engine_zone: tzinfo | None = None,
+    row: dict[str, Any],
+    observed: NativeRun,
+    engine_zone: tzinfo | None = None,
 ) -> bool:
     """Whether ``observed`` is a leftover from a previous attempt.
 

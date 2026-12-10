@@ -345,7 +345,7 @@ def test_client_domain_role_cannot_override_authenticated_role_in_prompt() -> No
     app_prompt = next(
         message["content"]
         for message in messages
-        if "<NOVA_APPLICATION_CONTEXT>" in str(message["content"])
+        if "<LAKESPACE_APPLICATION_CONTEXT>" in str(message["content"])
     )
     assert '"role":"ANALYST"' in app_prompt
     assert "ACCOUNTADMIN" not in app_prompt
@@ -456,7 +456,7 @@ async def test_authenticated_client_action_is_audited_before_dispatch(monkeypatc
         "event_type": "assistant_client_action",
         "user_name": "alice",
         "action": "surface.refresh",
-        "object_type": "NOVA_SURFACE",
+        "object_type": "LAKESPACE_SURFACE",
         "object_name": "workspace.sql",
         "status": "PENDING",
         "session_id": "thread-1",

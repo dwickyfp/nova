@@ -141,7 +141,7 @@ export function boundAppContext(context: AstroAppContext): AstroAppContext {
   const current: AstroAppContext = {
     version: 1,
     surface: {
-      id: clip(context.surface.id, 96) || "nova",
+      id: clip(context.surface.id, 96) || "lakespace",
       route: clip(context.surface.route, 256) || "/",
       title: clip(context.surface.title, 120),
     },

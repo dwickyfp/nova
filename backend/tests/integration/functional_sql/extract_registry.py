@@ -31,7 +31,7 @@ def extract(container: str, source: Path, destination: Path) -> None:
             "Registry extraction requires an explicitly selected test Compose project"
         )
     inspector = Path(__file__).with_name("DumpFunctions.java")
-    directory = "/tmp/nova-registry-" + uuid4().hex
+    directory = "/tmp/lakespace-registry-" + uuid4().hex
     command(["docker", "exec", container, "mkdir", directory])
     try:
         command(

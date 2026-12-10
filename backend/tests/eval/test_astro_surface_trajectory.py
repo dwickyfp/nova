@@ -35,12 +35,12 @@ async def test_role_deictic_request_after_workspace_surface_switch() -> None:
             app_prompt = next(
                 message["content"]
                 for message in messages
-                if "<NOVA_APPLICATION_CONTEXT>" in str(message["content"])
+                if "<LAKESPACE_APPLICATION_CONTEXT>" in str(message["content"])
             )
             turn_prompt = next(
                 message["content"]
                 for message in messages
-                if "<NOVA_TURN_CONTEXT>" in str(message["content"])
+                if "<LAKESPACE_TURN_CONTEXT>" in str(message["content"])
             )
             assert '"id":"ANALYST"' in app_prompt
             assert '"surfaceId":"roles.detail"' in app_prompt

@@ -32,8 +32,8 @@ object storage. Credentials are read from the operator's
 private connection files and are never printed.
 
     python scripts/verify_metadata_restore_drill.py \\
-        --backup-dir ~/.local/share/nova/<upgrade receipt dir> \\
-        --dump nova-control-before-60.dump \\
+        --backup-dir ~/.local/share/lakespace/<upgrade receipt dir> \\
+        --dump lakespace-control-before-60.dump \\
         --target-container <disposable pg container> \\
         --output ../docs/reports/native-dataviz/restore-drill-attempt-2.json
 """

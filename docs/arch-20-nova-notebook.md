@@ -162,7 +162,7 @@ the shared workspaces they own or that are shared with one of their roles.
   4. Audited (`catalog_writeback`) with row counts; driver errors are masked
      (the write credential's values and credential-shaped text removed).
 - **Requests.** The kernel writes the data and a request file under
-  `/tmp/nova/rpc/` and prints one stderr marker; the worker reading the cell's
+  `/tmp/lakespace/rpc/` and prints one stderr marker; the worker reading the cell's
   output strips it, does the request as the runtime's user (session re-checked)
   and writes the result file the kernel waits for. A request carries no
   identity, so a forged one is the user asking for their own rights.

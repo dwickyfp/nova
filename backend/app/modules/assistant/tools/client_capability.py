@@ -208,7 +208,7 @@ class InvokeClientCapabilityTool:
                     event_type="assistant_client_action",
                     user_name=context.user_name,
                     action=capability,
-                    object_type="NOVA_SURFACE",
+                    object_type="LAKESPACE_SURFACE",
                     object_name=app.surface.id,
                     status="PENDING",
                     session_id=getattr(context, "audit_session_id", None),

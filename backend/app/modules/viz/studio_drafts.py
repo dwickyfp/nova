@@ -54,7 +54,7 @@ _MAX_REF = 1024
 _ID = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
 _PRODUCERS = frozenset({"semantic_query", "query_execute"})
 #: Namespace of draft dataset ids: one per thread and producing chart call.
-DRAFT_NAMESPACE = uuid5(NAMESPACE_URL, "https://nova/studio/draft-dataset")
+DRAFT_NAMESPACE = uuid5(NAMESPACE_URL, "https://lakespace/studio/draft-dataset")
 #: A draft dataset has one revision: the statement it was drawn from.
 DRAFT_REVISION = 1
 
@@ -73,7 +73,9 @@ def draft_dataset_id(thread_id: str, tool_call_id: str) -> UUID:
 def _key() -> bytes:
     if not settings.SECRET_KEY:
         raise DraftError("Draft charts need the deployment signing key.", status_code=503)
-    return hmac.new(settings.SECRET_KEY.encode(), b"nova.studio.draft.v1", hashlib.sha256).digest()
+    return hmac.new(
+        settings.SECRET_KEY.encode(), b"lakespace.studio.draft.v1", hashlib.sha256
+    ).digest()
 
 
 def _b64(data: bytes) -> str:
@@ -114,19 +116,26 @@ def verify(ref: str, username: str) -> DraftLocator:
         raise refused from None
     if prefix != _PREFIX or not hmac.compare_digest(given, expected[:18]):
         raise refused
-    thread, content = value.get("t") if isinstance(value, dict) else None, (
-        value.get("c") if isinstance(value, dict) else None)
+    thread, content = (
+        value.get("t") if isinstance(value, dict) else None,
+        (value.get("c") if isinstance(value, dict) else None),
+    )
     if not all(isinstance(item, str) and _ID.match(item) for item in (thread, content)):
         raise refused
     node = value.get("n")
-    if node is not None and (isinstance(node, bool) or not isinstance(node, int)
-                             or not 0 <= node < 64):
+    if node is not None and (
+        isinstance(node, bool) or not isinstance(node, int) or not 0 <= node < 64
+    ):
         raise refused
     return DraftLocator(str(thread), str(content), node)
 
 
 def source_record(
-    *, evidence_id: str | None, sql: str, database: str, producer_tool_call_id: str | None,
+    *,
+    evidence_id: str | None,
+    sql: str,
+    database: str,
+    producer_tool_call_id: str | None,
 ) -> dict[str, Any]:
     """What the component step records about its governed source.
 
@@ -180,7 +189,8 @@ async def resolve(ref: str, user: dict[str, Any]) -> ResolvedDraft:
         thread = await repository.get_thread(locator.thread_id)
         rows = (
             await repository.message_with_content(locator.thread_id, locator.content_id)
-            if thread else []
+            if thread
+            else []
         )
     if not thread or thread.get("user_name") != actor.principal or len(rows) != 1:
         raise DraftError("This chart is not in your conversations.")
@@ -192,7 +202,8 @@ async def resolve(ref: str, user: dict[str, Any]) -> ResolvedDraft:
     if not same_ui_context(stamp, observation_context(session_security(user))):
         raise DraftError(
             "This chart was made under another role or session. Ask again under your "
-            "current role to see it.", status_code=409,
+            "current role to see it.",
+            status_code=409,
         )
     step = _chart_record(steps, locator)
     raw_source = step.get("source")
@@ -200,50 +211,82 @@ async def resolve(ref: str, user: dict[str, Any]) -> ResolvedDraft:
     producer_id = source.get("tool_call_id")
     sql: str | None
     if isinstance(producer_id, str):
-        producer = next((
-            item for item in steps
-            if isinstance(item, dict) and item.get("kind") == "tool"
-            and item.get("tool_call_id") == producer_id and item.get("status") in ("done", None)
-        ), None)
+        producer = next(
+            (
+                item
+                for item in steps
+                if isinstance(item, dict)
+                and item.get("kind") == "tool"
+                and item.get("tool_call_id") == producer_id
+                and item.get("status") in ("done", None)
+            ),
+            None,
+        )
         sql = _statement(producer)
     else:
         recorded = source.get("statement")
-        sql = recorded.strip() if isinstance(recorded, str) and re.match(
-            r"^\s*(SELECT|WITH)\b", recorded, re.IGNORECASE) else None
+        sql = (
+            recorded.strip()
+            if isinstance(recorded, str)
+            and re.match(r"^\s*(SELECT|WITH)\b", recorded, re.IGNORECASE)
+            else None
+        )
     database = source.get("database")
     if (
-        not sql or not isinstance(database, str) or not database
+        not sql
+        or not isinstance(database, str)
+        or not database
         or fingerprint(normal_sql(sql)) != source.get("statement_fingerprint")
     ):
         raise DraftError("The query behind this chart was not recorded.", status_code=422)
     try:
         chart = ChartDefinition.model_validate(step.get("chart"))
     except ValueError:
-        raise DraftError("This chart's stored definition cannot be read.",
-                         status_code=422) from None
-    return ResolvedDraft(locator=locator, chart=chart, sql=normal_sql(sql), database=database,
-                         message_id=str(row.get("message_id") or ""), steps=tuple(steps))
+        raise DraftError(
+            "This chart's stored definition cannot be read.", status_code=422
+        ) from None
+    return ResolvedDraft(
+        locator=locator,
+        chart=chart,
+        sql=normal_sql(sql),
+        database=database,
+        message_id=str(row.get("message_id") or ""),
+        steps=tuple(steps),
+    )
 
 
 def _chart_record(steps: list[Any], locator: DraftLocator) -> dict[str, Any]:
     """The recorded chart: ``{"chart", "source"}`` from a component or program."""
     missing = DraftError("This chart is not in your conversations.")
-    blocks = [step for step in steps
-              if isinstance(step, dict) and step.get("content_id") == locator.content_id]
+    blocks = [
+        step
+        for step in steps
+        if isinstance(step, dict) and step.get("content_id") == locator.content_id
+    ]
     if locator.node is None:
-        found = [step for step in blocks if step.get("kind") == "component"
-                 and step.get("component") == "DatavizChart"]
+        found = [
+            step
+            for step in blocks
+            if step.get("kind") == "component" and step.get("component") == "DatavizChart"
+        ]
         if len(found) != 1:
             raise missing
-        return {"chart": (found[0].get("props") or {}).get("chart"),
-                "source": found[0].get("source")}
+        return {
+            "chart": (found[0].get("props") or {}).get("chart"),
+            "source": found[0].get("source"),
+        }
     programs = [step for step in blocks if step.get("kind") == "ui"]
     charts = programs[0].get("charts") if len(programs) == 1 else None
-    if not isinstance(charts, list) or locator.node >= len(charts) \
-            or not isinstance(charts[locator.node], dict):
+    if (
+        not isinstance(charts, list)
+        or locator.node >= len(charts)
+        or not isinstance(charts[locator.node], dict)
+    ):
         raise missing
-    return {"chart": charts[locator.node].get("chart"),
-            "source": charts[locator.node].get("source")}
+    return {
+        "chart": charts[locator.node].get("chart"),
+        "source": charts[locator.node].get("source"),
+    }
 
 
 async def _audit(user: dict[str, Any], locator: DraftLocator | None, status: str) -> None:
@@ -251,22 +294,31 @@ async def _audit(user: dict[str, Any], locator: DraftLocator | None, status: str
 
     try:
         await write_audit_log(
-            event_type="viz", action="DRAFT_QUERY", object_type="studio_draft_chart",
+            event_type="viz",
+            action="DRAFT_QUERY",
+            object_type="studio_draft_chart",
             object_name=(
-                f"{locator.content_id}#{locator.node}" if locator and locator.node is not None
-                else locator.content_id if locator else "invalid_reference"
+                f"{locator.content_id}#{locator.node}"
+                if locator and locator.node is not None
+                else locator.content_id
+                if locator
+                else "invalid_reference"
             )[:128],
             user_name=str(user.get("username") or ""),
-            active_role=user.get("active_role"), session_id=user.get("session_id"),
+            active_role=user.get("active_role"),
+            session_id=user.get("session_id"),
             security_context_version=user.get("security_context_version"),
-            status=status, decision="ALLOW" if status == "SUCCESS" else "DENY",
+            status=status,
+            decision="ALLOW" if status == "SUCCESS" else "DENY",
         )
     except Exception:  # noqa: BLE001 - an audit outage must not leak through the response
         logger.warning("Draft query audit write failed", exc_info=True)
 
 
 async def query(
-    ref: str, user: dict[str, Any], request: DatasetQueryRequest,
+    ref: str,
+    user: dict[str, Any],
+    request: DatasetQueryRequest,
 ) -> DatasetQueryResult:
     """One aggregate read of a draft chart, as the caller under the active role."""
     from .dataset_service import native_dataset_service
@@ -278,12 +330,16 @@ async def query(
         if request.revision != DRAFT_REVISION:
             raise DraftError("This chart changed; reload the conversation.", status_code=409)
         result = await native_dataset_service.query_statement(
-            user, identity=draft.chart.dataset_id, database=draft.database,
-            sql=draft.sql, request=request,
+            user,
+            identity=draft.chart.dataset_id,
+            database=draft.database,
+            sql=draft.sql,
+            request=request,
         )
     except LakeSpaceException as error:
-        await _audit(user, locator, "DENIED" if error.status_code in (401, 403, 404, 409)
-                     else "FAILED")
+        await _audit(
+            user, locator, "DENIED" if error.status_code in (401, 403, 404, 409) else "FAILED"
+        )
         raise
     await _audit(user, locator, "SUCCESS")
     return result

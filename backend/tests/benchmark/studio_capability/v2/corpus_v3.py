@@ -26,7 +26,7 @@ V3_DIR = Path(__file__).resolve().parents[1] / "corpus" / "v3"
 UNITS = "units.jsonl"
 GROUND_TRUTH = "ground_truth.json"
 SEMANTIC_MODEL = "semantic_model.json"
-COMPUTED = "nova_sql"     # executed through LakeSpace's SQL route as admin and as the user
+COMPUTED = "lakespace_sql"     # executed through LakeSpace's SQL route as admin and as the user
 
 
 def sql_key(sql: str) -> str:

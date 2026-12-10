@@ -32,23 +32,23 @@ def _doc(*cells) -> NotebookDocument:
 
 
 def test_round_trip_keeps_ids_kinds_names_and_engine_and_drops_outputs():
-    sql = make_cell(kind="sql", source="SELECT 1", name="sales", engine="nova")
+    sql = make_cell(kind="sql", source="SELECT 1", name="sales", engine="lakespace")
     py = make_cell(kind="python", source="sales.df()\n")
     md = make_cell(kind="markdown", source="# Title\nbody")
     text = to_ipynb(_doc(md, sql, py))
     raw = json.loads(text)
     assert raw["nbformat"] == 4 and raw["nbformat_minor"] == 5
-    assert raw["metadata"]["nova"]["revision"] == 3
+    assert raw["metadata"]["lakespace"]["revision"] == 3
     code = raw["cells"][1]
     assert code["cell_type"] == "code" and code["outputs"] == []
-    assert code["metadata"]["nova"] == {"kind": "sql", "name": "sales", "engine": "nova"}
+    assert code["metadata"]["lakespace"] == {"kind": "sql", "name": "sales", "engine": "lakespace"}
     back = parse_ipynb(text)
     assert [(c.id, c.kind, c.name, c.source) for c in back.cells] == [
         (md.id, "markdown", None, "# Title\nbody"),
         (sql.id, "sql", "sales", "SELECT 1"),
         (py.id, "python", None, "sales.df()\n"),
     ]
-    assert back.cells[1].engine == "nova" and back.revision == 3
+    assert back.cells[1].engine == "lakespace" and back.revision == 3
 
 
 def test_plain_jupyter_notebooks_open_and_get_ids():
@@ -87,9 +87,9 @@ def test_empty_file_is_an_empty_notebook():
 
 def test_duplicate_imported_ids_and_names_are_repaired():
     cells = [
-        {"cell_type": "code", "id": "same", "source": "1", "metadata": {"nova": {"kind": "sql",
+        {"cell_type": "code", "id": "same", "source": "1", "metadata": {"lakespace": {"kind": "sql",
                                                                                "name": "a"}}},
-        {"cell_type": "code", "id": "same", "source": "2", "metadata": {"nova": {"kind": "sql",
+        {"cell_type": "code", "id": "same", "source": "2", "metadata": {"lakespace": {"kind": "sql",
                                                                                "name": "a"}}},
     ]
     doc = parse_ipynb(json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {},
@@ -98,7 +98,7 @@ def test_duplicate_imported_ids_and_names_are_repaired():
     assert [c.name for c in doc.cells] == ["a", None]
 
 
-@pytest.mark.parametrize("name", ["db", "duckdb", "print", "class", "__nova_x", "1abc", "a-b"])
+@pytest.mark.parametrize("name", ["db", "duckdb", "print", "class", "__lakespace_x", "1abc", "a-b"])
 def test_reserved_or_invalid_names_are_refused(name):
     with pytest.raises(NotebookFormatError):
         validate_name(name, kind="sql")
@@ -140,7 +140,8 @@ def test_engine_change_changes_the_source_revision():
     cell = make_cell(kind="sql", source="SELECT 1")
     before = cell.source_revision
     doc = _doc(cell)
-    assert apply_edits(doc, [{"op": "update", "cell_id": cell.id, "engine": "nova"}]) == [cell.id]
+    edit = {"op": "update", "cell_id": cell.id, "engine": "lakespace"}
+    assert apply_edits(doc, [edit]) == [cell.id]
     assert doc.cells[0].source_revision != before
 
 
@@ -281,13 +282,13 @@ def test_the_notebook_database_round_trips_and_is_edited_like_cells():
     doc = _doc(make_cell(kind="sql", source="SELECT * FROM plans", cell_id="a"))
     assert apply_edits(doc, [{"op": "set_database", "database": "ml_db"}]) == []
     raw = json.loads(to_ipynb(doc))
-    assert raw["metadata"]["nova"] == {"revision": 3, "format": 1, "database": "ml_db"}
+    assert raw["metadata"]["lakespace"] == {"revision": 3, "format": 1, "database": "ml_db"}
     reread = parse_ipynb(to_ipynb(doc))
     assert reread.database == "ml_db" and reread.to_api()["database"] == "ml_db"
     # Choosing a database does not make outputs stale: the source is unchanged.
     assert reread.cell("a").source_revision == doc.cell("a").source_revision
     apply_edits(doc, [{"op": "set_database", "database": None}])
-    assert "database" not in json.loads(to_ipynb(doc))["metadata"]["nova"]
+    assert "database" not in json.loads(to_ipynb(doc))["metadata"]["lakespace"]
     assert parse_ipynb(to_ipynb(doc)).database is None
 
 
@@ -303,7 +304,7 @@ def test_a_notebook_database_is_a_plain_name(database):
 
 def test_an_imported_unusable_database_is_dropped_not_refused():
     text = json.dumps({"nbformat": 4, "nbformat_minor": 5, "cells": [],
-                       "metadata": {"nova": {"revision": 2, "database": "x'; --"}}})
+                       "metadata": {"lakespace": {"revision": 2, "database": "x'; --"}}})
     assert parse_ipynb(text).database is None
     with pytest.raises(NotebookFormatError):
         apply_edits(_doc(), [{"op": "set_database"}])

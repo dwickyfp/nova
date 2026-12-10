@@ -219,7 +219,7 @@ def _engine(monkeypatch, nova: bool, records: dict[str, dict]):
         seen["ids"] = list(ids)
         return {query_id: records[query_id] for query_id in ids if query_id in records}
 
-    monkeypatch.setattr(gateway, "on_nova", lambda: nova)
+    monkeypatch.setattr(gateway, "on_lakespace", lambda: nova)
     monkeypatch.setattr(gateway, "statement_statistics", statistics)
     monkeypatch.setattr(SecurityContext, "from_session", staticmethod(lambda user: object()))
     return seen

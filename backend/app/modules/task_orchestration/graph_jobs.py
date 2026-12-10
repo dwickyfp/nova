@@ -25,7 +25,7 @@ def _digest(*parts: str) -> str:
 
 def graph_job_reference(graph_run_id: str) -> UUID:
     """The stable job identity for one graph run: duplicate creators collide."""
-    return uuid5(NAMESPACE_URL, "nova:task-graph-run:v1:" + graph_run_id)
+    return uuid5(NAMESPACE_URL, "lakespace:task-graph-run:v1:" + graph_run_id)
 
 
 def graph_job_definition(

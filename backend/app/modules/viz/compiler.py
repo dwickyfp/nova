@@ -70,7 +70,7 @@ from app.modules.viz.spec import (
     WorksheetSpec,
 )
 
-SOURCE_CTE = "nova_source"
+SOURCE_CTE = "lakespace_source"
 
 #: Pill aggregations as calculation functions.
 AGGREGATION_FUNCTIONS: dict[str, str] = {
@@ -419,7 +419,7 @@ class _Planner:
             if new_pill.label in seen_dims:
                 continue
             seen_dims.add(new_pill.label)
-            dims.append(_Dim(new_pill, node, f"__nova_d{len(dims)}"))
+            dims.append(_Dim(new_pill, node, f"__lakespace_d{len(dims)}"))
 
         measures: list[_Measure] = []
         seen_measures: set[str] = set()
@@ -760,33 +760,33 @@ class _Planner:
         measure_filters: list[tuple[Filter, Node]],
     ) -> str:
         ctes: list[tuple[str, str]] = [
-            ("nova_source", f"SELECT * FROM {source_expression(self.spec)} AS nova_src")
+            ("lakespace_source", f"SELECT * FROM {source_expression(self.spec)} AS lakespace_src")
         ]
-        relation = "nova_source"
+        relation = "lakespace_source"
         lod_columns: dict[Lod, str] = {}
 
         if context_filters:
             where = self._where(context_filters, self._row_lowerer())
-            ctes.append(("nova_context", f"SELECT * FROM {relation} WHERE {where}"))
-            relation = "nova_context"
+            ctes.append(("lakespace_context", f"SELECT * FROM {relation} WHERE {where}"))
+            relation = "lakespace_context"
 
         def materialize(plan: _LodPlan) -> None:
             nonlocal relation
             lowerer = self._row_lowerer(lod_columns)
             keys = [lowerer.sql(key) for key in plan.keys]
             body = lowerer.sql(plan.node.body)
-            table = f"nova_lod_{plan.index}"
-            select = [f"{key} AS `__nova_k{i}`" for i, key in enumerate(keys)]
-            select.append(f"{body} AS `__nova_v`")
+            table = f"lakespace_lod_{plan.index}"
+            select = [f"{key} AS `__lakespace_k{i}`" for i, key in enumerate(keys)]
+            select.append(f"{body} AS `__lakespace_v`")
             query = f"SELECT {', '.join(select)} FROM {relation}"
             if keys:
                 query += " GROUP BY " + ", ".join(keys)
             ctes.append((table, query))
-            column = f"__nova_lod_{plan.index}"
-            joined = f"nova_rows_{plan.index}"
+            column = f"__lakespace_lod_{plan.index}"
+            joined = f"lakespace_rows_{plan.index}"
             if keys:
                 condition = " AND ".join(
-                    f"{key} <=> {table}.`__nova_k{i}`" for i, key in enumerate(keys)
+                    f"{key} <=> {table}.`__lakespace_k{i}`" for i, key in enumerate(keys)
                 )
                 join = f"LEFT JOIN {table} ON {condition}"
             else:
@@ -794,7 +794,7 @@ class _Planner:
             ctes.append(
                 (
                     joined,
-                    f"SELECT {relation}.*, {table}.`__nova_v` AS {quote_ident(column)} "
+                    f"SELECT {relation}.*, {table}.`__lakespace_v` AS {quote_ident(column)} "
                     f"FROM {relation} {join}",
                 )
             )
@@ -807,8 +807,8 @@ class _Planner:
 
         if row_filters:
             where = self._where(row_filters, self._row_lowerer(lod_columns))
-            ctes.append(("nova_filtered", f"SELECT * FROM {relation} WHERE {where}"))
-            relation = "nova_filtered"
+            ctes.append(("lakespace_filtered", f"SELECT * FROM {relation} WHERE {where}"))
+            relation = "lakespace_filtered"
 
         for plan in lods:
             if plan.stage == "view":
@@ -845,14 +845,14 @@ class _Planner:
         ]
         for term, index in terms.items():
             if term not in pure:
-                view_select.append(f"{row_lowerer.aggregate_sql(term)} AS `__nova_a{index}`")
+                view_select.append(f"{row_lowerer.aggregate_sql(term)} AS `__lakespace_a{index}`")
         if not view_select:
-            view_select.append("COUNT(*) AS `__nova_rows`")
+            view_select.append("COUNT(*) AS `__lakespace_rows`")
         view = f"SELECT {', '.join(view_select)} FROM {relation}"
         if dims:
             view += " GROUP BY " + ", ".join(dim_sql)
-        ctes.append(("nova_view", view))
-        current = "nova_view"
+        ctes.append(("lakespace_view", view))
+        current = "lakespace_view"
 
         if pure:
             joins: list[str] = []
@@ -868,20 +868,22 @@ class _Planner:
                             key_sql = row_lowerer.sql(key)
                             if key_sql not in keys:
                                 keys.append(key_sql)
-                distinct = [f"{key} AS `__nova_g{i}`" for i, key in enumerate(keys)]
-                distinct.append(f"{row_lowerer.sql(term.args[0])} AS `__nova_v`")
-                rolled = replace(term, args=(CalcField("__nova_v"), *term.args[1:]))
+                distinct = [f"{key} AS `__lakespace_g{i}`" for i, key in enumerate(keys)]
+                distinct.append(f"{row_lowerer.sql(term.args[0])} AS `__lakespace_v`")
+                rolled = replace(term, args=(CalcField("__lakespace_v"), *term.args[1:]))
                 aggregate = Lowerer(types=self.types, column=quote_ident).aggregate_sql(rolled)
-                group = [f"`__nova_g{i}`" for i in range(len(dims))]
-                select = [f"`__nova_g{i}` AS {quote_ident(d.alias)}" for i, d in enumerate(dims)]
-                select.append(f"{aggregate} AS `__nova_v`")
+                group = [f"`__lakespace_g{i}`" for i in range(len(dims))]
+                select = [
+                    f"`__lakespace_g{i}` AS {quote_ident(d.alias)}" for i, d in enumerate(dims)
+                ]
+                select.append(f"{aggregate} AS `__lakespace_v`")
                 query = (
                     f"SELECT {', '.join(select)} FROM (SELECT DISTINCT {', '.join(distinct)} "
-                    f"FROM {relation}) AS nova_groups"
+                    f"FROM {relation}) AS lakespace_groups"
                 )
                 if group:
                     query += " GROUP BY " + ", ".join(group)
-                table = f"nova_pure_{index}"
+                table = f"lakespace_pure_{index}"
                 ctes.append((table, query))
                 if dims:
                     condition = " AND ".join(
@@ -891,18 +893,18 @@ class _Planner:
                     joins.append(f"LEFT JOIN {table} ON {condition}")
                 else:
                     joins.append(f"CROSS JOIN {table}")
-                extra.append(f"{table}.`__nova_v` AS `__nova_a{index}`")
+                extra.append(f"{table}.`__lakespace_v` AS `__lakespace_a{index}`")
             ctes.append(
                 (
-                    "nova_aggregated",
+                    "lakespace_aggregated",
                     f"SELECT {current}.*, {', '.join(extra)} FROM {current} {' '.join(joins)}",
                 )
             )
-            current = "nova_aggregated"
+            current = "lakespace_aggregated"
 
         def aggregate_ref(node: Call) -> str | None:
             index = terms.get(node)
-            return None if index is None else f"`__nova_a{index}`"
+            return None if index is None else f"`__lakespace_a{index}`"
 
         table_columns: dict[tuple[Call, tuple[str, ...] | None], str] = {}
 
@@ -924,8 +926,8 @@ class _Planner:
 
         if measure_filters:
             where = self._where(measure_filters, post_lowerer(None))
-            ctes.append(("nova_measures", f"SELECT * FROM {current} WHERE {where}"))
-            current = "nova_measures"
+            ctes.append(("lakespace_measures", f"SELECT * FROM {current} WHERE {where}"))
+            current = "lakespace_measures"
 
         for depth in sorted({table_plan.depth for table_plan in tables}):
             select = [f"{current}.*"]
@@ -939,10 +941,10 @@ class _Planner:
                 else:
                     args = [lowerer.sql(arg) for arg in table_plan.node.args]
                     expression = window_sql(table_plan.node, args, partition=partition, order=order)
-                column = f"__nova_t{table_plan.index}"
+                column = f"__lakespace_t{table_plan.index}"
                 select.append(f"{expression} AS {quote_ident(column)}")
                 table_columns[(table_plan.node, table_plan.addressing)] = column
-            layer = f"nova_table_{depth}"
+            layer = f"lakespace_table_{depth}"
             ctes.append((layer, f"SELECT {', '.join(select)} FROM {current}"))
             current = layer
 
@@ -952,7 +954,7 @@ class _Planner:
             expression = post_lowerer(addressing).sql(measure.node)
             final.append(f"{expression} AS {quote_ident(measure.pill.label)}")
         if not final:
-            final.append("`__nova_rows`")
+            final.append("`__lakespace_rows`")
         with_clause = ", ".join(f"{name} AS ({query})" for name, query in ctes)
         sql = f"WITH {with_clause} SELECT {', '.join(final)} FROM {current}"
         return sql + self._order_limit(dims, measures, layered=True)
@@ -1009,10 +1011,10 @@ class _Planner:
 
         def regroup(term: Call) -> str:
             if term.name == "AVG":
-                total = f"SUM(`__nova_a{terms[Call('SUM', term.args)]}`) {over}"
-                count = f"SUM(`__nova_a{terms[Call('COUNT', term.args)]}`) {over}"
+                total = f"SUM(`__lakespace_a{terms[Call('SUM', term.args)]}`) {over}"
+                count = f"SUM(`__lakespace_a{terms[Call('COUNT', term.args)]}`) {over}"
                 return f"({total} / NULLIF({count}, 0))"
-            column = f"`__nova_a{terms[term]}`"
+            column = f"`__lakespace_a{terms[term]}`"
             function = {"MIN": "MIN", "MAX": "MAX"}.get(term.name, "SUM")
             return f"{function}({column}) {over}"
 

@@ -59,7 +59,9 @@ class AutomationJobs:
         fire = automation["next_run_at"]
         if not isinstance(fire, datetime) or fire.tzinfo is None:
             raise ValueError("An automation occurrence requires an aware schedule instant")
-        occurrence = uuid5(NAMESPACE_URL, f"nova:automation:{automation['automation_id']}:{fire}")
+        occurrence = uuid5(
+            NAMESPACE_URL, f"lakespace:automation:{automation['automation_id']}:{fire}"
+        )
         async with _worker_store() as store:
             generation = await store.claim_automation(
                 automation["automation_id"],

@@ -207,7 +207,7 @@ describe("cell outputs", () => {
           rows: [["2026-07-01", 1482356955]],
           total_rows: 1,
           truncated: false,
-          origin: "nova",
+          origin: "lakespace",
         },
       },
     ];
@@ -238,7 +238,7 @@ describe("cell outputs", () => {
           rows: [["Jakarta"], ["Bandung"]],
           total_rows: null,
           truncated: true,
-          origin: "nova",
+          origin: "lakespace",
         },
       },
     ];
@@ -642,7 +642,7 @@ describe("cell", () => {
 
   it("offers to move an older LakeSpace SQL cell to DuckDB", async () => {
     const onEngine = vi.fn();
-    const { screen } = await renderCell({ cell: cell({ engine: "nova" }), onEngine });
+    const { screen } = await renderCell({ cell: cell({ engine: "lakespace" }), onEngine });
     await screen.getByRole("button", { name: "Run in DuckDB" }).click();
     expect(onEngine).toHaveBeenCalledWith("c1", "duckdb");
   });

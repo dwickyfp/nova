@@ -27,10 +27,10 @@ def quote_path(path: str) -> str:
 
 def object_name(candidate: Candidate) -> str:
     name = check_identifier(
-        candidate.parameters.get("name") or f"nova_ap_{candidate.id.replace('-', '')[:24]}",
+        candidate.parameters.get("name") or f"lakespace_ap_{candidate.id.replace('-', '')[:24]}",
         field="autopilot object",
     )
-    if not name.startswith("nova_ap_"):
+    if not name.startswith("lakespace_ap_"):
         raise ValueError("autopilot_owned_object_required")
     return name
 
@@ -219,7 +219,7 @@ def sandbox_resource_name(candidate: Candidate) -> str:
         raise ValueError("sandbox_resource_group_ownership_required")
     owned_object = candidate.owned_object or ""
     name = check_identifier(owned_object[len(prefix):], field="resource group")
-    if not name.startswith("nova_ap_") or candidate.parameters.get("resource_group") != name:
+    if not name.startswith("lakespace_ap_") or candidate.parameters.get("resource_group") != name:
         raise ValueError("sandbox_resource_group_ownership_required")
     return name
 

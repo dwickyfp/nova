@@ -602,7 +602,7 @@ export const NotebookCellView = memo(function NotebookCellView({
           </div>
         )}
 
-        {cell.kind === "sql" && cell.engine === "nova" ? (
+        {cell.kind === "sql" && cell.engine === "lakespace" ? (
           <div className="flex min-h-5 min-w-0 items-center gap-2 px-1 type-caption text-muted-foreground">
             <span className="truncate">Runs in LakeSpace</span>
             <button

@@ -183,7 +183,7 @@ class MemoryRepo:
     async def mark_objects_dropped(self, catalog, ids, *, generation):
         self._fenced(catalog, generation)
         for key in ids:
-            self.objects[key]["dropped_at"] = sync.nova_now()
+            self.objects[key]["dropped_at"] = sync.lakespace_now()
 
     async def catalogs_with_live_objects(self):
         return {
@@ -192,7 +192,7 @@ class MemoryRepo:
 
     async def retire_catalog_objects(self, catalog, *, generation):
         self._fenced(catalog, generation)
-        at = sync.nova_now()
+        at = sync.lakespace_now()
         for row in self.objects.values():
             if row["catalog_name"] == catalog and row.get("dropped_at") is None:
                 row["dropped_at"] = at
@@ -240,7 +240,7 @@ class MemoryRepo:
 
     async def drop_catalog(self, name, *, expected_revision):
         return await self.update_catalog(
-            name, {"dropped_at": sync.nova_now()}, expected_revision=expected_revision
+            name, {"dropped_at": sync.lakespace_now()}, expected_revision=expected_revision
         )
 
     async def claim_sync(self, name):
@@ -251,7 +251,7 @@ class MemoryRepo:
         return generation
 
     async def create_sync_run_once(self, row):
-        stored = {"status": "running", "started_at": sync.nova_now(), **row}
+        stored = {"status": "running", "started_at": sync.lakespace_now(), **row}
         self.runs.append(stored)
         return dict(stored), True
 
@@ -268,7 +268,7 @@ class MemoryRepo:
     async def record_sync_status(self, name, *, generation, status, error=None):
         self._fenced(name, generation)
         self.catalogs[name].update(
-            status=status, last_sync_error=error, last_sync_at=sync.nova_now()
+            status=status, last_sync_error=error, last_sync_at=sync.lakespace_now()
         )
 
     async def securables_of_type(self, kind):
@@ -282,7 +282,7 @@ class MemoryRepo:
         self._fenced(catalog, generation)
         for key, row in self.securables.items():
             if row["catalog_name"] == catalog and (ids is None or key in ids):
-                row["dropped_at"] = sync.nova_now()
+                row["dropped_at"] = sync.lakespace_now()
 
     async def get_connection(self, name):
         return self.connections.get(name)
@@ -324,7 +324,7 @@ def _lake(**extra):
     """A catalog made from a connection: the only kind a sync reads."""
     return {
         "name": "lake", "catalog_type": "iceberg", "kind": "foreign",
-        "properties": {"nova.connection": "lake_rest"}, **extra,
+        "properties": {"lakespace.connection": "lake_rest"}, **extra,
     }
 
 
@@ -500,7 +500,7 @@ async def test_reconcile_retires_the_objects_and_columns_of_a_dropped_catalog(me
     assert ("lake", "sales", "orders") in repo.columns
 
     # A drop through LakeSpace marks the row first; the next pass retires the rest.
-    repo.catalogs["lake"]["dropped_at"] = sync.nova_now()
+    repo.catalogs["lake"]["dropped_at"] = sync.lakespace_now()
     runs = await sync.reconcile_catalogs(actor=ACTOR, harvester=harvester)
 
     assert runs == []
@@ -1147,7 +1147,7 @@ def _pg_catalog():
         "name": "pg_shop",
         "catalog_type": "postgres",
         "kind": "foreign",
-        "properties": {"nova.connection": "shop_pg"},
+        "properties": {"lakespace.connection": "shop_pg"},
     }
 
 

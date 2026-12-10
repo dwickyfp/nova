@@ -65,7 +65,7 @@ class ExecutionIdentity:
     database: str | None = None
 
 
-EXECUTION: ContextVar[ExecutionIdentity | None] = ContextVar("nova_execution", default=None)
+EXECUTION: ContextVar[ExecutionIdentity | None] = ContextVar("lakespace_execution", default=None)
 
 
 @contextmanager
@@ -172,7 +172,7 @@ class Collector:
                 status=status,
                 total_ms=max(0, elapsed_ms),
                 fetch_ms=getattr(result, "fetch_ms", None),
-                nova_ms=getattr(result, "nova_ms", None),
+                lakespace_ms=getattr(result, "lakespace_ms", None),
                 engine_roundtrip_ms=getattr(result, "engine_roundtrip_ms", None),
                 engine_ms=getattr(result, "engine_ms", None),
                 profile_requested=identity.profile_enabled,

@@ -203,6 +203,6 @@ def import_row_id(
     ):
         raise ImportContractError()
     address = json.dumps(
-        ["nova-metadata-row-v1", source_table, chunk_sha256, row_index], separators=(",", ":"),
+        ["lakespace-metadata-row-v1", source_table, chunk_sha256, row_index], separators=(",", ":"),
     )
     return uuid5(snapshot_id, address)

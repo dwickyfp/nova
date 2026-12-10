@@ -6,14 +6,14 @@ document. LakeSpace keeps three things in it beyond plain Jupyter:
 * every cell's stable ``id`` (nbformat 4.5 has one), which never changes on
   reorder, rename or retype, so outputs and history attach to the cell, not to
   its position;
-* ``cell.metadata.nova``: the LakeSpace kind (``python``, ``sql``, ``markdown``),
-  the result name of a SQL cell and the SQL engine (``duckdb`` or ``nova``).
+* ``cell.metadata.lakespace``: the LakeSpace kind (``python``, ``sql``, ``markdown``),
+  the result name of a SQL cell and the SQL engine (``duckdb`` or ``lakespace``).
   SQL cells are stored as Jupyter code cells, so other Jupyter tools still open
   the file and see the SQL text;
-* ``metadata.nova.revision``: a counter every saved edit increments. An edit
+* ``metadata.lakespace.revision``: a counter every saved edit increments. An edit
   names the revision it was made against and is refused when another edit got
   there first (lost-update protection);
-* ``metadata.nova.database``: the LakeSpace database the notebook works in. SQL
+* ``metadata.lakespace.database``: the LakeSpace database the notebook works in. SQL
   cells and Python's ``db`` find a table name without a database there, after
   the runtime's own tables. Optional; absent means names are written in full.
 
@@ -32,11 +32,13 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from . import legacy_notebooks
+
 CellKind = Literal["python", "sql", "markdown"]
-SqlEngine = Literal["duckdb", "nova"]
+SqlEngine = Literal["duckdb", "lakespace"]
 
 CELL_KINDS: tuple[str, ...] = ("python", "sql", "markdown")
-SQL_ENGINES: tuple[str, ...] = ("duckdb", "nova")
+SQL_ENGINES: tuple[str, ...] = ("duckdb", "lakespace")
 
 #: Bounds on what one document may hold. Large enough for real notebooks,
 #: small enough that a save or a parse never becomes a resource problem.
@@ -57,7 +59,7 @@ _CELL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _DATABASE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Names a cell may not take: the runtime's own globals and Python builtins.
 RESERVED_NAMES = frozenset(
-    {"db", "duckdb", "nova", "lakespace", "display", "get_ipython", "In", "Out", "exit", "quit"}
+    {"db", "duckdb", "lakespace", "display", "get_ipython", "In", "Out", "exit", "quit"}
     | {name for name in dir(builtins) if not name.startswith("_")}
 )
 
@@ -150,7 +152,7 @@ def validate_name(name: str | None, *, kind: str) -> str | None:
             "A cell name starts with a letter or underscore and holds only letters, "
             "digits and underscores"
         )
-    if name in RESERVED_NAMES or keyword.iskeyword(name) or name.startswith("__nova"):
+    if name in RESERVED_NAMES or keyword.iskeyword(name) or name.startswith("__lakespace"):
         raise NotebookFormatError(f"'{name}' is reserved in the notebook runtime")
     return name
 
@@ -261,7 +263,7 @@ def parse_ipynb(text: str) -> NotebookDocument:
     ):
         raise NotebookFormatError("The file is not a Jupyter notebook (nbformat 4)")
     metadata = _as_dict(raw.get("metadata"))
-    lakespace_meta = _as_dict(metadata.get("nova"))
+    lakespace_meta = _as_dict(legacy_notebooks.lakespace_metadata(metadata))
     revision = lakespace_meta.get("revision", 0)
     try:
         database = validate_database(lakespace_meta.get("database"))
@@ -270,7 +272,7 @@ def parse_ipynb(text: str) -> NotebookDocument:
     document = NotebookDocument(
         revision=revision if isinstance(revision, int) and revision >= 0 else 0,
         database=database,
-        extra_metadata={k: v for k, v in metadata.items() if k != "nova"},
+        extra_metadata=legacy_notebooks.other_metadata(metadata),
     )
     seen_ids: set[str] = set()
     for raw_cell in raw["cells"]:
@@ -278,11 +280,11 @@ def parse_ipynb(text: str) -> NotebookDocument:
             raise NotebookFormatError("A notebook cell is not an object")
         cell_type = raw_cell.get("cell_type")
         cell_meta = _as_dict(raw_cell.get("metadata"))
-        cell_nova = _as_dict(cell_meta.get("nova"))
+        cell_lakespace = _as_dict(legacy_notebooks.lakespace_metadata(cell_meta))
         if cell_type == "markdown":
             kind = "markdown"
         elif cell_type == "code":
-            kind = "sql" if cell_nova.get("kind") == "sql" else "python"
+            kind = "sql" if cell_lakespace.get("kind") == "sql" else "python"
         elif cell_type == "raw":
             kind = "markdown"
         else:
@@ -291,13 +293,14 @@ def parse_ipynb(text: str) -> NotebookDocument:
         if not isinstance(cell_id, str) or not _CELL_ID.match(cell_id) or cell_id in seen_ids:
             cell_id = new_cell_id()
         seen_ids.add(cell_id)
-        name = cell_nova.get("name") if isinstance(cell_nova.get("name"), str) else None
-        engine = cell_nova.get("engine") if cell_nova.get("engine") in SQL_ENGINES else None
+        name = cell_lakespace.get("name") if isinstance(cell_lakespace.get("name"), str) else None
+        engine = legacy_notebooks.engine(cell_lakespace.get("engine"))
+        engine = engine if engine in SQL_ENGINES else None
         try:
             name = validate_name(name, kind=kind)
         except NotebookFormatError:
             name = None
-        raw_title = cell_nova.get("title", cell_meta.get("title"))
+        raw_title = cell_lakespace.get("title", cell_meta.get("title"))
         try:
             title = validate_title(raw_title if isinstance(raw_title, str) else None)
         except NotebookFormatError:
@@ -309,7 +312,7 @@ def parse_ipynb(text: str) -> NotebookDocument:
             name=name,
             engine=(engine or "duckdb") if kind == "sql" else "duckdb",  # type: ignore[arg-type]
             title=title,
-            extra_metadata={k: v for k, v in cell_meta.items() if k != "nova"},
+            extra_metadata=legacy_notebooks.other_metadata(cell_meta),
         )
         document.cells.append(cell)
     # Imported names may collide; the first keeps its name.
@@ -332,14 +335,14 @@ def to_ipynb(document: NotebookDocument) -> str:
     cells: list[dict[str, Any]] = []
     for cell in document.cells:
         meta = dict(cell.extra_metadata)
-        nova: dict[str, Any] = {"kind": cell.kind}
+        lakespace: dict[str, Any] = {"kind": cell.kind}
         if cell.name:
-            nova["name"] = cell.name
+            lakespace["name"] = cell.name
         if cell.title:
-            nova["title"] = cell.title
+            lakespace["title"] = cell.title
         if cell.kind == "sql":
-            nova["engine"] = cell.engine
-        meta["nova"] = nova
+            lakespace["engine"] = cell.engine
+        meta[legacy_notebooks.KEY] = lakespace
         if cell.kind == "markdown":
             cells.append(
                 {
@@ -363,7 +366,7 @@ def to_ipynb(document: NotebookDocument) -> str:
     metadata.setdefault(
         "kernelspec",
         {
-            "name": "nova-python",
+            "name": "lakespace-python",
             "display_name": "Python (LakeSpace)",
             "language": "python",
         },
@@ -372,7 +375,7 @@ def to_ipynb(document: NotebookDocument) -> str:
     lakespace_meta: dict[str, Any] = {"revision": document.revision, "format": 1}
     if document.database:
         lakespace_meta["database"] = document.database
-    metadata["nova"] = lakespace_meta
+    metadata[legacy_notebooks.KEY] = lakespace_meta
     payload = {"nbformat": 4, "nbformat_minor": 5, "metadata": metadata, "cells": cells}
     text = json.dumps(payload, ensure_ascii=False, indent=1) + "\n"
     if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:

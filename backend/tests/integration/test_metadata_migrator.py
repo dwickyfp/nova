@@ -290,7 +290,7 @@ async def test_lost_migration_connection_rolls_back_and_resumes(migration_enviro
             while True:
                 cursor = await env.admin.execute(
                     "SELECT pid FROM pg_stat_activity WHERE usename='lakespace_meta_migrator' "
-                    "AND application_name='nova-metadata-migrator' AND wait_event='PgSleep'"
+                    "AND application_name='lakespace-metadata-migrator' AND wait_event='PgSleep'"
                 )
                 active = await cursor.fetchone()
                 if active:

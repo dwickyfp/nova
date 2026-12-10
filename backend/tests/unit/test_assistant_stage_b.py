@@ -482,7 +482,7 @@ async def test_loop_announces_a_skill_load_as_its_own_step():
         async def run(self, invocation, context):
             from app.modules.assistant.tools import ToolOutcome
 
-            return ToolOutcome(ok=True, summary="[nova-skill] body")
+            return ToolOutcome(ok=True, summary="[lakespace-skill] body")
 
     provider = FakeProvider(
         [

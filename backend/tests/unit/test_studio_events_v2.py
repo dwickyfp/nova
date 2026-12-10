@@ -509,9 +509,10 @@ def test_model_reasoning_streams_as_its_own_part_between_tools_and_answer() -> N
     }
     order = [(data["type"], data.get("source")) for data in parts.values()]
     assert order == [
-        ("reasoning", "nova"), ("reasoning", "model"), ("reasoning", "narration"),
-        ("reasoning", "nova"), ("tool", None), ("reasoning", "nova"), ("reasoning", "model"),
-        ("reasoning", "nova"), ("text", None),
+        ("reasoning", "lakespace"), ("reasoning", "model"), ("reasoning", "narration"),
+        ("reasoning", "lakespace"), ("tool", None),
+        ("reasoning", "lakespace"), ("reasoning", "model"),
+        ("reasoning", "lakespace"), ("text", None),
     ]
     model = [part_id for part_id, data in parts.items() if data.get("source") == "model"]
     deltas = [

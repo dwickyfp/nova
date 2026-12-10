@@ -76,7 +76,7 @@ async def investigate(story_id: str, agent_id: str, user: dict) -> dict:
     key = fingerprint([
         story.id, signal.source.digest, actor.principal, actor.active_role, agent["agent_id"],
     ])
-    thread_id = str(uuid5(NAMESPACE_URL, f"nova:news-handoff:{key}"))
+    thread_id = str(uuid5(NAMESPACE_URL, f"lakespace:news-handoff:{key}"))
     thread = await assistant_repository.create_thread(
         user_name=actor.principal,
         title=story.narrative.headline[:200],

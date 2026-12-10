@@ -79,9 +79,9 @@ export function TimeSplit({ result }: { result: QueryResponse | null }) {
 }
 
 export function timeSplit(result: QueryResponse | null) {
-  if (!result || result.nova_ms == null || result.engine_roundtrip_ms == null) return null;
+  if (!result || result.lakespace_ms == null || result.engine_roundtrip_ms == null) return null;
   const fetch = Math.max(0, Math.round(result.fetch_ms ?? 0));
-  const compile = Math.max(0, Math.round(result.nova_ms));
+  const compile = Math.max(0, Math.round(result.lakespace_ms));
   // Time spent waiting for a place in the workload pool, when the engine reports it.
   const queue = result.queue_ms != null ? Math.max(0, Math.round(result.queue_ms)) : null;
   const execute = Math.max(0, Math.round(result.engine_roundtrip_ms) - fetch - (queue ?? 0));

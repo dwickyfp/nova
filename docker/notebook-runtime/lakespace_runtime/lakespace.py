@@ -13,7 +13,8 @@ Reads and writes run as you, under your active role: Ranger decides what you
 may see and change, and every write is audited.
 
 For notebooks written before this, the connection still accepts the older
-calls ``write``, ``merge_into``, ``put``, ``nova`` and ``catalogs``. They are
+calls ``write``, ``merge_into``, ``put``, ``lakespace`` (formerly named
+differently, still accepted) and ``catalogs``. They are
 the only route for writes to Postgres or Snowflake (which refuse SQL writes
 through this connection) and for saving files into a LakeSpace stage.
 """
@@ -31,9 +32,10 @@ from typing import Any
 
 import duckdb
 
-from .kernel import LAKESPACE_ALIAS, LEGACY_ALIAS
+from .kernel import LAKESPACE_ALIAS
+from .legacy_notebooks import LEGACY_ALIAS, add_legacy_method
 
-RPC_DIR = "/tmp/nova/rpc"
+RPC_DIR = "/tmp/lakespace/rpc"
 _FORMATS = {".parquet": "parquet", ".csv": "csv", ".json": "json"}
 
 
@@ -70,10 +72,10 @@ class LakeSpaceConnection:
         """The LakeSpace catalogs attached to this connection, and any that failed."""
         return [dict(item) for item in self._state.catalogs]
 
-    def nova(self, sql: str) -> duckdb.DuckDBPyRelation:
+    def lakespace(self, sql: str) -> duckdb.DuckDBPyRelation:
         """Run LakeSpace SQL in LakeSpace (full pushdown) and return the result as a relation."""
-        if not self._state.nova_attached:
-            raise LakeSpaceError(self._state.nova_error or "LakeSpace data is not available here")
+        if not self._state.lakespace_attached:
+            raise LakeSpaceError(self._state.lakespace_error or "LakeSpace data is not available here")
         return self._con.sql("SELECT * FROM mysql_query('lakespace', ?)", params=[sql])
 
     # ── Writing ──────────────────────────────────────────────────────
@@ -157,7 +159,7 @@ class LakeSpaceConnection:
         try:
             with open(paths[1], "w", encoding="utf-8") as handle:
                 json.dump({"op": op, "data": data_name, **fields}, handle)
-            sys.stderr.write(f"\x1enova-rpc {request_id}\x1e\n")
+            sys.stderr.write(f"\x1elakespace-rpc {request_id}\x1e\n")
             sys.stderr.flush()
             result = _wait(result_path, self._state.request_timeout)
         finally:
@@ -202,7 +204,7 @@ def _relation(con: duckdb.DuckDBPyConnection, data: Any) -> duckdb.DuckDBPyRelat
 
 def _export(con: duckdb.DuckDBPyConnection, data: Any, path: str, fmt: str) -> None:
     relation = _relation(con, data)
-    view = f"__nova_export_{uuid.uuid4().hex[:12]}"
+    view = f"__lakespace_export_{uuid.uuid4().hex[:12]}"
     relation.create_view(view, replace=True)
     try:
         options = {"parquet": "FORMAT parquet", "csv": "FORMAT csv, HEADER true",
@@ -246,6 +248,9 @@ def _wait(path: str, timeout: float) -> dict[str, Any]:
 
 
 _CONNECTION: LakeSpaceConnection | None = None
+
+
+add_legacy_method(LakeSpaceConnection)
 
 
 def connect() -> LakeSpaceConnection:

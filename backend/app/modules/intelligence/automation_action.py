@@ -29,7 +29,7 @@ from app.modules.intelligence.schedules import require_execution_binding
 
 class AutomationActionAdapter:
     id = "automation-v1"
-    idempotency_mode = "nova_guarded"
+    idempotency_mode = "lakespace_guarded"
     contract = action_adapter_contract(id)
 
     def __init__(self, service=None, repository=automation_repository):

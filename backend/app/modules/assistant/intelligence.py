@@ -251,7 +251,7 @@ class EvidenceTracker:
                 "previous_result",
             } or (
                 tool.startswith("custom_")
-                and evidence.metadata.get("execution_source") == "nova_sql_frontend"
+                and evidence.metadata.get("execution_source") == "lakespace_sql_frontend"
             ) or (
                 # A flat result of a declared read-only MCP lookup, labelled
                 # with its source (the runner decides; see mcp_tool).

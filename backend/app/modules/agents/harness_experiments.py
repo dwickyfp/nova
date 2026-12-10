@@ -551,7 +551,7 @@ async def reflect(
 
 
 def lesson_id(experiment_id: str) -> str:
-    return str(uuid5(NAMESPACE_URL, f"nova-harness-lesson:{experiment_id}"))
+    return str(uuid5(NAMESPACE_URL, f"lakespace-harness-lesson:{experiment_id}"))
 
 
 async def lessons(agent_id: str, user: dict, *, include_retired: bool = False) -> list[dict]:
@@ -590,7 +590,7 @@ def experiment_id(agent: dict, request: ExperimentRequest, user: dict) -> str:
     return str(
         uuid5(
             NAMESPACE_URL,
-            f"nova-harness:{fingerprint(scope)}:{agent['agent_id']}:{request.operation_id}",
+            f"lakespace-harness:{fingerprint(scope)}:{agent['agent_id']}:{request.operation_id}",
         )
     )
 

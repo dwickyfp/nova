@@ -1,5 +1,5 @@
 {
-  "format": "nova-metadata-import-contract/v1",
+  "format": "lakespace-metadata-import-contract/v1",
   "source_commit": "3f6b378977d562b6584caba3d595609b97060f1f",
   "tables": [
     {

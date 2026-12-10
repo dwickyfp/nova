@@ -766,7 +766,7 @@ class MissionService:
             mission_id = str(
                 uuid5(
                     NAMESPACE_URL,
-                    "nova:mission:"
+                    "lakespace:mission:"
                     + fingerprint([thread_id, scope.model_dump(), body.operation_id]),
                 )
             )
@@ -1493,7 +1493,7 @@ class MissionService:
     ) -> MissionDeliverable:
         mission = await self.get(mission_id, user, project=False)
         deliverable_id = str(
-            uuid5(NAMESPACE_URL, f"nova:deliverable:{mission_id}:{body.operation_id}")
+            uuid5(NAMESPACE_URL, f"lakespace:deliverable:{mission_id}:{body.operation_id}")
         )
         digest = fingerprint(body.model_dump())
         async with harness_repository.admission_lock(

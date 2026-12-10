@@ -41,7 +41,7 @@ class FakeGateway:
         self.fail = fail
         self.delay = delay
         self.calls: list[tuple[str, str, str | None]] = []
-        self.name = "nova"
+        self.name = "lakespace"
 
     def connect_as_caller(self, principal, password, *, identity=None):
         gateway = self
@@ -76,7 +76,7 @@ def _use_gateway(monkeypatch, engine):
     """The gateway module sees ``engine``; the statement itself runs as before."""
     from app.modules.monitoring import gateway as gateway_module
 
-    monkeypatch.setattr(gateway_module, "on_nova", lambda: engine.name == "nova")
+    monkeypatch.setattr(gateway_module, "on_lakespace", lambda: engine.name == "lakespace")
     monkeypatch.setattr(
         gateway_module,
         "_session",

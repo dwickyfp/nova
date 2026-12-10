@@ -85,7 +85,7 @@ class FakeRuntime:
 
     async def status(self, user, notebook_id):
         return {"runtime": {"status": self.status_value, "active_role": "analyst",
-                            "nova_attached": True}}
+                            "lakespace_attached": True}}
 
     async def start(self, user, notebook_id):
         self.started += 1
@@ -149,7 +149,7 @@ async def test_context_reads_cells_errors_and_bounded_tables(notebook):
     assert cell["last_run"]["status"] == "failed" and cell["last_run"]["out_of_date"]
     outputs = cell["last_run"]["outputs"]
     assert outputs[0]["name"] == "KeyError" and len(outputs[1]["rows"]) == 10
-    assert outcome.data["runtime"]["nova_data_role"] == "analyst"
+    assert outcome.data["runtime"]["lakespace_data_role"] == "analyst"
 
 
 async def test_tools_refuse_when_no_notebook_is_open(notebook):

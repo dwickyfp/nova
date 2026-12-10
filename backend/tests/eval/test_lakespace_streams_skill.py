@@ -45,7 +45,7 @@ async def test_astro_loads_stream_playbook_without_mutation(monkeypatch, prompt,
     monkeypatch.setattr("app.core.database.db.execute_system", mutation)
     monkeypatch.setattr("app.modules.query.service.query_service.execute", mutation)
     registry = build_registry()
-    skill = skill_library.get("nova-streams")
+    skill = skill_library.get("lakespace-streams")
 
     class CheckingProvider(ScriptedProvider):
         async def stream(self, *, messages, tools=None, provider=None):
@@ -64,7 +64,7 @@ async def test_astro_loads_stream_playbook_without_mutation(monkeypatch, prompt,
 
     drafting = prompt.startswith("Draft")
     script = [
-        tool_call_frame("load-streams", name="load_skill", arguments={"name": "nova-streams"})
+        tool_call_frame("load-streams", name="load_skill", arguments={"name": "lakespace-streams"})
     ]
     if drafting:
         script.append(

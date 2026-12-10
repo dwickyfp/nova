@@ -1140,7 +1140,7 @@ def scenario_artifact_can_precede_later_text() -> Scenario:
         name="artifact_can_precede_later_text",
         script=[
             tool_call_frame("c1", sql="SELECT count(*) FROM orders"),
-            text_frame("[[NOVA_ARTIFACT]]\nThis note intentionally follows the table."),
+            text_frame("[[LAKESPACE_ARTIFACT]]\nThis note intentionally follows the table."),
         ],
         tools=[_query_tool(summary="count = 42", table=table)],
         checks=[
@@ -1373,7 +1373,7 @@ def _ordered_indexes_are_stable(result) -> bool | str:
 
 
 def _marker_is_hidden(result) -> bool | str:
-    if all("NOVA_ARTIFACT" not in frame for frame in result.frames):
+    if all("LAKESPACE_ARTIFACT" not in frame for frame in result.frames):
         return True
     return "the private artifact marker leaked onto the stream"
 

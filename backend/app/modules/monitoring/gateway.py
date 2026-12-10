@@ -41,7 +41,7 @@ _SAMPLE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)")
 _LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
 
 
-def on_nova() -> bool:
+def on_lakespace() -> bool:
     """Whether this process runs governed SQL on the LakeSpace gateway."""
 
     return True

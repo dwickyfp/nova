@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.modules.assistant.plain_language import find_technical_leaks  # noqa: E402
 
 SURFACES = {
-    "nova.global": ("/", "Nova"),  # rebrand-r3f: keep (the UI label until R6)
+    "nova.global": ("/", "LakeSpace"),  # rebrand-r8b: keep (the golden set's surface id)
     "workspace.sql": ("/workspaces", "Workspaces"),
     "intelligence.semantic": ("/semantic-views", "Semantic Views"),
     "roles.list": ("/roles", "Roles"),

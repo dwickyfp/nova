@@ -285,7 +285,7 @@ class TestEnsureWorkspaceBucketIsIdempotent:
 
         monkeypatch.setattr(storage_bootstrap.workspace_service, "_client", lambda: client)
         monkeypatch.setattr(
-            storage_bootstrap, "get_storage_connection", lambda _name: _Bucket("nova-stages")
+            storage_bootstrap, "get_storage_connection", lambda _name: _Bucket("lakespace-stages")
         )
         storage_bootstrap.ensure_workspace_bucket()
         return client
@@ -297,7 +297,7 @@ class TestEnsureWorkspaceBucketIsIdempotent:
     def test_missing_bucket_is_created(self, monkeypatch):
         not_found = ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "HeadBucket")
         client = self._run(monkeypatch, self._FakeClient(head_error=not_found))
-        assert client.created == ["nova-stages"]
+        assert client.created == ["lakespace-stages"]
 
     def test_concurrent_create_is_tolerated(self, monkeypatch):
         not_found = ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "HeadBucket")
@@ -319,7 +319,7 @@ class TestEnsureWorkspaceBucketIsIdempotent:
         )
         monkeypatch.setattr(storage_bootstrap.workspace_service, "_client", lambda: client)
         monkeypatch.setattr(
-            storage_bootstrap, "get_storage_connection", lambda _name: _Bucket("nova-stages")
+            storage_bootstrap, "get_storage_connection", lambda _name: _Bucket("lakespace-stages")
         )
 
         with pytest.raises(StorageUnavailableError):

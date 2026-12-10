@@ -605,7 +605,7 @@ def _normalized_value(raw: str) -> str:
 #: redacted again for the plan, the audit row, the result and the response;
 #: each pass scans the whole text.
 _REQUEST_REDACTIONS: ContextVar[dict[str, str] | None] = ContextVar(
-    "nova_sql_request_redactions", default=None
+    "lakespace_sql_request_redactions", default=None
 )
 #: Shorter text is cheaper to redact again than to remember.
 _REDACTION_MEMO_MIN_CHARS = 2048

@@ -107,7 +107,7 @@ class PipeControl:
         )
 
         await PipeRepository(connection, actor).wake(pipe["id"])
-        run_id = str(uuid5(NAMESPACE_URL, f"nova/pipe/{pipe['id']}/{reason}/{uuid4()}"))
+        run_id = str(uuid5(NAMESPACE_URL, f"lakespace/pipe/{pipe['id']}/{reason}/{uuid4()}"))
         await TaskOrchestrationRepository(actor, connection=connection).create_graph_run_once({
             "id": run_id, "graph_id": task_graph_id(task), "trigger_type": "schedule",
             "state": "pending", "overlap_policy": "skip", "execution_user": bound,

@@ -492,7 +492,7 @@ async def test_a_connection_backed_catalog_names_its_sign_in_method_only(monkeyp
         monkeypatch,
         catalogs=[
             {"name": "snowflake_prod", "catalog_type": "snowflake", "managed": True,
-             "source": "nova", "properties": {"nova.connection": "sf_conn"}},
+             "source": "nova", "properties": {"lakespace.connection": "sf_conn"}},
             {"name": "pg_shop", "catalog_type": "postgres", "managed": True, "source": "nova",
              "properties": {}},
         ],

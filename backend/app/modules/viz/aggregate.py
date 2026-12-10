@@ -233,7 +233,7 @@ class _Filters:
 
     def _bind(self, kind: str, value: ParameterValue, precision: int | None, scale: int | None,
               multiple: bool = False) -> str:
-        name = f"nova_q{self.counter}"
+        name = f"lakespace_q{self.counter}"
         while name in self.reserved:
             name += "_"
         self.counter += 1
@@ -432,7 +432,7 @@ def plan_aggregate(
                    if key not in explicit]
     order = "\nORDER BY " + ",".join(order_keys) if order_keys else ""
     plan.sql = (
-        f"SELECT {','.join(select)}\nFROM ({inner_sql}\n) AS {quote('nova_dataset')}"
+        f"SELECT {','.join(select)}\nFROM ({inner_sql}\n) AS {quote('lakespace_dataset')}"
         f"{where}{group}{having}{order}\nLIMIT {request.limit + 1}"
         + (f" OFFSET {request.offset}" if request.offset else "")
     )

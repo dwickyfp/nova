@@ -83,7 +83,7 @@ class Observation(Model):
     total_ms: float = Field(ge=0)
     engine_ms: float | None = Field(default=None, ge=0)
     fetch_ms: float | None = Field(default=None, ge=0)
-    nova_ms: float | None = Field(default=None, ge=0)
+    lakespace_ms: float | None = Field(default=None, ge=0)
     engine_roundtrip_ms: float | None = Field(default=None, ge=0)
     profile_requested: bool = False
     returned_rows: int = Field(default=0, ge=0)

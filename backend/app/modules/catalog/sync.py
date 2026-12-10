@@ -58,7 +58,7 @@ READ_LIVE = (
 SUPERSEDED = "A newer sync of this catalog superseded this one"
 
 
-def nova_now() -> datetime:
+def lakespace_now() -> datetime:
     """Now as the engine's ``NOW()`` writes it: naive, in the deployment timezone.
 
     Every LakeSpace engine session pins ``time_zone`` to the deployment zone, so

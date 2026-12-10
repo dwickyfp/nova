@@ -83,8 +83,8 @@ class SchedulerService:
                 await self._after_tick()
             return result
 
-        tick_task = asyncio.create_task(tick_with_domains(), name="nova-scheduler-tick")
-        renewal = asyncio.create_task(keep_leadership(), name="nova-scheduler-lock-renewal")
+        tick_task = asyncio.create_task(tick_with_domains(), name="lakespace-scheduler-tick")
+        renewal = asyncio.create_task(keep_leadership(), name="lakespace-scheduler-lock-renewal")
         try:
             done, _ = await asyncio.wait({tick_task, renewal}, return_when=asyncio.FIRST_COMPLETED)
             if renewal in done and lost_lock.is_set():

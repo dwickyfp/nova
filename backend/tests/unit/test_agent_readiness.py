@@ -39,7 +39,7 @@ def _without_plain_dimensions(node):
 
 
 def test_text_fields_that_cannot_group_are_flagged():
-    with open("app/modules/agents/examples/nova_sales.ossie.yaml") as source:
+    with open("app/modules/agents/examples/lakespace_sales.ossie.yaml") as source:
         fixed = yaml.safe_load(source)
     original = yaml.safe_dump(_without_plain_dimensions(fixed))
     ir = SemanticModelIR.from_ossie(parse_ossie(original).as_dict())

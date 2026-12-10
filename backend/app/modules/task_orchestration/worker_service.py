@@ -199,7 +199,7 @@ class WorkerService:
         # run) was stalled for hours behind one slow node. Decoupling them keeps
         # recovery on its own cadence regardless of execution latency.
         reconcile_task = asyncio.create_task(
-            self._reconcile_forever(stop_event), name="nova-worker-reconcile"
+            self._reconcile_forever(stop_event), name="lakespace-worker-reconcile"
         )
         active: dict[str, asyncio.Task[None]] = {}
         last_queue_sample = 0.0
@@ -233,7 +233,7 @@ class WorkerService:
                         if stream_id not in active:
                             active[stream_id] = asyncio.create_task(
                                 self._handle(stream_id, payload),
-                                name=f"nova-graph-run-{stream_id}",
+                                name=f"lakespace-graph-run-{stream_id}",
                             )
                     capacity = self._max_concurrent_graph_runs - len(active)
                     if capacity > 0:
@@ -243,7 +243,7 @@ class WorkerService:
                             if stream_id not in active:
                                 active[stream_id] = asyncio.create_task(
                                     self._handle(stream_id, payload),
-                                    name=f"nova-graph-run-{stream_id}",
+                                    name=f"lakespace-graph-run-{stream_id}",
                                 )
                 except Exception:
                     logger.exception("worker cycle failed; continuing")

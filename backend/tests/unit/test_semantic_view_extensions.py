@@ -16,7 +16,7 @@ from app.modules.agents.semantic.runtime import validate_semantic_model_ir
 
 def definition() -> dict:
     return parse_ossie(
-        Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+        Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     ).as_dict()
 
 

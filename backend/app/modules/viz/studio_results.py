@@ -76,7 +76,7 @@ def _key() -> bytes:
     if not settings.SECRET_KEY:
         raise PreviewError("Result references need the deployment signing key.")
     return hmac.new(
-        settings.SECRET_KEY.encode(), b"nova.dataviz.preview.v1", hashlib.sha256
+        settings.SECRET_KEY.encode(), b"lakespace.dataviz.preview.v1", hashlib.sha256
     ).digest()
 
 
@@ -240,7 +240,7 @@ async def _resolve_notebook(locator: Locator, user: dict[str, Any]) -> ResolvedP
 
     Only a cell whose query reads LakeSpace catalogs alone has a governed statement
     Dataviz can run again: the LakeSpace SQL the worker checked when the cell ran
-    (``nova_sql`` on the table), with the cell unchanged since, under the same
+    (``lakespace_sql`` on the table), with the cell unchanged since, under the same
     role. Results built from local files or Python values have none.
     """
     import json as _json
@@ -278,10 +278,10 @@ async def _resolve_notebook(locator: Locator, user: dict[str, Any]) -> ResolvedP
         dict(zip(columns, values, strict=False))
         for values in ((table or {}).get("rows") or [])[:200]
     ]
-    nova_sql = str((table or {}).get("nova_sql") or "").strip()
+    lakespace_sql = str((table or {}).get("lakespace_sql") or "").strip()
     unchanged = cell.source_revision == row.get("source_revision")
     issue = None
-    if not nova_sql:
+    if not lakespace_sql:
         issue = (
             "This result uses data only the notebook has (local files, Python values or "
             "DuckDB-only SQL), so Dataviz cannot keep it up to date. A SQL cell that reads "
@@ -293,9 +293,9 @@ async def _resolve_notebook(locator: Locator, user: dict[str, Any]) -> ResolvedP
         locator=locator,
         render_kind="table",
         title=cell.name or entry.get("name", "Notebook result").removesuffix(".ipynb"),
-        sql=nova_sql if nova_sql and unchanged else None,
-        provenance="tool_step" if nova_sql and unchanged else "none",
-        producer_tool="query_execute" if nova_sql else "notebook",
+        sql=lakespace_sql if lakespace_sql and unchanged else None,
+        provenance="tool_step" if lakespace_sql and unchanged else "none",
+        producer_tool="query_execute" if lakespace_sql else "notebook",
         columns=columns,
         visualization={"kind": "table", "columns": columns},
         provenance_issue=issue,

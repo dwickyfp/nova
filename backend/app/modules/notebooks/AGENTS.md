@@ -41,6 +41,10 @@ Also read the [Workspace guide](../workspaces/AGENTS.md) for file changes,
   per-person generations, claims, fencing, token revocation and reconnect state;
   test concurrent controllers, stale workers and dependency loss. The approved
   target keeps durable lifecycle authority in PG and Redis as transport/cache.
+- Notebooks write the metadata key and SQL engine `lakespace`. Notebooks saved
+  before the rename are read through `legacy_notebooks.py` here and in the
+  kernel (the read-only earlier catalog alias and method name); nothing else
+  names the earlier key, engine or alias, and nothing writes them.
 - The kernel side is `docker/notebook-runtime/lakespace_runtime`; its tests run in
   the image: `docker build -t lakespace-notebook-runtime:dev docker/notebook-runtime`
   then `docker run --rm --entrypoint python lakespace-notebook-runtime:dev -m pytest

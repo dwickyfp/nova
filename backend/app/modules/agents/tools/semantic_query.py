@@ -805,7 +805,7 @@ class SemanticQueryTool:
                 ),
             },
             evidence={
-                "source": "nova_semantic_view",
+                "source": "lakespace_semantic_view",
                 "business_context": grounding.provenance(),
                 "view_id": model_id,
                 "view_name": source,

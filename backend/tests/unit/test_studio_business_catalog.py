@@ -18,7 +18,7 @@ from tests.eval.harness import EvalTool
 
 @pytest.fixture
 def models():
-    source = Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+    source = Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     definition = parse_ossie(source).as_dict()
     model = SemanticModelIR.from_ossie(definition)
     return [{"semantic_model_id": "sales", "name": "Sales", "version": 2, "_scoped_ir": model}]

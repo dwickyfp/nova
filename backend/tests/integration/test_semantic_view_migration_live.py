@@ -30,7 +30,7 @@ async def test_legacy_model_and_verified_query_import_as_private_view() -> None:
     model_id = str(uuid4())
     name = f"migration_{model_id[:8]}"
     definition = parse_ossie(
-        Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+        Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     ).as_dict()
     definition["name"] = name
     ir = SemanticModelIR.from_ossie(definition)

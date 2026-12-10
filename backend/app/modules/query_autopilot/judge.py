@@ -242,7 +242,7 @@ def reduced_evidence(value: dict) -> dict:
                     "sample_count": len(experiment[phase]["resource_samples"]),
                     "population_count": experiment[phase].get("count"),
                     "latency_basis": "selective_engine_profiles",
-                    "summary_latency_basis": "nova_elapsed_wall_clock",
+                    "summary_latency_basis": "lakespace_elapsed_wall_clock",
                 }
     before, after = experiment.get("before", {}), experiment.get("after", {})
     uncertainty_fields = ("count", "mean_ms", "stddev_ms")
@@ -542,7 +542,7 @@ async def _judge(value: dict, client: AssistantProviderClient | None = None) -> 
         ],
         response_format={
             "type": "json_schema",
-            "json_schema": {"name": "nova_query_review", "strict": True, "schema": schema},
+            "json_schema": {"name": "lakespace_query_review", "strict": True, "schema": schema},
         },
     )
     return Judgment.model_validate_json(result.get("content") or "")
@@ -569,14 +569,14 @@ async def provider_smoke() -> dict:
                 final = None
                 async for kind, value in client.stream(
                     provider=provider,
-                    messages=[{"role": "user", "content": "Reply with exactly NOVA_OK."}],
+                    messages=[{"role": "user", "content": "Reply with exactly LAKESPACE_OK."}],
                 ):
                     if kind == "delta":
                         chunks.append(value)
                     elif kind == "message":
                         final = value
                 passed = bool(
-                    chunks and final and (final.get("content") or "").strip() == "NOVA_OK"
+                    chunks and final and (final.get("content") or "").strip() == "LAKESPACE_OK"
                 )
             elif task == "tool_calling":
                 tool = {

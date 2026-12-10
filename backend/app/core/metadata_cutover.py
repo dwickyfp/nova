@@ -263,7 +263,7 @@ async def _connect(config: MetadataPoolConfig) -> psycopg.AsyncConnection[dict[s
         autocommit=True,
         row_factory=dict_row,
         prepare_threshold=None,
-        application_name="nova-metadata-cutover",
+        application_name="lakespace-metadata-cutover",
         connect_timeout=max(1, int(config.acquire_timeout)),
         options=(
             f"-c statement_timeout={config.statement_timeout_ms} "

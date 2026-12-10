@@ -72,7 +72,7 @@ def _envelope(payload: dict[str, Any]) -> str:
     if len(text) > _PAYLOAD_CHARS:
         payload = {**payload, "results": payload.get("results", [])[:5], "truncated": True}
         text = json.dumps(payload, ensure_ascii=False, default=str)[:_PAYLOAD_CHARS]
-    return "<NOVA_CATALOG_METADATA>\n" + text + "\n</NOVA_CATALOG_METADATA>"
+    return "<LAKESPACE_CATALOG_METADATA>\n" + text + "\n</LAKESPACE_CATALOG_METADATA>"
 
 
 _NOTE = (
@@ -160,7 +160,7 @@ class CatalogSearchTool:
                 summary=_envelope(payload),
                 data=payload,
                 metadata={"kind": "catalog_metadata", "runtime_evidence": False},
-                evidence={"source": "nova_catalog", "kind": "metadata"},
+                evidence={"source": "lakespace_catalog", "kind": "metadata"},
             )
         query = args.get("query") if isinstance(args.get("query"), str) else None
         tag = args.get("tag") if isinstance(args.get("tag"), str) else None
@@ -181,7 +181,7 @@ class CatalogSearchTool:
             summary=_envelope(payload),
             data=payload,
             metadata={"kind": "catalog_metadata", "runtime_evidence": False},
-            evidence={"source": "nova_catalog", "kind": "metadata"},
+            evidence={"source": "lakespace_catalog", "kind": "metadata"},
         )
 
 

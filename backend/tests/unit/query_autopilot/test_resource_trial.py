@@ -48,7 +48,7 @@ def inventory(name="sandbox", identity="12", **overrides):
 )
 def test_budget_expansion_and_unsupported_limits_block(changes):
     with pytest.raises(ValueError, match="sandbox_resource"):
-        trial_group_statement(inventory(), "sandbox", "nova_ap_trial", changes)
+        trial_group_statement(inventory(), "sandbox", "lakespace_ap_trial", changes)
 
 
 @pytest.mark.parametrize(
@@ -63,7 +63,7 @@ def test_budget_expansion_and_unsupported_limits_block(changes):
 )
 def test_uncertifiable_inherited_budget_blocks(overrides):
     with pytest.raises(ValueError, match="sandbox_resource"):
-        trial_group_statement(inventory(**overrides), "sandbox", "nova_ap_trial", {})
+        trial_group_statement(inventory(**overrides), "sandbox", "lakespace_ap_trial", {})
 
 
 async def test_cleanup_binding_detects_replaced_group_or_new_classifier():
@@ -71,21 +71,21 @@ async def test_cleanup_binding_detects_replaced_group_or_new_classifier():
     candidate = candidate.model_copy(
         update={
             "kind": ActionKind.RESOURCE_GROUP,
-            "owned_object": "sandbox-resource-group:nova_ap_trial",
-            "parameters": {"resource_group": "nova_ap_trial", "properties": {}},
+            "owned_object": "sandbox-resource-group:lakespace_ap_trial",
+            "parameters": {"resource_group": "lakespace_ap_trial", "properties": {}},
         }
     )
     sql = AsyncMock()
-    sql.execute.return_value = inventory("nova_ap_trial")
+    sql.execute.return_value = inventory("lakespace_ap_trial")
     original = await inspect_object(sql, candidate, candidate.scope, object())
     for result in (
-        inventory("nova_ap_trial", "13"),
-        inventory("nova_ap_trial", classifiers="user=other"),
+        inventory("lakespace_ap_trial", "13"),
+        inventory("lakespace_ap_trial", classifiers="user=other"),
     ):
         sql.execute.return_value = result
         current = await inspect_object(sql, candidate, candidate.scope, object())
         assert current.binding != original.binding
-    assert compensation_sql(candidate) == "DROP RESOURCE GROUP `nova_ap_trial`"
+    assert compensation_sql(candidate) == "DROP RESOURCE GROUP `lakespace_ap_trial`"
     with pytest.raises(ValueError, match="ownership_required"):
         compensation_sql(candidate.model_copy(update={"owned_object": None}))
 

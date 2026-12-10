@@ -15,7 +15,7 @@ from app.modules.agents.versions import configuration
 from app.modules.assistant.skills import contains_credential_shape
 from app.modules.intelligence.contracts import fingerprint
 
-SCORER_SET_VERSION = "nova-agent-scorers:3"
+SCORER_SET_VERSION = "lakespace-agent-scorers:3"
 
 RUNTIME_FIELDS = frozenset(
     {

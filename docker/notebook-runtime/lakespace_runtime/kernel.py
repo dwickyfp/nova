@@ -10,7 +10,7 @@ Snowflake tables) are requests the worker carries out as that user
 (:mod:`lakespace_runtime.lakespace`).
 
 Each call returns a :class:`Payload`, whose display bundle carries JSON under
-``application/vnd.nova.payload+json``. execd forwards ``execute_result``
+``application/vnd.lakespace.payload+json``. execd forwards ``execute_result``
 bundles intact (it drops ``display_data``), so this is the one reliable way
 back to the worker; displays made while a cell runs are captured here and
 returned by :func:`end`.
@@ -31,8 +31,9 @@ from typing import Any
 import duckdb
 
 from . import refs, tables
+from .legacy_notebooks import LEGACY_ALIAS
 
-PAYLOAD_MIME = "application/vnd.nova.payload+json"
+PAYLOAD_MIME = "application/vnd.lakespace.payload+json"
 
 #: What a captured display may carry; other MIME types are dropped.
 _KEPT_MIMES = (
@@ -47,7 +48,7 @@ _KEPT_MIMES = (
 _MAX_DISPLAY_BYTES = 10 * 1024 * 1024
 #: Displays larger than this are handed over as files (see :func:`end`).
 _INLINE_DISPLAY_BYTES = 1024 * 1024
-DISPLAY_DIR = "/tmp/nova/displays"
+DISPLAY_DIR = "/tmp/lakespace/displays"
 _MAX_DISPLAYS = 50
 _HIDDEN_NAMES = frozenset(
     {"In", "Out", "exit", "quit", "get_ipython", "db", "duckdb", "open", "display"}
@@ -61,7 +62,7 @@ class Payload:
         self.data = data
 
     def _repr_mimebundle_(self, include=None, exclude=None):  # noqa: ARG002
-        return {PAYLOAD_MIME: json.dumps(self.data, default=str), "text/plain": "<nova>"}
+        return {PAYLOAD_MIME: json.dumps(self.data, default=str), "text/plain": "<lakespace>"}
 
 
 class _State:
@@ -73,11 +74,11 @@ class _State:
         self.dropped_displays = 0
         self.execution_id: str | None = None
         self.started = 0.0
-        self.nova_attached = False
-        self.nova_error: str | None = None
+        self.lakespace_attached = False
+        self.lakespace_error: str | None = None
         #: LakeSpace catalogs attached to the connection: name, alias, type, attached, error.
         self.catalogs: list[dict[str, Any]] = []
-        #: Whether LakeSpace's tables are also attached read-only as ``nova``.
+        #: Whether LakeSpace's tables are also attached read-only as ``lakespace``.
         self.legacy_alias = False
         #: How long a write request waits for LakeSpace (the cell timeout).
         self.request_timeout = 300.0
@@ -113,7 +114,7 @@ def _read_credential(path: str | None) -> dict[str, Any] | None:
     """Read and delete a one-time credential file written by the worker."""
     if not path:
         return None
-    if not re.fullmatch(r"/tmp/nova/\.cred-[A-Za-z0-9_-]{8,64}\.json", path):
+    if not re.fullmatch(r"/tmp/lakespace/\.cred-[A-Za-z0-9_-]{8,64}\.json", path):
         raise ValueError("Unexpected credential location")
     try:
         with open(path, encoding="utf-8") as handle:
@@ -132,8 +133,8 @@ def _tls_options(credential: dict[str, Any]) -> str:
     ca = credential.get("tls_ca")
     if not ca:
         return "SSL_MODE 'disabled'"
-    os.makedirs("/tmp/nova", exist_ok=True)
-    path = "/tmp/nova/proxy-ca.pem"
+    os.makedirs("/tmp/lakespace", exist_ok=True)
+    path = "/tmp/lakespace/proxy-ca.pem"
     with open(path, "w", encoding="ascii") as handle:
         handle.write(str(ca))
     return f"SSL_MODE 'verify_ca', SSL_CA {_sql_literal(path)}"
@@ -141,15 +142,13 @@ def _tls_options(credential: dict[str, Any]) -> str:
 
 #: The name LakeSpace's own tables are attached under in the kernel.
 LAKESPACE_ALIAS = "lakespace"
-#: The earlier name, attached read-only so notebooks saved before still run.
-LEGACY_ALIAS = "nova"
 
 
 def _alias(name: str) -> str:
     return LAKESPACE_ALIAS if name == "default_catalog" else name
 
 
-def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> None:
+def _attach_lakespace(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> None:
     """(Re)attach every catalog the role sees through the governed proxy.
 
     Each catalog is its own attach (``lakespace`` for LakeSpace's tables, then
@@ -184,13 +183,13 @@ def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> 
         try:
             _exec(
                 con,
-                f"CREATE OR REPLACE TEMPORARY SECRET __nova_secret_{index} (TYPE mysql, "
+                f"CREATE OR REPLACE TEMPORARY SECRET __lakespace_secret_{index} (TYPE mysql, "
                 f"HOST {_sql_literal(credential['host'])}, PORT {int(credential['port'])}, "
                 f"USER {_sql_literal(credential['user'])}, "
                 f"PASSWORD {_sql_literal(credential['token'])}, "
                 f"DATABASE {_sql_literal(database)}, {tls})",
             )
-            _exec(con, f'ATTACH \'\' AS "{alias}" (TYPE mysql, SECRET __nova_secret_{index})')
+            _exec(con, f'ATTACH \'\' AS "{alias}" (TYPE mysql, SECRET __lakespace_secret_{index})')
             item["attached"] = True
             if name == "default_catalog" and not any(
                 str(other.get("name")) == LEGACY_ALIAS for other in catalogs
@@ -200,7 +199,7 @@ def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> 
                     _exec(
                         con,
                         f'ATTACH \'\' AS "{LEGACY_ALIAS}" '
-                        f"(TYPE mysql, SECRET __nova_secret_{index}, READ_ONLY)",
+                        f"(TYPE mysql, SECRET __lakespace_secret_{index}, READ_ONLY)",
                     )
                     _STATE.legacy_alias = True
         except Exception as exc:  # noqa: BLE001 - one catalog failing leaves the rest
@@ -212,8 +211,8 @@ def _attach_nova(con: duckdb.DuckDBPyConnection, credential: dict[str, Any]) -> 
         states.append(item)
     _STATE.catalogs = states
     _exec(con, "CALL mysql_clear_cache()")
-    _STATE.nova_attached = True
-    _STATE.nova_error = None
+    _STATE.lakespace_attached = True
+    _STATE.lakespace_error = None
 
 
 def _publish(data, metadata=None, source=None, *, transient=None, update=False, **kwargs):  # noqa: ARG001
@@ -280,7 +279,7 @@ def _patch_pygwalker(module: Any) -> None:
 
         GlobalVarManager.set_privacy("offline")
     to_html = getattr(module, "to_html", None)
-    if to_html is None or getattr(module.walk, "__nova__", False):
+    if to_html is None or getattr(module.walk, "__lakespace__", False):
         return
     keep = {"spec", "theme_key", "appearance", "default_tab", "field_specs"}
 
@@ -290,7 +289,7 @@ def _patch_pygwalker(module: Any) -> None:
         options = {k: v for k, v in kwargs.items() if k in keep}
         display(HTML(_pygwalker_page(dataset, options) or to_html(dataset, **options)))
 
-    walk.__nova__ = True  # type: ignore[attr-defined]
+    walk.__lakespace__ = True  # type: ignore[attr-defined]
     walk.__doc__ = "Explore a DataFrame interactively (shown in the notebook)."
     module.walk = walk
 
@@ -352,7 +351,7 @@ def _patch_pygwalker_parser() -> None:
 def _patch_plotly_io(module: Any) -> None:
     from plotly.io._base_renderers import MimetypeRenderer
 
-    class NovaRenderer(MimetypeRenderer):
+    class LakeSpaceRenderer(MimetypeRenderer):
         def to_mimebundle(self, fig_dict):  # noqa: ANN001, ANN201
             return {
                 "text/html": module.to_html(
@@ -360,8 +359,8 @@ def _patch_plotly_io(module: Any) -> None:
                 )
             }
 
-    module.renderers["nova"] = NovaRenderer()
-    module.renderers.default = "nova"
+    module.renderers["lakespace"] = LakeSpaceRenderer()
+    module.renderers.default = "lakespace"
 
 
 _PATCHES = {"pygwalker": _patch_pygwalker, "plotly.io": _patch_plotly_io}
@@ -414,7 +413,7 @@ def bootstrap(config_json: str) -> Payload:
     config = json.loads(config_json)
     _STATE.preview_rows = int(config.get("preview_rows", 100))
     _STATE.request_timeout = float(config.get("request_timeout", 300))
-    os.makedirs("/tmp/nova/duckdb", exist_ok=True)
+    os.makedirs("/tmp/lakespace/duckdb", exist_ok=True)
     workspace = config.get("workspace", "/workspace")
     os.makedirs(workspace, exist_ok=True)
     os.chdir(workspace)
@@ -433,7 +432,7 @@ def bootstrap(config_json: str) -> Payload:
             "allow_community_extensions": False,
             "memory_limit": str(config.get("memory_limit", "512MB")),
             "threads": int(config.get("threads", 2)),
-            "temp_directory": "/tmp/nova/duckdb",
+            "temp_directory": "/tmp/lakespace/duckdb",
             # A misspelt table name makes DuckDB look through every schema of
             # every attached catalog for a "did you mean"; across Postgres and
             # Snowflake that takes minutes. Suggest from local names only.
@@ -464,17 +463,17 @@ def bootstrap(config_json: str) -> Payload:
     _install_render_hook()
 
     credential = _read_credential(config.get("credential_path"))
-    nova: dict[str, Any] = {"attached": False}
+    lakespace: dict[str, Any] = {"attached": False}
     if credential:
         try:
-            _attach_nova(con, credential)
+            _attach_lakespace(con, credential)
             # Ask LakeSpace alone: listing schemas here would read every catalog.
             _exec(con, "SELECT * FROM mysql_query('lakespace', 'SELECT 1')")
-            nova = {"attached": True}
+            lakespace = {"attached": True}
         except Exception as exc:  # noqa: BLE001 - reported, not raised
-            _STATE.nova_attached = False
-            _STATE.nova_error = _clean_error(exc)
-            nova = {"attached": False, "error": _STATE.nova_error}
+            _STATE.lakespace_attached = False
+            _STATE.lakespace_error = _clean_error(exc)
+            lakespace = {"attached": False, "error": _STATE.lakespace_error}
     # Settings stay as configured: extensions cannot be switched back on.
     _exec(con, "SET lock_configuration = true")
     ready = _exec(con, "SELECT 1")[0][0] == 1
@@ -483,7 +482,7 @@ def bootstrap(config_json: str) -> Payload:
             "ready": bool(ready),
             "python": sys.version.split()[0],
             "duckdb": duckdb.__version__,
-            "nova": {**nova, "catalogs": _STATE.catalogs},
+            "lakespace": {**lakespace, "catalogs": _STATE.catalogs},
         }
     )
 
@@ -495,12 +494,12 @@ def rotate(config_json: str) -> Payload:
     if _STATE.con is None or credential is None:
         return Payload({"rotated": False})
     try:
-        _attach_nova(_STATE.con, credential)
+        _attach_lakespace(_STATE.con, credential)
         return Payload({"rotated": True, "catalogs": _STATE.catalogs})
     except Exception as exc:  # noqa: BLE001
-        _STATE.nova_attached = False
-        _STATE.nova_error = _clean_error(exc)
-        return Payload({"rotated": False, "error": _STATE.nova_error})
+        _STATE.lakespace_attached = False
+        _STATE.lakespace_error = _clean_error(exc)
+        return Payload({"rotated": False, "error": _STATE.lakespace_error})
 
 
 _DATABASE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
@@ -521,7 +520,7 @@ def _use_database(database: Any) -> None:
     if (
         isinstance(database, str)
         and _DATABASE_NAME.fullmatch(database)
-        and _STATE.nova_attached
+        and _STATE.lakespace_attached
     ):
         path = f"memory.main,{LAKESPACE_ALIAS}.{database}"
     try:
@@ -614,7 +613,7 @@ def run_sql(payload_json: str) -> Payload:
 
     ``engine`` ``duckdb`` runs the cell in DuckDB (``lakespace.*`` tables are read
     through the governed proxy with filter pushdown; ``{{name}}`` references
-    resolve to kernel values). ``engine`` ``nova`` sends the whole statement to
+    resolve to kernel values). ``engine`` ``lakespace`` sends the whole statement to
     LakeSpace (full pushdown, LakeSpace SQL such as ``@stage``), read-only, as the user.
 
     A read names its result: the cell name becomes a lazy relation in Python
@@ -634,10 +633,10 @@ def run_sql(payload_json: str) -> Payload:
         return Payload({"kind": "empty"})
     shell = _ipython()
     try:
-        if engine == "nova":
-            if not _STATE.nova_attached:
+        if engine == "lakespace":
+            if not _STATE.lakespace_attached:
                 raise RuntimeError(
-                    _STATE.nova_error or "LakeSpace data is not available in this runtime"
+                    _STATE.lakespace_error or "LakeSpace data is not available in this runtime"
                 )
             text = source.rstrip().rstrip(";")
             if not (_READ_START.match(text) or _METADATA_START.match(text)):
@@ -649,10 +648,10 @@ def run_sql(payload_json: str) -> Payload:
                 )
             relation = con.sql("SELECT * FROM mysql_query('lakespace', ?)", params=[text])
             head = con.sql(
-                "SELECT * FROM mysql_query('lakespace', ?)", params=[_nova_preview(text, limit)]
+                "SELECT * FROM mysql_query('lakespace', ?)", params=[_lakespace_preview(text, limit)]
             )
             result = _named_result(
-                con, shell, relation, head, name=name, limit=limit, origin="nova"
+                con, shell, relation, head, name=name, limit=limit, origin="lakespace"
             )
             return Payload(result)
 
@@ -681,9 +680,9 @@ def run_sql(payload_json: str) -> Payload:
             result = _named_result(con, shell, relation, head, name=name, limit=limit,
                                    origin="local_duckdb")
             if len(statements) == 1 and not resolved.relations and not params:
-                candidate = nova_sql_candidate(last.query)
+                candidate = lakespace_sql_candidate(last.query)
                 if candidate:
-                    result["nova_candidate"] = candidate
+                    result["lakespace_candidate"] = candidate
             return Payload(result)
         affected = None
         try:
@@ -708,13 +707,13 @@ _READ_START = re.compile(
 )
 
 
-def nova_sql_candidate(sql: str) -> str | None:
+def lakespace_sql_candidate(sql: str) -> str | None:
     """This query as LakeSpace SQL, when it reads only LakeSpace catalogs, else ``None``.
 
     Dataviz re-runs a result in LakeSpace, so a SQL cell qualifies only when every
     table it reads is in an attached LakeSpace catalog. The catalog names are
     already LakeSpace's except ``lakespace`` (LakeSpace's own tables, also
-    read as ``nova`` in notebooks saved before the rename), which becomes
+    read as ``lakespace`` in notebooks saved before the rename), which becomes
     ``default_catalog``; strings and comments are left alone. The worker then
     checks the statement in LakeSpace before anything relies on it.
     """
@@ -749,7 +748,7 @@ def nova_sql_candidate(sql: str) -> str | None:
     return "".join(pieces)
 
 
-def _nova_preview(text: str, limit: int) -> str:
+def _lakespace_preview(text: str, limit: int) -> str:
     """The bounded query a LakeSpace SQL cell previews with, keeping its order.
 
     LakeSpace (like MySQL) ignores ORDER BY inside a derived table, so a query is
@@ -761,7 +760,7 @@ def _nova_preview(text: str, limit: int) -> str:
         return text
     if _READ_START.match(text) and not _TRAILING_LIMIT.search(text):
         return f"{text}\nLIMIT {limit + 1}"
-    return f"SELECT * FROM ({text}) AS nova_preview LIMIT {limit + 1}"
+    return f"SELECT * FROM ({text}) AS lakespace_preview LIMIT {limit + 1}"
 
 
 def _named_result(con, shell, relation, head, *, name, limit, origin) -> dict[str, Any]:

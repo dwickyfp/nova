@@ -12,7 +12,9 @@ from app.core.config import settings
 
 
 class BoundedMLExecutor:
-    def __init__(self, *, max_workers: int | None = None, name: str = "nova-ml-runtime") -> None:
+    def __init__(
+        self, *, max_workers: int | None = None, name: str = "lakespace-ml-runtime"
+    ) -> None:
         workers = max_workers or settings.ML_MAX_CONCURRENCY
         self._slots = asyncio.Semaphore(workers)
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix=name)

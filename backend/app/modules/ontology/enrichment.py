@@ -48,7 +48,7 @@ MAX_CONCEPTS = 15  # per model call; small batches keep each call well inside it
 MAX_NEW_ALIASES = 6
 MAX_ALIAS_CHARS = 40
 MAX_ALIAS_WORDS = 4
-PLACEHOLDER = re.compile(r"^derived by nova\b|steward should confirm", re.IGNORECASE)
+PLACEHOLDER = re.compile(r"^derived by lakespace\b|steward should confirm", re.IGNORECASE)
 CAUSAL = re.compile(
     r"\b(menyebabkan|mengakibatkan|akibat|karena|sebab|cause[sd]?|because|due to|"
     r"drives?|leads? to|results? in)\b",

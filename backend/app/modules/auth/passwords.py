@@ -63,7 +63,7 @@ def hash_password(password: str) -> str:
 def _unknown_user_hash() -> str:
     # Verified against when there is no stored hash, so an unknown user or one
     # without a password costs the same time as a wrong password.
-    return _HASHER.hash("nova-user-store-placeholder")
+    return _HASHER.hash("lakespace-user-store-placeholder")
 
 
 def verify_password(stored: str | None, password: str) -> tuple[bool, str | None]:

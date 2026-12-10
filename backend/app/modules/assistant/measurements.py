@@ -38,7 +38,9 @@ _Owner = TypeVar("_Owner", bound=Callable)
 def _mark_callable(
     owner: _Owner,
     marker: Literal[
-        "__nova_attempt__", "__nova_metadata_read_observer__", "__nova_metadata_borrow_observer__"
+        "__lakespace_attempt__",
+        "__lakespace_metadata_read_observer__",
+        "__lakespace_metadata_borrow_observer__",
     ],
     value: AttemptMeasurements | bool,
 ) -> _Owner:
@@ -232,10 +234,10 @@ async def observe_http_dispatches(client: Any) -> AsyncIterator[None]:
             measured.increment("pending_usage")
 
     hooks = client.event_hooks["request"]
-    if any(getattr(hook, "__nova_attempt__", None) is measured for hook in hooks):
+    if any(getattr(hook, "__lakespace_attempt__", None) is measured for hook in hooks):
         yield
         return
-    _mark_callable(dispatched, "__nova_attempt__", measured)
+    _mark_callable(dispatched, "__lakespace_attempt__", measured)
     hooks.append(dispatched)
     try:
         yield
@@ -248,12 +250,12 @@ async def observe_http_dispatches(client: Any) -> AsyncIterator[None]:
 
 def metadata_reads_observed(owner: _Owner) -> _Owner:
     """Declare an existing database owner instrumented; do not wrap its execution."""
-    return _mark_callable(owner, "__nova_metadata_read_observer__", True)
+    return _mark_callable(owner, "__lakespace_metadata_read_observer__", True)
 
 
 def metadata_borrows_observed(owner: _Owner) -> _Owner:
     """Declare the existing connection owner reports unobserved direct borrows."""
-    return _mark_callable(owner, "__nova_metadata_borrow_observer__", True)
+    return _mark_callable(owner, "__lakespace_metadata_borrow_observer__", True)
 
 
 @contextmanager
@@ -277,8 +279,8 @@ def metadata_read_coverage() -> bool:
     from app.core.database import db
 
     return (
-        getattr(db.execute_system, "__nova_metadata_read_observer__", False) is True
-        and getattr(db.system_conn, "__nova_metadata_borrow_observer__", False) is True
+        getattr(db.execute_system, "__lakespace_metadata_read_observer__", False) is True
+        and getattr(db.system_conn, "__lakespace_metadata_borrow_observer__", False) is True
     )
 
 

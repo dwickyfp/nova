@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-EXPORT_FORMAT = "nova-metadata-export/v1"
-VALIDATION_FORMAT = "nova-metadata-import-validation/v1"
-CONFLICT_FORMAT = "nova-metadata-import-conflicts/v1"
+EXPORT_FORMAT = "lakespace-metadata-export/v1"
+VALIDATION_FORMAT = "lakespace-metadata-import-validation/v1"
+CONFLICT_FORMAT = "lakespace-metadata-import-conflicts/v1"
 VALIDATED = "VALIDATED"
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _CHUNK_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,62}/[0-9]{6}\.jsonl\.gz")

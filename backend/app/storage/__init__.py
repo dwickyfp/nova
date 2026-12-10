@@ -1,7 +1,7 @@
 """Storage abstraction layer — stage storage providers and secret providers.
 
 This package holds the parts of storage access that are *not* the SQL dialect:
-currently the secret-reference layer (``novacore.storage.secrets``), which lets
+currently the secret-reference layer (``lakespacecore.storage.secrets``), which lets
 a storage connection name a credential in an external secret store instead of
 carrying the value in ``lakespace.yaml``.
 

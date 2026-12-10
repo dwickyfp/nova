@@ -30,9 +30,9 @@ from app.modules.notebooks.runtime.provider import (
 logger = logging.getLogger(__name__)
 
 #: Metadata keys LakeSpace sets on each sandbox; the reconciler finds them by these.
-META_RUNTIME = "nova.runtime_id"
-META_NOTEBOOK = "nova.notebook_id"
-META_OWNER = "nova.owner"
+META_RUNTIME = "lakespace.runtime_id"
+META_NOTEBOOK = "lakespace.notebook_id"
+META_OWNER = "lakespace.owner"
 ENTRYPOINT = ["/opt/lakespace/entrypoint.sh"]
 
 

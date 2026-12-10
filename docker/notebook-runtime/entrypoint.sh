@@ -4,7 +4,7 @@
 # set per sandbox by LakeSpace. The server listens on loopback only.
 set -eu
 : "${JUPYTER_TOKEN:?JUPYTER_TOKEN is required}"
-mkdir -p /workspace /tmp/nova
+mkdir -p /workspace /tmp/lakespace
 cd /workspace
 exec python -m jupyter_server \
   --ServerApp.ip=127.0.0.1 \

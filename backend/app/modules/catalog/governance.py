@@ -60,7 +60,7 @@ from .securables import (
     relation_id,
     securable_repo,
 )
-from .sync import nova_now
+from .sync import lakespace_now
 
 log = logging.getLogger(__name__)
 
@@ -373,7 +373,7 @@ class GovernanceService:
     ) -> SecurableDetail:
         detail = "SET TAG " + ", ".join(tag.key for tag in tags)
         row = await self._authorize(securable_id, user, "SET_TAG", detail, name=name)
-        now = nova_now()
+        now = lakespace_now()
         try:
             for tag in tags:
                 await self.metadata.put_tag(
@@ -419,7 +419,7 @@ class GovernanceService:
             changes["owner_type"] = None
         try:
             await self.metadata.put_annotation(
-                row.id, row.securable_type, changes, str(user["username"]), nova_now()
+                row.id, row.securable_type, changes, str(user["username"]), lakespace_now()
             )
         except Exception as exc:
             await self._audit(user, "ANNOTATE", row, "ERROR", detail, str(exc))

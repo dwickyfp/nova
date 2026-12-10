@@ -2,7 +2,7 @@
 
 Runs under a separate Python that has the notebook runtime's pinned DuckDB and
 its preinstalled ``mysql`` extension (see the CI step). It attaches LakeSpace
-through ``lakespace_runtime.kernel._attach_nova``, the runtime's own code, with
+through ``lakespace_runtime.kernel._attach_lakespace``, the runtime's own code, with
 the credential the worker would send, then prints the rows tab-separated with
 ``NULL`` for a null, like ``mysql --batch``. Any failure prints the error the
 way the runtime reports it and exits 2.
@@ -36,7 +36,7 @@ def main() -> int:
     )
     try:
         con.load_extension("mysql")
-        kernel._attach_nova(con, json.loads(os.environ["PROBE_CREDENTIAL"]))
+        kernel._attach_lakespace(con, json.loads(os.environ["PROBE_CREDENTIAL"]))
         if alias == kernel.LEGACY_ALIAS and not kernel._STATE.legacy_alias:
             raise RuntimeError(f"{alias} is not attached")
         literal = "'" + sql.replace("'", "''") + "'"

@@ -957,10 +957,10 @@ class LakeSpaceEngine:
     own control metadata stays with ``system`` (the engine that owns
     ``NOVA_SYSTEM``) until its verified cutover.
 
-    ``LAKESPACE_ENGINE=nova`` selects it; StarRocks is the default before W5.
+    ``LAKESPACE_ENGINE=lakespace`` selects it; StarRocks is the default before W5.
     """
 
-    name = "nova"
+    name = "lakespace"
 
     def __init__(self, client: GatewayClient, key: AssertionKey) -> None:
         self._client = client
@@ -1160,7 +1160,7 @@ class LakeSpaceEngine:
         from app.sql_frontend.engine.capabilities import EngineCapabilities
 
         # Conservative: every optional feature stays off until the engine serves it.
-        return EngineCapabilities(engine="nova", source="nova-gateway")
+        return EngineCapabilities(engine="lakespace", source="lakespace-gateway")
 
     def catalog(
         self, context: ExecutionContext, password: Callable[[], str]

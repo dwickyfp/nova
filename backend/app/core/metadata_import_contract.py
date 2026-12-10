@@ -26,7 +26,7 @@ from app.core.metadata_import import ImportColumn, ImportContractError
 CONTRACT_DIRECTORY = Path(__file__).resolve().parents[2] / "metadata_import"
 CONTRACT_PATH = CONTRACT_DIRECTORY / "contract.json"
 PROVENANCE_PATH = CONTRACT_DIRECTORY / "timestamp_provenance.csv"
-CONTRACT_FORMAT = "nova-metadata-import-contract/v1"
+CONTRACT_FORMAT = "lakespace-metadata-import-contract/v1"
 _TABLE = re.compile(r"[A-Z][A-Z0-9_]{0,62}")
 _TARGET = re.compile(r"[a-z][a-z0-9_]{0,62}")
 

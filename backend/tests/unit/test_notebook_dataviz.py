@@ -19,7 +19,7 @@ def _setup(monkeypatch, *, table: dict, role="analyst", source_revision=None):
     from app.modules.notebooks import documents, repository
     from app.modules.workspaces import service as workspace_module
 
-    cell = make_cell(kind="sql", source="SELECT region FROM nova.s.t", cell_id="c1")
+    cell = make_cell(kind="sql", source="SELECT region FROM lakespace.s.t", cell_id="c1")
     document = NotebookDocument(cells=[cell], revision=1)
 
     async def get_execution(actor, notebook_id, execution_id):
@@ -43,7 +43,7 @@ TABLE = {"schema": [{"name": "region"}], "rows": [["Jakarta"]], "origin": "local
 
 
 async def test_a_checked_lakespace_query_can_be_added(monkeypatch):
-    _setup(monkeypatch, table={**TABLE, "nova_sql": "SELECT region FROM default_catalog.s.t"})
+    _setup(monkeypatch, table={**TABLE, "lakespace_sql": "SELECT region FROM default_catalog.s.t"})
     resolved = await previews._resolve_notebook(LOCATOR, USER)
     assert resolved.sql == "SELECT region FROM default_catalog.s.t"
     assert resolved.provenance == "tool_step" and resolved.provenance_issue is None
@@ -57,10 +57,10 @@ async def test_a_notebook_only_result_explains_why_not(monkeypatch):
 
 
 async def test_a_changed_cell_or_another_role_cannot_be_added(monkeypatch):
-    _setup(monkeypatch, table={**TABLE, "nova_sql": "SELECT 1"}, source_revision="sha256:old")
+    _setup(monkeypatch, table={**TABLE, "lakespace_sql": "SELECT 1"}, source_revision="sha256:old")
     changed = await previews._resolve_notebook(LOCATOR, USER)
     assert changed.sql is None and "changed" in (changed.provenance_issue or "")
-    _setup(monkeypatch, table={**TABLE, "nova_sql": "SELECT 1"}, role="admin")
+    _setup(monkeypatch, table={**TABLE, "lakespace_sql": "SELECT 1"}, role="admin")
     with pytest.raises(previews.PreviewError, match="another role"):
         await previews._resolve_notebook(LOCATOR, USER)
 
@@ -93,15 +93,19 @@ async def test_the_worker_keeps_a_candidate_only_when_lakespace_accepts_it(nova)
     ran, answer = nova
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
     job = {"session_id": "s1", "source": "SELECT 1", "engine": None}
-    candidate = {"nova_candidate": "SELECT region FROM default_catalog.s.t;"}
-    assert await worker._nova_sql(job, candidate, {}) == "SELECT region FROM default_catalog.s.t"
-    assert ran == ["SELECT * FROM (SELECT region FROM default_catalog.s.t) AS nova_check LIMIT 0"]
+    candidate = {"lakespace_candidate": "SELECT region FROM default_catalog.s.t;"}
+    assert (
+        await worker._lakespace_sql(job, candidate, {}) == "SELECT region FROM default_catalog.s.t"
+    )
+    assert ran == [
+        "SELECT * FROM (SELECT region FROM default_catalog.s.t) AS lakespace_check LIMIT 0"
+    ]
     answer["error"] = "Unknown function list_sum"
-    assert await worker._nova_sql(job, candidate, {}) is None
-    assert await worker._nova_sql(job, {}, {}) is None
+    assert await worker._lakespace_sql(job, candidate, {}) is None
+    assert await worker._lakespace_sql(job, {}, {}) is None
 
 
 async def test_an_old_lakespace_engine_cell_keeps_its_source(nova):
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
-    job = {"session_id": "s1", "source": "SELECT 1;", "engine": "nova"}
-    assert await worker._nova_sql(job, {}, {"origin": "nova"}) == "SELECT 1"
+    job = {"session_id": "s1", "source": "SELECT 1;", "engine": "lakespace"}
+    assert await worker._lakespace_sql(job, {}, {"origin": "lakespace"}) == "SELECT 1"

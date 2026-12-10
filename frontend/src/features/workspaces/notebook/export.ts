@@ -83,7 +83,7 @@ export function taskName(fileName: string) {
 /**
  * A `CREATE TASK ... LANGUAGE PYTHON` statement that runs the notebook's code
  * cells in order: Python as written, SQL through lakespace (LakeSpace SQL
- * cells through the `nova` catalog), Markdown as comments. The person reviews
+ * cells through the `lakespace` catalog), Markdown as comments. The person reviews
  * it in a SQL file and runs it; a new task starts suspended.
  */
 export function notebookTaskSql(fileName: string, cells: NotebookCell[], packages: string[]) {
@@ -97,7 +97,7 @@ export function notebookTaskSql(fileName: string, cells: NotebookCell[], package
       lines.push(cell.source);
     } else {
       const query =
-        cell.engine === "nova"
+        cell.engine === "lakespace"
           ? `con.sql("SELECT * FROM mysql_query('lakespace', ?)", params=[${tripleQuoted(cell.source)}])`
           : `con.sql(${tripleQuoted(cell.source)})`;
       lines.push(cell.name ? `${cell.name} = ${query}` : `${query}.show()`);

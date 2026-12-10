@@ -22,7 +22,7 @@ from tests.benchmark.harness import ScriptedProvider, text_frame
 @pytest.mark.requires_gateway
 async def test_bound_published_view_trajectory_uses_consent_and_finishes(monkeypatch):
     definition = parse_ossie(
-        Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+        Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     ).as_dict()
     fingerprint = SemanticModelIR.from_ossie(definition).fingerprint
     active = {

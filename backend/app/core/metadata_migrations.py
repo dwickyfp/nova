@@ -47,7 +47,7 @@ class MigrationResult:
 async def _connect(config: MetadataPoolConfig) -> psycopg.AsyncConnection[dict[str, Any]]:
     conn = await psycopg.AsyncConnection.connect(
         config.dsn, autocommit=True, row_factory=dict_row, prepare_threshold=None,
-        application_name="nova-metadata-migrator",
+        application_name="lakespace-metadata-migrator",
         connect_timeout=max(1, int(config.acquire_timeout)),
         options=(
             f"-c statement_timeout={config.statement_timeout_ms} "
@@ -272,8 +272,8 @@ async def migrate(
                     # PostgreSQL forbids transaction control inside a DO block
                     # nested in our transaction, including dynamic COMMIT SQL.
                     await conn.execute(
-                        "DO $nova_schema_revision$ BEGIN\n" + migration.statement
-                        + "\nEND $nova_schema_revision$;", prepare=False,
+                        "DO $lakespace_schema_revision$ BEGIN\n" + migration.statement
+                        + "\nEND $lakespace_schema_revision$;", prepare=False,
                     )
                     await conn.execute(
                         "INSERT INTO lakespace_meta.schema_migrations "
@@ -331,8 +331,8 @@ async def revert(
                 if not state or state["schema_version"] != version or not state["maintenance"]:
                     raise MetadataSchemaMismatch()
                 await conn.execute(
-                    "DO $nova_schema_revision$ BEGIN\n" + reversal
-                    + "\nEND $nova_schema_revision$;", prepare=False,
+                    "DO $lakespace_schema_revision$ BEGIN\n" + reversal
+                    + "\nEND $lakespace_schema_revision$;", prepare=False,
                 )
                 await conn.execute(
                     "DELETE FROM lakespace_meta.schema_migrations WHERE version = %s", (version,),

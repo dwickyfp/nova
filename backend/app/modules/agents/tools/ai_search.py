@@ -127,7 +127,7 @@ class AISearchTool:
             ok=True,
             summary=f"{len(safe)} search result(s) from {name}",
             data={"index": name, "version": result["version"], "hits": safe},
-            evidence={"source": "nova_ai_search", "index": name, "version": result["version"]},
+            evidence={"source": "lakespace_ai_search", "index": name, "version": result["version"]},
             trace_detail={"index": name, "version": result["version"], "result_count": len(safe)},
         )
 

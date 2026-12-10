@@ -40,12 +40,12 @@ type Envelope = { run_id?: string; seq: number };
  * provider's reasoning summary (streams while the model call runs),
  * `narration` = what the model said before calling a tool.
  */
-export type ReasoningSource = "nova" | "model" | "narration";
+export type ReasoningSource = "lakespace" | "model" | "narration";
 
 /** The answer text was sent after its figures were checked (`adjusted`: some were removed). */
 export type TextVerification = "verified" | "adjusted";
 
-const SOURCES = new Set<ReasoningSource>(["nova", "model", "narration"]);
+const SOURCES = new Set<ReasoningSource>(["lakespace", "model", "narration"]);
 
 export type PartStartFields =
   | { type: "reasoning"; source: ReasoningSource; phase?: ThinkingPhase; text: string; planSteps?: number }
@@ -196,7 +196,7 @@ function partStart(data: Record<string, unknown>): PartStartFields | null {
       return typeof data.text === "string"
         ? {
             type,
-            source: SOURCES.has(data.source as ReasoningSource) ? (data.source as ReasoningSource) : "nova",
+            source: SOURCES.has(data.source as ReasoningSource) ? (data.source as ReasoningSource) : "lakespace",
             text: data.text,
             ...(typeof data.phase === "string" ? { phase: data.phase as ThinkingPhase } : {}),
             ...(typeof data.plan_steps === "number" ? { planSteps: data.plan_steps } : {}),

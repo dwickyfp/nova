@@ -7,7 +7,7 @@ per Semantic View its metrics are bound to:
 * every bound metric carries its official meaning where any Ossie reader looks:
   the approved definition as ``description``, the concept's aliases among
   ``synonyms``, and the concept in ``ai_context``;
-* the document's ``ai_context.nova_ontology`` holds the complete release the
+* the document's ``ai_context.lakespace_ontology`` holds the complete release the
   caller may see (domains, concepts, relations, bindings) with each record's
   revision, so LakeSpace can read it back without losing anything.
 
@@ -38,7 +38,7 @@ from app.modules.ontology.contracts import (
 from app.modules.ontology.service import OntologyService, ontology_service
 
 OSSIE_VERSION = "0.1.1"
-EXTENSION = "nova_ontology"
+EXTENSION = "lakespace_ontology"
 Kind = Literal["domain", "concept", "relation", "representation"]
 KINDS: dict[Kind, type[Domain | Concept | Relation | Representation]] = {
     "domain": Domain, "concept": Concept, "relation": Relation, "representation": Representation,
@@ -123,7 +123,7 @@ def _document(view: Any, concepts: dict[str, Concept], bindings: list[Representa
         metric["ai_context"] = {
             **(context if isinstance(context, dict) else
                {"instructions": context} if context else {}),
-            "nova_concept": {"id": concept.id, "revision": concept.revision,
+            "lakespace_concept": {"id": concept.id, "revision": concept.revision,
                              "label": concept.label, "kind": concept.kind.value},
         }
     context = document.get("ai_context")

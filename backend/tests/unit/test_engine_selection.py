@@ -108,7 +108,7 @@ def test_a_bad_gateway_configuration_is_never_cached(monkeypatch) -> None:
 
 
 def test_an_old_gateway_variable_refuses_to_start(monkeypatch) -> None:
-    """Rebrand R1 renamed NOVA_GATEWAY_* without a fallback, for either engine."""
+    """Rebrand R1 renamed LAKESPACE_GATEWAY_* without a fallback, for either engine."""
     old = "_".join(("NOVA", "GATEWAY", "LOCATION"))  # built, so the rename script leaves it
     monkeypatch.setenv(old, "grpc+tls://gateway:32010")
     for settings in (Settings.model_construct(), _lakespace()):

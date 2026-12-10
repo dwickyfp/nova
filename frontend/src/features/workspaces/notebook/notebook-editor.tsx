@@ -474,7 +474,7 @@ export function NotebookEditor({
         try {
           const ref = JSON.parse(table) as { database: string; schema: string; name: string };
           const qualified = [ref.database, ref.schema, ref.name].filter(Boolean).map(quoteIdentifier).join(".");
-          addCell("sql", index, `SELECT *\nFROM ${qualified}\nLIMIT 100`, "nova");
+          addCell("sql", index, `SELECT *\nFROM ${qualified}\nLIMIT 100`, "lakespace");
           toast.message("Preview query added", { description: "Run it to see the first rows; nothing is copied until you do" });
         } catch {
           toast.error("That item cannot be added to a notebook");
@@ -627,14 +627,14 @@ export function NotebookEditor({
   );
 
   // A table whose query reads only LakeSpace catalogs can become a Dataviz chart:
-  // the worker checked that LakeSpace runs it (``nova_sql``), and Dataviz confirms
+  // the worker checked that LakeSpace runs it (``lakespace_sql``), and Dataviz confirms
   // again before showing the button.
   const tableActions = useCallback(
     (cell: NotebookCell, output: Extract<CellOutput, { type: "table" }>) => {
       const run = runs[cell.id];
       if (
         cell.kind !== "sql" ||
-        !output.table.nova_sql ||
+        !output.table.lakespace_sql ||
         !run ||
         run.status !== "succeeded" ||
         stale.has(cell.id)

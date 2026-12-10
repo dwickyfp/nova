@@ -5,11 +5,11 @@ act: load rows into a LakeSpace, Postgres or Snowflake table, or put a file in a
 stage. The sandbox reaches only the MySQL proxy, so the kernel asks the worker
 that runs the cell:
 
-1. the kernel writes ``/tmp/nova/rpc/<id>.json`` (and the data file next to
-   it) and prints one marker line ``\\x1enova-rpc <id>\\x1e`` on stderr;
+1. the kernel writes ``/tmp/lakespace/rpc/<id>.json`` (and the data file next to
+   it) and prints one marker line ``\\x1elakespace-rpc <id>\\x1e`` on stderr;
 2. the worker, which reads the cell's output live, strips the marker, reads
    the request, does it as the runtime's user under their role, and writes
-   ``/tmp/nova/rpc/<id>.result.json`` back;
+   ``/tmp/lakespace/rpc/<id>.result.json`` back;
 3. the kernel, waiting for that file, returns or raises.
 
 A request names no identity: the worker always acts as the user bound to the
@@ -34,10 +34,14 @@ from app.modules.notebooks.runtime.provider import ProviderError, SandboxHandle,
 
 logger = logging.getLogger(__name__)
 
-RPC_DIR = "/tmp/nova/rpc"
-MARKER = re.compile(r"\x1enova-rpc ([0-9a-f]{32})\x1e\n?")
+RPC_DIR = "/tmp/lakespace/rpc"
+MARKER = re.compile(r"\x1elakespace-rpc ([0-9a-f]{32})\x1e\n?")
+_MARKER_WORD = "lakespace-rpc"
+#: A marker cut at the end of a chunk: any prefix of it, finished in the next chunk.
 _CUT_MARKER = re.compile(
-    r"\x1e(?:nova-rpc(?: [0-9a-f]{0,32})?|n(?:o(?:v(?:a(?:-(?:r(?:p)?)?)?)?)?)?)?$"
+    r"\x1e(?:lakespace-rpc(?: [0-9a-f]{0,32})?|"
+    + "|".join(re.escape(_MARKER_WORD[:n]) for n in range(len(_MARKER_WORD) - 1, 0, -1))
+    + r")?$"
 )
 #: Rows per statement when LakeSpace tables are written through SQL.
 INSERT_BATCH = 2000
@@ -150,7 +154,7 @@ async def _dispatch(
         columns = tuple(table.column_names)
         rows = [tuple(row.values()) for row in table.to_pylist()]
         if catalog == "default_catalog":
-            return await _write_nova(
+            return await _write_lakespace(
                 caller, (catalog, schema, name), columns, rows, mode=mode, keys=keys,
                 when_matched=when_matched, when_not_matched=when_not_matched,
             )
@@ -203,7 +207,7 @@ async def _run(caller: Caller, sql: str) -> Any:
     return last
 
 
-async def _write_nova(
+async def _write_lakespace(
     caller: Caller,
     target: tuple[str, str, str],
     columns: tuple[str, ...],
@@ -226,7 +230,7 @@ async def _write_nova(
     if mode not in {"append", "overwrite", "merge"}:
         raise RpcError("mode must be append, overwrite or merge")
     if mode == "merge":
-        return await _merge_nova(caller, name, columns, rows, keys, when_matched,
+        return await _merge_lakespace(caller, name, columns, rows, keys, when_matched,
                                  when_not_matched)
     if mode == "overwrite" and not rows:
         await _run(caller, f"TRUNCATE TABLE {name}")
@@ -241,7 +245,7 @@ async def _write_nova(
     return {"inserted": len(rows), "rows": len(rows)}
 
 
-async def _merge_nova(
+async def _merge_lakespace(
     caller: Caller,
     name: str,
     columns: tuple[str, ...],

@@ -57,7 +57,7 @@ SAVE_SUGGESTED = "save.suggested"
 
 #: The interactive-state slot of a message that holds its artifact log.
 LOG_CONTENT_ID = "artifacts"
-LOG_PROGRAM = hashlib.sha256(b"nova.studio.artifact-log.v1").hexdigest()
+LOG_PROGRAM = hashlib.sha256(b"lakespace.studio.artifact-log.v1").hexdigest()
 #: Later events one message may collect (edits and saves of all its charts).
 MAX_LOG = 200
 _CAS_ATTEMPTS = 3

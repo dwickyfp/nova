@@ -146,7 +146,7 @@ class AnalyzeDocumentsTool:
                    "columns": ["label", "documents", "share_pct"], "rows": rows},
             citations=[{"source_key": key, "label": label}
                        for label, key in examples.items() if key],
-            evidence={"source": "nova_ai_search", "index": index,
+            evidence={"source": "lakespace_ai_search", "index": index,
                       "version": result.get("version"), "documents": total},
             metadata={"evidence_kind": "document_analysis", "labels": labels},
         )

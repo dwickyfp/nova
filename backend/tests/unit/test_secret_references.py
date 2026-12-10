@@ -38,7 +38,7 @@ from app.storage.secrets import (
 ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE"
 SECRET_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 
-REF = "arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/s3-prod"
+REF = "arn:aws:secretsmanager:us-east-1:123456789012:secret:lakespace/s3-prod"
 
 
 class FakeProvider:

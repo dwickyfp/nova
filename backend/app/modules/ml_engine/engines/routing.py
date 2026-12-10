@@ -167,7 +167,7 @@ def optimize_routes(table: pa.Table, spec: MLExecutionSpec) -> TrainingOutput:
     progress.begin("evaluate")
     return TrainingOutput(
         bundle={"task": "route_optimization"},
-        engine="nova_routing",
+        engine="lakespace_routing",
         algorithm=(
             f"kmeans(k={clusters})+nearest_neighbour+2opt" if clusters
             else "nearest_neighbour+2opt"

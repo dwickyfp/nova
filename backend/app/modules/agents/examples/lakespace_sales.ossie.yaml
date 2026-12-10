@@ -1,5 +1,5 @@
 version: 0.1.1
-name: nova_sales
+name: lakespace_sales
 description: E-commerce sales model over the built-in NOVA_DEMO warehouse.
 ai_context:
   instructions: >-

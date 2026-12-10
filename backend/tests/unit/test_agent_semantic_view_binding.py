@@ -20,7 +20,7 @@ from tests.unit.agent_metadata_fakes import install_agent_store
 
 @pytest.fixture
 def definition() -> dict:
-    text = Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+    text = Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     return parse_ossie(text).as_dict()
 
 

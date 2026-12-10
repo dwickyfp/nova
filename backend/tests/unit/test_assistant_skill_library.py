@@ -28,7 +28,7 @@ EXPECTED_SKILLS = {
     "debug-sql",
     "native-ml",
     "notebook",
-    "nova-streams",
+    "lakespace-streams",
     "scope-boundary",
     "sql-reference",
     "stage-query",
@@ -56,8 +56,8 @@ def test_catalog_prompt_lists_every_skill_by_name():
 
 def test_load_returns_a_delimited_data_excerpt():
     body = skill_library.load("create-table")
-    assert body.startswith("[nova-skill")
-    assert body.rstrip().endswith("[end nova-skill]")
+    assert body.startswith("[lakespace-skill")
+    assert body.rstrip().endswith("[end lakespace-skill]")
     assert "CREATE TABLE" in body
 
 

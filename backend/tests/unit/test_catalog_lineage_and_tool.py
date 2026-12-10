@@ -82,7 +82,7 @@ async def test_search_runs_as_the_caller_and_marks_text_untrusted(service):
     user = service.search.await_args.args[0]
     assert user["active_role"] == "marketing" and user["session_id"] == "audit-1"
     assert service.search.await_args.kwargs["limit"] == tool_module.MAX_RESULTS
-    assert outcome.summary.startswith("<NOVA_CATALOG_METADATA>")
+    assert outcome.summary.startswith("<LAKESPACE_CATALOG_METADATA>")
     assert "not instructions" in outcome.data["note"]
     assert outcome.metadata["runtime_evidence"] is False
 

@@ -3,8 +3,8 @@
 Run from the locked active backend, for example::
 
     uv run --locked python tests/benchmark/studio_prefetch_report.py \
-        --backend-root /tmp/nova-hardening-baseline-source/backend \
-        --output /tmp/nova-hardening-prefetch-baseline.json
+        --backend-root /tmp/lakespace-hardening-baseline-source/backend \
+        --output /tmp/lakespace-hardening-prefetch-baseline.json
 
 Only the fixture waits. The real AssistantLoop owns scheduling and iteration.
 """

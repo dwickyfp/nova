@@ -25,14 +25,14 @@ from app.modules.intelligence.semantic_views import (
 
 def _definition() -> dict:
     return parse_ossie(
-        Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+        Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     ).as_dict()
 
 
 def _view(*, status: str = "ACTIVE", visibility: str = "PUBLIC") -> dict:
     return {
         "id": "view-1",
-        "name": "nova_sales",
+        "name": "lakespace_sales",
         "owner_name": "owner",
         "database_name": "NOVA_DEMO",
         "active_version": 1,
@@ -256,8 +256,8 @@ async def test_unsupported_private_draft_can_be_inspected_and_replaced(monkeypat
     source.side_effect = None
     source.return_value = True
     monkeypatch.setattr(service, "_insert_version", AsyncMock())
-    replacement = Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
-    replacement = replacement.replace("name: nova_sales", "name: legacy_legacymodelid", 1)
+    replacement = Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
+    replacement = replacement.replace("name: lakespace_sales", "name: legacy_legacymodelid", 1)
     await service.add_version(
         "view-1", SemanticViewVersionCreate(definition=replacement), _user("owner")
     )

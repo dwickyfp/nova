@@ -18,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY requirements.lock /opt/lakespace/requirements.lock
 RUN python -m pip install --require-hashes --no-deps -r /opt/lakespace/requirements.lock \
- && python -m ipykernel install --sys-prefix --name nova-python --display-name "Python (LakeSpace)"
+ && python -m ipykernel install --sys-prefix --name lakespace-python --display-name "Python (LakeSpace)"
 
 # Packages a notebook adds may not replace the runtime's own libraries (a user
 # DuckDB 1.x would shadow 2.0 at the next start and break the runtime): every
@@ -43,11 +43,11 @@ COPY lakespace /opt/lakespace/lib/lakespace
 COPY tests /opt/lakespace/tests
 COPY entrypoint.sh /opt/lakespace/entrypoint.sh
 
-RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin nova \
- && mkdir -p /workspace /tmp/nova \
- && chown -R nova:nova /workspace /tmp/nova \
+RUN useradd --create-home --uid 1000 --shell /usr/sbin/nologin lakespace \
+ && mkdir -p /workspace /tmp/lakespace \
+ && chown -R lakespace:lakespace /workspace /tmp/lakespace \
  && chmod -R a-w /opt/lakespace/lib /opt/lakespace/duckdb-extensions
 
-USER nova
+USER lakespace
 WORKDIR /workspace
 ENTRYPOINT ["/opt/lakespace/entrypoint.sh"]

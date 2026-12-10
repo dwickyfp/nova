@@ -293,7 +293,7 @@ class AutopilotService:
                 raise ValueError("unexpected_candidate_parameters")
             if "name" in candidate.parameters:
                 name = check_identifier(candidate.parameters["name"], field="materialized view")
-                if not name.startswith("nova_ap_"):
+                if not name.startswith("lakespace_ap_"):
                     raise ValueError("autopilot_owned_object_required")
         candidate = candidate.model_copy(
             update={"evidence_digest": await self.evidence_digest(candidate)}
@@ -1012,7 +1012,7 @@ class AutopilotService:
             resource_source = None
             resource_budget = None
             if candidate.kind == "RESOURCE_GROUP":
-                trial_group = "nova_ap_" + digest([candidate.id, job["id"]])[:24]
+                trial_group = "lakespace_ap_" + digest([candidate.id, job["id"]])[:24]
                 trial_candidate = candidate.model_copy(
                     update={
                         "owned_object": "sandbox-resource-group:" + trial_group,
@@ -1027,7 +1027,7 @@ class AutopilotService:
                     update={
                         "parameters": {
                             **candidate.parameters,
-                            "name": "nova_ap_" + digest([candidate.id, job["id"]])[:24],
+                            "name": "lakespace_ap_" + digest([candidate.id, job["id"]])[:24],
                         },
                     }
                 )
@@ -1465,7 +1465,7 @@ class AutopilotService:
 
         Everything runs in the sandbox session of the enrollment's execution
         principal and role. The family is replayed against the base tables,
-        then a ``nova_ap_*`` dynamic table over the same query is created,
+        then a ``lakespace_ap_*`` dynamic table over the same query is created,
         refreshed and, once published, read in place of the query. The
         comparison is of the rows as a set: a stored table has no order, and
         the owner's queries keep their own ``ORDER BY``. The dynamic table is
@@ -1477,7 +1477,7 @@ class AutopilotService:
 
         trial = candidate.model_copy(update={
             "targets": targets,
-            "parameters": {"name": "nova_ap_" + digest([candidate.id, job["id"]])[:24]},
+            "parameters": {"name": "lakespace_ap_" + digest([candidate.id, job["id"]])[:24]},
         })
         name = dynamic_tables.path(trial, sandbox.database)
         statements = dynamic_tables.trial(name, replay)

@@ -24,7 +24,7 @@ pytestmark = pytest.mark.metadata_pg
 
 async def test_rule_proposal_store_scopes_and_decision_race(runtime_registry):  # noqa: F811
     definition = parse_ossie(
-        Path("app/modules/agents/examples/nova_sales.ossie.yaml").read_text()
+        Path("app/modules/agents/examples/lakespace_sales.ossie.yaml").read_text()
     ).as_dict()
     # The store is under test; validating the candidate needs the gateway's
     # expression analysis, which the PG17 job does not run.

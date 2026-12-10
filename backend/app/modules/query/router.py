@@ -271,7 +271,7 @@ class QueryResponse(BaseModel):
     engine_ms: float | None = None
     #: Time from sending the statement to the last row, and the part of it
     #: spent reading rows; the rest of ``total_ms`` is LakeSpace's own work (parse,
-    #: bind, policy and rewrite), reported as ``nova_ms``.
+    #: bind, policy and rewrite), reported as ``lakespace_ms``.
     engine_roundtrip_ms: float | None = None
     fetch_ms: float | None = None
     #: The SQL type of each column (``BIGINT``, ``DECIMAL(18,2)``); empty when unknown.
@@ -280,7 +280,7 @@ class QueryResponse(BaseModel):
     # the editor follows it so the next run starts where the script left off.
     context_database: str | None = None
     context_schema: str | None = None
-    nova_ms: float | None = None
+    lakespace_ms: float | None = None
     #: The statement ended with ``\G``: show one record per block.
     vertical: bool = False
     #: The engine's record of the statement (``DESCRIBE QUERY``): rows scanned,
@@ -376,7 +376,7 @@ async def _statement_statistics(user: dict, results: list) -> dict[str, dict]:
     """
     from app.modules.monitoring import gateway
 
-    if not gateway.on_nova():
+    if not gateway.on_lakespace():
         return {}
     query_ids = [query_id for result in results for query_id in result.engine_query_ids[-1:]]
     if not query_ids:
@@ -508,7 +508,7 @@ async def _execute_statements(req: QueryRequest, sql: str, user: dict, native: b
                 truncated=result.truncated,
                 total_ms=result.total_ms,
                 engine_ms=result.engine_ms,
-                nova_ms=result.nova_ms,
+                lakespace_ms=result.lakespace_ms,
                 engine_roundtrip_ms=result.engine_roundtrip_ms,
                 fetch_ms=result.fetch_ms,
                 column_types=display_types(result.column_types),

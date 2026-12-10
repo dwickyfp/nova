@@ -266,7 +266,7 @@ export function PredictTab() {
           <Textarea
             id='batch-sql'
             rows={4}
-            placeholder='SELECT total_amount FROM NOVA_EXAMPLE.orders LIMIT 10'
+            placeholder='SELECT total_amount FROM LAKESPACE_EXAMPLE.orders LIMIT 10'
             value={batchSql}
             onChange={(e) => setBatchSql(e.target.value)}
             className='font-mono text-xs'

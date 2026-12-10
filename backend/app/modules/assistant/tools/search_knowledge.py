@@ -178,7 +178,7 @@ class SearchKnowledgeTool:
         )
         return ToolOutcome(
             ok=True,
-            summary="<NOVA_REFERENCE_DATA>\n"
+            summary="<LAKESPACE_REFERENCE_DATA>\n"
             + json.dumps(
                 {
                     "references": reference_passages(references),
@@ -191,7 +191,7 @@ class SearchKnowledgeTool:
                 },
                 ensure_ascii=False,
             )
-            + "\n</NOVA_REFERENCE_DATA>",
+            + "\n</LAKESPACE_REFERENCE_DATA>",
             metadata={"kind": "documentation", "sources": [r["source"] for r in references]},
         )
 
