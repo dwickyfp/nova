@@ -348,7 +348,9 @@ class SemanticViewService:
                                     + " LIMIT 1",
                                     username=user["username"],
                                     encrypted_password=user["encrypted_password"],
-                                    database=source.split(".")[-2],
+                                    # The source's database: ``db.table`` or
+                                    # ``db.schema.table`` (an Ossie source).
+                                    database=source.split(".")[0],
                                     role=user.get("active_role"),
                                     session_id=user.get("session_id"),
                                     security_context_version=int(
@@ -1438,13 +1440,24 @@ class SemanticViewService:
             imported.errors.append(Problem("", str(exc.detail)))
             return answer(imported, status="The semantic view was not created")
         view_id = str(created["id"])
-        report = await self.validate(view_id, 1, user)
+        # The view exists from here on: a check or publication that fails
+        # leaves it a draft, and the answer says so with the reason.
+        try:
+            report = await self.validate(view_id, 1, user)
+        except HTTPException as exc:
+            report = {"valid": False, "errors": [str(exc.detail)]}
         if not report.get("valid"):
             imported.warnings.extend(Problem("", str(e)) for e in report.get("errors") or [])
             return answer(imported, created=True, status=(
                 f"Semantic view {full_name} was created from Ossie YAML as a draft; its check "
                 "found problems, listed in the warnings"), view=created)
-        published = await self.publish(view_id, 1, user)
+        try:
+            published = await self.publish(view_id, 1, user)
+        except HTTPException as exc:
+            imported.warnings.append(Problem("", str(exc.detail)))
+            return answer(imported, created=True, status=(
+                f"Semantic view {full_name} was created from Ossie YAML as a draft and was not "
+                f"published: {exc.detail}"), view=created)
         return answer(imported, created=True, published=True, view=published, status=(
             f"Semantic view {full_name} was successfully created from Ossie YAML."))
 

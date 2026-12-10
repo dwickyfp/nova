@@ -45,6 +45,16 @@ To set every field, expression and key by hand, open the builder from
 directly. Its **Import a definition (advanced)** section saves an existing
 Ossie YAML or JSON definition as a draft.
 
+## Import and export Ossie YAML
+
+**Import Ossie YAML** on **Semantic Views** creates a published view from an
+Apache Ossie model: choose the **Database** and **Schema**, upload or paste
+the YAML, click **Validate**, then **Create**. Problems are listed with their
+place in the YAML. **Export Ossie YAML** in a view's header downloads the
+view as Ossie YAML. Your role needs **CREATE SEMANTIC VIEW** on the schema.
+See [Semantic views from Ossie YAML](/docs/sql/semantic-views-from-ossie-yaml)
+for the SQL procedures, the mapping and every error.
+
 ## Check and publish
 
 1. In **Versions**, click **Check** for the draft.
@@ -59,7 +69,8 @@ a definition passes validation.
 
 ## Read a view
 
-Open a view from **Semantic Views**. The tabs across the top are **Metrics**,
+Open a view from **Semantic Views**. The header has **Export Ossie YAML**,
+**Query** and **Edit**. The tabs across the top are **Metrics**,
 **Dimensions**, **Relationships**, **Definition**, **Versions**, **Overview**
 and **Try and improve**. The version picker at the end of the tab row chooses
 which version the page shows.

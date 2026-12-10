@@ -91,6 +91,14 @@ forms, and is the easier way to add a source.
 | `SHOW CONNECTIONS`, `DESCRIBE CONNECTION <name>` | Lists the connections your role may use, or shows one. |
 | `ALTER CONNECTION <name> SET ENDPOINT \| SECRET \| COMMENT = ...`, `DROP CONNECTION [IF EXISTS] <name>` | Changes or removes a connection. Needs its ownership. |
 
+## Semantic views
+
+| Statement | More |
+| --- | --- |
+| `CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_OSSIE_YAML('<database>.<schema>', $$<yaml>$$ [, TRUE])` | [Create a semantic view from Ossie YAML](/docs/sql/semantic-views-from-ossie-yaml) |
+| `CALL SYSTEM$READ_OSSIE_YAML_FROM_SEMANTIC_VIEW('<database>.<schema>.<view>')` | [Read a semantic view as Ossie YAML](/docs/sql/semantic-views-from-ossie-yaml) |
+| `GRANT CREATE SEMANTIC VIEW ON SCHEMA <database>.<schema> TO ROLE <role>` | [Before you start](/docs/sql/semantic-views-from-ossie-yaml#before-you-start) |
+
 ## Roles and access
 
 | Statement | More |
