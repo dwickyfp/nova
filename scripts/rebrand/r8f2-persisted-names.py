@@ -70,8 +70,12 @@ def files() -> list[Path]:
     ]
 
 
+#: The import contract's source column: StarRocks keeps that name until W5.
+SOURCE_COLUMN = '"name": "nova_execution_id"'
+
+
 def rename(line: str) -> str:
-    if "rebrand-" in line:
+    if "rebrand-" in line or SOURCE_COLUMN in line:
         return line
     for pattern, new in RULES:
         line = pattern.sub(new, line)
