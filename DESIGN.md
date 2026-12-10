@@ -12,7 +12,7 @@
 ## 0. LakeSpace
 
 LakeSpace adalah desain baru untuk seluruh frontend: Console (LakeSpace),
-Studio (LakeStudio) dan asisten (Astro, sebelumnya Neva). Desainnya digambar di
+Studio (LakeStudio) dan asisten (Astro, sebelumnya Neva). Desainnya digambar di <!-- rebrand-r8: keep -->
 FigCraft dari kode generator, jadi nilainya pasti, bukan perkiraan dari gambar.
 
 ### 0.1 Di mana desainnya
@@ -65,14 +65,14 @@ Cutover adalah **satu perubahan**, bukan tema paralel:
 
 1. Nilai `tokens.css` masuk ke `theme.css`. Nama variabel yang sudah dipakai
    komponen tetap, nilainya diarahkan ke token LakeSpace (bagian 2.1).
-2. Prinsip, token, permukaan dan tipografi Nova diganti isi LakeSpace dalam
+2. Prinsip, token, permukaan dan tipografi Nova diganti isi LakeSpace dalam <!-- rebrand-r8: keep -->
    perubahan yang sama. Gate A1 sampai A3 dipertahankan dan A4 ditambahkan.
 3. Halaman dicocokkan ke layar desainnya lewat ID (`02h`, `D12b`, `P5`), dalam
    light dan dark, plus keadaan terbuka di `STATES.md`, per tahap di
    [rencana implementasi](docs/design/lakespace/IMPLEMENTATION_PLAN.md).
 
 **Nama produk (keputusan pemilik, 2026-12-01).** Di UI produk bernama
-**LakeSpace**, Studio menjadi **LakeStudio** dan asisten Neva menjadi
+**LakeSpace**, Studio menjadi **LakeStudio** dan asisten Neva menjadi <!-- rebrand-r8: keep -->
 **Astro**. Item navigasi ke LakeStudio tetap berlabel "Studio" seperti di
 frame; nama aplikasi di judul, wordmark dan docs adalah LakeStudio. Sejak
 keputusan owner 4 Desember 2026, rename juga mencakup kode, paket, env var,
@@ -297,7 +297,7 @@ adalah keputusan terpisah setelah token terbukti cukup.
 **Lingkup efektifnya, supaya tidak salah dibaca.** A1 (`semantic-tokens-features`)
 hanya berjalan di `src/features/**` — kelas palet mentah di `components/ui/**`
 atau `src/lib/**` **tidak** dilaporkan A1. Yang berlaku di seluruh `src/**` adalah
-A2 dan A3: aturan `nova/semantic-tokens` memasang `HEX_PATTERN` +
+A2 dan A3: aturan `lakespace/semantic-tokens` memasang `HEX_PATTERN` +
 `STORAGE_VENDOR_PATTERN` tanpa batas direktori, jadi hex dan nama vendor storage
 tetap dilarang di `components/ui/**` sekalipun A1 tidak menyentuhnya.
 
@@ -365,7 +365,7 @@ maupun komentar yang dirender.
 
 ### A4. Skala tipe LakeSpace di seluruh `src/**`
 
-Aturan `nova/type-scale` menolak kelas yang melanggar RULES.md §1–3 di semua
+Aturan `lakespace/type-scale` menolak kelas yang melanggar RULES.md §1–3 di semua
 berkas `src/**`, dengan prefix varian apa pun:
 
 - bobot di atas Medium: `font-semibold`, `font-bold`, `font-extrabold`, `font-black`;
@@ -404,10 +404,9 @@ cd frontend
 pnpm lint
 ```
 
-Pelanggaran baru muncul sebagai `error` dengan nama aturan `nova/semantic-tokens`,
-`nova/semantic-tokens-features` atau `nova/type-scale`, dan pesannya menyebut
-pasal di dokumen ini. (Prefix `nova/` adalah nama plugin di kode, bukan nama
-produk.)
+Pelanggaran baru muncul sebagai `error` dengan nama aturan `lakespace/semantic-tokens`,
+`lakespace/semantic-tokens-features` atau `lakespace/type-scale`, dan pesannya menyebut
+pasal di dokumen ini. (Prefix `lakespace/` adalah nama plugin di kode.)
 
 #### Nilai yang dirakit dari literal
 

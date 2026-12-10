@@ -32824,10 +32824,10 @@
         }
       ]
     },
-    "backend/tests/unit/test_nova118_batch_predict_as_caller.py": {
+    "backend/tests/unit/test_batch_predict_as_caller.py": {
       "references": {
         "CONFIG_STAGES": [
-          "backend/tests/unit/test_nova118_batch_predict_as_caller.py:22"
+          "backend/tests/unit/test_batch_predict_as_caller.py:22"
         ]
       },
       "system_calls": []
