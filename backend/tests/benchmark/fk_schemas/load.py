@@ -1,6 +1,6 @@
 """Load public SQLite databases with declared foreign keys, as answer keys for join discovery.
 
-Each SQLite file becomes one StarRocks database ``NOVA_FK_<NAME>``. Its declared
+Each SQLite file becomes one StarRocks database ``LAKESPACE_FK_<NAME>``. Its declared
 single-column foreign keys, read with ``PRAGMA foreign_key_list``, are the joins a
 discovery run must find; composite keys are left out. The loader follows the
 pre-registered protocol (docs/testing/supernova/join-precision-protocol.md):
@@ -117,7 +117,7 @@ def _literal(value) -> str:
 
 
 async def load(name: str, path: Path, connection) -> list[tuple[str, str]]:
-    database = "NOVA_FK_" + identifier(name).upper()
+    database = "LAKESPACE_FK_" + identifier(name).upper()
     tables, keys = read_schema(path)
     source = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     async with connection.cursor() as cursor:

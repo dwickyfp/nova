@@ -133,7 +133,7 @@ def run(monkeypatch):
 
 
 @starrocks_path
-def test_on_nova_the_statement_carries_its_engine_record_read_as_the_caller(run):
+def test_on_lakespace_the_statement_carries_its_engine_record_read_as_the_caller(run):
     gateway = FakeGateway()
     body = run(engine=gateway)[0]
     assert body["success"] is True

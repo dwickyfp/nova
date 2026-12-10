@@ -41,7 +41,7 @@ SR_PORT = _EXPLICIT_PORT or shared_stack_host_port("LAKESPACE_TEST_FE_MYSQL_PORT
 SR_USER = os.getenv("LAKESPACE_ORCH_SR_USER", "root")
 SR_PASSWORD = os.getenv("LAKESPACE_ORCH_SR_PASSWORD") or root_password()
 
-DB = "nova_inverted_probe"
+DB = "lakespace_inverted_probe"
 TABLE = "articles"
 
 pytestmark = pytest.mark.engine

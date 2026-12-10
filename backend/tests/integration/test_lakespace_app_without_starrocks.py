@@ -24,9 +24,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.metadata_db import MetadataDatabase
 from app.core.metadata_runtime import install_metadata_db
-from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
-from tests.integration.test_metadata_nova_users import VERSION, store  # noqa: F401
-from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
+from tests.integration.test_lakespace_gateway_e2e import (  # noqa: F401
     audited,
     gateway,
     gateway_audit,
@@ -35,6 +33,8 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
     nova,
     session_key,
 )
+from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_lakespace_users import VERSION, store  # noqa: F401
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
 

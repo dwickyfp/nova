@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(
 async def test_index_build_query_rebuild_and_activation(monkeypatch):
     suffix = uuid4().hex[:12]
     name = f"search_test_{suffix}"
-    source = f"NOVA_SYSTEM.NOVA_SEARCH_TEST_{suffix}"
+    source = f"NOVA_SYSTEM.LAKESPACE_SEARCH_TEST_{suffix}"
     user = {
         "username": settings.STARROCKS_ROOT_USER,
         "encrypted_password": encrypt_password(settings.STARROCKS_ROOT_PASSWORD),
@@ -192,7 +192,7 @@ async def test_index_build_query_rebuild_and_activation(monkeypatch):
 async def test_background_poller_reconciles_source_without_manual_trigger():
     suffix = uuid4().hex[:12]
     name = f"search_auto_{suffix}"
-    source = f"NOVA_SYSTEM.NOVA_SEARCH_AUTO_{suffix}"
+    source = f"NOVA_SYSTEM.LAKESPACE_SEARCH_AUTO_{suffix}"
     user = {
         "username": settings.STARROCKS_ROOT_USER,
         "encrypted_password": encrypt_password(settings.STARROCKS_ROOT_PASSWORD),

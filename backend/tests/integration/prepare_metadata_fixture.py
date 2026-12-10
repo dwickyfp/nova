@@ -110,7 +110,7 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
             "lakespace-metadata-db": {
                 "image": PG_IMAGE,
                 "environment": {
-                    "POSTGRES_USER": "nova_fixture_owner",
+                    "POSTGRES_USER": "lakespace_fixture_owner",
                     "POSTGRES_PASSWORD": password,
                     "POSTGRES_DB": "lakespace_control",
                     "POSTGRES_INITDB_ARGS": "--data-checksums",
@@ -133,7 +133,10 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
                     f"{directory}/server.crt:/certs/server.crt:ro",
                 ],
                 "healthcheck": {
-                    "test": ["CMD-SHELL", "pg_isready -U nova_fixture_owner -d lakespace_control"],
+                    "test": [
+                        "CMD-SHELL",
+                        "pg_isready -U lakespace_fixture_owner -d lakespace_control",
+                    ],
                     "interval": "2s",
                     "timeout": "3s",
                     "retries": 30,
@@ -149,7 +152,7 @@ def prepare(directory: Path, *, port: int = 55432) -> None:
         host="localhost",
         port=str(port),
         dbname="lakespace_control",
-        user="nova_fixture_owner",
+        user="lakespace_fixture_owner",
         password=password,
         sslmode="verify-full",
         sslrootcert=str(directory / "ca.crt"),

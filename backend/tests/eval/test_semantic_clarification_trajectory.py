@@ -147,7 +147,7 @@ async def _studio_refusal(monkeypatch, final_text):
 
 async def test_a_request_outside_the_catalog_ends_as_out_of_scope_not_a_failure(monkeypatch):
     joined, execute = await _studio_refusal(
-        monkeypatch, "Password tidak tersedia di Semantic View `nova_bench_v2`.",
+        monkeypatch, "Password tidak tersedia di Semantic View `lakespace_bench_v2`.",
     )
     assert '"finish_reason":"out_of_scope"' in joined
     assert "required_capability_incomplete" not in joined

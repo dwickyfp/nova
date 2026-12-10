@@ -30,7 +30,7 @@ async def load(directory: Path, *, database: str, sandbox: str, scale: str) -> d
         raise ValueError("The fixture and sandbox databases must differ")
     manifest = generate(directory, SCALES[scale])
     await db.init_system_pool()
-    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
     role = "autopilot_fixture_admin"
     try:
         # Fixture provisioning is the only system-principal operation. All

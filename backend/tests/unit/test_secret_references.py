@@ -357,7 +357,7 @@ class TestRedactionOfResolvedSecret:
         body = SanitizingJSONResponse(payload).render(payload).decode()
         assert f"{self.PLACEHOLDER}_LEAK" not in body
 
-    def test_nova_exception_handler_redacts_resolved_secret(self):
+    def test_lakespace_exception_handler_redacts_resolved_secret(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 

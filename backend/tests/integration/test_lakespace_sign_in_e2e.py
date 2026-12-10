@@ -20,9 +20,7 @@ from app.modules.access_control.security_context import SecurityContext
 from app.modules.auth import service as service_module
 from app.modules.auth.exceptions import InvalidCredentialsError
 from app.modules.auth.service import AuthService
-from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
-from tests.integration.test_metadata_nova_users import store  # noqa: F401
-from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
+from tests.integration.test_lakespace_gateway_e2e import (  # noqa: F401
     _run,
     audited,
     gateway,
@@ -32,6 +30,8 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
     nova,
     session_key,
 )
+from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_lakespace_users import store  # noqa: F401
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
 

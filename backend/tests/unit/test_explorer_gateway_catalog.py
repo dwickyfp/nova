@@ -4,7 +4,7 @@ On the gateway engine every catalog question is answered by one Flight SQL
 ``GetTables`` listing on the caller's gateway session, which the gateway
 scopes to the session's role. Nothing is read on a service connection. The
 gateway is replaced at the Engine Port; the real one runs in
-``tests/integration/test_nova_gateway_e2e.py``.
+``tests/integration/test_lakespace_gateway_e2e.py``.
 """
 
 from __future__ import annotations

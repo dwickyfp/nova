@@ -291,7 +291,7 @@ async def test_partial_existing_role_is_not_adopted(environment):
 
 
 async def test_existing_schema_is_not_adopted(environment):
-    await environment.admin.execute("CREATE SCHEMA nova_fixture_existing")
+    await environment.admin.execute("CREATE SCHEMA lakespace_fixture_existing")
     try:
         with pytest.raises(MetadataSchemaMismatch):
             await environment.bootstrap()
@@ -300,7 +300,7 @@ async def test_existing_schema_is_not_adopted(environment):
         )
         assert (await cursor.fetchone())["count"] == 0
     finally:
-        await environment.admin.execute("DROP SCHEMA nova_fixture_existing")
+        await environment.admin.execute("DROP SCHEMA lakespace_fixture_existing")
 
 
 async def test_ordinary_cli_verifies_without_secret_output(environment):

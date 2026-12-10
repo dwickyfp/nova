@@ -174,7 +174,7 @@ async def test_two_workers_on_one_pipe_have_one_winner(pipes):
             await conn.execute(
                 "INSERT INTO lakespace_meta.pipe_batches "
                 "(pipe_id,label,file_count,total_bytes,claim_generation) "
-                "VALUES (%s,'nova_pipe_stale',1,10,1)", (row["id"],),
+                "VALUES (%s,'lakespace_pipe_stale',1,10,1)", (row["id"],),
             )
     assert await pipes.inspect(
         "SELECT count(*) AS n FROM lakespace_meta.pipe_files WHERE pipe_id=%s", (row["id"],),

@@ -228,7 +228,7 @@ async def test_bound_parameters_are_refused_until_prepared_statements(server, se
     assert server.statements == []
 
 
-async def test_a_gateway_error_keeps_its_nova_code_and_sqlstate(session) -> None:
+async def test_a_gateway_error_keeps_its_lakespace_code_and_sqlstate(session) -> None:
     with pytest.raises(StarRocksError) as failed:
         await session.execute("SELECT * FROM missing", role="ANALYST")
     assert failed.value.message == (

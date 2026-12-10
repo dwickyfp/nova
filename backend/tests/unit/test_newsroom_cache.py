@@ -144,7 +144,7 @@ async def test_a_new_session_or_role_switch_proves_again(room):
 
 
 @pytest.mark.requires_gateway
-async def test_an_access_change_through_nova_retires_every_proof_at_once(room):
+async def test_an_access_change_through_lakespace_retires_every_proof_at_once(room):
     assert await subjects(room, "news_manager") == [BANDUNG]
     room.warehouse.principals["news_manager"].scopes = {"city": {"Jakarta"}}
     # Without the signal the recent proof would still be used.
@@ -173,7 +173,7 @@ async def test_no_proof_is_kept_while_an_access_change_is_still_reaching_the_eng
 
 
 @pytest.mark.requires_gateway
-async def test_a_change_outside_nova_is_bounded_by_the_cache_lifetime(room, monkeypatch):
+async def test_a_change_outside_lakespace_is_bounded_by_the_cache_lifetime(room, monkeypatch):
     assert await subjects(room, "news_manager") == [BANDUNG]
     room.warehouse.principals["news_manager"].scopes = {"city": {"Jakarta"}}
 
@@ -293,7 +293,7 @@ async def test_the_refresher_renews_a_stale_proof_so_reads_stay_free(room, sessi
 
 
 @pytest.mark.requires_gateway
-async def test_the_refresher_picks_up_an_access_change_made_outside_nova(room, sessions):
+async def test_the_refresher_picks_up_an_access_change_made_outside_lakespace(room, sessions):
     assert await subjects(room, "news_manager") == [BANDUNG]
     room.warehouse.principals["news_manager"].scopes = {"city": {"Jakarta"}}
     room.clock.advance(newsroom_cache.settings.NEWS_PROOF_REFRESH_SECONDS + 1)

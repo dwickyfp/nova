@@ -54,9 +54,9 @@ class _Cursor:
 
     async def fetchone(self):
         if "CURRENT_USER" in self.last:
-            return {"nova_effective_user": self.confirmed_user}
+            return {"lakespace_effective_user": self.confirmed_user}
         if "CURRENT_ROLE" in self.last:
-            return {"nova_active_role": self.current_role}
+            return {"lakespace_active_role": self.current_role}
         if "nova_when" in self.last:
             return {"nova_when": 1}
         return None
@@ -129,7 +129,7 @@ async def test_the_worker_hands_the_engine_the_owner_role_and_task_work(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_an_owner_connection_without_role_and_work_is_refused_on_nova(monkeypatch):
+async def test_an_owner_connection_without_role_and_work_is_refused_on_lakespace(monkeypatch):
     from app.modules.task_orchestration import execution
     from app.sql_frontend.engine.port import ServicePrincipalRefused
 

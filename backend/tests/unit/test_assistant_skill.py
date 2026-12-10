@@ -197,7 +197,7 @@ def test_accountadmin_grants_are_distinct_from_protected_operations():
     assert "Native StarRocks grants do not satisfy Verify Access gaps" in primer
 
 
-def test_seed_prompt_bounds_the_assistant_to_nova_scope():
+def test_seed_prompt_bounds_the_assistant_to_lakespace_scope():
     """Off-topic questions (e.g. "siapa jokowi?") must be declined, not answered.
 
     The boundary is a standing instruction, not advisory: the seed must scope

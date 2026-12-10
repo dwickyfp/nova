@@ -164,7 +164,7 @@ jobs:
               tests/integration/test_metadata_intelligence_views_port.py
               tests/integration/test_metadata_lakespace_users_admin.py
               tests/integration/test_metadata_model_aliases.py
-              tests/integration/test_metadata_nova_users.py
+              tests/integration/test_metadata_lakespace_users.py
               tests/integration/test_metadata_operations_monitoring.py
               tests/integration/test_metadata_policy_data_policies.py
               tests/integration/test_metadata_policy_engine_login.py
@@ -490,7 +490,7 @@ jobs:
         env:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           LAKESPACE_INSPECT_TEST_CATALOG: ${{ github.workspace }}/engine/catalog-stack
-        run: uv run --locked pytest tests/integration/test_nova_dataset_inspection.py tests/integration/test_nova_worksheet_stack.py tests/integration/test_nova_functions_stack.py tests/integration/test_nova_monitoring_stack.py tests/integration/test_intelligence_gateway_stack.py tests/integration/test_streams_gateway_stack.py tests/integration/test_stage_get_stack.py tests/integration/test_stage_put_stack.py tests/integration/test_task_graphs_stack.py tests/integration/test_docs_examples_stack.py -m gateway -v -rs
+        run: uv run --locked pytest tests/integration/test_lakespace_dataset_inspection.py tests/integration/test_lakespace_worksheet_stack.py tests/integration/test_lakespace_functions_stack.py tests/integration/test_lakespace_monitoring_stack.py tests/integration/test_intelligence_gateway_stack.py tests/integration/test_streams_gateway_stack.py tests/integration/test_stage_get_stack.py tests/integration/test_stage_put_stack.py tests/integration/test_task_graphs_stack.py tests/integration/test_docs_examples_stack.py -m gateway -v -rs
 
       - name: MySQL client disconnect rollback through Flight SQL
         working-directory: backend
@@ -831,7 +831,7 @@ jobs:
           LAKESPACE_GATEWAY_BIN: ${{ github.workspace }}/engine/target/debug/lakespace-gateway
           # Each test's gateway log: timestamped audit records, no secrets.
           LAKESPACE_GATEWAY_LOG_DIR: ${{ runner.temp }}/gateway-logs
-        run: uv run pytest tests/integration/test_nova_gateway_e2e.py -m gateway -v -rs
+        run: uv run pytest tests/integration/test_lakespace_gateway_e2e.py -m gateway -v -rs
 
       # Unit tests whose logic needs the gateway's SQL analysis: a session
       # gateway (tests/unit/gateway_syntax.py) answers syntax.analyze_*. The
@@ -873,8 +873,8 @@ jobs:
         run: |
           LAKESPACE_TEST_METADATA_ADMIN_DSN=$(jq -r .admin_dsn "$RUNNER_TEMP/lakespace-metadata-pg/connection.json")
           export LAKESPACE_TEST_METADATA_ADMIN_DSN LAKESPACE_TEST_METADATA_DISPOSABLE=acknowledged
-          uv run pytest tests/integration/test_nova_sign_in_e2e.py \
-            tests/integration/test_nova_app_without_starrocks.py \
+          uv run pytest tests/integration/test_lakespace_sign_in_e2e.py \
+            tests/integration/test_lakespace_app_without_starrocks.py \
             -m "gateway and metadata_pg" -v -rs
 
       # Connector/J, keyed on its pinned version and hash, so the proxy test

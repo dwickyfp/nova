@@ -108,10 +108,10 @@ async def rbac_users(request):
     await _ensure_audit_log()
 
     suffix = uuid4().hex[:8]
-    priv_user = f"nova_priv_{suffix}"
-    low_user = f"nova_low_{suffix}"
-    role_name = f"nova_priv_role_{suffix}"
-    db_name = f"nova_rbac_db_{suffix}"
+    priv_user = f"lakespace_priv_{suffix}"
+    low_user = f"lakespace_low_{suffix}"
+    role_name = f"lakespace_priv_role_{suffix}"
+    db_name = f"lakespace_rbac_db_{suffix}"
     task_name = f"etl_priv_{suffix}"
 
     await _admin_execute(

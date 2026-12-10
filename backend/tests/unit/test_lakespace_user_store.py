@@ -1,7 +1,7 @@
 """LakeSpace's user store without PostgreSQL: the Argon2id policy and its cost,
 the folded active role a sign-in opens, the identity assertion it signs, and
 the sign-in flow's transactions, outcomes and audit. The store itself runs on
-PG17 in tests/integration/test_metadata_nova_users.py."""
+PG17 in tests/integration/test_metadata_lakespace_users.py."""
 
 from __future__ import annotations
 

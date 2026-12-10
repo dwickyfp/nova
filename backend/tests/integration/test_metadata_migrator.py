@@ -61,7 +61,7 @@ async def migration_environment(tmp_path):
     if conninfo_to_dict(dsn).get("dbname") != "lakespace_control":
         pytest.fail("PG migration fixture must select lakespace_control")
     marker = str(uuid4())
-    app_role = "nova_fixture_" + uuid4().hex[:12]
+    app_role = "lakespace_fixture_" + uuid4().hex[:12]
     password = secrets.token_urlsafe(30)
     created = False
     async with await psycopg.AsyncConnection.connect(

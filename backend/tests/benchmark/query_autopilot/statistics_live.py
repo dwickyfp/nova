@@ -30,7 +30,7 @@ async def statistics_case(database: str) -> dict:
     phases = {}
     durations = {"before": [], "after": []}
     async with db.user_conn(
-        "nova_admin", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+        "nova_admin", os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
     ) as conn:
 
         async def execute(sql, *, confirmed=False):

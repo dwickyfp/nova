@@ -607,7 +607,7 @@ def feature_view(name="spend", entity_id="entity-1"):
 async def built_view(iq, name="spend", entity_id="entity-1"):
     async with iq.transaction() as (repo, _):
         await repo.create_feature_view(feature_view(name, entity_id),
-                                       relation_name=f"_NOVA_FEATURES.fv_{name}_1")
+                                       relation_name=f"_LAKESPACE_FEATURES.fv_{name}_1")
         assert await repo.finish_feature_view_version(name, 1, row_count=12) is True
         return await repo.activate_feature_view(name, 1, expected_revision=1)
 
@@ -667,7 +667,7 @@ async def test_a_sourceless_entity_needs_an_owner_role_and_keeps_its_keys(iq):
                                "WHERE id='entity-w'")
     async with iq.transaction() as (repo, _):
         await repo.create_feature_view(feature_view("stock", "entity-w"),
-                                       relation_name="_NOVA_FEATURES.fv_stock_1")
+                                       relation_name="_LAKESPACE_FEATURES.fv_stock_1")
     async with iq.transaction(read_only=True) as (repo, _):
         assert await repo.entity_sources("entity-w") == ["shop.orders"]
         assert await repo.entity_sources("entity-1") == []
@@ -683,7 +683,7 @@ async def test_feature_view_versions_are_allocated_once_and_built_before_serving
         async with iq.transaction() as (repo, _):
             await ready.wait()
             return await repo.add_feature_view_version(
-                "spend", "_NOVA_FEATURES.fv_spend_2", feature_view(), expected_latest=1)
+                "spend", "_LAKESPACE_FEATURES.fv_spend_2", feature_view(), expected_latest=1)
 
     results = await asyncio.gather(refresh(), refresh(), return_exceptions=True)
     assert sum(isinstance(r, dict) for r in results) == 1
@@ -713,7 +713,7 @@ async def test_a_pinned_feature_view_cannot_be_dropped(iq):
     await built_view(iq, "other_entity", entity_id="entity-9")
     async with iq.transaction() as (repo, _):
         await repo.create_feature_view(feature_view("pending"),
-                                       relation_name="_NOVA_FEATURES.fv_pending_1")
+                                       relation_name="_LAKESPACE_FEATURES.fv_pending_1")
     for members in ([{"view_name": "pending", "version": 1}],
                     [{"view_name": "other_entity", "version": 1}],
                     [{"view_name": "spend", "version": 7}]):
@@ -966,7 +966,7 @@ async def test_feature_import_is_maintenance_only(iq):
 async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
     async with iq.transaction(role="ML_ENG") as (repo, _):
         await repo.create_feature_view({**feature_view(), "schedule": {"every_minutes": 15}},
-                                       relation_name="_NOVA_FEATURES.fv_spend_1")
+                                       relation_name="_LAKESPACE_FEATURES.fv_spend_1")
         assert await repo.finish_feature_view_version(
             "spend", 1, row_count=12, column_stats={"spend_total": {"type": "DOUBLE",
                                                                     "nulls": 0.0}}) is True
@@ -1001,10 +1001,10 @@ async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
     # The maintenance worker allocates only scheduled runs and records their outcome.
     with pytest.raises((MetadataPermissionDenied, MetadataIntegrityViolation)):
         async with iq.transaction("maintenance") as (repo, _):
-            await repo.add_feature_view_version("spend", "_NOVA_FEATURES.fv_spend_2",
+            await repo.add_feature_view_version("spend", "_LAKESPACE_FEATURES.fv_spend_2",
                                                 feature_view(), expected_latest=1)
     async with iq.transaction("maintenance") as (repo, _):
-        run = await repo.add_feature_view_version("spend", "_NOVA_FEATURES.fv_spend_2",
+        run = await repo.add_feature_view_version("spend", "_LAKESPACE_FEATURES.fv_spend_2",
                                                   feature_view(), expected_latest=1,
                                                   trigger="schedule")
         assert run["run_trigger"] == "schedule"
@@ -1029,10 +1029,10 @@ async def test_feature_runs_record_owner_schedule_trigger_and_outcome(iq):
         async with iq.transaction() as (_, conn):
             await conn.execute("INSERT INTO lakespace_meta.config_feature_view_versions (view_name,"
                                "version,relation_name,definition,status,error) VALUES "
-                               "('spend',3,'_NOVA_FEATURES.fv_spend_3','{}','BUILDING','x')")
+                               "('spend',3,'_LAKESPACE_FEATURES.fv_spend_3','{}','BUILDING','x')")
     # A successful scheduled run is served at once by the maintenance worker.
     async with iq.transaction("maintenance") as (repo, _):
-        await repo.add_feature_view_version("spend", "_NOVA_FEATURES.fv_spend_3",
+        await repo.add_feature_view_version("spend", "_LAKESPACE_FEATURES.fv_spend_3",
                                             feature_view(), expected_latest=2,
                                             trigger="schedule")
         assert await repo.finish_feature_view_version(

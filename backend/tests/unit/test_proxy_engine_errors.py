@@ -99,7 +99,7 @@ def test_a_multiline_message_stays_on_one_line() -> None:
     assert b"\n" not in payload and b"bad token" in payload
 
 
-def test_old_nova_codes_have_no_alias() -> None:
+def test_old_lakespace_codes_have_no_alias() -> None:
     """Rebrand R1 renamed the codes before they went live, without aliases."""
     assert not any(code.startswith("NOVA_") for code in LAKESPACE_ERRNO)
     old = "_".join(("NOVA", "SYNTAX_ERROR"))  # built, so the rename script leaves it

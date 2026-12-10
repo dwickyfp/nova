@@ -33,7 +33,7 @@ from tests.integration.test_metadata_policy_roles import ADMIN, store  # noqa: F
 
 from . import policy_store_seed as seed
 from .test_access_control_policy_store_stack import _until
-from .test_nova_gateway_e2e import KEY, running_gateway
+from .test_lakespace_gateway_e2e import KEY, running_gateway
 from .test_users_lakespace_privileges_stack import _config
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]

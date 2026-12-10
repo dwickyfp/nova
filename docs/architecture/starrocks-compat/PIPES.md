@@ -102,7 +102,7 @@ never contain them.
 
 ## Acceptance checks
 
-- Unit: `tests/unit/test_nova_pipes.py` (statement forms, native refusal, validation,
+- Unit: `tests/unit/test_lakespace_pipes.py` (statement forms, native refusal, validation,
   batching, labels, duplicate labels, lost outcome, split on bad file, revoked
   access, lease, credential absence, replaced file versions, cancelled labels) and
   `tests/unit/test_pipes.py` (the HTTP Pipe API over LakeSpace pipes).

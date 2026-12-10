@@ -195,7 +195,7 @@ async def test_studio_raw_sql_denied_before_engine_even_for_admin(monkeypatch, s
 def test_scope_names_dimensions_shared_across_facts():
     from tests.benchmark.studio_accuracy.model import bench_model
 
-    models = [{"semantic_model_id": "nova_bench", "name": "nova_bench",
+    models = [{"semantic_model_id": "lakespace_bench", "name": "lakespace_bench",
                "_scoped_ir": bench_model()}]
     scope = DescribeAgentTool(ToolRegistry(), name="Bench").planning_scope(
         LoopContext("reader", authorized_semantic_models=models)

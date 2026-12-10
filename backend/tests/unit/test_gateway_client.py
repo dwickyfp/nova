@@ -300,7 +300,7 @@ def test_a_refused_assertion_never_opens_a_session(server, client) -> None:
     assert not server.sessions
 
 
-def test_a_nova_error_keeps_its_code_sqlstate_and_query_id(server, client) -> None:
+def test_a_lakespace_error_keeps_its_code_sqlstate_and_query_id(server, client) -> None:
     session = client.open_session(server.accepted_assertion)
     with pytest.raises(GatewayFailure) as failed:
         session.query("SELEC 1")
@@ -314,7 +314,7 @@ def test_a_nova_error_keeps_its_code_sqlstate_and_query_id(server, client) -> No
     assert error.hint == "did you mean café?"  # read from lakespace-hint-bin, UTF-8
 
 
-def test_a_status_without_nova_fields_is_still_a_gateway_failure(server, client) -> None:
+def test_a_status_without_lakespace_fields_is_still_a_gateway_failure(server, client) -> None:
     session = client.open_session(server.accepted_assertion)
     with pytest.raises(GatewayFailure) as failed:
         session.query("SHOW TABLES")

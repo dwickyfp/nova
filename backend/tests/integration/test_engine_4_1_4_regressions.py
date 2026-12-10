@@ -148,7 +148,7 @@ class TestCtasPreservesVarcharLength:
     """StarRocks #73498: an explicit ``VARCHAR(N)`` in CTAS survives 4.1.4."""
 
     async def test_ctas_keeps_declared_varchar_length(self, engine):
-        table = "nova_ctas_varchar_len_probe"
+        table = "lakespace_ctas_varchar_len_probe"
         await _execute(f"DROP TABLE IF EXISTS NOVA_SYSTEM.{table}")
         try:
             # ``replication_num=1``: the test stack has a single BE and CTAS
@@ -219,7 +219,7 @@ class TestParquetUtcFlagFalseIsWallClock:
             "'aws.s3.use_instance_profile'='false')"
         )
 
-        table = "nova_parquet_ts_probe"
+        table = "lakespace_parquet_ts_probe"
         await _execute(f"DROP TABLE IF EXISTS NOVA_SYSTEM.{table}")
         try:
             # A non-UTC session is the point: before #73674 the loader shifted

@@ -1,6 +1,6 @@
 """An unreachable engine is not a refusal.
 
-Sign-in itself checks the user store (test_nova_sign_in covers a wrong
+Sign-in itself checks the user store (test_lakespace_sign_in covers a wrong
 password against a store outage).
 """
 

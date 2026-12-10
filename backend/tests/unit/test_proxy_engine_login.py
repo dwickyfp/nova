@@ -3,7 +3,7 @@
 The proxy listens on loopback with a certificate generated for the test. The
 user store and the gateway are replaced at their boundaries (``LakeSpaceSignIn``
 and the engine's ``connect_as_caller``); the real store and gateway are
-exercised by ``tests/integration/test_nova_proxy_e2e.py``.
+exercised by ``tests/integration/test_lakespace_proxy_e2e.py``.
 """
 
 from __future__ import annotations
@@ -440,7 +440,7 @@ async def test_a_role_the_user_does_not_hold_is_refused(proxy, certificate, stor
 # ── Configuration ────────────────────────────────────────────────────────
 
 
-async def test_the_proxy_does_not_start_on_nova_without_a_certificate(monkeypatch, engine):
+async def test_the_proxy_does_not_start_on_lakespace_without_a_certificate(monkeypatch, engine):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "PROXY_TLS_CERT_FILE", "")
@@ -468,7 +468,7 @@ def test_only_a_nul_terminated_utf8_password_is_accepted(payload: bytes) -> None
 # ── Role statements on a fixed-role session ──────────────────────────────
 
 
-async def test_set_role_cannot_leave_the_role_a_nova_connection_signed_in_with() -> None:
+async def test_set_role_cannot_leave_the_role_a_lakespace_connection_signed_in_with() -> None:
     state = SessionState()
     state.establish_security(
         principal="alice", assigned_roles=("analyst", "reader"),

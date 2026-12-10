@@ -27,9 +27,7 @@ import pytest_asyncio
 from app.core.metadata_db import MetadataDatabase
 from app.proxy import engine_login
 from app.proxy.server import MySQLProxyServer
-from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
-from tests.integration.test_metadata_nova_users import ADMIN, VERSION, store  # noqa: F401
-from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
+from tests.integration.test_lakespace_gateway_e2e import (  # noqa: F401
     audited,
     gateway,
     gateway_audit,
@@ -38,6 +36,8 @@ from tests.integration.test_nova_gateway_e2e import (  # noqa: F401
     nova,
     session_key,  # autouse: a test-only FERNET_KEY, which minting a data token needs
 )
+from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_lakespace_users import ADMIN, VERSION, store  # noqa: F401
 from tests.unit.test_proxy_engine_login import _certificate
 
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]

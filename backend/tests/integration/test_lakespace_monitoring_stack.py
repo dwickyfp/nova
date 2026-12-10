@@ -27,8 +27,8 @@ from app.modules.monitoring import gateway as monitoring
 from app.modules.monitoring.service import monitoring_service
 from app.sql_frontend.engine import selection
 
-from .test_nova_dataset_inspection import RecordingNovaEngine, catalog_config
-from .test_nova_gateway_e2e import KEY, _studio_user, running_gateway
+from .test_lakespace_dataset_inspection import RecordingLakeSpaceEngine, catalog_config
+from .test_lakespace_gateway_e2e import KEY, _studio_user, running_gateway
 
 pytestmark = pytest.mark.gateway
 
@@ -62,7 +62,7 @@ def engine(tmp_path, monkeypatch):
                   {"name": "accountadmin", "grants": []}],
     }
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
-        nova = RecordingNovaEngine("grpc://" + address)
+        nova = RecordingLakeSpaceEngine("grpc://" + address)
         monkeypatch.setattr(selection, "_ENGINE", nova)  # what current_engine() returns
         try:
             yield nova

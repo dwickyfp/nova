@@ -128,8 +128,8 @@ def test_source_catalogs_show_only_data_groups():
          Endpoint("pg", 5432, "shop", {"sslmode": "require"})),
         ("starrocks", "sr-fe", Endpoint("sr-fe", 9030, None)),
         ("starrocks", "sr-fe:19030", Endpoint("sr-fe", 19030, None)),
-        ("snowflake", "ORGNAME-ACCT01/NOVA_DB?warehouse=WH&role=READER",
-         Endpoint("ORGNAME-ACCT01", 443, "NOVA_DB", {"warehouse": "WH", "role": "READER"})),
+        ("snowflake", "ORGNAME-ACCT01/LAKESPACE_DB?warehouse=WH&role=READER",
+         Endpoint("ORGNAME-ACCT01", 443, "LAKESPACE_DB", {"warehouse": "WH", "role": "READER"})),
         ("snowflake", "orgname-acct01.snowflakecomputing.com/DB?warehouse=WH",
          Endpoint("orgname-acct01", 443, "DB", {"warehouse": "WH"})),
     ],
@@ -199,11 +199,11 @@ def test_starrocks_catalog_reads_the_other_cluster_through_the_mariadb_driver():
     assert "mariadb-java-client-3.3.2.jar" in sql
 
 
-def test_snowflake_catalog_pins_json_results_and_the_nova_timezone(monkeypatch):
+def test_snowflake_catalog_pins_json_results_and_the_lakespace_timezone(monkeypatch):
     monkeypatch.setattr(snowflake_source, "configured_timezone", lambda: "Asia/Jakarta")
-    sql = _sql("snowflake", "ORGNAME-ACCT01/NOVA_DB?warehouse=WH&role=READER")
+    sql = _sql("snowflake", "ORGNAME-ACCT01/LAKESPACE_DB?warehouse=WH&role=READER")
     assert (
-        "'jdbc_uri' = 'jdbc:snowflake://ORGNAME-ACCT01.snowflakecomputing.com/?db=NOVA_DB"
+        "'jdbc_uri' = 'jdbc:snowflake://ORGNAME-ACCT01.snowflakecomputing.com/?db=LAKESPACE_DB"
         "&role=READER&warehouse=WH&JDBC_QUERY_RESULT_FORMAT=JSON&TIMEZONE=Asia%2FJakarta'"
     ) in sql
     assert "'driver_class' = 'net.snowflake.client.jdbc.SnowflakeDriver'" in sql
@@ -418,7 +418,7 @@ async def test_snowflake_reads_every_table_kind_with_show_commands(monkeypatch):
         # SHOW MATERIALIZED/DYNAMIC/ICEBERG/EVENT TABLES fail: an edition
         # without the feature. The rest of the read still counts.
     }, seen)
-    endpoint = parse_endpoint("snowflake", "acct/NOVA_DB?warehouse=WH&role=READER")
+    endpoint = parse_endpoint("snowflake", "acct/LAKESPACE_DB?warehouse=WH&role=READER")
 
     kinds = await source_for("snowflake").read_objects(endpoint, CREDENTIALS, ["SALES"])
 
@@ -433,7 +433,7 @@ async def test_snowflake_reads_every_table_kind_with_show_commands(monkeypatch):
         ("SALES", "SV"): ObjectKind("view", "Secure view"),
         ("SALES", "MV"): ObjectKind("materialized_view", "Materialized view"),
     }
-    assert all(sql.endswith(' IN DATABASE "NOVA_DB"') for sql in seen["sql"])
+    assert all(sql.endswith(' IN DATABASE "LAKESPACE_DB"') for sql in seen["sql"])
     connect = seen["connect"]
     assert (connect["account"], connect["user"], connect["password"], connect["role"]) == (
         "acct", "reader", PASSWORD, "READER"

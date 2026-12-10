@@ -160,7 +160,7 @@ async def test_missing_key_reports_not_configured_without_calling_tavily(audit, 
     assert audit.await_args.kwargs["status"] == "FAILED"
 
 
-async def test_secret_shaped_query_never_leaves_nova(audit, key, tavily):
+async def test_secret_shaped_query_never_leaves_lakespace(audit, key, tavily):
     outcome = await web_search_tool.run(
         _invoke({"query": "who owns sk-ABCDEFGHIJKLMNOPQRSTUVWX"}), _context()
     )

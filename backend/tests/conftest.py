@@ -344,7 +344,7 @@ async def sr_root(docker_services):
             # Only a stack this session started is reset to the suite's admin
             # password; a reused stack keeps its own (pass it in
             # LAKESPACE_ADMIN_TEST_PASSWORD).
-            admin_password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+            admin_password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
             await cur.execute(
                 "CREATE USER IF NOT EXISTS 'nova_admin' IDENTIFIED BY %s", (admin_password,)
             )
@@ -446,7 +446,7 @@ async def admin_token(client):
         "/api/v1/auth/login",
         json={
             "username": "nova_admin",
-            "password": os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!"),
+            "password": os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!"),
         },
     )
     assert resp.status_code == 200

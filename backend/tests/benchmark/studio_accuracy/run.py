@@ -309,7 +309,7 @@ async def evaluate_live(
     semantic = SemanticQueryTool()
 
     async def resolve_model(_context, _question):
-        return {"semantic_model_id": "nova_bench", "definition": definition,
+        return {"semantic_model_id": "lakespace_bench", "definition": definition,
                 "_scoped_ir": model}
 
     semantic._resolve_model = resolve_model  # type: ignore[method-assign]
@@ -320,7 +320,7 @@ async def evaluate_live(
     registry.register(compute_metrics_tool)
     agent = {
         "name": "LakeSpace Bench Analyst",
-        "description": "Answers commerce questions from the nova_bench Semantic View.",
+        "description": "Answers commerce questions from the lakespace_bench Semantic View.",
         "default_tools": ["semantic_query", "compute_metrics"],
     }
     limits = BUDGET_PROFILES["analyst"]
@@ -355,10 +355,10 @@ async def evaluate_live(
             # A Studio turn: scoped agent, one bound Semantic View already authorized.
             context = LoopContext(
                 user_name=user["username"], user=dict(user), thread_id=f"bench-{case_id}",
-                semantic_view_ids=["nova_bench"],
+                semantic_view_ids=["lakespace_bench"],
             )
             context.authorized_semantic_models = [{
-                "semantic_model_id": "nova_bench", "definition": definition,
+                "semantic_model_id": "lakespace_bench", "definition": definition,
                 "_scoped_ir": model,
             }]
             # The same scope projection Studio builds for a bound agent.
@@ -482,8 +482,8 @@ async def bench_identity(execute) -> tuple[str, str, str]:
     return username, password, role
 
 
-BENCH_USER = "nova_bench_user"
-BENCH_ROLE = "nova_bench_reader"
+BENCH_USER = "lakespace_bench_user"
+BENCH_ROLE = "lakespace_bench_reader"
 
 
 async def ensure_bench_user(execute) -> tuple[str, str]:

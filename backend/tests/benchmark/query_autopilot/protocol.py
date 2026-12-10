@@ -30,7 +30,7 @@ async def run(database: str, output: Path, *, repeats: int = 30) -> dict:
     check_identifier(database, field="benchmark database")
     if repeats < 30:
         raise ValueError("At least 30 measured repetitions required")
-    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "NovaProxy2026!")
+    password = os.getenv("LAKESPACE_ADMIN_TEST_PASSWORD", "LakeSpaceProxy2026!")
     await db.init_system_pool()
     await ensure_schema()
     server = MySQLProxyServer(host="0.0.0.0", port=0)
@@ -95,7 +95,7 @@ async def run(database: str, output: Path, *, repeats: int = 30) -> dict:
                                 "cycle": cycle,
                                 "count": len(times),
                                 "mean_ms": statistics.mean(times),
-                                "nova_process_cpu_mean_ms": statistics.mean(cpu_times),
+                                "lakespace_process_cpu_mean_ms": statistics.mean(cpu_times),
                                 "stddev_ms": statistics.stdev(times),
                                 "p95_ms": sorted(times)[int(0.95 * len(times))],
                                 "parameters": "paired index modulo 10",
@@ -158,10 +158,12 @@ async def run(database: str, output: Path, *, repeats: int = 30) -> dict:
             "overhead_mean_ms": enabled - disabled,
             "overhead_ratio": enabled / disabled - 1,
             "cpu_delta_mean_ms": statistics.mean(
-                m["nova_process_cpu_mean_ms"] for m in measurements if m["collection_enabled"]
+                m["lakespace_process_cpu_mean_ms"] for m in measurements if m["collection_enabled"]
             )
             - statistics.mean(
-                m["nova_process_cpu_mean_ms"] for m in measurements if not m["collection_enabled"]
+                m["lakespace_process_cpu_mean_ms"]
+                for m in measurements
+                if not m["collection_enabled"]
             ),
             "policy_acceptance": "NOT_RUN",
             "note": (

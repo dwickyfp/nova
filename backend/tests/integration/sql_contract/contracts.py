@@ -188,10 +188,10 @@ ERRORS: tuple[ErrorContract, ...] = (
     ErrorContract("errors.syntax", "SELEC 1", "syntax_error",
                   note="the LakeSpace parser rejects the statement before the engine"),
     ErrorContract("errors.unknown_table",
-                  "SELECT * FROM nova_contract_missing_db.missing_table", "execution_error"),
+                  "SELECT * FROM lakespace_contract_missing_db.missing_table", "execution_error"),
     ErrorContract("errors.unknown_column", "SELECT missing_column FROM (SELECT 1 AS v) t",
                   "execution_error"),
-    ErrorContract("errors.unknown_function", "SELECT nova_contract_missing_fn(1)",
+    ErrorContract("errors.unknown_function", "SELECT lakespace_contract_missing_fn(1)",
                   "execution_error"),
 )
 

@@ -271,7 +271,7 @@ class _Cursor:
         self.log.append(sql)
 
     async def fetchone(self):
-        return {"nova_active_role": "analyst"}
+        return {"lakespace_active_role": "analyst"}
 
     async def fetchall(self):
         return []
@@ -718,7 +718,7 @@ class TestPythonRunner:
         assert py_env.sandbox.killed == ["sb-1"]
 
     @starrocks_path
-    async def test_nova_unreachable(self, py_env):
+    async def test_lakespace_unreachable(self, py_env):
         py_env.sandbox.nova_attached = False
         with pytest.raises(NodeExecutionError, match="could not reach LakeSpace data"):
             await python_task.run_python_task(
@@ -781,7 +781,7 @@ class TestPythonRunner:
         assert py_env.sandbox.killed == ["sb-1"]
 
     @starrocks_path
-    async def test_write_requests_reach_nova(self, py_env, monkeypatch):
+    async def test_write_requests_reach_lakespace(self, py_env, monkeypatch):
         handled = []
 
         async def handle(provider, sandbox, session_id, request_id):
@@ -857,7 +857,7 @@ class TestPythonRunner:
 
 class TestWorkerDispatch:
     @pytest.mark.parametrize("handler", ["sql_script", "python"])
-    async def test_script_nodes_run_in_nova(self, monkeypatch, handler):
+    async def test_script_nodes_run_in_lakespace(self, monkeypatch, handler):
         from app.modules.task_orchestration import worker as worker_module
 
         calls = []

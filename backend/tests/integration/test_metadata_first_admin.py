@@ -18,7 +18,7 @@ from app.modules.auth.user_store import (
     open_user_session,
 )
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
-from tests.integration.test_metadata_nova_users import store  # noqa: F401
+from tests.integration.test_metadata_lakespace_users import store  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 
