@@ -9,6 +9,7 @@ to StarRocks.
 import logging
 from contextlib import suppress
 
+from app.common import legacy_principals
 from app.common.audit import write_audit_log
 from app.common.setup_state import is_setup_complete, mark_setup_complete
 from app.core.exceptions import StarRocksError
@@ -95,12 +96,12 @@ class AuthService:
     ) -> dict:
         """First-login setup: change admin password.
 
-        Only nova_admin can run setup. Only works before setup is marked complete.
+        Only lakespace_admin can run setup. Only works before setup is marked complete.
         The session holds no password, so the current one is required, as for
         any password change.
         """
-        if username != "nova_admin":
-            raise SetupAlreadyCompleteError("Only nova_admin can run setup")
+        if username not in (legacy_principals.ADMIN, legacy_principals.LEGACY_ADMIN):
+            raise SetupAlreadyCompleteError("Only lakespace_admin can run setup")
 
         if await is_setup_complete():
             raise SetupAlreadyCompleteError()

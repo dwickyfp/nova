@@ -23,6 +23,7 @@ import asyncmy.errors
 import redis.asyncio as aioredis
 import redis.exceptions
 
+from app.common import legacy_principals
 from app.common.secret_keys import require_configured_secrets
 from app.core.config import settings
 from app.core.metadata_process import (
@@ -113,7 +114,7 @@ def validate_role(role: str) -> None:
         return
     if not settings.WORKER_IMPERSONATION_USER or not settings.WORKER_IMPERSONATION_PASSWORD:
         raise RuntimeError("worker impersonation credentials must be configured")
-    if settings.WORKER_IMPERSONATION_USER.lower() in {"root", "nova_admin"}:
+    if settings.WORKER_IMPERSONATION_USER.lower() in legacy_principals.PRIVILEGED:
         raise RuntimeError("the worker requires a dedicated unprivileged account")
     if not settings.WORKER_IMPERSONATION_ROLE:
         raise RuntimeError("the worker requires a dedicated impersonation role")

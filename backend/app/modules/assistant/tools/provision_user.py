@@ -7,6 +7,7 @@ import re
 from contextlib import suppress
 from typing import Any
 
+from app.common import legacy_principals
 from app.common.audit import write_audit_log
 from app.common.roles import is_role, is_user_admin
 from app.modules.access_control.security_context import SecurityContext
@@ -28,7 +29,7 @@ def account_request(arguments: dict[str, Any]) -> tuple[str, str]:
     username, role = arguments["username"], arguments["role"]
     if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z_][\w.$-]{0,63}", username):
         raise ValueError("Invalid username.")
-    if username.casefold() in {"root", "nova_admin"}:
+    if username.casefold() in legacy_principals.PRIVILEGED:
         raise ValueError("This account is protected.")
     if not isinstance(role, str) or not re.fullmatch(r"[A-Za-z_][\w$]{0,63}", role):
         raise ValueError("Invalid role.")

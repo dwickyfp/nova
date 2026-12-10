@@ -22,6 +22,7 @@ import secrets
 import string
 from typing import Any
 
+from app.common import legacy_principals
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.core.metadata_runtime import metadata_db
 from app.core.metadata_scope import metadata_transaction, scoped_transaction
@@ -32,7 +33,7 @@ from app.modules.users.schemas import UserCreate, UserUpdate
 from app.sql_frontend.engine.assertion import fold_role
 
 #: Users the administration never changes (the StarRocks path's list).
-PROTECTED_USERS = {"root", "nova_admin"}
+PROTECTED_USERS = set(legacy_principals.PRIVILEGED)
 
 
 class UserAdminError(ValueError):
