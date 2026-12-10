@@ -70,11 +70,11 @@ class Environment:
             self.role_config(role).dsn, row_factory=dict_row, prepare_threshold=None,
         ) as conn, conn.transaction():
             await conn.execute(
-                "SELECT set_config('nova.principal', %s, true), "
-                "set_config('nova.active_role', %s, true), "
-                "set_config('nova.security_context_version', %s, true), "
-                "set_config('nova.principal_type', %s, true), "
-                "set_config('nova.session_id', %s, true)",
+                "SELECT set_config('lakespace.principal', %s, true), "
+                "set_config('lakespace.active_role', %s, true), "
+                "set_config('lakespace.security_context_version', %s, true), "
+                "set_config('lakespace.principal_type', %s, true), "
+                "set_config('lakespace.session_id', %s, true)",
                 (actor.principal, actor.active_role, str(actor.security_context_version),
                  actor.principal_type, actor.session_id or ""),
             )
@@ -110,7 +110,7 @@ async def disposable_environment():
         pytest.fail("Disposable database acknowledgement is required")
     assert conninfo_to_dict(dsn).get("dbname") == "lakespace_control"
     deployment_id = uuid4()
-    marker = f"nova-control-bootstrap:v1:{deployment_id}"
+    marker = f"lakespace-control-bootstrap:v1:{deployment_id}"
     async with await psycopg.AsyncConnection.connect(
         dsn, autocommit=True, row_factory=dict_row,
     ) as admin:
@@ -277,7 +277,7 @@ async def test_other_deployment_cannot_adopt_roles(environment):
 
 async def test_partial_existing_role_is_not_adopted(environment):
     env = environment
-    marker = f"nova-control-bootstrap:v1:{env.deployment_id}"
+    marker = f"lakespace-control-bootstrap:v1:{env.deployment_id}"
     await env.admin.execute("CREATE ROLE lakespace_meta_app NOLOGIN")
     await env.admin.execute(sql.SQL("COMMENT ON ROLE lakespace_meta_app IS {}").format(
         sql.Literal(marker),
@@ -703,7 +703,7 @@ async def test_a_legacy_role_beside_its_current_name_is_refused(environment):
     env = environment
     await env.bootstrap()
     legacy = module.legacy_role("lakespace_meta_web")
-    marker = f"nova-control-bootstrap:v1:{env.deployment_id}"
+    marker = f"lakespace-control-bootstrap:v1:{env.deployment_id}"
     await env.admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(legacy)))
     try:
         await env.admin.execute(sql.SQL("COMMENT ON ROLE {} IS {}").format(
@@ -713,3 +713,43 @@ async def test_a_legacy_role_beside_its_current_name_is_refused(environment):
             await env.bootstrap()
     finally:
         await env.admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(legacy)))
+
+
+async def test_a_deployment_marked_before_the_rename_takes_the_current_marker(environment):
+    """Roles and the database marked by a release before rebrand R8f2 carry the
+    earlier marker; the bootstrap gives them this deployment's current one. The
+    earlier marker of another deployment is still refused."""
+    env = environment
+    await env.bootstrap()
+    database = module.metadata_database()
+    marker = f"lakespace-control-bootstrap:v1:{env.deployment_id}"
+
+    async def mark(value):
+        for role in ALL_ROLES:
+            await env.admin.execute(sql.SQL("COMMENT ON ROLE {} IS {}").format(
+                sql.Identifier(role), sql.Literal(value),
+            ))
+        await env.admin.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+            sql.Identifier(database), sql.Literal(value),
+        ))
+
+    async def marks():
+        cursor = await env.admin.execute(
+            "SELECT DISTINCT shobj_description(oid, 'pg_authid') AS marker FROM pg_roles "
+            "WHERE rolname=ANY(%s) UNION SELECT shobj_description(oid, 'pg_database') "
+            "FROM pg_database WHERE datname=%s",
+            (list(ALL_ROLES), database),
+        )
+        return [row["marker"] for row in await cursor.fetchall()]
+
+    try:
+        await mark(f"{module.LEGACY_MARKER_PREFIX}{uuid4()}")
+        with pytest.raises(MetadataSchemaMismatch):
+            await env.bootstrap()
+
+        await mark(f"{module.LEGACY_MARKER_PREFIX}{env.deployment_id}")
+        result = await env.bootstrap()
+        assert not result.created and result.renamed == ()
+        assert await marks() == [marker]
+    finally:
+        await mark(marker)
