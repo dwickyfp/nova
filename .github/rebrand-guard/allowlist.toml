@@ -201,11 +201,6 @@ reason = "Values stored in metadata rows or checked by metadata triggers (skill 
 removed_in = "R8f2"
 
 [[tokens]]
-pattern = '\bnova\.(?:table_uuid|schema_id)\b'
-reason = "Flight metadata keys the engine sends; the engine and the backend reader rename them together."
-removed_in = "R8c"
-
-[[tokens]]
 pattern = 'arch-20-nova-notebook\.md|13-nova-streams\.md'
 reason = "Docs pages that move with the docs."
 removed_in = "R8e"
