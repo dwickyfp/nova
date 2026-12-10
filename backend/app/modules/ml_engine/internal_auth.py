@@ -9,8 +9,9 @@ protect them instead:
    via ``LAKESPACE_INTERNAL_TRUSTED_PROXY``. The check is on the TCP peer, so it
    holds even when the process binds ``0.0.0.0``; it does not rely on
    deployment documentation.
-2. **Shared secret** — the caller must present the secret in
-   ``X-LakeSpace-Internal-Token``, compared in constant time.
+2. **Shared secret** — the caller must present the secret, compared in
+   constant time. The gateway sends it in ``X-LakeSpace-Internal-Token``
+   (``app.modules.llm_functions.engine_api.require_gateway_caller``).
 
 The secret is read from ``LAKESPACE_INTERNAL_TOKEN``. No credential is committed:
 the deployment supplies the value. If the variable is unset the dependency
@@ -28,9 +29,6 @@ from fastapi import HTTPException, Request, status
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-
-INTERNAL_TOKEN_HEADER = "X-LakeSpace-Internal-Token"
-
 
 def _is_loopback(host: str) -> bool:
     """Return True when ``host`` is a loopback address or hostname.
@@ -50,15 +48,6 @@ def _is_loopback(host: str) -> bool:
 def _trusted_proxies() -> set[str]:
     raw = settings.LAKESPACE_INTERNAL_TRUSTED_PROXY
     return {entry.strip() for entry in raw.split(",") if entry.strip()}
-
-
-def require_internal_caller(request: Request) -> None:
-    """FastAPI dependency enforcing the internal-channel gates.
-
-    Raises ``401`` when the secret is missing or wrong, and ``403`` when the
-    caller is neither loopback nor a configured trusted proxy.
-    """
-    check_internal_caller(request, request.headers.get(INTERNAL_TOKEN_HEADER, ""))
 
 
 def check_internal_caller(request: Request, presented: str) -> None:

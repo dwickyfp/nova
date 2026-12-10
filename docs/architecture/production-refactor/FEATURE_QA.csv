@@ -468,7 +468,6 @@ api:GET /api/v1/intelligence/stories/{story_id},Read Story,read_story_api_v1_int
 api:PUT /api/v1/intelligence/stories/{story_id}/feedback,React To Story,react_to_story_api_v1_intelligence_stories__story_id__feedback_put,NOT_RUN,NOT_RUN,PARTIAL,NOT_RUN,QA_FOUNDATION.md: missing/invalid bearer refused; active-role and cross-user cases pending
 api:GET /api/v1/intelligence/stories/{story_id}/incident,Story Incident,story_incident_api_v1_intelligence_stories__story_id__incident_get,NOT_RUN,NOT_RUN,PARTIAL,NOT_RUN,QA_FOUNDATION.md: missing/invalid bearer refused; active-role and cross-user cases pending
 api:POST /api/v1/intelligence/stories/{story_id}/investigate,Investigate Story,investigate_story_api_v1_intelligence_stories__story_id__investigate_post,NOT_RUN,NOT_RUN,PARTIAL,NOT_RUN,QA_FOUNDATION.md: missing/invalid bearer refused; active-role and cross-user cases pending
-api:POST /api/v1/internal/ml/predict,Internal Predict,internal_predict_api_v1_internal_ml_predict_post,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 api:POST /api/v1/internal/superset/audit,Audit,audit_api_v1_internal_superset_audit_post,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 api:POST /api/v1/internal/superset/delegate,Delegate,delegate_api_v1_internal_superset_delegate_post,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 api:POST /api/v1/internal/superset/identity,Identity,identity_api_v1_internal_superset_identity_post,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,

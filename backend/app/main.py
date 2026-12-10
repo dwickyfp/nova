@@ -56,7 +56,6 @@ from app.modules.llm_functions.gateway import llm_gateway
 from app.modules.llm_functions.gateway import router as llm_gateway_router
 from app.modules.llm_functions.router import router as llm_fn_router
 from app.modules.ml_engine.engine_api import router as ml_engine_api_router
-from app.modules.ml_engine.internal_router import router as ml_internal_router
 from app.modules.ml_engine.router import router as ml_router
 from app.modules.monitoring.router import router as monitoring_router
 from app.modules.navigation.router import router as navigation_router
@@ -304,7 +303,6 @@ def create_app() -> FastAPI:
     app.include_router(feature_runs_router, prefix=f"{prefix}/features", tags=["features"])
     app.include_router(llm_fn_router, prefix=f"{prefix}/ai", tags=["ai"])
     app.include_router(ml_router, prefix=f"{prefix}/ml", tags=["ml"])
-    app.include_router(ml_internal_router, prefix=f"{prefix}/internal/ml", tags=["internal"])
     # Called by the engine's ``ai_query()``, not by browsers. Authenticated by
     # the per-alias token in the function body; keep it off the public gateway.
     app.include_router(llm_gateway_router, prefix=f"{prefix}/internal/llm", tags=["internal"])
