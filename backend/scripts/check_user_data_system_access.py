@@ -11,7 +11,7 @@ USER_DATA_PATHS = (
     ROOT / "app/modules/agents/semantic",
     ROOT / "app/modules/ml_engine/data",
 )
-FORBIDDEN = ("execute_system(", "system_conn(", "STARROCKS_ROOT_USER", "as_system=True")
+FORBIDDEN = ("execute_system(", "system_conn(", "as_system=True")
 
 
 def main() -> int:

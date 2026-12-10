@@ -15,7 +15,6 @@ from pathlib import Path
 
 import httpx
 
-from app.core.database import db
 from app.core.redis import session_store
 from app.main import create_app
 from app.modules.assistant.provider import assistant_provider
@@ -24,6 +23,7 @@ from tests.benchmark.business_intelligence.dataset import verify_observations
 from tests.benchmark.business_intelligence.experiment import run_experiment, save
 from tests.benchmark.business_intelligence.freeze import freeze, verify
 from tests.benchmark.business_intelligence.live_budget import LiveBudget, transport_fingerprint
+from tests.benchmark.lakespace_session import gateway_executor
 
 
 def arguments(argv=None):
@@ -84,7 +84,13 @@ async def execute(args, *, boundary=None) -> None:
     dataset = json.loads(args.dataset_manifest.read_text())
     if dataset.get("schema") != "LAKESPACE_INTELLIGENCE_BENCH":
         raise ValueError("Use the isolated benchmark observation database")
-    await db.init_system_pool()
+    # Observations and gold answers are read through the gateway as the
+    # signed-in administrator, never through an engine root account.
+    async with gateway_executor() as execute_gold:
+        await _execute(args, root, dataset, execute_gold, boundary)
+
+
+async def _execute(args, root: Path, dataset: dict, execute_gold, boundary) -> None:
     await session_store.init()
     try:
         config = await assistant_provider.resolve()
@@ -101,7 +107,7 @@ async def execute(args, *, boundary=None) -> None:
             },
             "max_output_tokens": 2048,
         }
-        dataset = await verify_observations(db.execute_system, args.dataset_manifest.parent)
+        dataset = await verify_observations(execute_gold, args.dataset_manifest.parent)
         if args.operation == "freeze":
             freeze(root, dataset, provider, args.frozen)
             return
@@ -146,10 +152,10 @@ async def execute(args, *, boundary=None) -> None:
                         destination=args.output,
                         dataset=dataset,
                         provider=provider,
-                        execute_gold=db.execute_system,
+                        execute_gold=execute_gold,
                         repetitions=args.repetitions,
                         verify_data=lambda: verify_observations(
-                            db.execute_system, args.dataset_manifest.parent
+                            execute_gold, args.dataset_manifest.parent
                         ),
                     )
             finally:
@@ -171,7 +177,6 @@ async def execute(args, *, boundary=None) -> None:
                 await client.request("POST", "auth/logout")
     finally:
         await session_store.close()
-        await db.close_system_pool()
 
 
 if __name__ == "__main__":

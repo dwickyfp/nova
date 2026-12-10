@@ -287,11 +287,6 @@ The repeatable local smoke benchmark is:
 ```bash
 cd backend
 uv run python scripts/benchmark_ml_data_path.py --rows 100000 --batch-size 65536
-
-# With the engine stack running, exercise the real process/Flight boundary:
-uv run python scripts/benchmark_ml_data_path.py \
-  --worker-direct-sql "SELECT x, target FROM benchmark_features" \
-  --database NOVA_EXAMPLE --target target
 ```
 
 Reference run on the local development stack (100,000 rows, 2026-09-22):
@@ -304,6 +299,10 @@ Reference run on the local development stack (100,000 rows, 2026-09-22):
 The worker-direct number includes process spawn, Flight extraction,
 materialization, preprocessing, and model training. It is evidence of the real
 production boundary, not a latency guarantee.
+
+The worker-direct row came from a StarRocks root-account path that was removed
+with StarRocks (W5 R19 B2); the script now measures the synthetic columnar and
+synthetic worker paths only. The row stays as historical evidence.
 
 The same run recorded 0 bytes of API peak-RSS growth, 376,619,008 bytes API
 peak RSS (the process had already reached that high-water mark), and 354,172,928

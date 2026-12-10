@@ -70,94 +70,13 @@ metadata unauthorized and cannot produce a SUCCESS outcome.
 
 ## Isolated retail acceptance
 
-Use the separate native test stack from HOW_TO_RUN and CI. Override all
-`LAKESPACE_TEST_*` published ports and `COMPOSE_PROJECT_NAME` consistently for pytest;
-setting only application `STARROCKS_FE_MYSQL_PORT` does not redirect its fixture.
-The native stack cannot establish patched-FE Ranger acceptance.
-
-After seeding the isolated stack, explicitly create a fresh fixture:
-
-```bash
-LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.load_retail \
-  --database autopilot_retail_trial --sandbox autopilot_snapshot_trial \
-  --scale local --directory /tmp/nova-autopilot-retail
-LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.protocol \
-  --database autopilot_retail_trial --output artifacts/query-autopilot
-```
-
-The StarRocks sandbox trial, scenario and contention runners
-(`experiment_live`, `scenarios_live`, `contention_live`) were removed with the
-StarRocks engine (W5 R11); LakeSpace trials run as sandbox dynamic tables.
-
-Supply the isolated application endpoint variables and throwaway fixture signing
-and Fernet keys documented in CI. The loader refuses existing database names
-and uses `autopilot_` names. It never loads production. Scales are CI, local,
-medium and large; local has 10,000 customers, 50,000 orders and 150,000 order items
-across nine deterministic tables.
-
-The protocol report records four actual proxy personas, containerized MySQL
-CLI checks, disabled/enabled collection timings and logical observation growth.
-Run performance measurements without competing acceptance jobs where possible;
-record shared-host contention when interpreting them. The native MV trial uses
-the dedicated replay identity, persists an experiment, proves full-result
-comparison, and removes its fixture MV when authorized. It must stay
-INCONCLUSIVE without separate Ranger proof. A native safety-gate pass is not a
-production optimization success.
-
-The scenario runner plants statistics/cardinality and admission-contention
-conditions only on the selected fixture. It restores temporary queue settings.
-Use the registered snapshot for contention: the loader gives its replay identity
-access to that database, while the four workload personas use the retail fixture.
-The runner never grants missing privileges. An unavailable contention phase stays
-UNAVAILABLE in the report and cannot pass complete acceptance.
-`--wall-clock-history` collects three complete 30-minute historical windows and
-two recent windows, taking up to two hours. Without it, real query measurements
-feed a controlled detector clock; the report explicitly leaves wall-clock
-history acceptance unverified and the command does not claim complete acceptance.
-Run this command without other work against that test cluster. Its atomic
-`contention-progress.json` records configuration before mutation and measurements
-as they complete. A restart invalidates interrupted measurements; the runner
-reconnects for configuration restoration and records restoration failure
-explicitly. Check that record before another fixture run. The native test
-Compose caps the FE heap at 1 GiB for the local 8 GiB Docker budget.
-Use fixed FE/BE addresses and persistent engine volumes for the entire run.
-The checkpoint binds each batch to the partition IDs and visible versions.
-Changed data or an incomplete historical window invalidates collection. Check
-Docker disk space too: the pinned FE's BDB reserve can reject writes before
-the disk is full. The durable collection command also checks observations and engine IDs in
-`NOVA_SYSTEM` before inspecting persisted baseline and incident records:
-
-```bash
-LAKESPACE_AUTOPILOT_FIXTURE_STACK=1 uv run python -m tests.benchmark.query_autopilot.pipeline_live \
-  --database autopilot_snapshot_trial --output artifacts/query-autopilot-pipeline
-```
-
-If collection missed a natural window after all 120 historical measurements
-completed, resume into a new output directory with
-`--resume-history artifacts/query-autopilot-pipeline/pipeline-progress.json`.
-Checkpoints retain collector counters alongside execution IDs. Durable acceptance
-requires a current regression finding and an incident in the same family, cohort
-and window; an older incident cannot satisfy the check. Repeated slow fixture
-runs contribute to the historical baseline and may cease to represent a new
-regression. Retain those measurements rather than deleting them to obtain a pass.
-Initial collection selects a window with at least ten minutes of headroom. The
-rolling comparison waits until both the previous window and the last measured
-sample of the second batch are complete. Actual completion timestamps remain
-unchanged when a batch finishes later than expected.
-The runner verifies the retained execution IDs, timestamps, family/cohort,
-result proof and current snapshot before collecting two new recent windows.
-It refuses incomplete or expired history and unverified configuration
-restoration. Existing timestamps stay unchanged; gaps between historical and
-recent windows remain visible in the report. Earlier partial recent measurements
-remain persisted and are excluded only from the resumed run's 180 tracked
-executions. Aggregation still includes every eligible observation in the exact
-security cohort, including failed-run measurements. Use `--blocker-seconds 4`
-for a stronger controlled admission delay when testing further degradation;
-the permitted range is one to ten seconds, within the unchanged 15-second query
-and operation timeout, and the report records the duration. A larger controlled
-regression can also cross the unchanged absolute-slow threshold; that additional
-finding is retained rather than suppressed.
-This does not alter the baseline or detector thresholds.
+The StarRocks retail fixture loader, protocol report, statistics and pipeline
+runners (`load_retail`, `protocol`, `statistics_live`, `pipeline_live`) and the
+contention case were removed with StarRocks (W5 R19 B2): they planted partition,
+visible-version and queue conditions only that engine had. Their retained
+reports stay under `docs/benchmarks/` as historical evidence. The window helpers
+the retained contention evidence is checked with remain in
+`tests.benchmark.query_autopilot.contention_live`.
 
 The governed fixture cycle (`verify_autopilot_governed_cycle.py`) ran on the
 patched StarRocks FE and grouped statements with the app's StarRocks grammar.

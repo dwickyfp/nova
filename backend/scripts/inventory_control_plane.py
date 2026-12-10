@@ -1,14 +1,13 @@
 """Inventory source metadata references without importing application modules.
 
-Live discovery uses only SHOW/SELECT and never starts services or initializes
-schemas. Counts describe the inspection interval, not a migration snapshot.
+The optional API inventory only reads an existing API's OpenAPI document and
+never starts services or initializes schemas.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
-import asyncio
 import csv
 import hashlib
 import json
@@ -16,7 +15,6 @@ import re
 import subprocess
 import warnings
 from collections import defaultdict
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -344,69 +342,6 @@ def merge_feature_inventory(path: Path, new_rows: list[dict[str, str]]) -> None:
         writer.writerows(rows)
 
 
-async def inspect_live(host: str, port: int) -> dict[str, Any]:
-    import asyncmy
-
-    from app.core.config import settings
-
-    started = datetime.now(UTC).isoformat()
-    conn = await asyncmy.connect(
-        host=host,
-        port=port,
-        user=settings.STARROCKS_ROOT_USER,
-        password=settings.STARROCKS_ROOT_PASSWORD,
-        connect_timeout=5,
-        read_timeout=30,
-    )
-    tables = {}
-    try:
-        async with conn.cursor() as cur:
-            await cur.execute("SELECT VERSION(), @@session.time_zone, @@global.time_zone")
-            version, session_timezone, global_timezone = await cur.fetchone()
-            await cur.execute("SHOW TABLES FROM NOVA_SYSTEM")
-            table_names = sorted(row[0] for row in await cur.fetchall())
-            for table in table_names:
-                if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", table):
-                    raise ValueError("Noncanonical metadata identifier requires manual inventory")
-                await cur.execute(f"SHOW CREATE TABLE NOVA_SYSTEM.`{table}`")
-                ddl = (await cur.fetchone())[1]
-                await cur.execute(f"SELECT COUNT(*) FROM NOVA_SYSTEM.`{table}`")
-                count = (await cur.fetchone())[0]
-                await cur.execute(
-                    "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, ORDINAL_POSITION "
-                    "FROM information_schema.columns WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s "
-                    "ORDER BY ORDINAL_POSITION",
-                    ("NOVA_SYSTEM", table),
-                )
-                columns = [
-                    dict(zip(("name", "type", "nullable", "ordinal"), row, strict=True))
-                    for row in await cur.fetchall()
-                ]
-                key = re.search(
-                    r"(PRIMARY|UNIQUE|DUPLICATE|AGGREGATE)\s+KEY\s*\(([^)]+)\)", ddl, re.I
-                )
-                tables[table] = {
-                    "rows": count,
-                    "columns": columns,
-                    "key_model": key.group(1).upper() if key else None,
-                    "key_columns": [s.strip().strip("`") for s in key.group(2).split(",")]
-                    if key
-                    else [],
-                    "ddl_sha256": hashlib.sha256(ddl.encode()).hexdigest(),
-                }
-    finally:
-        conn.close()
-    return {
-        "started_at": started,
-        "finished_at": datetime.now(UTC).isoformat(),
-        "engine_version": version,
-        "session_timezone": session_timezone,
-        "global_timezone": global_timezone,
-        "consistent_snapshot": False,
-        "tables": tables,
-    }
-
-
 _CALL_POSITIONS = frozenset({"column", "end_line", "end_column"})
 _CALL_REVIEW_FIELDS = frozenset({"review_status", "review_notes"})
 
@@ -466,10 +401,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--live-host", help="Explicit existing StarRocks endpoint; read-only discovery"
-    )
-    parser.add_argument("--live-port", type=int, default=9030)
-    parser.add_argument(
         "--live-api", help="Existing LakeSpace API base URL, for read-only OpenAPI inventory"
     )
     args = parser.parse_args()
@@ -491,8 +422,6 @@ def main() -> None:
         cwd=ROOT,
         text=True,
     ).strip()
-    if args.live_host:
-        result["live"] = asyncio.run(inspect_live(args.live_host, args.live_port))
     result["ui_routes"] = ui_inventory(ROOT)
     if args.live_api:
         result["api_operations"] = api_inventory(args.live_api)
@@ -551,7 +480,6 @@ def main() -> None:
             {
                 "source_tables": len(result["references"]),
                 "system_calls": len(result["system_calls"]),
-                "live_tables": len(result.get("live", {}).get("tables", {})),
                 "ui_routes": len(result["ui_routes"]),
                 "api_operations": len(result.get("api_operations", [])),
             }

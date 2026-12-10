@@ -1,6 +1,6 @@
 """Load public SQLite databases with declared foreign keys, as answer keys for join discovery.
 
-Each SQLite file becomes one StarRocks database ``LAKESPACE_FK_<NAME>``. Its declared
+Each SQLite file becomes one LakeSpace schema ``lake.lakespace_fk_<name>``. Its declared
 single-column foreign keys, read with ``PRAGMA foreign_key_list``, are the joins a
 discovery run must find; composite keys are left out. The loader follows the
 pre-registered protocol (docs/testing/supernova/join-precision-protocol.md):
@@ -12,9 +12,9 @@ pre-registered protocol (docs/testing/supernova/join-precision-protocol.md):
 * an identifier LakeSpace refuses (anything but letters, digits and underscores) is
   rewritten with underscores, the same way for a column and the keys that name it.
 
-It writes the answer key as JSON (``db.table.column`` pairs) to stdout. The
-engine connection comes from ``STARROCKS_HOST``, ``STARROCKS_PORT``,
-``STARROCKS_ROOT_USER`` and ``STARROCKS_ROOT_PASSWORD``; nothing secret is printed.
+It writes the answer key as JSON (``schema.table.column`` pairs) to stdout. The
+statements run through the LakeSpace gateway as the signed-in administrator
+(``tests.benchmark.lakespace_session``); nothing secret is printed.
 
     python -m tests.benchmark.fk_schemas.load chinook=/path/Chinook.sqlite ... > gold.json
 """
@@ -23,14 +23,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import sqlite3
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import asyncmy
+from tests.benchmark.lakespace_session import Execute, gateway_executor
 
 SAMPLE_ROWS = 200_000
 BATCH = 2_000
@@ -116,32 +115,29 @@ def _literal(value) -> str:
     return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
-async def load(name: str, path: Path, connection) -> list[tuple[str, str]]:
-    database = "LAKESPACE_FK_" + identifier(name).upper()
+async def load(name: str, path: Path, execute: Execute) -> list[tuple[str, str]]:
+    database = "lakespace_fk_" + identifier(name).lower()
     tables, keys = read_schema(path)
     source = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    async with connection.cursor() as cursor:
-        await cursor.execute(f"DROP DATABASE IF EXISTS `{database}` FORCE")
-        await cursor.execute(f"CREATE DATABASE `{database}`")
-        for table in tables:
-            if not table.columns:
-                continue
-            ordered = sorted(table.columns, key=lambda item: item[1] == "DOUBLE")
-            columns = ", ".join(f"`{identifier(column)}` {kind}" for column, kind in ordered)
-            await cursor.execute(
-                f"CREATE TABLE `{database}`.`{identifier(table.name)}` ({columns}) "
-                "DISTRIBUTED BY RANDOM PROPERTIES('replication_num'='1')")
-            select = ", ".join(f'"{column}"' for column, _ in ordered)
-            query = f'SELECT {select} FROM "{table.name}"'
-            if table.sampled:
-                # Deterministic: every k-th row in rowid order.
-                step = -(-table.rows // SAMPLE_ROWS)
-                query += f" WHERE rowid % {step} = 0"
-            rows = source.execute(query)
-            while batch := rows.fetchmany(BATCH):
-                values = ",".join("(" + ",".join(_literal(v) for v in row) + ")" for row in batch)
-                await cursor.execute(
-                    f"INSERT INTO `{database}`.`{identifier(table.name)}` VALUES {values}")
+    await execute(f"DROP SCHEMA IF EXISTS lake.{database} CASCADE", None)
+    await execute(f"CREATE SCHEMA lake.{database}", None)
+    for table in tables:
+        if not table.columns:
+            continue
+        ordered = sorted(table.columns, key=lambda item: item[1] == "DOUBLE")
+        columns = ", ".join(f"{identifier(column)} {kind}" for column, kind in ordered)
+        target = f"lake.{database}.{identifier(table.name)}"
+        await execute(f"CREATE TABLE {target} ({columns})", None)
+        select = ", ".join(f'"{column}"' for column, _ in ordered)
+        query = f'SELECT {select} FROM "{table.name}"'
+        if table.sampled:
+            # Deterministic: every k-th row in rowid order.
+            step = -(-table.rows // SAMPLE_ROWS)
+            query += f" WHERE rowid % {step} = 0"
+        rows = source.execute(query)
+        while batch := rows.fetchmany(BATCH):
+            values = ",".join("(" + ",".join(_literal(v) for v in row) + ")" for row in batch)
+            await execute(f"INSERT INTO {target} VALUES {values}", None)
     source.close()
     gold = []
     for child, parent in keys:
@@ -156,20 +152,11 @@ async def load(name: str, path: Path, connection) -> list[tuple[str, str]]:
 
 
 async def main(arguments: list[str]) -> None:
-    connection = await asyncmy.connect(
-        host=os.environ.get("STARROCKS_HOST", "127.0.0.1"),
-        port=int(os.environ.get("STARROCKS_PORT", "9030")),
-        user=os.environ.get("STARROCKS_ROOT_USER", "root"),
-        password=os.environ.get("STARROCKS_ROOT_PASSWORD", ""),
-        autocommit=True,
-    )
-    try:
-        gold: dict[str, list] = {}
+    gold: dict[str, list] = {}
+    async with gateway_executor() as execute:
         for argument in arguments:
             name, path = argument.split("=", 1)
-            gold[name] = await load(name, Path(path), connection)
-    finally:
-        connection.close()
+            gold[name] = await load(name, Path(path), execute)
     json.dump(gold, sys.stdout, indent=1)
 
 

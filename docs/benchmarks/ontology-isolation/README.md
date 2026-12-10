@@ -30,8 +30,9 @@ or data the role lacks.
 
 ## Lab
 
-`backend/tests/benchmark/ontology_isolation/` runs on the live local stack:
-the real model, StarRocks with Ranger, and the host backend.
+`backend/tests/benchmark/ontology_isolation/` ran on the live local stack:
+the real model, StarRocks with Ranger, and the host backend. It was removed
+with StarRocks (W5 R19 B2); the results below are historical evidence.
 
 - **`seed`** publishes the `hr_people` Semantic View (`NOVA_FK_SP_HR_1`) and
   creates domain `HR`: stewarded by `hr_steward`, visible to `hr_analyst`

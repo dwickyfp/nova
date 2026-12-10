@@ -37,8 +37,8 @@ def test_review_never_includes_sql_logs_credentials_or_fixture_diagnoses():
 async def test_provider_errors_are_retained_as_failures(monkeypatch, tmp_path):
     from tests.benchmark.query_autopilot import measured_judge
 
-    monkeypatch.setattr(measured_judge.db, "init_system_pool", AsyncMock())
-    monkeypatch.setattr(measured_judge.db, "close_system_pool", AsyncMock())
+    monkeypatch.setattr(measured_judge, "open_process_metadata", AsyncMock())
+    monkeypatch.setattr(measured_judge, "close_process_metadata", AsyncMock())
     monkeypatch.setattr(measured_judge, "judge", AsyncMock(side_effect=RuntimeError("private")))
     value = await review([{ "case": "E", "review": {}, "evidence": {} }], tmp_path)
     assert value["status"] == "FAIL" and value["valid_cases"] == 0
@@ -57,9 +57,10 @@ async def test_unavailable_registry_produces_a_failed_report_without_provider_ca
     from tests.benchmark.query_autopilot import measured_judge
 
     monkeypatch.setattr(
-        measured_judge.db, "init_system_pool", AsyncMock(side_effect=OSError("private-endpoint")),
+        measured_judge, "open_process_metadata",
+        AsyncMock(side_effect=OSError("private-endpoint")),
     )
-    monkeypatch.setattr(measured_judge.db, "close_system_pool", AsyncMock())
+    monkeypatch.setattr(measured_judge, "close_process_metadata", AsyncMock())
     provider = AsyncMock()
     monkeypatch.setattr(measured_judge, "judge", provider)
     result = await review([
