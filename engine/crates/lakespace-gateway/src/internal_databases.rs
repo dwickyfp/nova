@@ -233,7 +233,8 @@ impl InternalCatalog {
     }
 
     /// The database's configuration: the template's, with its own catalog
-    /// and folder. It takes no stage files.
+    /// and folder. Its stage files take the template's storage user, which
+    /// `crate::stage_vending` finds by the database's name.
     fn database_config(&self, name: &str, warehouse: &str) -> DatabaseConfig {
         let t = &self.template;
         DatabaseConfig {

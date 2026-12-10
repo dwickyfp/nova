@@ -40,16 +40,25 @@ def service(monkeypatch):
     svc._authorize_create = AsyncMock(return_value=None)  # type: ignore[method-assign]
     svc._source_access = AsyncMock(return_value=True)  # type: ignore[method-assign]
     svc._entity_access = AsyncMock(return_value=True)  # type: ignore[method-assign]
-    svc.create = AsyncMock(return_value={"id": "view-1"})  # type: ignore[method-assign]
-    svc.validate = AsyncMock(return_value={"valid": True})  # type: ignore[method-assign]
-    svc.publish = AsyncMock(return_value={"id": "view-1", "status": "ACTIVE"})  # type: ignore[method-assign]
+    svc._report = AsyncMock(return_value={"valid": True, "errors": []})  # type: ignore[method-assign]
+    svc.describe = AsyncMock(return_value={"id": "view-1"})  # type: ignore[method-assign]
+    svc._audit = AsyncMock()  # type: ignore[method-assign]
     svc._audit_import = AsyncMock()  # type: ignore[method-assign]
-    existing: dict = {"row": None}
+    monkeypatch.setattr(module, "_relink", AsyncMock())
+    published = AsyncMock()
+    monkeypatch.setattr("app.modules.ontology.representations.refresh_after_publish", published)
+    existing: dict = {"row": None, "created": [], "status": "ACTIVE", "error": None}
 
     class Repo:
         async def find_view(self, *args):
             existing.setdefault("asked", []).append(args)
             return existing["row"]
+
+        async def create_from_import(self, **kwargs):
+            if existing["error"]:
+                raise existing["error"]
+            existing["created"].append(kwargs)
+            return existing["status"]
 
     @asynccontextmanager
     async def metadata(*args, **kwargs):
@@ -57,6 +66,7 @@ def service(monkeypatch):
 
     monkeypatch.setattr(module, "intelligence_metadata", metadata)
     svc.existing = existing  # type: ignore[attr-defined]
+    svc.published = published  # type: ignore[attr-defined]
     return svc
 
 
@@ -69,9 +79,8 @@ async def test_validate_only_checks_everything_and_creates_nothing(service):
     assert service._source_access.await_count == 5
     assert service.existing["asked"] == [("default_catalog", "tpcds", "public",
                                           "tpcds_retail_model")]
-    service.create.assert_not_awaited()
-    service.validate.assert_not_awaited()
-    service.publish.assert_not_awaited()
+    assert service.existing["created"] == []
+    service._report.assert_not_awaited()
 
 
 async def test_a_create_stores_checks_and_publishes_as_the_caller(service):
@@ -79,12 +88,19 @@ async def test_a_create_stores_checks_and_publishes_as_the_caller(service):
     assert result["created"] and result["published"] and result["valid"]
     assert result["status"] == (
         "Semantic view tpcds.public.tpcds_retail_model was successfully created from Ossie YAML.")
-    body = service.create.await_args.args[0]
-    assert (body.name, body.catalog, body.database, body.schema_name) == (
-        "tpcds_retail_model", "default_catalog", "tpcds", "public")
-    assert service.create.await_args.args[1]["username"] == "alice"
-    service.validate.assert_awaited_once_with("view-1", 1, _user())
-    service.publish.assert_awaited_once_with("view-1", 1, _user())
+    # One store call creates, records the check and publishes.
+    [created] = service.existing["created"]
+    assert (created["database"], created["schema"], created["name"]) == (
+        "tpcds", "public", "tpcds_retail_model")
+    assert created["validation"] == {"valid": True, "errors": []}
+    assert created["definition"]["name"] == "tpcds_retail_model"
+    view_id, view, definition, user = service._report.await_args.args
+    assert view_id == created["view_id"] and view == {"database_name": "tpcds",
+                                                      "active_version": None}
+    assert definition == created["definition"] and user["username"] == "alice"
+    assert [c.args[0] for c in service._audit.await_args_list] == [
+        "CREATE", "VALIDATE", "PUBLISH"]
+    service.published.assert_awaited_once_with(created["view_id"], _user())
 
 
 async def test_a_role_without_create_semantic_view_is_refused_before_any_check(service):
@@ -97,7 +113,7 @@ async def test_a_role_without_create_semantic_view_is_refused_before_any_check(s
         assert not result["valid"] and not result["created"]
         assert result["errors"][0] == {"path": "", "message": refusal}
     service._source_access.assert_not_awaited()
-    service.create.assert_not_awaited()
+    assert service.existing["created"] == []
 
 
 async def test_an_unreadable_source_is_named_by_its_dataset(service):
@@ -109,14 +125,14 @@ async def test_an_unreadable_source_is_named_by_its_dataset(service):
     assert not result["created"]
     assert [e["path"] for e in result["errors"]] == ["semantic_model[0].datasets[2].source"]
     assert "tpcds.public.customer" in result["errors"][0]["message"]
-    service.create.assert_not_awaited()
+    assert service.existing["created"] == []
 
 
 async def test_an_existing_view_of_the_name_is_not_replaced(service):
     service.existing["row"] = {"id": "old"}
     result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
     assert [e["path"] for e in result["errors"]] == ["semantic_model[0].name"]
-    service.create.assert_not_awaited()
+    assert service.existing["created"] == []
 
 
 async def test_a_bad_schema_or_document_never_reaches_the_gateway(service):
@@ -130,11 +146,27 @@ async def test_a_bad_schema_or_document_never_reaches_the_gateway(service):
 
 
 async def test_a_view_whose_check_fails_stays_a_draft_and_says_so(service):
-    service.validate.return_value = {"valid": False, "errors": ["Source access is unavailable"]}
+    service._report.return_value = {"valid": False, "errors": ["Source access is unavailable"]}
+    service.existing["status"] = "DRAFT"
     result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
     assert result["created"] and not result["published"]
-    assert "as a draft" in result["status"]
-    service.publish.assert_not_awaited()
+    assert "as a draft; its check found problems" in result["status"]
+    assert {"path": "", "message": "Source access is unavailable"} in result["warnings"]
+    service.published.assert_not_awaited()
+
+
+async def test_the_store_refusal_or_a_name_taken_meanwhile_creates_nothing(service):
+    from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
+
+    service.existing["error"] = MetadataPermissionDenied()
+    result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
+    assert not result["created"]
+    assert "needs CREATE SEMANTIC VIEW on the schema" in result["errors"][0]["message"]
+    service.existing["error"] = MetadataIntegrityViolation()
+    result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
+    assert not result["created"]
+    assert [e["path"] for e in result["errors"]] == ["semantic_model[0].name"]
+    service._audit.assert_not_awaited()
 
 
 async def test_the_create_procedure_answers_one_status_row(monkeypatch, service):
@@ -228,14 +260,44 @@ async def test_the_source_check_plans_the_read_in_the_sources_database(
     assert planned.await_args.kwargs["sql"] == f"EXPLAIN SELECT * FROM {quoted} LIMIT 1"
 
 
-async def test_a_view_that_cannot_be_published_stays_a_draft_and_says_why(service):
-    service.publish.side_effect = HTTPException(403, "Publication execution context is unavailable")
-    result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
-    assert result["created"] and not result["published"]
-    assert result["status"] == (
-        "Semantic view tpcds.public.tpcds_retail_model was created from Ossie YAML as a draft "
-        "and was not published: Publication execution context is unavailable")
-    service.validate.side_effect = HTTPException(409, "Only validated versions may be published")
-    result = await service.import_ossie("tpcds.public", TPCDS, _user(), validate_only=False)
-    assert result["created"] and "as a draft; its check found problems" in result["status"]
-    assert {"path": "", "message": "Only validated versions may be published"} in result["warnings"]
+async def test_a_missing_schema_is_named_as_missing(monkeypatch):
+    """The gateway refuses a missing schema as it refuses one without the
+    privilege; the listing tells them apart."""
+    from app.sql_frontend.engine import lakespace
+
+    class Cursor:
+        def __init__(self, rows):
+            self.rows = rows
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def execute(self, sql):
+            assert sql == 'SHOW SCHEMAS IN DATABASE "tpcds"'
+
+        async def fetchall(self):
+            return self.rows
+
+    class Session(lakespace.LakeSpaceSession):
+        def __init__(self, rows):  # noqa: D107 - no gateway behind it
+            self.rows = rows
+
+        async def authorize_create_semantic_view(self, database, schema):
+            raise lakespace.SemanticViewCreationRefused("denied")
+
+        def cursor(self, *, streaming=False, dicts=False):
+            return Cursor(self.rows)
+
+    for rows, says in (([{"name": "other"}], "does not exist, or the active role cannot see it"),
+                       ([{"name": "public"}], "needs CREATE SEMANTIC VIEW on the schema")):
+        @asynccontextmanager
+        async def connect(*args, rows=rows, **kwargs):
+            yield Session(rows)
+
+        engine = type("Engine", (), {"connect_as_caller": staticmethod(connect)})()
+        monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda engine=engine: engine)
+        message = await SemanticViewService._authorize_create("tpcds", "public", _user())
+        assert message is not None and says in message

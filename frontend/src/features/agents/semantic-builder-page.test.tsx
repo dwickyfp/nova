@@ -13,8 +13,9 @@ vi.mock('@/components/layout/header', () => ({ Header: () => null }))
 vi.mock('@/components/layout/main', () => ({
   Main: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }))
-vi.mock('./metadata-api', () => ({
-  metadataApi: { listDatabases: vi.fn().mockResolvedValue(['SALES']) },
+vi.mock('./metadata-api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./metadata-api')>(),
+  metadataApi: { listDatabases: vi.fn().mockResolvedValue(['lake.SALES']) },
 }))
 vi.mock('@/features/intelligence/semantic-views-api', () => ({
   semanticViewsApi: { create: vi.fn() },

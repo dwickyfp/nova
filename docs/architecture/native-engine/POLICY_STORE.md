@@ -530,6 +530,22 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   (lakespace-policy) and `test_only_privileges_of_the_kind_are_stored`
   (PG17). Reverse with `rollback/0129_create_semantic_view_privilege.sql`
   (`--revert 129`) after revoking those grants.
+- **Semantic views from Ossie YAML (0131).** Every Ossie import, including a
+  worksheet's `CALL` in the query process, stores the view through one
+  function, `create_semantic_view_from_import(database, schema, name, id,
+  definition, fingerprint, validation)`. It creates the view, its first
+  version and the app's check report, and publishes it when the check passes.
+  It runs only for a bound USER, after the app asked the gateway's
+  `AuthorizeCreateSemanticView`. Called by the query login, it also checks in
+  the store that the active role holds `CREATE SEMANTIC VIEW` or `ALL` on the
+  schema, through the role hierarchy, or is ACCOUNTADMIN. The store cannot
+  map a schema name to its engine object, so from a worksheet a schema's
+  owner needs the grant too; the web and agent logins, which may store views
+  directly already, rely on the gateway's answer as before. The query login gains `EXECUTE` on this function
+  only and stays SELECT-only on every table. Owner row policies reach only
+  the one view id the function marks for the call. Tests:
+  `test_metadata_semantic_import.py` (PG17). Reverse with
+  `rollback/0131_semantic_view_import_function.sql` (`--revert 131`).
 - **SHOW GRANTS TO ROLE.** `SHOW GRANTS TO ROLE r` lists the privileges
   granted to `r` directly, from the same snapshot (fresh, or
   `LAKESPACE_STORAGE_UNAVAILABLE`): `privilege`, `granted_on` (`account`,

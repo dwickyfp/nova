@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth-store'
-import { metadataApi, type ColumnInfo } from '@/features/agents/metadata-api'
+import { metadataApi, splitDatabase, type ColumnInfo } from '@/features/agents/metadata-api'
 import { draftToOssieYaml } from '@/features/agents/semantic-draft'
 import { IconTile } from './lake-kit'
 import {
@@ -163,7 +163,10 @@ export function NewSemanticViewDialog({ open, onOpenChange }: { open: boolean; o
         metrics: keptMetrics.map((item) => item.value),
         dimensions: new Set(keptDimensions.map((item) => item.key)),
       })
-      return semanticViewsApi.create({ name: name.trim(), database: chosenDatabase, definition: draftToOssieYaml(draft) })
+      const { catalog, database: schema } = splitDatabase(chosenDatabase)
+      return semanticViewsApi.create({
+        name: name.trim(), database: catalog, schema_name: schema, definition: draftToOssieYaml(draft),
+      })
     },
     onSuccess: (view) => {
       toast.success(`"${view.name}" saved as a draft. Check it, then publish it.`)
@@ -207,7 +210,7 @@ export function NewSemanticViewDialog({ open, onOpenChange }: { open: boolean; o
                 <Select value={chosenDatabase} onValueChange={(next) => { setDatabase(next); setPicked(new Set()); setDropped(new Set()) }}>
                   <SelectTrigger aria-labelledby='semantic-new-database' className='w-full'><SelectValue placeholder='Choose a database' /></SelectTrigger>
                   <SelectContent>
-                    {(databases.data ?? []).map((item) => <SelectItem key={item} value={item}>default_catalog.{item}</SelectItem>)}
+                    {(databases.data ?? []).map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -248,7 +251,7 @@ export function NewSemanticViewDialog({ open, onOpenChange }: { open: boolean; o
               empty='No text or date columns to slice by.' items={dimensions} />
           </> : <dl className='grid grid-cols-[120px_1fr] gap-x-3 gap-y-2 rounded-[10px] border border-border p-3 type-body'>
             <dt className='text-muted-foreground'>Name</dt><dd className='type-mono'>{name.trim()}</dd>
-            <dt className='text-muted-foreground'>Database</dt><dd>default_catalog.{chosenDatabase}</dd>
+            <dt className='text-muted-foreground'>Database</dt><dd>{chosenDatabase}</dd>
             <dt className='text-muted-foreground'>Tables</dt><dd className='type-mono'>{pickedTables.map((table) => table.name).join(', ')}</dd>
             <dt className='text-muted-foreground'>Joins</dt><dd>{keptRelationships.length}</dd>
             <dt className='text-muted-foreground'>Metrics</dt><dd>{keptMetrics.length}</dd>

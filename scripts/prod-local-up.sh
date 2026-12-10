@@ -101,7 +101,9 @@ load_images() {
   tag=${sha:0:12}
   if have_images "$tag"; then set_state TAG "$tag"; return; fi
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' RETURN
+  # The trap clears itself: a RETURN trap stays set and would fire again
+  # when the caller returns, after $tmp is gone ("tmp: unbound variable").
+  trap 'rm -rf "$tmp"; trap - RETURN' RETURN
   for image in $images; do
     docker image inspect "lakespace-$image:$tag" >/dev/null 2>&1 && continue
     # Peak: the compressed download plus the loaded image.

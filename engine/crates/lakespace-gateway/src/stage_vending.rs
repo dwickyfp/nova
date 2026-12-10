@@ -22,6 +22,13 @@
 //! external stage never reaches table files. The storage user's own policy
 //! must also allow the external locations the owner approves.
 //!
+//! An internal database (`CREATE DATABASE`, `crate::internal_databases`)
+//! keeps its stages under `<internal lake_root>/<database>/_stages/` and
+//! takes the template database's storage user, whose own permissions must
+//! also cover those folders. It needs no setting of its own, so a database
+//! made later, or before this was served, gets the vendor when one of its
+//! stages is first used.
+//!
 //! The effective permission of an issued key is the intersection of the
 //! user's policy and the session policy, so it is never wider than the
 //! access that was checked. Keys are cached per stage, revision and access
@@ -63,9 +70,30 @@ const EXPIRY_SLACK: Duration = Duration::from_secs(120);
 /// by storage profile name.
 pub struct StageVendor {
     databases: BTreeMap<String, Arc<DatabaseVendor>>,
-    /// Every configured database's lake root as (bucket, key prefix): no
-    /// external stage may overlap one.
+    /// Every configured database's lake root, and the internal databases'
+    /// folder, as (bucket, key prefix): no external stage may overlap one.
     lakes: Vec<(String, String)>,
+    /// The internal databases' vendors, when the template database has one.
+    internal: Option<InternalStages>,
+}
+
+/// The template database's storage user, used for every internal database
+/// under `root`, and the vendors made for them so far, by profile name.
+struct InternalStages {
+    root: String,
+    storage: BTreeMap<String, String>,
+    config: StageVendorConfig,
+    secret: String,
+    served: std::sync::RwLock<BTreeMap<String, Arc<DatabaseVendor>>>,
+}
+
+impl fmt::Debug for InternalStages {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The secret is left out.
+        f.debug_struct("InternalStages")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for StageVendor {
@@ -73,6 +101,7 @@ impl fmt::Debug for StageVendor {
         f.debug_struct("StageVendor")
             .field("databases", &self.databases)
             .field("lakes", &self.lakes)
+            .field("internal", &self.internal)
             .finish()
     }
 }
@@ -86,7 +115,14 @@ impl StageVendor {
         let lakes = config
             .databases
             .iter()
-            .filter_map(|d| bucket_and_key(&d.iceberg.lake_root))
+            .map(|d| d.iceberg.lake_root.as_str())
+            .chain(
+                config
+                    .internal_catalog
+                    .as_ref()
+                    .map(|i| i.lake_root.as_str()),
+            )
+            .filter_map(bucket_and_key)
             .collect();
         for d in &config.databases {
             let Some(v) = &d.iceberg.stage_vendor else {
@@ -100,13 +136,40 @@ impl StageVendor {
                 .map_err(|e| format!("database {}: stage_vendor: {e}", d.name))?;
             databases.insert(profile_name(&d.name), Arc::new(vendor));
         }
-        Ok((!databases.is_empty()).then(|| Arc::new(Self { databases, lakes })))
+        let mut internal = None;
+        if let Some(i) = &config.internal_catalog
+            && let Some(t) = config.databases.iter().find(|d| d.name == i.template)
+            && let Some(v) = &t.iceberg.stage_vendor
+        {
+            let secret = v
+                .secret_key
+                .read()
+                .map_err(|e| format!("database {}: stage_vendor secret_key: {e}", t.name))?;
+            // Checked now, so a served internal database cannot fail later.
+            DatabaseVendor::new(&i.lake_root, &t.iceberg.storage, v, secret.clone())
+                .map_err(|e| format!("internal_catalog: stage_vendor: {e}"))?;
+            internal = Some(InternalStages {
+                root: i.lake_root.trim_end_matches('/').to_owned(),
+                storage: t.iceberg.storage.clone(),
+                config: v.clone(),
+                secret,
+                served: std::sync::RwLock::new(BTreeMap::new()),
+            });
+        }
+        Ok((!databases.is_empty()).then(|| {
+            Arc::new(Self {
+                databases,
+                lakes,
+                internal,
+            })
+        }))
     }
 
-    fn vendor(&self, profile: &str, stage: &ResolvedStage) -> Result<&DatabaseVendor> {
+    fn vendor(&self, profile: &str, stage: &ResolvedStage) -> Result<Arc<DatabaseVendor>> {
         self.databases
             .get(profile)
-            .map(Arc::as_ref)
+            .cloned()
+            .or_else(|| self.internal_vendor(profile))
             .ok_or_else(|| {
                 LakeSpaceError::new(
                     ErrorCode::FeatureUnsupported,
@@ -118,8 +181,50 @@ impl StageVendor {
             })
     }
 
+    /// The vendor of the internal database whose profile is `profile`,
+    /// made on first use: the template's storage user on the database's own
+    /// folder. `None` for a configured database without a vendor (its stage
+    /// prefix is checked against the internal folder, which it is not in)
+    /// or when the template has none.
+    fn internal_vendor(&self, profile: &str) -> Option<Arc<DatabaseVendor>> {
+        let internal = self.internal.as_ref()?;
+        let database = profile.strip_prefix(&profile_name(""))?;
+        if database.is_empty() || database.contains('/') {
+            return None;
+        }
+        if let Some(v) = internal.served.read().ok()?.get(profile) {
+            return Some(v.clone());
+        }
+        let vendor = DatabaseVendor::new(
+            &format!("{}/{database}", internal.root),
+            &internal.storage,
+            &internal.config,
+            internal.secret.clone(),
+        )
+        .ok()?;
+        let mut served = internal.served.write().ok()?;
+        Some(
+            served
+                .entry(profile.to_owned())
+                .or_insert_with(|| Arc::new(vendor))
+                .clone(),
+        )
+    }
+
+    /// Every vendor made so far: the configured databases' and the internal
+    /// ones'.
+    fn all_vendors(&self) -> Vec<Arc<DatabaseVendor>> {
+        let mut all: Vec<_> = self.databases.values().cloned().collect();
+        if let Some(i) = &self.internal
+            && let Ok(served) = i.served.read()
+        {
+            all.extend(served.values().cloned());
+        }
+        all
+    }
+
     /// The vendor of `stage`'s database and where its files are.
-    fn database(&self, stage: &ResolvedStage) -> Result<(&DatabaseVendor, Place)> {
+    fn database(&self, stage: &ResolvedStage) -> Result<(Arc<DatabaseVendor>, Place)> {
         match &stage.location {
             StageLocation::Internal { prefix, profile } => {
                 let vendor = self.vendor(profile, stage)?;
@@ -177,8 +282,14 @@ impl StageVendor {
 
     /// How many credentials were issued for `profile` (tests).
     pub fn issued(&self, profile: &str) -> u64 {
+        let internal = self
+            .internal
+            .as_ref()
+            .and_then(|i| i.served.read().ok()?.get(profile).cloned());
         self.databases
             .get(profile)
+            .cloned()
+            .or(internal)
             .map_or(0, |v| v.issued.load(Ordering::Relaxed))
     }
 
@@ -187,7 +298,7 @@ impl StageVendor {
     /// leave this process.
     pub fn contains_secret(&self, bytes: &[u8]) -> bool {
         let found = |s: &str| !s.is_empty() && bytes.windows(s.len()).any(|w| w == s.as_bytes());
-        self.databases.values().any(|v| {
+        self.all_vendors().iter().any(|v| {
             found(&v.secret)
                 || v.cache.try_lock().is_ok_and(|cache| {
                     cache.values().any(|c| {
@@ -956,6 +1067,7 @@ mod tests {
         let all = StageVendor {
             databases: BTreeMap::from([(profile_name("lake"), Arc::new(v))]),
             lakes: vec![],
+            internal: None,
         };
         assert!(all.contains_secret(format!("x{TOKEN}x").as_bytes()));
         assert!(all.contains_secret(ISSUED_SECRET.as_bytes()));
@@ -1012,6 +1124,7 @@ mod tests {
         let all = StageVendor {
             databases: BTreeMap::new(),
             lakes: vec![],
+            internal: None,
         };
         let e = all.list(&read).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::FeatureUnsupported);
@@ -1038,6 +1151,7 @@ mod tests {
         StageVendor {
             databases: BTreeMap::from([(profile_name("lake"), Arc::new(v))]),
             lakes: vec![("lake".into(), "warehouse".into())],
+            internal: None,
         }
     }
 
@@ -1147,5 +1261,77 @@ mod tests {
         let name = session_name(&"x".repeat(100));
         assert!(name.len() <= 64, "{name}");
         assert_eq!(session_name(ID), format!("lakespace-stage-{ID}"));
+    }
+    /// An internal database's stage takes the template's storage user on
+    /// that database's own folder, made on first use and reused after; a
+    /// stage whose prefix is outside that folder, or a configured database
+    /// without a vendor, is still refused.
+    #[test]
+    fn an_internal_database_uses_the_templates_vendor_on_its_own_folder() {
+        let all = StageVendor {
+            databases: BTreeMap::from([(
+                profile_name("lake"),
+                Arc::new(vendor("http://127.0.0.1:9", 900)),
+            )]),
+            lakes: vec![
+                ("lake".into(), "warehouse".into()),
+                ("lake".into(), "databases".into()),
+            ],
+            internal: Some(InternalStages {
+                root: "s3://lake/databases".into(),
+                storage: BTreeMap::from([("s3.path-style-access".into(), "true".into())]),
+                config: StageVendorConfig {
+                    sts_endpoint: "http://127.0.0.1:9".into(),
+                    s3_endpoint: Some("http://127.0.0.1:9".into()),
+                    access_key_id: "lakespace_stage_vendor".into(),
+                    secret_key: SecretSource::Env("UNUSED".into()),
+                    role_arn: None,
+                    duration_secs: 900,
+                },
+                secret: SECRET.into(),
+                served: std::sync::RwLock::new(BTreeMap::new()),
+            }),
+        };
+        let in_database = |database: &str, prefix: String| {
+            let mut s = stage(StageAccess::Read);
+            s.name = TableReference::full(database, "public", "files");
+            s.location = StageLocation::Internal {
+                prefix,
+                profile: profile_name(database),
+            };
+            s
+        };
+        let ok = in_database(
+            "recheck",
+            format!("s3://lake/databases/recheck/_stages/{ID}/"),
+        );
+        let (v, place) = all.database(&ok).unwrap();
+        assert_eq!(place, internal(&format!("databases/recheck/_stages/{ID}")));
+        let (again, _) = all.database(&ok).unwrap();
+        assert!(Arc::ptr_eq(&v, &again));
+        assert!(all.contains_secret(SECRET.as_bytes()));
+        assert!(!format!("{all:?}").contains(SECRET));
+
+        // Another database's folder, or the configured lake's, is refused.
+        for prefix in [
+            format!("s3://lake/databases/other/_stages/{ID}/"),
+            format!("s3://lake/warehouse/_stages/{ID}/"),
+        ] {
+            let e = all.database(&in_database("recheck", prefix)).unwrap_err();
+            assert_eq!(e.code, ErrorCode::PermissionDenied);
+        }
+        // An internal database's folder is no external stage's location.
+        let e = all
+            .database(&external(StageAccess::Read, "s3://lake/databases/recheck"))
+            .unwrap_err();
+        assert!(
+            e.to_string().contains("not a permitted external location"),
+            "{e}"
+        );
+
+        // Without an internal catalog a database without a vendor has none.
+        let none = with_lake(vendor("http://127.0.0.1:9", 900));
+        let e = none.database(&ok).unwrap_err();
+        assert_eq!(e.code, ErrorCode::FeatureUnsupported);
     }
 }

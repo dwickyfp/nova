@@ -42,6 +42,7 @@ import { formatRelativeTime } from '@/features/dashboard/home-data'
 import { IconTile, Segmented, Toolbar, ToolbarSearch, ToolbarSpacer } from '@/features/monitoring/components/lake-kit'
 import { PropertyList, RowMenu } from '@/features/monitoring/components/lake-overlays'
 import { GroupPager, type PageSize } from './group-table'
+import { filesErrorMessage } from './stage-files-error'
 import { StageUploadDialog } from './stage-upload-dialog'
 import { stageUrl } from './stage-url'
 import { formatBytes } from './helpers'
@@ -180,6 +181,12 @@ export function StageFilesPanel({
     retry: false,
   })
 
+  // An upload or delete changes the files and the header's counts.
+  const refreshAfterChange = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', catalog, database, stageName] })
+    void queryClient.invalidateQueries({ queryKey: ['explorer', 'stage-insights', epoch, catalog, database, stageName] })
+  }, [queryClient, epoch, catalog, database, stageName])
+
   const handleRefreshFiles = useCallback(async () => {
     setRefreshing(true)
     await refetchFiles()
@@ -194,12 +201,12 @@ export function StageFilesPanel({
       const targetName = currentPath.length > 0 ? `${currentPath.join('/')}/${filename}` : filename
       await api.delete(stageUrl(stageRef, `files/${targetName.split('/').map(encodeURIComponent).join('/')}`))
       toast.success(`Deleted "${filename}"`)
-      queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', catalog, database, stageName] })
+      refreshAfterChange()
     } catch (err) {
       toast.error(`Delete failed: ${String(err)}`)
     }
     setDeleteTarget(null)
-  }, [catalog, database, stageName, queryClient, currentPath])
+  }, [catalog, database, stageName, refreshAfterChange, currentPath])
 
   const formatOf = (name: string) => FORMATS.find((format) => format.ext.test(name))?.label ?? null
   const needle = search.trim().toLowerCase()
@@ -365,7 +372,7 @@ export function StageFilesPanel({
               ) : filesError ? (
                 <p role='alert' className='flex items-center gap-2 type-body text-status-danger'>
                   <AlertCircle className='size-4' />
-                  The files could not be listed right now. Try again in a moment.
+                  {filesErrorMessage(filesError)}
                 </p>
               ) : files.length === 0 && currentPath.length === 0 ? (
                 <Quiet>
@@ -623,7 +630,7 @@ export function StageFilesPanel({
         stage={stageName}
         folder={currentPath}
         subfolders={files.filter((file) => file.is_dir).map((file) => file.name)}
-        onUploaded={() => void queryClient.invalidateQueries({ queryKey: ['explorer-stage-files', catalog, database, stageName] })}
+        onUploaded={refreshAfterChange}
       />
 
       {/* Delete Confirmation Dialog */}

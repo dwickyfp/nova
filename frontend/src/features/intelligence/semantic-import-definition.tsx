@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SearchableSelect } from '@/components/ui/searchable-select'
 import { Textarea } from '@/components/ui/textarea'
-import { metadataApi } from '@/features/agents/metadata-api'
+import { metadataApi, splitDatabase } from '@/features/agents/metadata-api'
 import { semanticViewsApi } from './semantic-views-api'
 
 /**
@@ -24,7 +24,10 @@ export function SemanticImportDefinition() {
     queryFn: () => metadataApi.listDatabases(true),
   })
   const create = useMutation({
-    mutationFn: () => semanticViewsApi.create({ name: name.trim(), database, definition }),
+    mutationFn: () => {
+      const { catalog, database: schema } = splitDatabase(database)
+      return semanticViewsApi.create({ name: name.trim(), database: catalog, schema_name: schema, definition })
+    },
     onSuccess: (view) => {
       toast.success(`"${view.name}" saved as a draft. Check it, then make it live.`)
       void queryClient.invalidateQueries({ queryKey: ['intelligence', 'semantic'] })
