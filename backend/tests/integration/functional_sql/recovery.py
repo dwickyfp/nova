@@ -22,21 +22,21 @@ def validate_journal(journal: dict, target: Target) -> None:
     assert journal.get("user", target.user) == target.user, "Fixture principal differs"
     assert journal.get("role", target.role) == target.role, "Fixture role differs"
     database = journal["database"]
-    assert re.fullmatch(r"nova_sql_test_[0-9a-f]{12}", database), "Unowned database"
+    assert re.fullmatch(r"lakespace_sql_test_[0-9a-f]{12}", database), "Unowned database"
     for stage in journal.get("stages", []):
         UUID(stage["id"])
-        assert re.fullmatch(r"nova_sql_files_[0-9a-f]{12}", stage["name"]), "Unowned stage"
+        assert re.fullmatch(r"lakespace_sql_files_[0-9a-f]{12}", stage["name"]), "Unowned stage"
         assert stage["database_name"] == database, "Stage scope differs"
     for model in journal.get("models", []):
-        assert re.fullmatch(r"nova_sql_model_[0-9a-f]{12}", model["name"]), "Unowned model"
+        assert re.fullmatch(r"lakespace_sql_model_[0-9a-f]{12}", model["name"]), "Unowned model"
         assert model["database_name"] == database, "Model scope differs"
     tasks = journal.get("tasks", [])
     if tasks:
         assert len(tasks) == 3, "Incomplete task journal"
-        assert re.fullmatch(r"nova_sql_task_[0-9a-f]{12}", tasks[0]), "Unowned task"
+        assert re.fullmatch(r"lakespace_sql_task_[0-9a-f]{12}", tasks[0]), "Unowned task"
         assert tasks[1] == tasks[0] + "_invalid", "Invalid task scope"
-        assert re.fullmatch(r"nova_sql_graph_[0-9a-f]{12}", tasks[2]), "Unowned graph"
-        assert re.fullmatch(r"nova_sql_native_[0-9a-f]{12}", journal["native_task"])
+        assert re.fullmatch(r"lakespace_sql_graph_[0-9a-f]{12}", tasks[2]), "Unowned graph"
+        assert re.fullmatch(r"lakespace_sql_native_[0-9a-f]{12}", journal["native_task"])
 
 
 async def recover(path: Path, target: Target) -> int:

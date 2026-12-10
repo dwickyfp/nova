@@ -1,4 +1,4 @@
-"""Gateway readiness and the session time zone under ``LAKESPACE_ENGINE=nova``.
+"""Gateway readiness and the session time zone under ``LAKESPACE_ENGINE=lakespace``.
 
 The stand-in answers lakespace-gateway's ``Ready`` action as the gateway does
 (engine/crates/lakespace-gateway/src/flight.rs): no session, ``Unavailable`` until
@@ -123,7 +123,7 @@ def test_a_gateway_not_ready_is_unreachable_and_an_unknown_zone_is_refused(
 
 def test_an_unreachable_gateway_is_not_ready() -> None:
     # A short socket path (Unix sockets allow ~100 bytes) that nothing serves.
-    directory = tempfile.mkdtemp(prefix="nova-")
+    directory = tempfile.mkdtemp(prefix="lakespace-")
     absent = GatewayClient(f"grpc+unix://{directory}/none.sock", timeout_seconds=1)
     try:
         with pytest.raises(GatewayFailure) as failure:

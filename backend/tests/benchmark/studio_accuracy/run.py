@@ -330,7 +330,7 @@ async def evaluate_live(
         "encrypted_password": encrypt_password(password),
         "active_role": role,
         "assigned_roles": [role],
-        "session_id": "nova-bench",
+        "session_id": "lakespace-bench",
     }
     del password
     stamp = observation_context(session_security(user))

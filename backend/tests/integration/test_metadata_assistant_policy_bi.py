@@ -470,7 +470,7 @@ async def test_projection_changes_need_the_revision_read_and_an_admin_role(meta)
             await repo.put_role_projection("ACCOUNTADMIN", ProjectionState.DELETING,
                                            expected_revision=None)
     async with meta.transaction("access", name="sec", role="SECURITYADMIN") as (repo, _):
-        await repo.put_policy_state("nova/p1", {"id": 7, "guid": "g"},
+        await repo.put_policy_state("lakespace/p1", {"id": 7, "guid": "g"},
                                     ProjectionState.PROPAGATING, expected_revision=None)
         assert await repo.health_counts() == {"pending_propagation": 1, "drift_count": 0}
         await repo.delete_role_projection("analyst_eu", expected_revision=2)

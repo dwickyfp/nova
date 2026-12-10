@@ -152,7 +152,9 @@ async def test_public_memory_evidence_keeps_provenance_without_auth_session(monk
     app = FastAPI()
     app.dependency_overrides[get_current_user] = lambda: USER
     app.include_router(knowledge_router.router, prefix="/agents")
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://nova.test") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://lakespace.test"
+    ) as client:
         response = await client.get("/agents/finance/memories/memory/evidence")
     assert response.status_code == 200
     item = response.json()["items"][0]

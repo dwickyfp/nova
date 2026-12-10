@@ -37,7 +37,7 @@ from tests.unit.test_native_viz_scheduled_export import (
     chart,
 )
 
-ACCOUNT = {"username": "nova_task_service_mkt", "active_role": "marketing",
+ACCOUNT = {"username": "lakespace_task_service_mkt", "active_role": "marketing",
            "session_id": "task-run", "security_context_version": 1,
            "assigned_roles": ["marketing"]}
 

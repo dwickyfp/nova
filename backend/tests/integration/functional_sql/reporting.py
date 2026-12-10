@@ -81,7 +81,7 @@ def write_reports(
     (directory / "inventory.json").write_text(json.dumps(inventory, indent=2))
     root = ET.Element(
         "testsuite",
-        name="nova-functional-sql",
+        name="lakespace-functional-sql",
         tests=str(len(outcomes)),
         failures=str(counts.get("FAIL", 0)),
         errors=str(counts.get("BLOCKED", 0)),

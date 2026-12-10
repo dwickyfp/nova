@@ -1,4 +1,4 @@
-"""Version history for workspace files (NOVA-XXX).
+"""Version history for workspace files (LAKESPACE-XXX).
 
 Each save snapshots the file's *previous* content as an immutable version, so a
 save is recoverable. The tests drive ``WorkspaceService`` with in-memory fakes

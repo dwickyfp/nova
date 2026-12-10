@@ -29,7 +29,7 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 
 VERSION = len(load_migrations())
 OWNERSHIP = SecurityContext(

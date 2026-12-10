@@ -593,7 +593,7 @@ async def test_import_runs_only_under_maintenance_and_keeps_legacy_rows(catalogs
                 "INSERT INTO lakespace_meta.catalog_catalogs "
                 "(name,kind,catalog_type,managed,source,"
                 "properties_json,metadata_revision) VALUES ('legacy','external','hive',true,"
-                "'nova','{\"region\":\"eu\"}',4)")
+                "'lakespace','{\"region\":\"eu\"}',4)")
             # Legacy ids are kept as they were, even when not derivable.
             await conn.execute(
                 "INSERT INTO lakespace_meta.catalog_objects (id,catalog_name,database_name,"

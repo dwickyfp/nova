@@ -45,8 +45,8 @@ PASSWORD = "Pg-s3cr3t\\'pw"
     "ref",
     [
         "lakespace://pg_sales",
-        "aws://nova/pg_sales",
-        "arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/pg-AbCdEf",
+        "aws://lakespace/pg_sales",
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:lakespace/pg-AbCdEf",
     ],
 )
 def test_secret_references_are_accepted(ref):
@@ -289,10 +289,10 @@ async def test_external_reference_is_resolved_only_at_create(audits, engine, mon
     monkeypatch.setattr(connections, "resolve_secret_reference", resolve)
     svc = _service()
     await svc.create(name="sr_shop", connector_type="starrocks", endpoint="sr-fe:9031",
-                     secret_ref="aws://nova/sr_shop", user=ADMIN)
+                     secret_ref="aws://lakespace/sr_shop", user=ADMIN)
     assert resolved == []
     await svc.create_foreign_catalog(name="sr_x", connection="sr_shop", user=ADMIN)
-    assert resolved == ["aws://nova/sr_shop"]
+    assert resolved == ["aws://lakespace/sr_shop"]
     assert "'jdbc_uri' = 'jdbc:mariadb://sr-fe:9031'" in engine.await_args.args[0]
 
 
@@ -430,7 +430,7 @@ async def test_only_an_admin_sets_a_write_credential_and_only_where_writes_exist
     with pytest.raises(service.CatalogAccessDenied):
         await svc.set_write_credentials("pg_shop", "w", "p", ANALYST)
     await svc.create(name="sr_shop", connector_type="starrocks", endpoint="sr-fe:9031",
-                     secret_ref="aws://nova/sr_shop", user=ADMIN)
+                     secret_ref="aws://lakespace/sr_shop", user=ADMIN)
     with pytest.raises(CatalogError, match="do not take a write credential"):
         await svc.set_write_credentials("sr_shop", "w", "p", ADMIN)
     with pytest.raises(CatalogError, match="both"):

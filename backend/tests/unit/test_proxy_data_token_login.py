@@ -14,7 +14,8 @@ from app.modules.task_orchestration import delegation
 
 
 @pytest.mark.parametrize(
-    "username", ["root", "nova_admin", "NOVA_ADMIN", "lakespace_task_worker", "a b", ""]
+    "username",
+    ["root", "nova_admin", "NOVA_ADMIN", "lakespace_task_worker", "a b", ""],  # rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
 )
 def test_privileged_and_malformed_principals_are_never_delegated(username, monkeypatch):
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_USER", "lakespace_task_worker")

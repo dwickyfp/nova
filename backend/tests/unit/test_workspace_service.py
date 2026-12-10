@@ -40,9 +40,9 @@ from app.core.metadata_db import MetadataSchemaMismatch, MetadataUnavailable
 from app.modules.workspaces.metadata_service import WorkspaceMetadataService, WorkspaceObjectStore
 from app.modules.workspaces.service import WorkspaceService
 
-ACCESS_KEY = "AKIA_NOVA137_TESTVALUE_123"
-SECRET_KEY = "SECRET_NOVA137_TESTVALUE_456"
-ENDPOINT = "http://minio-nova137.invalid:9000"
+ACCESS_KEY = "AKIA_LAKESPACE137_TESTVALUE_123"
+SECRET_KEY = "SECRET_LAKESPACE137_TESTVALUE_456"
+ENDPOINT = "http://minio-lakespace137.invalid:9000"
 
 FILES_ENDPOINT = "/api/v1/workspaces/files"
 TREE_ENDPOINT = "/api/v1/workspaces/tree"
@@ -101,7 +101,7 @@ def workspace_client(monkeypatch):
     async def fake_current_user():
         return {
             "username": "analyst",
-            "session_id": "sess-nova137",
+            "session_id": "sess-lakespace137",
             "roles": ["ANALYST"],
             "active_role": "ANALYST",
             "encrypted_password": "enc",
@@ -152,7 +152,7 @@ class TestStorageUnreachableIsClassified:
         assert ACCESS_KEY not in body
         assert SECRET_KEY not in body
         assert ENDPOINT not in body
-        assert "minio-nova137.invalid" not in body
+        assert "minio-lakespace137.invalid" not in body
 
 
 class TestBucketMissingIsClassified:

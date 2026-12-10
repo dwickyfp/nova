@@ -104,7 +104,7 @@ class Session:
 
 
 class Engine:
-    name = "nova"
+    name = "lakespace"
 
     def __init__(self) -> None:
         self.statements: list[tuple[str, str]] = []

@@ -10,7 +10,7 @@ way the runtime reports it and exits 2.
 Usage: sandbox_probe.py <runtime dir> <sql> [alias]; the credential is JSON in
 the ``PROBE_CREDENTIAL`` environment variable. ``alias`` is the attached name
 the query goes through: ``lakespace`` (the default) or the earlier, read-only
-``nova`` that notebooks saved before the rename use.
+``nova`` that notebooks saved before the rename use.  rebrand-r8a: keep, rebrand-r8: keep
 """
 
 import json

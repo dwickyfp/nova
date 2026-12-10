@@ -164,7 +164,7 @@ async def test_migration_preserves_private_identity_vqr_and_is_idempotent(monkey
     view = store.views["legacy-model-id"]
     assert view["visibility"] == "PRIVATE"
     assert view["status"] == "ACTIVE"
-    assert view["name"] == "nova_sales_legacymo"
+    assert view["name"] == "lakespace_sales_legacymo"
     definition = store.versions["legacy-model-id"]["definition"]
     assert definition["name"] == view["name"]
     assert len(definition["verified_queries"]) == 21

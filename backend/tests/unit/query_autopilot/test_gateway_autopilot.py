@@ -58,7 +58,7 @@ HEALTH_COLUMNS = [
 class _Engine:
     """The LakeSpace gateway as Autopilot sees it."""
 
-    name = "nova"
+    name = "lakespace"
     signs_in_by_identity = True
     analyzes_autopilot = True
     analyzes_statements = True

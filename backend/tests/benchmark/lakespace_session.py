@@ -55,7 +55,7 @@ class LakeSpaceSession:
     api: str
     token: str
 
-    def nova(self) -> httpx.AsyncClient:
+    def lakespace(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             base_url=self.api, headers={"Authorization": f"Bearer {self.token}"}, timeout=120
         )

@@ -32,7 +32,7 @@ pytestmark = pytest.mark.metadata_pg
 
 VERSION = len(load_migrations())
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec", "SECURITYADMIN", session_id="login-sec")
 #: The app's service roles, built in by 0118.

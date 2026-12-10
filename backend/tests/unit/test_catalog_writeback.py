@@ -105,7 +105,7 @@ async def test_without_a_write_credential_the_write_is_refused(env):
         await _write()
 
 
-@pytest.mark.parametrize("target", ["nova.sales.orders", "orders", "sales.orders"])
+@pytest.mark.parametrize("target", ["lakespace.sales.orders", "orders", "sales.orders"])
 async def test_only_managed_external_catalogs_are_written(env, target):
     with pytest.raises(WriteRefused):
         await _write(target=target)

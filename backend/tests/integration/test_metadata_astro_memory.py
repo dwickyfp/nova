@@ -16,7 +16,7 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 pytestmark = pytest.mark.metadata_pg
 
 #: The key memories were stored under before the rename, which the migration moves.
-OLD_KEY = "neva-assistant"  # rebrand-r4: keep (the stored key the migration moves)
+OLD_KEY = "neva-assistant"  # rebrand-r4: keep, rebrand-r8a: keep, rebrand-r8: keep (the stored key the migration moves)  # noqa: E501
 TABLES = (
     "config_agent_memories", "config_agent_memory_revisions", "config_agent_memory_evidence",
 )

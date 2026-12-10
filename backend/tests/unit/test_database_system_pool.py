@@ -1,6 +1,6 @@
 """The StarRocks administrative pool opens on first use.
 
-Under ``LAKESPACE_ENGINE=nova`` nothing opens it at startup, so a process starts
+Under ``LAKESPACE_ENGINE=lakespace`` nothing opens it at startup, so a process starts
 without StarRocks; a StarRocks surface opens it when first used, once for
 concurrent users, and a failed open fails that use and lets the next retry.
 """

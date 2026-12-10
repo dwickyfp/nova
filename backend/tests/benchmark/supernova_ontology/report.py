@@ -80,7 +80,7 @@ def held_out_kappa(items: Iterable[tuple[str, list[dict]]]) -> dict[str, Any]:
     pairs: dict[str, tuple[list[str], list[str]]] = {"dev": ([], []), "test": ([], [])}
     for key, reviews in items:
         model = next((r for r in reversed(reviews) if r["kind"] == "model"
-                      and not r["reviewer"].startswith("nova:")), None)
+                      and not r["reviewer"].startswith("lakespace:")), None)
         mine = next((r for r in reviews if r["reviewer"] == REVIEWER), None)
         if model and mine:
             left, right = pairs[half(key)]

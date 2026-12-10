@@ -7,7 +7,7 @@
 Run it beside a local LakeSpace backend (the official MCP Python SDK is pinned in
 the inline script metadata above, so the backend lock file is unchanged):
 
-    uv run --script backend/tests/fixtures/mcp/nova_test_tools.py --port 8299
+    uv run --script backend/tests/fixtures/mcp/lakespace_test_tools.py --port 8299
 
 It serves Streamable HTTP at ``http://127.0.0.1:8299/mcp``. ``--transport stdio``
 serves the same tools over stdio, which LakeSpace stores but never executes.
@@ -72,7 +72,7 @@ ACTION = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHi
 
 def build_server(host: str, port: int) -> FastMCP:
     server = FastMCP(
-        "nova-test-tools",
+        "lakespace-test-tools",
         instructions="Deterministic tools for LakeSpace connector tests.",
         host=host,
         port=port,

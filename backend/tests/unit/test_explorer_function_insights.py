@@ -209,7 +209,7 @@ def test_a_body_calling_an_ai_function_is_ai():
     assert function_language("my_ai_complete_flag(x)") == "SQL"
 
 
-def _engine(monkeypatch, nova: bool, records: dict[str, dict]):
+def _engine(monkeypatch, lakespace: bool, records: dict[str, dict]):
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.monitoring import gateway
 
@@ -219,7 +219,7 @@ def _engine(monkeypatch, nova: bool, records: dict[str, dict]):
         seen["ids"] = list(ids)
         return {query_id: records[query_id] for query_id in ids if query_id in records}
 
-    monkeypatch.setattr(gateway, "on_lakespace", lambda: nova)
+    monkeypatch.setattr(gateway, "on_lakespace", lambda: lakespace)
     monkeypatch.setattr(gateway, "statement_statistics", statistics)
     monkeypatch.setattr(SecurityContext, "from_session", staticmethod(lambda user: object()))
     return seen
@@ -258,15 +258,17 @@ async def test_evaluations_sum_the_engines_function_calls(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("nova", "records"),
+    ("lakespace", "records"),
     [
         (False, {}),  # StarRocks: no engine records
         (True, {"q1": {"function_calls": {}}}),  # q2's record is gone
         (True, {"q1": {"function_calls": {}}, "q2": {"function_calls": None}}),  # not reported
     ],
 )
-async def test_evaluations_are_unknown_unless_every_record_reports_them(monkeypatch, nova, records):
-    _engine(monkeypatch, nova, records)
+async def test_evaluations_are_unknown_unless_every_record_reports_them(
+    monkeypatch, lakespace, records
+):
+    _engine(monkeypatch, lakespace, records)
     assert await function_usage.evaluation_counts({}, "sales_db", ["net_revenue"], ROWS) is None
 
 

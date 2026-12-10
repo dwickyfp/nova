@@ -275,7 +275,7 @@ class TestSetStatements:
     def test_unrecognised_set_falls_through_to_the_engine(self):
         """Unknown session syntax must not be silently swallowed."""
         session = SessionState()
-        result = handle_set_statement("SET SOMETHING NOVA DOES NOT KNOW", session)
+        result = handle_set_statement("SET SOMETHING LAKESPACE DOES NOT KNOW", session)
         assert result.handled is False
         assert result.error is None
 
@@ -653,7 +653,7 @@ class TestShowDatabasesDetection:
     def test_not_recognised(self, statement):
         assert is_show_databases(statement) is False
 
-    def test_nova_system_is_hidden(self):
+    def test_lakespace_system_is_hidden(self):
         assert "NOVA_SYSTEM" in HIDDEN_DATABASES
 
     def test_engine_internals_are_hidden(self):

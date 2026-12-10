@@ -63,12 +63,12 @@ PDF = b"%PDF-1.7 quarterly terms"
 
 
 def engine_error(message: str, code: str, sqlstate: str) -> StarRocksError:
-    """A gateway failure as the engine session reports it (``nova.py`` ``_engine_error``)."""
+    """A gateway failure as the engine session reports it (``lakespace.py`` ``_engine_error``)."""
     return StarRocksError(f"SQL error: {message} ({code}, SQLSTATE {sqlstate})")
 
 
 class Gateway:
-    name = "nova"
+    name = "lakespace"
     signs_in_by_identity = True
 
     def __init__(self) -> None:

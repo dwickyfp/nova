@@ -49,12 +49,18 @@ def capability_manifest(
         {
             "rule": rule,
             "source": "backend/app/sql_dialect/grammar/StarRocks.g4#statement",
-            "surface": "LakeSpace extension" if rule.startswith("nova") else "grammar alternative",
+            "surface": "LakeSpace extension"
+            if rule.startswith("lakespace")
+            else "grammar alternative",
             "cases": statements.get(rule, []),
-            "verification": "REQUIRES_EXECUTION" if rule in statements else
-            "USER_EXCLUDED" if rule in excluded_rules else "BLOCKED",
-            "blocker": None if rule in statements or rule in excluded_rules else
-            "No executable runtime contract case",
+            "verification": "REQUIRES_EXECUTION"
+            if rule in statements
+            else "USER_EXCLUDED"
+            if rule in excluded_rules
+            else "BLOCKED",
+            "blocker": None
+            if rule in statements or rule in excluded_rules
+            else "No executable runtime contract case",
         }
         for rule in inventory.get("statement_rules", [])
     ]

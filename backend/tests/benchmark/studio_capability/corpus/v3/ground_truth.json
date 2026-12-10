@@ -8424,7 +8424,7 @@
    },
    "computed_by": "lakespace_sql",
    "same_for_admin": false,
-   "sql": "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema LIKE 'NOVA_%'",
+   "sql": "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema LIKE 'LAKESPACE_%'",
    "user": {
     "columns": [
      "table_schema",

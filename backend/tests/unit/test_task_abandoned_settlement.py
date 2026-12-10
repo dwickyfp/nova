@@ -204,7 +204,7 @@ class TestSettleUnknownOutcome:
 
     async def test_provisional_message_written_before_the_rename_is_replaced(self, audit):
         repo, task_id = _repo()
-        legacy = STOPPED_REPORTING_MESSAGE.replace("LakeSpace", "Nova")  # rebrand-r3f: keep
+        legacy = STOPPED_REPORTING_MESSAGE.replace("LakeSpace", "Nova")  # rebrand-r3f: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
         node = repo.abandoned_node(task_id, error_message=legacy)
 
         await _reconciler(repo).settle_abandoned_runs(now=NOW)

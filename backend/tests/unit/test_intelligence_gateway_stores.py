@@ -45,7 +45,7 @@ class _Session:
 class _Engine:
     """The gateway engine: records who signed in; no administrative connection."""
 
-    name = "nova"
+    name = "lakespace"
 
     def __init__(self, session: _Session) -> None:
         self.session = session

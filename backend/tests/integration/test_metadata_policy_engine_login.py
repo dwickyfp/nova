@@ -44,7 +44,7 @@ TABLES = ("lakespace_meta.lakespace_object_ownership", "lakespace_meta.lakespace
 POLICIES = ("lakespace_object_ownership_read", "lakespace_policy_revision_read",
             "lakespace_policy_revision_reader")
 # The same objects' names before migration 0130 renamed them.
-PREFIX = "nova_"  # rebrand-r8f: keep
+PREFIX = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 EARLIER = {
     name: name.replace("lakespace_meta.lakespace_", "lakespace_meta." + PREFIX)
     if "." in name else PREFIX + name.removeprefix("lakespace_")

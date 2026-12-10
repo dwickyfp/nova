@@ -1,7 +1,7 @@
 version: 0.1.1
-name: nova_sales_360
+name: lakespace_sales_360
 description: >-
-  Governed semantic model for Nova's synthetic Indonesian omnichannel retail
+  Governed semantic model for LakeSpace's synthetic Indonesian omnichannel retail
   warehouse. It covers recognized revenue, orders, margin, discounting, returns,
   customers, products, campaigns, stores, and sales-representative quota performance.
 question_routing_instructions: >-

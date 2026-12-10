@@ -52,7 +52,7 @@ ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec_officer", "SECURITYADMIN", session_id="login-sec")
 VERSION = len(load_migrations())
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 #: The roles the shared fixture creates in the policy store before any user.
 ROLES = ("analyst", "public", "reader")
 

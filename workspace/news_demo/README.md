@@ -19,7 +19,7 @@ reads as unfavourable, expense down as favourable.
 
 | Object | Name | Purpose |
 | --- | --- | --- |
-| Publishing role | `news_editor` | SELECT on every desk without a row scope; bound to `nova_task_service_news` |
+| Publishing role | `news_editor` | SELECT on every desk without a row scope; bound to `lakespace_task_service_news` |
 | Reader role | `news_reader` | SELECT on `news_demo` only, with a per-user `city` scope on its three tables |
 | Users | `news_manager`, `news_bandung`, `news_jakarta`, `news_off`, `news_outsider` | The access matrix below |
 

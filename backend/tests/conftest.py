@@ -9,13 +9,13 @@ import re
 
 import pytest
 
-#: Test settings renamed NOVA_* -> LAKESPACE_* in rebrand R3d. There is no
+#: Test settings renamed NOVA_* -> LAKESPACE_* in rebrand R3d. There is no  # rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
 #: fallback: an opt-in test that read only the old name would skip silently.
 RENAMED_TEST_SETTING = re.compile(
-    r"NOVA_(?:(?:TEST|BENCH|ORCH|SMOKE|SQL_TEST|LIVE|RUN_LIVE|INTELLIGENCE|BROWSER|KILL_PROBE"
+    r"NOVA_(?:(?:TEST|BENCH|ORCH|SMOKE|SQL_TEST|LIVE|RUN_LIVE|INTELLIGENCE|BROWSER|KILL_PROBE"  # rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
     r"|CUSTOM_SQL|QA|STUDIO|STREAM_GATE|MIGRATION_SOURCE|SHARED_DATA|CATALOG_E2E|FRONTEND_RANGER"
     r"|GOVERNED|ONTOLOGY_EVIDENCE|AUTOPILOT_FIXTURE|RETAIL_LAB|ADMIN_TEST"
-    r"|NEVA_SQL_PLANNING)_\w+"  # rebrand-r4: keep
+    r"|NEVA_SQL_PLANNING)_\w+"  # rebrand-r4: keep, rebrand-r8a: keep, rebrand-r8: keep
     r"|BENCH|AI_CASES|GRAMMAR_CASES|RECONCILE_PROBE|POLICY_DECISIONS_BIN|POLICY_EQUIVALENCE_SEEDS"
     r"|RANGER_ORACLE|EQUIVALENCE_REPORT|INSPECT_TEST_CATALOG)"
 )

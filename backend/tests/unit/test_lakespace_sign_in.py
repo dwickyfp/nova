@@ -1,6 +1,6 @@
 """Sign-in, role switch and password change on the LakeSpace engine (ADR-003 D3).
 
-With ``LAKESPACE_ENGINE=nova`` the PostgreSQL user store checks passwords and holds
+With ``LAKESPACE_ENGINE=lakespace`` the PostgreSQL user store checks passwords and holds
 roles, and the gateway confirms each identity by assertion before the session
 is used. StarRocks is never asked. Every refusal fails closed and leaves no
 session behind.
@@ -32,7 +32,7 @@ PASSWORD = "correct horse battery"
 class Gateway:
     """The LakeSpace engine as sign-in sees it: one probe session per identity."""
 
-    name = "nova"
+    name = "lakespace"
     signs_in_by_identity = True
 
     def __init__(self) -> None:

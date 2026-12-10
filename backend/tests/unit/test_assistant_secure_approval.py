@@ -86,7 +86,7 @@ async def test_user_creation_failure_never_returns_password(monkeypatch) -> None
     monkeypatch.setattr("app.modules.users.router.metadata_transaction", transaction)
     try:
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=_app), base_url="http://nova.internal"
+            transport=httpx.ASGITransport(app=_app), base_url="http://lakespace.internal"
         ) as client:
             response = await client.post(
                 "/api/v1/users",

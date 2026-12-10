@@ -33,7 +33,7 @@ from tests.integration.test_lakespace_gateway_e2e import (  # noqa: F401
     gateway_audit,
     gateway_extra,
     gateway_ttl,
-    nova,
+    lakespace,
     session_key,  # autouse: a test-only FERNET_KEY, which minting a data token needs
 )
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
@@ -43,7 +43,7 @@ from tests.unit.test_proxy_engine_login import _certificate
 pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
 
 PASSWORD = "alice chose this password 2"
-QUERY = "SELECT name, salary FROM nova.public.emp ORDER BY name"
+QUERY = "SELECT name, salary FROM lakespace.public.emp ORDER BY name"
 EXPECTED = ["ana\tNULL", "bo\tNULL"]  # eng rows only, salary masked
 PROBE = Path(__file__).parent / "clients" / "JdbcProbe.java"
 SANDBOX_PROBE = Path(__file__).parent / "clients" / "sandbox_probe.py"
@@ -140,7 +140,7 @@ class Proxy:
 
 
 @pytest_asyncio.fixture
-async def proxy(store, nova, audited, monkeypatch, tmp_path):  # noqa: F811
+async def proxy(store, lakespace, audited, monkeypatch, tmp_path):  # noqa: F811
     from app.core.config import settings
 
     cert, key = _certificate(tmp_path)
@@ -167,45 +167,45 @@ async def _disable(store, name: str) -> None:  # noqa: F811
         await users.set_locked(name, True, expected_revision=int(row["revision"]))
 
 
-async def test_the_mysql_cli_reads_through_the_gateway_over_tls(proxy, nova) -> None:  # noqa: F811
+async def test_the_mysql_cli_reads_through_the_gateway_over_tls(proxy, lakespace) -> None:  # noqa: F811
     code, output = await proxy.mysql("alice", PASSWORD, QUERY)
     assert code == 0, output
     assert output.splitlines() == EXPECTED
-    assert [opened[:2] for opened in nova.opened] == [("alice", "analyst")]
+    assert [opened[:2] for opened in lakespace.opened] == [("alice", "analyst")]
 
 
-async def test_connector_j_reads_through_the_gateway_over_tls(proxy, nova) -> None:  # noqa: F811
+async def test_connector_j_reads_through_the_gateway_over_tls(proxy, lakespace) -> None:  # noqa: F811
     code, output = await proxy.jdbc("alice", PASSWORD, QUERY)
     assert code == 0, output
     assert output.splitlines() == EXPECTED
-    assert [opened[:2] for opened in nova.opened] == [("alice", "analyst")]
+    assert [opened[:2] for opened in lakespace.opened] == [("alice", "analyst")]
 
 
-async def test_a_plaintext_client_is_refused(proxy, nova) -> None:  # noqa: F811
+async def test_a_plaintext_client_is_refused(proxy, lakespace) -> None:  # noqa: F811
     code, output = await proxy.mysql("alice", PASSWORD, QUERY, tls=False)
     assert code != 0 and "3159" in output, output
-    assert nova.opened == []
+    assert lakespace.opened == []
 
 
-async def test_a_wrong_password_is_refused(proxy, nova) -> None:  # noqa: F811
+async def test_a_wrong_password_is_refused(proxy, lakespace) -> None:  # noqa: F811
     code, output = await proxy.mysql("alice", "not the password", QUERY)
     assert code != 0 and "1045" in output, output
     code, output = await proxy.jdbc("alice", "not the password", QUERY)
     assert code == 2 and output.startswith("ERROR 1045"), output
-    assert nova.opened == []
+    assert lakespace.opened == []
 
 
-async def test_a_disabled_user_is_refused(proxy, store, nova) -> None:  # noqa: F811
+async def test_a_disabled_user_is_refused(proxy, store, lakespace) -> None:  # noqa: F811
     await _disable(store, "alice")
     code, output = await proxy.mysql("alice", PASSWORD, QUERY)
     assert code != 0 and "1045" in output, output
     code, output = await proxy.jdbc("alice", PASSWORD, QUERY)
     assert code == 2 and output.startswith("ERROR 1045"), output
-    assert nova.opened == []
+    assert lakespace.opened == []
 
 
 async def test_a_notebook_token_reads_through_the_gateway_over_tls(
-    proxy, store, nova, monkeypatch  # noqa: F811
+    proxy, store, lakespace, monkeypatch  # noqa: F811
 ) -> None:
     """A sandbox's data token signs in over TLS as the web session it was minted for."""
     import fakeredis.aioredis
@@ -231,7 +231,7 @@ async def test_a_notebook_token_reads_through_the_gateway_over_tls(
         code, output = await proxy.mysql("alice", issued.token, QUERY)
         assert code == 0, output
         assert output.splitlines() == EXPECTED
-        assert [opened[:2] for opened in nova.opened] == [("alice", "analyst")]
+        assert [opened[:2] for opened in lakespace.opened] == [("alice", "analyst")]
 
         await redis.delete(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-1")
         code, output = await proxy.mysql("alice", issued.token, QUERY)
@@ -241,7 +241,7 @@ async def test_a_notebook_token_reads_through_the_gateway_over_tls(
 
 
 async def test_a_scheduled_runs_token_reads_as_its_owner_only_while_its_run_lasts(
-    proxy, store, nova, monkeypatch  # noqa: F811
+    proxy, store, lakespace, monkeypatch  # noqa: F811
 ) -> None:
     """A scheduled run's grant opens the owner's session for that run only.
 
@@ -275,7 +275,7 @@ async def test_a_scheduled_runs_token_reads_as_its_owner_only_while_its_run_last
             code, output = await proxy.mysql("alice", issued.token, QUERY)
             assert code == 0, output
             assert output.splitlines() == EXPECTED
-            assert [opened[:2] for opened in nova.opened][-1] == ("alice", "analyst")
+            assert [opened[:2] for opened in lakespace.opened][-1] == ("alice", "analyst")
         code, output = await proxy.mysql("alice", issued.token, QUERY)
         assert code != 0 and "1045" in output, output  # the run ended
     finally:
@@ -283,7 +283,7 @@ async def test_a_scheduled_runs_token_reads_as_its_owner_only_while_its_run_last
 
 
 async def test_a_notebook_sandbox_reads_through_the_gateway_with_its_token(
-    proxy, store, nova, monkeypatch  # noqa: F811
+    proxy, store, lakespace, monkeypatch  # noqa: F811
 ) -> None:
     """The sandbox's own client (DuckDB ``mysql``) signs in over TLS with a data token.
 
@@ -314,13 +314,15 @@ async def test_a_notebook_sandbox_reads_through_the_gateway_with_its_token(
         assert code == 0, output
         assert output.splitlines() == EXPECTED
         # A notebook saved before the rename reads through the earlier name.
-        code, output = await proxy.sandbox("alice", issued.token, QUERY, "nova")
+        code, output = await proxy.sandbox(
+            "alice", issued.token, QUERY, "nova"  # rebrand-r8a: keep, rebrand-r8: keep
+        )
         assert code == 0, output
         assert output.splitlines() == EXPECTED
         # DuckDB opens a connection to attach and another to query; each is
         # the token's session.
-        opened = {tuple(item[:2]) for item in nova.opened}
-        assert nova.opened and opened == {("alice", "analyst")}
+        opened = {tuple(item[:2]) for item in lakespace.opened}
+        assert lakespace.opened and opened == {("alice", "analyst")}
 
         await redis.delete(f"{data_tokens.NOTEBOOK.subject_key_prefix}rt-2")
         code, output = await proxy.sandbox("alice", issued.token, QUERY)

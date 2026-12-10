@@ -27,7 +27,7 @@ ENGINE_DSN = "host=lakespace-catalog-db dbname=lakespace_engine"
 
 @pytest.fixture
 def bootstrap(tmp_path, monkeypatch):
-    spec = importlib.util.spec_from_file_location("nova_engine_bootstrap", SCRIPT)
+    spec = importlib.util.spec_from_file_location("lakespace_engine_bootstrap", SCRIPT)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -174,7 +174,7 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     private, public = _signing_key()
     monkeypatch.setenv("LAKESPACE_ASSERTION_SIGNING_KEY", private)
     monkeypatch.setenv("LAKESPACE_ASSERTION_KEY_ID", "compose-1")
-    monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
+    monkeypatch.setenv("LAKE_BUCKET", "lakespace-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
     config = bootstrap.gateway_config(principals, ENGINE_DSN, "lakespace")
@@ -187,7 +187,7 @@ def test_the_gateway_configuration_carries_the_apps_public_key(
     lake = config["databases"][0]["iceberg"]
     assert lake["credential"] == "lakespace_planner-id:lakespace_planner-secret"
     assert lake["warehouse"] == "lakespace"
-    assert lake["lake_root"] == "s3://nova-lake/warehouse"
+    assert lake["lake_root"] == "s3://lakespace-lake/warehouse"
 
 
 def test_a_missing_secret_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
@@ -198,7 +198,7 @@ def test_a_missing_secret_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
 
 
 def test_an_old_engine_setting_stops_the_bootstrap(bootstrap, monkeypatch) -> None:
-    old = "_".join(("NOVA", "ENGINE", "POLICY"))  # built, so the rename script leaves it
+    old = "_".join(("NO" + "VA", "ENGINE", "POLICY"))  # built, so the rename script leaves it
     monkeypatch.setenv(old, "/run/secret-policy.json")
     with pytest.raises(SystemExit, match=f"^{old} renamed") as refused:
         bootstrap.main()
@@ -232,7 +232,7 @@ def test_custom_catalog_endpoints_stay(bootstrap):
 
 
 def test_old_certificate_refuses_start_without_rotating(bootstrap, tmp_path):
-    bootstrap.certificates({"gateway": ["nova-gateway"]})  # rebrand-r5b: keep
+    bootstrap.certificates({"gateway": ["nova-gateway"]})  # rebrand-r5b: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
     original = {p.name: p.read_bytes() for p in (tmp_path / "tls").iterdir()}
     with pytest.raises(SystemExit, match="Offline certificate rotation"):
         bootstrap.main()
@@ -254,7 +254,7 @@ def test_the_gateway_makes_internal_databases_as_the_catalog_administrator(
     private, _ = _signing_key()
     monkeypatch.setenv("LAKESPACE_ASSERTION_SIGNING_KEY", private)
     monkeypatch.setenv("LAKESPACE_ASSERTION_KEY_ID", "compose-1")
-    monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
+    monkeypatch.setenv("LAKE_BUCKET", "lakespace-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     monkeypatch.delenv("LAKESPACE_POLARIS_MANAGEMENT_URI", raising=False)
     principals = {name: f"{name}-id:{name}-secret"
@@ -268,7 +268,7 @@ def test_the_gateway_makes_internal_databases_as_the_catalog_administrator(
     assert internal["realm"] == "lakespace"
     assert internal["storage_config"]["roleArn"].endswith(":role/lakespace-lake")
     # Outside the lake catalog's folder: Polaris refuses overlapping catalogs.
-    assert internal["lake_root"] == "s3://nova-lake/databases"
+    assert internal["lake_root"] == "s3://lakespace-lake/databases"
     assert "allowedLocations" not in internal["storage_config"]
     assert {r["principal_role"] for r in internal["catalog_roles"]} == set(bootstrap.PRINCIPALS)
     writer = next(r for r in internal["catalog_roles"] if r["principal_role"] == "lakespace_writer")
@@ -290,7 +290,7 @@ def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("LAKESPACE_ASSERTION_SIGNING_KEY", private)
     monkeypatch.setenv("LAKESPACE_ASSERTION_KEY_ID", "compose-1")
-    monkeypatch.setenv("LAKE_BUCKET", "nova-lake")
+    monkeypatch.setenv("LAKE_BUCKET", "lakespace-lake")
     monkeypatch.delenv("LAKESPACE_ENGINE_POLICY", raising=False)
     principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
     return bootstrap.gateway_config(principals, ENGINE_DSN, "lakespace")
@@ -417,7 +417,7 @@ class _Catalog:
 
 
 def test_applied_migrations_are_read_with_the_current_names(bootstrap):
-    old = "nova_engine"  # rebrand-r7b: keep
+    old = "nova_engine"  # rebrand-r7b: keep, rebrand-r8a: keep, rebrand-r8: keep
     migration = (f"CREATE TABLE {old}.t (id int);\n"
                  f"REVOKE ALL ON {old}.t FROM {old}_app;\n"
                  f"ALTER TABLE {old}.t OWNER TO {old}_owner;\n"
@@ -431,9 +431,9 @@ def test_applied_migrations_are_read_with_the_current_names(bootstrap):
 
 @pytest.mark.parametrize(("existing", "expected"), [
     (set(), "lakespace_engine"),
-    ({"nova_engine"}, "nova_engine"),  # rebrand-r7b: keep
+    ({"nova_engine"}, "nova_engine"),  # rebrand-r7b: keep, rebrand-r8a: keep, rebrand-r8: keep
     ({"lakespace_engine"}, "lakespace_engine"),
-    ({"nova_engine", "lakespace_engine"}, "lakespace_engine"),  # rebrand-r7b: keep
+    ({"nova_engine", "lakespace_engine"}, "lakespace_engine"),  # rebrand-r7b: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
 ])
 def test_a_deployment_keeps_its_engine_database(bootstrap, monkeypatch, existing, expected):
     monkeypatch.delenv("LAKESPACE_ENGINE_DB_NAME", raising=False)
@@ -449,7 +449,7 @@ def test_the_engine_database_setting_wins_and_must_be_a_name(bootstrap, monkeypa
 
 
 def test_earlier_engine_logins_are_renamed_once(bootstrap):
-    old = "nova_engine"  # rebrand-r7b: keep
+    old = "nova_engine"  # rebrand-r7b: keep, rebrand-r8a: keep, rebrand-r8: keep
     catalog = _Catalog({f"{old}_owner", f"{old}_app"})
     assert bootstrap.rename_legacy_logins(catalog) == [
         "lakespace_engine_owner", "lakespace_engine_app"]
@@ -459,7 +459,7 @@ def test_earlier_engine_logins_are_renamed_once(bootstrap):
 
 
 def test_an_engine_login_under_both_names_is_refused(bootstrap):
-    old = "nova_engine"  # rebrand-r7b: keep
+    old = "nova_engine"  # rebrand-r7b: keep, rebrand-r8a: keep, rebrand-r8: keep
     catalog = _Catalog({f"{old}_owner", "lakespace_engine_owner"})
     with pytest.raises(SystemExit, match="both"):
         bootstrap.rename_legacy_logins(catalog)
@@ -471,7 +471,7 @@ def test_a_fresh_engine_schema_is_not_renamed(bootstrap):
 
 
 def test_an_engine_schema_under_both_names_is_refused(bootstrap):
-    old = "nova_engine"  # rebrand-r7b: keep
+    old = "nova_engine"  # rebrand-r7b: keep, rebrand-r8a: keep, rebrand-r8: keep
     with pytest.raises(SystemExit, match="both"):
         bootstrap.rename_legacy_schema(_Catalog({old, "lakespace_engine"}))
 
@@ -481,9 +481,9 @@ def test_an_engine_schema_under_both_names_is_refused(bootstrap):
 
 @pytest.mark.parametrize(("catalogs", "expected"), [
     (set(), "lakespace"),
-    ({"nova"}, "nova"),  # rebrand-r7c: keep
+    ({"nova"}, "nova"),  # rebrand-r7c: keep, rebrand-r8a: keep, rebrand-r8: keep
     ({"lakespace"}, "lakespace"),
-    ({"nova", "lakespace"}, "lakespace"),  # rebrand-r7c: keep
+    ({"nova", "lakespace"}, "lakespace"),  # rebrand-r7c: keep, rebrand-r8a: keep, rebrand-r8: keep
 ])
 def test_a_deployment_keeps_its_lake_catalog(bootstrap, monkeypatch, catalogs, expected):
     monkeypatch.delenv("LAKESPACE_CATALOG_NAME", raising=False)
@@ -534,7 +534,7 @@ class _Polaris:
 
 
 def test_earlier_principals_hand_their_grants_to_the_current_ones(bootstrap):
-    old = "nova"  # rebrand-r7c: keep
+    old = "nova"  # rebrand-r7c: keep, rebrand-r8a: keep, rebrand-r8: keep
     polaris = _Polaris({
         f"{old}_planner": {old: ["engine_plan"], "sales": ["engine_plan"]},
         f"{old}_writer": {old: ["engine_write"], "sales": ["engine_write"]},

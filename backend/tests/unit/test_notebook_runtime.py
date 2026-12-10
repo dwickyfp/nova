@@ -103,7 +103,7 @@ class FakeProvider:
             return {
                 "ready": True,
                 "python": "3.12.7",
-                "nova": {"attached": attached, "schemas": 3},
+                "lakespace": {"attached": attached, "schemas": 3},
             }
         if name == "rotate":
             return {"rotated": True}
@@ -675,7 +675,7 @@ async def test_deleting_a_notebook_stops_its_runtime(env):
 
 
 class _Gateway:
-    name = "nova"
+    name = "lakespace"
 
 
 async def test_on_the_gateway_engine_the_sandbox_gets_the_proxys_ca(env, monkeypatch, tmp_path):

@@ -29,7 +29,7 @@ async def bootstrap(client: StudioClient, *, namespace: str, database: str = DAT
         "POST",
         "semantic-views",
         {
-            "name": "nova_business_360",
+            "name": "lakespace_business_360",
             "database": database,
             "schema_name": namespace,
             "definition": json.dumps(to_ossie_document(definition)),

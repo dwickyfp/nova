@@ -183,4 +183,4 @@ def test_chosen_tools_step_names_an_external_tool_by_its_label():
     tools = {runner.name: runner}
     phrase = _chosen_tools_phrase(tools.get, [runner.name, "load_skill"])
     assert "LakeSpace test tools: fx convert" in phrase
-    assert "mcp" not in phrase.lower().replace("nova test tools", "")
+    assert "mcp" not in phrase.lower().replace("lakespace test tools", "")

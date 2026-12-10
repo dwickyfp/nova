@@ -149,7 +149,7 @@ async def api(monkeypatch):
     app.include_router(router.router, prefix="/api/v1/viz")
     register_exception_handlers(app)
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://nova.test"
+        transport=httpx.ASGITransport(app=app), base_url="http://lakespace.test"
     ) as client:
         async def inspect(schema: str, user: str = "alice", name: str = "staff"):
             token = create_access_token(user, "sid-" + user)

@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 import sys
 
-DATABASE = "NOVA_TPCH_LAB"
+DATABASE = "LAKESPACE_TPCH_LAB"
 
 #: The TPC-H foreign keys that use one column (lineitem's composite key into
 #: partsupp is the only one left out).

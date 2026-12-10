@@ -293,7 +293,7 @@ def test_the_notebook_database_round_trips_and_is_edited_like_cells():
 
 
 @pytest.mark.parametrize(
-    "database", ["ml db", "x;DROP", "nova.ml_db", "`q`", "1abc", "a" * 65, 7]
+    "database", ["ml db", "x;DROP", "lakespace.ml_db", "`q`", "1abc", "a" * 65, 7]
 )
 def test_a_notebook_database_is_a_plain_name(database):
     with pytest.raises(NotebookFormatError):

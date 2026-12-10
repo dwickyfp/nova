@@ -274,7 +274,7 @@ async def test_cancel_rolls_back_before_a_different_actor_reuses_the_backend(poo
 async def test_pooler_refuses_unverified_or_unauthenticated_clients(pooler, transport):
     changes = {
         "plaintext": {"sslmode": "disable"},
-        "wrong_hostname": {"host": "nova-wrong-host.invalid"},
+        "wrong_hostname": {"host": "lakespace-wrong-host.invalid"},
         "wrong_password": {"password": "synthetic-wrong-pooler-password"},
     }
     with pytest.raises(psycopg.OperationalError):

@@ -620,7 +620,7 @@ class TestUserVariableSubstitutionIsWiredIn:
 class TestShowDatabasesFiltering:
     """``NOVA_SYSTEM`` must not be visible to any client."""
 
-    async def test_nova_system_is_removed(self, monkeypatch):
+    async def test_lakespace_system_is_removed(self, monkeypatch):
         fake = FakeQueryService(
             [
                 QueryResult(

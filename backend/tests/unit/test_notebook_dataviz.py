@@ -66,7 +66,7 @@ async def test_a_changed_cell_or_another_role_cannot_be_added(monkeypatch):
 
 
 @pytest.fixture
-def nova(monkeypatch):
+def lakespace(monkeypatch):
     ran: list[str] = []
     answer = {"error": None}
 
@@ -89,8 +89,8 @@ def nova(monkeypatch):
     return ran, answer
 
 
-async def test_the_worker_keeps_a_candidate_only_when_lakespace_accepts_it(nova):
-    ran, answer = nova
+async def test_the_worker_keeps_a_candidate_only_when_lakespace_accepts_it(lakespace):
+    ran, answer = lakespace
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
     job = {"session_id": "s1", "source": "SELECT 1", "engine": None}
     candidate = {"lakespace_candidate": "SELECT region FROM default_catalog.s.t;"}
@@ -105,7 +105,7 @@ async def test_the_worker_keeps_a_candidate_only_when_lakespace_accepts_it(nova)
     assert await worker._lakespace_sql(job, {}, {}) is None
 
 
-async def test_an_old_lakespace_engine_cell_keeps_its_source(nova):
+async def test_an_old_lakespace_engine_cell_keeps_its_source(lakespace):
     worker = NotebookRuntimeWorker(provider=SimpleNamespace())
     job = {"session_id": "s1", "source": "SELECT 1;", "engine": "lakespace"}
     assert await worker._lakespace_sql(job, {}, {"origin": "lakespace"}) == "SELECT 1"

@@ -13,9 +13,9 @@ class TaskFixtures:
     def __init__(self, api: ApiClient, database: str):
         self.api = api
         self.database = database
-        self.name = "nova_sql_task_" + uuid4().hex[:12]
-        self.native_name = "nova_sql_native_" + uuid4().hex[:12]
-        self.run_name = "nova_sql_graph_" + uuid4().hex[:12]
+        self.name = "lakespace_sql_task_" + uuid4().hex[:12]
+        self.native_name = "lakespace_sql_native_" + uuid4().hex[:12]
+        self.run_name = "lakespace_sql_graph_" + uuid4().hex[:12]
         self.names = [self.name, self.name + "_invalid", self.run_name]
         self.selected = False
 
