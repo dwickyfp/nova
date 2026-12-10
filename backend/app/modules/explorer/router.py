@@ -196,7 +196,7 @@ async def _audit_create_database(
 ) -> None:
     """Audit one create-database attempt. Best-effort: never fail the request.
 
-    The audit sink is the system pool, a different connection from the one the
+    The audit sink is the metadata store, a different connection from the one the
     DDL ran on; a failure to write it must not turn a successful create into an
     error the caller cannot explain.
     """

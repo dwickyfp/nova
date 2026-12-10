@@ -64,8 +64,8 @@ deployment acceptance result.
   remain development tooling.
 - Use separate services for LakeSpace PG17 `lakespace_control.lakespace_meta`,
   critical/cache Redis and owning workloads. Keep analytical data
-  and its transactional Stream journals in StarRocks, and payloads with their
-  storage owner. Do not expose metadata PG through user connection settings.
+  in the LakeSpace engine (Iceberg tables in the Polaris catalog), and payloads
+  with their storage owner. Do not expose metadata PG through user connection settings.
 - Track only credential-free templates. Keep actual deployment values and TLS
   material outside Git with restricted permissions. Share stable encryption and
   signing values only with the services that need them; do not rotate them on

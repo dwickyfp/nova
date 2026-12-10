@@ -3,7 +3,6 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from app.core.database import db
 from app.modules.intelligence.entities import entity_registry
 from app.modules.intelligence.feature_store import FeatureLookup, feature_store
 from app.modules.query.service import query_service
@@ -34,14 +33,12 @@ async def test_lookup_queries_the_source_as_the_caller(monkeypatch):
     execute = AsyncMock(
         return_value=SimpleNamespace(error=None, rows=[[datetime(2026, 1, 1), 7]])
     )
-    system = AsyncMock(side_effect=AssertionError("system identity must not read features"))
     monkeypatch.setattr(feature_store, "_authorized_group", group)
     monkeypatch.setattr(entity_registry, "get", entity)
     async def view_and_version(name, number, user):
         return await view(name, user), await version(name, number, user)
     monkeypatch.setattr(feature_store, "_view_and_version", view_and_version)
     monkeypatch.setattr(query_service, "execute", execute)
-    monkeypatch.setattr(db, "execute_system", system)
     monkeypatch.setattr("app.modules.intelligence.feature_store._audit", AsyncMock())
     user = {
         "username": "alice",

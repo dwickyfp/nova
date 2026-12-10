@@ -47,41 +47,8 @@ def client(server):
         connected.close()
 
 
-class SystemAdmin:
-    """The StarRocks administration LakeSpace still uses for ``NOVA_SYSTEM``."""
-
-    def __init__(self, purpose: str = "engine_lifecycle") -> None:
-        self.purpose = purpose
-        self.calls: list[str] = []
-
-    async def start(self) -> None:
-        self.calls.append("start")
-
-    async def stop(self) -> None:
-        self.calls.append("stop")
-
-    async def apply_global_time_zone(self) -> None:
-        self.calls.append("global_time_zone")
-
-    async def execute(self, sql, params=None) -> dict:
-        self.calls.append(f"execute {sql}")
-        return {"rows": [[1]]}
-
-
-class SystemEngine:
-    def __init__(self) -> None:
-        self.admins: dict[str, SystemAdmin] = {}
-
-    def admin(self, purpose: str) -> SystemAdmin:
-        return self.admins.setdefault(purpose, SystemAdmin(purpose))
-
-
-def _engine(client: GatewayClient) -> tuple[LakeSpaceEngine, SystemEngine]:
-    system = SystemEngine()
-    key = AssertionKey("k1", Ed25519PrivateKey.generate())
-    engine = LakeSpaceEngine(client, key)
-    engine._system_admin = system.admin  # type: ignore[method-assign,assignment]
-    return engine, system
+def _engine(client: GatewayClient) -> LakeSpaceEngine:
+    return LakeSpaceEngine(client, AssertionKey("k1", Ed25519PrivateKey.generate()))
 
 
 @pytest.fixture
@@ -138,31 +105,30 @@ def test_an_unreachable_gateway_is_not_ready() -> None:
 
 
 def test_only_the_lifecycle_purpose_asks_the_gateway(client) -> None:
-    engine, system = _engine(client)
+    engine = _engine(client)
     assert isinstance(engine.admin("engine_lifecycle"), LakeSpaceLifecycleAdmin)
     assert engine.admin("engine_lifecycle").purpose == "engine_lifecycle"
-    assert engine.admin("system_metadata") is system.admins["system_metadata"]
+    with pytest.raises(ValueError, match="Unknown engine administration purpose"):
+        engine.admin("system_metadata")
 
 
 async def test_scheduler_reads_the_gateway_session_timezone(client, jakarta, monkeypatch) -> None:
     from app.modules.task_orchestration.repository import task_orchestration_repository
 
-    engine, system = _engine(client)
+    engine = _engine(client)
     monkeypatch.setattr("app.sql_frontend.engine.current_engine", lambda: engine)
     assert await task_orchestration_repository.get_engine_timezone() == "Asia/Jakarta"
-    assert system.admins["engine_lifecycle"].calls == []
 
 
 async def test_start_fails_closed_while_the_gateway_is_not_ready(
     server, client, quick_wait, jakarta
 ) -> None:
     server.not_ready = "policy store unreachable"
-    engine, system = _engine(client)
+    engine = _engine(client)
     with pytest.raises(GatewayNotReady, match="is not ready: .*policy store unreachable"):
         await engine.admin("engine_lifecycle").start()
-    # It asked more than once within the bound, and never touched StarRocks.
+    # It asked more than once within the bound.
     assert len(server.ready_asked) > 1
-    assert system.admins["engine_lifecycle"].calls == []
 
 
 async def test_start_waits_for_the_gateway_and_checks_the_configured_zone(
@@ -177,10 +143,9 @@ async def test_start_waits_for_the_gateway_and_checks_the_configured_zone(
         return real(zone)
 
     monkeypatch.setattr(client, "ready", becomes_ready)
-    engine, system = _engine(client)
+    engine = _engine(client)
     await engine.admin("engine_lifecycle").start()
     assert server.ready_asked[-1] == "Asia/Jakarta"
-    assert system.admins["engine_lifecycle"].calls == []
 
 
 async def test_start_refuses_a_zone_the_gateway_does_not_know_without_waiting(
@@ -189,21 +154,19 @@ async def test_start_refuses_a_zone_the_gateway_does_not_know_without_waiting(
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "LAKESPACE_TIMEZONE", "Mars/Olympus", raising=False)
-    engine, system = _engine(client)
+    engine = _engine(client)
     with pytest.raises(GatewayNotReady, match="refuses the configured time zone") as refused:
         await engine.admin("engine_lifecycle").start()
     assert not refused.value.waiting
     assert server.ready_asked == ["Mars/Olympus"]
-    assert system.admins["engine_lifecycle"].calls == []
 
 
 async def test_the_time_zone_check_asks_the_gateway_not_the_frontend(
     server, client, jakarta
 ) -> None:
-    engine, system = _engine(client)
+    engine = _engine(client)
     await engine.admin("engine_lifecycle").apply_global_time_zone()
     assert server.ready_asked == ["Asia/Jakarta"]
-    assert "global_time_zone" not in system.admins["engine_lifecycle"].calls
 
     server.not_ready = "draining"
     with pytest.raises(GatewayNotReady):
@@ -213,23 +176,21 @@ async def test_the_time_zone_check_asks_the_gateway_not_the_frontend(
 async def test_readiness_is_the_gateways_alone(server, client) -> None:
     from app.core.exceptions import StarRocksError
 
-    engine, system = _engine(client)
+    engine = _engine(client)
     lifecycle = engine.admin("engine_lifecycle")
     assert (await lifecycle.execute("select  1"))["rows"] == [[1]]
     server.not_ready = "draining"
     with pytest.raises(GatewayNotReady):
         await lifecycle.execute("SELECT 1")
-    # Lifecycle administration runs nothing else, and never on StarRocks.
+    # Lifecycle administration runs nothing else.
     for sql, params in (("SHOW DATABASES", None), ("SELECT 1", [1])):
         with pytest.raises(StarRocksError):
             await lifecycle.execute(sql, params)
-    assert system.admins["engine_lifecycle"].calls == []
 
 
-async def test_stop_closes_the_starrocks_pool_a_surface_opened(client) -> None:
-    engine, system = _engine(client)
-    await engine.admin("engine_lifecycle").stop()
-    assert system.admins["engine_lifecycle"].calls == ["stop"]
+async def test_stop_has_nothing_to_close(server, client) -> None:
+    await _engine(client).admin("engine_lifecycle").stop()
+    assert server.ready_asked == []
 
 
 async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
@@ -240,7 +201,7 @@ async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
     from app import main
 
     server.not_ready = "not listening yet"
-    engine, system = _engine(client)
+    engine = _engine(client)
     later: list[str] = []
 
     async def resolve() -> None:
@@ -263,7 +224,6 @@ async def test_the_api_does_not_start_while_the_gateway_is_not_ready(
         async with serving():
             pass
     assert later == []
-    assert system.admins["engine_lifecycle"].calls == []
 
 
 # ── the session time zone ─────────────────────────────────────────────
@@ -317,7 +277,7 @@ def test_the_engine_opens_each_session_in_the_configured_zone(
         return lakespace.LakeSpaceSession(kwargs["principal"], kwargs["role"], object())  # type: ignore[arg-type]
 
     monkeypatch.setattr(lakespace, "open_lakespace_session", record)
-    engine, _ = _engine(client)
+    engine = _engine(client)
     engine._open(SecurityContext(principal="alice", active_role="ANALYST", session_id="sid-1",
                                  security_context_version=4))
     assert opened[0]["time_zone"] == "Asia/Jakarta"

@@ -10,8 +10,8 @@
 |---|---|---|---|
 | L0 offline | Every expected plan validates against the view and compiles, in every language; no engine, no model | CI on every PR | `tests/unit/test_studio_accuracy_l0.py` |
 | L1 trajectory | The agent loop with a scripted provider: tool choice, consent, repair, finish reason | CI on every PR (`-m eval`) | `tests/eval/` |
-| L2 engine | Each expected plan compiled by LakeSpace and executed on StarRocks, compared with an independent gold query | Engine CI job | `run.py --engine` |
-| L3 live | The real agent loop with the configured model, on StarRocks | Nightly or on request | `run.py --live` |
+| L2 engine | Each expected plan compiled by LakeSpace and executed on the LakeSpace gateway, compared with an independent gold query | Engine CI job | `run.py --engine` |
+| L3 live | The real agent loop with the configured model, on the LakeSpace gateway | Nightly or on request | `run.py --live` |
 
 L0 and L2 check the plan contract, the time grammar, and the compiler. They do
 not involve a model, so their results are exact and repeatable. Planning is done
@@ -84,14 +84,13 @@ cd backend && uv run python -m tests.benchmark.studio_accuracy.run --engine
 ```
 
 ```bash
-cd backend && LAKESPACE_LIVE_ASSISTANT_TEST=1 LAKESPACE_BENCH_USER=<user> LAKESPACE_BENCH_PASSWORD=<password> uv run python -m tests.benchmark.studio_accuracy.run --live --repeat 2 --json
+cd backend && LAKESPACE_LIVE_ASSISTANT_TEST=1 LAKESPACE_BENCH_USER=<user> LAKESPACE_BENCH_PASSWORD=<password> LAKESPACE_BENCH_ROLE=<role> uv run python -m tests.benchmark.studio_accuracy.run --live --repeat 2 --json
 ```
 
-L3 runs as a StarRocks user that can read `LAKESPACE_BENCH`. Pass that account in
-`LAKESPACE_BENCH_USER` and `LAKESPACE_BENCH_PASSWORD`; the runner never writes either value
-to a file or a log. On the dev stack the StarRocks FE MySQL port is published on
-the host as `29030`, so set `STARROCKS_FE_MYSQL_PORT=29030` when running from the
-host.
+L3 runs as a LakeSpace user whose role can read `LAKESPACE_BENCH`; an
+administrator prepares the account and grant. Pass it in `LAKESPACE_BENCH_USER`,
+`LAKESPACE_BENCH_PASSWORD` and `LAKESPACE_BENCH_ROLE`; the runner never writes the
+password to a file or a log.
 
 Useful flags:
 

@@ -7,7 +7,7 @@ first task (the worker decrypts stored credentials) rather than at boot.
 
 These tests drive each ``_run()`` with blank/placeholder keys and assert it
 raises ``MissingSecretError`` *before* touching the database. Only the shared
-helper is exercised for real; the entrypoints' database handle is a spy.
+helper is exercised for real; the entrypoints' engine lifecycle is a spy.
 
 Unit-level: no engine, no Redis, no HTTP.
 """
@@ -20,7 +20,6 @@ import importlib
 import pytest
 
 from app.common.secret_keys import MissingSecretError
-from app.core import database as core_database
 from app.core.config import settings
 
 VALID_SECRET_KEY = "unit-test-signing-key-not-for-deployment"
@@ -33,31 +32,31 @@ ENTRYPOINTS = [
 ]
 
 
-class _DbInitSpy:
-    """Stands in for ``db`` and records whether a connection was opened."""
+class _LifecycleSpy:
+    """Stands in for the engine lifecycle and records whether it was started."""
 
     def __init__(self) -> None:
         self.init_calls = 0
 
-    async def init_system_pool(self) -> None:
+    async def start(self) -> None:
         self.init_calls += 1
-        raise AssertionError("db.init_system_pool() reached despite a bad key")
+        raise AssertionError("the engine lifecycle started despite a bad key")
 
-    async def close_system_pool(self) -> None:  # pragma: no cover - not reached
+    async def stop(self) -> None:  # pragma: no cover - not reached
         pass
 
 
 @pytest.fixture
 def entrypoint_module(monkeypatch):
-    """Yield a loader that wires each entrypoint to the DB spy."""
+    """Yield a loader that wires each entrypoint to the lifecycle spy."""
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_USER", "fixture_worker")
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_PASSWORD", "fixture-worker-password")
     monkeypatch.setattr(settings, "WORKER_IMPERSONATION_ROLE", "FIXTURE_IMPERSONATOR")
 
     def _load(module_name: str):
         module = importlib.import_module(module_name)
-        spy = _DbInitSpy()
-        monkeypatch.setattr(core_database, "db", spy)
+        spy = _LifecycleSpy()
+        monkeypatch.setattr(module, "_engine_lifecycle", lambda: spy)
         return module, spy
 
     return _load

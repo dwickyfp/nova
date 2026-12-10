@@ -376,12 +376,9 @@ def _summary(visible: dict, stored: dict | None) -> CatalogSummary:
 async def redacted_create_statement(name: str) -> str | None:
     """``SHOW CREATE CATALOG`` with every credential masked, or ``None``.
 
-    Runs on the system pool only after the caller's visibility gate; redaction
-    is the guarantee, not the engine's own masking.
+    Gateway databases have no ``SHOW CREATE CATALOG``, so it is always ``None``.
     """
     name = safe_catalog_name(name)
-    # Gateway databases are not StarRocks catalogs: never describe one by a
-    # name it happens to share with a catalog on the system pool.
     return None
 
 

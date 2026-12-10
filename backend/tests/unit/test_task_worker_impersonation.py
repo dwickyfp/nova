@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from app.core import database as core_database
 from app.modules.task_orchestration.credentials import CredentialUnavailable
 from app.modules.task_orchestration.execution import (
     DelegateExecutor,
@@ -68,25 +67,6 @@ class _Conn:
 
     def cursor(self, *_, **__):
         return self._cursor
-
-
-def _install_conn(monkeypatch, *, confirmed_user: str = "bob@%"):
-    statements: list[str] = []
-    logins: list[tuple[str, str, str | None]] = []
-    cursor = _Cursor(statements, confirmed_user=confirmed_user)
-
-    @asynccontextmanager
-    async def user_conn(user, password, database=None):
-        logins.append((user, password, database))
-        yield _Conn(cursor)
-
-    @asynccontextmanager
-    async def system_conn():
-        yield _Conn(cursor)
-
-    monkeypatch.setattr(core_database.db, "user_conn", user_conn)
-    monkeypatch.setattr(core_database.db, "system_conn", system_conn)
-    return statements, logins
 
 
 def test_worker_requires_dedicated_account_pair():

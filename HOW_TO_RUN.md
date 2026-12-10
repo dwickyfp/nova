@@ -178,11 +178,6 @@ Pastikan nilai pada `backend/.env` sesuai dengan nilai yang digunakan pada
 Contoh konfigurasi development:
 
 ```dotenv
-STARROCKS_HOST=localhost
-STARROCKS_FE_MYSQL_PORT=29030
-STARROCKS_ROOT_USER=root
-STARROCKS_ROOT_PASSWORD=
-
 REDIS_URL=redis://:lakespace_redis_2026@localhost:6379/0
 
 SECRET_KEY=<hasil openssl rand -hex 32>

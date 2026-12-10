@@ -59,8 +59,7 @@ _CREDENTIAL_TABLES = {
 #: The service principal of scheduled catalog maintenance: the refresher's
 #: catalog sync, lineage harvest and link reconciliation. Refresh is a
 #: security-admin action, so the scheduled pass acts under that role name; PG
-#: authorizes it by its workload login, and engine reads stay on the control
-#: plane's system pool.
+#: authorizes it by its workload login.
 CATALOG_REFRESHER = SecurityContext("catalog-refresher", "SECURITYADMIN", principal_type="SERVICE")
 
 

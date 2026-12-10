@@ -31,27 +31,10 @@ from app.modules.pipes.repository import WORKER, PipeRepository
 logger = logging.getLogger(__name__)
 
 LEASE_SECONDS = 180
-#: Engine states of a load that has not settled yet.
-_IN_PROGRESS = frozenset({"PENDING", "QUEUEING", "LOADING", "PREPARED", "COMMITTED", "ETL"})
-_ACCESS_CODES = frozenset({1044, 1045, 1142, 1143, 1227, 5203})
-_CONNECTION_CODES = frozenset({2002, 2003, 2006, 2013, 2055})
 
 
 def worker_actor():
     return service_actor(WORKER)
-
-
-class EngineFailure(Exception):
-    """An engine refusal or failure, classified: duplicate_label, access, data or unknown.
-
-    A plain exception, not a frozen dataclass: raising sets ``__cause__`` and
-    ``__traceback__``, which a frozen instance refuses.
-    """
-
-    def __init__(self, kind: str, message: str) -> None:
-        super().__init__(kind)
-        self.kind = kind
-        self.message = message
 
 
 def safe_message(message: str, location: dict[str, str] | None = None) -> str:
@@ -62,23 +45,6 @@ def safe_message(message: str, location: dict[str, str] | None = None) -> str:
     for physical, logical in (location or {}).items():
         text = text.replace(physical, logical)
     return " ".join(text.split())[:2000] or "The load failed"
-
-
-def classify(exc: BaseException) -> EngineFailure:
-    from asyncmy.errors import MySQLError  # type: ignore[import-untyped]
-
-    if isinstance(exc, MySQLError) and exc.args and isinstance(exc.args[0], int):
-        code = exc.args[0]
-        message = str(exc.args[1]) if len(exc.args) > 1 else ""
-        lowered = message.lower()
-        if "has already been used" in lowered and "label" in lowered:
-            return EngineFailure("duplicate_label", message)
-        if code in _ACCESS_CODES or "access denied" in lowered:
-            return EngineFailure("access", message)
-        if code in _CONNECTION_CODES:
-            return EngineFailure("unknown", message)
-        return EngineFailure("data", message)
-    return EngineFailure("unknown", type(exc).__name__)
 
 
 async def table_access(owner: str, role: str, database: str, table: str) -> str | None:

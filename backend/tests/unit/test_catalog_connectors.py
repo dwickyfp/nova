@@ -19,12 +19,10 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from app.core import database as core_database
 from app.modules.catalog import service as catalog_service_module
 from app.modules.catalog.connectors import CatalogError, connector_for
 from app.modules.catalog.schemas import ExternalCatalogAlter, is_secret_property
 from app.modules.catalog.service import CatalogService
-from tests.unit.single_engine import starrocks_path
 from tests.unit.test_catalog_store import MemoryRepo
 
 
@@ -300,27 +298,6 @@ def quiet_service(monkeypatch):
 
 
 class TestServiceReadPathRedacts:
-    @starrocks_path
-    async def test_show_create_is_redacted(self, quiet_service, monkeypatch):
-        async def fake_execute_system(sql, *args, **kwargs):
-            return {
-                "rows": [
-                    (
-                        "lake",
-                        "CREATE EXTERNAL CATALOG `lake` PROPERTIES "
-                        '("aws.s3.session_token" = "SESSION_SENTINEL", '
-                        '"hive.metastore.password" = "PW_SENTINEL")',
-                    )
-                ]
-            }
-
-        monkeypatch.setattr(core_database.db, "execute_system", fake_execute_system)
-
-        response = await catalog_service(FakeRepo(), monkeypatch).get_catalog("lake", USER)
-        assert response is not None and response.create_statement is not None
-        assert "SESSION_SENTINEL" not in response.create_statement
-        assert "PW_SENTINEL" not in response.create_statement
-
     async def test_persisted_credential_property_is_dropped_on_read(
         self, quiet_service, monkeypatch
     ):
@@ -338,10 +315,6 @@ class TestServiceReadPathRedacts:
                 }
             ]
         )
-        monkeypatch.setattr(
-            core_database.db, "execute_system", _async_return({"rows": []})
-        )
-
         response = await catalog_service(repo, monkeypatch).get_catalog("lake", USER)
         assert response is not None
         assert "azure.account.key" not in response.properties
@@ -350,15 +323,7 @@ class TestServiceReadPathRedacts:
         assert "CLIENT_SECRET_LEAK_ABC" not in str(response.model_dump())
 
     async def test_invisible_catalog_has_no_detail(self, quiet_service, monkeypatch):
-        executed: list[str] = []
-
-        async def fake_execute_system(sql, *args, **kwargs):
-            executed.append(sql)
-            return {"rows": []}
-
-        monkeypatch.setattr(core_database.db, "execute_system", fake_execute_system)
         assert await catalog_service(FakeRepo(), monkeypatch).get_catalog("hidden", USER) is None
-        assert executed == []
 
 
 class TestServiceDrop:

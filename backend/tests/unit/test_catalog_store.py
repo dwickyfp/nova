@@ -15,7 +15,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core import database as core_database
 from app.core.deps import get_current_user
 from app.core.metadata_db import MetadataConflict
 from app.modules.access_control.security_context import SecurityContext
@@ -66,11 +65,8 @@ def recording_db(monkeypatch):
     return SimpleNamespace(repo=repo, connection=connection, cursor=cursor)
 
 
-async def test_runtime_neither_creates_tables_nor_imports_legacy_rows(monkeypatch):
-    engine = AsyncMock(side_effect=AssertionError("runtime DDL/import"))
-    monkeypatch.setattr(core_database.db, "execute_system", engine)
-    await service.CatalogService().ensure_schema()
-    engine.assert_not_awaited()
+async def test_runtime_neither_creates_tables_nor_imports_legacy_rows():
+    assert await service.CatalogService().ensure_schema() is None
 
 
 async def test_upsert_drops_credential_properties(recording_db):
@@ -1008,24 +1004,7 @@ async def test_alter_runs_as_the_caller_and_keeps_the_definition(
     assert detail is not None and detail.storage_connection == "production"
 
 
-@starrocks_path
-async def test_create_statement_is_redacted_or_absent(monkeypatch):
-    monkeypatch.setattr(
-        core_database.db,
-        "execute_system",
-        AsyncMock(
-            return_value={
-                "rows": [
-                    [
-                        "lake",
-                        "CREATE EXTERNAL CATALOG lake PROPERTIES ('aws.s3.secret_key' = 'LEAK')",
-                    ]
-                ]
-            }
-        ),
-    )
-    assert "LEAK" not in await service.redacted_create_statement("lake")
-    monkeypatch.setattr(core_database.db, "execute_system", AsyncMock(side_effect=RuntimeError()))
+async def test_gateway_catalogs_have_no_create_statement():
     assert await service.redacted_create_statement("lake") is None
 
 

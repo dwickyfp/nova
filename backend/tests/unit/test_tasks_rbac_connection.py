@@ -147,8 +147,6 @@ class TestNoRootConnectionInSource:
 
     def test_source_references_no_root_credentials(self):
         source = SERVICE_PATH.read_text()
-        assert "STARROCKS_ROOT_USER" not in source
-        assert "STARROCKS_ROOT_PASSWORD" not in source
         assert "asyncmy.connect" not in source
         assert "async def _connect" not in source
         assert "def _root_connect" not in source

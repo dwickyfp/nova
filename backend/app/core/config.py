@@ -88,15 +88,8 @@ class MetadataRuntimeSettings(BaseSettings):
 class Settings(BaseSettings):
     """LakeSpace backend configuration. All values from env vars or .env file."""
 
-    # --- StarRocks ---
-    STARROCKS_HOST: str = "localhost"
-    STARROCKS_FE_MYSQL_PORT: int = 9030
-    STARROCKS_HTTP_PORT: int = 8030
-    STARROCKS_ROOT_USER: str = "root"
-    STARROCKS_ROOT_PASSWORD: str = ""
-
-    #: The session timezone LakeSpace pins on every StarRocks connection, so ``NOW()``
-    #: and naive DATETIME round-trips agree regardless of the engine's global.
+    #: The session timezone every LakeSpace gateway session opens with, so ``NOW()``
+    #: and naive DATETIME round-trips agree.
     #: Empty or whitespace falls back to ``Asia/Jakarta`` (``database.DEFAULT_TIMEZONE``).
     LAKESPACE_TIMEZONE: str = "Asia/Jakarta"
 
