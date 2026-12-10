@@ -42,10 +42,10 @@ from .docs_examples import (
     section_examples,
     section_scope,
 )
-from .test_metadata_bootstrap import environment  # noqa: F401
-from .test_metadata_policy_roles import ADMIN, store  # noqa: F401
 from .test_lakespace_dataset_inspection import catalog_config
 from .test_lakespace_gateway_e2e import KEY, _studio_user, running_gateway
+from .test_metadata_bootstrap import environment  # noqa: F401
+from .test_metadata_policy_roles import ADMIN, store  # noqa: F401
 
 pytestmark = pytest.mark.gateway
 
