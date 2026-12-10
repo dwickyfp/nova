@@ -231,7 +231,7 @@ Read cross-scope guides even when the edited file is outside their directory.
 | Frontend routes, components, labels or layout | [Frontend](frontend/AGENTS.md), [Design](DESIGN.md) |
 | User docs and `/docs` | [Authoring](frontend/src/features/docs/content/AUTHORING.md), [Frontend](frontend/AGENTS.md) |
 | Compose, bootstrap, images or container-dependent test fixtures | [Docker](docker/AGENTS.md) |
-| Rust engine workspace, LakeSpace SQL dialect frontend | [Engine](engine/AGENTS.md), [ADR-001](docs/architecture/native-engine/ADR-001-engine-strategy.md), [ADR-002](docs/architecture/native-engine/ADR-002-nova-sql-dialect.md) |
+| Rust engine workspace, LakeSpace SQL dialect frontend | [Engine](engine/AGENTS.md), [ADR-001](docs/architecture/native-engine/ADR-001-engine-strategy.md), [ADR-002](docs/architecture/native-engine/ADR-002-lakespace-sql-dialect.md) |
 
 ## Validation routing
 

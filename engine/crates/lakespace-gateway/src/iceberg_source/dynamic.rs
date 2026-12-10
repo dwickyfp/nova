@@ -1,5 +1,6 @@
 use super::*;
 use crate::dynamic_refresh::unverifiable;
+use lakespace_iceberg::legacy;
 use lakespace_iceberg_write::producer::DYNAMIC_OBJECT;
 use lakespace_sql::plan::materialized::{PublishedTable, SourceAccess};
 
@@ -108,7 +109,7 @@ impl IcebergSource {
             }
             match object.kind {
                 Kind::DynamicTable
-                    if metadata.properties().get(DYNAMIC_OBJECT) == Some(&object.id) =>
+                    if legacy::get(metadata.properties(), DYNAMIC_OBJECT) == Some(&object.id) =>
                 {
                     let nested = stamp.snapshot_id.ok_or_else(unverifiable)?;
                     let (_, dependencies) = catalog
@@ -120,7 +121,7 @@ impl IcebergSource {
                 }
                 Kind::Table
                     if object.table_uuid.as_deref() == Some(stamp.table_uuid.as_str())
-                        && !metadata.properties().contains_key(DYNAMIC_OBJECT) => {}
+                        && !legacy::contains(metadata.properties(), DYNAMIC_OBJECT) => {}
                 _ => return Err(unverifiable()),
             }
             let schema = iceberg::arrow::schema_to_arrow_schema(metadata.current_schema())
@@ -169,7 +170,7 @@ impl IcebergDdl {
                         .load(&ident)
                         .await
                         .map_err(|_| unverifiable())?;
-                    if target.metadata().properties().get(DYNAMIC_OBJECT) != Some(&o.id) {
+                    if legacy::get(target.metadata().properties(), DYNAMIC_OBJECT) != Some(&o.id) {
                         return Err(unverifiable());
                     }
                     (o, target.metadata().uuid().to_string())
@@ -329,7 +330,9 @@ impl IcebergDdl {
                         }
                         Err(_) => return Err(unavailable("load the reserved dynamic table")),
                     };
-                    if loaded.metadata().properties().get(DYNAMIC_OBJECT) != Some(&object.id) {
+                    if legacy::get(loaded.metadata().properties(), DYNAMIC_OBJECT)
+                        != Some(&object.id)
+                    {
                         return Err(unverifiable());
                     }
                     Ok(loaded.metadata().uuid().to_string())
@@ -393,7 +396,7 @@ impl IcebergDdl {
             .load(&ident)
             .await
             .map_err(|_| unavailable("load the refresh target"))?;
-        if table.metadata().properties().get(DYNAMIC_OBJECT) != Some(&claim.object_id) {
+        if legacy::get(table.metadata().properties(), DYNAMIC_OBJECT) != Some(&claim.object_id) {
             return Err(unverifiable());
         }
         let base = lakespace_iceberg_write::producer::RefreshBase {

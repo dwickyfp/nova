@@ -7,7 +7,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
     pub writer: String,
-    /// Catalog namespace of the tables ("nova" locally, "fixtures" in Polaris).
+    /// Catalog namespace of the tables ("lakespace" locally, "fixtures" in Polaris).
     #[serde(default = "default_namespace")]
     pub namespace: String,
     pub table_property_canary: String,
@@ -40,7 +40,7 @@ pub struct FixtureSnapshot {
 }
 
 fn default_namespace() -> String {
-    "nova".into()
+    "lakespace".into()
 }
 
 impl Manifest {
@@ -56,7 +56,6 @@ impl Manifest {
     }
 
     fn load_from(var: &str, default_dir: &str) -> Manifest {
-        crate::refuse_renamed_engine_env([]);
         let root = std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../target")

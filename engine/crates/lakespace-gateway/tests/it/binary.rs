@@ -38,7 +38,7 @@ mod types;
 
 fn dir() -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/test-evidence/nova-gateway-binary")
+        .join("../../target/test-evidence/lakespace-gateway-binary")
         .join(uuid::Uuid::new_v4().simple().to_string());
     std::fs::create_dir_all(&d).unwrap();
     d.canonicalize().unwrap()
@@ -78,14 +78,14 @@ fn password_hash(salt: &str, password: &str) -> String {
 }
 
 /// alice may use analyst (eng rows, salary hidden) and auditor (names
-/// masked, and `nova.hr.pay`); bob's role reader has no grant at all.
+/// masked, and `lakespace.hr.pay`); bob's role reader has no grant at all.
 fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
     let emp = dir.join("emp.parquet");
     write_emp(&emp);
     let text = serde_json::json!({
         "listen": listen,
-        "tables": [{"name": "nova.public.emp", "parquet": emp},
-                   {"name": "nova.hr.pay", "parquet": emp}],
+        "tables": [{"name": "lakespace.public.emp", "parquet": emp},
+                   {"name": "lakespace.hr.pay", "parquet": emp}],
         "users": [
             {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
              "default_role": "analyst", "roles": ["analyst", "auditor"]},
@@ -93,10 +93,10 @@ fn config(dir: &Path, listen: &str, row_filter: &str) -> PathBuf {
              "default_role": "reader", "roles": ["reader"]}
         ],
         "roles": [
-            {"name": "analyst", "grants": [{"table": "nova.public.emp",
+            {"name": "analyst", "grants": [{"table": "lakespace.public.emp",
               "row_filter": row_filter, "masks": {"salary": "NULL"}}]},
-            {"name": "auditor", "grants": [{"table": "nova.public.emp",
-              "masks": {"name": "'***'"}}, {"table": "nova.hr.pay"}]},
+            {"name": "auditor", "grants": [{"table": "lakespace.public.emp",
+              "masks": {"name": "'***'"}}, {"table": "lakespace.hr.pay"}]},
             {"name": "reader", "grants": []}
         ]
     });
@@ -255,7 +255,7 @@ async fn a_static_policy_is_bound_to_the_columns_it_reads() {
     let built = lakespace_gateway::static_policy::build(&parsed, &text)
         .await
         .unwrap();
-    let emp = TableReference::full("nova", "public", "emp");
+    let emp = TableReference::full("lakespace", "public", "emp");
     let names = |role: &str| -> Vec<String> {
         built
             .policy
@@ -272,7 +272,7 @@ async fn a_static_policy_is_bound_to_the_columns_it_reads() {
         built.policy.bound_columns(&emp).unwrap(),
         ["dept", "name", "salary"]
     );
-    let pay = TableReference::full("nova", "hr", "pay");
+    let pay = TableReference::full("lakespace", "hr", "pay");
     assert!(built.policy.bound_columns(&pay).unwrap().is_empty());
     assert!(
         built
@@ -309,7 +309,7 @@ fn serves_the_configured_tables_under_the_static_policy() {
         let mut alice = FlightSqlServiceClient::new(channel.clone());
         alice.handshake("alice", "alice-pw").await.unwrap();
         // The analyst policy applies whatever the name is written as.
-        for name in ["emp", "public.emp", "nova.public.emp"] {
+        for name in ["emp", "public.emp", "lakespace.public.emp"] {
             assert_eq!(
                 query(
                     &mut alice,
@@ -457,20 +457,23 @@ fn catalog_listings_show_what_the_active_role_may_read() {
 
         let mut alice = FlightSqlServiceClient::new(channel.clone());
         alice.handshake("alice", "alice-pw").await.unwrap();
-        assert_eq!(catalogs(&mut alice).await, Ok(vec!["nova".into()]));
-        assert_eq!(schemas(&mut alice).await, Ok(vec!["nova|public".into()]));
+        assert_eq!(catalogs(&mut alice).await, Ok(vec!["lakespace".into()]));
+        assert_eq!(
+            schemas(&mut alice).await,
+            Ok(vec!["lakespace|public".into()])
+        );
         assert_eq!(
             tables(&mut alice, false).await,
-            Ok(vec!["nova.public.emp TABLE".into()])
+            Ok(vec!["lakespace.public.emp TABLE".into()])
         );
         // The schema is the one a read returns: salary is masked to NULL.
         let read = alice
-            .execute("select * from nova.public.emp".into(), None)
+            .execute("select * from lakespace.public.emp".into(), None)
             .await
             .unwrap()
             .try_decode_schema()
             .unwrap();
-        let mut expected = "nova.public.emp TABLE".to_owned();
+        let mut expected = "lakespace.public.emp TABLE".to_owned();
         for f in read.fields() {
             expected += &format!(" {}:{}:{}", f.name(), f.data_type(), f.is_nullable());
         }
@@ -484,13 +487,13 @@ fn catalog_listings_show_what_the_active_role_may_read() {
             .unwrap();
         assert_eq!(
             schemas(&mut alice).await,
-            Ok(vec!["nova|hr".into(), "nova|public".into()])
+            Ok(vec!["lakespace|hr".into(), "lakespace|public".into()])
         );
         assert_eq!(
             tables(&mut alice, false).await,
             Ok(vec![
-                "nova.hr.pay TABLE".into(),
-                "nova.public.emp TABLE".into()
+                "lakespace.hr.pay TABLE".into(),
+                "lakespace.public.emp TABLE".into()
             ])
         );
         // Filters narrow what the role may see, never widen it.
@@ -553,26 +556,26 @@ CREATE ROLE IF NOT EXISTS reader;
 GRANT ROLE analyst TO USER alice;
 GRANT ROLE auditor TO USER alice;
 GRANT ROLE reader TO USER bob;
-GRANT USAGE ON DATABASE nova TO ROLE analyst;
-GRANT USAGE ON SCHEMA nova.PUBLIC TO ROLE analyst;
-GRANT USAGE ON DATABASE nova TO ROLE auditor;
-GRANT USAGE ON SCHEMA nova.PUBLIC TO ROLE auditor;
-GRANT SELECT ON TABLE nova.PUBLIC.emp TO ROLE analyst;
-GRANT SELECT ON ALL TABLES IN SCHEMA nova.PUBLIC TO ROLE auditor;
-CREATE ROW ACCESS POLICY nova.PUBLIC.rap_emp
+GRANT USAGE ON DATABASE lakespace TO ROLE analyst;
+GRANT USAGE ON SCHEMA lakespace.PUBLIC TO ROLE analyst;
+GRANT USAGE ON DATABASE lakespace TO ROLE auditor;
+GRANT USAGE ON SCHEMA lakespace.PUBLIC TO ROLE auditor;
+GRANT SELECT ON TABLE lakespace.PUBLIC.emp TO ROLE analyst;
+GRANT SELECT ON ALL TABLES IN SCHEMA lakespace.PUBLIC TO ROLE auditor;
+CREATE ROW ACCESS POLICY lakespace.PUBLIC.rap_emp
   ON (dept VARCHAR)
   AS CASE
        WHEN CURRENT_ROLE() IN (analyst) THEN dept = 'eng'
        ELSE TRUE
      END;
-ALTER TABLE nova.PUBLIC.emp ADD ROW ACCESS POLICY nova.PUBLIC.rap_emp ON (dept);
-CREATE MASKING POLICY nova.PUBLIC.mask_emp_salary
+ALTER TABLE lakespace.PUBLIC.emp ADD ROW ACCESS POLICY lakespace.PUBLIC.rap_emp ON (dept);
+CREATE MASKING POLICY lakespace.PUBLIC.mask_emp_salary
   ON (val INT)
   AS CASE
        WHEN CURRENT_ROLE() IN (analyst) THEN NULL
        ELSE val
      END;
-ALTER TABLE nova.PUBLIC.emp ALTER COLUMN salary SET MASKING POLICY nova.PUBLIC.mask_emp_salary;
+ALTER TABLE lakespace.PUBLIC.emp ALTER COLUMN salary SET MASKING POLICY lakespace.PUBLIC.mask_emp_salary;
 ";
 
 /// A configuration whose policy is `script`; `extra` replaces fields.
@@ -583,7 +586,7 @@ fn governed(dir: &Path, script: &str, extra: serde_json::Value) -> PathBuf {
     std::fs::write(&governance, script).unwrap();
     let mut text = serde_json::json!({
         "listen": "127.0.0.1:0",
-        "tables": [{"name": "nova.public.emp", "parquet": emp}],
+        "tables": [{"name": "lakespace.public.emp", "parquet": emp}],
         "governance": governance,
         "users": [
             {"name": "alice", "salt": "0a0b", "password_sha256": password_hash("0a0b", "alice-pw"),
@@ -1395,7 +1398,7 @@ mod iceberg_stack {
         assert_eq!(props.get("owner").map(String::as_str), Some("builder"));
         assert_eq!(props.get("comment").map(String::as_str), Some("orders"));
         assert_eq!(
-            props.get("nova.retention-days").map(String::as_str),
+            props.get("lakespace.retention-days").map(String::as_str),
             Some("3")
         );
         let rec = objects.get(&name(m)).await.unwrap().unwrap();
@@ -2058,7 +2061,7 @@ mod iceberg_stack {
             .await
             .unwrap()
             .into_iter()
-            .filter(|t| t.name().contains("_nova_replacing_"))
+            .filter(|t| t.name().contains("_lakespace_replacing_"))
             .count();
         assert_eq!(staged, 0);
         // The table it replaced is restorable under another name.
@@ -2380,7 +2383,7 @@ mod iceberg_stack {
         let (_gateway, address) = start(&path);
         let mut ada = super::transactions::client(&address).await;
         ada.handshake("ada", "pw").await.unwrap();
-        query(&mut ada, &format!("CREATE CONNECTION {conn} TYPE=POSTGRES ENDPOINT='localhost:5432/sales' SECRET='nova://{conn}'")).await.unwrap();
+        query(&mut ada, &format!("CREATE CONNECTION {conn} TYPE=POSTGRES ENDPOINT='localhost:5432/sales' SECRET='lakespace://{conn}'")).await.unwrap();
         query(
             &mut ada,
             &format!("CREATE DATABASE {db} FROM CONNECTION {conn}"),
@@ -2485,11 +2488,11 @@ mod iceberg_stack {
             ("pg.internal:5432/sales", "sales:hunter2-canary"),
             (
                 "sales:hunter2-canary@pg.internal:5432/sales",
-                "aws://nova/sales",
+                "aws://lakespace/sales",
             ),
             (
                 "pg.internal:5432/sales?password=hunter2-canary",
-                "aws://nova/sales",
+                "aws://lakespace/sales",
             ),
         ] {
             let sql = format!(
@@ -2520,7 +2523,7 @@ mod iceberg_stack {
         // Creating needs CREATE CONNECTION on the account.
         let create = format!(
             "create connection {name} type = postgres endpoint = 'pg.internal:5432/sales' \
-             secret = 'aws://nova/sales-reader' comment = 'sales replica'"
+             secret = 'aws://lakespace/sales-reader' comment = 'sales replica'"
         );
         assert_eq!(
             lakespace_code(&mut una, &create).await,
@@ -2529,7 +2532,7 @@ mod iceberg_stack {
         query(&mut ada, &create).await.unwrap();
         assert_eq!(
             stored(&pg, &name).await,
-            ["POSTGRES|pg.internal:5432/sales|aws://nova/sales-reader|admin"]
+            ["POSTGRES|pg.internal:5432/sales|aws://lakespace/sales-reader|admin"]
         );
         assert_eq!(
             lakespace_code(&mut ada, &create).await,
@@ -2540,7 +2543,7 @@ mod iceberg_stack {
         let describe = format!("describe connection {name}");
         let described = query(&mut ada, &describe).await.unwrap();
         assert!(
-            described.contains(&"secret|aws://nova/sales-reader|NULL|USER".to_owned()),
+            described.contains(&"secret|aws://lakespace/sales-reader|NULL|USER".to_owned()),
             "{described:?}"
         );
         assert!(
@@ -2553,7 +2556,7 @@ mod iceberg_stack {
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert!(
             shown[0].starts_with(&format!(
-                "{name}|POSTGRES|pg.internal:5432/sales|aws://nova/sales-reader|admin|"
+                "{name}|POSTGRES|pg.internal:5432/sales|aws://lakespace/sales-reader|admin|"
             )),
             "{shown:?}"
         );
@@ -2564,7 +2567,7 @@ mod iceberg_stack {
         assert!(query(&mut sid, &like).await.unwrap().is_empty());
 
         // Only the owner changes it; a rotated reference is stored as written.
-        let rotate = format!("alter connection {name} set secret = 'nova://{name}'");
+        let rotate = format!("alter connection {name} set secret = 'lakespace://{name}'");
         assert_eq!(
             lakespace_code(&mut una, &rotate).await,
             "LAKESPACE_PERMISSION_DENIED"
@@ -2573,7 +2576,7 @@ mod iceberg_stack {
         assert_eq!(
             stored(&pg, &name).await,
             [format!(
-                "POSTGRES|pg.internal:5432/sales|nova://{name}|admin"
+                "POSTGRES|pg.internal:5432/sales|lakespace://{name}|admin"
             )]
         );
 
@@ -4502,7 +4505,7 @@ mod iceberg_stack {
             tracked
                 .metadata()
                 .properties()
-                .get("nova.change-tracking")
+                .get("lakespace.change-tracking")
                 .map(String::as_str),
             Some("true")
         );

@@ -212,11 +212,11 @@ impl Default for LakeSpaceSession {
 }
 
 impl LakeSpaceSession {
-    /// A session whose unqualified names resolve in `nova.public`.
+    /// A session whose unqualified names resolve in `lakespace.public`.
     pub fn new() -> Self {
         // A numeric literal with a decimal point is an exact DECIMAL.
         let config = SessionConfig::new()
-            .with_default_catalog_and_schema("nova", "public")
+            .with_default_catalog_and_schema("lakespace", "public")
             .set_bool("datafusion.sql_parser.parse_float_as_decimal", true);
         let mut expr_planners: Vec<Arc<dyn ExprPlanner>> =
             vec![Arc::new(variant::LakeSpaceExprPlanner)];
@@ -255,7 +255,7 @@ impl LakeSpaceSession {
         for f in [
             context::current_role(None),
             context::current_user(None),
-            context::current_database("nova"),
+            context::current_database("lakespace"),
             context::current_schema("public"),
             context::uuid_random(),
             context::current_query_id(None),

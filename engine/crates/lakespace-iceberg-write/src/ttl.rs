@@ -1,8 +1,8 @@
 //! Row TTL (M4-008).
 //!
-//! A table opts in with two properties: `nova.row-ttl.column` names a
+//! A table opts in with two properties: `lakespace.row-ttl.column` names a
 //! `date`, `timestamp`, `timestamptz`, `timestamp_ns` or `timestamptz_ns`
-//! column, and `nova.row-ttl.seconds` the time to live. [`apply_row_ttl`]
+//! column, and `lakespace.row-ttl.seconds` the time to live. [`apply_row_ttl`]
 //! deletes the rows whose column is older than `now - ttl`. Expiry is DML,
 //! not object expiry: it is an ordinary DELETE in the table's
 //! `write.delete.mode` (copy-on-write or merge-on-read), validated and
@@ -23,14 +23,15 @@ use datafusion::arrow::record_batch::RecordBatch;
 use iceberg::spec::{PrimitiveType, Type};
 use iceberg::table::Table;
 use iceberg::{Error, ErrorKind, Result};
+use lakespace_iceberg::legacy;
 use serde_json::json;
 
 use crate::actions::{self, NO_ROWS_MATCHED, RowPredicate};
 use crate::intent::MaintenanceRun;
 use crate::txn::{Coordinator, parse_ident};
 
-pub const TTL_COLUMN: &str = "nova.row-ttl.column";
-pub const TTL_SECONDS: &str = "nova.row-ttl.seconds";
+pub const TTL_COLUMN: &str = "lakespace.row-ttl.column";
+pub const TTL_SECONDS: &str = "lakespace.row-ttl.seconds";
 
 /// A table's row TTL.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,7 +57,10 @@ fn invalid(msg: String) -> Error {
 pub fn row_ttl(t: &Table) -> Result<Option<RowTtl>> {
     let md = t.metadata();
     let props = md.properties();
-    let (column, seconds) = match (props.get(TTL_COLUMN), props.get(TTL_SECONDS)) {
+    let (column, seconds) = match (
+        legacy::get(props, TTL_COLUMN),
+        legacy::get(props, TTL_SECONDS),
+    ) {
         (None, None) => return Ok(None),
         (Some(c), Some(s)) => (c.clone(), s),
         _ => {

@@ -254,6 +254,22 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   paths 24); each area may then only go down, so other pull requests are not
   blocked by names they do not add. Open: R8a to R8f lower the counts; the
   guard reaches zero only when R8 is done.
+- R8c (engine workspace, `scripts/rebrand/r8c-engine.py`): the Iceberg table
+  properties and snapshot summary keys the engine writes are `lakespace.*`
+  (`lakespace.txn-id`, `lakespace.declared-types`, `lakespace.change-tracking`
+  and the rest), with staged table names, write prefixes, the dynamic-table
+  policy digest domain, the managed credential scheme `lakespace://`, wire
+  magic, the Spark Connect error domain, the migration report format and the
+  Flight listing keys `lakespace.table_uuid` and `lakespace.schema_id` (the
+  backend reader moved with them). Tables, snapshots, connections and dynamic
+  tables written before stay readable through two compat modules
+  (`lakespace-iceberg/src/legacy.rs`, `lakespace-sql/src/legacy.rs`) that
+  only read the earlier names, with unit tests. The R1/R2 refusal of old
+  engine settings is gone. ADR-002 is `ADR-002-lakespace-sql-dialect.md`.
+  Tested locally: workspace `cargo check` and `clippy -D warnings`, the
+  compat unit tests and the rebrand guard; the engine suites run in CI.
+  Open: the backend still writes `nova://` connection references (R8b), and
+  the policy store's session settings and actor names wait for R8f2.
 
 ## Implementation order from this checkpoint
 

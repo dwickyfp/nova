@@ -1,5 +1,5 @@
 //! Recovery drills for the LakeSpace engine on the single-host catalog stack
-//! (M6-005; NOVA_RECOVERY_PROTOCOL §3–§5, DR-002 through DR-005, DR-007,
+//! (M6-005; recovery protocol §3–§5, DR-002 through DR-005, DR-007,
 //! INTEG-003).
 //!
 //! - [`checkpoint`] takes a quiesced checkpoint: it refuses while a gateway

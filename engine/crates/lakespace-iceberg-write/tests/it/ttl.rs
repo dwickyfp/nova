@@ -2,7 +2,7 @@
 //! v3 (merge-on-read).
 //!
 //! - A table without TTL properties is left alone.
-//! - With `nova.row-ttl.column = ts` and 48 hours, the rows whose `ts` is
+//! - With `lakespace.row-ttl.column = ts` and 48 hours, the rows whose `ts` is
 //!   more than 48 hours before "now" are deleted in one snapshot of the
 //!   table's delete mode; a null `ts` never expires; a second run deletes
 //!   nothing and commits nothing.

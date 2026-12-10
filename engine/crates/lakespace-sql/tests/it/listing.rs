@@ -13,7 +13,7 @@ use lakespace_sql::plan::LakeSpaceSession;
 use lakespace_sql::plan::policy::{PolicyProvider, TablePolicy};
 use lakespace_sql::{ErrorCode, LakeSpaceError};
 
-/// `analyst` reads `nova.public.emp` with `salary` masked and nothing else;
+/// `analyst` reads `lakespace.public.emp` with `salary` masked and nothing else;
 /// `admin` reads everything; `broken` cannot reach the store.
 #[derive(Debug)]
 struct Grants;
@@ -26,7 +26,7 @@ impl PolicyProvider for Grants {
     ) -> lakespace_sql::error::Result<TablePolicy> {
         match (role, table.to_string().as_str()) {
             ("admin", _) => Ok(TablePolicy::default()),
-            ("analyst", "nova.public.emp") => Ok(TablePolicy {
+            ("analyst", "lakespace.public.emp") => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
                 bound: vec![],
@@ -64,13 +64,13 @@ fn table() -> Arc<MemTable> {
     Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
 }
 
-/// `nova.public.emp`, `nova.hr.pay` and `other.public.secret`.
+/// `lakespace.public.emp`, `lakespace.hr.pay` and `other.public.secret`.
 async fn session(role: Option<&str>) -> LakeSpaceSession {
     let mut s = LakeSpaceSession::new();
     let ctx = s.context();
     for (database, schema, name) in [
-        ("nova", "public", "emp"),
-        ("nova", "hr", "pay"),
+        ("lakespace", "public", "emp"),
+        ("lakespace", "hr", "pay"),
         ("other", "public", "secret"),
     ] {
         let catalog = match ctx.catalog(database) {
@@ -117,7 +117,7 @@ async fn a_role_lists_only_what_it_may_read_with_the_schema_it_reads() {
         .readable_tables()
         .await
         .unwrap();
-    assert_eq!(names(&listed), ["nova.public.emp TABLE"]);
+    assert_eq!(names(&listed), ["lakespace.public.emp TABLE"]);
     // The masked column reads as NULL, so it lists as nullable.
     let columns = &listed[0].columns;
     assert_eq!(
@@ -142,7 +142,7 @@ async fn a_role_lists_only_what_it_may_read_with_the_schema_it_reads() {
         "{:?}",
         names(&all)
     );
-    assert!(names(&all).contains(&"nova.hr.pay TABLE".to_owned()));
+    assert!(names(&all).contains(&"lakespace.hr.pay TABLE".to_owned()));
 
     // A role with no grant sees nothing.
     let none = session(Some("reader"))

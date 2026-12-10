@@ -63,7 +63,7 @@ fn connection() -> ConnectionInfo {
         name: "source".into(),
         connector_type: "POSTGRES".into(),
         endpoint: "pg.internal:5432/sales".into(),
-        secret: "nova://source".into(),
+        secret: "lakespace://source".into(),
         owner_role: Some("owner".into()),
         comment: None,
         created_at: None,

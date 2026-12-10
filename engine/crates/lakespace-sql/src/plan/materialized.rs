@@ -71,7 +71,10 @@ impl PublishedTable {
             } else {
                 provider.table_policy(&source.name, role)
             }?;
-            if effective_digest(&policy, &source.schema, zone)? != source.digest {
+            let digest = |domain: &[u8]| effective_digest(&policy, &source.schema, zone, domain);
+            if digest(POLICY_DIGEST_DOMAIN)? != source.digest
+                && digest(crate::legacy::EARLIER_POLICY_DIGEST_DOMAIN)? != source.digest
+            {
                 return Err(denied());
             }
         }
@@ -206,19 +209,28 @@ impl LakeSpaceSession {
             &policy,
             schema,
             self.time_zone().as_deref().unwrap_or("UTC"),
+            POLICY_DIGEST_DOMAIN,
         )
     }
 }
 
+/// The domain tag of the policy digests LakeSpace records.
+const POLICY_DIGEST_DOMAIN: &[u8] = b"lakespace.dynamic.policy.v2";
+
 /// Role membership is already resolved in the effective expressions. Reject
 /// expressions with ambient inputs or unrecognized function semantics.
-fn effective_digest(policy: &TablePolicy, schema: &Schema, zone: &str) -> Result<String> {
+fn effective_digest(
+    policy: &TablePolicy,
+    schema: &Schema,
+    zone: &str,
+    domain: &[u8],
+) -> Result<String> {
     let mut hash = Sha256::new();
     let mut part = |bytes: &[u8]| {
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
     };
-    part(b"nova.dynamic.policy.v2");
+    part(domain);
     let types = DFSchema::try_from(schema.clone()).map_err(|_| denied())?;
     let mut bind_zone = false;
     let mut fields = BTreeSet::new();

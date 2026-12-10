@@ -1,6 +1,6 @@
 # Query and expression grammar
 
-Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation and
+Target grammar from [ADR-002](../ADR-002-lakespace-sql-dialect.md). Notation and
 lexical rules are in [README.md](README.md).
 
 ## 1. Query structure `[v1]`
@@ -149,7 +149,7 @@ changes_clause ::= CHANGES '(' MODE '=>' ( ALL | APPEND_ONLY ) ')'
   `LAKESPACE_FEATURE_UNSUPPORTED`. Published dynamic tables have no change
   history to read. The events are held in memory like a stream's.
 - The admission validator admits only these points
-  ([ADR-002 §6](../ADR-002-nova-sql-dialect.md#6-implementation-design)).
+  ([ADR-002 §6](../ADR-002-lakespace-sql-dialect.md#6-implementation-design)).
   The planner reads each `AT`/`BEFORE` table from the table format's history
   and applies the role's policies to it as to the current table. A role
   that cannot read the table is refused before query history lookup.

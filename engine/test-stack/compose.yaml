@@ -16,7 +16,7 @@
 # The object store is RustFS, pinned by version and digest. Its image also
 # carries the `rc` client, which the one-shot init uses for the IAM setup.
 
-name: nova-engine-test
+name: lakespace-engine-test
 
 services:
   object-store:

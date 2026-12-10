@@ -6,7 +6,7 @@ product behavior unless it says so.
 
 - [ADR-001: Engine strategy](ADR-001-engine-strategy.md): owner decisions and
   open questions.
-- [ADR-002: LakeSpace SQL dialect](ADR-002-nova-sql-dialect.md): the public SQL
+- [ADR-002: LakeSpace SQL dialect](ADR-002-lakespace-sql-dialect.md): the public SQL
   language of the planned Rust SQL frontend, a design target.
 - [ADR-003: Access, protocol and platform](ADR-003-access-protocol-platform.md):
   the LakeSpace policy engine and Polaris RBAC replacing Ranger, the PostgreSQL user
@@ -71,7 +71,7 @@ On 2026-11-30 the owner started milestone M0 of the LakeSpace engine: the Rust
 workspace lives on `main` under [`engine/`](../../../engine/README.md),
 outside the product path. M0 covers the workspace and its CI gate, the port of
 the proven research crates (Iceberg v3 scan, codecs and writes) and the
-`lakespace-sql` frontend for the [ADR-002](ADR-002-nova-sql-dialect.md) dialect.
+`lakespace-sql` frontend for the [ADR-002](ADR-002-lakespace-sql-dialect.md) dialect.
 
 | Item | State |
 |---|---|

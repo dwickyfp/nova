@@ -68,6 +68,7 @@ use iceberg::spec::{
 use iceberg::{Catalog, ErrorKind, NamespaceIdent, TableCreation, TableIdent};
 use iceberg_catalog_rest::RestCatalog;
 use lakespace_iceberg::catalog::{self, RestCatalogConfig};
+use lakespace_iceberg::legacy;
 use lakespace_iceberg::{
     BindOptions, LakeSpaceIcebergTableProvider, StorageProfile, StorageProfiles,
 };
@@ -112,7 +113,7 @@ use crate::objects::{
 /// of a table LakeSpace created, so it can be recorded again without its record.
 const OWNER_PROPERTY: &str = "owner";
 const COMMENT_PROPERTY: &str = "comment";
-const RETENTION_PROPERTY: &str = "nova.retention-days";
+const RETENTION_PROPERTY: &str = "lakespace.retention-days";
 
 /// The undrop window of a table without `RETENTION`.
 pub const DEFAULT_RETENTION_DAYS: u64 = 1;
@@ -431,11 +432,10 @@ impl IcebergSource {
         let Some(loaded) = self.load(namespace, name).await? else {
             return Ok(None);
         };
-        if let Some(id) = loaded
-            .metadata()
-            .properties()
-            .get(lakespace_iceberg_write::producer::DYNAMIC_OBJECT)
-        {
+        if let Some(id) = legacy::get(
+            loaded.metadata().properties(),
+            lakespace_iceberg_write::producer::DYNAMIC_OBJECT,
+        ) {
             return self
                 .published(namespace, name, &loaded, id)
                 .await
@@ -539,9 +539,10 @@ impl IcebergSource {
             tries += 1;
             match self.load(namespace, name).await? {
                 Some(t)
-                    if t.metadata()
-                        .properties()
-                        .contains_key(lakespace_iceberg_write::producer::DYNAMIC_OBJECT) =>
+                    if legacy::contains(
+                        t.metadata().properties(),
+                        lakespace_iceberg_write::producer::DYNAMIC_OBJECT,
+                    ) =>
                 {
                     return Err(lakespace(crate::dynamic_refresh::unverifiable()));
                 }
@@ -569,11 +570,10 @@ impl IcebergSource {
                 format!("table {}.{ident} no longer exists", self.database),
             ))
         })?;
-        if loaded
-            .metadata()
-            .properties()
-            .contains_key(lakespace_iceberg_write::producer::DYNAMIC_OBJECT)
-        {
+        if legacy::contains(
+            loaded.metadata().properties(),
+            lakespace_iceberg_write::producer::DYNAMIC_OBJECT,
+        ) {
             return Err(lakespace(crate::dynamic_refresh::unverifiable()));
         }
         let location = loaded
@@ -910,10 +910,10 @@ impl IcebergTable {
             .map_err(|_| LakeSpaceError::new(ErrorCode::ObjectNotFound, "no such table"))?;
         let table = self.source.load_for_read(&ident).await?;
         let md = table.metadata();
-        if md
-            .properties()
-            .contains_key(lakespace_iceberg_write::producer::DYNAMIC_OBJECT)
-        {
+        if legacy::contains(
+            md.properties(),
+            lakespace_iceberg_write::producer::DYNAMIC_OBJECT,
+        ) {
             return Err(crate::dynamic_refresh::unverifiable());
         }
         if !changes::tracked(md) {
@@ -972,10 +972,10 @@ impl IcebergTable {
                 )
             })?;
         let md = loaded.metadata();
-        if md
-            .properties()
-            .contains_key(lakespace_iceberg_write::producer::DYNAMIC_OBJECT)
-        {
+        if legacy::contains(
+            md.properties(),
+            lakespace_iceberg_write::producer::DYNAMIC_OBJECT,
+        ) {
             return Err(crate::dynamic_refresh::unverifiable());
         }
         if let Some((table_uuid, transaction)) = proof {
@@ -987,11 +987,11 @@ impl IcebergTable {
                     return Err(expired());
                 };
                 let snapshot = md.snapshot_by_id(id).ok_or_else(expired)?;
-                if snapshot
-                    .summary()
-                    .additional_properties
-                    .get(lakespace_iceberg_write::producer::TXN_PROPERTY)
-                    .map(String::as_str)
+                if legacy::get(
+                    &snapshot.summary().additional_properties,
+                    lakespace_iceberg_write::producer::TXN_PROPERTY,
+                )
+                .map(String::as_str)
                     != Some(txn)
                 {
                     return Err(expired());
@@ -1540,10 +1540,10 @@ async fn record(
         Err(_) => return Err(unavailable("load the table")),
     };
     let metadata = loaded.metadata();
-    if metadata
-        .properties()
-        .contains_key(lakespace_iceberg_write::producer::DYNAMIC_OBJECT)
-    {
+    if legacy::contains(
+        metadata.properties(),
+        lakespace_iceberg_write::producer::DYNAMIC_OBJECT,
+    ) {
         return Err(LakeSpaceError::new(
             ErrorCode::FeatureUnsupported,
             "dynamic tables are read-only for table DML and DDL",
@@ -1595,8 +1595,7 @@ async fn record(
             },
             owner_role: props.get(OWNER_PROPERTY).filter(|o| !o.is_empty()).cloned(),
             comment: props.get(COMMENT_PROPERTY).cloned(),
-            retention_days: props
-                .get(RETENTION_PROPERTY)
+            retention_days: legacy::get(props, RETENTION_PROPERTY)
                 .and_then(|d| d.parse::<i32>().ok())
                 .filter(|d| *d >= 0),
             created_at: Some(created_at(metadata)),
@@ -2045,10 +2044,10 @@ impl TableDdl for IcebergDdl {
                 };
                 match writer.catalog.load_table(&ident).await {
                     Ok(t)
-                        if t.metadata()
-                            .properties()
-                            .get(lakespace_iceberg_write::producer::DYNAMIC_OBJECT)
-                            == Some(&o.id)
+                        if legacy::get(
+                            t.metadata().properties(),
+                            lakespace_iceberg_write::producer::DYNAMIC_OBJECT,
+                        ) == Some(&o.id)
                             && uuid
                                 .as_ref()
                                 .is_none_or(|u| *u == t.metadata().uuid().to_string()) =>
@@ -2133,7 +2132,7 @@ impl TableDdl for IcebergDdl {
         let staged = TableIdent::new(
             ident.namespace().clone(),
             format!(
-                "{}_nova_creating_{}",
+                "{}_lakespace_creating_{}",
                 ident.name(),
                 uuid::Uuid::now_v7().simple()
             ),
@@ -2206,7 +2205,7 @@ impl TableDdl for IcebergDdl {
         let staged = TableIdent::new(
             ident.namespace().clone(),
             format!(
-                "{}_nova_replacing_{}",
+                "{}_lakespace_replacing_{}",
                 ident.name(),
                 uuid::Uuid::now_v7().simple()
             ),

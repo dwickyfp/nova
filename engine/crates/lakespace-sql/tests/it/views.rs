@@ -22,7 +22,7 @@ use lakespace_sql::plan::ddl::{Created, NewTable, ObjectInfo, RecordKind, TableC
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 use lakespace_sql::plan::views::{NewView, ViewDefinition};
 
-const EMP: &str = "nova.public.emp";
+const EMP: &str = "lakespace.public.emp";
 
 /// `owner` reads everything and may create and drop; `analyst` reads `emp`
 /// through a row filter and a mask, and the views; `noview` reads `emp`
@@ -451,7 +451,7 @@ fn quoted_and_unquoted_view_names_coexist() {
 fn a_view_stores_its_query_bound_to_object_ids() {
     let store = with_view();
     let c = store.0.lock().unwrap();
-    let v = &c.views["nova.public.v"];
+    let v = &c.views["lakespace.public.v"];
     assert_eq!(v.new.sources, ["t1"]);
     assert!(
         v.new.definition.contains(r#""lakespace$object"."t1"."s""#),
@@ -527,7 +527,9 @@ fn views_read_views() {
         "create view top as select who from v where pay > 150",
     );
     assert_eq!(
-        store.0.lock().unwrap().views["nova.public.top"].new.sources,
+        store.0.lock().unwrap().views["lakespace.public.top"]
+            .new
+            .sources,
         ["v1"]
     );
     assert_eq!(
@@ -543,7 +545,7 @@ fn views_read_views() {
 #[test]
 fn a_renamed_source_keeps_the_view_and_a_new_namesake_is_not_read() {
     let store = with_view();
-    store.rename_table(EMP, "nova.public.staff");
+    store.rename_table(EMP, "lakespace.public.staff");
     store
         .0
         .lock()
@@ -569,7 +571,7 @@ fn a_changed_column_type_invalidates_the_view() {
         code(run(&store, Tables::Retyped, "owner", "select * from v")),
         ErrorCode::TypeMismatch
     );
-    assert!(store.invalid("nova.public.v").is_some());
+    assert!(store.invalid("lakespace.public.v").is_some());
     // Once invalid it stays invalid, also where the types match again.
     assert_eq!(
         code(run(&store, Tables::Created, "owner", "select * from v")),
@@ -588,7 +590,7 @@ fn a_missing_column_invalidates_the_view() {
         code(run(&store, Tables::Narrowed, "owner", "select * from v")),
         ErrorCode::TypeMismatch
     );
-    assert!(store.invalid("nova.public.v").is_some());
+    assert!(store.invalid("lakespace.public.v").is_some());
 }
 
 #[test]
@@ -608,7 +610,10 @@ fn drop_restrict_refuses_a_read_source_and_cascade_drops_its_views() {
         )),
         ErrorCode::DependentObjects
     );
-    assert_eq!(store.view_names(), ["nova.public.top", "nova.public.v"]);
+    assert_eq!(
+        store.view_names(),
+        ["lakespace.public.top", "lakespace.public.v"]
+    );
     ok(&store, "owner", "drop table emp cascade");
     assert!(store.view_names().is_empty());
 }
@@ -677,7 +682,7 @@ fn create_view_refusals() {
         "owner",
         "create view if not exists v as select 1 as a",
     );
-    assert_eq!(store.view_names(), ["nova.public.v"]);
+    assert_eq!(store.view_names(), ["lakespace.public.v"]);
 }
 
 /// NSQL-DDL-002 (session half): `CREATE OR REPLACE VIEW` replaces the view
@@ -703,11 +708,11 @@ fn create_or_replace_view_replaces_in_place() {
     ok(&store, "owner", replace);
     {
         let c = store.0.lock().unwrap();
-        let v = &c.views["nova.public.v"];
+        let v = &c.views["lakespace.public.v"];
         assert_eq!(v.id, "v1");
         assert_eq!(v.new.comment, None);
         // top still reads v by its ID.
-        assert_eq!(c.views["nova.public.top"].new.sources, ["v1"]);
+        assert_eq!(c.views["lakespace.public.top"].new.sources, ["v1"]);
     }
     assert_eq!(
         ok(&store, "owner", "select pay from v order by pay"),
@@ -722,13 +727,13 @@ fn create_or_replace_view_replaces_in_place() {
         code(run(&store, Tables::Narrowed, "owner", "select * from v")),
         ErrorCode::TypeMismatch
     );
-    assert!(store.invalid("nova.public.v").is_some());
+    assert!(store.invalid("lakespace.public.v").is_some());
     ok(
         &store,
         "owner",
         "create or replace view v (who, pay) as select name, salary from emp",
     );
-    assert_eq!(store.invalid("nova.public.v"), None);
+    assert_eq!(store.invalid("lakespace.public.v"), None);
     // Without a view of the name it creates one, with CREATE alone.
     run(
         &store,
@@ -738,7 +743,7 @@ fn create_or_replace_view_replaces_in_place() {
     )
     .unwrap();
     assert_eq!(
-        store.0.lock().unwrap().views["nova.public.fresh"]
+        store.0.lock().unwrap().views["lakespace.public.fresh"]
             .new
             .owner_role
             .as_deref(),
@@ -776,5 +781,8 @@ fn describe_and_listing_show_the_view_columns_under_the_readers_policy() {
     );
     let shown = ok(&store, "analyst", "show views");
     assert_eq!(shown.len(), 1, "{shown:?}");
-    assert!(shown[0].starts_with("v|nova|public|owner|"), "{shown:?}");
+    assert!(
+        shown[0].starts_with("v|lakespace|public|owner|"),
+        "{shown:?}"
+    );
 }

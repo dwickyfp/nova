@@ -1,4 +1,4 @@
-//! The engine database's schema version check (NOVA_RECOVERY_PROTOCOL §5;
+//! The engine database's schema version check (recovery protocol §5;
 //! DR-007): a gateway refuses to start on a schema that has migrations
 //! this build does not know, such as after a rollback to an older build
 //! or on a branch behind the one that migrated the database. Running it
@@ -70,13 +70,16 @@ mod tests {
         let mut applied: Vec<String> = known().map(str::to_owned).collect();
         assert!(unknown(&applied).is_empty());
         applied.push("lakespace-gateway/9999_later.sql".into());
-        applied.push("nova-other/0001_x.sql".into());
+        applied.push("lakespace-other/0001_x.sql".into());
         assert_eq!(
             unknown(&applied),
-            ["lakespace-gateway/9999_later.sql", "nova-other/0001_x.sql"]
+            [
+                "lakespace-gateway/9999_later.sql",
+                "lakespace-other/0001_x.sql"
+            ]
         );
         let m = refusal(&unknown(&applied));
-        assert!(m.contains("lakespace-gateway/9999_later.sql, nova-other/0001_x.sql"));
+        assert!(m.contains("lakespace-gateway/9999_later.sql, lakespace-other/0001_x.sql"));
         assert!(m.contains("restore a verified compatible checkpoint"));
     }
 

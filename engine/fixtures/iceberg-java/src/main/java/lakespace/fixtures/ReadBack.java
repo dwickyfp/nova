@@ -132,7 +132,7 @@ public final class ReadBack {
                 + "\"lakespace_txn\":%s,\"rows_file\":\"%d.rows.jsonl\",\"lineage_file\":%s}",
             s.snapshotId(), s.sequenceNumber(), s.operation(), rows.size(), dataFiles, deleteFiles, dvs,
             s.firstRowId(), s.addedRows(),
-            sum.containsKey("nova.txn-id") ? "\"" + sum.get("nova.txn-id") + "\"" : "null",
+            sum.containsKey("lakespace.txn-id") ? "\"" + sum.get("lakespace.txn-id") + "\"" : "null",
             s.snapshotId(), lineageRef));
       }
       int statisticsBlobs = checkStatistics(t, violations);
@@ -181,7 +181,7 @@ public final class ReadBack {
           java.nio.ByteBuffer buf = p.second();
           byte[] bytes = new byte[buf.remaining()];
           buf.duplicate().get(bytes);
-          org.apache.datasketches.theta.Sketch nova =
+          org.apache.datasketches.theta.Sketch written =
               org.apache.datasketches.theta.Sketches.wrapSketch(
                   org.apache.datasketches.memory.Memory.wrap(bytes));
           // Every live value's hash, as UpdateSketch.update hashes the bytes
@@ -208,19 +208,19 @@ public final class ReadBack {
           // A theta sketch keeps exactly the hashes below its theta. Which
           // theta it ends at depends on the update order, so the check is
           // against the true hash set, not against a sketch Java builds.
-          long theta = nova.getThetaLong();
+          long theta = written.getThetaLong();
           java.util.Set<Long> want = new java.util.HashSet<>();
           for (long h : exact) if (h < theta) want.add(h);
           String where = sf.path() + " field " + f.name();
-          if (exact.size() < 4096 && nova.isEstimationMode())
+          if (exact.size() < 4096 && written.isEstimationMode())
             violations.add(where + ": estimating with " + exact.size() + " distinct values");
-          if (!hashes(nova).equals(want))
+          if (!hashes(written).equals(want))
             violations.add(where + ": retained hashes are not the live values' hashes below theta ("
-                + nova.getRetainedEntries(true) + " vs " + want.size() + ")");
+                + written.getRetainedEntries(true) + " vs " + want.size() + ")");
           String ndv = b.properties().get("ndv");
-          if (ndv == null || Long.parseLong(ndv) != (long) nova.getEstimate())
+          if (ndv == null || Long.parseLong(ndv) != (long) written.getEstimate())
             violations.add(where + ": ndv " + ndv + " != the sketch's estimate "
-                + (long) nova.getEstimate());
+                + (long) written.getEstimate());
         }
       }
     }

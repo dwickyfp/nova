@@ -1,7 +1,7 @@
 # LakeSpace SQL conformance test IDs
 
 Each ID names one conformance case for the dialect in
-[ADR-002](../ADR-002-nova-sql-dialect.md). IDs are stable: a case can be
+[ADR-002](../ADR-002-lakespace-sql-dialect.md). IDs are stable: a case can be
 retired but its ID is never reused. The cases do not exist yet; the Rust SQL
 frontend adds them with the feature they cover, and a feature is listed in
 the feature registry as supported only when its cases pass.

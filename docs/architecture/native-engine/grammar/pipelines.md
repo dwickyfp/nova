@@ -1,6 +1,6 @@
 # Stage, stream, task and dynamic table grammar
 
-Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation,
+Target grammar from [ADR-002](../ADR-002-lakespace-sql-dialect.md). Notation,
 lexical rules, names, `duration` and `property` are in
 [README.md](README.md). These statements are platform commands: they change
 durable LakeSpace metadata and start no query by themselves.
@@ -343,7 +343,7 @@ Semantics:
   DESCRIBE QUERY with the COMMIT query ID to settle that range.
 - The offset starts at the source's current snapshot, or at the snapshot an
   `AT` point names. `CREATE STREAM` turns on change tracking on the source
-  (table property `nova.change-tracking`); commits before that are not
+  (table property `lakespace.change-tracking`); commits before that are not
   reported. `OR REPLACE` starts the stream again from the current snapshot.
 - `MODE = ALL` returns every change event (insert and delete events; an update
   is a delete plus an insert with `lakespace$is_update = TRUE`). It is an event

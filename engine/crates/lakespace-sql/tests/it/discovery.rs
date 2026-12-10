@@ -17,7 +17,7 @@ use lakespace_sql::plan::discovery::WARNING;
 use lakespace_sql::plan::policy::{PolicyProvider, TablePolicy};
 use lakespace_sql::plan::{LakeSpaceSession, Output};
 
-/// `analyst` reads `nova.public.emp` (salary masked) and `nova.hr.pay`;
+/// `analyst` reads `lakespace.public.emp` (salary masked) and `lakespace.hr.pay`;
 /// `admin` reads everything; nobody else reads anything.
 #[derive(Debug)]
 struct Grants;
@@ -30,12 +30,12 @@ impl PolicyProvider for Grants {
     ) -> lakespace_sql::error::Result<TablePolicy> {
         match (role, table.to_string().as_str()) {
             ("admin", _) => Ok(TablePolicy::default()),
-            ("analyst", "nova.public.emp") => Ok(TablePolicy {
+            ("analyst", "lakespace.public.emp") => Ok(TablePolicy {
                 row_filter: None,
                 column_masks: vec![("salary".into(), lit(ScalarValue::Null))],
                 bound: vec![],
             }),
-            ("analyst", "nova.hr.pay") => Ok(TablePolicy::default()),
+            ("analyst", "lakespace.hr.pay") => Ok(TablePolicy::default()),
             _ => Err(LakeSpaceError::new(
                 ErrorCode::PermissionDenied,
                 format!("role {role} cannot read table {table}"),
@@ -65,15 +65,15 @@ fn table() -> Arc<MemTable> {
     Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap())
 }
 
-/// Tables `nova.public.emp`, `nova.public.Emp_Archive`, `nova.hr.pay`,
-/// `other.public.secret`, and the view `nova.public.emp_names`.
+/// Tables `lakespace.public.emp`, `lakespace.public.Emp_Archive`, `lakespace.hr.pay`,
+/// `other.public.secret`, and the view `lakespace.public.emp_names`.
 async fn session(role: &str) -> LakeSpaceSession {
     let mut s = LakeSpaceSession::new();
     let ctx = s.context();
     for (database, schema, name) in [
-        ("nova", "public", "emp"),
-        ("nova", "public", "Emp_Archive"),
-        ("nova", "hr", "pay"),
+        ("lakespace", "public", "emp"),
+        ("lakespace", "public", "Emp_Archive"),
+        ("lakespace", "hr", "pay"),
         ("other", "public", "secret"),
     ] {
         let catalog = match ctx.catalog(database) {
@@ -95,11 +95,11 @@ async fn session(role: &str) -> LakeSpaceSession {
             .unwrap();
     }
     let view = ctx
-        .sql("select name from nova.public.emp")
+        .sql("select name from lakespace.public.emp")
         .await
         .unwrap()
         .into_view();
-    ctx.catalog("nova")
+    ctx.catalog("lakespace")
         .unwrap()
         .schema("public")
         .unwrap()
@@ -155,13 +155,13 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
             "select * from information_schema.databases",
         ),
         (
-            "show schemas in database nova",
-            "select * from information_schema.schemata where database_name = 'nova'",
+            "show schemas in database lakespace",
+            "select * from information_schema.schemata where database_name = 'lakespace'",
         ),
         (
             "show tables",
             "select * from information_schema.tables \
-             where database_name = 'nova' and schema_name = 'public'",
+             where database_name = 'lakespace' and schema_name = 'public'",
         ),
         (
             "show views in account",
@@ -169,7 +169,7 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
         ),
         (
             "show columns in table emp",
-            "select * from nova.information_schema.columns \
+            "select * from lakespace.information_schema.columns \
              where schema_name = 'public' and table_name = 'emp'",
         ),
     ] {
@@ -200,9 +200,9 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
     assert_eq!(
         names,
         [
-            "pay.nova.hr",
-            "Emp_Archive.nova.public",
-            "emp.nova.public",
+            "pay.lakespace.hr",
+            "Emp_Archive.lakespace.public",
+            "emp.lakespace.public",
             "secret.other.public"
         ]
     );
@@ -217,23 +217,23 @@ async fn nsql_show_001_show_returns_its_information_schema_view_body() {
     // SHOW lists for the database (none without one).
     for (show, view) in [
         (
-            "show streams in database nova",
+            "show streams in database lakespace",
             "select * from information_schema.streams",
         ),
         (
-            "show tasks in database nova",
-            "select * from nova.information_schema.tasks",
+            "show tasks in database lakespace",
+            "select * from lakespace.information_schema.tasks",
         ),
         (
-            "show loads in database nova",
-            "select * from nova.information_schema.loads",
+            "show loads in database lakespace",
+            "select * from lakespace.information_schema.loads",
         ),
         (
-            "show task runs in database nova",
-            "select * from nova.information_schema.task_runs",
+            "show task runs in database lakespace",
+            "select * from lakespace.information_schema.task_runs",
         ),
         (
-            "show dynamic tables in database nova",
+            "show dynamic tables in database lakespace",
             "select * from information_schema.dynamic_tables",
         ),
     ] {
@@ -275,10 +275,12 @@ async fn nsql_show_002_like_is_case_insensitive_body() {
         shown.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(),
         ["emp"]
     );
-    let (_, shown) = rows(&mut s, "show databases like 'NOVA'").await.unwrap();
+    let (_, shown) = rows(&mut s, "show databases like 'LAKESPACE'")
+        .await
+        .unwrap();
     assert_eq!(
         shown.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(),
-        ["nova"]
+        ["lakespace"]
     );
 }
 
@@ -359,7 +361,9 @@ async fn nsql_show_005_describe_returns_one_row_per_column_body() {
     let e = admin.execute("describe table missing").await.unwrap_err();
     assert_eq!(e.code, ErrorCode::ObjectNotFound);
     // Another kind: one row per property of its SHOW row.
-    let (schema, database) = rows(&mut admin, "describe database nova").await.unwrap();
+    let (schema, database) = rows(&mut admin, "describe database lakespace")
+        .await
+        .unwrap();
     assert_eq!(
         column_names(&schema),
         ["property", "value", "default", "source"]
@@ -367,18 +371,20 @@ async fn nsql_show_005_describe_returns_one_row_per_column_body() {
     assert_eq!(
         database,
         [
-            ["name", "nova", "NULL", "SYSTEM"],
+            ["name", "lakespace", "NULL", "SYSTEM"],
             ["owner_role", "NULL", "NULL", "SYSTEM"],
             ["created_at", "NULL", "NULL", "SYSTEM"],
             ["comment", "NULL", "NULL", "DEFAULT"]
         ]
     );
-    let (_, schema) = rows(&mut admin, "describe schema nova.hr").await.unwrap();
+    let (_, schema) = rows(&mut admin, "describe schema lakespace.hr")
+        .await
+        .unwrap();
     assert_eq!(
         schema.iter().map(|r| r[..2].join("=")).collect::<Vec<_>>(),
         [
             "name=hr",
-            "database_name=nova",
+            "database_name=lakespace",
             "owner_role=NULL",
             "created_at=NULL",
             "comment=NULL"
@@ -388,12 +394,15 @@ async fn nsql_show_005_describe_returns_one_row_per_column_body() {
     assert_eq!(current, schema);
     // A database or schema the role reads nothing in is not found.
     let mut analyst = session("analyst").await;
-    for sql in ["describe database other", "describe schema nova.nothing"] {
+    for sql in [
+        "describe database other",
+        "describe schema lakespace.nothing",
+    ] {
         let e = analyst.execute(sql).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::ObjectNotFound, "{sql}");
     }
     let e = admin
-        .execute("describe database nova.public")
+        .execute("describe database lakespace.public")
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::SyntaxError);
@@ -407,7 +416,7 @@ async fn discovery_shows_only_what_the_role_may_read_body() {
     let (_, databases) = rows(&mut s, "show databases").await.unwrap();
     assert_eq!(
         databases.iter().map(|r| r[0].as_str()).collect::<Vec<_>>(),
-        ["nova"]
+        ["lakespace"]
     );
     let (_, schemas) = rows(&mut s, "show schemas").await.unwrap();
     assert_eq!(
@@ -417,7 +426,7 @@ async fn discovery_shows_only_what_the_role_may_read_body() {
     let (_, tables) = rows(&mut s, "show tables in account").await.unwrap();
     assert_eq!(
         tables.iter().map(|r| r[..3].join(".")).collect::<Vec<_>>(),
-        ["pay.nova.hr", "emp.nova.public"]
+        ["pay.lakespace.hr", "emp.lakespace.public"]
     );
     let (_, columns) = rows(
         &mut s,
@@ -449,7 +458,7 @@ async fn discovery_shows_only_what_the_role_may_read_body() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied);
     // A view reads as its tables do: the role reads emp, so it reads the view.
-    let (_, view) = rows(&mut s, "describe view nova.public.emp_names")
+    let (_, view) = rows(&mut s, "describe view lakespace.public.emp_names")
         .await
         .unwrap();
     assert_eq!(view, [["name", "VARCHAR", "false", "NULL"]]);
@@ -459,7 +468,10 @@ async fn discovery_shows_only_what_the_role_may_read_body() {
         .await
         .unwrap();
     let plan = plan.concat().join("\n");
-    assert!(plan.contains("nova.information_schema.tables"), "{plan}");
+    assert!(
+        plan.contains("lakespace.information_schema.tables"),
+        "{plan}"
+    );
     assert!(!plan.contains("lakespace$info"), "{plan}");
     assert!(!plan.contains("lakespace_policy"), "{plan}");
 }

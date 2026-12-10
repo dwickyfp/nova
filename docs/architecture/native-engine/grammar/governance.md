@@ -1,6 +1,6 @@
 # Governance grammar
 
-Target grammar from [ADR-002](../ADR-002-nova-sql-dialect.md). Notation and
+Target grammar from [ADR-002](../ADR-002-lakespace-sql-dialect.md). Notation and
 names are in [README.md](README.md).
 
 The root contract still applies to every statement here: StarRocks

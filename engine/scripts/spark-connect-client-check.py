@@ -55,18 +55,18 @@ pw = hashlib.sha256(bytes.fromhex(salt) + b"unused").hexdigest()
 config = {
     "listen": "127.0.0.1:0",
     "tables": [
-        {"name": "nova.public.emp", "parquet": emp},
-        {"name": "nova.hr.pay", "parquet": emp},
+        {"name": "lakespace.public.emp", "parquet": emp},
+        {"name": "lakespace.hr.pay", "parquet": emp},
     ],
     "users": [
         {"name": "alice", "salt": salt, "password_sha256": pw,
          "default_role": "analyst", "roles": ["analyst", "auditor"]}
     ],
     "roles": [
-        {"name": "analyst", "grants": [{"table": "nova.public.emp",
+        {"name": "analyst", "grants": [{"table": "lakespace.public.emp",
           "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
-        {"name": "auditor", "grants": [{"table": "nova.public.emp",
-          "masks": {"name": "'***'"}}, {"table": "nova.hr.pay"}]},
+        {"name": "auditor", "grants": [{"table": "lakespace.public.emp",
+          "masks": {"name": "'***'"}}, {"table": "lakespace.hr.pay"}]},
     ],
     "assertion_keys": {"k1": base64.b64encode(public).decode()},
 }
@@ -131,7 +131,7 @@ try:
     rows = [tuple(r) for r in df.collect()]
     check("collect under row filter + mask", rows == [("ana", None)], str(rows))
 
-    all_rows = sorted(tuple(r) for r in spark.table("nova.public.emp").collect())
+    all_rows = sorted(tuple(r) for r in spark.table("lakespace.public.emp").collect())
     check("3-part name, filter dept=eng", all_rows == [("eng", "ana", None), ("eng", "bo", None)], str(all_rows))
 
     pdf = spark.table("emp").select("name").toPandas()
@@ -154,7 +154,7 @@ try:
     empty = spark.table("emp").filter(F.col("name").isNull()).collect()
     check("empty result", empty == [], str(empty))
 
-    r = refusal(lambda: spark.table("nova.hr.pay").collect())
+    r = refusal(lambda: spark.table("lakespace.hr.pay").collect())
     check("policy refusal is AnalysisException", r is not None and "Analysis" in r[0], str(r))
     r = refusal(lambda: spark.sql("select 1").collect())
     check("spark.sql refused LAKESPACE_FEATURE_UNSUPPORTED", r is not None and "LAKESPACE_FEATURE_UNSUPPORTED" in (r[1] + r[2]), str(r))

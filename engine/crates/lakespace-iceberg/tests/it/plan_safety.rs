@@ -25,7 +25,7 @@ async fn planned(m: &Manifest) -> ScanDescriptor {
         &profiles,
         WAREHOUSE_PROFILE,
         &t.metadata_location,
-        "nova.ice003_dv",
+        "lakespace.ice003_dv",
     )
     .await
     .unwrap();
@@ -197,7 +197,7 @@ async fn a_missing_snapshot_is_refused_at_planning() {
         &profiles,
         WAREHOUSE_PROFILE,
         &t.metadata_location,
-        "nova.ice003_dv",
+        "lakespace.ice003_dv",
     )
     .await
     .unwrap();
@@ -233,7 +233,7 @@ async fn row_lineage_on_a_v2_table_is_refused() {
         &profiles,
         WAREHOUSE_PROFILE,
         &t.metadata_location,
-        "nova.ice002_v2_compat",
+        "lakespace.ice002_v2_compat",
     )
     .await
     .unwrap();

@@ -93,7 +93,7 @@ pub struct AnalysisDigest {
     pub statements: usize,
 }
 
-/// Analyses the request `body` in `nova`; the JSON result and what the audit
+/// Analyses the request `body` in `lakespace`; the JSON result and what the audit
 /// records. A malformed request is `INVALID_ARGUMENT`; SQL errors are part
 /// of the result.
 pub async fn analyze_request(
@@ -1143,7 +1143,7 @@ mod reference_tests {
             .as_array()
             .unwrap_or_else(|| panic!("no references: {statement}"));
         assert_eq!(references.len(), 1, "{statement}");
-        assert_eq!(references[0]["table"], "nova.public.emp");
+        assert_eq!(references[0]["table"], "lakespace.public.emp");
         serde_json::from_value(references[0]["columns"].clone()).unwrap()
     }
 

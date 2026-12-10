@@ -13,9 +13,9 @@ cat > /tmp/polaris.json <<P
  {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::$LAKE_BUCKET/*"]},
  {"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation","s3:ListBucketMultipartUploads"],"Resource":["arn:aws:s3:::$LAKE_BUCKET"]}]}
 P
-rc admin policy create local/ nova-polaris /tmp/polaris.json >/dev/null
+rc admin policy create local/ lakespace-polaris /tmp/polaris.json >/dev/null
 rc admin user add local/ "$POLARIS_S3_ACCESS_KEY" "$POLARIS_S3_SECRET_KEY" >/dev/null
-rc admin policy attach local/ nova-polaris --user "$POLARIS_S3_ACCESS_KEY" >/dev/null
+rc admin policy attach local/ lakespace-polaris --user "$POLARIS_S3_ACCESS_KEY" >/dev/null
 # The gateway's stage vendor, when its key is set: its own permissions
 # cover only the internal stages folder of the lake root
 # (s3://$LAKE_BUCKET/warehouse), and reading the approved external stage

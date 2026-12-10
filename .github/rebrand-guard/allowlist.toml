@@ -148,7 +148,7 @@ reason = "Paths to historical evidence written with the old persona name, and th
 removed_in = "never"
 
 [[tokens]]
-pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|\bunevaluat\w*|\bgeneva\b'
+pattern = '(?i)\b(in|re)novat\w*|\binovasi\w*|\bunevalua\w*|\bgeneva\b'
 reason = "Ordinary words that contain the letters nova/neva."
 removed_in = "never"
 

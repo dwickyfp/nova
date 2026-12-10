@@ -315,7 +315,7 @@ async fn a_checkpoint_restores_verified_and_an_unfinished_write_holds() {
     assert!(rotation.success(), "Polaris rotation drill failed");
     stream_cursor_drill(&stack, &dr, &c, &name, drill).await;
     // A name that is not a scratch name is refused before anything runs.
-    for bad in ["../x", "Nova_Engine", ""] {
+    for bad in ["../x", "LakeSpace_Engine", ""] {
         assert!(
             lakespace_dr::restore(&dr, &dir, bad).await.is_err(),
             "{bad}"

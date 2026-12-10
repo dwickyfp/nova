@@ -52,7 +52,7 @@ impl PolicyProvider for Grants {
     }
 }
 
-/// One stage, `nova.public.landing`, of CSV with a header line unless
+/// One stage, `lakespace.public.landing`, of CSV with a header line unless
 /// `bare`.
 #[derive(Debug)]
 struct Stages {
@@ -92,7 +92,7 @@ impl StageCatalog for Stages {
             lakespace_sql::plan::stages::file_format(f).unwrap()
         });
         Ok(vec![StageInfo {
-            name: TableReference::full("nova", "public", "landing"),
+            name: TableReference::full("lakespace", "public", "landing"),
             id: "stage-1".into(),
             revision: 1,
             location: StageLocation::Internal {
@@ -262,7 +262,7 @@ async fn nsql_stg_001_selects_each_format() {
         rows(
             "reader",
             &f,
-            "select $1, $2 from @nova.public.landing/csv/a.csv order by $1"
+            "select $1, $2 from @lakespace.public.landing/csv/a.csv order by $1"
         )
         .await
         .unwrap(),
@@ -273,7 +273,7 @@ async fn nsql_stg_001_selects_each_format() {
         rows(
             "reader",
             &f,
-            "select count(*), sum(cast($1 as bigint)) from @nova.public.landing/csv c"
+            "select count(*), sum(cast($1 as bigint)) from @lakespace.public.landing/csv c"
         )
         .await
         .unwrap(),
@@ -284,7 +284,7 @@ async fn nsql_stg_001_selects_each_format() {
         rows(
             "reader",
             &f,
-            "select id, name from @nova.public.landing/p (format => (type = parquet)) order by id"
+            "select id, name from @lakespace.public.landing/p (format => (type = parquet)) order by id"
         )
         .await
         .unwrap(),
@@ -294,7 +294,7 @@ async fn nsql_stg_001_selects_each_format() {
         rows(
             "reader",
             &f,
-            "select name from @nova.public.landing/j/x.json (format => (type = json)) \
+            "select name from @lakespace.public.landing/j/x.json (format => (type = json)) \
              where id > 4"
         )
         .await
@@ -306,8 +306,8 @@ async fn nsql_stg_001_selects_each_format() {
         rows(
             "reader",
             &f,
-            "select p.name, j.name from @nova.public.landing/p (format => (type = parquet)) p \
-             join @nova.public.landing/j (format => (type = json)) j on j.id + 3 = p.id \
+            "select p.name, j.name from @lakespace.public.landing/p (format => (type = parquet)) p \
+             join @lakespace.public.landing/j (format => (type = json)) j on j.id + 3 = p.id \
              order by p.id"
         )
         .await
@@ -318,7 +318,7 @@ async fn nsql_stg_001_selects_each_format() {
         rows(
             "reader",
             &f,
-            "select count(*) from (select $1 from @nova.public.landing/csv/b.csv)"
+            "select count(*) from (select $1 from @lakespace.public.landing/csv/b.csv)"
         )
         .await
         .unwrap(),
@@ -330,28 +330,28 @@ async fn nsql_stg_001_selects_each_format() {
 #[tokio::test]
 async fn a_stage_read_refuses_what_it_cannot_serve() {
     let f = files().await;
-    let csv = "select $1 from @nova.public.landing/csv";
+    let csv = "select $1 from @lakespace.public.landing/csv";
     for (role, sql, code) in [
         ("writer", csv, ErrorCode::PermissionDenied),
         ("stranger", csv, ErrorCode::ObjectNotFound),
         (
             "reader",
-            "select $1 from @nova.public.landing/none",
+            "select $1 from @lakespace.public.landing/none",
             ErrorCode::ObjectNotFound,
         ),
         (
             "reader",
-            "select $1 from @nova.public.landing (format => (type = avro))",
+            "select $1 from @lakespace.public.landing (format => (type = avro))",
             ErrorCode::FeatureUnsupported,
         ),
         (
             "reader",
-            "select $1 from @nova.public.landing (format => (type = csv skip_rows = 1))",
+            "select $1 from @lakespace.public.landing (format => (type = csv skip_rows = 1))",
             ErrorCode::FeatureUnsupported,
         ),
         (
             "reader",
-            "create view nova.public.v as select $1 from @nova.public.landing/csv",
+            "create view lakespace.public.v as select $1 from @lakespace.public.landing/csv",
             ErrorCode::FeatureUnsupported,
         ),
     ] {
@@ -364,7 +364,7 @@ async fn a_stage_read_refuses_what_it_cannot_serve() {
     assert_eq!(e.code, ErrorCode::InvalidProperty, "{e:?}");
     let out = run(
         &mut s,
-        "select $2 from @nova.public.landing/csv/b.csv (format => (type = csv))",
+        "select $2 from @lakespace.public.landing/csv/b.csv (format => (type = csv))",
     )
     .unwrap();
     assert_eq!(out, ["name", "cy"]);
@@ -392,13 +392,13 @@ fn a_stage_read_parses_and_analyses_as_a_stage() {
         stmt.stage_reads
     );
 
-    let a = analyze_parsed(&stmt, "nova", "public");
+    let a = analyze_parsed(&stmt, "lakespace", "public");
     assert_eq!(a.parameters.positional, 0);
     assert!(a.read_only());
     assert_eq!(a.objects.len(), 1);
     assert_eq!(a.objects[0].kind, Some(ObjectKind::Stage));
     assert_eq!(a.objects[0].access, Access::Read);
-    assert_eq!(a.objects[0].name, ["nova", "public", "landing"]);
+    assert_eq!(a.objects[0].name, ["lakespace", "public", "landing"]);
 
     for sql in [
         "copy into t from @landing",

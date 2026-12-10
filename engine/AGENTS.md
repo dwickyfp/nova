@@ -6,7 +6,7 @@ rules apply; this guide adds the engine contracts.
 - Not in the product path. Do not wire engine crates into `backend/`,
   `frontend/` or `docker/` without an approved cutover ADR. Read
   [ADR-001](../docs/architecture/native-engine/ADR-001-engine-strategy.md) and
-  [ADR-002](../docs/architecture/native-engine/ADR-002-nova-sql-dialect.md)
+  [ADR-002](../docs/architecture/native-engine/ADR-002-lakespace-sql-dialect.md)
   first.
 - `lakespace-sql` implements ADR-002 only. No StarRocks dialect compatibility, no
   synonyms (`LAKESPACE_SYNONYM_NOT_ALLOWED` with a hint), lowercase folding, and an

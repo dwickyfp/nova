@@ -54,7 +54,7 @@ fn profile_canary() -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    format!("nova-profile-canary-{}-{nanos:x}", std::process::id())
+    format!("lakespace-profile-canary-{}-{nanos:x}", std::process::id())
 }
 
 async fn rows(ctx: &SessionContext, sql: &str) -> Vec<String> {
@@ -99,7 +99,7 @@ async fn g2_lite_in_process_cluster() {
 
     let mut cases = Vec::new();
     for t in &m.tables {
-        let ident = format!("nova.{}", t.table);
+        let ident = format!("lakespace.{}", t.table);
         for s in &t.snapshots {
             let opts = BindOptions {
                 snapshot_id: Some(s.snapshot_id),
@@ -223,7 +223,7 @@ async fn g2_lite_in_process_cluster() {
         LakeSpaceIcebergTableProvider::bind(
             &profiles,
             WAREHOUSE_PROFILE,
-            "nova.ice001_large",
+            "lakespace.ice001_large",
             &t.metadata_location,
             &BindOptions::default(),
         )
@@ -399,7 +399,7 @@ async fn lineage_matches(
         row_lineage: true,
         ..opts.clone()
     };
-    let ident = format!("nova.{}", t.table);
+    let ident = format!("lakespace.{}", t.table);
     let lineage = Arc::new(
         LakeSpaceIcebergTableProvider::bind(
             profiles,

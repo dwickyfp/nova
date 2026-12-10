@@ -10,7 +10,7 @@ use iceberg::{Error, ErrorKind, Result};
 
 /// The table property holding [`DeclaredTypes`] as a JSON object from field
 /// ID to type name, for example `{"3":"SMALLINT","4":"VARCHAR(20)"}`.
-pub const DECLARED_TYPES: &str = "nova.declared-types";
+pub const DECLARED_TYPES: &str = "lakespace.declared-types";
 
 /// A type narrower than the Iceberg type that stores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub type DeclaredTypes = BTreeMap<i32, Declared>;
 /// The declared types of a table's properties. A property that does not
 /// parse fails, so no write skips a check it should make.
 pub fn declared_types(props: &HashMap<String, String>) -> Result<DeclaredTypes> {
-    let Some(text) = props.get(DECLARED_TYPES) else {
+    let Some(text) = crate::legacy::get(props, DECLARED_TYPES) else {
         return Ok(DeclaredTypes::new());
     };
     let bad = || {

@@ -32,7 +32,7 @@ use crate::mapping::{self, ACCEPTABLE, Finding, Mapping};
 use crate::target::{TargetTable, Targets, TargetsFile, column_finding};
 
 /// The report format this tool writes.
-pub const REPORT_FORMAT: &str = "nova-migration-report/1";
+pub const REPORT_FORMAT: &str = "lakespace-migration-report/1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

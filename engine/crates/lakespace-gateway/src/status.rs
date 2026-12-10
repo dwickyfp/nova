@@ -100,7 +100,7 @@ mod tests {
     }
 
     /// Every structured field travels under the `lakespace-` prefix, once,
-    /// with no `nova-` alias (rebrand R1: the contract was not live yet).
+    /// with no alias for an earlier prefix.
     #[test]
     fn fields_use_only_the_lakespace_prefix() {
         let e = LakeSpaceError::new(

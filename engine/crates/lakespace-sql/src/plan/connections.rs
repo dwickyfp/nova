@@ -9,7 +9,7 @@
 //!   store LakeSpace already resolves storage and catalog connections through:
 //!   `aws://<name>` (or `aws-sm://`, `secretsmanager://`,
 //!   `aws_secrets_manager://`), an AWS Secrets Manager ARN, or
-//!   `nova://<connection>` for a credential entered through LakeSpace. Anything
+//!   `lakespace://<connection>` for a credential entered through LakeSpace. Anything
 //!   else is `LAKESPACE_INVALID_PROPERTY`, and the error never repeats what was
 //!   written, since it may be the credential itself. The engine stores and
 //!   returns only the reference; it never resolves it.
@@ -87,7 +87,7 @@ pub trait ConnectionCatalog: Send + Sync {
 /// The schemes of the secret store LakeSpace resolves references through.
 const SECRET_SCHEMES: &[&str] = &["aws", "aws-sm", "secretsmanager", "aws_secrets_manager"];
 /// Credentials entered through LakeSpace, stored encrypted by the control plane.
-const MANAGED_SCHEME: &str = "nova://";
+pub const MANAGED_SCHEME: &str = "lakespace://";
 
 fn invalid_secret() -> LakeSpaceError {
     LakeSpaceError::new(
@@ -95,7 +95,7 @@ fn invalid_secret() -> LakeSpaceError {
         "SECRET must be a secret reference, not a credential",
     )
     .with_hint(
-        "use aws://<name>, an AWS Secrets Manager ARN, or nova://<connection> for a \
+        "use aws://<name>, an AWS Secrets Manager ARN, or lakespace://<connection> for a \
          credential entered through LakeSpace",
     )
 }
@@ -118,7 +118,10 @@ fn reference_char(c: char) -> bool {
 /// never repeats `value`, otherwise.
 pub fn secret_reference(value: &str) -> Result<String> {
     let reference = value.trim();
-    if let Some(name) = reference.strip_prefix(MANAGED_SCHEME) {
+    if let Some(name) = reference
+        .strip_prefix(MANAGED_SCHEME)
+        .or_else(|| crate::legacy::earlier_managed_name(reference))
+    {
         return if plain_name(name) {
             Ok(reference.to_owned())
         } else {

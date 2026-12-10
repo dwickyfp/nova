@@ -35,7 +35,7 @@ while IFS= read -r f; do
     docker/lakespace-engine/* | docker/lakespace-gateway.Dockerfile | docker/docker-compose-engine.yml)
       engine_compose=true backend=true ;;
     # The lakespace-sql conformance tests read these documents.
-    docs/architecture/native-engine/ADR-002-nova-sql-dialect.md \
+    docs/architecture/native-engine/ADR-002-lakespace-sql-dialect.md \
       | docs/architecture/native-engine/grammar/*) engine=true ;;
     docker/notebook-runtime/*) notebook=true ;;
     # The production Compose template (deploy/production/README.md).

@@ -14,6 +14,7 @@ pub mod descriptor;
 pub mod evidence;
 pub mod exec;
 pub mod filters;
+pub mod legacy;
 pub mod planner;
 pub mod provider;
 pub mod stats;

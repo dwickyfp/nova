@@ -75,7 +75,7 @@ async fn connect(config: &str) -> tokio_postgres::Client {
 /// A migration in `schema`. Applied migrations keep the names they were
 /// written with; the bootstraps read them as the current ones (rebrand R7b).
 fn in_schema(sql: &str, schema: &str) -> String {
-    sql.replace("nova_engine", "lakespace_engine") // rebrand-r7b: keep
+    sql.replace("nova_engine", "lakespace_engine") // rebrand-r7b: keep, rebrand-r8c: keep, rebrand-r8: keep
         .replace("lakespace_engine.", &format!("{schema}."))
 }
 

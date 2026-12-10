@@ -44,7 +44,7 @@ queries as your active role and switches role only when you approve it.
 - **LakeSpace SQL.** A strict dialect inspired by Snowflake SQL: one spelling
   per type and function, lowercase identifier folding and strict transactions.
   It is not Snowflake-compatible and makes no compatibility claim
-  ([ADR-002](docs/architecture/native-engine/ADR-002-nova-sql-dialect.md)).
+  ([ADR-002](docs/architecture/native-engine/ADR-002-lakespace-sql-dialect.md)).
 - **Governance in the plan.** RBAC with a role hierarchy, exactly one active
   role per session, row access and masking policies written as a `CASE` on
   `CURRENT_ROLE()`, and an audit record for every governed decision and
@@ -201,7 +201,7 @@ cargo test --workspace --locked
 | Topic | Read |
 | --- | --- |
 | Engine decisions | [Native engine index](docs/architecture/native-engine/README.md), [ADR-001 engine strategy](docs/architecture/native-engine/ADR-001-engine-strategy.md), [ADR-003 access, protocol and platform](docs/architecture/native-engine/ADR-003-access-protocol-platform.md) |
-| SQL dialect | [ADR-002](docs/architecture/native-engine/ADR-002-nova-sql-dialect.md), [grammar](docs/architecture/native-engine/grammar/README.md) |
+| SQL dialect | [ADR-002](docs/architecture/native-engine/ADR-002-lakespace-sql-dialect.md), [grammar](docs/architecture/native-engine/grammar/README.md) |
 | Governance | [Policy store](docs/architecture/native-engine/POLICY_STORE.md), [user store](docs/architecture/native-engine/USER_STORE.md), [identity assertion](docs/architecture/native-engine/IDENTITY_ASSERTION.md) |
 | Cutover | [W5 cutover plan](docs/architecture/native-engine/W5_CUTOVER_PLAN.md), [table migration](docs/architecture/native-engine/TABLE_MIGRATION.md), [hybrid backend roadmap](docs/roadmap/BACKEND_RUST.md) |
 | LakeStudio and AI | [Governed Studio](docs/arch-15-governed-studio.md), [Business ontology](docs/arch-18-business-ontology.md), [Dataviz](docs/arch-19-studio-dataviz.md), [Notebooks](docs/arch-20-nova-notebook.md) |

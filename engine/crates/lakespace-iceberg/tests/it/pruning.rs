@@ -211,7 +211,7 @@ async fn pruned_scans_return_the_oracle_rows() {
             LakeSpaceIcebergTableProvider::bind(
                 &profiles,
                 WAREHOUSE_PROFILE,
-                &format!("nova.{table}"),
+                &format!("lakespace.{table}"),
                 &t.metadata_location,
                 &opts,
             )

@@ -62,7 +62,7 @@ impl PolicyProvider for Grants {
     }
 }
 
-/// One stage, `nova.public.out`; `bump` moves its revision.
+/// One stage, `lakespace.public.out`; `bump` moves its revision.
 #[derive(Debug)]
 struct Stages {
     stage: Mutex<StageInfo>,
@@ -88,7 +88,7 @@ impl Stages {
         });
         Self {
             stage: Mutex::new(StageInfo {
-                name: TableReference::full("nova", "public", "out"),
+                name: TableReference::full("lakespace", "public", "out"),
                 id: "stage-1".into(),
                 revision: 1,
                 location: StageLocation::Internal {
@@ -297,7 +297,7 @@ async fn nsql_stg_006_unloads_what_the_role_reads() {
     let out = f
         .unload(
             "unloader",
-            "copy into @nova.public.out/daily from nova.public.emp",
+            "copy into @lakespace.public.out/daily from lakespace.public.emp",
         )
         .await
         .unwrap();
@@ -319,8 +319,8 @@ async fn nsql_stg_006_unloads_what_the_role_reads() {
     let out = f
         .unload(
             "unloader",
-            "copy into @nova.public.out from (select name, salary is null as masked \
-             from nova.public.emp order by name) format = (type = json)",
+            "copy into @lakespace.public.out from (select name, salary is null as masked \
+             from lakespace.public.emp order by name) format = (type = json)",
         )
         .await
         .unwrap();
@@ -344,7 +344,7 @@ async fn files_close_at_max_file_size() {
     let out = f
         .unload(
             "unloader",
-            "copy into @nova.public.out/n from nova.public.big max_file_size = 1",
+            "copy into @lakespace.public.out/n from lakespace.public.big max_file_size = 1",
         )
         .await
         .unwrap();
@@ -366,7 +366,7 @@ async fn files_close_at_max_file_size() {
     let out = f
         .unload(
             "unloader",
-            "copy into @nova.public.out/one from nova.public.big",
+            "copy into @lakespace.public.out/one from lakespace.public.big",
         )
         .await
         .unwrap();
@@ -381,7 +381,7 @@ async fn no_rows_write_no_file() {
     let out = f
         .unload(
             "unloader",
-            "copy into @nova.public.out from (select * from nova.public.emp where dept = 'ops')",
+            "copy into @lakespace.public.out from (select * from lakespace.public.emp where dept = 'ops')",
         )
         .await
         .unwrap();
@@ -394,13 +394,13 @@ async fn no_rows_write_no_file() {
 #[tokio::test]
 async fn unload_refuses_before_it_writes() {
     let f = fixture(Some("(type = csv)"));
-    let into = "copy into @nova.public.out from nova.public.emp";
+    let into = "copy into @lakespace.public.out from lakespace.public.emp";
     for (role, sql, code) in [
         ("reader", into.to_owned(), ErrorCode::PermissionDenied),
         ("blind", into.to_owned(), ErrorCode::ObjectNotFound),
         (
             "unloader",
-            "copy into @nova.public.nope from nova.public.emp".to_owned(),
+            "copy into @lakespace.public.nope from lakespace.public.emp".to_owned(),
             ErrorCode::ObjectNotFound,
         ),
         (
@@ -459,7 +459,7 @@ async fn a_stage_changed_during_the_unload_keeps_no_file() {
     let e = f
         .unload(
             "unloader",
-            "copy into @nova.public.out from nova.public.big max_file_size = 1",
+            "copy into @lakespace.public.out from lakespace.public.big max_file_size = 1",
         )
         .await
         .unwrap_err();

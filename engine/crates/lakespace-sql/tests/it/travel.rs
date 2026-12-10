@@ -86,7 +86,7 @@ impl PolicyProvider for Grants {
         role: &str,
     ) -> lakespace_sql::error::Result<TablePolicy> {
         match (role, t.to_string().as_str()) {
-            ("analyst", "nova.public.t") => Ok(TablePolicy {
+            ("analyst", "lakespace.public.t") => Ok(TablePolicy {
                 row_filter: Some(col("x").not_eq(lit(2))),
                 column_masks: vec![],
                 bound: vec![],
@@ -180,7 +180,7 @@ fn nsql_tt_001_at_snapshot_reads_that_snapshot() {
     assert_eq!(
         rows(
             "admin",
-            "select a.x, t.x, b.x from t at (snapshot => 1) a, t, nova.public.t at (snapshot => 2) b"
+            "select a.x, t.x, b.x from t at (snapshot => 1) a, t, lakespace.public.t at (snapshot => 2) b"
         ),
         ["1|3|2"]
     );
@@ -196,7 +196,11 @@ fn nsql_tt_001_at_snapshot_reads_that_snapshot() {
     .unwrap();
     assert_eq!(
         h.calls.lock().unwrap().as_slice(),
-        [("nova.public.t".to_owned(), TravelPoint::Snapshot(2), true)]
+        [(
+            "lakespace.public.t".to_owned(),
+            TravelPoint::Snapshot(2),
+            true
+        )]
     );
 }
 

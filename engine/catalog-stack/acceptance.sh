@@ -68,7 +68,7 @@ def s3(creds, op, key):
     args = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-K", "-",
             "--aws-sigv4", "aws:amz:us-east-1:s3"]
     if op == "put":
-        args += ["-X", "PUT", "--data-binary", "nova"]
+        args += ["-X", "PUT", "--data-binary", "lakespace"]
     r = subprocess.run(args + [url], input=cfg, capture_output=True, text=True)
     return int(r.stdout or 0)
 

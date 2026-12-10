@@ -11,7 +11,7 @@ use lakespace_sql::ErrorCode;
 use lakespace_sql::plan::LakeSpaceSession;
 
 /// A session with `emp(dept, name, salary)`, `n(x)`, `sales(emp, quarter,
-/// amount)` and `wide(id, a, b, c)` in `nova.public`.
+/// amount)` and `wide(id, a, b, c)` in `lakespace.public`.
 fn session() -> LakeSpaceSession {
     let s = LakeSpaceSession::new();
     let emp = Arc::new(Schema::new(vec![
@@ -806,7 +806,7 @@ fn variant_functions() {
 fn context_and_generation_functions() {
     assert_eq!(
         rows("select current_database() as d, current_schema() as s"),
-        ["nova|public"]
+        ["lakespace|public"]
     );
     assert_eq!(fails("select current_user()"), ErrorCode::PermissionDenied);
     assert_eq!(

@@ -35,7 +35,6 @@ impl CatalogStack {
     /// Loads the stack's settings and principal credentials; panics with a
     /// setup hint when they are missing.
     pub fn load() -> Self {
-        crate::refuse_renamed_engine_env([]);
         let dir = Self::dir();
         let mut env = HashMap::new();
         for file in [".env", "principals.env"] {
@@ -51,7 +50,6 @@ impl CatalogStack {
                     .map(|(k, v)| (k.trim().to_string(), v.trim().to_string())),
             );
         }
-        crate::refuse_renamed_engine_env(env.keys().map(String::as_str));
         // A branch whose migrations are not on main runs against its own
         // copy of the engine database, never the shared one.
         if let Ok(db) = std::env::var("LAKESPACE_ENGINE_DB_NAME") {

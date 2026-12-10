@@ -152,7 +152,7 @@ impl TableWrite for Store {
     }
 
     async fn merge(&self, table: &TableReference, merge: BoundMerge) -> Result<u64> {
-        assert_eq!(table.to_string(), "nova.public.t");
+        assert_eq!(table.to_string(), "lakespace.public.t");
         self.merges.lock().unwrap().push(merge);
         // The count belongs to the writer, independent of source row count.
         Ok(5)
@@ -160,13 +160,13 @@ impl TableWrite for Store {
 
     async fn insert_target(&self, table: &TableReference) -> Result<Option<Vec<InsertColumn>>> {
         Ok(match table.to_string().as_str() {
-            "nova.public.t" => Some(t_columns()),
-            "nova.public.d" => {
+            "lakespace.public.t" => Some(t_columns()),
+            "lakespace.public.d" => {
                 let mut c = t_columns();
                 c[2].has_default = true;
                 Some(c)
             }
-            "nova.public.v" => {
+            "lakespace.public.v" => {
                 return Err(LakeSpaceError::new(
                     ErrorCode::FeatureUnsupported,
                     "v is not a table",
@@ -184,7 +184,7 @@ impl TableWrite for Store {
         consumes: &[lakespace_sql::plan::streams::ConsumedStream],
     ) -> Result<u64> {
         assert!(consumes.is_empty());
-        assert_eq!(table.to_string(), "nova.public.t");
+        assert_eq!(table.to_string(), "lakespace.public.t");
         let schema = rows.schema();
         let names: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
         assert_eq!(names, ["id", "name", "qty"]);

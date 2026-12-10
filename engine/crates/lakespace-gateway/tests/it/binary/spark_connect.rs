@@ -248,7 +248,7 @@ fn spark_connect_reads_under_the_asserted_role() {
         let denied = responses(
             &mut c,
             authorized(
-                execute(&session, plan(table("nova.hr.pay", 5)), Some(&retried)),
+                execute(&session, plan(table("lakespace.hr.pay", 5)), Some(&retried)),
                 t,
             ),
         )
@@ -431,7 +431,7 @@ fn spark_connect_reads_under_the_asserted_role() {
                 "java.lang.UnsupportedOperationException",
             ),
             (
-                plan(table("nova.hr.pay", 4)),
+                plan(table("lakespace.hr.pay", 4)),
                 "LAKESPACE_PERMISSION_DENIED",
                 "org.apache.spark.sql.AnalysisException",
             ),

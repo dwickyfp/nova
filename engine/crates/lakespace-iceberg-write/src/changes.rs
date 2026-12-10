@@ -1,7 +1,7 @@
 //! Change publication for change-tracked tables (M5-001/002; NOVA-CDC-002
 //! §2) and the change reader streams build on.
 //!
-//! A table is change-tracked when its `nova.change-tracking` property is
+//! A table is change-tracked when its `lakespace.change-tracking` property is
 //! `true`. Every LakeSpace commit to such a table records its logical changes
 //! before the catalog commit:
 //!
@@ -18,7 +18,7 @@
 //!
 //! A JSON change manifest lists the artifact files with their record counts,
 //! sizes and SHA-256 digests. Its own digest, path and event count go into
-//! the snapshot summary (`nova.changes`) of every commit attempt, and are
+//! the snapshot summary (`lakespace.changes`) of every commit attempt, and are
 //! kept in the transaction's stored change, so an attempt made by recovery
 //! carries the same marker. A LakeSpace commit to a tracked table without a
 //! change record is refused ([`CHANGES_REQUIRED`]) before COMMITTING.
@@ -57,6 +57,7 @@ use iceberg::spec::{
 };
 use iceberg::table::Table;
 use iceberg::{Error, ErrorKind, Result, Runtime};
+use lakespace_iceberg::legacy;
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde::{Deserialize, Serialize};
@@ -67,9 +68,9 @@ use crate::producer::{Change, TXN_PROPERTY};
 use crate::txn::{Coordinator, Txn};
 
 /// Table property: `true` makes the table change-tracked.
-pub const CHANGE_TRACKING: &str = "nova.change-tracking";
+pub const CHANGE_TRACKING: &str = "lakespace.change-tracking";
 /// Snapshot summary property: the commit's change marker (JSON).
-pub const CHANGES_PROPERTY: &str = "nova.changes";
+pub const CHANGES_PROPERTY: &str = "lakespace.changes";
 /// Directory under a transaction's write prefix that holds its artifacts.
 pub const CHANGE_DIR: &str = "_changes";
 
@@ -95,9 +96,7 @@ const VERSION: u32 = 1;
 
 /// Whether LakeSpace commits to the table must publish their changes.
 pub fn tracked(md: &TableMetadata) -> bool {
-    md.properties()
-        .get(CHANGE_TRACKING)
-        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    legacy::get(md.properties(), CHANGE_TRACKING).is_some_and(|v| v.eq_ignore_ascii_case("true"))
 }
 
 /// What a stream returns.
@@ -109,7 +108,7 @@ pub enum ChangeMode {
     AppendOnly,
 }
 
-/// The `nova.changes` summary value.
+/// The `lakespace.changes` summary value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Marker {
     pub v: u32,
@@ -179,10 +178,7 @@ pub(crate) fn is_artifact(write_prefix: &str, path: &str) -> bool {
 
 /// The marker of a snapshot, if it carries one.
 pub fn marker(snapshot: &Snapshot) -> Result<Option<Marker>> {
-    snapshot
-        .summary()
-        .additional_properties
-        .get(CHANGES_PROPERTY)
+    legacy::get(&snapshot.summary().additional_properties, CHANGES_PROPERTY)
         .map(|v| serde_json::from_str(v).map_err(|e| broken(format!("unreadable marker: {e}"))))
         .transpose()
 }
@@ -768,7 +764,7 @@ pub async fn read_changes(
         let op = s.summary().operation.clone();
         let batches = match marker(&s)? {
             Some(m) => {
-                let txn = s.summary().additional_properties.get(TXN_PROPERTY);
+                let txn = legacy::get(&s.summary().additional_properties, TXN_PROPERTY);
                 match load_manifest(table, &m).await? {
                     None => vec![],
                     Some(manifest) if txn != Some(&manifest.txn_id) => {
@@ -841,7 +837,7 @@ mod tests {
         let full = Marker {
             v: 1,
             events: 3,
-            manifest: Some("s3://b/t/data/nova-txn-1/_changes/manifest-a.json".into()),
+            manifest: Some("s3://b/t/data/lakespace-txn-1/_changes/manifest-a.json".into()),
             sha256: Some(sha256(b"x")),
         };
         let back: Marker = serde_json::from_str(&serde_json::to_string(&full).unwrap()).unwrap();
@@ -850,10 +846,10 @@ mod tests {
 
     #[test]
     fn artifacts_are_recognized_only_under_their_own_prefix() {
-        let p = "s3://b/t/data/nova-txn-1";
+        let p = "s3://b/t/data/lakespace-txn-1";
         assert!(is_artifact(p, &format!("{p}/_changes/events-a.parquet")));
         assert!(!is_artifact(p, &format!("{p}/part-0.parquet")));
-        assert!(!is_artifact(p, "s3://b/t/data/nova-txn-10/_changes/x"));
+        assert!(!is_artifact(p, "s3://b/t/data/lakespace-txn-10/_changes/x"));
         assert!(!is_artifact(p, &format!("{p}/_changesx/y")));
     }
 

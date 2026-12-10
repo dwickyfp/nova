@@ -1,4 +1,4 @@
-//! A verified restore into scratch databases (NOVA_RECOVERY_PROTOCOL §4;
+//! A verified restore into scratch databases (recovery protocol §4;
 //! DR-003, DR-004, INTEG-003).
 
 use std::collections::{BTreeMap, BTreeSet};

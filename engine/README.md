@@ -3,7 +3,7 @@
 The Rust workspace for LakeSpace's own analytical engine and SQL layer
 ([ADR-001](../docs/architecture/native-engine/ADR-001-engine-strategy.md) Q1,
 Q12, Q13) and the LakeSpace SQL dialect
-([ADR-002](../docs/architecture/native-engine/ADR-002-nova-sql-dialect.md)).
+([ADR-002](../docs/architecture/native-engine/ADR-002-lakespace-sql-dialect.md)).
 
 Nothing here is in the product path. StarRocks stays the only product engine,
 and `backend/app/sql_frontend/` stays the owner of today's SQL, until a later
@@ -34,10 +34,10 @@ in one JSON file, kept outside Git with the deployment's other files:
 ```json
 {
   "listen": "127.0.0.1:32010",
-  "tls": {"cert": "/run/nova/gateway.crt", "key": "/run/nova/gateway.key"},
+  "tls": {"cert": "/run/lakespace/gateway.crt", "key": "/run/lakespace/gateway.key"},
   "session_ttl_secs": 3600,
   "metrics_listen": "127.0.0.1:9464",
-  "tables": [{"name": "nova.public.emp", "parquet": "/data/emp"}],
+  "tables": [{"name": "lakespace.public.emp", "parquet": "/data/emp"}],
   "databases": [{"name": "lake", "iceberg": {
       "uri": "https://polaris:8181/api/catalog", "warehouse": "lake",
       "credential": "<client_id>:<client_secret>", "lake_root": "s3://lake/warehouse",
@@ -48,7 +48,7 @@ in one JSON file, kept outside Git with the deployment's other files:
       "stage_vendor": {"sts_endpoint": "https://sts.example", "access_key_id": "lakespace_stage_vendor",
                        "secret_key": {"file": "/run/lakespace/stage-vendor.secret"}}}}],
   "assertion_keys": {"app-2026-12": "<standard base64 Ed25519 public key>"},
-  "policy_store": {"db": "host=meta dbname=lakespace_control user=lakespace_meta_engine password=<secret> sslmode=verify-full sslrootcert=/run/nova/meta-ca.crt",
+  "policy_store": {"db": "host=meta dbname=lakespace_control user=lakespace_meta_engine password=<secret> sslmode=verify-full sslrootcert=/run/lakespace/meta-ca.crt",
                    "epoch": "<metadata epoch>", "reconcile_secs": 60},
   "pools": [{"name": "default", "max_concurrent": 16, "queue_len": 64, "queue_timeout_ms": 30000,
              "memory_bytes": 2147483648, "spill_bytes": 17179869184},
@@ -60,7 +60,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   "users": [{"name": "alice", "roles": ["analyst"]},
             {"name": "refresher", "kind": "service", "purposes": ["refresh"], "roles": ["analyst"],
              "pool": "etl"}],
-  "roles": [{"name": "analyst", "grants": [{"table": "nova.public.emp",
+  "roles": [{"name": "analyst", "grants": [{"table": "lakespace.public.emp",
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}]},
             {"name": "builder", "grants": [{"table": "lake.sales.orders"}],
              "privileges": [{"privilege": "create", "on": "lake.sales"},
@@ -352,8 +352,8 @@ in one JSON file, kept outside Git with the deployment's other files:
   pool is full.
 - The Flight action `Metrics` answers the same exposition as `/metrics` to
   a session whose active role is `accountadmin`, and `PermissionDenied` to
-  any other; `metrics_listen` stays on loopback. With `LAKESPACE_ENGINE=nova`,
-  LakeSpace's monitoring reads it, `SHOW QUERIES` and `CANCEL QUERY` in the
+  any other; `metrics_listen` stays on loopback. LakeSpace's
+  monitoring reads it, `SHOW QUERIES` and `CANCEL QUERY` in the
   caller's own session.
 - `GET /ready` on `metrics_listen` answers `200 ready` once the gateway
   listens, or `503 not ready: <why>` while it is draining or fenced, when
@@ -364,7 +364,7 @@ in one JSON file, kept outside Git with the deployment's other files:
   the reason while not ready. Given a time zone name as its body, it
   answers the canonical name a session takes with
   `ALTER SESSION SET TIMEZONE`, or `InvalidArgument` for an unknown zone.
-  With `LAKESPACE_ENGINE=nova`, LakeSpace's API, proxy, worker and scheduler wait up
+  LakeSpace's API, proxy, worker and scheduler wait up
   to 60 seconds at start for it and do not start while the gateway is not
   ready or refuses `LAKESPACE_TIMEZONE`; the API's readiness probe asks it too.
   Each LakeSpace session then takes `LAKESPACE_TIMEZONE` when it opens, in place of
@@ -629,7 +629,7 @@ cargo test --workspace --locked -- --ignored --skip postgres_service_loss:: --sk
 The stack tests (`write_append`, `write_distributed`, `write_gate`,
 `write_partitioned`) run
 against `engine/test-stack/`: Polaris and the RustFS object store as their own Compose project
-(`nova-engine-test`, ports 29110 and 28191/28192 on 127.0.0.1). It never
+(`lakespace-engine-test`, ports 29110 and 28191/28192 on 127.0.0.1). It never
 touches the LakeSpace `docker` project:
 
 ```sh

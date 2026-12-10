@@ -1,6 +1,6 @@
 # SQL dialect parser and planner evidence
 
-Measured on 2026-11-30 for [ADR-002](../ADR-002-nova-sql-dialect.md). These
+Measured on 2026-11-30 for [ADR-002](../ADR-002-lakespace-sql-dialect.md). These
 files are inputs to the decision, not product behavior.
 
 | File | Content |

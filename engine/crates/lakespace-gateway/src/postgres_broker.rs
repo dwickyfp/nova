@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use aws_lc_rs::signature::Ed25519KeyPair;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use lakespace_sql::plan::connections::ConnectionInfo;
+use lakespace_sql::legacy;
+use lakespace_sql::plan::connections::{ConnectionInfo, MANAGED_SCHEME};
 use lakespace_sql::plan::linked::Reader;
 use lakespace_sql::{ErrorCode, LakeSpaceError};
 use tokio_postgres::Client;
@@ -106,9 +107,11 @@ impl Broker {
         connection: &ConnectionInfo,
         db: &str,
     ) -> Result<Arc<Client>, LakeSpaceError> {
-        if connection.secret != format!("nova://{}", connection.name)
-            || connection.connector_type != "POSTGRES"
-        {
+        let managed = connection
+            .secret
+            .strip_prefix(MANAGED_SCHEME)
+            .or_else(|| legacy::earlier_managed_name(&connection.secret));
+        if managed != Some(connection.name.as_str()) || connection.connector_type != "POSTGRES" {
             return Err(refused());
         }
         let (address, database) = connection.endpoint.split_once('/').ok_or_else(refused)?;

@@ -36,11 +36,11 @@ use lakespace_sql::plan::policy::{
 use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
 use lakespace_sql::types::LakeSpaceType;
 
-/// `builder` may create in `nova.public` and owns `nova.public.t` and
-/// `nova.public.g`, whose column `n` a policy reads; `maker` may only
-/// create in `nova.public`;
-/// `janitor` may drop `nova.public.t`; `operator` holds `ALTER` and
-/// `OPERATE` on the tables of `nova.public`, `tuner` only `ALTER`; `reader`
+/// `builder` may create in `lakespace.public` and owns `lakespace.public.t` and
+/// `lakespace.public.g`, whose column `n` a policy reads; `maker` may only
+/// create in `lakespace.public`;
+/// `janitor` may drop `lakespace.public.t`; `operator` holds `ALTER` and
+/// `OPERATE` on the tables of `lakespace.public`, `tuner` only `ALTER`; `reader`
 /// holds no DDL privilege.
 #[derive(Debug)]
 struct Grants;
@@ -60,16 +60,16 @@ impl PolicyProvider for Grants {
 
     fn may(&self, role: &str, privilege: Privilege, object: &Securable) -> Result<bool> {
         let schema = Securable::Schema {
-            database: "nova".into(),
+            database: "lakespace".into(),
             schema: "public".into(),
         };
-        let t = Securable::Table(TableReference::full("nova", "public", "t"));
+        let t = Securable::Table(TableReference::full("lakespace", "public", "t"));
         Ok(match (role, privilege) {
             ("builder" | "maker", Privilege::Create) => object == &schema,
             ("modeler", Privilege::CreateModel) => object == &schema,
             ("builder", Privilege::Ownership) => {
                 object == &t
-                    || object == &Securable::Table(TableReference::full("nova", "public", "g"))
+                    || object == &Securable::Table(TableReference::full("lakespace", "public", "g"))
             }
             ("janitor", Privilege::Drop) => object == &t,
             ("operator", Privilege::Alter | Privilege::Operate) | ("tuner", Privilege::Alter) => {
@@ -88,7 +88,7 @@ impl PolicyProvider for Grants {
     }
 }
 
-/// Records what reaches it. `nova.public.t` exists, with `n INT`.
+/// Records what reaches it. `lakespace.public.t` exists, with `n INT`.
 #[derive(Debug, Default)]
 struct Recorder {
     calls: Mutex<Vec<String>>,
@@ -167,7 +167,7 @@ impl TableDdl for Recorder {
     }
 
     async fn objects(&self, database: &str) -> Result<Vec<ObjectInfo>> {
-        assert_eq!(database, "nova");
+        assert_eq!(database, "lakespace");
         Ok(vec![ObjectInfo {
             schema: "public".into(),
             name: "t".into(),
@@ -321,7 +321,10 @@ fn create_table_reaches_the_hook_in_its_checked_form() {
         comment: None,
         retention_days: None,
     };
-    assert_eq!(calls, [format!("create nova.public.events {expected:?}")]);
+    assert_eq!(
+        calls,
+        [format!("create lakespace.public.events {expected:?}")]
+    );
 }
 
 #[test]
@@ -330,7 +333,7 @@ fn nsql_ddl_003_if_not_exists_on_an_existing_table_is_a_notice() {
     out.unwrap();
     assert_eq!(
         notice.as_deref(),
-        Some("table nova.public.t already exists; nothing was created")
+        Some("table lakespace.public.t already exists; nothing was created")
     );
     assert_eq!(calls.len(), 1);
     let (out, _, _) = run("builder", "create table t (n INT)");
@@ -374,8 +377,8 @@ fn the_privilege_is_checked_before_the_hook_is_asked() {
     run("janitor", "drop table t").0.unwrap();
     // RESTRICT is the default; CASCADE reaches the hook (views.rs).
     for (sql, call) in [
-        ("drop table t restrict", "drop nova.public.t"),
-        ("drop table t cascade", "drop nova.public.t cascade"),
+        ("drop table t restrict", "drop lakespace.public.t"),
+        ("drop table t cascade", "drop lakespace.public.t cascade"),
     ] {
         let (out, _, calls) = run("janitor", sql);
         out.unwrap();
@@ -421,7 +424,11 @@ fn alter_table_changes_reach_the_hook() {
     ] {
         let (out, _, calls) = run("builder", sql);
         out.unwrap();
-        assert_eq!(calls, [format!("alter nova.public.t {change:?}")], "{sql}");
+        assert_eq!(
+            calls,
+            [format!("alter lakespace.public.t {change:?}")],
+            "{sql}"
+        );
     }
 }
 
@@ -520,7 +527,7 @@ fn what_the_table_cannot_keep_is_refused() {
 // ---------------------------------------------------------------------------
 // Maintenance (grammar/maintenance.md)
 
-/// Records what reaches it; maintains `nova.public.t` only.
+/// Records what reaches it; maintains `lakespace.public.t` only.
 #[derive(Debug, Default)]
 struct Upkeep {
     calls: Mutex<Vec<String>>,
@@ -567,7 +574,7 @@ impl TableMaintenance for Upkeep {
             })
             .chain(std::iter::once(HealthRow {
                 // Not asked for: the session drops it.
-                table: TableReference::full("nova", "public", "secret"),
+                table: TableReference::full("lakespace", "public", "secret"),
                 snapshot_count: 1,
                 data_file_count: 1,
                 small_file_ratio: 0.0,
@@ -729,7 +736,7 @@ fn maintenance_actions_reach_the_hook_checked() {
         (
             "alter table t optimize strategy = sort target_file_size = 1048576",
             format!(
-                "nova.public.t {:?} dry_run=false",
+                "lakespace.public.t {:?} dry_run=false",
                 MaintenanceAction::Optimize {
                     strategy: Some(OptimizeStrategy::Sort),
                     target_file_size: Some(1 << 20),
@@ -739,7 +746,7 @@ fn maintenance_actions_reach_the_hook_checked() {
         (
             "alter table t expire snapshots older than 7 days dry run",
             format!(
-                "nova.public.t {:?} dry_run=true",
+                "lakespace.public.t {:?} dry_run=true",
                 MaintenanceAction::ExpireSnapshots {
                     older_than: Some(day * 7),
                     retain_last: None,
@@ -749,7 +756,7 @@ fn maintenance_actions_reach_the_hook_checked() {
         (
             "alter table t expire snapshots retain last 3",
             format!(
-                "nova.public.t {:?} dry_run=false",
+                "lakespace.public.t {:?} dry_run=false",
                 MaintenanceAction::ExpireSnapshots {
                     older_than: None,
                     retain_last: Some(3),
@@ -759,7 +766,7 @@ fn maintenance_actions_reach_the_hook_checked() {
         (
             "alter table t remove orphan files older than 3 days dry run",
             format!(
-                "nova.public.t {:?} dry_run=true",
+                "lakespace.public.t {:?} dry_run=true",
                 MaintenanceAction::RemoveOrphanFiles {
                     older_than: Some(day * 3),
                 }
@@ -768,7 +775,7 @@ fn maintenance_actions_reach_the_hook_checked() {
         (
             "alter table t rewrite manifests",
             format!(
-                "nova.public.t {:?} dry_run=false",
+                "lakespace.public.t {:?} dry_run=false",
                 MaintenanceAction::RewriteManifests
             ),
         ),
@@ -842,7 +849,7 @@ fn maintenance_actions_reach_the_hook_checked() {
                 "{sql}: {e:?}"
             );
         }
-        assert_eq!(calls, ["partitions nova.public.t"], "{sql}");
+        assert_eq!(calls, ["partitions lakespace.public.t"], "{sql}");
     }
     let (out, notice, _) = maintain(
         "operator",
@@ -875,7 +882,10 @@ fn nsql_mnt_009_show_table_health() {
     assert_eq!(names, HEALTH_COLUMNS);
     assert_eq!(rows[0].num_rows(), 1, "only what was asked for");
     assert_eq!(text(&rows[0], "name", 0).as_deref(), Some("t"));
-    assert_eq!(text(&rows[0], "database_name", 0).as_deref(), Some("nova"));
+    assert_eq!(
+        text(&rows[0], "database_name", 0).as_deref(),
+        Some("lakespace")
+    );
     assert_eq!(text(&rows[0], "schema_name", 0).as_deref(), Some("public"));
     assert_eq!(
         text(&rows[0], "recommended_action", 0).as_deref(),
@@ -884,7 +894,7 @@ fn nsql_mnt_009_show_table_health() {
     assert_eq!(calls.len(), 1);
 
     for sql in [
-        "show table health like 'x%' in schema nova.public",
+        "show table health like 'x%' in schema lakespace.public",
         "show table health in database other",
     ] {
         let (out, _, calls) = maintain("reader", sql, true);
@@ -897,7 +907,7 @@ fn nsql_mnt_009_show_table_health() {
 }
 
 /// NSQL-SHOW-003 for `SHOW TABLE HEALTH`: a result the server limit cuts
-/// says so in `nova.warning`; a `LIMIT` the user wrote cuts silently.
+/// says so in `lakespace.warning`; a `LIMIT` the user wrote cuts silently.
 #[test]
 fn show_table_health_warns_when_the_server_limit_cuts() {
     let more = ["u", "v"];
@@ -964,7 +974,7 @@ fn nsql_ddl_005_comment_and_retention_are_set_and_unset() {
     assert_eq!(
         calls,
         [format!(
-            "alter nova.public.t {:?}",
+            "alter lakespace.public.t {:?}",
             TableChange::SetProperties(set)
         )]
     );
@@ -977,7 +987,7 @@ fn nsql_ddl_005_comment_and_retention_are_set_and_unset() {
     assert_eq!(
         calls,
         [format!(
-            "alter nova.public.t {:?}",
+            "alter lakespace.public.t {:?}",
             TableChange::SetProperties(unset)
         )]
     );
@@ -1037,10 +1047,16 @@ fn show_tables_reads_what_the_object_catalog_recorded() {
 fn undrop_needs_create_on_its_schema_and_stays_in_it() {
     let (out, _, calls) = run("builder", "undrop table gone");
     out.unwrap();
-    assert_eq!(calls, ["undrop nova.public.gone as nova.public.gone"]);
+    assert_eq!(
+        calls,
+        ["undrop lakespace.public.gone as lakespace.public.gone"]
+    );
     let (out, _, calls) = run("builder", "undrop table gone rename to back");
     out.unwrap();
-    assert_eq!(calls, ["undrop nova.public.gone as nova.public.back"]);
+    assert_eq!(
+        calls,
+        ["undrop lakespace.public.gone as lakespace.public.back"]
+    );
     // A role without CREATE learns nothing.
     let (out, _, calls) = run("reader", "undrop table gone");
     assert_eq!(code(&out), Some(ErrorCode::PermissionDenied));
@@ -1078,7 +1094,7 @@ fn creating_a_model_needs_create_model_on_the_current_schema() {
     };
     assert_eq!(
         decide("modeler").unwrap(),
-        ("nova".to_owned(), "public".to_owned())
+        ("lakespace".to_owned(), "public".to_owned())
     );
     for role in ["builder", "reader", "janitor"] {
         let refused = decide(role).unwrap_err();
@@ -1099,7 +1115,7 @@ fn nsql_ddl_002_create_or_replace_table() {
     assert_eq!(notice, None);
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert!(
-        calls[0].starts_with("replace nova.public.t NewTable"),
+        calls[0].starts_with("replace lakespace.public.t NewTable"),
         "{calls:?}"
     );
     assert!(calls[0].contains(r#"name: "m""#), "{calls:?}");
@@ -1122,7 +1138,7 @@ fn nsql_ddl_002_create_or_replace_table() {
     out.unwrap();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert!(
-        calls[0].starts_with("create nova.public.fresh"),
+        calls[0].starts_with("create lakespace.public.fresh"),
         "{calls:?}"
     );
 
@@ -1153,7 +1169,7 @@ fn a_create_leaves_the_warning_its_hook_returns() {
     assert_eq!(notice, None);
 }
 
-/// Grants no DDL privilege, except `USAGE` on database `nova` to `owner`
+/// Grants no DDL privilege, except `USAGE` on database `lakespace` to `owner`
 /// when the flag is set; ownership comes from [`Owners`].
 #[derive(Debug)]
 struct OwnedElsewhere(Arc<Owners>, bool);
@@ -1167,7 +1183,7 @@ impl PolicyProvider for OwnedElsewhere {
         Ok(self.1
             && role == "owner"
             && privilege == Privilege::Usage
-            && *object == Securable::Database("nova".into()))
+            && *object == Securable::Database("lakespace".into()))
     }
 
     fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
@@ -1183,7 +1199,7 @@ impl PolicyProvider for OwnedElsewhere {
     }
 }
 
-/// `owner` owns `nova.public.t` and schema `nova.public`; `nova.public.x`
+/// `owner` owns `lakespace.public.t` and schema `lakespace.public`; `lakespace.public.x`
 /// has no owner. With `broken`, every lookup fails.
 #[derive(Debug, Default)]
 struct Owners {
@@ -1202,9 +1218,9 @@ impl OwnerLookup for Owners {
             ));
         }
         let owned = [
-            Securable::Table(TableReference::full("nova", "public", "t")),
+            Securable::Table(TableReference::full("lakespace", "public", "t")),
             Securable::Schema {
-                database: "nova".into(),
+                database: "lakespace".into(),
                 schema: "public".into(),
             },
         ];
@@ -1220,8 +1236,8 @@ fn the_owner_in_the_policy_store_holds_ownership() {
     // hook, and OPERATE (no maintenance hook here, so it stops after the
     // privilege check).
     for (sql, call) in [
-        ("alter table t add column m INT", "alter nova.public.t"),
-        ("drop table t", "drop nova.public.t"),
+        ("alter table t add column m INT", "alter lakespace.public.t"),
+        ("drop table t", "drop lakespace.public.t"),
     ] {
         let (out, _, calls) = run_as(policy.clone(), "owner", sql);
         out.unwrap();
@@ -1260,7 +1276,7 @@ fn the_owner_in_the_policy_store_holds_ownership() {
     let (out, _, calls) = run_as(policy.clone(), "owner", "create table y (n INT)");
     out.unwrap();
     assert!(
-        calls.len() == 1 && calls[0].contains("nova.public.y"),
+        calls.len() == 1 && calls[0].contains("lakespace.public.y"),
         "{calls:?}"
     );
     let (out, _, calls) = run_as(policy.clone(), "reader", "create table y (n INT)");
@@ -1312,8 +1328,8 @@ impl PolicyProvider for GrantedElsewhere {
     }
 }
 
-/// `builder` holds `CREATE` on schema `nova.public` and `DROP` on
-/// `nova.public.t`. With `broken`, every lookup fails.
+/// `builder` holds `CREATE` on schema `lakespace.public` and `DROP` on
+/// `lakespace.public.t`. With `broken`, every lookup fails.
 #[derive(Debug, Default)]
 struct StoreGrants {
     broken: bool,
@@ -1334,10 +1350,10 @@ impl GrantLookup for StoreGrants {
             ));
         }
         let schema = Securable::Schema {
-            database: "nova".into(),
+            database: "lakespace".into(),
             schema: "public".into(),
         };
-        let table = Securable::Table(TableReference::full("nova", "public", "t"));
+        let table = Securable::Table(TableReference::full("lakespace", "public", "t"));
         Ok(role == "builder"
             && ((privilege == Privilege::Create && *object == schema)
                 || (privilege == Privilege::Drop && *object == table)))
@@ -1354,13 +1370,13 @@ fn a_privilege_granted_in_the_policy_store_is_held() {
     let (out, _, calls) = run_as(policy.clone(), "builder", "create table y (n INT)");
     out.unwrap();
     assert!(
-        calls.len() == 1 && calls[0].starts_with("create nova.public.y"),
+        calls.len() == 1 && calls[0].starts_with("create lakespace.public.y"),
         "{calls:?}"
     );
     let (out, _, calls) = run_as(policy.clone(), "builder", "drop table t");
     out.unwrap();
     assert!(
-        calls.len() == 1 && calls[0].starts_with("drop nova.public.t"),
+        calls.len() == 1 && calls[0].starts_with("drop lakespace.public.t"),
         "{calls:?}"
     );
     assert!(
@@ -1368,7 +1384,7 @@ fn a_privilege_granted_in_the_policy_store_is_held() {
             .asked
             .lock()
             .unwrap()
-            .contains(&"builder CREATE schema nova.public".to_owned()),
+            .contains(&"builder CREATE schema lakespace.public".to_owned()),
         "{:?}",
         grants.asked.lock().unwrap()
     );
@@ -1544,7 +1560,7 @@ fn nsql_ddl_015_ctas_takes_its_columns_from_the_query() {
         panic!("{calls:?}")
     };
     let (head, rows) = call.split_once(" as\n").unwrap();
-    assert_eq!(head, format!("create nova.public.c {definition:?}"));
+    assert_eq!(head, format!("create lakespace.public.c {definition:?}"));
     assert!(rows.contains("| n | twice | label |"), "{rows}");
     assert!(rows.contains("| 1 | 2     | x     |"), "{rows}");
 }
@@ -1563,7 +1579,7 @@ fn ctas_casts_the_query_to_its_declared_columns() {
     };
     assert!(
         call.starts_with(
-            "create nova.public.c NewTable { columns: [NewColumn { name: \"id\", \
+            "create lakespace.public.c NewTable { columns: [NewColumn { name: \"id\", \
              data_type: BigInt, nullable: false, comment: Some(\"key\")"
         ),
         "{call}"
@@ -1629,7 +1645,7 @@ fn ctas_refusals_reach_no_hook() {
     out.unwrap();
     assert_eq!(
         notice.as_deref(),
-        Some("table nova.public.t already exists; nothing was created")
+        Some("table lakespace.public.t already exists; nothing was created")
     );
     assert!(calls.is_empty(), "{calls:?}");
 }
@@ -1698,7 +1714,7 @@ impl GrantLookup for ChangeRecorder {
             GrantRow {
                 privilege: "SELECT".into(),
                 granted_on: "table".into(),
-                database: Some("nova".into()),
+                database: Some("lakespace".into()),
                 schema: Some("public".into()),
                 name: Some("t".into()),
                 grant_option: true,
@@ -1707,7 +1723,7 @@ impl GrantLookup for ChangeRecorder {
             GrantRow {
                 privilege: "USAGE".into(),
                 granted_on: "database".into(),
-                database: Some("nova".into()),
+                database: Some("lakespace".into()),
                 schema: None,
                 name: None,
                 grant_option: false,
@@ -1746,12 +1762,12 @@ fn show_grants_to_role_lists_the_policy_store_rows() {
         .join()
         .unwrap();
     let expected = "\
-+-----------+------------+----------+--------+------+--------------+---------+
-| privilege | granted_on | database | schema | name | grant_option | grantee |
-+-----------+------------+----------+--------+------+--------------+---------+
-| SELECT    | table      | nova     | public | t    | true         | reader  |
-| USAGE     | database   | nova     |        |      | false        | reader  |
-+-----------+------------+----------+--------+------+--------------+---------+";
++-----------+------------+-----------+--------+------+--------------+---------+
+| privilege | granted_on | database  | schema | name | grant_option | grantee |
++-----------+------------+-----------+--------+------+--------------+---------+
+| SELECT    | table      | lakespace | public | t    | true         | reader  |
+| USAGE     | database   | lakespace |        |      | false        | reader  |
++-----------+------------+-----------+--------+------+--------------+---------+";
     assert_eq!(shown, expected);
     let e = grant_as(
         Arc::new(Recording(Arc::default())),
@@ -1805,7 +1821,7 @@ fn grant_and_revoke_of_privileges_reach_the_policy_store() {
         |grants: Arc<ChangeRecorder>| -> Arc<dyn PolicyProvider> { Arc::new(Recording(grants)) };
     let table = |t: &str| GrantOn::Object {
         kind: "table",
-        object: Securable::Table(TableReference::full("nova", "public", t)),
+        object: Securable::Table(TableReference::full("lakespace", "public", t)),
     };
     let cases: Vec<Case> = vec![
         (
@@ -1817,7 +1833,7 @@ fn grant_and_revoke_of_privileges_reach_the_policy_store() {
             "analyst",
         ),
         (
-            "revoke grant option for select on table nova.public.t from role analyst",
+            "revoke grant option for select on table lakespace.public.t from role analyst",
             false,
             true,
             vec!["SELECT"],
@@ -1846,7 +1862,7 @@ fn grant_and_revoke_of_privileges_reach_the_policy_store() {
             GrantOn::Object {
                 kind: "schema",
                 object: Securable::Schema {
-                    database: "nova".into(),
+                    database: "lakespace".into(),
                     schema: "s".into(),
                 },
             },
@@ -1972,7 +1988,7 @@ fn policy_statements_reach_the_policy_store() {
     let with =
         |grants: Arc<ChangeRecorder>| -> Arc<dyn PolicyProvider> { Arc::new(Recording(grants)) };
     let table = |t: &str| PolicyTable {
-        database: "nova".into(),
+        database: "lakespace".into(),
         schema: "public".into(),
         table: t.into(),
     };
@@ -2009,10 +2025,10 @@ fn policy_statements_reach_the_policy_store() {
     };
     assert_eq!(
         (name.as_str(), *masking, *if_not_exists),
-        ("nova.public.rap_t", false, false)
+        ("lakespace.public.rap_t", false, false)
     );
     assert!(
-        definition.starts_with("CREATE ROW ACCESS POLICY \"nova\".\"public\".\"rap_t\""),
+        definition.starts_with("CREATE ROW ACCESS POLICY \"lakespace\".\"public\".\"rap_t\""),
         "{definition}"
     );
     // The stored definition parses again as the same policy.
@@ -2037,7 +2053,7 @@ fn policy_statements_reach_the_policy_store() {
             PolicyChange::Attach {
                 table: table("t"),
                 column: None,
-                name: "nova.public.rap_t".into(),
+                name: "lakespace.public.rap_t".into(),
                 bound: vec!["region".into()],
             },
             PolicyChange::Attach {
@@ -2054,7 +2070,7 @@ fn policy_statements_reach_the_policy_store() {
             PolicyChange::Detach {
                 table: table("t"),
                 column: None,
-                name: Some("nova.public.rap_t".into()),
+                name: Some("lakespace.public.rap_t".into()),
             },
             PolicyChange::Drop {
                 name: "sales.s.mask_email".into(),
@@ -2062,7 +2078,7 @@ fn policy_statements_reach_the_policy_store() {
                 if_exists: true,
             },
             PolicyChange::Drop {
-                name: "nova.public.rap_t".into(),
+                name: "lakespace.public.rap_t".into(),
                 masking: false,
                 if_exists: false,
             },
@@ -2120,7 +2136,7 @@ fn a_policy_replacement_reaches_the_store_in_one_change() {
     };
     assert_eq!(
         (name.as_str(), mask.as_str()),
-        ("sales.s.rap_t", "nova.public.m")
+        ("sales.s.rap_t", "lakespace.public.m")
     );
     for stored in [definition, mask_definition] {
         assert!(
