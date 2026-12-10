@@ -13,7 +13,7 @@ use std::hash::BuildHasher;
 /// The prefix LakeSpace writes.
 pub const PREFIX: &str = "lakespace.";
 /// The prefix of keys written before R8c; read only.
-const EARLIER_PREFIX: &str = "nova."; // rebrand-r8c: keep (read tables written before R8c)
+const EARLIER_PREFIX: &str = "nova."; // rebrand-r8c: keep, rebrand-r8: keep (read tables written before R8c)
 
 /// A string-keyed property map: table properties or a snapshot summary.
 pub trait Properties {
@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn reads_tables_written_before_r8c() {
         let props = BTreeMap::from([(
-            "nova.txn-id".to_owned(), // rebrand-r8c: keep (read tables written before R8c)
+            "nova.txn-id".to_owned(), // rebrand-r8c: keep, rebrand-r8: keep (read tables written before R8c)
             "t-1".to_owned(),
         )]);
         assert_eq!(get(&props, KEY).map(String::as_str), Some("t-1"));

@@ -24,7 +24,7 @@ Left alone: applied migrations, the policy store's PostgreSQL names (R8f and
 R8f2 own ``policy_store.rs`` and its test), protocol document IDs
 (``NOVA-TXN-002``), the catalog stack's Compose project (``nova-engine-catalog``,
 W5) and lines marked ``rebrand-<phase>: keep`` (upgrade paths for a stack or
-database created before), which gain ``rebrand-r8c: keep``.
+database created before), which gain ``rebrand-r8c: keep`` and the final guard's ``rebrand-r8: keep``.
 
 The R1/R2 refusal of old ``NOVA_*`` engine settings was removed by hand in
 the same change: LakeSpace starts fresh, so there is nothing to refuse.
@@ -93,7 +93,9 @@ def skipped(path: str) -> bool:
 def rename_line(line: str) -> str:
     if KEEP.search(line):
         if "nova" in line.lower() and "rebrand-r8c: keep" not in line:
-            line = re.sub(r"(rebrand-r[0-9a-z]+: keep)", r"\1, rebrand-r8c: keep", line, count=1)
+            line = re.sub(
+                r"(rebrand-r[0-9a-z]+: keep)", r"\1, rebrand-r8c: keep, rebrand-r8: keep", line, count=1
+            )
         return line
     kept: list[str] = []
 

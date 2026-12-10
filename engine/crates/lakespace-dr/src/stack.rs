@@ -96,7 +96,7 @@ impl Stack {
             POLARIS_DB.into(),
             "lakespace_engine".into(),
             // The engine database of a deployment from before rebrand R7b.
-            "nova_engine".into(), // rebrand-r7b: keep, rebrand-r8c: keep
+            "nova_engine".into(), // rebrand-r7b: keep, rebrand-r8c: keep, rebrand-r8: keep
             self.env
                 .get("LAKESPACE_METADATA_DATABASE")
                 .cloned()

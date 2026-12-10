@@ -42,8 +42,8 @@ GRANT SELECT ON lakespace_engine.schema_migrations TO lakespace_engine_app;
 -- Rebrand R2 renamed the crates: a migration recorded under its old crate
 -- name is the same migration under the new one. Idempotent.
 UPDATE lakespace_engine.schema_migrations
-  SET name = 'lakespace-' || substr(name, length('nova-') + 1)  -- rebrand-r2: keep, rebrand-r8c: keep
-  WHERE name LIKE 'nova-%';  -- rebrand-r2: keep, rebrand-r8c: keep
+  SET name = 'lakespace-' || substr(name, length('nova-') + 1)  -- rebrand-r2: keep, rebrand-r8c: keep, rebrand-r8: keep
+  WHERE name LIKE 'nova-%';  -- rebrand-r2: keep, rebrand-r8c: keep, rebrand-r8: keep
 SQL
 applied=0
 for f in ../crates/*/migrations/*.sql; do
@@ -52,7 +52,7 @@ for f in ../crates/*/migrations/*.sql; do
     | docker compose exec -T catalog-db psql -tA -U lakespace_engine_owner -d "$db")
   [ -n "$done_already" ] && continue
   # Applied migrations keep the names they were written with (rebrand R7b).
-  { echo "BEGIN;"; sed 's/nova_engine/lakespace_engine/g' "$f"  # rebrand-r7b: keep, rebrand-r8c: keep
+  { echo "BEGIN;"; sed 's/nova_engine/lakespace_engine/g' "$f"  # rebrand-r7b: keep, rebrand-r8c: keep, rebrand-r8: keep
     echo "INSERT INTO lakespace_engine.schema_migrations (name) VALUES ('$name'); COMMIT;"; } \
     | psql_as lakespace_engine_owner "$db"
   applied=$((applied + 1))
@@ -68,7 +68,7 @@ bucket = os.environ["LAKE_BUCKET"]
 # One location per catalog: Polaris refuses catalogs whose locations
 # overlap. The stack's own catalog (`lakespace`, or the earlier name an
 # existing stack keeps) is at warehouse/.
-own = cat in ("lakespace", "nova")  # rebrand-r7c: keep, rebrand-r8c: keep
+own = cat in ("lakespace", "nova")  # rebrand-r7c: keep, rebrand-r8c: keep, rebrand-r8: keep
 warehouse = f"s3://{bucket}/warehouse" if own else f"s3://{bucket}/{cat}"
 realm = os.environ["LAKESPACE_POLARIS_REALM"]
 
@@ -186,7 +186,7 @@ for principal, (catalog_role, privileges) in ROLES.items():
 _, listed = call("GET", f"{M}/catalogs", token=T)
 catalogs = [c["name"] for c in (listed or {}).get("catalogs", [])]
 for principal in ROLES:
-    legacy = "nova_" + principal.removeprefix("lakespace_")  # rebrand-r7c: keep, rebrand-r8c: keep
+    legacy = "nova_" + principal.removeprefix("lakespace_")  # rebrand-r7c: keep, rebrand-r8c: keep, rebrand-r8: keep
     status, _ = call("GET", f"{M}/principal-roles/{legacy}", token=T, ok=(404,))
     if status != 404:
         for name in catalogs:
