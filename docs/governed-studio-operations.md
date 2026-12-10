@@ -209,88 +209,17 @@ uv run pytest tests/benchmark/test_assistant_loop.py tests/benchmark/test_assist
   tests/benchmark/test_governed_studio_performance.py
 ```
 
-### Dedicated unpatched metadata/integration stack
+### Metadata and integration suites
 
-Use a dedicated Compose project and preserve other checkouts' containers/volumes.
-From `backend/`, export endpoints before Compose, seed, and pytest. Required
-SQL/Redis/storage ports are `45930`, `45379`, and `45900`; auxiliary bindings also
-avoid defaults.
-
-The remediation acceptance setup provisions both stacks independently:
-
-| Stack | FE / Redis / storage host ports | Engine |
-| --- | --- | --- |
-| Stock integration | `45930` / `45379` / `45900` | StarRocks `4.1.4`, test FE heap `2048` MiB |
-| Governed acceptance | `47930` / `47379` / `47900` | Patched StarRocks `4.1.4`, including the task active-role patch |
-
-Both use unique containers and volumes. Provisioning and patch verification do
-not establish a passing runtime gate; record test results against the final
-source/configuration after all implementation changes. Acceptance Compose files
-and credentials remain untracked. The analytical sandbox has its separate
-`BLOCKED_BY_INFRASTRUCTURE` status; these engine stacks do not supply isolation
-for Python analysis.
-
-```bash
-export COMPOSE_PROJECT_NAME=nova-governed-studio-l3
-export LAKESPACE_TEST_FE_HEAP_MB=2048
-export LAKESPACE_TEST_FE_MYSQL_PORT=45930
-export LAKESPACE_TEST_FE_HTTP_PORT=45830
-export LAKESPACE_TEST_FE_ARROW_PORT=45940
-export LAKESPACE_TEST_REDIS_PORT=45379
-export LAKESPACE_TEST_OBJECT_STORE_PORT=45900
-export STARROCKS_HOST=127.0.0.1
-export STARROCKS_FE_MYSQL_PORT=45930
-export STARROCKS_HTTP_PORT=45830
-export STARROCKS_ROOT_USER=root STARROCKS_ROOT_PASSWORD=
-export STARROCKS_PORT=45930 S3_PORT=45900
-export REDIS_URL=redis://127.0.0.1:45379/0
-export S3_ENDPOINT=http://127.0.0.1:45900
-export SECRET_KEY="$(uv run python -c 'import secrets; print(secrets.token_hex(32))')"
-export FERNET_KEY="$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
-# Docker Desktop on macOS; Linux uses network=host and host=127.0.0.1.
-export LAKESPACE_PROXY_E2E_NETWORK=bridge
-export LAKESPACE_PROXY_E2E_HOST=host.docker.internal
-docker pull mysql:8.0
-docker compose -f docker-compose.test.yml config --quiet
-docker compose -f docker-compose.test.yml up -d --wait
-uv run pytest tests/integration -m engine -v -rs \
-  --log-cli-level=WARNING --junit-xml=integration.xml
-```
-
-Focused persistence/projection checks:
-
-```bash
-uv run pytest tests/integration/test_governed_studio_metadata.py \
-  tests/integration/test_studio_business_metadata.py -m engine -v -rs \
-  --junit-xml=governed-studio-metadata.xml
-```
+Governed Studio metadata lives in PostgreSQL 17. Its suites are the
+`metadata_pg` and `gateway` integration suites CI runs, with a disposable
+PostgreSQL 17 fixture and the `lakespace-gateway` binary on loopback; follow
+the commands and environment in [CI](../.github/workflows/ci.yml). The earlier
+StarRocks test stack (`docker-compose.test.yml`), its `-m engine` suites and
+their FE heap and seed notes were removed with StarRocks (W5 R19 B2).
 
 Inspect collection, failures, errors, and skips in each JUnit report. Zero
-collected or all skipped is not a pass. The governed engine gate
-below is separate and stays unmet here. This stack proves
-metadata/native-engine behavior only. MinIO moves both sides of its binding
-because `FILES()` endpoint rewriting keeps the port.
-
-The integration CI job and the commands above use a 2 GiB FE heap. The complete
-metadata journey encountered sustained GC pressure with the default 1 GiB heap:
-recorded pauses
-occupied about 57 seconds of the minute in which a source-access check timed
-out. `LAKESPACE_TEST_FE_HEAP_MB` changes only the isolated test FE's heap; application
-deadlines, auditing, and authorization checks stay unchanged. Other invocations
-retain the 1 GiB default. Reserve sufficient host memory for the FE, BE, and the
-test runner before increasing this value.
-
-The pinned stock FE needs `enable_udf=true` in its test configuration to apply
-the bootstrap's existing AI/ML function declarations. Configure and restart only
-the isolated FE before checking the complete bootstrap. Inspect its SQL errors
-directly; a successful seed exit does not establish successful function creation.
-Set `LAKESPACE_CUSTOM_SQL_LIVE=1` for the additional live custom-SQL acceptance checks.
-
-Tear down only this project using the same exported environment:
-
-```bash
-docker compose -f docker-compose.test.yml down
-```
+collected or all skipped is not a pass.
 
 ### Governed engine gate
 

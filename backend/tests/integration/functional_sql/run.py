@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from app.core.config import settings
+
 from .ai import AIBudget, ai_cases, configure_aliases, verify_redaction
 from .classification import public_exclusion
 from .contracts import Case, Outcome, UnverifiedBinding, normalize
@@ -195,7 +197,6 @@ async def run(args) -> int:
         args.user,
         password,
         args.api_url,
-        args.planner_timeout_ms,
         args.role or None,
     )
     if args.cleanup_fixtures:
@@ -215,7 +216,6 @@ async def run(args) -> int:
         "full_matrix_requested": args.suite == "all",
         "ai_spend_upper_bound_usd": 0,
         "cleanup_verified": False,
-        "planner_timeout_ms": args.planner_timeout_ms,
         "active_role": target.role,
         "ml_mode": args.ml_mode,
         "source_snapshot": source_snapshot(),
@@ -624,7 +624,8 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target", choices=["local"], default="local")
     parser.add_argument("--host", default=os.getenv("LAKESPACE_SQL_TEST_HOST", "127.0.0.1"))
     parser.add_argument(
-        "--port", type=int, default=int(os.getenv("LAKESPACE_SQL_TEST_PORT", "4406"))
+        "--port", type=int,
+        default=int(os.getenv("LAKESPACE_SQL_TEST_PORT", str(settings.PROXY_PORT))),
     )
     parser.add_argument("--user", default=os.getenv("LAKESPACE_SQL_TEST_USER", "nova_admin"))
     parser.add_argument("--role", default=os.getenv("LAKESPACE_SQL_TEST_ROLE", "ACCOUNTADMIN"))
@@ -652,7 +653,6 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cleanup-fixtures", help="Recover only fixtures owned by a run journal")
     parser.add_argument("--report-dir")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=1)
-    parser.add_argument("--planner-timeout-ms", type=int)
     parser.add_argument(
         "--isolated-stack",
         action="store_true",
