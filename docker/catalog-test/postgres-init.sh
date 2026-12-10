@@ -1,7 +1,7 @@
 #!/bin/sh
 # Seed the LakeSpace Catalog acceptance source (compose profile `catalog-test`).
 # Runs once, from /docker-entrypoint-initdb.d, when the volume is empty.
-# `nova_reader` is the read-only account a LakeSpace connection uses; its password
+# `lakespace_reader` is the read-only account a LakeSpace connection uses; its password
 # comes from CATALOG_TEST_READER_PASSWORD and is entered through LakeSpace's
 # write-only credential flow, never stored in a file.
 set -eu
@@ -21,7 +21,7 @@ INSERT INTO public.orders VALUES
     (5, 'Surabaya', 42.00, 'eka@example.com');
 CREATE TABLE public.customers (id INT PRIMARY KEY, name TEXT NOT NULL);
 INSERT INTO public.customers VALUES (1, 'Ani'), (2, 'Budi');
-CREATE ROLE nova_reader LOGIN PASSWORD :'reader_password';
-GRANT USAGE ON SCHEMA public TO nova_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO nova_reader;
+CREATE ROLE lakespace_reader LOGIN PASSWORD :'reader_password';
+GRANT USAGE ON SCHEMA public TO lakespace_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO lakespace_reader;
 SQL

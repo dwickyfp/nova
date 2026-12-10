@@ -1,6 +1,6 @@
 {
   "id": null,
-  "uid": "nova-overview",
+  "uid": "lakespace-overview",
   "title": "LakeSpace | Operations overview",
   "description": "Service availability and the signals that need immediate attention.",
   "tags": [
@@ -29,28 +29,28 @@
     {
       "type": "link",
       "title": "API & SQL",
-      "url": "/d/nova-api-sql/nova-7c-api-and-sql",
+      "url": "/d/lakespace-api-sql/lakespace-7c-api-and-sql",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Jobs & agents",
-      "url": "/d/nova-jobs-agents/nova-7c-jobs-and-agents",
+      "url": "/d/lakespace-jobs-agents/lakespace-7c-jobs-and-agents",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Host system",
-      "url": "/d/nova-host-system/nova-7c-host-system",
+      "url": "/d/lakespace-host-system/lakespace-7c-host-system",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Dependencies",
-      "url": "/d/nova-dependencies/nova-7c-dependencies",
+      "url": "/d/lakespace-dependencies/lakespace-7c-dependencies",
       "includeVars": false,
       "keepTime": true
     }
@@ -91,7 +91,7 @@
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -167,7 +167,7 @@
       "description": "MySQL listener state. Check proxy configuration when intentionally disabled.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -243,7 +243,7 @@
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -319,7 +319,7 @@
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -395,7 +395,7 @@
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -484,7 +484,7 @@
       "description": "Completed HTTP requests per second, split by response code.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -545,7 +545,7 @@
       "description": "95th percentile request duration over five minutes.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -606,7 +606,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -667,7 +667,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -741,7 +741,7 @@
       "description": "Redis stream lag plus pending deliveries. Each worker reports the same group depth.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -805,7 +805,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -852,7 +852,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -899,7 +899,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -963,7 +963,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1024,7 +1024,7 @@
       "description": "Time since the latest process heartbeat; worker heartbeats continue during long jobs.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1085,7 +1085,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1159,7 +1159,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1235,7 +1235,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1311,7 +1311,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {

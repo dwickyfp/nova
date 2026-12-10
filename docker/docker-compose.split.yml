@@ -22,7 +22,7 @@ services:
       # AI_* calls from the engine go straight to the query tier.
       LLM_GATEWAY_URL: ${LLM_GATEWAY_URL:-http://lakespace-query:8000}
     ports: !override []
-    healthcheck: &nova-ready
+    healthcheck: &lakespace-ready
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3).read()"]
       interval: 10s
       timeout: 5s
@@ -43,7 +43,7 @@ services:
     depends_on:
       lakespace-backend:
         condition: service_healthy
-    healthcheck: *nova-ready
+    healthcheck: *lakespace-ready
     restart: unless-stopped
 
   lakespace-proxy:
@@ -85,9 +85,9 @@ services:
       - "${LAKESPACE_MYSQL_PORT:-4406}:4406"
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./gateway/routes.conf:/etc/nginx/nova-routes.conf:ro
+      - ./gateway/routes.conf:/etc/nginx/lakespace-routes.conf:ro
       # Empty unless HTTPS is enabled; see gateway/tls.conf.example.
-      - ./gateway/tls:/etc/nginx/nova-tls:ro
+      - ./gateway/tls:/etc/nginx/lakespace-tls:ro
       - ${LAKESPACE_TLS_CERT_DIR:-./gateway/tls}:/etc/nginx/certs:ro
     restart: unless-stopped
     networks:

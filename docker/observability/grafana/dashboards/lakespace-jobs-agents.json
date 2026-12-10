@@ -1,6 +1,6 @@
 {
   "id": null,
-  "uid": "nova-jobs-agents",
+  "uid": "lakespace-jobs-agents",
   "title": "LakeSpace | Jobs and agents",
   "description": "Scheduler leadership, task worker throughput, and Studio Auto execution.",
   "tags": [
@@ -29,28 +29,28 @@
     {
       "type": "link",
       "title": "Overview",
-      "url": "/d/nova-overview/nova-7c-operations-overview",
+      "url": "/d/lakespace-overview/lakespace-7c-operations-overview",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "API & SQL",
-      "url": "/d/nova-api-sql/nova-7c-api-and-sql",
+      "url": "/d/lakespace-api-sql/lakespace-7c-api-and-sql",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Host system",
-      "url": "/d/nova-host-system/nova-7c-host-system",
+      "url": "/d/lakespace-host-system/lakespace-7c-host-system",
       "includeVars": false,
       "keepTime": true
     },
     {
       "type": "link",
       "title": "Dependencies",
-      "url": "/d/nova-dependencies/nova-7c-dependencies",
+      "url": "/d/lakespace-dependencies/lakespace-7c-dependencies",
       "includeVars": false,
       "keepTime": true
     }
@@ -91,7 +91,7 @@
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -167,7 +167,7 @@
       "description": "1 means a scheduler owns the active leader lease.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -243,7 +243,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -290,7 +290,7 @@
       "description": "Stream lag plus pending deliveries, including work already in flight.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -354,7 +354,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -415,7 +415,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -489,7 +489,7 @@
       "description": "Prometheus scrape state. No data means this target is not configured.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -565,7 +565,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -612,7 +612,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -659,7 +659,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -723,7 +723,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -784,7 +784,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -845,7 +845,7 @@
       "description": "Redis consumer-group pending deliveries plus undelivered lag; reported by each task worker, so use the maximum.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -906,7 +906,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -980,7 +980,7 @@
       "description": "Migration jobs currently executing inside the task worker process.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1027,7 +1027,7 @@
       "description": "Completed attempts that persisted a terminal outcome.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1074,7 +1074,7 @@
       "description": "Partial, failed, or interrupted terminal outcomes; unfinished attempts are shown separately.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1138,7 +1138,7 @@
       "description": "An attempt that could not persist a terminal result; inspect worker logs and job state.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1202,7 +1202,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1263,7 +1263,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1324,7 +1324,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1385,7 +1385,7 @@
       "description": "Polling, claiming, or reconciling a migration job failed.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1459,7 +1459,7 @@
       "description": "Search index builds currently executing in the maintenance worker.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1506,7 +1506,7 @@
       "description": "No data means maintenance has not completed a successful Search poll, or its scrape is unavailable.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1570,7 +1570,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1634,7 +1634,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1698,7 +1698,7 @@
       "description": "A top-level reconciliation error can also be counted as a poll error; do not add the two counts.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1762,7 +1762,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1823,7 +1823,7 @@
       "description": "95th percentile duration of completed build attempts.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1884,7 +1884,7 @@
       "description": "Repeated failures can leave builds pending or keep an active index stale.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -1963,7 +1963,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -2024,7 +2024,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -2085,7 +2085,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -2146,7 +2146,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -2207,7 +2207,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -2268,7 +2268,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {
@@ -2329,7 +2329,7 @@
       "description": "A rising line with a healthy scrape indicates a stalled process loop.",
       "datasource": {
         "type": "prometheus",
-        "uid": "nova-prometheus"
+        "uid": "lakespace-prometheus"
       },
       "targets": [
         {

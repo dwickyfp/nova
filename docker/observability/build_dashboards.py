@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent / "grafana" / "dashboards"
-SOURCE = {"type": "prometheus", "uid": "nova-prometheus"}
+SOURCE = {"type": "prometheus", "uid": "lakespace-prometheus"}
 SEARCH_TARGET = 'job="lakespace-worker",service="lakespace-maintenance-worker"'
 
 
@@ -191,11 +191,11 @@ def text_panel(markdown: str) -> dict[str, Any]:
 
 
 NAV = [
-    ("Overview", "nova-overview", "nova-7c-operations-overview"),
-    ("API & SQL", "nova-api-sql", "nova-7c-api-and-sql"),
-    ("Jobs & agents", "nova-jobs-agents", "nova-7c-jobs-and-agents"),
-    ("Host system", "nova-host-system", "nova-7c-host-system"),
-    ("Dependencies", "nova-dependencies", "nova-7c-dependencies"),
+    ("Overview", "lakespace-overview", "lakespace-7c-operations-overview"),
+    ("API & SQL", "lakespace-api-sql", "lakespace-7c-api-and-sql"),
+    ("Jobs & agents", "lakespace-jobs-agents", "lakespace-7c-jobs-and-agents"),
+    ("Host system", "lakespace-host-system", "lakespace-7c-host-system"),
+    ("Dependencies", "lakespace-dependencies", "lakespace-7c-dependencies"),
 ]
 
 LINUX_FS_TYPES = "btrfs|ext4|xfs|zfs|f2fs"
@@ -267,7 +267,7 @@ def dashboard(
 
 
 overview = dashboard(
-    "nova-overview",
+    "lakespace-overview",
     "LakeSpace | Operations overview",
     "Service availability and the signals that need immediate attention.",
     [
@@ -393,7 +393,7 @@ overview = dashboard(
 )
 
 api_sql = dashboard(
-    "nova-api-sql",
+    "lakespace-api-sql",
     "LakeSpace | API and SQL",
     "HTTP, SQL pipeline, and MySQL proxy behavior.",
     [
@@ -594,7 +594,7 @@ api_sql = dashboard(
 )
 
 jobs_agents = dashboard(
-    "nova-jobs-agents",
+    "lakespace-jobs-agents",
     "LakeSpace | Jobs and agents",
     "Scheduler leadership, task worker throughput, and Studio Auto execution.",
     [
@@ -882,7 +882,7 @@ jobs_agents = dashboard(
 )
 
 host_system = dashboard(
-    "nova-host-system",
+    "lakespace-host-system",
     "LakeSpace | Host system",
     "CPU, memory, filesystems, disk I/O, and networking of the Docker Linux runtime.",
     [
@@ -1135,7 +1135,7 @@ host_system = dashboard(
 )
 
 dependencies = dashboard(
-    "nova-dependencies",
+    "lakespace-dependencies",
     "LakeSpace | Dependencies",
     "Cache and queue, stage storage, and metrics collection.",
     [

@@ -41,12 +41,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-STATE = Path(os.environ.get("LAKESPACE_ENGINE_STATE", "/nova-engine"))
+STATE = Path(os.environ.get("LAKESPACE_ENGINE_STATE", "/lakespace-engine"))
 GATEWAY_UID = 10010  # the lakespace-gateway image's user
 #: The app's user, which reads the MySQL proxy's key; unset keeps it root's.
 APP_UID = int(os.environ["LAKESPACE_APP_UID"]) if os.environ.get("LAKESPACE_APP_UID") else None
 # Rebrand R1 renamed these engine settings to LAKESPACE_* without a fallback.
-RENAMED = re.compile(r"NOVA_(?:ENGINE_|GATEWAY_|CATALOG_NAME\Z)")  # rebrand-r1: keep
+RENAMED = re.compile(r"NOVA_(?:ENGINE_|GATEWAY_|CATALOG_NAME\Z)")  # rebrand-r1: keep, rebrand-r8d: keep
 
 
 def env(name: str) -> str:
@@ -74,10 +74,10 @@ def write_private(path: Path, data: bytes, *, owner: int | None = None) -> None:
 SCHEMA = "lakespace_engine"
 OWNER = f"{SCHEMA}_owner"
 APP = f"{SCHEMA}_app"
-LEGACY = "nova_engine"  # rebrand-r7b: keep
-_LEGACY_NAME = re.compile(r"\bnova_engine(?=_owner\b|_app\b|\b)")  # rebrand-r7b: keep
+LEGACY = "nova_engine"  # rebrand-r7b: keep, rebrand-r8d: keep
+_LEGACY_NAME = re.compile(r"\bnova_engine(?=_owner\b|_app\b|\b)")  # rebrand-r7b: keep, rebrand-r8d: keep
 #: The same match in PostgreSQL's regular expressions.
-_LEGACY_PATTERN = r"\mnova_engine(_owner|_app)?\M"  # rebrand-r7b: keep
+_LEGACY_PATTERN = r"\mnova_engine(_owner|_app)?\M"  # rebrand-r7b: keep, rebrand-r8d: keep
 _DATABASE_NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 
@@ -225,8 +225,8 @@ def engine_database() -> str:
         # crate name is the same migration under the new one. Idempotent.
         connection.execute(
             "UPDATE lakespace_engine.schema_migrations"
-            " SET name = 'lakespace-' || substr(name, length('nova-') + 1)"  # rebrand-r2: keep
-            " WHERE name LIKE 'nova-%'"  # rebrand-r2: keep
+            " SET name = 'lakespace-' || substr(name, length('nova-') + 1)"  # rebrand-r2: keep, rebrand-r8d: keep
+            " WHERE name LIKE 'nova-%'"  # rebrand-r2: keep, rebrand-r8d: keep
         )
         applied = 0
         for path in sorted(glob.glob("/engine/crates/*/migrations/*.sql")):
@@ -267,12 +267,12 @@ PRINCIPALS = {
 #: Each engine principal's name before rebrand R7c. The bootstrap moves an
 #: earlier deployment's grants to the current principals and removes these.
 LEGACY_PRINCIPALS = {
-    name: "nova_" + name.removeprefix("lakespace_")  # rebrand-r7c: keep
+    name: "nova_" + name.removeprefix("lakespace_")  # rebrand-r7c: keep, rebrand-r8d: keep
     for name in PRINCIPALS
 }
 #: The Polaris catalog an earlier deployment was created with. A catalog
 #: cannot be renamed; such a deployment keeps it (``catalog_name``).
-LEGACY_CATALOG = "nova"  # rebrand-r7c: keep
+LEGACY_CATALOG = "nova"  # rebrand-r7c: keep, rebrand-r8d: keep
 CATALOG = "lakespace"
 
 
@@ -296,7 +296,7 @@ def storage_config(lake_endpoint: str) -> dict[str, Any]:
             "kmsUnavailable": True, "region": "us-east-1"}
 
 
-OLD_LAKE_ENDPOINT = "http://nova-lake:9000"  # rebrand-r5b: keep
+OLD_LAKE_ENDPOINT = "http://nova-lake:9000"  # rebrand-r5b: keep, rebrand-r8d: keep
 LAKE_ENDPOINT = "http://lakespace-lake:9000"
 
 

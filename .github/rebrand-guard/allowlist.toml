@@ -179,3 +179,13 @@ removed_in = "never"
 pattern = 'docs/specs/nova-\d+-[\w-]+\.md'
 reason = "Paths of historical specs named after their NOVA-<n> ticket, which stays."
 removed_in = "never"
+
+[[tokens]]
+pattern = 'arch-20-nova-notebook\.md'
+reason = "Docs page path renamed with the docs in R8e."
+removed_in = "R8e"
+
+[[tokens]]
+pattern = '\bnoValue\b'
+reason = "Grafana's field option noValue is an ordinary word that contains the letters nova."
+removed_in = "never"

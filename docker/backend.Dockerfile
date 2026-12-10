@@ -22,9 +22,9 @@ COPY backend/ ./
 COPY docs/ /opt/lakespace/docs/
 COPY --from=engine-migrations /out/engine /engine
 COPY docker/lakespace-engine/bootstrap.py /opt/lakespace-engine/bootstrap.py
-COPY docker/backend-entrypoint.sh /usr/local/bin/nova-backend-entrypoint
-RUN chmod 0555 /usr/local/bin/nova-backend-entrypoint
+COPY docker/backend-entrypoint.sh /usr/local/bin/lakespace-backend-entrypoint
+RUN chmod 0555 /usr/local/bin/lakespace-backend-entrypoint
 ENV PATH="/opt/lakespace/backend/.venv/bin:${PATH}"
 EXPOSE 8000 4406
-ENTRYPOINT ["nova-backend-entrypoint"]
+ENTRYPOINT ["lakespace-backend-entrypoint"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

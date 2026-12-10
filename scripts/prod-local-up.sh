@@ -144,13 +144,13 @@ build_images() {
 
 # The metadata database's name, kept for the life of the deployment: a new
 # install creates lakespace_control; a stack whose metadata volume predates
-# the setting keeps nova_control. An upgrade never renames or drops it.  rebrand-r7: keep
+# the setting keeps nova_control. An upgrade never renames or drops it.  rebrand-r7: keep, rebrand-r8d: keep
 metadata_database() {
   local name
   name=$(state LAKESPACE_METADATA_DATABASE)
   if [[ -z $name ]]; then
     if docker volume inspect "${project}_metadata_db" >/dev/null 2>&1; then
-      name=nova_control  # rebrand-r7: keep
+      name=nova_control  # rebrand-r7: keep, rebrand-r8d: keep
     else
       name=lakespace_control
     fi
@@ -161,13 +161,13 @@ metadata_database() {
 
 # The Polaris realm, kept for the life of the deployment: a new install
 # creates lakespace; a stack whose catalog volume predates the setting keeps
-# nova. Polaris cannot rename a realm.
+# its earlier realm. Polaris cannot rename a realm.
 polaris_realm() {
   local name
   name=$(state LAKESPACE_POLARIS_REALM)
   if [[ -z $name ]]; then
     if docker volume inspect "${project}_catalog_db" >/dev/null 2>&1; then
-      name=nova  # rebrand-r7c: keep
+      name=nova  # rebrand-r7c: keep, rebrand-r8d: keep
     else
       name=lakespace
     fi
@@ -258,7 +258,7 @@ migrate_schema() {
   # A deployment from before the schema was named lakespace_meta is still on
   # lakespace_meta until this migration renames it, which is an upgrade too.
   local schema state version maintenance published closed=false
-  local legacy=nova_meta  # rebrand-r7a: keep
+  local legacy=nova_meta  # rebrand-r7a: keep, rebrand-r8d: keep
   schema=$(admin_sql -c \
     "SELECT coalesce(to_regnamespace('lakespace_meta')::text, to_regnamespace('$legacy')::text, '')" \
     2>/dev/null) || schema=

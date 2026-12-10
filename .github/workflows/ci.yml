@@ -205,12 +205,12 @@ jobs:
         env:
           SHARD_TESTS: ${{ matrix.tests }}
         run: |
-          mkdir -m 700 "$RUNNER_TEMP/nova-metadata-report"
+          mkdir -m 700 "$RUNNER_TEMP/lakespace-metadata-report"
           docker run --rm -i --network host --user "$(id -u):$(id -g)" \
             --cap-drop ALL --security-opt no-new-privileges \
             -e RUNNER_TEMP -e SHARD_TESTS \
             -v "$RUNNER_TEMP/lakespace-metadata-pg:$RUNNER_TEMP/lakespace-metadata-pg:ro" \
-            -v "$RUNNER_TEMP/nova-metadata-report:/reports" \
+            -v "$RUNNER_TEMP/lakespace-metadata-report:/reports" \
             lakespace-metadata-test:ci - <<'PY'
           import json
           import os
@@ -233,7 +233,7 @@ jobs:
           import os
           from pathlib import Path
           from xml.etree import ElementTree as ET
-          report = Path(os.environ["RUNNER_TEMP"]) / "nova-metadata-report/metadata-pg.xml"
+          report = Path(os.environ["RUNNER_TEMP"]) / "lakespace-metadata-report/metadata-pg.xml"
           suites = list(ET.parse(report).getroot().iter("testsuite"))
           assert sum(int(s.attrib["tests"]) for s in suites) > 0, "No PG tests executed"
           for suite in suites:
@@ -245,16 +245,16 @@ jobs:
         run: |
           umask 077
           docker compose -p lakespace-metadata-ci -f "$RUNNER_TEMP/lakespace-metadata-pg/compose.yaml" \
-            logs --no-color lakespace-metadata-db > "$RUNNER_TEMP/nova-metadata-server.log" 2>&1
-          uv run python tests/integration/check_metadata_logs.py "$RUNNER_TEMP/nova-metadata-server.log" \
-            > "$RUNNER_TEMP/nova-metadata-report/log-scan.json"
+            logs --no-color lakespace-metadata-db > "$RUNNER_TEMP/lakespace-metadata-server.log" 2>&1
+          uv run python tests/integration/check_metadata_logs.py "$RUNNER_TEMP/lakespace-metadata-server.log" \
+            > "$RUNNER_TEMP/lakespace-metadata-report/log-scan.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: metadata-pg-report-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/nova-metadata-report/metadata-pg.xml
-            ${{ runner.temp }}/nova-metadata-report/log-scan.json
+            ${{ runner.temp }}/lakespace-metadata-report/metadata-pg.xml
+            ${{ runner.temp }}/lakespace-metadata-report/log-scan.json
       - name: Remove this job's disposable database
         if: always()
         run: |
@@ -1019,7 +1019,7 @@ jobs:
       - name: Start all services and call AI_COMPLETE through Flight SQL
         run: bash deploy/production/check-full-stack.sh
 
-  nova-engine-compose:
+  lakespace-engine-compose:
     # The `lakespace-engine` Compose profile (docker/lakespace-engine/README.md): the
     # Rust gateway, Polaris, the lake and the engine database start from a
     # fresh volume, the bootstrap reruns idempotently, a stack from before
@@ -1069,8 +1069,8 @@ jobs:
           # realm and the lake catalog keep the earlier name (a deployment
           # keeps both; the realm stays a setting, the catalog is found).
           {
-            echo "LAKESPACE_POLARIS_REALM=nova"  # rebrand-r7c: keep
-            echo "LAKESPACE_CATALOG_NAME=nova"  # rebrand-r7c: keep
+            echo "LAKESPACE_POLARIS_REALM=nova"  # rebrand-r7c: keep, rebrand-r8d: keep
+            echo "LAKESPACE_CATALOG_NAME=nova"  # rebrand-r7c: keep, rebrand-r8d: keep
           } >> "$GITHUB_ENV"
 
       - name: Write the gateway check
@@ -1090,7 +1090,7 @@ jobs:
           key = load_assertion_key(os.environ["LAKESPACE_ASSERTION_SIGNING_KEY"],
                                    os.environ["LAKESPACE_ASSERTION_KEY_ID"])
           client = GatewayClient("grpc+tls://lakespace-gateway:32010",
-                                 tls_root_certs=Path("/nova-engine/tls/ca.crt").read_bytes())
+                                 tls_root_certs=Path("/lakespace-engine/tls/ca.crt").read_bytes())
           session = client.open_session(sign_assertion(
               key, principal="compose_check", role="checker", security_context_version=1,
               session=f"compose-ci-{mode}"))
@@ -1131,7 +1131,7 @@ jobs:
         # and the result is the fresh install's schema with the same ledger.
         run: |
           export LAKESPACE_CATALOG_NAME=  # the catalog is found, not set
-          old=nova_engine  # rebrand-r7b: keep
+          old=nova_engine  # rebrand-r7b: keep, rebrand-r8d: keep
           sql() { $COMPOSE exec -T lakespace-catalog-db psql -qtA -v ON_ERROR_STOP=1 -U catalog_admin -d "$1"; }
           dump() {
             $COMPOSE exec -T lakespace-catalog-db pg_dump -U catalog_admin --schema-only "$1" \
@@ -1157,8 +1157,9 @@ jobs:
           earlier=563c2addd7208d833f0528040b2a8a0bc3a62959
           git fetch -q --depth=1 origin "$earlier"
           git show "$earlier:docker/lakespace-engine/bootstrap.py" > "$RUNNER_TEMP/earlier_bootstrap.py"
+          # The earlier bootstrap's default state mount was renamed in R8d.
           $COMPOSE run --rm -T --no-deps -v "$RUNNER_TEMP/earlier_bootstrap.py:/tmp/earlier.py:ro" \
-            --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
+            -e LAKESPACE_ENGINE_STATE=/lakespace-engine --entrypoint python lakespace-engine-bootstrap -I - <<'PY'
           import importlib.util
           import json
           import os
@@ -1168,7 +1169,7 @@ jobs:
           spec = importlib.util.spec_from_file_location("earlier", "/tmp/earlier.py")
           earlier = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(earlier)
-          old = "nova"  # rebrand-r7c: keep
+          old = "nova"  # rebrand-r7c: keep, rebrand-r8d: keep
           earlier.polaris("http://lakespace-polaris:8181", old,
                           f"s3://{os.environ['LAKE_BUCKET']}/warehouse", "http://lakespace-lake:9000")
           api = "http://lakespace-polaris:8181"
@@ -1204,9 +1205,9 @@ jobs:
           grep -q "$old: renamed the schema to lakespace_engine" "$RUNNER_TEMP/upgrade.log"
           grep -q "$old: 0 migration(s) applied" "$RUNNER_TEMP/upgrade.log"
           for function in planner writer maintenance; do
-            grep -q "polaris: moved nova_$function to lakespace_$function" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep
+            grep -q "polaris: moved nova_$function to lakespace_$function" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep, rebrand-r8d: keep
           done
-          grep -q "polaris: catalog nova ready" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep
+          grep -q "polaris: catalog nova ready" "$RUNNER_TEMP/upgrade.log"  # rebrand-r7c: keep, rebrand-r8d: keep
           $COMPOSE up -d --wait lakespace-gateway
           dump "$old" | diff "$RUNNER_TEMP/fresh.sql" -
           ledger "$old" | diff "$RUNNER_TEMP/fresh-ledger" -
