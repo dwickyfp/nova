@@ -1,6 +1,6 @@
 """The Workspace context lists the session's roles; the user store is not read again.
 
-The user store (``lakespace_meta.nova_users``) is granted to the web process only;
+The user store (``lakespace_meta.lakespace_users``) is granted to the web process only;
 ``/query/context`` runs in the query process, so re-reading it there is refused.
 """
 

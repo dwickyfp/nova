@@ -44,7 +44,8 @@ async def test_a_user_on_the_engine_login_grants_as_on_the_web(store) -> None:  
         await store.create(role)
     owned, other = uuid4(), uuid4()
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_object_ownership "
+        "(object_id,owner_role,source,granted_by) "
         "VALUES (%s,'builder','create','t')", (owned,))
     start = await store.revision()
 

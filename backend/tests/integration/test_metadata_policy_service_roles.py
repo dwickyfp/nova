@@ -19,6 +19,8 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 from tests.integration.test_metadata_policy_roles import ADMIN, SECURITY, store  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
+# The prefix the policy store's objects had before migration 0130.
+EARLIER = "nova_"  # rebrand-r8f: keep
 
 MIGRATION = 118
 SERVICE_ROLES = ("ai_search", "syntax_analysis")
@@ -30,7 +32,7 @@ async def test_a_fresh_install_has_the_service_roles_built_in(store):  # noqa: F
         assert roles[name]["built_in"] and roles[name]["inherits"] == []
     assert await store.inspect(
         "SELECT count(*) AS events FROM lakespace_meta.audit_log "
-        "WHERE object_type='nova_role' AND object_name IN ('ai_search','syntax_analysis')"
+        "WHERE object_type='lakespace_role' AND object_name IN ('ai_search','syntax_analysis')"
     ) == [{"events": 0}]
 
 
@@ -84,12 +86,12 @@ async def test_an_upgrade_builds_in_existing_roles_and_reverts(environment, tmp_
 
     async def revision():
         return (await inspect(
-            "SELECT revision FROM lakespace_meta.nova_policy_revision"))[0]["revision"]
+            f"SELECT revision FROM lakespace_meta.{EARLIER}policy_revision"))[0]["revision"]
 
     async def events():
         return (await inspect(
             "SELECT count(*) AS n FROM lakespace_meta.audit_log WHERE "
-            "object_type='nova_role'"))[0]["n"]
+            f"object_type='{EARLIER}role'"))[0]["n"]
 
     # Before the upgrade an administrator made ai_search, inheriting analyst.
     await web("SELECT lakespace_meta.create_role('ai_search',NULL)")

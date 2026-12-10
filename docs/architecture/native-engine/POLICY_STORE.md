@@ -19,10 +19,20 @@ script.
 
 ## Tables and functions (0066)
 
+The migrations that created the store named its objects `nova_*`. Migration
+0130 renames every table, index, constraint, row policy, trigger and function
+to `lakespace_*` (`audit_nova_*` to `audit_lakespace_*`), rewrites the
+function bodies that name them, and refuses to apply while any stored body,
+policy, view, constraint or default still names an old object. The audit
+object types the triggers write change the same way (`lakespace_user`,
+`lakespace_role`, `lakespace_privilege`, `lakespace_impersonation`,
+`lakespace_data_policy`); rows written before keep the type they were written
+with.
+
 | Object | Purpose |
 | --- | --- |
-| `nova_object_ownership` | One owner per engine object, keyed by the engine object catalog's object ID (`lakespace_engine.engine_objects.object_id`). Columns: owner role, source (`create`, `reconcile`, `transfer`), row revision, who granted it and when |
-| `nova_policy_revision` | One row. Every ownership change bumps it in the same transaction, so a cached decision is never older than the change |
+| `lakespace_object_ownership` | One owner per engine object, keyed by the engine object catalog's object ID (`lakespace_engine.engine_objects.object_id`). Columns: owner role, source (`create`, `reconcile`, `transfer`), row revision, who granted it and when |
+| `lakespace_policy_revision` | One row. Every ownership change bumps it in the same transaction, so a cached decision is never older than the change |
 | `grant_ownership_if_unowned(object, role, source)` | Grants an owner to an object without one and returns `granted`. If an earlier grant or a transfer won, it returns `already_owned` and changes nothing |
 | `transfer_ownership(object, role, revision)` | `GRANT OWNERSHIP`: compare-and-swap on the row revision (`40001` when it changed). Only an administrator or the current owner may transfer |
 | `retire_ownership(objects)` | Removes the owners of objects the catalog no longer has, and returns them |
@@ -37,11 +47,11 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 
 | Object | Purpose |
 | --- | --- |
-| `nova_roles` | One row per role: the name (folded to lowercase, with the user store's rules), an optional comment, `built_in`, a row revision, who created and changed it and when. `accountadmin` is created by the migration as built in |
-| `nova_role_grants` | The hierarchy: `grantee_role` inherits the privileges of `granted_role` |
+| `lakespace_roles` | One row per role: the name (folded to lowercase, with the user store's rules), an optional comment, `built_in`, a row revision, who created and changed it and when. `accountadmin` is created by the migration as built in |
+| `lakespace_role_grants` | The hierarchy: `grantee_role` inherits the privileges of `granted_role` |
 | `create_role(role, comment)` | `created`, or `exists` when a role of that name (in any case) exists; `IF NOT EXISTS` is the caller's choice of whether that is an error |
 | `set_role_comment(role, comment, revision)` | Compare-and-swap on the row revision (`40001` when it changed); returns the new revision |
-| `drop_role(role, revision)` | Compare-and-swap on the row revision. Refused while a user holds the role (`nova_user_roles`) or it owns an engine object (`nova_object_ownership`), with `23503`. Its hierarchy edges are removed with it, each audited |
+| `drop_role(role, revision)` | Compare-and-swap on the row revision. Refused while a user holds the role (`lakespace_user_roles`) or it owns an engine object (`lakespace_object_ownership`), with `23503`. Its hierarchy edges are removed with it, each audited |
 | `grant_role_to_role(granted, grantee)` | `granted` or `already_granted`. A grant that makes a cycle is refused (`23514`) |
 | `revoke_role_from_role(granted, grantee)` | `revoked` or `not_granted` |
 | `policy_store_roles()` | Every role with what it inherits directly, its revision and the store revision the graph was read at |
@@ -54,10 +64,10 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 - **Serialised changes.** Every change takes one advisory lock first, so a
   cycle check or a dependency check never races another change: two
   opposite grants at once leave one edge and refuse the other.
-- **Revision and audit.** Every change bumps `nova_policy_revision` (0066) and
+- **Revision and audit.** Every change bumps `lakespace_policy_revision` (0066) and
   writes an `audit_log` event in the same transaction: `CREATE_ROLE`,
   `ALTER_ROLE`, `DROP_ROLE`, `GRANT_ROLE` and `REVOKE_ROLE` (object type
-  `nova_role`; a hierarchy edge is recorded under its grantee).
+  `lakespace_role`; a hierarchy edge is recorded under its grantee).
 - **Callers.** Administrators (active role `accountadmin`, `securityadmin`,
   `user_admin` or `security_admin`) on the web login change roles, through
   the functions only: no login has a grant on the tables. The engine's policy
@@ -82,8 +92,8 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
 
 | Object | Purpose |
 | --- | --- |
-| `nova_object_privileges` | A privilege on one engine object: its object ID (`lakespace_engine.engine_objects`), its kind, the privilege, the grantee role, `grant_option`, who granted it and when |
-| `nova_scope_privileges` | A privilege by name: on the account, on a database, or on `ALL` or `FUTURE` objects of one kind in a database or schema |
+| `lakespace_object_privileges` | A privilege on one engine object: its object ID (`lakespace_engine.engine_objects`), its kind, the privilege, the grantee role, `grant_option`, who granted it and when |
+| `lakespace_scope_privileges` | A privilege by name: on the account, on a database, or on `ALL` or `FUTURE` objects of one kind in a database or schema |
 | `grant_object_privilege(object, kind, privilege, role, grant_option)` | `granted`, or `already_granted` when nothing changes; granting with grant option a privilege held without it adds the option |
 | `revoke_object_privilege(object, privilege, role, grant_option_only)` | `revoked` or `not_granted`; `REVOKE GRANT OPTION FOR` keeps the privilege |
 | `grant_scope_privilege(scope, database, schema, kind, privilege, role, grant_option)` and `revoke_scope_privilege(...)` | The same for grants by name; `scope` is `account`, `database`, `all` or `future` |
@@ -96,25 +106,25 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   governance.md section 2), or as `ALL`. Anything else is `23514`. Privilege
   names are stored in upper case with single spaces. One object keeps one
   kind (`22023` otherwise). `OWNERSHIP` is never a privilege row: it is
-  `nova_object_ownership` (0066).
+  `lakespace_object_ownership` (0066).
 - **Who grants.** Administrators on the web login grant anything. On one
   object, a USER actor on the web login also grants or revokes when its
   active role owns the object (0066) or holds that privilege with grant
   option. Grants by name are for administrators only. Everyone else gets
   `42501`.
-- **Roles.** A grant names a role of `nova_roles` (`23503` otherwise).
+- **Roles.** A grant names a role of `lakespace_roles` (`23503` otherwise).
   Dropping a role drops its grants, each audited. Nothing is revoked from
   `accountadmin` (`42501`, "protected role").
-- **Revision and audit.** Every change bumps `nova_policy_revision` and
+- **Revision and audit.** Every change bumps `lakespace_policy_revision` and
   writes an `audit_log` event in the same transaction: `GRANT_PRIVILEGE`,
   `ALTER_GRANT` (grant option added or removed) and `REVOKE_PRIVILEGE`
-  (object type `nova_privilege`, object name the object ID, `database.schema`
+  (object type `lakespace_privilege`, object name the object ID, `database.schema`
   or `account`). Two identical grants at once store one row.
 - **Callers.** No login has a grant on the tables. The policy reader
   (`lakespace-policy` on the `lakespace_meta_engine` login) and administrators call
   `policy_store_privileges()`. The ownership actor (`nova-object-ownership`)
   calls `retire_object_privileges`.
-- **User role grants.** `nova_user_roles.role_name` references `nova_roles`,
+- **User role grants.** `lakespace_user_roles.role_name` references `lakespace_roles`,
   so a user is granted only a role the store has. The migration creates no
   role: once the epoch is published the migrator cannot write the audit log.
   While a user holds a role the store lacks, the migration fails (`23503`)
@@ -136,9 +146,9 @@ opens a session as the owner (IDENTITY_ASSERTION.md, step 8). This store is
 the only place the grant lives: a governance script that grants anything on
 a user is refused, and the static configuration has no user privileges.
 
-- `nova_impersonation_grants(grantee_role, user_name, granted_by,
-  granted_at)`: one row per grant. The role references `nova_roles` and the
-  user references `nova_users`; dropping either drops its grants, each one
+- `lakespace_impersonation_grants(grantee_role, user_name, granted_by,
+  granted_at)`: one row per grant. The role references `lakespace_roles` and the
+  user references `lakespace_users`; dropping either drops its grants, each one
   audited. Row security is forced; only the functions below touch the rows.
 - `grant_impersonation(user, role)` returns `granted` or `already_granted`;
   `revoke_impersonation(user, role)` returns `revoked` or `not_granted`.
@@ -164,11 +174,11 @@ Row access and masking policies are `CASE` expressions on `CURRENT_ROLE()`
 one as its `CREATE` statement and does not parse SQL: the gateway checks the
 statement before it is stored, and compiles it when it loads it.
 
-- `nova_data_policies(policy_name, policy_kind, definition, created_by,
+- `lakespace_data_policies(policy_name, policy_kind, definition, created_by,
   created_at)`: one row per policy, named in full (`database.schema.name`,
   folded as the engine folds names). `policy_kind` is `row_access` or
   `masking`. One name is one policy, of either kind.
-- `nova_policy_attachments(database_name, schema_name, table_name,
+- `lakespace_policy_attachments(database_name, schema_name, table_name,
   column_name, policy_kind, policy_name, bound_columns, attached_by,
   attached_at)`: where a policy applies. `column_name` is `''` for a table's
   row access policy and the masked column for a mask. `bound_columns` are the
@@ -555,8 +565,8 @@ app's maintenance process.
   and 0009's `audit_trigger_insert` admits only sessions of `lakespace_meta_app`
   members, so 0080 adds `audit_engine_trigger_insert`: the engine login's
   audit rows, with the same actor checks, for the store's object types
-  (`engine_object`, `nova_role`, `nova_privilege`, `nova_impersonation`,
-  `nova_data_policy`) only. 0080 revokes the rest from `lakespace_meta_maintenance`. The
+  (`engine_object`, `lakespace_role`, `lakespace_privilege`, `lakespace_impersonation`,
+  `lakespace_data_policy`) only. 0080 revokes the rest from `lakespace_meta_maintenance`. The
   actors are unchanged: `nova-object-ownership`, `nova-policy` and the
   signed-in USER. Reverse with
   `rollback/0080_policy_store_engine_login.sql` (`--revert 80`), which gives

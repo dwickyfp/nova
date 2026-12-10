@@ -13,8 +13,8 @@ Migration `backend/metadata_migrations/0065_nova_users.sql`, in
 
 | Table | Holds |
 |---|---|
-| `nova_users` | User name, Argon2id password hash, `must_change_password`, `locked`, `failed_sign_ins`, the default role, a revision, and who changed the row and when |
-| `nova_user_roles` | One row per user and role, with who granted it and when |
+| `lakespace_users` | User name, Argon2id password hash, `must_change_password`, `locked`, `failed_sign_ins`, the default role, a revision, and who changed the row and when |
+| `lakespace_user_roles` | One row per user and role, with who granted it and when |
 
 Role names are stored folded to lowercase, as LakeSpace names roles (ADR-002 Q1,
 `fold_role`). `all`, `none`, `default`, empty names, names with a comma and
@@ -62,7 +62,7 @@ dashboard, the LakeStudio role picker and agent transfer
 functions that return names and counts only: no password material, lock
 state, default role or grant. Only a bound USER actor on the web login may
 call them; another login or a service actor is refused. A non-administrator
-still reads only their own row of `nova_users` directly.
+still reads only their own row of `lakespace_users` directly.
 
 No login can select `password_hash`: the column can be written, never read.
 Sign-in reads it only through `lakespace_meta.user_sign_in_credential`, a fixed
@@ -163,7 +163,7 @@ here, and a role is activated only on its gateway session.
   outage says the authentication service is unavailable; a forced password
   change is 1862 and must be done in the web app.
 - The proxy then opens a gateway session for the user's default role, or the
-  role named by the `nova_role` connection attribute. The role is fixed for
+  role named by the `lakespace_role` connection attribute. The role is fixed for
   the connection: `SET ROLE` to another role is refused with a request to
   reconnect.
 - The gateway has no MySQL system variables, so the proxy answers a `SELECT`

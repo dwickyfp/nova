@@ -33,6 +33,8 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 )
 
 pytestmark = pytest.mark.metadata_pg
+# The prefix the policy store's objects had before migration 0130.
+EARLIER = "nova_"  # rebrand-r8f: keep
 
 OWNERSHIP = SecurityContext("nova-object-ownership", "NOVA_WORKER", principal_type="SERVICE")
 
@@ -84,7 +86,7 @@ def granted(rows):
 async def privilege_events(fixture):
     return await fixture.inspect(
         "SELECT action, object_name, metadata_key FROM lakespace_meta.audit_log "
-        "WHERE object_type='nova_privilege' ORDER BY log_id")
+        "WHERE object_type='lakespace_privilege' ORDER BY log_id")
 
 
 async def test_object_grants_are_keyed_by_object_id_and_audited(store):  # noqa: F811
@@ -189,7 +191,8 @@ async def test_owners_and_grant_option_holders_grant_on_one_object(store):  # no
         await store.create(role)
     owned, other = uuid4(), uuid4()
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_object_ownership (object_id,owner_role,source,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_object_ownership "
+        "(object_id,owner_role,source,granted_by) "
         "VALUES (%s,'builder','create','t')", (owned,))
     builder = person("bob", "builder")
     assert await grant(store, owned, "table", "SELECT", "analyst", True, actor=builder) \
@@ -211,9 +214,9 @@ async def test_owners_and_grant_option_holders_grant_on_one_object(store):  # no
         with pytest.raises(MetadataPermissionDenied):
             await grant(store, owned, "table", "SELECT", "helper", actor=actor,
                         workload=workload)
-    for statement in ("SELECT * FROM lakespace_meta.nova_object_privileges",
-                      "SELECT * FROM lakespace_meta.nova_scope_privileges",
-                      "DELETE FROM lakespace_meta.nova_object_privileges"):
+    for statement in ("SELECT * FROM lakespace_meta.lakespace_object_privileges",
+                      "SELECT * FROM lakespace_meta.lakespace_scope_privileges",
+                      "DELETE FROM lakespace_meta.lakespace_object_privileges"):
         with pytest.raises(MetadataPermissionDenied):
             async with store.transaction(ADMIN) as conn:
                 await conn.execute(statement)
@@ -276,17 +279,17 @@ async def test_concurrent_identical_grants_store_one(store):  # noqa: F811
 async def test_a_user_is_granted_only_roles_the_store_has(store):  # noqa: F811
     await store.create("analyst")
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.lakespace_users (user_name,default_role,created_by,updated_by) "
         "VALUES ('alice','analyst','t','t')")
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) "
         "VALUES ('alice','analyst','t')")
     # The web login grants through the user store's rules; the key refuses
     # a role the policy store does not have.
     with pytest.raises(MetadataIntegrityViolation):
         async with store.transaction(ADMIN) as conn:
             await conn.execute(
-                "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name) "
+                "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name) "
                 "VALUES ('alice','ghost')")
     # A role a user holds is not dropped (0068), with the key behind it.
     with pytest.raises(MetadataIntegrityViolation):
@@ -315,10 +318,10 @@ async def test_the_migration_refuses_a_role_the_store_lacks_then_applies(
 
     await environment.admin.execute("SET session_replication_role=replica")
     await environment.admin.execute(
-        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        f"INSERT INTO lakespace_meta.{EARLIER}users (user_name,default_role,created_by,updated_by) "
         "VALUES ('alice','legacy','t','t')")
     await environment.admin.execute(
-        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
+        f"INSERT INTO lakespace_meta.{EARLIER}user_roles (user_name,role_name,granted_by) "
         "VALUES ('alice','legacy','t')")
     await environment.admin.execute("SET session_replication_role=origin")
     epoch = str(uuid4())
@@ -328,7 +331,7 @@ async def test_the_migration_refuses_a_role_the_store_lacks_then_applies(
         await migrate(migrator, app_version="d" * 40, directory=tmp_path)
     assert await inspect("SELECT schema_version AS v FROM lakespace_meta.deployment_state") == [
         {"v": 68}]
-    assert await inspect("SELECT role_name FROM lakespace_meta.nova_roles "
+    assert await inspect(f"SELECT role_name FROM lakespace_meta.{EARLIER}roles "
                          "WHERE role_name='legacy'") == []
 
     await environment.admin.execute("UPDATE lakespace_meta.deployment_state SET maintenance=false")
@@ -349,13 +352,14 @@ async def test_the_migration_refuses_a_role_the_store_lacks_then_applies(
     result = await revert(migrator, version=69, directory=tmp_path)
     assert result.schema_version == 68
     assert await inspect(
-        "SELECT to_regclass('lakespace_meta.nova_object_privileges') AS objects, "
-        "to_regclass('lakespace_meta.nova_scope_privileges') AS scopes, "
+        f"SELECT to_regclass('lakespace_meta.{EARLIER}object_privileges') AS objects, "
+        f"to_regclass('lakespace_meta.{EARLIER}scope_privileges') AS scopes, "
         "(SELECT count(*) FROM pg_constraint "
-        " WHERE conname='nova_user_roles_role_exists') AS keys, "
-        "(SELECT count(*) FROM lakespace_meta.nova_roles WHERE role_name='legacy') AS kept_role, "
+        f" WHERE conname='{EARLIER}user_roles_role_exists') AS keys, "
+        f"(SELECT count(*) FROM lakespace_meta.{EARLIER}roles WHERE role_name='legacy') AS "
+        "kept_role, "
         "(SELECT count(*) FROM lakespace_meta.audit_log "
-        " WHERE object_type='nova_privilege') AS kept_audit"
+        f" WHERE object_type='{EARLIER}privilege') AS kept_audit"
     ) == [{"objects": None, "scopes": None, "keys": 0, "kept_role": 1, "kept_audit": 1}]
 
     reapplied = await migrate(migrator, app_version="d" * 40, directory=tmp_path)

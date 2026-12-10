@@ -62,7 +62,7 @@ fn id() -> String {
 async fn owner(admin: &tokio_postgres::Client, object: &str) -> Option<(String, String)> {
     admin
         .query_opt(
-            "SELECT owner_role, source FROM lakespace_meta.nova_object_ownership \
+            "SELECT owner_role, source FROM lakespace_meta.lakespace_object_ownership \
              WHERE object_id = $1::text::uuid",
             &[&object],
         )
@@ -146,7 +146,7 @@ async fn grants_once_pages_owners_and_retires() {
     let events: Vec<String> = db
         .query(
             "SELECT action FROM lakespace_meta.audit_log \
-             WHERE metadata_table = 'nova_object_ownership' AND object_name = $1 \
+             WHERE metadata_table = 'lakespace_object_ownership' AND object_name = $1 \
              ORDER BY log_id",
             &[&a],
         )
@@ -395,7 +395,7 @@ async fn transfer(db: &tokio_postgres::Client, object: &str, role: &str) {
     .unwrap();
     let revision: i64 = db
         .query_one(
-            "SELECT revision FROM lakespace_meta.nova_object_ownership WHERE object_id = $1::text::uuid",
+            "SELECT revision FROM lakespace_meta.lakespace_object_ownership WHERE object_id = $1::text::uuid",
             &[&object],
         )
         .await
@@ -556,7 +556,7 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
     let audited: i64 = db
         .query_one(
             "SELECT count(*) FROM lakespace_meta.audit_log WHERE metadata_table = \
-             'nova_object_ownership' AND object_name = $1 AND action = \
+             'lakespace_object_ownership' AND object_name = $1 AND action = \
              'OWNERSHIP_TRANSFERRED' AND user_name = 'operator'",
             &[&id],
         )
@@ -583,9 +583,9 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
 }
 
 /// The policy store's tables, by their physical names.
-const ROLES: &str = "nova_roles"; // rebrand-r2: keep (a PG table name until W5)
-const ROLE_GRANTS: &str = "nova_role_grants"; // rebrand-r2: keep (a PG table name until W5)
-const SCOPE_GRANTS: &str = "nova_scope_privileges"; // rebrand-r2: keep (a PG table name until W5)
+const ROLES: &str = "lakespace_roles";
+const ROLE_GRANTS: &str = "lakespace_role_grants";
+const SCOPE_GRANTS: &str = "lakespace_scope_privileges";
 
 /// Adds `roles` to the store as an administrator's setup would, with
 /// `holds` as `(grantee, granted)` role grants. Test setup only: the store's
@@ -637,7 +637,7 @@ async fn database_grants(db: &tokio_postgres::Client, database: &str) -> Vec<(St
 
 async fn store_revision(db: &tokio_postgres::Client) -> i64 {
     db.query_one(
-        "SELECT revision FROM lakespace_meta.nova_policy_revision",
+        "SELECT revision FROM lakespace_meta.lakespace_policy_revision",
         &[],
     )
     .await

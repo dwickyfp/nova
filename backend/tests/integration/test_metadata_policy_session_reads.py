@@ -41,10 +41,10 @@ async def _graph(store):  # noqa: F811
     await store.grant("viewer", "reader")
     await store.grant("reader", "analyst")
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_users (user_name,default_role,created_by,updated_by) "
+        "INSERT INTO lakespace_meta.lakespace_users (user_name,default_role,created_by,updated_by) "
         "VALUES ('ana','analyst','t','t')")
     await store.raw(
-        "INSERT INTO lakespace_meta.nova_user_roles (user_name,role_name,granted_by) "
+        "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) "
         "VALUES ('ana','analyst','t')")
 
 

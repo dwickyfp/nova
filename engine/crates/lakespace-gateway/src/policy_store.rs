@@ -667,7 +667,7 @@ impl OwnershipStore for PgOwnership {
                 Box::pin(async move {
                     let rows = tx
                     .query(
-                        "SELECT object_id::text, owner_role FROM lakespace_meta.nova_object_ownership \
+                        "SELECT object_id::text, owner_role FROM lakespace_meta.lakespace_object_ownership \
                          WHERE object_id = ANY($1::text[]::uuid[]) ORDER BY object_id",
                         &[&ids],
                     )
@@ -702,7 +702,7 @@ impl OwnershipStore for PgOwnership {
                 Box::pin(async move {
                     let rows = tx
                         .query(
-                            "SELECT object_id::text FROM lakespace_meta.nova_object_ownership \
+                            "SELECT object_id::text FROM lakespace_meta.lakespace_object_ownership \
                          WHERE $1::text IS NULL OR object_id > $1::text::uuid \
                          ORDER BY object_id LIMIT $2",
                             &[&after, &limit],
@@ -770,7 +770,7 @@ impl OwnershipStore for PgOwnership {
             .transaction(false, move |tx| {
                 Box::pin(async move {
                     tx.query_opt(
-                        "SELECT revision FROM lakespace_meta.nova_object_ownership \
+                        "SELECT revision FROM lakespace_meta.lakespace_object_ownership \
                          WHERE object_id = $1::text::uuid",
                         &[&id],
                     )
@@ -814,7 +814,7 @@ impl OwnershipStore for PgOwnership {
             .transaction(false, |tx| {
                 Box::pin(async move {
                     tx.query_one(
-                        "SELECT revision FROM lakespace_meta.nova_policy_revision",
+                        "SELECT revision FROM lakespace_meta.lakespace_policy_revision",
                         &[],
                     )
                     .await

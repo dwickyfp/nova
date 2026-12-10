@@ -256,6 +256,12 @@ paths = ["backend/tests/**"]
 names = ['(?<![A-Za-z0-9])test_(?:nova|neva)_(?!system_)']
 
 [[phases]]
+id = "R8f"
+done = true
+scope = "The policy store's objects in lakespace_meta: the tables nova_users, nova_user_roles, nova_roles, nova_role_grants, nova_object_ownership, nova_object_privileges, nova_scope_privileges, nova_policy_revision, nova_policy_attachments, nova_data_policies and nova_impersonation_grants, their indexes, constraints, row policies, triggers and functions (audit_nova_*), and the audit object types the triggers write, become lakespace_* (migration 0129, scripts/rebrand/r8f-metadata-tables.py). Applied migrations keep their bytes. The nova.* session settings and preference keys are R8f2."
+names = ['(?<![A-Za-z0-9_])(?:audit_)?nova_(?:users|user_roles|roles|role_grants|object_ownership|object_privileges|scope_privileges|policy_revision|policy_attachments|data_polic(?:y|ies)|impersonation(?:_grants)?|privilege)(?![A-Za-z0-9])']
+
+[[phases]]
 id = "R8"
 done = false
 scope = "Final blocking guard after R1 through R6, retaining documented W5 and permanent exceptions."

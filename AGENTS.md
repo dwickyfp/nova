@@ -64,7 +64,7 @@ path and describe the request as complete.
 
 - LakeSpace runs on one engine, the Rust LakeSpace engine (owner decision,
   7 December 2026; StarRocks and Ranger are removed). The PG user store in
-  `lakespace_meta` (`nova_users` / `nova_user_roles`, ADR-003 D3) authenticates
+  `lakespace_meta` (`lakespace_users` / `lakespace_user_roles`, ADR-003 D3) authenticates
   users. Do not create any other user or password store.
   Preserve principal, exactly one named active role, login/session identity and
   security-context version through SQL, tools, Studio, ML, delegation and caches.

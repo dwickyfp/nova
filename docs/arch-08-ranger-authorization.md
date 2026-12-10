@@ -81,7 +81,7 @@ for LakeSpace SQL and a direct engine login, with no FE patch.
 
 ## Integration Points
 
-- Auth and proxy: explicit default role and optional `lakespace_role` connection attribute (a login that sends the old `nova_role` is refused).
+- Auth and proxy: explicit default role and optional `lakespace_role` connection attribute (a login that sends the old `lakespace_role` is refused).
 - Query: role is reasserted for each delegated execution.
 - Studio and Agent: active role comes only from the authenticated session.
 - Semantic and ML: generated/source SQL keeps the caller context.
