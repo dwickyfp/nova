@@ -23,7 +23,11 @@ code) and refuses:
 The engine's ``Cargo.lock`` may hold no MySQL client crate.
 
 ``CONNECTOR`` is permanent: the connector, the driver guard it imports
-before it connects, and their tests. ``TRANSITIONAL`` lists what still
+before it connects, and their tests. ``MYSQL_PROXY_CLIENTS`` is permanent too
+(owner decision, 10 December 2026): test files that are MySQL clients of
+LakeSpace's own MySQL listener, which the product keeps. Each may import a MySQL
+driver and nothing else the rule refuses, names the listener, and names no
+StarRocks setting, frontend service or frontend port. ``TRANSITIONAL`` lists what still
 breaks the rule while W5 R19 (B2) moves each area to a gateway
 service-principal session or PostgreSQL, with the lane that removes it. It
 only shrinks: a file that no longer breaks the rule must leave the list, and
@@ -54,6 +58,19 @@ CONNECTOR = frozenset({
     "tests/unit/test_mysql_driver_guard.py",
 })
 
+#: Test files that connect only to LakeSpace's MySQL listener, each with why.
+MYSQL_PROXY_CLIENTS = {
+    "tests/integration/test_mysql_gateway_transactions.py":
+        "NSQL-TXN-010 through an in-process MySQLProxyServer over the gateway",
+    "tests/integration/functional_sql/runtime.py":
+        "the functional SQL harness's client, on the listener's PROXY_PORT",
+}
+#: How a proxy client names the listener, and what would point it at StarRocks.
+LISTENER = re.compile(r"\bPROXY_PORT\b|\bMySQLProxyServer\b")
+STARROCKS_ENDPOINT = re.compile(
+    r"STARROCKS_|starrocks-fe|FE_MYSQL_PORT|\b(?:9030|29030|8030|28030|9020)\b", re.IGNORECASE
+)
+
 #: Still on StarRocks until its lane moves it (W5 R19, B2). A: monitoring,
 #: functions, streams, routine load and intelligence; B: Explorer, catalog,
 #: task orchestration and the system pool itself; C: users, sign-in and the
@@ -79,33 +96,6 @@ TRANSITIONAL = {
     "tests/benchmark/fk_schemas/load.py": "B",
     "tests/benchmark/ontology_isolation/ask.py": "B",
     "tests/benchmark/query_autopilot/protocol.py": "B",
-    "tests/benchmark/test_assistant_engine.py": "B",
-    "tests/conftest.py": "B",
-    "tests/integration/_nova_system_ddl.py": "B",
-    "tests/integration/functional_sql/runtime.py": "B",
-    "tests/integration/test_ai_search_live.py": "A",
-    "tests/integration/test_astro_semantic_view_live.py": "A",
-    "tests/integration/test_astro_sql_copilot_l3.py": "B",
-    "tests/integration/test_business_events_metadata.py": "A",
-    "tests/integration/test_business_ontology_metadata.py": "A",
-    "tests/integration/test_dynamic_system_partitions_l3.py": "B",
-    "tests/integration/test_engine_4_1_4_regressions.py": "B",
-    "tests/integration/test_entity_registry_live.py": "A",
-    "tests/integration/test_feature_ml_live.py": "A",
-    "tests/integration/test_feature_store_live.py": "A",
-    "tests/integration/test_intelligence_metadata.py": "A",
-    "tests/integration/test_intelligence_rbac_live.py": "A",
-    "tests/integration/test_inverted_index_l3.py": "B",
-    "tests/integration/test_metadata_connection_cancellation.py": "B",
-    "tests/integration/test_mysql_gateway_transactions.py": "B",
-    "tests/integration/test_native_ml_arrow_l3.py": "B",
-    "tests/integration/test_newsroom_metadata.py": "A",
-    "tests/integration/test_lakespace_app_without_starrocks.py": "B",
-    "tests/integration/test_object_ddl_routes_l3.py": "B",
-    "tests/integration/test_pipes_live.py": "B",
-    "tests/integration/test_semantic_engine_hardening.py": "B",
-    "tests/integration/test_semantic_view_live.py": "A",
-    "tests/integration/test_tasks_rbac_connection.py": "B",
     "tests/unit/query_autopilot/test_policy_revision.py": "B",
     "tests/unit/test_database_cancellation.py": "B",
     "tests/unit/test_database_measurements.py": "B",
@@ -203,8 +193,18 @@ def test_no_backend_code_reaches_starrocks_outside_the_catalog_connector():
         path: sorted(hits)
         for path, hits in found.items()
         if path not in CONNECTOR and path not in TRANSITIONAL
+        and not (path in MYSQL_PROXY_CLIENTS and hits == {"MySQL driver import"})
     }
     assert not new, f"StarRocks access outside the external catalog connector: {new}"
+
+
+def test_mysql_proxy_clients_reach_only_the_lakespace_listener():
+    for path, reason in MYSQL_PROXY_CLIENTS.items():
+        assert path.startswith("tests/") and reason, path
+        source = (BACKEND / path).read_text()
+        assert LISTENER.search(source), f"{path} does not name LakeSpace's MySQL listener"
+        endpoint = STARROCKS_ENDPOINT.search(source)
+        assert endpoint is None, f"{path} names a StarRocks endpoint: {endpoint.group(0)!r}"
 
 
 def test_the_transitional_list_only_shrinks():

@@ -109,11 +109,9 @@ start another stack next to them.
 - Match the stack to the work. The `docker/docker-compose-engine.yml` project is
   the governed development stack and holds development data: use it for live
   Studio, policy and UI checks, never for suites that drop or reseed
-  data. The `backend/docker-compose.test.yml` project (the RustFS object store and Redis) is the
-  test stack: reuse it when already running, with its host ports set through the
-  `LAKESPACE_TEST_*` and endpoint variables in [HOW_TO_RUN.md](../HOW_TO_RUN.md).
-  If only the governed stack is running, use it for compatible, non-destructive
-  checks. Report incompatible suite requirements and ask before creating a
+  data. Integration suites bring their own disposable PostgreSQL 17 and
+  gateway fixtures, as CI runs them. If only the governed stack is running, use
+  it for compatible, non-destructive checks. Report incompatible suite requirements and ask before creating a
   separate test stack; a different compose file does not authorize duplication.
 - Apply new work to the running stack:
   - Backend, worker, and frontend run as host processes in local development
@@ -150,16 +148,13 @@ start another stack next to them.
 
 Read [CI](../.github/workflows/ci.yml) and the
 [backend guide](../backend/AGENTS.md) when changing test infrastructure.
-`backend/docker-compose.test.yml` is a separate integration stack with the
-RustFS object store and Redis; use its endpoint overrides and test-report guards. It does not
-prove governed behavior, which the gateway stack tests cover.
+Governed behavior is proven by the gateway stack tests.
 
 For Compose changes, validate interpolation without printing secret-bearing
 configuration, using the required local environment:
 
 ```bash
 docker compose -f docker/docker-compose-engine.yml config --quiet
-docker compose -f backend/docker-compose.test.yml config --quiet
 ```
 
 Then run the affected container startup/readiness and integration checks.

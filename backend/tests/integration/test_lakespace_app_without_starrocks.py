@@ -7,17 +7,16 @@ workload login, the session store, the control-plane bootstrap and the gateway
 readiness.
 
 Redis is held in memory and the managed payload bucket is not prepared; both
-have their own tests. StarRocks points at a closed port, and every StarRocks
-connection attempt is recorded and refused, so the test fails if startup,
-readiness, sign-in or the query reaches for it.
+have their own tests. Every MySQL-protocol connection the process attempts is
+recorded and refused, so the test fails if startup, readiness, sign-in or the
+query reaches for an engine over MySQL (only an added external StarRocks
+catalog may, and none is added here).
 """
 
 from __future__ import annotations
 
 import secrets
-import socket
 
-import asyncmy
 import pytest
 from fakeredis.aioredis import FakeRedis
 from httpx import ASGITransport, AsyncClient
@@ -41,20 +40,9 @@ pytestmark = [pytest.mark.gateway, pytest.mark.metadata_pg]
 PASSWORD = "alice chose this password 2"
 
 
-def _closed_port() -> int:
-    """A loopback port nothing listens on once this returns."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 @pytest.fixture
 def no_starrocks(monkeypatch) -> list[str]:
-    """StarRocks is absent: its address is closed and every attempt is recorded."""
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "STARROCKS_HOST", "127.0.0.1")
-    monkeypatch.setattr(settings, "STARROCKS_FE_MYSQL_PORT", _closed_port())
+    """No MySQL-protocol connection may open: every attempt is recorded and refused."""
     attempts: list[str] = []
 
     def refused(kind: str):
@@ -64,8 +52,9 @@ def no_starrocks(monkeypatch) -> list[str]:
 
         return attempt
 
-    monkeypatch.setattr(asyncmy, "connect", refused("connect"))
-    monkeypatch.setattr(asyncmy, "create_pool", refused("create_pool"))
+    # The MySQL driver is patched by name: the process must never call it.
+    monkeypatch.setattr("asyncmy.connect", refused("connect"))
+    monkeypatch.setattr("asyncmy.create_pool", refused("create_pool"))
     return attempts
 
 

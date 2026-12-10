@@ -102,31 +102,14 @@ suite selected by CI, including affected concurrency and grant/RLS cases. Read
 the metadata guide and inspect fixtures before running them. A passing prepared
 store test does not establish the owning API, object-store lifecycle or cutover.
 
-For DB access, SQL execution, auth, storage, or proxy changes, run the real-engine
-suite with CI's services, seed data, and environment. First inspect
-`docker compose ls`, `docker ps`, and the selected fixtures' setup/teardown.
-Reuse the existing compatible stack and map its actual ports to the test
-endpoints. Destructive seed/reset suites require an existing disposable test
-stack, never development or production data. If only the development stack is
-running and a suite cannot safely use it, report the incompatibility and ask
-before provisioning another stack ([Docker guide](../docker/AGENTS.md)).
-
-Do not copy CI's unconditional stack startup into local test runs. Fixtures
-such as `docker_services` in `tests/conftest.py` can start Compose when their
-configured endpoints are unreachable; verify their reuse path before invoking
-them. Do not select free ports merely to make automatic provisioning succeed.
-After verifying the target is the existing disposable test stack, from `backend/`:
-
-```bash
-uv run pytest tests/integration -m engine -v -rs --log-cli-level=WARNING --junit-xml=integration.xml
-```
-
-Set the test endpoints and real throwaway signing/encryption keys first, as
-specified in CI and [HOW_TO_RUN.md](../HOW_TO_RUN.md). Match proxy client network
-settings to the host. Inspect collection/skips and the report: an entirely
-skipped suite is not a pass. Do not remove someone else's containers or volumes.
-The ordinary test stack is unpatched and does not prove Ranger policy behavior;
-use the access-control and patch guides for governed acceptance.
+For DB access, SQL execution, auth, storage, or proxy changes, run the
+integration suites CI runs for the area: `gateway` suites start the
+`lakespace-gateway` binary on loopback, and `metadata_pg` suites need an
+explicitly disposable PostgreSQL 17 database with verified TLS. Use CI's
+commands, fixtures and environment ([CI](../.github/workflows/ci.yml)), with
+real throwaway signing and encryption keys. Never point a reseeding suite at
+development or production data. Inspect collection, skips and the report: an
+entirely skipped suite is not a pass.
 
 For user-data adapter changes also run
 `uv run python scripts/check_user_data_system_access.py`. This is an additional

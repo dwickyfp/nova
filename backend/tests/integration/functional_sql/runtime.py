@@ -10,16 +10,17 @@ import asyncmy
 import httpx
 
 from app.common.sql_guard import redact_sql_credentials
+from app.core.config import settings
 
 
 @dataclass(frozen=True)
 class Target:
     host: str = "127.0.0.1"
-    port: int = 4406
+    #: LakeSpace's MySQL listener (``PROXY_PORT``), never an engine port.
+    port: int = field(default_factory=lambda: settings.PROXY_PORT)
     user: str = "nova_admin"
     password: str = field(default="", repr=False)
     api_url: str = "http://127.0.0.1:8000"
-    planner_timeout_ms: int | None = None
     role: str | None = "ACCOUNTADMIN"
 
     def safe(self, value: str) -> str:
@@ -42,20 +43,11 @@ class Target:
             ),
             timeout=15,
         )
-        if self.role or self.planner_timeout_ms is not None:
+        if self.role:
             try:
                 async with connection.cursor() as cursor:
-                    if self.role:
-                        quoted_role = self.role.replace("`", "``")
-                        await asyncio.wait_for(cursor.execute(f"SET ROLE `{quoted_role}`"), 15)
-                    if self.planner_timeout_ms is not None:
-                        await asyncio.wait_for(
-                            cursor.execute(
-                                "SET new_planner_optimize_timeout="
-                                + str(int(self.planner_timeout_ms))
-                            ),
-                            timeout=15,
-                        )
+                    quoted_role = self.role.replace("`", "``")
+                    await asyncio.wait_for(cursor.execute(f"SET ROLE `{quoted_role}`"), 15)
             except BaseException:
                 connection.close()
                 raise
