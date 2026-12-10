@@ -200,10 +200,12 @@ def compensation_sql(candidate: Candidate, *, database: str | None = None) -> st
     if candidate.kind == ActionKind.ADD_INDEX:
         from app.modules.indexes.router import DropIndexRequest, build_drop_index_sql
 
-        parts = candidate.targets[0].split(".")
+        # A target is database.schema.table, so its database is the first part.
+        # A shorter name is in the scope's database (gateway_evidence.table_parts).
+        parts = [part.strip('`"') for part in candidate.targets[0].split(".")]
         return build_drop_index_sql(
             DropIndexRequest(
-                database=parts[-2] if len(parts) > 1 else candidate.scope.database,
+                database=parts[0] if len(parts) == 3 else candidate.scope.database,
                 table=parts[-1],
                 index_name=name,
             )

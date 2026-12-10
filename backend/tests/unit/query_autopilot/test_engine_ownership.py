@@ -52,6 +52,30 @@ async def test_baseline_compensation_reads_only_exact_owned_id():
 
 
 @pytest.mark.parametrize(
+    "target,database",
+    [
+        ("sales.public.orders", "sales"),
+        ("`sales`.`public`.`orders`", "sales"),
+        ("public.orders", "scope_db"),
+        ("orders", "scope_db"),
+    ],
+)
+def test_index_compensation_drops_in_the_target_database_not_its_schema(target, database):
+    candidate, _, _ = fixtures()
+    candidate = candidate.model_copy(
+        update={
+            "kind": ActionKind.ADD_INDEX,
+            "targets": [target],
+            "parameters": {"name": "nova_ap_orders_idx"},
+            "scope": candidate.scope.model_copy(update={"database": "scope_db"}),
+        }
+    )
+    assert compensation_sql(candidate) == (
+        f"ALTER TABLE `{database}`.`orders` DROP INDEX `nova_ap_orders_idx`"
+    )
+
+
+@pytest.mark.parametrize(
     "change,expected",
     [
         ({}, True),
