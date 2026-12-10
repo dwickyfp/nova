@@ -8,6 +8,11 @@ from pathlib import Path
 
 from app.core.metadata_import_contract import CONTRACT_FORMAT, CONTRACT_PATH, load_contract
 
+#: Source columns whose PostgreSQL column was renamed after the inventory (migration 0131).
+RENAMED_TARGETS = {
+    "nova_execution_id": "lakespace_execution_id",  # rebrand-r8b: keep, rebrand-r8: keep
+}
+
 
 def generate(root: Path) -> None:
     inventory = root / "docs/architecture/production-refactor"
@@ -33,7 +38,7 @@ def generate(root: Path) -> None:
                 columns.append(
                     {
                         "name": column["name"],
-                        "target": column["name"],
+                        "target": RENAMED_TARGETS.get(column["name"], column["name"]),
                         "source_type": column["type"],
                         "nullable": column["nullable"] == "YES",
                     }

@@ -292,7 +292,7 @@
           "name": "nova_execution_id",
           "nullable": true,
           "source_type": "varchar(64)",
-          "target": "nova_execution_id"
+          "target": "lakespace_execution_id"
         },
         {
           "name": "engine_query_ids",

@@ -172,10 +172,10 @@ async def test_every_runtime_and_readonly_identity_is_refused(retained, role):
         autocommit=True,
     ) as connection:
         await connection.execute(
-            "SELECT set_config('nova.principal','retained-reader',false), "
-            "set_config('nova.active_role','ACCOUNTADMIN',false), "
-            "set_config('nova.security_context_version','1',false), "
-            "set_config('nova.principal_type','USER',false)"
+            "SELECT set_config('lakespace.principal','retained-reader',false), "
+            "set_config('lakespace.active_role','ACCOUNTADMIN',false), "
+            "set_config('lakespace.security_context_version','1',false), "
+            "set_config('lakespace.principal_type','USER',false)"
         )
         for table in (*[t.lower() for t in TABLES], *PARTITIONS):
             source = table.removesuffix("_unpartitioned").upper()

@@ -329,7 +329,7 @@ describe("AgentConfigurationTab", () => {
                 ["native-ml", true],
               ].map(([name, forAgents]) => ({
                 skill_id: `builtin:${name}`,
-                owner_name: "__nova__",
+                owner_name: "__lakespace__",
                 name,
                 description: "",
                 body: "",
@@ -410,7 +410,7 @@ describe("AgentConfigurationTab", () => {
           tools: [
             {
               tool_id: "tool-1",
-              owner_name: "__nova__",
+              owner_name: "__lakespace__",
               name: "lookup_customer",
               description: "Look up a customer in CRM",
               source: "mcp:server-1",
@@ -485,7 +485,7 @@ describe("AgentConfigurationTab", () => {
           skills: [
             {
               skill_id: "builtin:native-ml",
-              owner_name: "__nova__",
+              owner_name: "__lakespace__",
               name: "native-ml",
               description: "",
               body: "",

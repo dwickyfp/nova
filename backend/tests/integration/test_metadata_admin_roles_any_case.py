@@ -43,7 +43,7 @@ async def test_a_lowercase_administrator_passes_the_checks(store):  # noqa: F811
     ]:
         assert await checks(store, person("ana", role)) == expected, role
     # A service principal in an administrator role is not a person.
-    service = SecurityContext("nova-worker", "accountadmin", principal_type="SERVICE")
+    service = SecurityContext("lakespace-worker", "accountadmin", principal_type="SERVICE")
     assert await checks(store, service) == {"security": False, "account": False}
 
 
@@ -71,7 +71,7 @@ async def test_the_migration_reverses(environment, tmp_path):  # noqa: F811
         ) as connection:
             # As MetadataDatabase binds it: the login is the service identity.
             await connection.execute(
-                "SELECT set_config('nova.service_identity', current_user, true)")
+                "SELECT set_config('lakespace.service_identity', current_user, true)")
             cursor = await connection.execute(CHECKS)
             return dict(await cursor.fetchone())
 

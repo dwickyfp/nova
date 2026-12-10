@@ -61,7 +61,7 @@ async def test_the_setting_opens_nothing_and_only_the_web_process_counts(iq):  #
     sales = (await create_view(iq, "sales"))["id"]
     await _query(iq, sales, 0)
     async with iq.transaction(name="iq-bob", read_only=True) as (_, conn):
-        await conn.execute("SELECT set_config('nova.semantic_query_count','on',true)")
+        await conn.execute("SELECT set_config('lakespace.semantic_query_count','on',true)")
         cursor = await conn.execute(
             "SELECT count(*) AS n FROM lakespace_meta.audit_semantic_query_usage")
         assert (await cursor.fetchall()) == [{"n": 0}]

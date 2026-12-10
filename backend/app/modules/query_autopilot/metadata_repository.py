@@ -85,10 +85,10 @@ class AutopilotMetadataRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Autopilot metadata requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version)),
         )

@@ -124,7 +124,7 @@ async def test_the_engine_login_writes_only_its_triggers_audit_records(store):  
     assert await store.grant(table, "builder") == "granted"
     [event] = await store.events(table)
     assert (event["action"], event["user_name"], event["writer_role"]) == (
-        "OWNERSHIP_GRANTED", "nova-object-ownership", "lakespace_meta_engine")
+        "OWNERSHIP_GRANTED", "lakespace-object-ownership", "lakespace_meta_engine")
     for object_type, table_name in (("engine_object", "lakespace_object_ownership"),
                                     ("lakespace_role", "lakespace_roles"), ("query", None)):
         with pytest.raises(MetadataPermissionDenied):

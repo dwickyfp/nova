@@ -112,7 +112,7 @@ class QueryResult:
     statement_kind: str | None = None
     effects: dict[str, bool] | None = None
     execution_failure: dict | None = None
-    nova_execution_id: str | None = None
+    lakespace_execution_id: str | None = None
     engine_query_ids: list[str] = field(default_factory=list)
     correlation_status: str = "unavailable"
     column_types: tuple[str, ...] = ()

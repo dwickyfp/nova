@@ -534,7 +534,7 @@ async def _audit_tool_change(user: dict, tool_id: str, enabled: bool) -> None:
 
 # ── MCP servers ────────────────────────────────────────────────
 
-INTERNAL_CONNECTOR_OWNER = "__nova__"
+INTERNAL_CONNECTOR_OWNER = "__lakespace__"
 
 
 def _require_connector_admin(user: dict) -> None:

@@ -128,7 +128,7 @@ async def test_tick_runs_due_schedule_as_the_scheduler(monkeypatch):
     assert await feature_runs.tick(NOW) == ["store_traffic_v2"]
 
     assert repo.added == [("store_traffic_v2", 5, "schedule")]
-    assert {actor.principal for actor in actors} == {"nova-service:feature-scheduler"}
+    assert {actor.principal for actor in actors} == {"lakespace-service:feature-scheduler"}
     kwargs = materialize.await_args.kwargs
     assert kwargs["activate"] is True and kwargs["refuse_empty"] is None
     assert kwargs["actor"].principal_type == "SERVICE"

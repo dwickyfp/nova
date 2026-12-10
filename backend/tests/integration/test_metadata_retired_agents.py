@@ -129,10 +129,10 @@ async def test_historical_owner_context_does_not_grant_any_runtime_sql_access(hi
         history.role_config(role).dsn, autocommit=True
     ) as connection:
         await connection.execute(
-            "SELECT set_config('nova.principal','value-界-a',false), "
-            "set_config('nova.active_role','ACCOUNTADMIN',false), "
-            "set_config('nova.security_context_version','1',false), "
-            "set_config('nova.principal_type','USER',false)"
+            "SELECT set_config('lakespace.principal','value-界-a',false), "
+            "set_config('lakespace.active_role','ACCOUNTADMIN',false), "
+            "set_config('lakespace.security_context_version','1',false), "
+            "set_config('lakespace.principal_type','USER',false)"
         )
         for table in TABLES:
             for statement in (

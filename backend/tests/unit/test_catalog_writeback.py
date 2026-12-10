@@ -17,7 +17,7 @@ from app.modules.catalog.sources.writes import (
 CATALOG = {"name": "pg_shop", "kind": "foreign", "dropped_at": None,
            "properties": {"lakespace.connection": "shop_pg"}}
 CONNECTION = {"name": "shop_pg", "connector_type": "postgres", "host": "db", "port": 5432,
-              "database_name": "shop", "options": {}, "secret_ref": "nova://shop_pg"}
+              "database_name": "shop", "options": {}, "secret_ref": "lakespace://shop_pg"}
 
 
 class Recorder:

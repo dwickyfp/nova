@@ -79,7 +79,7 @@ async def test_upsert_drops_credential_properties(recording_db):
             "name": "lake",
             "kind": "external",
             "catalog_type": "iceberg",
-            "source": "nova",
+            "source": "lakespace",
             "properties": {
                 "aws.s3.secret_key": "LEAK_SECRET",
                 "hive.metastore.password": "LEAK_PW",
@@ -857,7 +857,7 @@ async def test_listing_merges_store_rows_into_visible_catalogs(memory_repo, lake
                 "kind": "external",
                 "catalog_type": "iceberg",
                 "managed": True,
-                "source": "nova",
+                "source": "lakespace",
                 "status": "ok",
             },
             {"name": "hidden", "kind": "external", "catalog_type": "hive"},
@@ -865,7 +865,7 @@ async def test_listing_merges_store_rows_into_visible_catalogs(memory_repo, lake
     )
     listing = await catalog_service(repo).list_catalogs(ANALYST)
     assert [(c.name, c.managed, c.source, c.databases) for c in listing.catalogs] == [
-        ("lake", True, "nova", ["sales"])
+        ("lake", True, "lakespace", ["sales"])
     ]
 
 

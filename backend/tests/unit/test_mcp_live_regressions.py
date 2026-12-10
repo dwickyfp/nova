@@ -138,7 +138,7 @@ async def test_rediscovery_keeps_disabled_switch_and_disables_removed_tools(monk
         for c in upsert.await_args_list
     }
     assert enabled == {"fx_convert": False, "get_store_targets": True}
-    disable.assert_awaited_once_with("tool-2", owner_name="__nova__", enabled=False)
+    disable.assert_awaited_once_with("tool-2", owner_name="__lakespace__", enabled=False)
 
 
 def test_fixture_skill_packages_parse_as_the_upload_route_does():

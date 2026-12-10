@@ -44,7 +44,7 @@ PASSWORD = "Pg-s3cr3t\\'pw"
 @pytest.mark.parametrize(
     "ref",
     [
-        "nova://pg_sales",
+        "lakespace://pg_sales",
         "aws://nova/pg_sales",
         "arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/pg-AbCdEf",
     ],
@@ -54,7 +54,7 @@ def test_secret_references_are_accepted(ref):
 
 
 @pytest.mark.parametrize(
-    "ref", ["admin:hunter2", "hunter2", "nova://bad name", "vault://x", "aws://", ""]
+    "ref", ["admin:hunter2", "hunter2", "lakespace://bad name", "vault://x", "aws://", ""]
 )
 def test_values_that_are_not_references_are_refused(ref):
     with pytest.raises(CatalogError):
@@ -205,11 +205,11 @@ async def test_managed_connection_never_shows_endpoint_reference_or_credentials(
     summary = await _managed(svc)
     assert summary is not None
     payload = summary.model_dump_json()
-    for hidden in ("pg:5432", "5432", "nova://", "reader", "s3cr3t", "endpoint"):
+    for hidden in ("pg:5432", "5432", "lakespace://", "reader", "s3cr3t", "endpoint"):
         assert hidden not in payload
     assert summary.credential_source == "managed" and summary.has_credentials
     stored = svc.repo.rows["pg_shop"]
-    assert stored["secret_ref"] == "nova://pg_shop"
+    assert stored["secret_ref"] == "lakespace://pg_shop"
     assert "s3cr3t" not in json.dumps(stored, default=str)
     assert all("s3cr3t" not in json.dumps(a, default=str) for a in audits)
     assert audits[-1]["action"] == "CREATE_CONNECTION" and audits[-1]["status"] == "SUCCESS"
@@ -221,7 +221,7 @@ async def test_create_needs_exactly_one_credential_source(audits):
         {"secret_ref": None},
         {"secret_ref": "aws://x", "username": "u", "password": "p"},
         {"secret_ref": None, "username": "u"},
-        {"secret_ref": "nova://someone_else"},
+        {"secret_ref": "lakespace://someone_else"},
     ):
         with pytest.raises(CatalogError):
             await svc.create(name="pg", connector_type="postgres", endpoint="pg/shop",
@@ -268,7 +268,7 @@ async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connect
 async def test_foreign_catalog_needs_entered_credentials(audits, engine):
     svc = _service()
     await svc.create(name="pg_shop", connector_type="postgres", endpoint="pg/shop",
-                     secret_ref="nova://pg_shop", user=ADMIN)
+                     secret_ref="lakespace://pg_shop", user=ADMIN)
     summary = await svc.describe("pg_shop", ADMIN)
     assert summary is not None and not summary.has_credentials
     with pytest.raises(CatalogError, match="credentials have not been configured"):
@@ -373,7 +373,7 @@ def test_rest_create_takes_write_only_credentials_and_returns_no_secret(client, 
     )
     assert response.status_code == 201, response.text
     body = response.text
-    for hidden in ("s3cr3t", "reader", "pg:5432", "nova://", "endpoint"):
+    for hidden in ("s3cr3t", "reader", "pg:5432", "lakespace://", "endpoint"):
         assert hidden not in body
     listed = client.get("/api/v1/catalog/connections").json()
     assert listed["count"] == 1 and listed["connections"][0]["credential_source"] == "managed"

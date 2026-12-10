@@ -1332,7 +1332,7 @@ async def test_personal_namespace_cannot_be_forged_or_used_without_bound_roles(v
                 ("reader", document.dashboard_id),
             )
     async with viz.transaction() as (_, connection):
-        await connection.execute("SELECT set_config('nova.workspace_roles','',true)")
+        await connection.execute("SELECT set_config('lakespace.workspace_roles','',true)")
         cursor = await connection.execute("SELECT resource_id FROM lakespace_meta.viz_resources")
         assert await cursor.fetchall() == []
     with pytest.raises(MetadataPermissionDenied):
@@ -2066,7 +2066,7 @@ async def test_query_semantic_metadata_is_published_scoped_and_read_only(viz):
         assert (await repo.get_version(identity, 1))["status"] == "DEPRECATED"
         assert (await repo.get_version(identity, 2))["status"] == "ACTIVE"
         await connection.execute("SELECT "
-                                 "set_config('nova.service_identity','lakespace_meta_web',true)")
+                                 "set_config('lakespace.service_identity','lakespace_meta_web',true)")
         cursor = await connection.execute("SELECT id FROM lakespace_meta.config_semantic_views")
         rows = await cursor.fetchall()
         assert rows == []

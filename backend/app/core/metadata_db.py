@@ -341,13 +341,13 @@ class MetadataDatabase:
                 if not await logging_is_private(conn):
                     raise MetadataSchemaMismatch()
                 await conn.execute(
-                    "SELECT set_config('nova.principal', %s, true), "
-                    "set_config('nova.active_role', %s, true), "
-                    "set_config('nova.security_context_version', %s, true), "
-                    "set_config('nova.principal_type', %s, true), "
-                    "set_config('nova.session_id', %s, true), "
-                    "set_config('nova.request_id', %s, true), "
-                    "set_config('nova.service_identity', current_user, true), "
+                    "SELECT set_config('lakespace.principal', %s, true), "
+                    "set_config('lakespace.active_role', %s, true), "
+                    "set_config('lakespace.security_context_version', %s, true), "
+                    "set_config('lakespace.principal_type', %s, true), "
+                    "set_config('lakespace.session_id', %s, true), "
+                    "set_config('lakespace.request_id', %s, true), "
+                    "set_config('lakespace.service_identity', current_user, true), "
                     "set_config('synchronous_commit', 'on', true), "
                     "set_config('TimeZone', 'UTC', true), "
                     "set_config('statement_timeout', %s, true), "

@@ -180,7 +180,7 @@ async def test_a_hash_is_write_only_and_a_user_sees_only_themself(store):
         cursor = await conn.execute("SELECT user_name FROM lakespace_meta.lakespace_users")
         assert await cursor.fetchall() == []
     # Someone else's sign-in actor name does not open the credential function.
-    impostor = SecurityContext("nova-sign-in", "NOVA_WORKER")
+    impostor = SecurityContext("lakespace-sign-in", "LAKESPACE_WORKER")
     with pytest.raises(MetadataPermissionDenied):
         async with store.transaction(impostor) as (users, _):
             await users.credential("bob")
@@ -232,7 +232,7 @@ async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
         "WHERE event_type='authentication' ORDER BY event_time")
     assert [row["error_message"] for row in rows] == (
         ["refused"] * 9 + ["locked", "refused", "unknown"])
-    assert {row["user_name"] for row in rows} == {"nova-sign-in"}
+    assert {row["user_name"] for row in rows} == {"lakespace-sign-in"}
     async with store.transaction(ADMIN) as (users, _):
         state = await users.user("alice")
         assert state["locked"] and state["failed_sign_ins"] == 10
@@ -515,7 +515,7 @@ async def test_the_proxy_login_signs_in_with_the_same_lockout_and_audit(store):
     assert [row["error_message"] for row in rows] == (
         [None] + ["refused"] * 9 + ["locked", "refused"])
     assert {(row["writer_role"], row["user_name"]) for row in rows} == {
-        ("lakespace_meta_proxy", "nova-sign-in")}
+        ("lakespace_meta_proxy", "lakespace-sign-in")}
     bookkeeping = await store.inspect(
         "SELECT DISTINCT writer_role FROM lakespace_meta.audit_log "
         "WHERE event_type='metadata' AND action='SIGN_IN_STATE'")

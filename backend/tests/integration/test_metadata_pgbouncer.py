@@ -156,10 +156,10 @@ async def test_transaction_pooling_reuses_one_backend_without_actor_leakage(pool
             async with database.transaction(actor, read_only=True) as conn:
                 cursor = await conn.execute(
                     "SELECT pg_backend_pid() AS pid, "
-                    "current_setting('nova.principal') AS principal, "
-                    "current_setting('nova.active_role') AS role, "
-                    "current_setting('nova.security_context_version') AS version, "
-                    "current_setting('nova.session_id') AS session_id, "
+                    "current_setting('lakespace.principal') AS principal, "
+                    "current_setting('lakespace.active_role') AS role, "
+                    "current_setting('lakespace.security_context_version') AS version, "
+                    "current_setting('lakespace.session_id') AS session_id, "
                     "(SELECT count(*) FROM lakespace_meta.test_owned_rows) AS visible"
                 )
                 row = await cursor.fetchone()
@@ -173,8 +173,8 @@ async def test_transaction_pooling_reuses_one_backend_without_actor_leakage(pool
         assert len(set(await asyncio.gather(*(inspect(i) for i in range(12))))) == 1
         async with await psycopg.AsyncConnection.connect(pooler.dsn, autocommit=True) as unscoped:
             cursor = await unscoped.execute(
-                "SELECT current_setting('nova.principal',true), "
-                "current_setting('nova.session_id',true), "
+                "SELECT current_setting('lakespace.principal',true), "
+                "current_setting('lakespace.session_id',true), "
                 "(SELECT count(*) FROM lakespace_meta.test_owned_rows)"
             )
             principal, session_id, visible = await cursor.fetchone()
@@ -199,7 +199,9 @@ async def test_transaction_deadlines_survive_ignored_startup_options(pooler, met
                 async with database.transaction(SecurityContext("alice", "analyst")):
                     pytest.fail("A transaction passed an exclusive deployment lock")
         async with database.transaction(SecurityContext("bob", "finance")) as conn:
-            cursor = await conn.execute("SELECT current_setting('nova.principal') AS principal")
+            cursor = await conn.execute(
+                "SELECT current_setting('lakespace.principal') AS principal"
+            )
             assert (await cursor.fetchone())["principal"] == "bob"
     finally:
         await database.close()
@@ -255,9 +257,9 @@ async def test_cancel_rolls_back_before_a_different_actor_reuses_the_backend(poo
         assert await cursor.fetchone() == (0,)
         async with database.transaction(SecurityContext("bob", "finance")) as conn:
             cursor = await conn.execute(
-                "SELECT current_setting('nova.principal') AS principal, "
-                "current_setting('nova.active_role') AS role, "
-                "current_setting('nova.session_id') AS session_id"
+                "SELECT current_setting('lakespace.principal') AS principal, "
+                "current_setting('lakespace.active_role') AS role, "
+                "current_setting('lakespace.session_id') AS session_id"
             )
             assert await cursor.fetchone() == {
                 "principal": "bob", "role": "finance", "session_id": "",

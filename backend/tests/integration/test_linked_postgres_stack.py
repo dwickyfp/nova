@@ -149,7 +149,7 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
         monkeypatch.setattr(selection, "_ENGINE", engine)
         await run(
             f"CREATE CONNECTION {name} TYPE = POSTGRES ENDPOINT = '{endpoint}' SECRET = "
-            f"'nova://{name}'"
+            f"'lakespace://{name}'"
         )
         cleanup.push_async_callback(run, f"DROP CONNECTION {name}")
         await run(f"CREATE DATABASE {linked} FROM CONNECTION {name}")
@@ -163,7 +163,7 @@ async def test_linked_postgres_read_and_credential_refusals(catalogs, tmp_path, 
                     host="localhost",
                     port=port,
                     database_name=source,
-                    secret_ref=f"nova://{name}",
+                    secret_ref=f"lakespace://{name}",
                 )
             )
             await repo.put_credentials(name, login, password, binding=binding)

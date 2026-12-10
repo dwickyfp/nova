@@ -27,7 +27,7 @@ from tests.integration.test_metadata_workspaces import session
 
 pytestmark = pytest.mark.metadata_pg
 
-WORKER = SecurityContext(principal="nova-pipes", active_role="NOVA_WORKER",
+WORKER = SecurityContext(principal="lakespace-pipes", active_role="LAKESPACE_WORKER",
                          principal_type="SERVICE")
 
 

@@ -41,7 +41,7 @@ type PartBase = {
 
 export type ReasoningPart = PartBase & {
   type: "reasoning";
-  /** `nova` = LakeSpace's own phase label; `model` = provider reasoning summary; `narration` = the model's words before a tool. */
+  /** `lakespace` = LakeSpace's own phase label; `model` = provider reasoning summary; `narration` = the model's words before a tool. */
   source: ReasoningSource;
   phase?: ThinkingPhase;
   text: string;

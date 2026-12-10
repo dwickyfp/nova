@@ -176,10 +176,10 @@ class CatalogMetadataRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Catalog metadata requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version)),
         )
@@ -198,15 +198,15 @@ class CatalogMetadataRepository:
     async def _fence(self, catalog: str, generation: int | None) -> None:
         """Name the sync generation that the next inventory writes belong to."""
         await self.connection.execute(
-            "SELECT set_config('nova.catalog_sync_catalog',%s,true),"
-            "set_config('nova.catalog_sync_generation',%s,true)",
+            "SELECT set_config('lakespace.catalog_sync_catalog',%s,true),"
+            "set_config('lakespace.catalog_sync_generation',%s,true)",
             (catalog, "" if generation is None else str(_generation(generation))),
         )
 
     async def _unfence(self) -> None:
         await self.connection.execute(
-            "SELECT set_config('nova.catalog_sync_catalog','',true),"
-            "set_config('nova.catalog_sync_generation','',true)",
+            "SELECT set_config('lakespace.catalog_sync_catalog','',true),"
+            "set_config('lakespace.catalog_sync_generation','',true)",
         )
 
     # ── Catalogs ──────────────────────────────────────────────────────────
@@ -665,7 +665,7 @@ class CatalogMetadataRepository:
             "AND lower(c.host)=r.bound_host AND r.bound_host=%s "
             "AND c.port=r.bound_port AND r.bound_port=%s "
             "AND c.database_name=r.bound_database AND r.bound_database=%s",
-            (name, f"nova://{name}", binding.connection_id, binding.endpoint_revision,
+            (name, f"lakespace://{name}", binding.connection_id, binding.endpoint_revision,
              binding.host, binding.port, binding.database),
         )
         if not row:

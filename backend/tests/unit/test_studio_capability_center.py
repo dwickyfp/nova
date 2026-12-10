@@ -212,7 +212,7 @@ async def test_unadmitted_preference_keys_fail_with_a_plain_reason(monkeypatch):
 
 async def test_blocked_connectors_and_tools_stay_out_of_the_turn(monkeypatch):
     server = {"server_id": "drive", "name": "Drive", "is_active": True, "transport": "http",
-              "owner_name": "__nova__"}
+              "owner_name": "__lakespace__"}
     tools = [
         {"tool_id": "t1", "name": "read_file", "source": "mcp:drive", "is_enabled": True},
         {"tool_id": "t2", "name": "delete_file", "source": "mcp:drive", "is_enabled": True},

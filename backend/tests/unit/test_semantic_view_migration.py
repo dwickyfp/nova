@@ -173,15 +173,15 @@ async def test_migration_preserves_private_identity_vqr_and_is_idempotent(monkey
     assert migration["source_file_id"] == "source-file-id"
     # The store makes a new view its creator's draft: the import runs as the
     # migration service and records the legacy owner and times in the report.
-    assert view["owner_name"] == "nova-service:semantic-migration"
+    assert view["owner_name"] == "lakespace-service:semantic-migration"
     assert migration["legacy_owner"] == "owner"
     assert migration["legacy_created_at"] == LEGACY_TIME.isoformat()
-    assert store.actors[0] == ("nova-service:semantic-migration", "SERVICE", True)
+    assert store.actors[0] == ("lakespace-service:semantic-migration", "SERVICE", True)
     assert {actor[:2] for actor in store.actors} == {
-        ("nova-service:semantic-migration", "SERVICE")
+        ("lakespace-service:semantic-migration", "SERVICE")
     }
     audit.assert_awaited_once()
-    assert audit.await_args.kwargs["user_name"] == "nova-service:semantic-migration"
+    assert audit.await_args.kwargs["user_name"] == "lakespace-service:semantic-migration"
 
     second = await migrate_legacy_semantic_models()
     assert second["imported"] == 0
@@ -320,6 +320,6 @@ async def test_native_import_defers_verified_models_before_any_write(monkeypatch
         {"model_id": "legacy-model-id", "owner": "owner"},
     ]
     assert report["imported"] == 0 and not store.views and not store.versions
-    assert store.actors == [("nova-service:semantic-migration", "SERVICE", True)]
+    assert store.actors == [("lakespace-service:semantic-migration", "SERVICE", True)]
     assert (store.models, store.verified) == (models, queries)
     audit.assert_not_awaited()

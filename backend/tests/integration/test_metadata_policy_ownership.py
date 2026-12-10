@@ -32,7 +32,9 @@ pytestmark = pytest.mark.metadata_pg
 EARLIER = "nova_"  # rebrand-r8f: keep
 
 VERSION = len(load_migrations())
-OWNERSHIP = SecurityContext("nova-object-ownership", "NOVA_WORKER", principal_type="SERVICE")
+OWNERSHIP = SecurityContext(
+    "lakespace-object-ownership", "LAKESPACE_WORKER", principal_type="SERVICE"
+)
 ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
 
 
@@ -125,7 +127,7 @@ async def test_ownership_is_granted_once_and_audited(store):
     [event] = await store.events(table)
     assert event["action"] == "OWNERSHIP_GRANTED"
     assert (event["user_name"], event["writer_role"]) == (
-        "nova-object-ownership", "lakespace_meta_engine")
+        "lakespace-object-ownership", "lakespace_meta_engine")
     assert event["metadata_key"] == {
         "object_id": str(table), "owner_role": "builder", "source": "create",
         "previous_owner": None}
@@ -150,7 +152,7 @@ async def test_only_the_ownership_service_on_the_engine_login_may_act(store):
     table = uuid4()
     others = [
         person("alice", "ACCOUNTADMIN"),
-        SecurityContext("nova-sign-in", "NOVA_WORKER", principal_type="SERVICE"),
+        SecurityContext("lakespace-sign-in", "LAKESPACE_WORKER", principal_type="SERVICE"),
     ]
     for actor in others:
         with pytest.raises(MetadataPermissionDenied):

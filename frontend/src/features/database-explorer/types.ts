@@ -39,7 +39,7 @@ export type CatalogInfo = {
   databases: string[]
   /** Created through LakeSpace; only these can be dropped from the UI. */
   managed?: boolean
-  /** Who first recorded it in the LakeSpace Catalog: `nova` or `engine`. */
+  /** Who first recorded it in the LakeSpace Catalog: `lakespace` or `engine`. */
   source?: string | null
   /** Outcome of the last metadata sync: `ok` or `error`. */
   sync_status?: string | null

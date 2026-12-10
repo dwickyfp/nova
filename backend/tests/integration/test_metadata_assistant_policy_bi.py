@@ -631,12 +631,12 @@ async def test_workload_privileges(meta, workload):
 
 async def test_unbound_actor_is_refused(meta):
     async with meta.transaction() as (_, conn):
-        await conn.execute("SELECT set_config('nova.service_identity','someone-else',true)")
+        await conn.execute("SELECT set_config('lakespace.service_identity','someone-else',true)")
         cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_i18n_messages")
         assert (await cursor.fetchone())["n"] == 0
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction() as (repo, conn):
-            await conn.execute("SELECT set_config('nova.principal','bob',true)")
+            await conn.execute("SELECT set_config('lakespace.principal','bob',true)")
             await repo.list_threads()
 
 

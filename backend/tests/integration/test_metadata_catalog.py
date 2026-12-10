@@ -77,7 +77,7 @@ async def catalogs(environment, monkeypatch):  # noqa: F811
 
 def catalog(**changes):
     return {"name": "lake", "kind": "external", "catalog_type": "iceberg", "managed": True,
-            "source": "nova", "metastore_uri": "thrift://hms:9083",
+            "source": "lakespace", "metastore_uri": "thrift://hms:9083",
             "properties": {"region": "us-east-1"}, **changes}
 
 
@@ -336,7 +336,7 @@ async def test_securables_keep_their_identity_and_tombstones(catalogs):
 def connection(**changes):
     return {"name": "pg_sales", "connector_type": "postgres", "host": "db.internal",
             "port": 5432, "database_name": "sales", "options": {"sslmode": "require"},
-            "secret_ref": "nova://pg_sales", **changes}
+            "secret_ref": "lakespace://pg_sales", **changes}
 
 
 async def test_credentials_are_ciphertext_and_never_disclosed(catalogs):
@@ -423,7 +423,7 @@ async def test_connection_changes_and_deletion(catalogs):
 
     results = await asyncio.gather(edit("a.internal"), edit("b.internal"), return_exceptions=True)
     assert sum(isinstance(r, MetadataConflict) for r in results) == 1
-    for bad in ({"secret_ref": "user:password"}, {"secret_ref": "nova://other"},
+    for bad in ({"secret_ref": "user:password"}, {"secret_ref": "lakespace://other"},
                 {"port": 70000}, {"options": {"password": "x"}}):
         with pytest.raises(MetadataIntegrityViolation):
             async with catalogs.transaction() as (repo, _):

@@ -8,6 +8,7 @@ from uuid import UUID
 from app.core.metadata_schema import metadata_database
 from app.modules.access_control.security_context import SecurityContext
 
+from . import legacy_connections
 from .sources.base import Endpoint
 
 
@@ -61,7 +62,7 @@ async def gateway_binding(
         raise CatalogError("The gateway could not verify the PostgreSQL connection")
     try:
         props = {row[0]: row[1] for row in result.rows}
-        if props["type"] != "POSTGRES" or props["secret"] != f"nova://{name}":
+        if props["type"] != "POSTGRES" or legacy_connections.managed_name(props["secret"]) != name:
             raise ValueError
         endpoint = parse_endpoint("postgres", props["endpoint"])
         bound = PostgresBinding.for_endpoint(

@@ -43,12 +43,12 @@ class StageMetadataService:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Stage access requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.principal_type',true)=%s "
-            "AND current_setting('nova.session_id',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.principal_type',true)=%s "
+            "AND current_setting('lakespace.session_id',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version), self.actor.principal_type,
              self.actor.session_id or ""),
@@ -63,9 +63,9 @@ class StageMetadataService:
         if action not in {"read", "write", "delete"}:
             raise ValueError("Unknown stage action")
         cursor = await self.connection.execute(
-            "SELECT coalesce(nullif(current_setting('nova.stage_database',true),''),"
-            "nullif(current_setting('nova.stage_schema',true),''),"
-            "nullif(current_setting('nova.stage_action',true),'')) AS active"
+            "SELECT coalesce(nullif(current_setting('lakespace.stage_database',true),''),"
+            "nullif(current_setting('lakespace.stage_schema',true),''),"
+            "nullif(current_setting('lakespace.stage_action',true),'')) AS active"
         )
         row = await cursor.fetchone()
         if row and row["active"] is not None:
@@ -79,14 +79,14 @@ class StageMetadataService:
         # It prevents a caught error from leaving the next command authorized.
         async with self.connection.transaction():
             await self.connection.execute(
-                "SELECT set_config('nova.stage_database',%s,true),"
-                "set_config('nova.stage_schema',%s,true),set_config('nova.stage_action',%s,true)",
+                "SELECT set_config('lakespace.stage_database',%s,true),"
+                "set_config('lakespace.stage_schema',%s,true),set_config('lakespace.stage_action',%s,true)",
                 (identity["database_name"], identity["schema_name"], action),
             )
             yield
             await self.connection.execute(
-                "SELECT set_config('nova.stage_database','',true),"
-                "set_config('nova.stage_schema','',true),set_config('nova.stage_action','',true)"
+                "SELECT set_config('lakespace.stage_database','',true),"
+                "set_config('lakespace.stage_schema','',true),set_config('lakespace.stage_action','',true)"
             )
 
     async def identities(
@@ -139,7 +139,7 @@ class StageMetadataService:
             except ValueError:
                 raise StageRegistrationError("Storage connection is not configured") from None
             identity = str(uuid4())
-            values["base_prefix"] = prefix or f"nova/stages/{identity}"
+            values["base_prefix"] = prefix or f"lakespace/stages/{identity}"
             return await self.repository.create(
                 identity, values, namespace_kind="MAPPED" if prefix else "MANAGED",
             )

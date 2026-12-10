@@ -14,9 +14,9 @@ from app.modules.task_orchestration import delegation
 
 
 @pytest.mark.parametrize(
-    "username", ["root", "nova_admin", "NOVA_ADMIN", "nova_task_worker", "a b", ""]
+    "username", ["root", "nova_admin", "NOVA_ADMIN", "lakespace_task_worker", "a b", ""]
 )
 def test_privileged_and_malformed_principals_are_never_delegated(username, monkeypatch):
-    monkeypatch.setattr(settings, "WORKER_IMPERSONATION_USER", "nova_task_worker")
+    monkeypatch.setattr(settings, "WORKER_IMPERSONATION_USER", "lakespace_task_worker")
     with pytest.raises(delegation.DelegationError):
         delegation.check_principal(username)

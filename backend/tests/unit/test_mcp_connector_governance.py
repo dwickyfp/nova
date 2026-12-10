@@ -35,14 +35,14 @@ from app.modules.assistant.tools import ToolInvocation
 SECRET = "Bearer s3cr3t-fixture-token-value"
 NOW = datetime.now(UTC)
 SERVER = {
-    "server_id": "server-1", "owner_name": "__nova__", "name": "Targets",
+    "server_id": "server-1", "owner_name": "__lakespace__", "name": "Targets",
     "description": "", "transport": "http", "endpoint": "http://127.0.0.1:8299/mcp",
     "command": None, "args": [], "is_active": True, "last_status": None,
     "auth_header_names": [], "auth_headers_ciphertext": None,
     "created_at": NOW, "updated_at": NOW,
 }
 TOOL = {
-    "tool_id": "tool-1", "owner_name": "__nova__", "name": "get_store_targets",
+    "tool_id": "tool-1", "owner_name": "__lakespace__", "name": "get_store_targets",
     "description": "", "source": "mcp:server-1", "input_schema": {}, "is_enabled": True,
     "annotations": {}, "created_at": NOW, "updated_at": NOW,
 }

@@ -26,7 +26,7 @@ from app.modules.access_control.security_context import SecurityContext, Securit
 
 #: Owner of the platform tool and connector catalog. It is a service principal;
 #: reading the catalog never borrows a person's identity.
-PLATFORM_PRINCIPAL = "__nova__"
+PLATFORM_PRINCIPAL = "__lakespace__"
 PLATFORM_ROLE = "PUBLIC"
 
 

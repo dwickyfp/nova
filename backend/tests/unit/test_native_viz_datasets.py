@@ -1011,7 +1011,7 @@ REFUSED = (LakeSpaceException, HTTPException)
     # A service or metadata login name with no LakeSpace sign-in session.
     {
         "username": "lakespace_meta_web", "session_id": "lakespace_meta_web",
-        "active_role": "NOVA_SERVICE",
+        "active_role": "LAKESPACE_SERVICE",
     },
     {"username": "root", "session_id": "root-login", "active_role": "ACCOUNTADMIN"},
     # A forged scheduled-task session with no impersonated engine connection.

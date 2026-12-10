@@ -107,7 +107,7 @@ def _observe_sql_execution(
                 elapsed = (time.perf_counter() - started) * 1000
                 if parent is None:
                     if result is not None:
-                        result.nova_execution_id = identity.id
+                        result.lakespace_execution_id = identity.id
                         result.engine_query_ids = list(identity.query_ids)
                         result.total_ms = elapsed
                         if identity.engine_roundtrip_ms:

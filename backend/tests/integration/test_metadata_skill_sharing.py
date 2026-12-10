@@ -68,7 +68,9 @@ async def test_a_reader_cannot_change_the_sharing(agents):  # noqa: F811
             await repo.set_skill_roles(skill["skill_id"], "colleague", ["VIEWER"])
     # The guard's setting does not open the skill to anyone directly.
     async with agents.transaction(name="colleague", active="ANALYST", read_only=True) as (_, conn):
-        await conn.execute("SELECT set_config('nova.skill_share',%s,true)", (skill["skill_id"],))
+        await conn.execute(
+            "SELECT set_config('lakespace.skill_share',%s,true)", (skill["skill_id"],)
+        )
         cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_agent_skills")
         assert (await cursor.fetchall()) == [{"n": 0}]
     rows = await agents.admin("SELECT role_name FROM lakespace_meta.config_skill_roles")

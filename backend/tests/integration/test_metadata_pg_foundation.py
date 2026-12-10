@@ -110,10 +110,10 @@ async def metadata():
                 ALTER TABLE lakespace_meta.test_owned_rows ENABLE ROW LEVEL SECURITY;
                 ALTER TABLE lakespace_meta.test_owned_rows FORCE ROW LEVEL SECURITY;
                 CREATE POLICY actor_scope ON lakespace_meta.test_owned_rows
-                    USING (owner_name = current_setting('nova.principal', true)
-                           AND active_role = current_setting('nova.active_role', true))
-                    WITH CHECK (owner_name = current_setting('nova.principal', true)
-                                AND active_role = current_setting('nova.active_role', true));
+                    USING (owner_name = current_setting('lakespace.principal', true)
+                           AND active_role = current_setting('lakespace.active_role', true))
+                    WITH CHECK (owner_name = current_setting('lakespace.principal', true)
+                                AND active_role = current_setting('lakespace.active_role', true));
             """)
             await admin.execute(
                 "INSERT INTO lakespace_meta.deployment_state VALUES (true, %s, %s, false)",
@@ -190,7 +190,7 @@ async def test_actor_context_is_transaction_local_and_rls_is_fail_closed(metadat
             assert (await cursor.fetchone())["TimeZone"] == "UTC"
     async with db._pool.connection() as reused:
         cursor = await reused.execute(
-            "SELECT current_setting('nova.principal', true) AS principal, "
+            "SELECT current_setting('lakespace.principal', true) AS principal, "
             "(SELECT count(*) FROM lakespace_meta.test_owned_rows) AS visible"
         )
         clean = await cursor.fetchone()
@@ -430,12 +430,14 @@ async def test_read_only_transaction_cannot_mutate_and_resets_context(metadata):
     await insert(db)
     with pytest.raises(MetadataReadOnlyMaintenance):
         async with db.transaction(actor(), read_only=True, request_id="qa-read") as conn:
-            cursor = await conn.execute("SELECT current_setting('nova.request_id') AS request_id")
+            cursor = await conn.execute(
+                "SELECT current_setting('lakespace.request_id') AS request_id"
+            )
             assert (await cursor.fetchone())["request_id"] == "qa-read"
             await conn.execute("DELETE FROM lakespace_meta.test_owned_rows")
     async with db.transaction(actor()) as conn:
         cursor = await conn.execute(
-            "SELECT current_setting('nova.request_id') AS request_id, "
+            "SELECT current_setting('lakespace.request_id') AS request_id, "
             "current_setting('synchronous_commit') AS synchronous_commit"
         )
         assert await cursor.fetchone() == {"request_id": "", "synchronous_commit": "on"}
@@ -614,8 +616,8 @@ async def test_login_context_is_replaced_and_cleared_on_one_reused_backend(metad
             async with database.transaction(identity, read_only=True) as conn:
                 cursor = await conn.execute(
                     "SELECT pg_backend_pid() AS pid, "
-                    "current_setting('nova.session_id') AS session_id, "
-                    "current_setting('nova.principal_type') AS principal_type"
+                    "current_setting('lakespace.session_id') AS session_id, "
+                    "current_setting('lakespace.principal_type') AS principal_type"
                 )
                 row = await cursor.fetchone()
                 pids.add(row["pid"])
@@ -623,7 +625,7 @@ async def test_login_context_is_replaced_and_cleared_on_one_reused_backend(metad
                 assert row["principal_type"] == identity.principal_type
             async with database._pool.connection() as unscoped:
                 cursor = await unscoped.execute(
-                    "SELECT current_setting('nova.session_id',true) AS session_id"
+                    "SELECT current_setting('lakespace.session_id',true) AS session_id"
                 )
                 assert not (await cursor.fetchone())["session_id"]
         assert len(pids) == 1

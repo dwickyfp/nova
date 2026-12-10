@@ -8,7 +8,7 @@ export type CatalogSummary = {
   catalog_type: string
   /** Created through LakeSpace (only these can be dropped from the UI). */
   managed: boolean
-  /** Who first recorded it: `nova`, or `engine` for one made in SQL. */
+  /** Who first recorded it: `lakespace`, or `engine` for one made in SQL. */
   source: string
   comment: string | null
   status: string | null

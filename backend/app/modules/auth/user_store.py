@@ -35,7 +35,7 @@ from app.sql_frontend.engine.lakespace import LakeSpaceSession, open_lakespace_s
 
 #: The SERVICE actor sign-in reads credentials as. Row security lets it call
 #: the two sign-in functions and nothing else.
-SIGN_IN_ACTOR = SecurityContext("nova-sign-in", "NOVA_WORKER", principal_type="SERVICE")
+SIGN_IN_ACTOR = SecurityContext("lakespace-sign-in", "LAKESPACE_WORKER", principal_type="SERVICE")
 
 Connection = psycopg.AsyncConnection[dict[str, Any]]
 Outcome = Literal["signed_in", "refused", "locked", "stale", "unknown"]
@@ -166,10 +166,10 @@ class LakeSpaceUserRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("The user store requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.principal_type',true)=%s AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.principal_type',true)=%s AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version), self.actor.principal_type),
         )

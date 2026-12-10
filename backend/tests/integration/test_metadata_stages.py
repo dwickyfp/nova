@@ -117,16 +117,17 @@ async def audit(stages):
 
 async def raw_scope(connection, *, action="delete", database="sales", schema="public"):
     await connection.execute(
-        "SELECT set_config('nova.stage_database',%s,true),set_config('nova.stage_schema',%s,true),"
-        "set_config('nova.stage_action',%s,true)", (database, schema, action),
+        "SELECT set_config('lakespace.stage_database',%s,true),"
+        "set_config('lakespace.stage_schema',%s,true),"
+        "set_config('lakespace.stage_action',%s,true)", (database, schema, action),
     )
 
 
 async def assert_scope_empty(connection):
     cursor = await connection.execute(
-        "SELECT current_setting('nova.stage_database',true) AS db,"
-        "current_setting('nova.stage_schema',true) AS schema,"
-        "current_setting('nova.stage_action',true) AS action"
+        "SELECT current_setting('lakespace.stage_database',true) AS db,"
+        "current_setting('lakespace.stage_schema',true) AS schema,"
+        "current_setting('lakespace.stage_action',true) AS action"
     )
     assert not any((await cursor.fetchone()).values())
     assert await StageRepository(connection).in_scope() == []
@@ -134,7 +135,7 @@ async def assert_scope_empty(connection):
 
 async def test_managed_identity_cross_user_schema_access_and_atomic_audit(stages):
     row = await create(stages)
-    assert row["base_prefix"] == f"nova/stages/{row['id']}"
+    assert row["base_prefix"] == f"lakespace/stages/{row['id']}"
     assert row["metadata_revision"] == 1 and row["namespace_kind"] == "MANAGED"
     assert row["created_by"] == ALICE.principal and row["created_at"].tzinfo is UTC
     for actor in (ALICE, BOB):
@@ -170,11 +171,11 @@ async def test_non_consumers_have_neither_payload_nor_discovery_access(stages, r
         stages.environment.role_config(role).dsn, autocommit=True,
     ) as connection:
         await connection.execute(
-            "SELECT set_config('nova.principal','stage-admin',false),"
-            "set_config('nova.active_role','ACCOUNTADMIN',false),"
-            "set_config('nova.security_context_version','1',false),"
-            "set_config('nova.principal_type','USER',false),"
-            "set_config('nova.service_identity',current_user,false)"
+            "SELECT set_config('lakespace.principal','stage-admin',false),"
+            "set_config('lakespace.active_role','ACCOUNTADMIN',false),"
+            "set_config('lakespace.security_context_version','1',false),"
+            "set_config('lakespace.principal_type','USER',false),"
+            "set_config('lakespace.service_identity',current_user,false)"
         )
         for statement in (
             "SELECT * FROM lakespace_meta.discover_stages(NULL,NULL,NULL,NULL)",
@@ -192,12 +193,12 @@ async def test_maintenance_sees_no_stage_without_a_stage_search_source(stages):
         stages.environment.role_config("lakespace_meta_maintenance").dsn, autocommit=True,
     ) as connection:
         await connection.execute(
-            "SELECT set_config('nova.principal','stage-admin',false),"
-            "set_config('nova.active_role','ACCOUNTADMIN',false),"
-            "set_config('nova.security_context_version','1',false),"
-            "set_config('nova.principal_type','USER',false),"
-            "set_config('nova.stage_action','read',false),"
-            "set_config('nova.service_identity',current_user,false)"
+            "SELECT set_config('lakespace.principal','stage-admin',false),"
+            "set_config('lakespace.active_role','ACCOUNTADMIN',false),"
+            "set_config('lakespace.security_context_version','1',false),"
+            "set_config('lakespace.principal_type','USER',false),"
+            "set_config('lakespace.stage_action','read',false),"
+            "set_config('lakespace.service_identity',current_user,false)"
         )
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             await connection.execute("SELECT * FROM "
@@ -294,7 +295,7 @@ async def test_scope_action_checks_cover_read_write_delete_and_creation(stages):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             async with connection.transaction():
                 await StageRepository(connection).create(
-                    identity, definition(base_prefix=f"nova/stages/{identity}").model_dump(),
+                    identity, definition(base_prefix=f"lakespace/stages/{identity}").model_dump(),
                     namespace_kind="MANAGED",
                 )
 
@@ -407,7 +408,8 @@ async def test_runtime_cannot_repoint_reassign_or_physically_remove(stages, stat
 ])
 async def test_direct_sql_cannot_bypass_namespace_identity_or_source_byte_width(stages, changes):
     identity = str(uuid4())
-    data = {**definition().model_dump(), "id": identity, "base_prefix": f"nova/stages/{identity}",
+    data = {**definition().model_dump(), "id": identity,
+            "base_prefix": f"lakespace/stages/{identity}",
             "namespace_kind": "MANAGED", **changes}
     with pytest.raises((MetadataIntegrityViolation, MetadataPermissionDenied)):
         async with stages.transaction() as (_, connection):
@@ -537,8 +539,9 @@ async def test_scoped_payload_cannot_cross_database_or_schema(stages):
 
 
 @pytest.mark.parametrize("setting", [
-    "nova.principal", "nova.active_role", "nova.security_context_version", "nova.principal_type",
-    "nova.service_identity", "nova.stage_database", "nova.stage_schema", "nova.stage_action",
+    "lakespace.principal", "lakespace.active_role", "lakespace.security_context_version",
+    "lakespace.principal_type", "lakespace.service_identity", "lakespace.stage_database",
+    "lakespace.stage_schema", "lakespace.stage_action",
 ])
 async def test_rls_requires_every_actor_and_scope_field(stages, setting):
     await create(stages)
@@ -550,8 +553,8 @@ async def test_rls_requires_every_actor_and_scope_field(stages, setting):
 
 
 @pytest.mark.parametrize("setting,value", [
-    ("nova.security_context_version", "8"),
-    ("nova.session_id", "synthetic-changed-login"),
+    ("lakespace.security_context_version", "8"),
+    ("lakespace.session_id", "synthetic-changed-login"),
 ])
 async def test_actor_change_during_policy_call_cannot_use_an_old_decision(
     stages, monkeypatch, setting, value,
