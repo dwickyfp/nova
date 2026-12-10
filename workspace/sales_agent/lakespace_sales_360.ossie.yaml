@@ -44,7 +44,7 @@ ai_context:
 
 datasets:
   - name: sales
-    source: NOVA_SALES.fact_sales
+    source: LAKESPACE_SALES.fact_sales
     description: One row per sold order line; 2.4 million deterministic transactions.
     primary_key: [order_date, sale_id]
     synonyms: [transactions, orders, purchases, penjualan, transaksi]
@@ -157,7 +157,7 @@ datasets:
         synonyms: [returned, retur]
 
   - name: customers
-    source: NOVA_SALES.vw_customer_360
+    source: LAKESPACE_SALES.vw_customer_360
     description: One enriched row per customer with geography and lifetime behavior.
     primary_key: [customer_id]
     synonyms: [buyers, accounts, pelanggan]
@@ -237,7 +237,7 @@ datasets:
         synonyms: [last purchase, recency]
 
   - name: products
-    source: NOVA_SALES.dim_products
+    source: LAKESPACE_SALES.dim_products
     description: Current product catalog and commercial hierarchy.
     primary_key: [product_id]
     synonyms: [items, sku, catalog, produk]
@@ -288,7 +288,7 @@ datasets:
         search_strategy: exact
 
   - name: sales_reps
-    source: NOVA_SALES.dim_sales_reps
+    source: LAKESPACE_SALES.dim_sales_reps
     description: Sales representative, team, territory, and seniority attributes.
     primary_key: [sales_rep_id]
     synonyms: [salespeople, account executives, salesperson, tenaga penjual]
@@ -327,7 +327,7 @@ datasets:
         search_strategy: exact
 
   - name: stores
-    source: NOVA_SALES.dim_stores
+    source: LAKESPACE_SALES.dim_stores
     description: Physical and partner selling locations.
     primary_key: [store_id]
     synonyms: [outlets, branches, toko]
@@ -358,7 +358,7 @@ datasets:
         synonyms: [format, store type]
 
   - name: campaigns
-    source: NOVA_SALES.dim_campaigns
+    source: LAKESPACE_SALES.dim_campaigns
     description: Monthly marketing campaigns and promotional moments.
     primary_key: [campaign_id]
     synonyms: [promotions, promo, marketing campaigns]
@@ -388,7 +388,7 @@ datasets:
         search_strategy: exact
 
   - name: rep_performance
-    source: NOVA_SALES.vw_sales_rep_monthly_performance
+    source: LAKESPACE_SALES.vw_sales_rep_monthly_performance
     description: One row per sales representative per month with actuals and targets.
     primary_key: [sales_month, performance_sales_rep_id]
     synonyms: [quota, target attainment, sales performance, kinerja sales]

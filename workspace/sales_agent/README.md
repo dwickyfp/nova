@@ -7,7 +7,7 @@ customer data or credentials are included.
 
 ## What is here
 
-- Semantic model: `lakespace_sales_360.ossie.yaml` (Ossie 0.1.1) over the `NOVA_SALES`
+- Semantic model: `lakespace_sales_360.ossie.yaml` (Ossie 0.1.1) over the `LAKESPACE_SALES`
   schema, with fact tables `fact_sales`, `fact_returns` and
   `fact_sales_targets`, dimensions for locations, stores, sales representatives,
   customers, products and campaigns, and customer 360 and monthly

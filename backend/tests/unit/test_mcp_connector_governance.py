@@ -52,7 +52,7 @@ def client_for(active_role: str = "ACCOUNTADMIN") -> TestClient:
     app = FastAPI()
     app.include_router(studio_router.router)
     app.dependency_overrides[get_current_user] = lambda: {
-        "username": "nova_admin", "roles": ["ACCOUNTADMIN", "ANALYST"],
+        "username": "lakespace_admin", "roles": ["ACCOUNTADMIN", "ANALYST"],
         "active_role": active_role, "session_id": "s1",
     }
     return TestClient(app)
@@ -121,7 +121,7 @@ async def test_discover_records_annotations_as_information(monkeypatch):
          "annotations": READ_ONLY_HINT},
     ]))
     await studio_router.discover_mcp_server(
-        "server-1", {"username": "nova_admin", "active_role": "ACCOUNTADMIN"}
+        "server-1", {"username": "lakespace_admin", "active_role": "ACCOUNTADMIN"}
     )
     fields = upsert.await_args.kwargs["fields"]
     assert fields["annotations"] == READ_ONLY_HINT

@@ -83,7 +83,7 @@ export function DefinitionDetail({ view, version }: {
 
   return <div className='space-y-5'>
     <dl className='grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-4'>
-      <Fact label='Where the data lives'><span className='break-all font-mono text-xs'>{[view.catalog_name, view.database_name, view.schema_name].filter(Boolean).join(' / ')}</span>{legacyReview && view.database_name === 'NOVA_SYSTEM' ? <span className='ms-2 text-warning-strong'>(scope pending review)</span> : null}</Fact>
+      <Fact label='Where the data lives'><span className='break-all font-mono text-xs'>{[view.catalog_name, view.database_name, view.schema_name].filter(Boolean).join(' / ')}</span>{legacyReview && view.database_name === 'LAKESPACE_SYSTEM' ? <span className='ms-2 text-warning-strong'>(scope pending review)</span> : null}</Fact>
       <Fact label='Owner'>{view.owner_name || 'Unknown'}</Fact>
       {view.visibility ? <Fact label='Who can see it'>{view.visibility === 'PRIVATE' ? 'Only its owner' : 'Everyone with access to the data'}</Fact> : null}
       <Fact label='Last updated'>{dateText(view.updated_at ?? view.created_at)}</Fact>

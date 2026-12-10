@@ -27,7 +27,7 @@ def test_old_runtime_settings_stop_the_process_and_name_their_replacements(tmp_p
     environ = {
         "NOVA_METADATA_HOST": "pg",  # rebrand-r5a: keep, rebrand-r8a: keep, rebrand-r8: keep
         "NOVA_ENGINE": "nova",  # rebrand-r5a: keep, rebrand-r8a: keep, rebrand-r8: keep
-        "NOVA_SYSTEM": "x",
+        "LAKESPACE_SYSTEM": "x",
         "NOVA_ENGINE_DB_HOST": "x",  # rebrand-r1: keep, rebrand-r8a: keep, rebrand-r8: keep
         "LAKESPACE_SECRET_KEY": "s",
     }
@@ -43,7 +43,9 @@ def test_old_runtime_settings_stop_the_process_and_name_their_replacements(tmp_p
 
 
 def test_new_names_start_normally(tmp_path):
-    refuse_renamed_settings({"LAKESPACE_METADATA_HOST": "pg", "NOVA_DEMO": "x"}, tmp_path / ".env")
+    refuse_renamed_settings(
+        {"LAKESPACE_METADATA_HOST": "pg", "LAKESPACE_DEMO": "x"}, tmp_path / ".env"
+    )
 
 
 def test_the_script_renames_the_same_settings():

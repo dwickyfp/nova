@@ -26,7 +26,7 @@ async def test_bound_published_view_trajectory_uses_consent_and_finishes(monkeyp
     ).as_dict()
     fingerprint = SemanticModelIR.from_ossie(definition).fingerprint
     active = {
-        "id": "sales-view", "name": "nova_sales", "version": 2,
+        "id": "sales-view", "name": "lakespace_sales", "version": 2,
         "status": "ACTIVE", "fingerprint": fingerprint, "definition": definition,
     }
     get_active = AsyncMock(return_value=active)

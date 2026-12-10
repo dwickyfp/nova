@@ -11,7 +11,7 @@ administration and migration-target statements also write a persistent
 ``audit_log`` row through ``change``; reads do not.
 
 StarRocks is the only implementation: the LakeSpace engine delegates
-administration to it while ``NOVA_SYSTEM`` stays on StarRocks. Each method
+administration to it while ``LAKESPACE_SYSTEM`` stays on StarRocks. Each method
 delegates to the code that already owned the behavior, so routing a caller
 through this interface changes no SQL, pool, connection option or error.
 """
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 ADMIN_PURPOSES = frozenset({
     "engine_lifecycle",        # system pool start and stop, readiness, global time zone
     "capability_detection",    # engine version and run mode
-    "system_metadata",         # LakeSpace system metadata kept in the engine (NOVA_SYSTEM)
+    "system_metadata",         # LakeSpace system metadata kept in the engine (LAKESPACE_SYSTEM)
     "catalog_metadata",        # descriptive catalog metadata, filtered for the caller elsewhere
     "engine_monitoring",       # cluster, query and load monitoring
     "access_administration",   # users, roles, grants and privileges

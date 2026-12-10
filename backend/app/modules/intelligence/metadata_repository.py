@@ -1,6 +1,6 @@
 """Intelligence control metadata in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of the Semantic View
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of the Semantic View
 service, :class:`IntelligenceRepository`, the Business Event revision store,
 News feedback and AI Search metadata, switched in at the all-domain cutover.
 It closes the Wave E and Wave H gaps in the new store:
@@ -1433,7 +1433,7 @@ async def intelligence_metadata(
 ) -> AsyncIterator[IntelligenceMetadataRepository]:
     """One actor-bound PG transaction holding the Intelligence repository.
 
-    There is no ``NOVA_SYSTEM`` fallback: without an installed metadata
+    There is no ``LAKESPACE_SYSTEM`` fallback: without an installed metadata
     database the call fails with 503.
     """
     from app.core.metadata_scope import metadata_transaction

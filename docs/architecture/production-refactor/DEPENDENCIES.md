@@ -18,7 +18,7 @@ flowchart LR
     LOOP --> SQL
     LOOP --> PROVIDER[Configured model and search providers]
     LOOP --> TOOLS[Authorized tools and MCP]
-    CP --> META[StarRocks NOVA_SYSTEM]
+    CP --> META[StarRocks LAKESPACE_SYSTEM]
     API --> AUTH[StarRocks authentication and role markers]
     SQL --> DATA[Caller StarRocks session and Ranger enforcement]
     SCHED[Scheduler] --> CP

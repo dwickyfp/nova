@@ -17,7 +17,7 @@ reviewable improvements. Each step extends its existing owner:
 | Investigation, Decision, Outcome, Context Graph | Existing [Intelligence service](../backend/app/modules/intelligence/engine.py) and [revision repository](../backend/app/modules/intelligence/engine_repository.py) |
 | Scheduled monitoring/scoring | Existing task orchestrator and [internal handlers](../backend/app/modules/task_orchestration/internal_handlers.py) |
 
-Durable metadata stays in flat `NOVA_SYSTEM` tables. Redis coordinates sessions,
+Durable metadata stays in flat `LAKESPACE_SYSTEM` tables. Redis coordinates sessions,
 leases, admission, and wakeups. Attachment bodies stay in existing message
 attachment storage; references and grants do not copy bodies into another store.
 Mission projection and Evidence Health assessment make no model calls.
@@ -282,7 +282,7 @@ tool. There is no global switch.
 The Tavily API key is a system credential. An administrator sets it on the AI
 providers page (`PUT /api/v1/ai/web-search/api-key`, `DELETE` to remove). It is
 stored Fernet-encrypted in the `__system__` / `tavily_api_key` row of
-`NOVA_SYSTEM.CONFIG_USER_PREFERENCES`
+`LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES`
 ([settings](../backend/app/modules/ai_ml/web_search_settings.py)), and
 `GET /api/v1/ai/web-search` returns only `configured` and `key_hint`. The hint
 is one of Tavily's published key-type prefixes (`tvly-dev-`, `tvly-prod-`,

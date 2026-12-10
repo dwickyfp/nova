@@ -955,7 +955,7 @@ class LakeSpaceEngine:
     caller identity (principal, active role, security context version and
     LakeSpace session). LakeSpace never receives the caller's login password. LakeSpace's
     own control metadata stays with ``system`` (the engine that owns
-    ``NOVA_SYSTEM``) until its verified cutover.
+    ``LAKESPACE_SYSTEM``) until its verified cutover.
 
     ``LAKESPACE_ENGINE=lakespace`` selects it; StarRocks is the default before W5.
     """

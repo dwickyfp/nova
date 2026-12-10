@@ -90,7 +90,7 @@ describe("number parts", () => {
 describe("sourceOf", () => {
   it("names the first table a query reads", async () => {
     const { sourceOf } = await import("./insight");
-    expect(sourceOf("SELECT a FROM `NOVA_SALES`.`fact_sales` AS s")).toBe("NOVA_SALES.fact_sales");
+    expect(sourceOf("SELECT a FROM `LAKESPACE_SALES`.`fact_sales` AS s")).toBe("LAKESPACE_SALES.fact_sales");
     expect(sourceOf("select * from sales.orders where x > 1")).toBe("sales.orders");
     expect(sourceOf("SELECT 1")).toBeNull();
     expect(sourceOf(null)).toBeNull();

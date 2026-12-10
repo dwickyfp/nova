@@ -130,7 +130,7 @@ async def test_rediscovery_keeps_disabled_switch_and_disables_removed_tools(monk
         {"name": "get_store_targets", "description": "Targets", "input_schema": {}},
     ]))
     result = await studio_router.discover_mcp_server(
-        "server-1", {"username": "nova_admin", "active_role": "ACCOUNTADMIN"}
+        "server-1", {"username": "lakespace_admin", "active_role": "ACCOUNTADMIN"}
     )
     assert result.ok and result.tools_discovered == 2
     enabled = {

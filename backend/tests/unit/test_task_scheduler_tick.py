@@ -617,7 +617,7 @@ class TestSchemaScoping:
 
 class TestTickOrderingAndIdempotency:
     async def test_persist_happens_before_publish(self):
-        """Criterion 5: NOVA_SYSTEM first, Redis second."""
+        """Criterion 5: LAKESPACE_SYSTEM first, Redis second."""
         repo = FakeRepository([make_task("solo", created_at=TestPlanTick.ONE_STEP_ANCHOR)])
         transport = RecordingTransport()
         tick = SchedulerTick(repo, transport, leader=leader())

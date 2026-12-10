@@ -65,7 +65,7 @@ describe("AgentAccessTab verification", () => {
       items: [
         {
           kind: "table",
-          name: "NOVA_SALES.fact_sales",
+          name: "LAKESPACE_SALES.fact_sales",
           granted: false,
           detail: "No Ranger permission.",
         },
@@ -79,7 +79,7 @@ describe("AgentAccessTab verification", () => {
       .element(screen.getByRole("alert"))
       .toHaveTextContent("1 access gap found");
     await expect
-      .element(screen.getByText("NOVA_SALES.fact_sales"))
+      .element(screen.getByText("LAKESPACE_SALES.fact_sales"))
       .toBeVisible();
     await expect.element(screen.getByText("SELECT")).toBeVisible();
     await expect
@@ -100,7 +100,7 @@ describe("AgentAccessTab verification", () => {
     const prompt = mocks.newChatAndSend.mock.calls[0][0] as string;
     expect(prompt).toContain('role "ACCOUNTADMIN"');
     expect(prompt).toContain('agent "Sales Agent"');
-    expect(prompt).toContain('SELECT on "NOVA_SALES.fact_sales"');
+    expect(prompt).toContain('SELECT on "LAKESPACE_SALES.fact_sales"');
     expect(prompt).toContain(
       "Keep this exact role; do not create or suggest a replacement role",
     );
@@ -139,7 +139,7 @@ describe("AgentAccessTab verification", () => {
       items: [
         {
           kind: "table",
-          name: "NOVA_SALES.vw_sales_rep_monthly_performance",
+          name: "LAKESPACE_SALES.vw_sales_rep_monthly_performance",
           granted: false,
           detail: "No Ranger permission.",
         },

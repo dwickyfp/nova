@@ -8,7 +8,7 @@ Sources: `backend/app/modules/query/dialect/parser.py`, `translator.py`, `detect
 
 ## Concept
 
-A **stage** is a named pointer to a storage location, stored in `NOVA_SYSTEM.CONFIG_STAGES` (`name`, `database_name`, `schema_name`, `storage_connection`, `base_prefix`). The user never sees the bucket, endpoint, or credentials — only the stage name. This is the storage-agnostic rule from `AGENTS.md`.
+A **stage** is a named pointer to a storage location, stored in `LAKESPACE_SYSTEM.CONFIG_STAGES` (`name`, `database_name`, `schema_name`, `storage_connection`, `base_prefix`). The user never sees the bucket, endpoint, or credentials — only the stage name. This is the storage-agnostic rule from `AGENTS.md`.
 
 ```
 @stage1.data.csv

@@ -80,7 +80,7 @@ behind on security and grammar, and no route to open table formats.
 | Item | Capability | Strategy | Effort | Prio | Depends on | Exit criteria (measurable) |
 |---|---|---|---|---|---|---|
 | **#2** | Engine version currency (`4.1.1` → `4.1.4`) — **COMPLETE** | `WRAP_STARROCKS` | S | P1 | ~~9b stages 1–4 merged~~ | **Done.** `docker/docker-compose-engine.yml:122,159` pin `starrocks/fe-ubuntu:4.1.4` / `be-ubuntu:4.1.4`; the vendored `backend/app/sql_dialect/grammar/upstream/StarRocks.g4` is byte-identical to upstream tag `4.1.4` (diff = 0); `backend/scripts/check_grammar_drift.py` and `backend/tests/integration/test_engine_4_1_4_regressions.py` are present in bump commit `525f624`. Tracked as **NOVA-51** — `done`. |
-| **#9** | External catalogs (Iceberg, Delta, Hive, Paimon, JDBC) | `WRAP_STARROCKS` | M | P1 | nothing | At least **Iceberg + Hive** catalog create/alter/drop through LakeSpace API and UI; a query against an external table returns rows; catalog credentials stay out of every API response, log, and `NOVA_SYSTEM` row; external table appears in the catalog tree. |
+| **#9** | External catalogs (Iceberg, Delta, Hive, Paimon, JDBC) | `WRAP_STARROCKS` | M | P1 | nothing | At least **Iceberg + Hive** catalog create/alter/drop through LakeSpace API and UI; a query against an external table returns rows; catalog credentials stay out of every API response, log, and `LAKESPACE_SYSTEM` row; external table appears in the catalog tree. |
 
 **Sequencing constraint (R2):** #2 had to wait until 9b stages 1–4 merged, as its
 own PR with its own QA — never rolled into a 9b PR. That is done: the bump landed
@@ -100,7 +100,7 @@ engineering risk: no new component, no new dependency, no open decision.
 
 | Item | Capability | Strategy | Effort | Prio | Depends on | Exit criteria (measurable) |
 |---|---|---|---|---|---|---|
-| **#3** | Dynamic data masking | `WRAP_STARROCKS` | M | P1 | nothing | `CREATE MASKING POLICY` CRUD through LakeSpace; column binding via `ALTER TABLE … SET MASKING POLICY`; a low-privilege user querying the bound column receives masked values and an admin receives raw values, both asserted by test; every policy change writes `NOVA_SYSTEM.AUDIT_LOG`. |
+| **#3** | Dynamic data masking | `WRAP_STARROCKS` | M | P1 | nothing | `CREATE MASKING POLICY` CRUD through LakeSpace; column binding via `ALTER TABLE … SET MASKING POLICY`; a low-privilege user querying the bound column receives masked values and an admin receives raw values, both asserted by test; every policy change writes `LAKESPACE_SYSTEM.AUDIT_LOG`. |
 | **#4** | Row access policies | `WRAP_STARROCKS` | M | P1 | nothing | Policy CRUD; table binding; two users with different roles see different row sets on the same table, asserted by test; write path audited. |
 | **#7** | Backup / restore / time travel | `WRAP_STARROCKS` | M | P1 | nothing | `BACKUP SNAPSHOT` / `RESTORE SNAPSHOT` driven from LakeSpace; snapshot list; recycle-bin browser with recovery; a dropped table is recovered and its row count matches pre-drop, asserted by an L3 test. |
 | **#16** | Resource groups / warehouses | `WRAP_STARROCKS` | M | P1 | nothing | Resource group CRUD + classifier configuration; a query routed to a group is attributed to it in `SHOW` output, asserted by test; the group's quota is enforced by the engine, not simulated by LakeSpace. |
@@ -219,9 +219,9 @@ building a native registry.
 - MLflow is **control plane only**; StarRocks stays the compute plane.
   `CREATE ML_MODEL` / `ML_PREDICT` / `AI_*` keep executing in the engine.
 - Model version/alias resolve to an **MLflow model URI**; `CONFIG_*` in
-  `NOVA_SYSTEM` holds only a pointer. **One owner per fact** — MLflow owns
+  `LAKESPACE_SYSTEM` holds only a pointer. **One owner per fact** — MLflow owns
   version + alias, LakeSpace owns the pointer. No dual registry.
-- Artifacts go to the **same S3/MinIO as stages**, never into `NOVA_SYSTEM`.
+- Artifacts go to the **same S3/MinIO as stages**, never into `LAKESPACE_SYSTEM`.
   The MLflow backend connection string must never land in a system table, API
   response, log, or UI — same rule as every other credential.
 - Run it as a **sidecar** (JVM + its own DB), not inside the FastAPI request
@@ -238,7 +238,7 @@ building a native registry.
         │  (request path)                 │ pointer only       │
         └─────────────────────────────────┼────────────────────┘
                                           │
-   NOVA_SYSTEM.CONFIG_ML_*  ◄─────────────┘   (stores: model name,
+   LAKESPACE_SYSTEM.CONFIG_ML_*  ◄─────────────┘   (stores: model name,
      pointer rows only                         mlflow_model_uri, no secret)
 
         ┌──────────── MLflow sidecar (control plane) ──────────┐
@@ -260,14 +260,14 @@ building a native registry.
 - **Compute plane (StarRocks).** `CREATE ML_MODEL`, `ML_PREDICT`, and the
   `AI_*` functions execute where they execute today. LakeSpace does not move
   inference into Python.
-- **The bridge.** `NOVA_SYSTEM.CONFIG_ML_*` holds a pointer row per LakeSpace model:
+- **The bridge.** `LAKESPACE_SYSTEM.CONFIG_ML_*` holds a pointer row per LakeSpace model:
   model name, `mlflow_model_uri`, and the LakeSpace-side metadata needed to render
   the UI. It never holds a credential, an artifact, or a version number —
   version and alias live in MLflow, and only in MLflow.
 - **Artifacts.** The MLflow artifact root is the same S3/MinIO that backs LakeSpace
   stages. That is what keeps the "open format" principle intact: the artifact
   is retrievable without MLflow.
-- **Existing tables.** `NOVA_SYSTEM.ML_MODELS`, `ML_MODEL_VERSIONS`, and
+- **Existing tables.** `LAKESPACE_SYSTEM.ML_MODELS`, `ML_MODEL_VERSIONS`, and
   `ML_MODEL_ALIASES` (`docker/init-nova.sql:265-301`) currently duplicate what
   MLflow owns. v1 keeps `ML_MODELS` as the pointer table and **stops writing**
   version/alias rows there. The version and alias tables are left in place,
@@ -277,7 +277,7 @@ building a native registry.
 
 - The MLflow backend store connection string and the artifact-store credentials
   are supplied to the sidecar through environment/secret references, never
-  through `NOVA_SYSTEM` and never through an API response.
+  through `LAKESPACE_SYSTEM` and never through an API response.
 - MLflow's own RBAC is a **second identity** alongside StarRocks. v1 does
   **not** attempt to unify them. The LakeSpace UI talks to MLflow through the LakeSpace
   backend; the MLflow UI is not exposed to end users in v1. This is stated as an
@@ -288,18 +288,18 @@ building a native registry.
 ### 3.4 Acceptance criteria (objectively testable)
 
 1. `CREATE ML_MODEL` through LakeSpace registers the model in MLflow and writes
-   exactly **one** pointer row in `NOVA_SYSTEM`. A second `CREATE` for the same
+   exactly **one** pointer row in `LAKESPACE_SYSTEM`. A second `CREATE` for the same
    name updates the pointer, it does not create a second row.
 2. `ML_PREDICT` against a model version resolves the **MLflow model URI** at
    execution time: bumping the alias in MLflow changes what `ML_PREDICT`
    returns **without any LakeSpace-side write**, asserted by test.
-3. `SELECT * FROM NOVA_SYSTEM.ML_MODEL_VERSIONS` and `…ML_MODEL_ALIASES`
+3. `SELECT * FROM LAKESPACE_SYSTEM.ML_MODEL_VERSIONS` and `…ML_MODEL_ALIASES`
    return **zero LakeSpace-written rows** after a model is registered through the
    MLflow path.
 4. The model artifact exists in the **stage S3/MinIO bucket** and is
    downloadable with the stage credentials alone.
 5. **Credential scan:** `grep` across API responses, application logs, and every
-   `NOVA_SYSTEM` table for the MLflow backend connection string and the artifact
+   `LAKESPACE_SYSTEM` table for the MLflow backend connection string and the artifact
    secrets returns no match, over a full create→predict→delete cycle.
 6. Killing the MLflow sidecar leaves LakeSpace's core SQL path **fully functional**;
    only ML-registry endpoints degrade, with an explicit error. The FastAPI

@@ -402,7 +402,7 @@ def _chart_step(ref: str, title: str = "Units by brand") -> dict[str, Any]:
         "kind": "component", "component": "DatavizChart", "content_id": f"run:{ref}",
         "props": {"draft_ref": ref, "title": title, "chart": {
             "dataset_id": "88888888-8888-4888-8888-888888888888", "title": title}},
-        "source": {"database": "NOVA_DEMO", "statement": "SELECT brand, units FROM sales"},
+        "source": {"database": "LAKESPACE_DEMO", "statement": "SELECT brand, units FROM sales"},
     }
 
 
@@ -442,7 +442,7 @@ async def test_a_turn_announces_each_draft_and_suggests_saving_once():
     assert suggestion["message"] == studio_artifacts.SUGGESTION_MANY.format(count=2)
     # The capability is decided as the caller, over the recorded statement.
     assert run.calls[0]["sql"] == "SELECT brand, units FROM sales"
-    assert run.calls[0]["database"] == "NOVA_DEMO"
+    assert run.calls[0]["database"] == "LAKESPACE_DEMO"
     # The draft carries the definition, never rows or the statement.
     assert "SELECT" not in json.dumps([body for _, body in frames[:2]])
 

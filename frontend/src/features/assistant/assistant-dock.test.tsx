@@ -6,7 +6,7 @@ import type { WorkspaceTreeResponse } from "@/features/workspaces/types";
 import { AssistantProvider, useAssistant } from "./assistant-provider";
 import { AssistantDock } from "./assistant-dock";
 
-const GRANT_PROMPT = "Grant SELECT on NOVA_SALES.fact_sales to ACCOUNTADMIN";
+const GRANT_PROMPT = "Grant SELECT on LAKESPACE_SALES.fact_sales to ACCOUNTADMIN";
 
 /** Mirrors the top bar's "Astro" control (components/layout/top-bar.tsx). */
 function AstroToggle() {

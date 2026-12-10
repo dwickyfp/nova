@@ -103,21 +103,6 @@ reason = "Protocol document IDs such as NOVA-TXN-002 are frozen; new documents u
 removed_in = "never"
 
 [[tokens]]
-pattern = '(?i)\bnova_(system|demo|analytics|sales|retail_field)\b'
-reason = "StarRocks databases; they retire in W5 and the Iceberg namespaces get new names (K2)."
-removed_in = "W5"
-
-[[tokens]]
-pattern = '\bnova_(admin|starrocks)\b'
-reason = "StarRocks bootstrap user and Ranger service; existing principals keep their name (K2)."
-removed_in = "W5"
-
-[[tokens]]
-pattern = '\b__nova_stream_\w*'
-reason = "Hidden StarRocks stream journal objects; retire with StarRocks."
-removed_in = "W5"
-
-[[tokens]]
 pattern = '\bX-Nova-Internal-Token\b'
 reason = "The StarRocks ML UDF sends this header to the ML endpoint; it retires with the UDF."
 removed_in = "W5"
@@ -189,11 +174,6 @@ removed_in = "never"
 pattern = 'arch-20-nova-notebook\.md|13-nova-streams\.md'
 reason = "Docs pages that move with the docs."
 removed_in = "R8e"
-
-[[tokens]]
-pattern = 'NOVA_(?:SYSTEM|DEMO|CATALOG)\b'
-reason = "removed in W5 B2"
-removed_in = "W5"
 
 [[tokens]]
 pattern = 'docs/benchmarks/[\w.-]+'

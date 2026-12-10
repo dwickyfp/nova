@@ -122,7 +122,7 @@
       "primary_key": [
         "order_id"
       ],
-      "source": "NOVA_DEMO.orders",
+      "source": "LAKESPACE_DEMO.orders",
       "synonyms": [],
       "unique_keys": []
     }

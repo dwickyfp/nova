@@ -5,7 +5,7 @@ Revision 0013 prepares `CONFIG_WORKSPACES` and `CONFIG_WORKSPACE_SHARES` in
 `CONFIG_WORKSPACE_FILE_VERSIONS`. This is storage preparation for the
 all-domain cutover. Current HTTP and Notebook callers still use
 `SpaceRepository`, `WorkspaceRepository` and `WorkspaceService` against
-`NOVA_SYSTEM`. No application starts a second metadata write path.
+`LAKESPACE_SYSTEM`. No application starts a second metadata write path.
 
 ## Ownership and permission contract
 

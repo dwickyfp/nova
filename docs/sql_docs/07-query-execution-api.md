@@ -35,7 +35,7 @@ Executes one or more SQL statements (split on `;`). Each statement runs the full
 ```json
 {
   "sql": "SELECT * FROM @stage1.data.csv LIMIT 5",
-  "database": "NOVA_DEMO",
+  "database": "LAKESPACE_DEMO",
   "schema": "public",
   "role": "ACCOUNTADMIN",
   "max_rows": 500,
@@ -116,7 +116,7 @@ The response class is `SanitizingJSONResponse`, which recursively redacts creden
 Returns the plan for one statement. `@stage` is translated first, so `EXPLAIN` plans against a real path and real credentials; the response is a single `QueryResponse` (not a list).
 
 ```json
-{ "sql": "SELECT * FROM @stage1.data.csv", "database": "NOVA_DEMO" }
+{ "sql": "SELECT * FROM @stage1.data.csv", "database": "LAKESPACE_DEMO" }
 ```
 
 `QueryService.explain` (`service.py:885`) normalizes `db.default.table`, runs the guard, translates `@stage`, and prepends `EXPLAIN`. A translation failure returns `error` with `success=false` rather than an empty plan. As with `execute`, the returned `executed_sql` is redacted.
@@ -127,7 +127,7 @@ Returns the plan for one statement. `@stage` is translated first, so `EXPLAIN` p
 
 ### `GET /api/v1/query/history`
 
-Reads `NOVA_SYSTEM.AUDIT_LOG` for `event_type='query'` and `user_name=<current user>`. Query parameters: `file_id`, `status`, `limit` (default 50), `offset`, `search` (matches `sql_text`), `database_name`, `date_from`, `date_to`, `min_duration_ms`, `user_name` (admins only).
+Reads `LAKESPACE_SYSTEM.AUDIT_LOG` for `event_type='query'` and `user_name=<current user>`. Query parameters: `file_id`, `status`, `limit` (default 50), `offset`, `search` (matches `sql_text`), `database_name`, `date_from`, `date_to`, `min_duration_ms`, `user_name` (admins only).
 
 Response items carry `log_id`, `event_time`, `user_name`, `object_name`, `action`, `sql_text`, `status`, `duration_ms`, `rows_affected`, `error_message`, `file_id`, `database_name`, `schema_name`, `session_id`.
 
@@ -147,7 +147,7 @@ Completion items for `role`, `database`, `schema`, `column`, `stage`, `stage_fil
 
 ## The audit trail
 
-Every execution writes to `NOVA_SYSTEM.AUDIT_LOG` with `event_type='query'` and `action='execute'`:
+Every execution writes to `LAKESPACE_SYSTEM.AUDIT_LOG` with `event_type='query'` and `action='execute'`:
 
 | Outcome | `status` | `rewritten_sql` |
 |---------|----------|-----------------|
@@ -165,7 +165,7 @@ Pre-engine refusals did not always produce a row historically; `_audit_engine_re
 A MySQL client can connect on 4406 and use `@stage` transparently:
 
 ```
-mysql --host=127.0.0.1 --port=4406 --user=nova_admin --password=… \
+mysql --host=127.0.0.1 --port=4406 --user=lakespace_admin --password=… \
   --execute="SELECT * FROM @products.products_new.csv LIMIT 5"
 ```
 
@@ -178,7 +178,7 @@ The proxy authenticates against StarRocks (relaying its own challenge, so it nev
 Request:
 
 ```json
-{ "sql": "SELECT customer_id, AI_SENTIMENT('Great service') AS s FROM NOVA_DEMO.customers LIMIT 2" }
+{ "sql": "SELECT customer_id, AI_SENTIMENT('Great service') AS s FROM LAKESPACE_DEMO.customers LIMIT 2" }
 ```
 
 Response (abbreviated):
@@ -190,7 +190,7 @@ Response (abbreviated):
     "columns": ["customer_id", "s"],
     "rows": [[1, "{\"sentiment\":\"positive\",\"confidence\":0.95}"], [2, "{\"sentiment\":\"positive\",\"confidence\":0.9}"]],
     "row_count": 2,
-    "executed_sql": "SELECT customer_id, AI_SENTIMENT('Great service') AS s FROM NOVA_DEMO.customers LIMIT 2",
+    "executed_sql": "SELECT customer_id, AI_SENTIMENT('Great service') AS s FROM LAKESPACE_DEMO.customers LIMIT 2",
     "warnings": [],
     "error": null
   }

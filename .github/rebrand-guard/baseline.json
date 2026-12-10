@@ -2,9 +2,9 @@
   "counts": {
     "backend": 0,
     "docker": 0,
-    "docs": 747,
+    "docs": 692,
     "engine": 0,
-    "frontend": 21,
+    "frontend": 17,
     "other": 10,
     "paths": 4
   },

@@ -26,7 +26,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 const AGENT: Agent = {
   agent_id: "agent-1",
-  owner_name: "nova_admin",
+  owner_name: "lakespace_admin",
   database_name: null,
   schema_name: null,
   name: "Revenue analyst",
@@ -167,7 +167,7 @@ describe("AgentConfigurationTab", () => {
           tools: [
             {
               tool_id: "tool-1",
-              owner_name: "nova_admin",
+              owner_name: "lakespace_admin",
               name: "LOOKUP",
               description: "Look up one row",
               kind: "procedure",
@@ -314,7 +314,7 @@ describe("AgentConfigurationTab", () => {
             skills: [
               {
                 skill_id: "skill-1",
-                owner_name: "nova_admin",
+                owner_name: "lakespace_admin",
                 name: "revenue-analysis",
                 description: "Revenue analysis procedure",
                 body: "",

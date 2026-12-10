@@ -1,6 +1,6 @@
 """ML engine control metadata in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of
 :class:`MLJobRepository`, :class:`ModelRegistryRepository`,
 :class:`EphemeralRepository` and the registry SQL in :class:`MLEngineService`,
 switched in at the all-domain cutover. Model and result bytes stay in the

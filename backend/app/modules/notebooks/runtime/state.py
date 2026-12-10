@@ -1,7 +1,7 @@
 """Live notebook runtime state in Redis.
 
 Redis owns runtime sessions, queues, leases and events (root AGENTS.md); the
-durable record of executions and runtime lifecycles is in ``NOVA_SYSTEM``.
+durable record of executions and runtime lifecycles is in ``LAKESPACE_SYSTEM``.
 Every key here expires on its own.
 
 * ``lakespace:nb:rt:<runtime>``      hash: the live runtime. Its existence is what a

@@ -1,6 +1,6 @@
 """Studio agent metadata in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of the agent
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of the agent
 repositories (``AgentRepository``, ``AgentRunJournal``, ``MissionService``,
 ``AutomationRepository``, memory, quality, sharing and Studio stores),
 switched in at the all-domain cutover. Revision 0021 holds the rules; this

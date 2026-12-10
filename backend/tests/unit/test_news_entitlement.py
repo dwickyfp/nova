@@ -16,7 +16,7 @@ from app.modules.users import router as users_router
 from app.modules.users.schemas import UserUpdate
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "roles": ["ACCOUNTADMIN"],
     "active_role": "ACCOUNTADMIN",
     "session_id": "s-admin",
@@ -117,7 +117,7 @@ async def test_entitlement_changes_are_audited_with_the_administrator_context(st
     assert store.audit == [
         {
             "event_type": "USER_ADMIN",
-            "user_name": "nova_admin",
+            "user_name": "lakespace_admin",
             "action": "SET_NEWS_ENTITLEMENT",
             "object_type": "USER",
             "object_name": "manager",

@@ -1,6 +1,6 @@
 """AI function usage metering in PostgreSQL.
 
-The prepared replacement for the ``NOVA_SYSTEM.USAGE_LLM_FUNCTIONS`` writes in
+The prepared replacement for the ``LAKESPACE_SYSTEM.USAGE_LLM_FUNCTIONS`` writes in
 ``UsageMeter.flush`` and the reads in ``AIUsageService._function_tokens``,
 switched in at the all-domain cutover. Usage is append-only: every flushed
 total is a new record with its own identity and server time, never changed or

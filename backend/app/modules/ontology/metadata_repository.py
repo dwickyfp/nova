@@ -1,6 +1,6 @@
 """Business ontology revisions in the caller's PostgreSQL transaction.
 
-It replaced the ``NOVA_SYSTEM`` revision repository (now retired) at the
+It replaced the ``LAKESPACE_SYSTEM`` revision repository (now retired) at the
 all-domain cutover and keeps that repository's model and method shapes:
 
 * every change is a new immutable ``(id, revision)`` row and the newest

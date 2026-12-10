@@ -1,6 +1,6 @@
 """LakeSpace Catalog phase 2: connections, JDBC foreign catalogs, DDL, catalog grants.
 
-The engine, ``NOVA_SYSTEM``, and audit are faked. What is checked here is what
+The engine, ``LAKESPACE_SYSTEM``, and audit are faked. What is checked here is what
 LakeSpace itself decides: which statements it builds, what it refuses before any
 credential is resolved, and that no response, row, or audit entry carries an
 endpoint, a reference, or a credential it should not.
@@ -27,7 +27,7 @@ from app.modules.catalog.metadata_repository import CatalogMetadataRepository
 from app.storage.secrets import SecretValue, _parse_secret_payload
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "encrypted_password": "enc",
     "session_id": "s1",
     "active_role": "ACCOUNTADMIN",

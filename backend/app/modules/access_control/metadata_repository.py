@@ -1,6 +1,6 @@
 """LakeSpace's access-control configuration in PostgreSQL.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of
 :class:`AccessControlService` (role projections, managed policy state, data
 scope assignments) and of ``business_policy.py``, switched in at the
 all-domain cutover. These rows record what LakeSpace asked the earlier policy service and

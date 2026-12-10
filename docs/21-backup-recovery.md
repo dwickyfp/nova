@@ -76,7 +76,7 @@ PROPERTIES(
 
 ### BI metadata (historical)
 
-Until 2026-11-16 a `NOVA_SYSTEM` snapshot also carried a dump of Apache
+Until 2026-11-16 a `LAKESPACE_SYSTEM` snapshot also carried a dump of Apache
 Superset's metadata database. Superset has been removed
 ([Architecture 17](arch-17-superset.md)); snapshots no longer include a BI
 dump. Native Dataviz charts, dashboards and datasets are LakeSpace control

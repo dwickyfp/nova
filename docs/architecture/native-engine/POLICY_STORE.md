@@ -280,7 +280,7 @@ grants, authentication and default roles. A LakeSpace user has exactly one
 default role, which is added to their roles, and no host, connection limit or
 StarRocks session properties: a request that sets those is refused rather
 than ignored. An update is one transaction. A new user and a reset password
-must change the password at the next sign-in. The `root` and `nova_admin`
+must change the password at the next sign-in. The `root` and `lakespace_admin`
 guards stay. The store keeps one unlocked `accountadmin` holder.
 
 Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and

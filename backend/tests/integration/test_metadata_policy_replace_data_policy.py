@@ -81,10 +81,10 @@ async def test_a_replacement_keeps_the_attachments(store):  # noqa: F811
         "SELECT action, user_name, object_name, metadata_key FROM lakespace_meta.audit_log "
         "WHERE object_type='lakespace_data_policy' ORDER BY log_id")
     assert [(e["action"], e["user_name"], e["object_name"]) for e in events] == [
-        ("CREATE_POLICY", "nova_admin", "sales.public.rap_orders"),
-        ("ATTACH_POLICY", "nova_admin", "sales.public.orders"),
+        ("CREATE_POLICY", "lakespace_admin", "sales.public.rap_orders"),
+        ("ATTACH_POLICY", "lakespace_admin", "sales.public.orders"),
         ("REPLACE_POLICY", "sec", "sales.public.rap_orders"),
-        ("REPLACE_POLICY", "nova_admin", "sales.public.rap_orders"),
+        ("REPLACE_POLICY", "lakespace_admin", "sales.public.rap_orders"),
     ]
     assert all("definition" not in e["metadata_key"] for e in events)
 

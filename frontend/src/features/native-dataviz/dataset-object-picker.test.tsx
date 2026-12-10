@@ -13,7 +13,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
   status, headers: { 'Content-Type': 'application/json' },
 })
 const catalog = { catalogs: [
-  { name: 'default_catalog', databases: ['Sales', 'Other', 'NOVA_SYSTEM', 'information_schema'] },
+  { name: 'default_catalog', databases: ['Sales', 'Other', 'LAKESPACE_SYSTEM', 'information_schema'] },
   { name: 'external', databases: ['External records'] },
 ] }
 
@@ -47,7 +47,7 @@ describe('native source catalog picker', () => {
     const screen = await mount()
     await expect.element(screen.getByRole('button', { name: 'Dataset database' })).toBeEnabled()
     await screen.getByRole('button', { name: 'Dataset database' }).click()
-    expect(document.body.textContent).not.toContain('NOVA_SYSTEM')
+    expect(document.body.textContent).not.toContain('LAKESPACE_SYSTEM')
     expect(document.body.textContent).not.toContain('External records')
     await page.getByRole('button', { name: 'Sales', exact: true }).click()
     await expect.element(screen.getByRole('button', { name: 'Dataset table or view' })).toBeEnabled()

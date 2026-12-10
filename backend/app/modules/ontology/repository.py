@@ -1,7 +1,7 @@
 """Revision-checked persistence for ontology records.
 
 :class:`OntologyRepository` stores its revisions in PostgreSQL through
-:mod:`app.modules.ontology.metadata_repository`. The former ``NOVA_SYSTEM``
+:mod:`app.modules.ontology.metadata_repository`. The former ``LAKESPACE_SYSTEM``
 revision repository had no caller after the W5 R10 metadata cutover and is
 retired.
 """

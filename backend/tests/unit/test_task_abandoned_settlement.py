@@ -410,7 +410,7 @@ class TestDropTaskWaitsOnlyForLiveRuns:
         monkeypatch.setattr(lowering, "task_orchestration_repository", repo)
         return repo
 
-    OWNER = {"username": "nova_admin", "active_role": "ACCOUNTADMIN"}
+    OWNER = {"username": "lakespace_admin", "active_role": "ACCOUNTADMIN"}
 
     async def test_a_run_held_by_an_expired_abandoned_step_does_not_block(self, repo):
         from app.modules.task_orchestration.lowering import drop_lakespace_task

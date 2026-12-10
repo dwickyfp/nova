@@ -19,7 +19,7 @@ SERVICE_SCOPE = Scope(
     principal=warehouse.SERVICE.username, active_role="news_editor", security_context_version=1
 )
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "active_role": "ACCOUNTADMIN",
     "roles": ["ACCOUNTADMIN"],
     "assigned_roles": ["ACCOUNTADMIN"],
@@ -53,7 +53,7 @@ async def test_enabling_stores_the_configuration_and_schedules_the_bound_account
 
 @pytest.mark.requires_gateway
 async def test_the_execution_account_is_never_taken_from_the_request(room):
-    view = await room.enable(execution_user="nova_admin")
+    view = await room.enable(execution_user="lakespace_admin")
 
     assert view["news_config"]["execution_user"] == warehouse.SERVICE.username
     assert room.schedules[0]["execution_scope"].principal == warehouse.SERVICE.username

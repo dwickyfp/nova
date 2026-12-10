@@ -6,7 +6,7 @@ fails closed: a missing configuration, a schema or epoch mismatch, an
 unpublished epoch or a privileged login stops the process. Only a transient
 outage (unreachable server, connection deadline) is retried, within one
 bounded startup deadline. Nothing here migrates, publishes an epoch or falls
-back to `NOVA_SYSTEM`.
+back to `LAKESPACE_SYSTEM`.
 """
 
 from __future__ import annotations

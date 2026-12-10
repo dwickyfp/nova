@@ -26,7 +26,7 @@ const connection = (overrides: Partial<ConnectionSummary> = {}): ConnectionSumma
   connector_type: 'postgres',
   credential_source: 'managed',
   has_credentials: true,
-  owner: 'nova_admin',
+  owner: 'lakespace_admin',
   comment: null,
   catalogs: [],
   created_at: null,

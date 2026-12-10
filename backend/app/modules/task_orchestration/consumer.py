@@ -3,7 +3,7 @@
 The worker reads graph-run jobs from the scheduler's stream through a consumer
 group, so N workers share the load and an unacknowledged job is redelivered.
 The stream is **transport only**: the payload carries ids, the graph is reloaded
-from ``NOVA_SYSTEM``, and a redelivery is idempotent by construction (see
+from ``LAKESPACE_SYSTEM``, and a redelivery is idempotent by construction (see
 :mod:`worker`).
 
 No credential ever appears in the stream, and none is written back.

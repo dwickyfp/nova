@@ -94,7 +94,7 @@ path and describe the request as complete.
 | File, notebook and model payloads | Existing managed object/file storage owner |
 
 Control metadata lives only in PostgreSQL; nothing reads or writes
-`NOVA_SYSTEM`. A fresh install publishes its first epoch with
+`LAKESPACE_SYSTEM`. A fresh install publishes its first epoch with
 `metadata_cutover initialize-epoch`. Do not introduce dual-write, an opt-in
 metadata backend flag, a generic SQL dialect-rewrite proxy or fallback to stale
 metadata.
@@ -188,7 +188,7 @@ that section is updated when the redesign branch is rebased.
   hard cut that refuses to start on old `NOVA_*` names, with no fallback.
 - History is not rewritten: applied migrations, reports, ticket IDs
   (`NOVA-<n>`), protocol document IDs (`NOVA-TXN-002`) and `NSQL-*` registry
-  IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) stay
+  IDs stay. StarRocks names (`LAKESPACE_SYSTEM`, `LAKESPACE_DEMO`, `lakespace_admin`) stay
   until the W5 cutover window. The metadata database and schema are renamed
   (`lakespace_control`, `lakespace_meta`); applied migrations keep the earlier
   names, which the installer reads as the new ones. The engine schema and

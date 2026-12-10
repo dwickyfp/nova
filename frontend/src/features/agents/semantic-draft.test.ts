@@ -48,7 +48,7 @@ describe('draftToOssieYaml', () => {
           {
             id: newId('ds'),
             name: 'orders',
-            source: 'NOVA_DEMO.orders',
+            source: 'LAKESPACE_DEMO.orders',
             primaryKey: 'order_id',
             description: 'One row per order',
             fields: [
@@ -68,7 +68,7 @@ describe('draftToOssieYaml', () => {
     )
     expect(yaml).toContain('datasets:')
     expect(yaml).toContain('- name: orders')
-    expect(yaml).toContain('source: NOVA_DEMO.orders')
+    expect(yaml).toContain('source: LAKESPACE_DEMO.orders')
     expect(yaml).toContain('primary_key: [order_id]')
     expect(yaml).toContain('dialect: ANSI_SQL')
     expect(yaml).toContain('is_time: true')

@@ -48,7 +48,7 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 pytestmark = pytest.mark.metadata_pg
 
 PASSWORD = "correct horse battery 4"
-ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
+ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec_officer", "SECURITYADMIN", session_id="login-sec")
 VERSION = len(load_migrations())
 # The prefix the policy store's objects had before migration 0130.
@@ -404,7 +404,7 @@ async def test_changes_are_audited_and_no_hash_is_ever_recorded(store):
         ("ALTER_USER", {"user_name": "alice", "changed": ["password"]}),
     ]
     assert {(row["user_name"], row["active_role"]) for row in rows} == {
-        ("nova_admin", "ACCOUNTADMIN")}
+        ("lakespace_admin", "ACCOUNTADMIN")}
     text = json.dumps(await store.inspect("SELECT * FROM lakespace_meta.audit_log"), default=str)
     assert "$argon2" not in text and PASSWORD not in text
 

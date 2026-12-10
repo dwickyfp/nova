@@ -28,7 +28,7 @@ from app.modules.catalog.sync import Harvest, Relation
 from tests.unit.single_engine import starrocks_path
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "encrypted_password": "enc",
     "session_id": "s1",
     "active_role": "ACCOUNTADMIN",
@@ -295,7 +295,7 @@ def memory_repo(monkeypatch):
 
         @contextlib.asynccontextmanager
         async def transaction(actor=None, *, read_only=False):
-            assert actor is not None and actor.principal in {"alice", "nova_admin"}
+            assert actor is not None and actor.principal in {"alice", "lakespace_admin"}
             yield repo
 
         for owner in (sync, service, pg_module):

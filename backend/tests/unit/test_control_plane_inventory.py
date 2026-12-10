@@ -47,7 +47,7 @@ def test_two_identical_calls_on_one_line_are_distinguished_by_columns():
 def test_legacy_csv_review_is_upgraded_only_for_an_unchanged_unique_call():
     source = (
         'async def load():\n'
-        '    await db.execute_system("SELECT * FROM NOVA_SYSTEM.CONFIG_TASKS")\n'
+        '    await db.execute_system("SELECT * FROM LAKESPACE_SYSTEM.CONFIG_TASKS")\n'
     )
     _, current = inspect_python(source, "legacy.py")
     previous = [{
@@ -82,11 +82,11 @@ def test_ambiguous_old_reviews_refuse_refresh_without_overwriting_current_rows()
 def test_docstrings_comments_and_dynamic_prefixes_are_not_tables():
     refs, calls = inspect_python(
         '''
-"""NOVA_SYSTEM.EVERY table is private."""
-# NOVA_SYSTEM.NOT_A_TABLE
-prefix = "NOVA_SYSTEM.CONFIG_"
+"""LAKESPACE_SYSTEM.EVERY table is private."""
+# LAKESPACE_SYSTEM.NOT_A_TABLE
+prefix = "LAKESPACE_SYSTEM.CONFIG_"
 async def read():
-    return await engine.execute_system("SELECT * FROM `NOVA_SYSTEM`.`CONFIG_TASKS`")
+    return await engine.execute_system("SELECT * FROM `LAKESPACE_SYSTEM`.`CONFIG_TASKS`")
 ''',
         "sample.py",
     )
@@ -97,7 +97,7 @@ async def read():
 
 def test_constant_fstring_table_names_are_resolved_without_executing_source():
     source = """
-TABLE = "NOVA_SYSTEM.CONFIG_DATAVIZ_PUBLICATIONS"
+TABLE = "LAKESPACE_SYSTEM.CONFIG_DATAVIZ_PUBLICATIONS"
 DDL = f"CREATE TABLE IF NOT EXISTS {TABLE} (id BIGINT)"
 raise RuntimeError("must not execute")
 async def read():
@@ -122,8 +122,8 @@ async def read(table):
     assert calls[0]["literal_tables"] == []
     assert calls[0]["review_status"] == "REQUIRES_CLASSIFICATION"
     assert (
-        string_template(ast.parse('f"NOVA_SYSTEM.{name}"', mode="eval").body)
-        == "NOVA_SYSTEM.{dynamic}"
+        string_template(ast.parse('f"LAKESPACE_SYSTEM.{name}"', mode="eval").body)
+        == "LAKESPACE_SYSTEM.{dynamic}"
     )
 
 
@@ -131,7 +131,7 @@ def test_enclosing_function_candidates_do_not_turn_dynamic_sql_into_reviewed_sql
     source = """
 class Repository:
     async def load(self, user_query):
-        query = "SELECT * FROM NOVA_SYSTEM.CONFIG_TASKS"
+        query = "SELECT * FROM LAKESPACE_SYSTEM.CONFIG_TASKS"
         if user_query:
             query = user_query
         return await db.execute_system(query)
@@ -176,7 +176,7 @@ class Claims:
             execute = db.execute_system
         self._execute = execute
     async def read(self):
-        return await self._execute("SELECT * FROM NOVA_SYSTEM.AUDIT_STREAM_CLAIMS")
+        return await self._execute("SELECT * FROM LAKESPACE_SYSTEM.AUDIT_STREAM_CLAIMS")
 class Catalog:
     def __init__(self, execute=None):
         self._execute = execute or db.execute_system
@@ -186,7 +186,7 @@ class Wrapper:
     async def _execute(self, sql, params=None):
         return await db.execute_system(sql, params)
     async def read(self):
-        return await self._execute("SELECT * FROM NOVA_SYSTEM.CONFIG_STREAM_SOURCES")
+        return await self._execute("SELECT * FROM LAKESPACE_SYSTEM.CONFIG_STREAM_SOURCES")
 class CallerData:
     async def read(self):
         return await self._execute("SELECT * FROM user_data")
@@ -208,7 +208,7 @@ class Users:
         return await asyncmy.connect(user=admin_name, password=secret)
     async def list(self, cursor, query):
         await cursor.execute("SHOW USERS")
-        await cursor.execute("SELECT MAX(event_time) FROM NOVA_SYSTEM.AUDIT_LOG")
+        await cursor.execute("SELECT MAX(event_time) FROM LAKESPACE_SYSTEM.AUDIT_LOG")
         await cursor.execute(query)
 class Data:
     async def list(self, cursor, query):
@@ -226,12 +226,12 @@ class Data:
 
 def test_cursor_batch_constants_and_dynamic_metadata_namespace_require_review():
     _, calls = inspect_python('''
-INSERT = "INSERT INTO NOVA_SYSTEM.CONFIG_TASKS(id) VALUES (%s)"
+INSERT = "INSERT INTO LAKESPACE_SYSTEM.CONFIG_TASKS(id) VALUES (%s)"
 async def write(cur, table, rows):
     await cur.executemany(INSERT, rows)
-    await cur.execute(f"SELECT * FROM NOVA_SYSTEM.{table}")
+    await cur.execute(f"SELECT * FROM LAKESPACE_SYSTEM.{table}")
 async def unrelated(cur):
-    """NOVA_SYSTEM.NOT_SQL is a historical description."""
+    """LAKESPACE_SYSTEM.NOT_SQL is a historical description."""
     await cur.execute("SELECT 1")
 ''', "raw.py")
     assert len(calls) == 2

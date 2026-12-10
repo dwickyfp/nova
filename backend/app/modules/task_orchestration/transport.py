@@ -1,7 +1,7 @@
 """Redis Streams transport and leader election for the scheduler.
 
 Redis is **ephemeral transport only** — the scheduler persists the graph run to
-``NOVA_SYSTEM`` *before* pushing a job here, so a Redis flush loses no work
+``LAKESPACE_SYSTEM`` *before* pushing a job here, so a Redis flush loses no work
 (design §2, rule 1). The leader lock makes the scheduler a singleton without a
 separate coordination service.
 

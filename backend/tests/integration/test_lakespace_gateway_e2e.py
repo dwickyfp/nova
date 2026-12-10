@@ -13,7 +13,7 @@ deployment does (the gateway location and the assertion key, read by
 
 StarRocks stays the default engine until the W5 cutover. No Docker and no
 StarRocks: audit and metadata writes are recorded in memory, because they are
-not user data and stay with ``NOVA_SYSTEM``.
+not user data and stay with ``LAKESPACE_SYSTEM``.
 
 Sessions open by identity assertion (IDENTITY_ASSERTION.md), signed with a
 key generated for this test and verified by the gateway with its public key.
@@ -323,7 +323,7 @@ def session_key(monkeypatch) -> None:
 
 @pytest.fixture
 def audited(monkeypatch) -> list:
-    """Audit events, kept at the storage boundary instead of NOVA_SYSTEM."""
+    """Audit events, kept at the storage boundary instead of LAKESPACE_SYSTEM."""
     from app.common import audit
 
     events: list = []

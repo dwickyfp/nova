@@ -52,7 +52,7 @@ LakeSpace shows up once the short TTL passes.
 
 ## LakeSpace Catalog store
 
-Descriptions come from the LakeSpace Catalog store (`NOVA_SYSTEM.CATALOG_CATALOGS`,
+Descriptions come from the LakeSpace Catalog store (`LAKESPACE_SYSTEM.CATALOG_CATALOGS`,
 `CATALOG_OBJECTS`, `CATALOG_COLUMNS`, `CATALOG_SYNC_RUNS`), never visibility:
 an object the caller can list but the store has not seen yet still appears,
 by name only. A control-plane loop syncs every engine catalog every
@@ -80,7 +80,7 @@ The API lives at `/api/v1/catalog`:
 ## Business metadata, search, and lineage
 
 Every catalog, database, table, view, materialized view, and column the sync
-sees gets a **securable id** in `NOVA_SYSTEM.CATALOG_SECURABLES`. Tags
+sees gets a **securable id** in `LAKESPACE_SYSTEM.CATALOG_SECURABLES`. Tags
 (`CONFIG_OBJECT_TAGS`), the business description, owner, and column
 classification (`CATALOG_ANNOTATIONS`), lineage edges (`CATALOG_LINEAGE`), and
 links from Semantic Views and entities (`CATALOG_SECURABLE_LINKS`) attach to

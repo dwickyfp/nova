@@ -72,24 +72,24 @@ ENGINE_GRANTS = ["USAGE to accountadmin", "CREATE SCHEMA to accountadmin",
 async def test_the_first_admin_gets_a_temporary_password_in_an_owner_only_file(tmp_path):
     store = FakeStore()
     out = tmp_path / "first-admin.secret"
-    row = await fa.create_first_admin("nova_admin", out, store.transaction, database="lake")
-    assert row == {"user": "nova_admin", "status": "created", "password_file": str(out),
+    row = await fa.create_first_admin("lakespace_admin", out, store.transaction, database="lake")
+    assert row == {"user": "lakespace_admin", "status": "created", "password_file": str(out),
                    "database": "lake", "granted": ENGINE_GRANTS}
     assert store.policies.held == {
         ("database", privilege, role, "lake") for role, privilege in fa.ENGINE_DATABASE_GRANTS}
     [(name, roles, default, password, must_change)] = store.created
-    assert (name, roles, default, must_change) == ("nova_admin", ["accountadmin"],
+    assert (name, roles, default, must_change) == ("lakespace_admin", ["accountadmin"],
                                                    "accountadmin", True)
     assert out.read_text().strip() == password and len(password) >= 24
     assert out.stat().st_mode & 0o777 == 0o600
-    assert store.actors[0].principal == "nova_admin"
+    assert store.actors[0].principal == "lakespace_admin"
     assert store.actors[0].active_role == "ACCOUNTADMIN"
 
     # A rerun changes nothing and writes no file.
     again = tmp_path / "again.secret"
-    assert await fa.create_first_admin("nova_admin", again, store.transaction,
+    assert await fa.create_first_admin("lakespace_admin", again, store.transaction,
                                        database="lake") == {
-        "user": "nova_admin", "status": "present", "database": "lake", "granted": []}
+        "user": "lakespace_admin", "status": "present", "database": "lake", "granted": []}
     assert len(store.created) == 1 and not again.exists()
 
 
@@ -111,14 +111,14 @@ async def test_it_refuses_while_another_admin_exists_or_the_user_is_not_one(tmp_
     store = FakeStore(users={"boss": {"roles": ["accountadmin"], "locked": False},
                              "ana": {"roles": ["analyst"], "locked": False}})
     with pytest.raises(fa.FirstAdminRefused, match="already held .boss."):
-        await fa.create_first_admin("nova_admin", tmp_path / "a", store.transaction)
+        await fa.create_first_admin("lakespace_admin", tmp_path / "a", store.transaction)
     with pytest.raises(fa.FirstAdminRefused, match="ana exists without"):
         await fa.create_first_admin("ana", tmp_path / "b", store.transaction)
     locked = FakeStore(users={"old": {"roles": ["accountadmin"], "locked": True}})
     with pytest.raises(fa.FirstAdminRefused, match="old exists without"):
         await fa.create_first_admin("old", tmp_path / "c", locked.transaction)
     # A locked holder does not block a new first administrator.
-    await fa.create_first_admin("nova_admin", tmp_path / "d", locked.transaction)
+    await fa.create_first_admin("lakespace_admin", tmp_path / "d", locked.transaction)
     for name in ("", " x", "a,b", "root"):
         with pytest.raises(fa.FirstAdminRefused, match="not a user name"):
             await fa.create_first_admin(name, tmp_path / "e", store.transaction)
@@ -130,7 +130,7 @@ async def test_an_existing_file_is_never_overwritten(tmp_path):
     out.write_text("keep")
     store = FakeStore()
     with pytest.raises(fa.FirstAdminRefused, match="exists; name a new file"):
-        await fa.create_first_admin("nova_admin", out, store.transaction)
+        await fa.create_first_admin("lakespace_admin", out, store.transaction)
     assert out.read_text() == "keep" and store.created == [] and store.users == {}
 
 
@@ -142,7 +142,7 @@ def test_the_command_prints_no_password(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(fa, "_with_store", with_store)
     out = tmp_path / "secret"
-    assert fa.main(["--user", "nova_admin", "--password-out", str(out)]) == 0
+    assert fa.main(["--user", "lakespace_admin", "--password-out", str(out)]) == 0
     printed = capsys.readouterr()
     report = json.loads(printed.out)
     assert report["format"] == fa.REPORT_FORMAT and report["status"] == "created"

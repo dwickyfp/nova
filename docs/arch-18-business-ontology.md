@@ -31,7 +31,7 @@ relevance. `IS_A`, `HAS_PART` and `DERIVES` must stay acyclic.
 
 ## Storage
 
-The seven `NOVA_SYSTEM.CONFIG_ONTOLOGY_*` tables are append-only. Each change
+The seven `LAKESPACE_SYSTEM.CONFIG_ONTOLOGY_*` tables are append-only. Each change
 inserts a revision row `(id, revision, operation_id)` with the actor, active
 role, security-context version and a JSON payload. Writes take the shared
 metadata lease, re-read the newest revision and compare the expected revision.
@@ -644,7 +644,7 @@ Newsroom Stories and monitor NewsItems keep their own contracts and proofs.
 Each one also becomes a `BusinessSignal`
 (`backend/app/modules/intelligence/business_events.py`), and related signals
 form a `BusinessIncident`. Both are stored in
-`NOVA_SYSTEM.CONFIG_INTELLIGENCE_SIGNALS` and `_INCIDENTS`, using the same
+`LAKESPACE_SYSTEM.CONFIG_INTELLIGENCE_SIGNALS` and `_INCIDENTS`, using the same
 shared revision tables as the ontology.
 
 **What a signal stores.** Only routing metadata:

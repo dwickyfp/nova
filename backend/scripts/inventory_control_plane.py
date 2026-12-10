@@ -19,10 +19,10 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-QUALIFIED = re.compile(r"\b`?NOVA_SYSTEM`?\s*\.\s*`?([A-Z][A-Z0-9_]+)`?", re.I)
+QUALIFIED = re.compile(r"\b`?LAKESPACE_SYSTEM`?\s*\.\s*`?([A-Z][A-Z0-9_]+)`?", re.I)
 CREATE = re.compile(
     r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
-    r"(?:`?NOVA_SYSTEM`?\s*\.\s*)?`?([A-Z][A-Z0-9_]+)`?\s*\(",
+    r"(?:`?LAKESPACE_SYSTEM`?\s*\.\s*)?`?([A-Z][A-Z0-9_]+)`?\s*\(",
     re.I,
 )
 
@@ -208,7 +208,7 @@ def inspect_python(source: str, path: str) -> tuple[dict[str, set[str]], list[di
         candidates = function_tables[id(candidate_scope)]
         dispatch = ""
         if not origins and isinstance(node.func, ast.Attribute):
-            if potential_cursor and (candidates or "NOVA_SYSTEM" in query.upper()):
+            if potential_cursor and (candidates or "LAKESPACE_SYSTEM" in query.upper()):
                 origins = {node.func.attr}
                 dispatch = "metadata_cursor_candidate"
             elif potential_connection:

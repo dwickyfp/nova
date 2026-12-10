@@ -69,7 +69,7 @@ async def test_shared_semantic_model_uses_owner_metadata_but_caller_sql(monkeypa
         return {
             "id": view_id,
             "name": "city_sales",
-            "owner_name": "nova_admin",
+            "owner_name": "lakespace_admin",
             "visibility": "PUBLIC",
             "status": "ACTIVE",
             "active_version": 1,
@@ -98,13 +98,13 @@ async def test_shared_semantic_model_uses_owner_metadata_but_caller_sql(monkeypa
     monkeypatch.setattr(query_service, "execute", execute)
     context = LoopContext(
         user_name="rbac_jakarta", role="city_reader", database="rbac_city_demo",
-        agent_owner_name="nova_admin", semantic_view_ids=["model-1"],
+        agent_owner_name="lakespace_admin", semantic_view_ids=["model-1"],
         user={"username": "rbac_jakarta", "encrypted_password": "opaque",
               "active_role": "city_reader", "assigned_roles": ["city_reader"]},
     )
     models = await load_authorized_models(context)
     assert len(models) == 1
-    assert models[0]["owner_name"] == "nova_admin"
+    assert models[0]["owner_name"] == "lakespace_admin"
     assert calls == [
         ("view", "model-1"),
         ("version", "model-1", 1),

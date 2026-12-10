@@ -18,7 +18,7 @@ class Target:
     host: str = "127.0.0.1"
     #: LakeSpace's MySQL listener (``PROXY_PORT``), never an engine port.
     port: int = field(default_factory=lambda: settings.PROXY_PORT)
-    user: str = "nova_admin"
+    user: str = "lakespace_admin"
     password: str = field(default="", repr=False)
     api_url: str = "http://127.0.0.1:8000"
     role: str | None = "ACCOUNTADMIN"

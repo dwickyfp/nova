@@ -201,7 +201,7 @@ async def run_turn(
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:8000")
-    parser.add_argument("--user", default="nova_admin")
+    parser.add_argument("--user", default="lakespace_admin")
     parser.add_argument("--golden", default="../docs/testing/neva/golden-set.json")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--only", nargs="*", default=None)

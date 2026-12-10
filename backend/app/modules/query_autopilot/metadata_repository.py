@@ -1,6 +1,6 @@
 """Query Autopilot control metadata in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of
 :class:`AutopilotRepository`, switched in at the all-domain cutover. Payloads
 and opaque ids are kept exactly as the source writes them; the store adds the
 rules the source left to Redis locks and blind upserts:

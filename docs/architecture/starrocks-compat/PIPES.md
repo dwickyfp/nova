@@ -51,7 +51,7 @@ immutable, require `revision+1` for property/state changes, keep lease
 generation monotonic and allow only the file and batch transitions listed.
 Statement triggers reuse `task_write_guard` (workload login + active epoch).
 Inventory: `PG_STORAGE_OWNERSHIP.csv`. These are new PG-native tables with no
-`NOVA_SYSTEM` source, so they have no `METADATA_OWNERSHIP.csv` import row.
+`LAKESPACE_SYSTEM` source, so they have no `METADATA_OWNERSHIP.csv` import row.
 
 ## External effects and exactly-once
 

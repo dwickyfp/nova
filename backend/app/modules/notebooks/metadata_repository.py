@@ -1,7 +1,7 @@
 """Notebook runtime, execution and package metadata in the caller's PG transaction.
 
 The prepared replacement for :class:`NotebookRepository`, switched in at the
-all-domain cutover; until then runtime callers keep ``NOVA_SYSTEM``. Each row
+all-domain cutover; until then runtime callers keep ``LAKESPACE_SYSTEM``. Each row
 belongs to one person (the bound principal), including package manifests, so
 two people sharing a notebook no longer overwrite each other's manifest (R21).
 

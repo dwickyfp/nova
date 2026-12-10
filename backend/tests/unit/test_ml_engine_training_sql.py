@@ -201,7 +201,7 @@ class TestNoCredentialMaterialEscapes:
 
     @pytest.mark.requires_gateway
     async def test_persistence_stores_the_redacted_form(self, monkeypatch):
-        """NOVA_SYSTEM.ML_MODELS.training_sql must hold no credential value.
+        """LAKESPACE_SYSTEM.ML_MODELS.training_sql must hold no credential value.
 
         The stored statement is what an operator reads back and what a later
         audit inspects; it is on AGENTS.md's never-store-credentials list.

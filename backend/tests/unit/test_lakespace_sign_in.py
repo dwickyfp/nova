@@ -419,7 +419,7 @@ async def test_role_lists_are_never_read_for_another_identity(stored_roles, acto
 
 @pytest.fixture
 def admin_setup(monkeypatch, own_password):
-    admin = {**SESSION, "username": "nova_admin", "roles": ["accountadmin"],
+    admin = {**SESSION, "username": "lakespace_admin", "roles": ["accountadmin"],
              "assigned_roles": ["accountadmin"], "default_role": "accountadmin",
              "active_role": "accountadmin"}
 
@@ -444,12 +444,12 @@ async def test_setup_checks_the_current_password_with_the_user_store(
     gateway, own_password, admin_setup
 ) -> None:
     result = await AuthService().setup(
-        "nova_admin", "sess-1", "a new long password 2", "a new long password 2",
+        "lakespace_admin", "sess-1", "a new long password 2", "a new long password 2",
         current_password=PASSWORD,
     )
     assert result["status"] == "SETUP_COMPLETE"
-    assert own_password[0] == [("nova_admin", PASSWORD, "a new long password 2")]
-    assert admin_setup == ["nova_admin"]
+    assert own_password[0] == [("lakespace_admin", PASSWORD, "a new long password 2")]
+    assert admin_setup == ["lakespace_admin"]
 
 
 async def test_setup_without_the_current_password_changes_nothing(
@@ -457,7 +457,7 @@ async def test_setup_without_the_current_password_changes_nothing(
 ) -> None:
     with pytest.raises(InvalidCredentialsError):
         await AuthService().setup(
-            "nova_admin", "sess-1", "a new long password 2", "a new long password 2"
+            "lakespace_admin", "sess-1", "a new long password 2", "a new long password 2"
         )
     assert own_password[0] == [] and admin_setup == []
 

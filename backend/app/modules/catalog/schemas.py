@@ -90,7 +90,7 @@ class CatalogTableSummary(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Catalog store records (NOVA_SYSTEM.CATALOG_*)
+# Catalog store records (LAKESPACE_SYSTEM.CATALOG_*)
 # ---------------------------------------------------------------------------
 
 

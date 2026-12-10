@@ -8,7 +8,7 @@ Sources: `backend/app/modules/query/dialect/ml_model.py`, `backend/app/modules/q
 
 ## Concept
 
-Classical ML models (scikit-learn) are trained from a SQL query's result set. The user declares the model, its problem type, its target column, and the training query; LakeSpace fetches the rows, trains, evaluates, serializes the model, and stores it in `NOVA_SYSTEM`.
+Classical ML models (scikit-learn) are trained from a SQL query's result set. The user declares the model, its problem type, its target column, and the training query; LakeSpace fetches the rows, trains, evaluates, serializes the model, and stores it in `LAKESPACE_SYSTEM`.
 
 The DDL is intercepted in `QueryService.execute` (`service.py:234`): `is_create_ml_model(normalized_sql)` routes to `_execute_create_ml_model`, which calls `MLEngineService.train_model`. The regular StarRocks repository is never used for this statement (asserted by `test_ml_model_ddl.py::test_query_service_routes_create_ml_model_to_ml_engine`).
 
@@ -131,7 +131,7 @@ Supported algorithms per type:
 
 ## Metadata written
 
-### `NOVA_SYSTEM.ML_MODELS` (one row)
+### `LAKESPACE_SYSTEM.ML_MODELS` (one row)
 
 | Column | Value |
 |--------|-------|
@@ -146,7 +146,7 @@ Supported algorithms per type:
 | `created_at` / `updated_at` | `NOW()`. |
 | `created_by` | Authenticated username. |
 
-### `NOVA_SYSTEM.ML_MODEL_VERSIONS` (one row)
+### `LAKESPACE_SYSTEM.ML_MODEL_VERSIONS` (one row)
 
 | Column | Value |
 |--------|-------|
@@ -178,7 +178,7 @@ training_rows, feature_columns, metrics
 Training SQL is a `@stage`-capable statement executed on a credential-bearing connection, so it takes all five pipeline steps (`NOVA-28`). Critical points:
 
 - The engine receives the credential-bearing form (`engine_sql`).
-- `NOVA_SYSTEM.ML_MODELS.training_sql` stores the **redacted** form — no credential value ever reaches the row. Asserted by `test_ml_engine_training_sql.py::test_persistence_stores_the_redacted_form`.
+- `LAKESPACE_SYSTEM.ML_MODELS.training_sql` stores the **redacted** form — no credential value ever reaches the row. Asserted by `test_ml_engine_training_sql.py::test_persistence_stores_the_redacted_form`.
 
 ---
 
@@ -188,7 +188,7 @@ Training SQL is a `@stage`-capable statement executed on a credential-bearing co
 |--------|---------|
 | Train via SQL | `CREATE ML_MODEL … AS SELECT …` (this document) |
 | Train via API | `POST /api/v1/ml/train` |
-| List models | `GET /api/v1/ml/models` or `SELECT … FROM NOVA_SYSTEM.ML_MODELS` |
+| List models | `GET /api/v1/ml/models` or `SELECT … FROM LAKESPACE_SYSTEM.ML_MODELS` |
 | Model detail / versions | `GET /api/v1/ml/models/{id}` |
 | Delete model | `DELETE /api/v1/ml/models/{id}` (also removes versions and aliases) |
 

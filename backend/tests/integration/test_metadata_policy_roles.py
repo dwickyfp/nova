@@ -33,7 +33,7 @@ pytestmark = pytest.mark.metadata_pg
 VERSION = len(load_migrations())
 # The prefix the policy store's objects had before migration 0130.
 EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
-ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
+ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
 SECURITY = SecurityContext("sec", "SECURITYADMIN", session_id="login-sec")
 #: The app's service roles, built in by 0118.
 BUILT_IN_SERVICES = ("ai_search", "monitoring", "syntax_analysis")
@@ -152,7 +152,7 @@ async def test_accountadmin_is_built_in_and_roles_fold_to_lowercase(store):
     assert roles["analyst"]["store_revision"] == start + 1
     [event] = await store.events("analyst")
     assert (event["action"], event["user_name"], event["metadata_table"]) == (
-        "CREATE_ROLE", "nova_admin", "lakespace_roles")
+        "CREATE_ROLE", "lakespace_admin", "lakespace_roles")
 
 
 async def test_bad_names_are_refused(store):

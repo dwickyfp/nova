@@ -168,7 +168,7 @@ def compute() -> dict[str, Any]:
         if entry:
             out[unit["id"]] = entry
     facts_sql = ("SELECT MIN(order_date) AS first_order, MAX(order_date) AS last_order, "
-                 "COUNT(*) AS orders FROM NOVA_DEMO.orders")
+                 "COUNT(*) AS orders FROM LAKESPACE_DEMO.orders")
     return {
         "corpus_version": corpus.questions()[0]["corpus_version"],
         "identities": {"admin": settings.admin().username, "user": settings.user().username,

@@ -1,17 +1,17 @@
-# 06 — `NOVA_SYSTEM` Tables
+# 06 — `LAKESPACE_SYSTEM` Tables
 
 > LakeSpace's single metadata database. Every persistent state lives here — no SQLite, no PostgreSQL — and it is queryable from the SQL Workspace like any other StarRocks database.
 
-Sources: `docker/init-nova.sql`, `backend/app/common/nova_system.py`, service modules that read/write it.
+Sources: `docker/init-nova.sql`, `backend/app/common/lakespace_system.py`, service modules that read/write it.
 
 ---
 
 ## Concept
 
-`docker/init-nova.sql` creates `NOVA_SYSTEM` and all its tables on first startup. StarRocks has `catalog.database.table` namespaces with no nested schemas, so LakeSpace keeps a **flat `<group>_<table>` naming convention** to preserve logical grouping (`init-nova.sql:52`).
+`docker/init-nova.sql` creates `LAKESPACE_SYSTEM` and all its tables on first startup. StarRocks has `catalog.database.table` namespaces with no nested schemas, so LakeSpace keeps a **flat `<group>_<table>` naming convention** to preserve logical grouping (`init-nova.sql:52`).
 
 ```
-NOVA_SYSTEM
+LAKESPACE_SYSTEM
 ├── CONFIG_*        ← user-facing config (Primary Key tables, CRUD)
 ├── AUDIT_LOG       ← every action (Duplicate Key, append-only, partitioned by month)
 ├── ML_*            ← model registry + versions + aliases (Duplicate Key)
@@ -21,7 +21,7 @@ NOVA_SYSTEM
 └── USAGE_QUERY_STATS     ← query analytics (Duplicate Key, partitioned)
 ```
 
-> **Important:** the historical `arch-06-nova-system-database.md` describes a `CONFIG` *schema* with `CONFIG.STAGES` etc. The actual implementation uses flat table names: `NOVA_SYSTEM.CONFIG_STAGES`. Both notations appear in older docs and code comments; **the flat name is the real one**. The `{group}_{table}` split is logical, not physical.
+> **Important:** the historical `arch-06-nova-system-database.md` describes a `CONFIG` *schema* with `CONFIG.STAGES` etc. The actual implementation uses flat table names: `LAKESPACE_SYSTEM.CONFIG_STAGES`. Both notations appear in older docs and code comments; **the flat name is the real one**. The `{group}_{table}` split is logical, not physical.
 
 ---
 
@@ -106,7 +106,7 @@ Dashboard definitions (`id`, `name`, `description`, `is_shared`, …) and widget
 
 ### `CONFIG_TASKS` / `CONFIG_TASK_EDGES` / `CONFIG_TASK_GRAPH_RUNS` / `CONFIG_TASK_RUNS`
 
-Task-orchestration metadata. Created both by `init-nova.sql` and idempotently at runtime by `init_task_orchestration()` (`nova_system.py:151`), which also applies additive column migrations for late-arriving columns.
+Task-orchestration metadata. Created both by `init-nova.sql` and idempotently at runtime by `init_task_orchestration()` (`lakespace_system.py:151`), which also applies additive column migrations for late-arriving columns.
 
 `CREATE TASK` is **intercepted by LakeSpace and lowered to these tables**; the raw statement is never sent to StarRocks (`service.py:613`). The engine statement for a node is built later by the worker.
 
@@ -170,23 +170,23 @@ Both `sql_text` and `rewritten_sql` must be credential-free. `QueryService` reda
 
 ---
 
-## Querying `NOVA_SYSTEM`
+## Querying `LAKESPACE_SYSTEM`
 
 The tables above are ordinary StarRocks tables and can be queried from the Workspace:
 
 ```sql
 SELECT name, database_name, schema_name, storage_connection, base_prefix
-FROM NOVA_SYSTEM.CONFIG_STAGES
+FROM LAKESPACE_SYSTEM.CONFIG_STAGES
 ORDER BY database_name, schema_name, name;
 
 SELECT event_time, user_name, object_name, status, duration_ms, sql_text, rewritten_sql
-FROM NOVA_SYSTEM.AUDIT_LOG
+FROM LAKESPACE_SYSTEM.AUDIT_LOG
 WHERE event_type = 'query' AND status = 'ERROR'
 ORDER BY event_time DESC
 LIMIT 50;
 
 SELECT model_name, model_type, target_column, created_at
-FROM NOVA_SYSTEM.ML_MODELS
+FROM LAKESPACE_SYSTEM.ML_MODELS
 ORDER BY created_at DESC;
 ```
 
@@ -194,9 +194,9 @@ The `QueryService` history endpoints read `AUDIT_LOG` through the system connect
 
 ---
 
-## Invariant: no credentials in `NOVA_SYSTEM`
+## Invariant: no credentials in `LAKESPACE_SYSTEM`
 
-`AGENTS.md` §2 lists `NOVA_SYSTEM` tables as a never-store-credentials location. The schema reflects this:
+`AGENTS.md` §2 lists `LAKESPACE_SYSTEM` tables as a never-store-credentials location. The schema reflects this:
 
 - `CONFIG_STAGES.storage_connection` is a connection **name**, not a key.
 - `CONFIG_AI_PROVIDERS.api_key` is encrypted ciphertext, not plaintext.
@@ -210,7 +210,7 @@ The `QueryService` history endpoints read `AUDIT_LOG` through the system connect
 
 ## Limitations
 
-- `NOVA_SYSTEM` is a normal StarRocks database; a sufficiently privileged user can write to it directly, bypassing LakeSpace's services. LakeSpace's guard blocks the destructive operations it knows about but does not make `NOVA_SYSTEM` read-only.
+- `LAKESPACE_SYSTEM` is a normal StarRocks database; a sufficiently privileged user can write to it directly, bypassing LakeSpace's services. LakeSpace's guard blocks the destructive operations it knows about but does not make `LAKESPACE_SYSTEM` read-only.
 - `CONFIG_AI_PROVIDERS.api_key` is readable as ciphertext through the system connection; the encryption key lives in backend config, so a direct-DB reader without that key cannot recover the plaintext.
 - The docs' older `CONFIG.STAGES`-style notation is not the physical schema. Use flat names.
 
@@ -221,7 +221,7 @@ The `QueryService` history endpoints read `AUDIT_LOG` through the system connect
 | Claim | Source |
 |-------|--------|
 | Table DDL, keys, partitions | `docker/init-nova.sql` |
-| Runtime-created task tables + migrations | `backend/app/common/nova_system.py` |
+| Runtime-created task tables + migrations | `backend/app/common/lakespace_system.py` |
 | `CREATE TASK` never sent to StarRocks | `tests/unit/test_query_create_task_interception.py` |
 | Stored training SQL is redacted | `tests/unit/test_ml_engine_training_sql.py` |
 | History reads `AUDIT_LOG` per user | `backend/app/modules/query/service.py::get_history` |

@@ -158,7 +158,7 @@ the GIN properties.
 
 All endpoints run the assembled DDL on the **caller's** StarRocks connection,
 so the engine's RBAC decides whether the operation is permitted. Every create and
-drop writes to `NOVA_SYSTEM.AUDIT_LOG` on both the success and failure paths.
+drop writes to `LAKESPACE_SYSTEM.AUDIT_LOG` on both the success and failure paths.
 
 | Method | Path | Purpose |
 |--------|------|---------|

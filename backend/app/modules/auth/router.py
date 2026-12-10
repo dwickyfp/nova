@@ -84,7 +84,7 @@ async def setup(
     req: SetupRequest,
     user: CurrentUser,
 ):
-    """First-login setup: change the nova_admin password.
+    """First-login setup: change the lakespace_admin password.
 
     Only works before setup is marked complete.
     """

@@ -48,7 +48,7 @@ def client(server):
 
 
 class SystemAdmin:
-    """The StarRocks administration LakeSpace still uses for ``NOVA_SYSTEM``."""
+    """The StarRocks administration LakeSpace still uses for ``LAKESPACE_SYSTEM``."""
 
     def __init__(self, purpose: str = "engine_lifecycle") -> None:
         self.purpose = purpose

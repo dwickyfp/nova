@@ -187,7 +187,7 @@ class TestHandshakeResponseParsing:
     def _response(
         *,
         capabilities: int,
-        username: bytes = b"nova_admin",
+        username: bytes = b"lakespace_admin",
         auth_response: bytes = b"",
         database: bytes | None = None,
         plugin: bytes | None = None,
@@ -229,7 +229,7 @@ class TestHandshakeResponseParsing:
                 plugin=b"mysql_native_password",
             )
         )
-        assert response.username == "nova_admin"
+        assert response.username == "lakespace_admin"
         assert response.auth_response == b"x" * 20
         assert response.auth_plugin == "mysql_native_password"
         assert response.database is None
@@ -242,11 +242,11 @@ class TestHandshakeResponseParsing:
                 | p.CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA
                 | p.CLIENT_PLUGIN_AUTH,
                 auth_response=b"y" * 20,
-                database=b"NOVA_DEMO",
+                database=b"LAKESPACE_DEMO",
                 plugin=b"mysql_native_password",
             )
         )
-        assert response.database == "NOVA_DEMO"
+        assert response.database == "LAKESPACE_DEMO"
         assert response.auth_response == b"y" * 20
 
     def test_database_is_absent_without_the_capability(self):

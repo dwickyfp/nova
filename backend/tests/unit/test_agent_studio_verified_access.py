@@ -18,13 +18,13 @@ from app.modules.agents.studio_schemas import AccessCheckRequest
 def _agent() -> dict:
     now = datetime.now(UTC)
     return {
-        "agent_id": "sales", "owner_name": "nova_admin", "name": "Sales Agent",
+        "agent_id": "sales", "owner_name": "lakespace_admin", "name": "Sales Agent",
         "created_at": now, "updated_at": now,
     }
 
 
 def _user(role: str) -> dict:
-    return {"username": "nova_admin", "roles": ["ACCOUNTADMIN", "analyst"],
+    return {"username": "lakespace_admin", "roles": ["ACCOUNTADMIN", "analyst"],
             "active_role": role}
 
 
@@ -135,7 +135,7 @@ async def test_verify_requires_actual_privilege_not_just_matching_policy(monkeyp
     monkeypatch.setattr(access_control_service, "effective_access", effective)
 
     items = await access.verify_access(
-        agent=_agent(), role_name="analyst", username="nova_admin",
+        agent=_agent(), role_name="analyst", username="lakespace_admin",
         encrypted_password="", session_id=None,
     )
 
@@ -349,7 +349,7 @@ async def test_a_paused_agent_takes_no_new_question(monkeypatch) -> None:
         await router.send_agent_message(
             "sales", "t1", AgentMessageRequest(content="Revenue?"),
             SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
-            {"username": "nova_admin", "active_role": "analyst", "roles": ["analyst"]})
+            {"username": "lakespace_admin", "active_role": "analyst", "roles": ["analyst"]})
     assert refused.value.status_code == 409 and "paused" in refused.value.detail
     thread.assert_not_awaited()
 
@@ -365,7 +365,7 @@ async def test_skills_carry_who_uses_them(monkeypatch) -> None:
     from app.modules.agents import capability_center
 
     now = datetime.now(UTC)
-    skill = {"skill_id": "s1", "owner_name": "nova_admin", "name": "month-end-close",
+    skill = {"skill_id": "s1", "owner_name": "lakespace_admin", "name": "month-end-close",
              "body": "1. One\n2. Two", "scope": "global", "created_at": now, "updated_at": now}
     monkeypatch.setattr(agent_repository, "list_skills", AsyncMock(return_value=[skill]))
     monkeypatch.setattr(agent_repository, "list_agents", AsyncMock(return_value=[

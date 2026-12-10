@@ -1,7 +1,7 @@
-# Architecture 06: NOVA_SYSTEM — Internal Metadata Database
+# Architecture 06: LAKESPACE_SYSTEM — Internal Metadata Database
 
 > Status: HISTORICAL DESIGN, NON-NORMATIVE. Do not use the schema examples or
-> absolute state/secret claims below as implementation guidance. `NOVA_SYSTEM`
+> absolute state/secret claims below as implementation guidance. `LAKESPACE_SYSTEM`
 > owns durable relational LakeSpace metadata with flat table names; Redis owns runtime
 > state, storage owns object payloads, and Ranger owns its separate policy store.
 > See owning schema initialization and [root contracts](../AGENTS.md) for current boundaries.
@@ -21,7 +21,7 @@
 │  ⚠️ NEVER in database                                  │
 └────────────────────────────────────────────────────────┘
 
-┌─ StarRocks: NOVA_SYSTEM ──────────────────────────────┐
+┌─ StarRocks: LAKESPACE_SYSTEM ──────────────────────────────┐
 │                                                        │
 │  CONFIG      ← user-facing config (CRUD, low volume)  │
 │  AUDIT       ← every action logged (append-only)      │
@@ -57,7 +57,7 @@
 ### STAGES
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_STAGES (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_STAGES (
     id                    VARCHAR(64) PRIMARY KEY,
     name                  VARCHAR(128) NOT NULL,
     database_name         VARCHAR(128) NOT NULL,
@@ -74,7 +74,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### PINNED_QUERIES
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_PINNED_QUERIES (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_PINNED_QUERIES (
     id              VARCHAR(64) PRIMARY KEY,
     user_name       VARCHAR(128) NOT NULL,
     name            VARCHAR(256) NOT NULL,
@@ -91,7 +91,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### USER_PREFERENCES
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_USER_PREFERENCES (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES (
     user_name       VARCHAR(128),
     pref_key        VARCHAR(128),
     pref_value      TEXT,
@@ -104,7 +104,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### AI_PROVIDERS (LLM Provider Connections)
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_AI_PROVIDERS (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_AI_PROVIDERS (
     id              VARCHAR(64) PRIMARY KEY,
     name            VARCHAR(128) NOT NULL,          -- "OpenAI", "Anthropic", "My vLLM"
     type            VARCHAR(32) NOT NULL,           -- openai, anthropic, openai_compatible
@@ -122,7 +122,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### AI_MODELS (LLM/Embedding Models per Provider)
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_AI_MODELS (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_AI_MODELS (
     id              VARCHAR(64) PRIMARY KEY,
     provider_id     VARCHAR(64) NOT NULL,           -- FK to AI_PROVIDERS
     name            VARCHAR(128) NOT NULL,          -- "gpt-4o", "claude-sonnet-4"
@@ -149,7 +149,7 @@ Keyed by LakeSpace Catalog securable id (`CATALOG_SECURABLES.id`); see
 `backend/app/modules/catalog/metadata.py`.
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_OBJECT_TAGS (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_OBJECT_TAGS (
     securable_id   VARCHAR(64) NOT NULL,
     tag_key        VARCHAR(128) NOT NULL,
     tag_value      VARCHAR(512),
@@ -166,7 +166,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### DASHBOARDS
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_DASHBOARDS (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_DASHBOARDS (
     id              VARCHAR(64) PRIMARY KEY,
     name            VARCHAR(256) NOT NULL,
     description     TEXT,
@@ -181,7 +181,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### DASHBOARD_WIDGETS
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_DASHBOARD_WIDGETS (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_DASHBOARD_WIDGETS (
     id              VARCHAR(64) PRIMARY KEY,
     dashboard_id    VARCHAR(64),
     title           VARCHAR(256),
@@ -207,7 +207,7 @@ PROPERTIES("replication_num"="1", "enable_persistent_index"="true");
 ### LOG
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.AUDIT_LOG (
+CREATE TABLE LAKESPACE_SYSTEM.AUDIT_LOG (
     log_id        BIGINT AUTO_INCREMENT,
     timestamp     DATETIME DEFAULT CURRENT_TIMESTAMP,
     user_name     VARCHAR(128),
@@ -236,7 +236,7 @@ PROPERTIES(
 ### FILE_MANIFEST
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.STAGE_FILE_MANIFEST (
+CREATE TABLE LAKESPACE_SYSTEM.STAGE_FILE_MANIFEST (
     file_id       BIGINT AUTO_INCREMENT,
     stage_id      VARCHAR(64),
     stage_name    VARCHAR(128),
@@ -264,7 +264,7 @@ PROPERTIES("replication_num"="1");
 ### LOAD_HISTORY
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.LINEAGE_LOAD_HISTORY (
+CREATE TABLE LAKESPACE_SYSTEM.LINEAGE_LOAD_HISTORY (
     load_id       BIGINT AUTO_INCREMENT,
     timestamp     DATETIME DEFAULT CURRENT_TIMESTAMP,
     user_name     VARCHAR(128),
@@ -292,7 +292,7 @@ PROPERTIES(
 ### TABLE_STATS
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.QUALITY_TABLE_STATS (
+CREATE TABLE LAKESPACE_SYSTEM.QUALITY_TABLE_STATS (
     stat_id         BIGINT AUTO_INCREMENT,
     snapshot_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
     table_fullname  VARCHAR(256),
@@ -319,7 +319,7 @@ PROPERTIES(
 ### QUERY_STATS
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.USAGE_QUERY_STATS (
+CREATE TABLE LAKESPACE_SYSTEM.USAGE_QUERY_STATS (
     stat_id            BIGINT AUTO_INCREMENT,
     date               DATE,
     user_name          VARCHAR(128),
@@ -348,18 +348,18 @@ PROPERTIES("replication_num"="1");
 ```sql
 -- List all stages
 SELECT name, database_name, schema_name, storage_connection, base_prefix
-FROM NOVA_SYSTEM.CONFIG_STAGES
+FROM LAKESPACE_SYSTEM.CONFIG_STAGES
 ORDER BY database_name, schema_name, name;
 
 -- Saved queries for current user
 SELECT name, sql_text, is_shared
-FROM NOVA_SYSTEM.CONFIG_PINNED_QUERIES
+FROM LAKESPACE_SYSTEM.CONFIG_PINNED_QUERIES
 WHERE user_name = 'analyst' OR is_shared = TRUE
 ORDER BY created_at DESC;
 
 -- User preferences
 SELECT pref_key, pref_value
-FROM NOVA_SYSTEM.CONFIG_USER_PREFERENCES
+FROM LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES
 WHERE user_name = 'admin';
 ```
 
@@ -369,32 +369,32 @@ WHERE user_name = 'admin';
 -- Top users today
 SELECT user_name, COUNT(*) AS actions,
        SUM(CASE WHEN status='ERROR' THEN 1 ELSE 0 END) AS errors
-FROM NOVA_SYSTEM.AUDIT_LOG
+FROM LAKESPACE_SYSTEM.AUDIT_LOG
 WHERE DATE(timestamp) = CURDATE()
 GROUP BY user_name ORDER BY actions DESC;
 
 -- Data lineage: where did table data come from?
 SELECT source_type, source_path, rows_loaded, timestamp
-FROM NOVA_SYSTEM.LINEAGE_LOAD_HISTORY
+FROM LAKESPACE_SYSTEM.LINEAGE_LOAD_HISTORY
 WHERE target_table = 'DATALAKE.bronze.orders'
 ORDER BY timestamp DESC;
 
 -- Stale tables (>24h no load)
 SELECT target_table, MAX(timestamp) AS last_load,
        TIMESTAMPDIFF(HOUR, MAX(timestamp), NOW()) AS hours_since
-FROM NOVA_SYSTEM.LINEAGE_LOAD_HISTORY
+FROM LAKESPACE_SYSTEM.LINEAGE_LOAD_HISTORY
 WHERE status = 'SUCCESS'
 GROUP BY target_table HAVING hours_since > 24;
 
 -- Storage per stage
 SELECT stage_name, COUNT(*) AS files, SUM(file_size)/1e9 AS total_gb
-FROM NOVA_SYSTEM.STAGE_FILE_MANIFEST
+FROM LAKESPACE_SYSTEM.STAGE_FILE_MANIFEST
 WHERE is_deleted = FALSE
 GROUP BY stage_name;
 
 -- P95 query latency trend
 SELECT date, AVG(p95_duration_ms) AS avg_p95_ms
-FROM NOVA_SYSTEM.USAGE_QUERY_STATS
+FROM LAKESPACE_SYSTEM.USAGE_QUERY_STATS
 GROUP BY date ORDER BY date DESC LIMIT 30;
 ```
 
@@ -405,7 +405,7 @@ GROUP BY date ORDER BY date DESC LIMIT 30;
 ### Hidden from Catalog Explorer
 
 ```python
-EXCLUDED_DATABASES = {"NOVA_SYSTEM", "information_schema"}
+EXCLUDED_DATABASES = {"LAKESPACE_SYSTEM", "information_schema"}
 
 def list_visible_databases():
     result = sr_execute("SHOW DATABASES")
@@ -414,34 +414,34 @@ def list_visible_databases():
 
 ### Visible in Admin Analytics
 
-Admin panel queries `NOVA_SYSTEM` tables directly for dashboards.
+Admin panel queries `LAKESPACE_SYSTEM` tables directly for dashboards.
 
 ---
 
 ## Initialization
 
 ```python
-async def init_nova_system():
-    """Auto-create NOVA_SYSTEM on startup. Idempotent."""
+async def init_lakespace_system():
+    """Auto-create LAKESPACE_SYSTEM on startup. Idempotent."""
     
-    sr_execute("CREATE DATABASE IF NOT EXISTS NOVA_SYSTEM")
+    sr_execute("CREATE DATABASE IF NOT EXISTS LAKESPACE_SYSTEM")
     
     for schema in ["CONFIG", "AUDIT", "STAGE", "LINEAGE", "QUALITY", "USAGE"]:
-        sr_execute(f"CREATE SCHEMA IF NOT EXISTS NOVA_SYSTEM.{schema}")
+        sr_execute(f"CREATE SCHEMA IF NOT EXISTS LAKESPACE_SYSTEM.{schema}")
     
     # CONFIG (Primary Key tables)
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STAGES (...) PRIMARY KEY(id) ...")
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_PINNED_QUERIES (...) PRIMARY KEY(id) ...")
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_USER_PREFERENCES (...) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.CONFIG_STAGES (...) PRIMARY KEY(id) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.CONFIG_PINNED_QUERIES (...) PRIMARY KEY(id) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES (...) ...")
     
     # Analytics (Duplicate Key tables)
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.AUDIT_LOG (...) PRIMARY KEY(log_id) ...")
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.STAGE_FILE_MANIFEST (...) PRIMARY KEY(file_id) ...")
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.LINEAGE_LOAD_HISTORY (...) PRIMARY KEY(load_id) ...")
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.QUALITY_TABLE_STATS (...) PRIMARY KEY(stat_id) ...")
-    sr_execute("CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.USAGE_QUERY_STATS (...) PRIMARY KEY(stat_id) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.AUDIT_LOG (...) PRIMARY KEY(log_id) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.STAGE_FILE_MANIFEST (...) PRIMARY KEY(file_id) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.LINEAGE_LOAD_HISTORY (...) PRIMARY KEY(load_id) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.QUALITY_TABLE_STATS (...) PRIMARY KEY(stat_id) ...")
+    sr_execute("CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.USAGE_QUERY_STATS (...) PRIMARY KEY(stat_id) ...")
     
-    print("✅ NOVA_SYSTEM initialized (6 schemas, 8 tables)")
+    print("✅ LAKESPACE_SYSTEM initialized (6 schemas, 8 tables)")
 ```
 
 ---
@@ -450,7 +450,7 @@ async def init_nova_system():
 
 | Access | Rule |
 |--------|------|
-| Catalog Explorer | `NOVA_SYSTEM` hidden |
-| SQL Worksheet | Can query `NOVA_SYSTEM` directly |
+| Catalog Explorer | `LAKESPACE_SYSTEM` hidden |
+| SQL Worksheet | Can query `LAKESPACE_SYSTEM` directly |
 | Admin Analytics | Queries via backend API |
-| Storage credentials | **NEVER** in `NOVA_SYSTEM` — in `lakespace.yaml` only |
+| Storage credentials | **NEVER** in `LAKESPACE_SYSTEM` — in `lakespace.yaml` only |

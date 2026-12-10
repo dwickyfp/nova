@@ -142,21 +142,21 @@ async def test_list_stages_is_scoped_to_database_and_requested_schema(stages):
             {
                 "id": "a",
                 "name": "raw_data",
-                "database_name": "NOVA_ANALYTICS",
+                "database_name": "LAKESPACE_ANALYTICS",
                 "schema_name": "default",
             },
             {"id": "b", "name": "foreign", "database_name": "other", "schema_name": "default"},
             {
                 "id": "c",
                 "name": "other_schema",
-                "database_name": "NOVA_ANALYTICS",
+                "database_name": "LAKESPACE_ANALYTICS",
                 "schema_name": "private",
             },
         ]
     )
     with patch("app.modules.query.service.check_stage_access", new=AsyncMock()):
         assert await QueryService()._list_stages(
-            "NOVA_ANALYTICS",
+            "LAKESPACE_ANALYTICS",
             schema="default",
             username="analyst",
             password="pw",

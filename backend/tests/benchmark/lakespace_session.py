@@ -45,7 +45,7 @@ def principal(name: str = "admin") -> Principal:
             env.get("RETAIL_STEWARD_TEST_USER", "retail_steward_test"),
             env["RETAIL_STEWARD_TEST_PASSWORD"],
         )
-    return Principal("nova_admin", env["LAKESPACE_ADMIN_TEST_PASSWORD"], "ACCOUNTADMIN")
+    return Principal("lakespace_admin", env["LAKESPACE_ADMIN_TEST_PASSWORD"], "ACCOUNTADMIN")
 
 
 @dataclass

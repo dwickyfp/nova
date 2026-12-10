@@ -43,15 +43,15 @@ async def test_legacy_model_and_verified_query_import_as_private_view() -> None:
         await ensure_semantic_view_schema()
         await agent_repository.ensure_schema()
         await db.execute_system(
-            "INSERT INTO NOVA_SYSTEM.CONFIG_SEMANTIC_MODELS "
+            "INSERT INTO LAKESPACE_SYSTEM.CONFIG_SEMANTIC_MODELS "
             "(semantic_model_id,owner_name,name,description,database_name,"
             "schema_name,ossie_version,definition,source_file_id,created_at,updated_at) "
-            "VALUES (%s,'root',%s,'migration test','NOVA_DEMO','', '0.1.1',"
+            "VALUES (%s,'root',%s,'migration test','LAKESPACE_DEMO','', '0.1.1',"
             "%s,'migration-source',NOW(),NOW())",
             [model_id, name, json.dumps(definition)],
         )
         await db.execute_system(
-            "INSERT INTO NOVA_SYSTEM.CONFIG_SEMANTIC_VERIFIED_QUERIES "
+            "INSERT INTO LAKESPACE_SYSTEM.CONFIG_SEMANTIC_VERIFIED_QUERIES "
             "(verified_query_id,owner_name,semantic_model_id,model_fingerprint,"
             "question,semantic_plan,verified_sql,verified_by,verified_at,tags,"
             "usage_count,success_count) "
@@ -76,18 +76,18 @@ async def test_legacy_model_and_verified_query_import_as_private_view() -> None:
     finally:
         for sql, params in (
             (
-                "DELETE FROM NOVA_SYSTEM.CONFIG_SEMANTIC_VERIFIED_QUERIES "
+                "DELETE FROM LAKESPACE_SYSTEM.CONFIG_SEMANTIC_VERIFIED_QUERIES "
                 "WHERE verified_query_id=%s", [verified_id],
             ),
             (
-                "DELETE FROM NOVA_SYSTEM.CONFIG_SEMANTIC_VIEW_VERSIONS "
+                "DELETE FROM LAKESPACE_SYSTEM.CONFIG_SEMANTIC_VIEW_VERSIONS "
                 "WHERE view_id=%s", [model_id],
             ),
             (
-                "DELETE FROM NOVA_SYSTEM.CONFIG_SEMANTIC_VIEWS WHERE id=%s", [model_id],
+                "DELETE FROM LAKESPACE_SYSTEM.CONFIG_SEMANTIC_VIEWS WHERE id=%s", [model_id],
             ),
             (
-                "DELETE FROM NOVA_SYSTEM.CONFIG_SEMANTIC_MODELS "
+                "DELETE FROM LAKESPACE_SYSTEM.CONFIG_SEMANTIC_MODELS "
                 "WHERE semantic_model_id=%s", [model_id],
             ),
         ):

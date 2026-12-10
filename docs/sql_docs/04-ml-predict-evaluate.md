@@ -110,8 +110,8 @@ Request:
 ```json
 {
   "model_alias": "churn_model",
-  "prediction_sql": "SELECT age, income FROM NOVA_DEMO.customers",
-  "database_name": "NOVA_DEMO"
+  "prediction_sql": "SELECT age, income FROM LAKESPACE_DEMO.customers",
+  "database_name": "LAKESPACE_DEMO"
 }
 ```
 
@@ -208,13 +208,13 @@ SELECT * FROM ML_FORECAST(
 The result columns are `timestamp`, `series`, `prediction`, `lower`, and
 `upper`.
 
-These metrics are stored as JSON in `NOVA_SYSTEM.ML_MODEL_VERSIONS.metrics` and surfaced by `GET /api/v1/ml/models/{id}` and by the `CREATE ML_MODEL` response.
+These metrics are stored as JSON in `LAKESPACE_SYSTEM.ML_MODEL_VERSIONS.metrics` and surfaced by `GET /api/v1/ml/models/{id}` and by the `CREATE ML_MODEL` response.
 
 ---
 
 ## Aliases
 
-A prediction resolves through `NOVA_SYSTEM.ML_MODEL_ALIASES` (`alias_name → model_id, version`), so a deployment can pin an alias to a specific version while the model accumulates newer ones.
+A prediction resolves through `LAKESPACE_SYSTEM.ML_MODEL_ALIASES` (`alias_name → model_id, version`), so a deployment can pin an alias to a specific version while the model accumulates newer ones.
 
 | Action | Surface |
 |--------|---------|

@@ -24,7 +24,7 @@ from tests.unit.test_query_success_contract import (  # noqa: F401 - fixture
 @pytest.mark.parametrize(
     ("statement", "before", "after"),
     [
-        ("USE DEMO_SALES", ("NOVA_DEMO", None), ("DEMO_SALES", None)),
+        ("USE DEMO_SALES", ("LAKESPACE_DEMO", None), ("DEMO_SALES", None)),
         ("use pg_shop.public;", (None, None), ("pg_shop.public", None)),
         ("USE `pg shop`.`public`", (None, None), ("pg shop.public", None)),
         ("SET CATALOG pg_shop", ("x", "s"), ("pg_shop.", None)),
@@ -63,11 +63,11 @@ def test_use_selects_the_database_of_the_next_statements(recording):
     client, engine = recording
     payload = client.post(EXECUTE_ENDPOINT, json={
         "sql": "USE pg_shop.public; SELECT 1 AS x; SELECT 1 AS x",
-        "database": "NOVA_DEMO",
+        "database": "LAKESPACE_DEMO",
     }).json()
 
     assert [r["success"] for r in payload] == [True, True, True]
-    assert engine.databases == ["NOVA_DEMO", "pg_shop.public", "pg_shop.public"]
+    assert engine.databases == ["LAKESPACE_DEMO", "pg_shop.public", "pg_shop.public"]
 
 
 @starrocks_path

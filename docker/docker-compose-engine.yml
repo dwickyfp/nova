@@ -64,7 +64,7 @@ services:
       # A provider endpoint on localhost means the host machine, not this container.
       AI_PROVIDER_LOOPBACK_HOST: ${AI_PROVIDER_LOOPBACK_HOST:-host.docker.internal}
       # Scheduled workloads run as their owner through this account's
-      # per-owner impersonation; never root or nova_admin.
+      # per-owner impersonation; never root or lakespace_admin.
       WORKER_IMPERSONATION_USER: ${WORKER_IMPERSONATION_USER:-}
       WORKER_IMPERSONATION_PASSWORD: ${WORKER_IMPERSONATION_PASSWORD:-}
       WORKER_IMPERSONATION_ROLE: ${WORKER_IMPERSONATION_ROLE:-}

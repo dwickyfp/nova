@@ -771,7 +771,7 @@ async def test_failed_task_run_is_not_a_successful_execution():
         {"target": "127.0.0.1:4426"},
         {"api_url": "http://127.0.0.1:8026"},
         {"user": "root"},
-        {"database": "NOVA_SYSTEM"},
+        {"database": "LAKESPACE_SYSTEM"},
         {
             "models": [
                 {"name": "customer_model", "database_name": "lakespace_sql_test_123456abcdef"}
@@ -786,7 +786,7 @@ def test_fixture_recovery_rejects_other_principals_targets_and_unowned_objects(c
     journal = {
         "target": "127.0.0.1:4406",
         "api_url": "http://127.0.0.1:8000",
-        "user": "nova_admin",
+        "user": "lakespace_admin",
         "database": "lakespace_sql_test_123456abcdef",
         **change,
     }

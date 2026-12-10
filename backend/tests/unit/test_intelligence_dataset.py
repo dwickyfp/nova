@@ -168,4 +168,4 @@ def test_training_catalog_sources_are_isolated_and_database_is_allowlisted():
         item["source"].startswith(TRAINING_DATABASE + ".") for item in definition["datasets"]
     )
     with pytest.raises(ValueError, match="isolated benchmark"):
-        starter_definition(database="NOVA_SYSTEM")
+        starter_definition(database="LAKESPACE_SYSTEM")

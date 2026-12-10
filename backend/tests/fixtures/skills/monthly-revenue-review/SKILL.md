@@ -1,6 +1,6 @@
 ---
 name: monthly-revenue-review
-description: Monthly revenue review. Use when someone asks for a monthly revenue review, month-over-month (MoM) revenue growth, or revenue against store targets for NOVA_DEMO.
+description: Monthly revenue review. Use when someone asks for a monthly revenue review, month-over-month (MoM) revenue growth, or revenue against store targets for LAKESPACE_DEMO.
 ---
 
 # Monthly revenue review
@@ -16,7 +16,7 @@ Use this playbook when the user asks for a monthly revenue review for a month
 ## Steps
 
 1. Get revenue and order count for the review month and the previous month
-   from the NOVA_DEMO orders data. Query the governed sales data (the
+   from the LAKESPACE_DEMO orders data. Query the governed sales data (the
    `demo_sales` semantic view, revenue by order month) when it is available.
    Revenue counts every order status except `cancelled`. This SQL pattern is
    the definition; use it as written when explicit SQL is available:
@@ -25,7 +25,7 @@ Use this playbook when the user asks for a monthly revenue review for a month
    SELECT DATE_FORMAT(order_date, '%Y-%m') AS month,
           SUM(total_amount) AS revenue,
           COUNT(*) AS orders
-   FROM NOVA_DEMO.orders
+   FROM LAKESPACE_DEMO.orders
    WHERE DATE_FORMAT(order_date, '%Y-%m') IN ('<previous YYYY-MM>', '<review YYYY-MM>')
      AND status <> 'cancelled'
    GROUP BY 1

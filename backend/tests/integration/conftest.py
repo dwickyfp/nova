@@ -41,8 +41,8 @@ async def engine_metadata(request, monkeypatch):
                     "INSERT INTO lakespace_meta.config_stages "
                     "(id,name,database_name,schema_name,storage_connection,base_prefix,"
                     "created_by,namespace_kind) VALUES "
-                    "('stage-products','products','NOVA_ANALYTICS','public','production',"
-                    "'NOVA_ANALYTICS/public/products','root','LEGACY')"
+                    "('stage-products','products','LAKESPACE_ANALYTICS','public','production',"
+                    "'LAKESPACE_ANALYTICS/public/products','root','LEGACY')"
                 )
         epoch = str(uuid4())
         await environment.admin.execute(

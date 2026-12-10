@@ -1,6 +1,6 @@
 """Task graph metadata in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of
 :class:`TaskOrchestrationRepository`, switched in at the all-domain cutover.
 It closes the Wave B gaps in the new store:
 

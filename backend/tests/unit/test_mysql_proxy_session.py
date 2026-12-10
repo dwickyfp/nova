@@ -545,7 +545,7 @@ class TestLiteralAndCommentSafety:
 
     def test_no_references_leaves_the_statement_untouched(self):
         session = self._session(x="1")
-        sql = "SELECT 1 FROM NOVA_DEMO.customers"
+        sql = "SELECT 1 FROM LAKESPACE_DEMO.customers"
         result = substitute_user_variables(sql, session)
         assert result.sql == sql
         assert result.substituted == []
@@ -554,10 +554,10 @@ class TestLiteralAndCommentSafety:
 
 class TestUseStatement:
     def test_plain_use(self):
-        assert parse_use_statement("USE NOVA_DEMO") == "NOVA_DEMO"
+        assert parse_use_statement("USE LAKESPACE_DEMO") == "LAKESPACE_DEMO"
 
     def test_backticked(self):
-        assert parse_use_statement("USE `NOVA_DEMO`") == "NOVA_DEMO"
+        assert parse_use_statement("USE `LAKESPACE_DEMO`") == "LAKESPACE_DEMO"
 
     def test_catalog_qualified_use_is_kept_whole(self):
         """StarRocks reads ``USE a.b`` as catalog ``a``, database ``b``.
@@ -602,10 +602,10 @@ class TestUseStatement:
         assert parse_use_statement(f"USE {expected}") == target
 
     def test_case_insensitive_keyword(self):
-        assert parse_use_statement("use nova_demo") == "nova_demo"
+        assert parse_use_statement("use lakespace_demo") == "lakespace_demo"
 
     def test_trailing_semicolon(self):
-        assert parse_use_statement("USE NOVA_DEMO;") == "NOVA_DEMO"
+        assert parse_use_statement("USE LAKESPACE_DEMO;") == "LAKESPACE_DEMO"
 
     def test_not_a_use_statement(self):
         assert parse_use_statement("SELECT 1") is None
@@ -614,12 +614,12 @@ class TestUseStatement:
 
     def test_use_updates_session_database(self):
         session = SessionState()
-        session.set_database("NOVA_DEMO")
-        assert session.database == "NOVA_DEMO"
+        session.set_database("LAKESPACE_DEMO")
+        assert session.database == "LAKESPACE_DEMO"
 
     def test_empty_database_clears_the_context(self):
         session = SessionState()
-        session.set_database("NOVA_DEMO")
+        session.set_database("LAKESPACE_DEMO")
         session.set_database("")
         assert session.database is None
 
@@ -654,7 +654,7 @@ class TestShowDatabasesDetection:
         assert is_show_databases(statement) is False
 
     def test_lakespace_system_is_hidden(self):
-        assert "NOVA_SYSTEM" in HIDDEN_DATABASES
+        assert "LAKESPACE_SYSTEM" in HIDDEN_DATABASES
 
     def test_engine_internals_are_hidden(self):
         assert {"information_schema", "sys", "_statistics_"} <= HIDDEN_DATABASES

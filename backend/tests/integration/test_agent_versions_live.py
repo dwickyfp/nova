@@ -73,7 +73,7 @@ async def test_save_publish_restore_with_real_audit() -> None:
             assert history.json()["active_version_id"] == restored_revision
 
         audit = await db.execute_system(
-            "SELECT action,sql_text,decision FROM NOVA_SYSTEM.AUDIT_LOG "
+            "SELECT action,sql_text,decision FROM LAKESPACE_SYSTEM.AUDIT_LOG "
             "WHERE user_name=%s AND object_name=%s",
             [owner, agent_id],
         )
@@ -92,7 +92,7 @@ async def test_save_publish_restore_with_real_audit() -> None:
         try:
             if agent_id:
                 await db.execute_system(
-                    "DELETE FROM NOVA_SYSTEM.CONFIG_AGENT_VERSIONS "
+                    "DELETE FROM LAKESPACE_SYSTEM.CONFIG_AGENT_VERSIONS "
                     "WHERE agent_id=%s AND owner_name=%s", [agent_id, owner],
                 )
                 await agent_repository.delete_agent(agent_id, owner_name=owner)

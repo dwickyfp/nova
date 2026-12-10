@@ -87,7 +87,7 @@ different content or a different delivery mode fails.
 
 ### Delivery, waiting, and recovery
 
-Mailboxes persist in `NOVA_SYSTEM.CONFIG_AGENT_MESSAGES`. The recipient reads new
+Mailboxes persist in `LAKESPACE_SYSTEM.CONFIG_AGENT_MESSAGES`. The recipient reads new
 mail before model calls and before finalization. Messages carry origin, sender,
 recipient, correlation, and reply identifiers and enter the model context as
 untrusted coordination data. The worker saves the bounded loop snapshot and

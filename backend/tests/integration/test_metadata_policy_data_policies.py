@@ -119,12 +119,12 @@ async def test_an_administrator_records_attaches_and_drops_policies(store):  # n
         "SELECT action, user_name, object_name, metadata_key FROM lakespace_meta.audit_log "
         "WHERE object_type='lakespace_data_policy' ORDER BY log_id")
     assert [(e["action"], e["user_name"], e["object_name"]) for e in events] == [
-        ("CREATE_POLICY", "nova_admin", "sales.public.rap_orders"),
+        ("CREATE_POLICY", "lakespace_admin", "sales.public.rap_orders"),
         ("CREATE_POLICY", "sec", "sales.public.mask_email"),
-        ("ATTACH_POLICY", "nova_admin", "sales.public.orders"),
-        ("ATTACH_POLICY", "nova_admin", "sales.public.customers"),
-        ("DETACH_POLICY", "nova_admin", "sales.public.customers"),
-        ("DROP_POLICY", "nova_admin", "sales.public.mask_email"),
+        ("ATTACH_POLICY", "lakespace_admin", "sales.public.orders"),
+        ("ATTACH_POLICY", "lakespace_admin", "sales.public.customers"),
+        ("DETACH_POLICY", "lakespace_admin", "sales.public.customers"),
+        ("DROP_POLICY", "lakespace_admin", "sales.public.mask_email"),
     ]
     assert all("definition" not in e["metadata_key"] for e in events)
 

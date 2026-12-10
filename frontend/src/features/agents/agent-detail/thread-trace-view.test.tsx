@@ -8,7 +8,7 @@ import { ThreadTraceView } from "./thread-trace-view";
 const TRACE = {
   thread_id: "thread-1",
   title: "Revenue by category",
-  user_name: "nova_admin",
+  user_name: "lakespace_admin",
   agent_id: "agent-1",
   created_at: "2026-09-21T10:00:00Z",
   updated_at: "2026-09-21T10:00:03Z",
@@ -85,10 +85,10 @@ const TRACE = {
               ossie_version: "0.1.1",
             },
             question: "revenue by category",
-            datasets: [{ name: "orders", source: "NOVA_DEMO.orders" }],
+            datasets: [{ name: "orders", source: "LAKESPACE_DEMO.orders" }],
             metrics: ["revenue"],
             generated_sql:
-              "SELECT category, SUM(total) FROM NOVA_DEMO.orders GROUP BY category",
+              "SELECT category, SUM(total) FROM LAKESPACE_DEMO.orders GROUP BY category",
             confidence: 0.98,
             validation_warnings: [],
             generation_duration_ms: 500,
@@ -208,7 +208,7 @@ describe("ThreadTraceView", () => {
     expect(screen.container.querySelector('[data-testid="conversation-pane-shell"]')).toBeNull();
     // App bar: the conversation, then who asked and the tokens.
     await expect.element(screen.getByRole("heading", { name: "Revenue by category" })).toBeVisible();
-    await expect.element(screen.getByText("nova_admin · 120 tokens")).toBeVisible();
+    await expect.element(screen.getByText("lakespace_admin · 120 tokens")).toBeVisible();
     // 44 px segmented control and 52 px step rows with a time.
     expect(screen.getByRole("tablist", { name: "Trace view" }).element().getBoundingClientRect().height).toBe(44);
     const routing = screen.getByRole("button", { name: /^Runtime routing/ });
@@ -330,7 +330,7 @@ describe("ThreadTraceView", () => {
     // O5: the conversation at full width, the auditor banner and no way to reply.
     await screen.getByRole("button", { name: "Open the full conversation" }).click();
     await expect
-      .element(screen.getByText("Viewing nova_admin's conversation as an auditor · read only"))
+      .element(screen.getByText("Viewing lakespace_admin's conversation as an auditor · read only"))
       .toBeVisible();
     await expect.element(screen.getByText("Your view is recorded in Audit")).toBeVisible();
     await expect

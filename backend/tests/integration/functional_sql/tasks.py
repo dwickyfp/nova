@@ -40,7 +40,8 @@ class TaskFixtures:
                     EffectCheck("SELECT COUNT(*) FROM task_sink", [[0]]),
                     EffectCheck(
                         "SELECT name,database_name,schema_name,definition,schedule_kind,"
-                        "owner_role,created_by FROM NOVA_SYSTEM.CONFIG_TASKS WHERE " + qualifier,
+                        "owner_role,created_by FROM LAKESPACE_SYSTEM.CONFIG_TASKS WHERE "
+                        + qualifier,
                         [
                             [
                                 self.name,
@@ -64,7 +65,7 @@ class TaskFixtures:
                 error_contains="overlap",
                 effects=(
                     EffectCheck(
-                        "SELECT COUNT(*) FROM NOVA_SYSTEM.CONFIG_TASKS WHERE database_name="
+                        "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.CONFIG_TASKS WHERE database_name="
                         + quote(self.database)
                         + " AND name="
                         + quote(self.name + "_invalid"),
@@ -129,25 +130,28 @@ class TaskFixtures:
         )
         graph = quote(f"{self.database}.default.{self.run_name}")
         await self.api.sql(
-            "UPDATE NOVA_SYSTEM.CONFIG_TASK_GRAPH_RUNS SET state='cancelled' WHERE graph_id="
+            "UPDATE LAKESPACE_SYSTEM.CONFIG_TASK_GRAPH_RUNS SET state='cancelled' WHERE graph_id="
             + graph
             + " AND state IN ('pending','running')",
             confirm=True,
         )
         runs = await self.api.sql(
-            "SELECT id FROM NOVA_SYSTEM.CONFIG_TASK_GRAPH_RUNS WHERE graph_id=" + graph
+            "SELECT id FROM LAKESPACE_SYSTEM.CONFIG_TASK_GRAPH_RUNS WHERE graph_id=" + graph
         )
         for row in runs[0]["rows"]:
             await self.api.sql(
-                "DELETE FROM NOVA_SYSTEM.CONFIG_TASK_RUNS WHERE graph_run_id=" + quote(row[0]),
+                "DELETE FROM LAKESPACE_SYSTEM.CONFIG_TASK_RUNS WHERE graph_run_id=" + quote(row[0]),
                 confirm=True,
             )
         await self.api.sql(
-            "DELETE FROM NOVA_SYSTEM.CONFIG_TASK_GRAPH_RUNS WHERE graph_id=" + graph, confirm=True
+            "DELETE FROM LAKESPACE_SYSTEM.CONFIG_TASK_GRAPH_RUNS WHERE graph_id=" + graph,
+            confirm=True,
         )
-        await self.api.sql("DELETE FROM NOVA_SYSTEM.CONFIG_TASKS WHERE " + qualifier, confirm=True)
+        await self.api.sql(
+            "DELETE FROM LAKESPACE_SYSTEM.CONFIG_TASKS WHERE " + qualifier, confirm=True
+        )
         rows = await self.api.sql(
-            "SELECT COUNT(*) FROM NOVA_SYSTEM.CONFIG_TASKS WHERE " + qualifier
+            "SELECT COUNT(*) FROM LAKESPACE_SYSTEM.CONFIG_TASKS WHERE " + qualifier
         )
         assert rows[0]["rows"] == [[0]], "LakeSpace task metadata remains"
         native = await self.api.sql(

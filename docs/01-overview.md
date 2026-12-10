@@ -79,7 +79,7 @@ StarRocks, Ranger, Redis, and storage relationships.
 - User-facing file access uses stages and configured connection names. Stored
   credentials stay out of responses, logs, provider context, and frontend state;
   deliberate credential-entry flows are separate from stored-secret readback.
-- Durable relational LakeSpace metadata belongs in flat `NOVA_SYSTEM` tables in
+- Durable relational LakeSpace metadata belongs in flat `LAKESPACE_SYSTEM` tables in
   StarRocks. Redis owns sessions, caches, locks, leases, and wakeups. File/object
   payloads use managed storage. Ranger's own policy database is separate.
 - Console and Studio use React, Vite, and TanStack Router. Backend domains share
@@ -141,7 +141,7 @@ The compact product description for About/help surfaces is:
 | Decisions, Actions, Outcomes, and Quality | [Governed Studio](arch-15-governed-studio.md), [operating guide](governed-studio-operations.md) |
 | Security | [Ranger architecture](arch-08-ranger-authorization.md), [Ranger runbook](29-ranger-access-control.md) |
 | ML | [Native ML runtime](28-native-ml-runtime.md) |
-| State | [NOVA_SYSTEM](arch-06-nova-system-database.md) |
+| State | [LAKESPACE_SYSTEM](arch-06-nova-system-database.md) |
 
 The numbered module documents also contain earlier feature specifications.
 Historical plans, the [warehouse compatibility roadmap](roadmap-snowflake-parity.md),

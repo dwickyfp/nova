@@ -386,7 +386,7 @@ impl LiveObjects for Live {
 /// `GRANT OWNERSHIP` as an administrator: 0066's `transfer_ownership`.
 async fn transfer(db: &tokio_postgres::Client, object: &str, role: &str) {
     db.batch_execute(
-        "BEGIN; SELECT set_config('lakespace.principal', 'nova_admin', true), \
+        "BEGIN; SELECT set_config('lakespace.principal', 'lakespace_admin', true), \
          set_config('lakespace.active_role', 'ACCOUNTADMIN', true), \
          set_config('lakespace.security_context_version', '1', true), \
          set_config('lakespace.principal_type', 'USER', true)",

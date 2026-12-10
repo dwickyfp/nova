@@ -1,6 +1,6 @@
 """Reconciliation for worker restarts and lost native task traces (NOVA-37).
 
-Redis is ephemeral transport; ``NOVA_SYSTEM`` is the source of truth (design
+Redis is ephemeral transport; ``LAKESPACE_SYSTEM`` is the source of truth (design
 §2). Three failure modes need a re-derivation path that does **not** depend on
 the stream:
 

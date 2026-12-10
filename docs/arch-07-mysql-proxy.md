@@ -45,7 +45,7 @@ Client (any MySQL client)
 │  4. Dialect rewrite: @stage → FILES() + creds             │
 │  5. Forward to StarRocks                                  │
 │  6. Return results to client                              │
-│  7. Audit log → NOVA_SYSTEM.AUDIT_LOG                     │
+│  7. Audit log → LAKESPACE_SYSTEM.AUDIT_LOG                     │
 │                                                            │
 └──────────────────────────┬─────────────────────────────────┘
                            │ MySQL protocol (port 9030)
@@ -54,7 +54,7 @@ Client (any MySQL client)
 │              StarRocks FE (port 9030)                      │
 │                                                            │
 │  User databases: DATALAKE, ANALYTICS, ...                 │
-│  System: NOVA_SYSTEM (hidden)                              │
+│  System: LAKESPACE_SYSTEM (hidden)                              │
 │                                                            │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -398,8 +398,8 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(app):
-    # Init NOVA_SYSTEM
-    await init_nova_system()
+    # Init LAKESPACE_SYSTEM
+    await init_lakespace_system()
     
     # Start MySQL proxy in background
     if settings.proxy_enabled:
@@ -440,7 +440,7 @@ proxy:
 | `SELECT * FROM table_name` | Passthrough → StarRocks |
 | `CREATE TABLE ...` | Passthrough → StarRocks |
 | `INSERT INTO table SELECT * FROM @stage1.file.csv` | Rewrite stage part → StarRocks |
-| `SHOW DATABASES` | Intercept → filter NOVA_SYSTEM → client |
+| `SHOW DATABASES` | Intercept → filter LAKESPACE_SYSTEM → client |
 | `SHOW TABLES` | Passthrough → StarRocks |
 | `USE database` | Track context → passthrough |
 | `SET @var = value` | Track in session → passthrough |
@@ -454,11 +454,11 @@ Every query through the proxy is logged:
 
 ```python
 def _audit(self, user, original_sql, rewritten_sql, status, duration_ms, error=None):
-    """Log to NOVA_SYSTEM.AUDIT_LOG via separate connection."""
+    """Log to LAKESPACE_SYSTEM.AUDIT_LOG via separate connection."""
     try:
         conn = get_admin_connection()
         conn.cursor().execute("""
-            INSERT INTO NOVA_SYSTEM.AUDIT_LOG
+            INSERT INTO LAKESPACE_SYSTEM.AUDIT_LOG
             (timestamp, user_name, action, sql_text, rewritten_sql, status, duration_ms, error_msg)
             VALUES (NOW(), %s, 'QUERY', %s, %s, %s, %s, %s)
         """, [user, original_sql, rewritten_sql, status, duration_ms, error])
@@ -482,7 +482,7 @@ services:
       - "8000:8000"
     environment:
       NOVA_PROXY_ENABLED: "false"
-      NOVA_STARROCKS_HOST: starrocks-fe
+      LAKESPACE_STARROCKS_HOST: starrocks-fe
 
   lakespace-proxy:
     build: ./backend
@@ -492,7 +492,7 @@ services:
     environment:
       NOVA_PROXY_ENABLED: "true"
       NOVA_PROXY_PORT: "4406"
-      NOVA_STARROCKS_HOST: starrocks-fe
+      LAKESPACE_STARROCKS_HOST: starrocks-fe
 
   starrocks-fe:
     image: starrocks/fe-ubuntu:4.1.1
@@ -561,7 +561,7 @@ stream {
 | Password in transit | On StarRocks, TLS in front of the proxy (nginx). On the LakeSpace engine the proxy itself requires TLS (`PROXY_TLS_CERT_FILE`, `PROXY_TLS_KEY_FILE`) and refuses plaintext logins; notebook and task sandboxes verify it against `PROXY_TLS_CA_FILE` (or the self-signed certificate) |
 | Password storage | On StarRocks, never seen: StarRocks' own challenge is relayed. On the LakeSpace engine, verified once per connection against the user store with `caching_sha2_password` full authentication over TLS, never stored or logged ([USER_STORE.md](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)) |
 | SQL injection | StarRocks handles parameterized queries |
-| Audit | Every query logged to NOVA_SYSTEM.AUDIT_LOG |
+| Audit | Every query logged to LAKESPACE_SYSTEM.AUDIT_LOG |
 | Rate limiting | Implement in proxy (max queries/minute per user) |
 | Connection limits | Configurable max_connections |
 

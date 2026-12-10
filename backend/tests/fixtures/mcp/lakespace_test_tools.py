@@ -44,7 +44,7 @@ RATES_PER_USD: dict[str, Decimal] = {
     "JPY": Decimal("150"),
 }
 
-#: Monthly revenue targets in IDR per store city, for the NOVA_DEMO orders.
+#: Monthly revenue targets in IDR per store city, for the LAKESPACE_DEMO orders.
 STORE_TARGETS: dict[str, dict[str, int]] = {
     "2025-06": {
         "Jakarta": 25_000_000,

@@ -35,7 +35,7 @@ VERSION = len(load_migrations())
 OWNERSHIP = SecurityContext(
     "lakespace-object-ownership", "LAKESPACE_WORKER", principal_type="SERVICE"
 )
-ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
+ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
 
 
 def person(name, role):

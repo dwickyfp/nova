@@ -90,7 +90,7 @@ FROM analytics.customer_features;
 
 `POST /api/v1/ml/execute` uses the same execution contract. The default is
 `persist=false`; descriptors and sanitized execution specifications live in
-`NOVA_SYSTEM.ML_EPHEMERAL_RUNS`. A local TTL/LRU cache accelerates reads; its
+`LAKESPACE_SYSTEM.ML_EPHEMERAL_RUNS`. A local TTL/LRU cache accelerates reads; its
 eviction never deletes shared artifacts. The worker writes the promotion-ready
 artifact under a scoped temporary key. A new API replica can promote within TTL
 without retraining or loading the model into the API process. Promotion verifies
