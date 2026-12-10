@@ -270,7 +270,7 @@ services:
   # Trusted control plane: the only container with the Docker socket. It
   # creates one sibling sandbox per active notebook runtime from the pinned
   # lakespace-notebook-runtime image (docker/notebook-runtime). Published on
-  # loopback only; the backend is its sole caller (docs/arch-20-nova-notebook.md).
+  # loopback only; the backend is its sole caller (docs/arch-20-lakespace-notebook.md).
   opensandbox-server:
     logging: *default-logging
     image: opensandbox/server:release-1.2.0@sha256:25bebdcf1cf7724eb923faecbdbbf82d4038c6ab35c736151574726d14006f30

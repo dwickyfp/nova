@@ -40,7 +40,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
 | Data tokens | `access_control/data_tokens.py` | Session-bound proxy passwords by purpose (`bi`, `notebook`, `task`). |
 | Python tasks | `task_orchestration/python_task.py` | `CREATE TASK … LANGUAGE PYTHON` runs once per task run in its own sandbox from this image, with lakespace and the same write requests ([task manager](08-task-manager.md#script-and-python-tasks)). Its sandboxes (`task-…` runtime ids) are left alone by the notebook reconciler. |
 | UI | `frontend/src/features/workspaces/notebook/` | Notebook tab in Workspaces. |
-| Neva | `assistant/tools/notebook.py`, `client_capability.py`, `skill_library/notebook.md` | Reads the open notebook, proposes cells (with a title), runs cells and installs packages only with approval. |
+| Astro | `assistant/tools/notebook.py`, `client_capability.py`, `skill_library/notebook.md` | Reads the open notebook, proposes cells (with a title), runs cells and installs packages only with approval. |
 | Kernel requests | `notebooks/runtime/rpc.py`, `lakespace_runtime/lakespace.py` | `con.write`, `con.merge_into`, `con.put`: the kernel asks, the worker does it as the user. |
 | Write-back | `catalog/writeback.py`, `catalog/sources/writes.py`, `sources/postgres.py`, `sources/snowflake.py` | Governed writes to Postgres and Snowflake catalogs with a separate write credential. |
 
@@ -57,7 +57,7 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
 - **Writes run as written.** A notebook token only logs in from
   `NOTEBOOK_SANDBOX_NETWORKS`. Running a cell is the request, as with any SQL
   client: what the role may change is Ranger's decision, the SQL guard and
-  `ACCOUNTADMIN` protections apply, and every statement is audited. Neva still
+  `ACCOUNTADMIN` protections apply, and every statement is audited. Astro still
   needs the person's approval to run a cell.
 - **Transactions.** DuckDB opens a transaction around writes; StarRocks
   explicit transactions refuse DDL and MERGE, so the proxy answers
@@ -236,10 +236,10 @@ into a LakeSpace primary-key table (created with `CALL mysql_execute('lakespace'
 and a Postgres table, and checks both match. Upserting again updates the same
 rows.
 
-## Neva and Dataviz
+## Astro and Dataviz
 
 - The notebook registers the `workspace.notebook` surface: the open notebook,
-  the selected cell, its last run and the runtime. Neva reads it with
+  the selected cell, its last run and the runtime. Astro reads it with
   `notebook_context`, proposes cells through `notebook.propose_cell` (the
   person accepts, accepts and runs, or dismisses a diff), and runs a cell or
   adds a package only after approval each time.

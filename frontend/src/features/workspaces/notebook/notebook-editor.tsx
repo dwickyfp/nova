@@ -69,7 +69,7 @@ import { AddToDatavizButton } from "@/features/studio/dataviz/add-to-dataviz";
 import { cn } from "@/lib/utils";
 import { RewriteReview } from "../rewrite-review";
 import { notebookApi } from "./api";
-import { cellForFile, columnKind, controlOwnsKey, isLive, NOVA_TABLE_MIME } from "./helpers";
+import { cellForFile, columnKind, controlOwnsKey, isLive, LAKESPACE_TABLE_MIME } from "./helpers";
 import { notebookHtml, notebookTaskSql } from "./export";
 import { ShareDialog } from "../explorer/share-dialog";
 import { workspaceApi } from "../explorer/api";
@@ -467,7 +467,7 @@ export function NotebookEditor({
   const onDrop = useCallback(
     async (event: React.DragEvent) => {
       setDropActive(false);
-      const table = event.dataTransfer.getData(NOVA_TABLE_MIME);
+      const table = event.dataTransfer.getData(LAKESPACE_TABLE_MIME);
       const index = insertIndexFromEvent(event);
       if (table) {
         event.preventDefault();
@@ -884,7 +884,7 @@ export function NotebookEditor({
           onKeyDown={onCanvasKey}
           onDragOver={(event) => {
             const types = event.dataTransfer.types;
-            if (types.includes("Files") || types.includes(NOVA_TABLE_MIME)) {
+            if (types.includes("Files") || types.includes(LAKESPACE_TABLE_MIME)) {
               event.preventDefault();
               event.dataTransfer.dropEffect = "copy";
               setDropActive(true);

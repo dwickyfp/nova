@@ -156,7 +156,7 @@ LakeSpace statements declare their real effects. `CREATE STREAM` declares
 first Stream on a table creates journal tables and Ranger policies and changes
 how every write to that table runs; it is never read-only. Its executor proves
 `CREATE TABLE` in the Stream's database and, for a new source, `ALTER` on the
-table in the engine as the caller (see `docs/sql_docs/13-nova-streams.md`).
+table in the engine as the caller (see `docs/sql_docs/13-lakespace-streams.md`).
 The Streams intercept in `execute_engine` refuses a native `CREATE TABLE`,
 `CREATE VIEW`, `CREATE MATERIALIZED VIEW`, `RECOVER TABLE` or `RENAME` onto a
 Stream's name, and refuses a statement naming a Stream that also exists as an

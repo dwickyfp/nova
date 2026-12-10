@@ -256,6 +256,18 @@ paths = ["backend/tests/**"]
 names = ['(?<![A-Za-z0-9])test_(?:nova|neva)_(?!system_)']
 
 [[phases]]
+id = "R8e1"
+done = true
+scope = "Documentation prose and frontend-only names, part 1 of R8e (scripts/rebrand/r8e1-docs-frontend.py): Nova and Neva in the prose of the current docs become LakeSpace and Astro, the notebook, streams, assistant and support asset files are renamed, example hosts, buckets and secrets say lakespace, and the frontend's table drag MIME constant, attach action id, token storage key, connection placeholder and test fixtures lose nova. API fields, the notebook format and names other areas own move with R8b, R8f and W5 B2; part 2 renames the doc references to them."
+paths = ["docs/*.md", "docs/sql_docs/**", "docs/roadmap/**", "docs/architecture/**.md", "docs/assets/**", "frontend/**"]
+names = [
+  '(?<![\w`])(?:Nova|Neva)(?![\w`])',
+  'arch-20-nova-notebook|13-nova-streams|arch-09-neva-application-assistant|support-nova',
+  'www\.nova\.io|nova-(?:stages|backup|archive-us-east-1|hms|web)\b|shared_data_from_nova|secret:nova/|nova-autopilot-retail',
+  'NOVA_TABLE_MIME|attach-to-nova|nova_access_token|aws://nova/sales-|\bnova_(?:sales_orders|mask_phone)\b|\bNOVA_(?:SVC|SALES|FIELD_SALES)\b|NOVA_EXAMPLE\.orders',
+]
+
+[[phases]]
 id = "R8f"
 done = true
 scope = "The policy store's objects in lakespace_meta: the tables nova_users, nova_user_roles, nova_roles, nova_role_grants, nova_object_ownership, nova_object_privileges, nova_scope_privileges, nova_policy_revision, nova_policy_attachments, nova_data_policies and nova_impersonation_grants, their indexes, constraints, row policies, triggers and functions (audit_nova_*), and the audit object types the triggers write, become lakespace_* (migration 0129, scripts/rebrand/r8f-metadata-tables.py). Applied migrations keep their bytes. The nova.* session settings and preference keys are R8f2."

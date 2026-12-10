@@ -76,7 +76,7 @@ hides a table's data but not its name from anyone with a wildcard grant
 (verified on the pinned FE and Ranger 2.8, 2026-11-23). The Streams journal
 guard `nova-managed/stream-journals` therefore denies every access type, read
 from the service definition, on `__nova_stream_*`; see
-[LakeSpace Streams](sql_docs/13-nova-streams.md#journal-tables). This works the same
+[LakeSpace Streams](sql_docs/13-lakespace-streams.md#journal-tables). This works the same
 for LakeSpace SQL and a direct engine login, with no FE patch.
 
 ## Integration Points

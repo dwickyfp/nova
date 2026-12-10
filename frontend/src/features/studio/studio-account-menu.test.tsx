@@ -20,7 +20,7 @@ function render(element: ReactElement) {
   return renderElement(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
 }
 
-const LONG_ROLE = "NOVA_TASK_DEMO_RUNTIME_ANALYST_WITH_A_VERY_LONG_NAME";
+const LONG_ROLE = "LAKESPACE_TASK_DEMO_RUNTIME_ANALYST_WITH_A_VERY_LONG_NAME";
 
 describe("StudioAccountMenu role switcher", () => {
   it("shows the active role in the menu and every role in its submenu", async () => {

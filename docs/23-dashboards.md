@@ -17,7 +17,7 @@ Superset, the earlier BI tool, was removed on 2026-11-16
 - **In Dataviz:** open Studio, click **Dataviz**, then **New dashboard**. Add a
   dataset on the **Data** tab, then add charts, KPIs, tables and text on the
   **Canvas** tab.
-- **From Neva:** the Dataviz assistant explains a dashboard and, with your
+- **From Astro:** the Dataviz assistant explains a dashboard and, with your
   approval, changes it for you.
 
 A dataset is a table, view, SQL query or Semantic View. Charts read datasets

@@ -92,7 +92,7 @@ As a **plan to replace LakeSpace's core engine**, it is not ready:
   `BACKUP/RESTORE SNAPSHOT`, cluster monitor (`SHOW BACKENDS/FRONTENDS`),
   Java UDFs (`backend/java-udf`), query profiles, the compaction manager and
   storage volumes. Each has UI pages and user docs.
-- **Application migration:** Studio, Dataviz, Neva/assistant tools, the
+- **Application migration:** Studio, Dataviz, Astro/assistant tools, the
   semantic layer, ontology, notebooks, the ML engine and tasks/pipes. The
   spec covers data and SQL migration (§18) only, not the more than 180
   application files that call StarRocks.

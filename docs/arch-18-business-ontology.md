@@ -539,8 +539,8 @@ nothing. An approved definition outranks both: a term with two approved
 definitions is still asked back by the ontology, never read. Earlier, every
 vague measure was a clarification ([Phase E
 checkpoint](testing/supernova/phase-e-checkpoint.md)); data questions then
-asked back in four of eight Neva tasks
-([Neva phase 6](testing/neva/phase-6-checkpoint.md)).
+asked back in four of eight Astro tasks
+([Astro phase 6](testing/neva/phase-6-checkpoint.md)).
 
 **Measures named by their metric.** A question can name no glossary term
 ("how many orders do we have?") and still ask for an approved measure. In that
@@ -553,7 +553,7 @@ states the view that answered (`source:`). Only a whole
 metric name counts: "net_revenue_target" does not name Net revenue. A measure
 that only one view has stays where it is. Without this rule, a benchmark view
 answered 5,000 orders where the retail business has 6,758
-([Neva phase 6b](testing/neva/phase-6b-checkpoint.md)).
+([Astro phase 6b](testing/neva/phase-6b-checkpoint.md)).
 
 **Presentation requests.** A part of the question about how the result is
 shown (keeping ties, an extra note) never blocks the data: the plan lists it as
@@ -590,7 +590,7 @@ The ontology release used is chosen in this order:
   caller's own pending one. Both ask for approval every time.
 
 The reads are read-only and run without consent. Studio bundles
-the tools per agent; Neva always has all five and grounds a business word in
+the tools per agent; Astro always has all five and grounds a business word in
 this order: glossary, Semantic View, verified query, new SQL. Bindings are
 limited to the agent's Semantic Views and to views the caller can see.
 `GET /ontology/resolve?q=` exposes resolution over HTTP.

@@ -10,9 +10,9 @@
 A **Stage** is a named folder bound to `database.schema`, backed by an object storage connection.
 
 ```
-DATALAKE.bronze.stage1  →  minio://nova-stages/datalake/bronze/stage1/
-DATALAKE.silver.stage1  →  minio://nova-stages/datalake/silver/stage1/
-ANALYTICS.raw.import    →  azure://nova-backup/analytics/raw/import/
+DATALAKE.bronze.stage1  →  minio://lakespace-stages/datalake/bronze/stage1/
+DATALAKE.silver.stage1  →  minio://lakespace-stages/datalake/silver/stage1/
+ANALYTICS.raw.import    →  azure://lakespace-backup/analytics/raw/import/
 ```
 
 Users see: `@stage1.data.file.csv`

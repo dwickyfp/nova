@@ -120,7 +120,7 @@ never goes stale. `stale_after` in `DESCRIBE STREAM` says when it would.
 ## Writing to a table that has Streams
 
 LakeSpace captures every write to a source that goes through LakeSpace (worksheets,
-Neva, the MySQL proxy, tasks, notebooks over the proxy): the change and its
+Astro, the MySQL proxy, tasks, notebooks over the proxy): the change and its
 before/after images are committed in one engine transaction by the stream
 writer account, after your role's permission for that write is checked.
 Because the writer account, not your session, commits the change, that check

@@ -141,7 +141,7 @@ delete files. Open: subqueries without `FROM`/`USING`.
 
 ## Rebrand to LakeSpace
 
-The owner decided on 4 December 2026 to rename Nova to LakeSpace across the <!-- rebrand-r6e: keep -->
+The owner decided on 4 December 2026 to rename Nova to LakeSpace across the <!-- rebrand-r6e: keep, rebrand-r8e1: keep, rebrand-r8: keep -->
 whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
 
 - R0: CI's rebrand guard counts, per area, the lines that still carry a name of
@@ -270,6 +270,18 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   compat unit tests and the rebrand guard; the engine suites run in CI.
   Open: the backend still writes `nova://` connection references (R8b), and
   the policy store's session settings and actor names wait for R8f2.
+- R8e part 1 (`scripts/rebrand/r8e1-docs-frontend.py`, guard phase R8e1):
+  the prose of the current docs names LakeSpace and Astro;
+  `arch-20-lakespace-notebook.md`, `sql_docs/13-lakespace-streams.md`,
+  `arch-09-astro-application-assistant.md` and the support asset are
+  renamed with their links; example hosts, buckets and secrets say
+  lakespace; the frontend's table drag MIME constant, attach action id,
+  connection placeholder and test fixtures lose nova, and the session token
+  cookie is `lakespace_access_token` (a signed-in browser signs in once
+  more). Tested: lint, typecheck and the affected frontend tests, the guard.
+  Open (part 2, in one pull request with R8f2): doc references to backend
+  modules, settings, tests, Compose paths, PG tables, API fields and the
+  notebook format, and the shared frontend fields R8b renames.
 
 ## Implementation order from this checkpoint
 
