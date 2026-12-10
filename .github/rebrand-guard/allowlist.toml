@@ -181,11 +181,6 @@ reason = "Paths of historical specs named after their NOVA-<n> ticket, which sta
 removed_in = "never"
 
 [[tokens]]
-pattern = 'lakespace_meta\.nova_\w+'
-reason = "Policy-store tables that keep the old prefix until R8f renames them."
-removed_in = "R8f"
-
-[[tokens]]
 pattern = 'arch-20-nova-notebook\.md'
 reason = "Docs page path renamed with the docs in R8e."
 removed_in = "R8e"
