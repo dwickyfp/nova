@@ -141,7 +141,7 @@ delete files. Open: subqueries without `FROM`/`USING`.
 
 ## Rebrand to LakeSpace
 
-The owner decided on 4 December 2026 to rename Nova to LakeSpace across the <!-- rebrand-r6e: keep, rebrand-r8e1: keep -->
+The owner decided on 4 December 2026 to rename Nova to LakeSpace across the <!-- rebrand-r6e: keep, rebrand-r8e1: keep, rebrand-r8: keep -->
 whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
 
 - R0: CI's rebrand guard counts, per area, the lines that still carry a name of

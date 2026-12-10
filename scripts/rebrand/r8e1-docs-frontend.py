@@ -108,7 +108,9 @@ def prose(text: str) -> str:
     for line in text.splitlines(keepends=True):
         if DESCRIBES_RENAME.search(line):
             if "rebrand-r8e1: keep" not in line:
-                line = re.sub(r"(rebrand-r6[efg]: keep)", r"\1, rebrand-r8e1: keep", line, count=1)
+                line = re.sub(
+                    r"(rebrand-r6[efg]: keep)", r"\1, rebrand-r8e1: keep, rebrand-r8: keep", line, count=1
+                )
         else:
             for rx, new in PROSE:
                 line = rx.sub(new, line)

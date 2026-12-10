@@ -192,7 +192,7 @@ engine message, and `lakespace-code`, `lakespace-sqlstate`, `lakespace-line`,
 `lakespace-hint` are in the status metadata. A value that is not printable
 ASCII, such as a hint quoting the name `café`, is sent as gRPC binary metadata
 under the same key with `-bin` (`lakespace-hint-bin`), in UTF-8; the code and
-SQLSTATE are always ASCII. The codes and keys were renamed from their Nova <!-- rebrand-r6e: keep, rebrand-r8e1: keep -->
+SQLSTATE are always ASCII. The codes and keys were renamed from their Nova <!-- rebrand-r6e: keep, rebrand-r8e1: keep, rebrand-r8: keep -->
 prefixes before the gateway reached the product path, so there are no aliases
 (rebrand R1, 4 December 2026). The
 gateway sends every code in ADR-002 §5 with its own SQLSTATE and retry class
