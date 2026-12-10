@@ -95,8 +95,11 @@ async def test_real_planner_repair_and_response_are_counted_without_extra_calls(
     record = observation(context)
     assert record["counts"] == {
         "tool_calls": 0, "participants": 1, "provider_calls": 3,
-        "total_tokens": 280, "context_tokens": 120, "metadata_reads": 0,
+        "total_tokens": 280, "context_tokens": 120,
     }
+    assert record["measurement"]["unavailable"]["metadata_reads"] == [
+        "metadata_owner_uninstrumented"
+    ]
     assert record["measurement"]["provider_invocations"] == 3
     assert record["measurement"]["reported_total_tokens"] == 280
     assert record["measurement"]["reported_peak_prompt_tokens"] == 120
@@ -198,7 +201,7 @@ async def test_resolution_failure_proves_zero_provider_requests(monkeypatch):
     assert TurnResult(frames=frames).finish_reason == "error"
     assert observation(context)["counts"] == {
         "provider_calls": 0, "tool_calls": 0, "total_tokens": 0,
-        "context_tokens": 0, "participants": 1, "metadata_reads": 0,
+        "context_tokens": 0, "participants": 1,
     }
     assert budget(observation(context), provider_calls=0, total_tokens=0) == "pass"
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -28,25 +27,6 @@ MIGRATED = (
     "modules/task_orchestration/execution.py",
     "modules/auth/service.py",
 )
-
-
-class _Connection:
-    closed = False
-
-
-def _patch_user_conn(monkeypatch, opened: list):
-    from app.core.database import db
-
-    @asynccontextmanager
-    async def user_conn(username, password, database=None):
-        connection = _Connection()
-        opened.append((username, password, database, connection))
-        try:
-            yield connection
-        finally:
-            connection.closed = True
-
-    monkeypatch.setattr(db, "user_conn", user_conn)
 
 
 def test_catalog_is_the_callers_catalog_provider() -> None:
@@ -117,148 +97,21 @@ def test_migrated_modules_administer_the_engine_through_the_port(module: str) ->
     source = (APP / module).read_text(encoding="utf-8")
     for bypass in (
         "db.system_conn(", "db.execute_system(", "execute_as_system(", "asyncmy.connect(",
-        "init_system_pool(", "close_system_pool(", "STARROCKS_ROOT_PASSWORD",
+        "init_system_pool(", "close_system_pool(",
     ):
         if bypass in ADMIN_ALLOWED_BYPASS.get(module, ()):
             continue
         assert bypass not in source, f"{module} administers the engine past the port: {bypass}"
 
 
-def test_admin_purposes_are_a_closed_set() -> None:
-    from app.sql_frontend.engine.admin import ADMIN_PURPOSES
-
+@pytest.mark.parametrize(
+    "purpose", ["caller_data", "system_metadata", "access_administration", "ai_functions"]
+)
+def test_administration_is_only_the_engine_lifecycle(purpose: str) -> None:
+    engine = current_engine()
     with pytest.raises(ValueError, match="Unknown engine administration purpose"):
-        current_engine().admin("caller_data")
-    for purpose in ADMIN_PURPOSES:
-        assert current_engine().admin(purpose).purpose == purpose
-
-
-def _admin_uses(purpose: str, operation: str) -> float:
-    from app.sql_frontend.engine.admin import ENGINE_ADMIN_USES
-
-    return ENGINE_ADMIN_USES.labels(purpose, operation)._value.get()
-
-
-@pytest.mark.requires_gateway
-async def test_admin_delegates_to_the_existing_owners_and_counts_each_use(monkeypatch) -> None:
-    from app.core.database import db
-
-    calls: list = []
-
-    async def execute_system(sql, params=None):
-        calls.append(("execute", sql, params))
-        return {"columns": [], "rows": [], "affected": 0}
-
-    @asynccontextmanager
-    async def system_conn():
-        calls.append(("connection",))
-        yield _Connection()
-
-    async def init_system_pool():
-        calls.append(("start",))
-
-    async def close_system_pool():
-        calls.append(("stop",))
-
-    for name, value in {
-        "execute_system": execute_system, "system_conn": system_conn,
-        "init_system_pool": init_system_pool, "close_system_pool": close_system_pool,
-    }.items():
-        monkeypatch.setattr(db, name, value)
-
-    admin = current_engine().admin("engine_monitoring")
-    before = _admin_uses("engine_monitoring", "execute")
-    assert await admin.execute("SHOW FRONTENDS", None) == {
-        "columns": [], "rows": [], "affected": 0}
-    async with admin.connection() as conn:
-        assert isinstance(conn, _Connection)
-    lifecycle = current_engine().admin("engine_lifecycle")
-    await lifecycle.start()
-    await lifecycle.stop()
-    assert await admin.execute("SELECT ?", [1]) == {"columns": [], "rows": [], "affected": 0}
-    assert calls == [
-        ("execute", "SHOW FRONTENDS", None), ("connection",), ("start",), ("stop",),
-        ("execute", "SELECT ?", [1]),
-    ]
-    assert _admin_uses("engine_monitoring", "execute") == before + 2
-
-
-async def test_dedicated_admin_connection_keeps_the_owners_options(monkeypatch) -> None:
-    import asyncmy
-
-    from app.core.config import settings
-
-    seen: dict = {}
-
-    async def connect(**options):
-        seen.update(options)
-        return _Connection()
-
-    monkeypatch.setattr(asyncmy, "connect", connect)
-    conn = await current_engine().admin("ai_functions").open_root_connection(
-        autocommit=True, connect_timeout=10
-    )
-    assert isinstance(conn, _Connection)
-    assert seen["user"] == settings.STARROCKS_ROOT_USER
-    assert seen["autocommit"] is True and seen["connect_timeout"] == 10
-
-
-async def test_access_administration_changes_write_an_audit_row_without_sql(monkeypatch) -> None:
-    from app.common import audit
-    from app.core.database import db
-
-    rows: list[dict] = []
-
-    async def write_audit_log(**event):
-        rows.append(event)
-        return "qid"
-
-    async def execute_system(sql, params=None):
-        if "FAIL" in sql:
-            raise RuntimeError("engine said no to 'secret'")
-        return {"columns": [], "rows": [], "affected": 0}
-
-    monkeypatch.setattr(audit, "write_audit_log", write_audit_log)
-    monkeypatch.setattr(db, "execute_system", execute_system)
-    admin = current_engine().admin("access_administration")
-    await admin.change(
-        "CREATE USER 'bob'@'%' IDENTIFIED BY 'secret'",
-        action="create_user", object_type="user", object_name="'bob'@'%'",
-    )
-    with pytest.raises(RuntimeError):
-        await admin.change(
-            "DROP USER FAIL", action="drop_user", object_type="user", object_name="'x'@'%'"
-        )
-    assert [(r["event_type"], r["action"], r["status"], r["error_message"]) for r in rows] == [
-        ("security_admin", "create_user", "SUCCESS", None),
-        ("security_admin", "drop_user", "ERROR", "RuntimeError"),
-    ]
-    assert all("secret" not in repr(row) for row in rows)  # no SQL text, no engine message
-
-    rows.clear()
-    await current_engine().admin("engine_monitoring").change(
-        "ADMIN SET FRONTEND CONFIG ('x'='1')", action="set_config", object_type="engine",
-        object_name="fe",
-    )
-    assert rows == []  # only access administration and migration target are audited
-
-
-async def test_a_failed_audit_write_does_not_fail_a_completed_change(monkeypatch) -> None:
-    from app.common import audit
-    from app.core.database import db
-
-    async def write_audit_log(**_event):
-        raise ConnectionError("metadata down")
-
-    async def execute_system(sql, params=None):
-        return {"columns": [], "rows": [], "affected": 1}
-
-    monkeypatch.setattr(audit, "write_audit_log", write_audit_log)
-    monkeypatch.setattr(db, "execute_system", execute_system)
-    result = await current_engine().admin("migration_target").change(
-        "CREATE DATABASE d", action="create_database", object_type="database", object_name="d"
-    )
-    assert result["affected"] == 1
+        engine.admin(purpose)
+    assert current_engine().admin("engine_lifecycle").purpose == "engine_lifecycle"
 
 
 #: Owners that no longer drive the engine driver through ``EngineSession.handle``.

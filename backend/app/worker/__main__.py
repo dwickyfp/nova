@@ -19,7 +19,6 @@ from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
-import asyncmy.errors
 import redis.asyncio as aioredis
 import redis.exceptions
 
@@ -35,6 +34,7 @@ from app.core.metadata_process import (
 from app.core.redis import session_store
 from app.modules.task_orchestration.process_health import WorkerProcessHeartbeat
 from app.observability.metrics import set_service_up, start_metrics_server
+from app.sql_frontend.engine.lakespace import GatewayNotReady
 from app.worker.supervisor import METRICS_SERVICES, PARENT_PID_ENV, ROLES, supervise_processes
 
 if TYPE_CHECKING:
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from app.modules.task_orchestration.worker_service import WorkerService
 
 def _engine_lifecycle():
-    """The engine's administrative pool, opened and closed through the Engine Port."""
+    """The gateway readiness check every role starts and stops with (the Engine Port)."""
     from app.sql_frontend.engine import current_engine
 
     return current_engine().admin("engine_lifecycle")
@@ -53,8 +53,9 @@ SHUTDOWN_SECONDS = 30.0
 #: How long a starting role waits for the engine and Redis before it exits.
 READINESS_SECONDS = 180.0
 #: Unavailable or overloaded dependencies, as opposed to configuration or code errors.
+#: ``GatewayNotReady`` is retried only while the gateway may still become ready.
 DEPENDENCY_ERRORS: tuple[type[BaseException], ...] = (
-    asyncmy.errors.Error,
+    GatewayNotReady,
     redis.exceptions.ConnectionError,
     redis.exceptions.TimeoutError,
     TimeoutError,
@@ -173,6 +174,8 @@ async def await_dependencies(
         try:
             return await prepare()
         except DEPENDENCY_ERRORS as error:
+            if isinstance(error, GatewayNotReady) and not error.waiting:
+                raise
             if clock() - started + delay > deadline_seconds:
                 logger.error("Worker role %s dependencies stayed unavailable", role)
                 raise

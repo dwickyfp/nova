@@ -9,7 +9,7 @@ not a parser, so a backtick in an identifier or a type such as
 
     INT) ENGINE=OLAP; CREATE USER `pwn` ...
 
-passed the guard and reached the **root** pool (``db.execute_system``).
+passed the guard and reached the engine's **root** pool.
 
 This layer sits *above* the unchanged guard. It refuses to build a statement
 from input that is not on an explicit allow-list, so the only SQL the routers

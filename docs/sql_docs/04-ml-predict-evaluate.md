@@ -57,7 +57,7 @@ no LakeSpace session, so it is gated by two independent checks
 
 1. The TCP peer must be loopback (`127.0.0.0/8`, `::1`) or a proxy named in
    `LAKESPACE_INTERNAL_TRUSTED_PROXY`; anything else is rejected with `403`.
-2. The request must carry `X-Nova-Internal-Token` equal to `LAKESPACE_INTERNAL_TOKEN`;
+2. The request must carry `X-LakeSpace-Internal-Token` equal to `LAKESPACE_INTERNAL_TOKEN`;
    a missing or wrong token is rejected with `401`.
 
 If `LAKESPACE_INTERNAL_TOKEN` is unset the endpoint fails closed (`503`). The
@@ -234,7 +234,7 @@ for the model.
 - SQL prediction results are deliberately capped rather than materializing
   unbounded Python row arrays.
 - A model trained on fewer than 20 rows evaluates on its training data.
-- Internal prediction requires both a trusted peer and `X-Nova-Internal-Token`.
+- Internal prediction requires both a trusted peer and `X-LakeSpace-Internal-Token`.
 - Azure/GCS storage backends are not implemented, so `@stage` in a training/prediction SQL only resolves for S3-compatible connections today.
 
 ---

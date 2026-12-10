@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncmy
-
 
 class StageAccessDenied(ValueError):
     pass
@@ -16,7 +14,7 @@ async def check_stage_access(
     username: str,
     password: str = "",
     active_role: str | None = None,
-    connection: asyncmy.Connection | None = None,
+    connection: object | None = None,
 ) -> None:
     """Fail closed unless the active role holds the access on the stage's schema
     (or on all tables in it), as the engine grants it."""

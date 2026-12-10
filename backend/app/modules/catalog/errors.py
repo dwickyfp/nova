@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 
-#: Catalog identifiers are interpolated into engine statements on both the
-#: caller's connection and the system pool, so they are validated at every entry
-#: point: a URL path segment is not trusted because a create body was validated.
+#: Catalog identifiers are interpolated into engine statements on the caller's
+#: connection, so they are validated at every entry point: a URL path segment
+#: is not trusted because a create body was validated.
 _CATALOG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 

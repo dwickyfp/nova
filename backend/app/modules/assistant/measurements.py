@@ -37,12 +37,8 @@ _Owner = TypeVar("_Owner", bound=Callable)
 
 def _mark_callable(
     owner: _Owner,
-    marker: Literal[
-        "__lakespace_attempt__",
-        "__lakespace_metadata_read_observer__",
-        "__lakespace_metadata_borrow_observer__",
-    ],
-    value: AttemptMeasurements | bool,
+    marker: Literal["__lakespace_attempt__"],
+    value: AttemptMeasurements,
 ) -> _Owner:
     setattr(owner, marker, value)
     return owner
@@ -248,19 +244,9 @@ async def observe_http_dispatches(client: Any) -> AsyncIterator[None]:
         hooks.remove(dispatched)
 
 
-def metadata_reads_observed(owner: _Owner) -> _Owner:
-    """Declare an existing database owner instrumented; do not wrap its execution."""
-    return _mark_callable(owner, "__lakespace_metadata_read_observer__", True)
-
-
-def metadata_borrows_observed(owner: _Owner) -> _Owner:
-    """Declare the existing connection owner reports unobserved direct borrows."""
-    return _mark_callable(owner, "__lakespace_metadata_borrow_observer__", True)
-
-
 @contextmanager
 def metadata_execution_scope() -> Iterator[None]:
-    """Cover only the current task's execute_system borrow, never child tasks."""
+    """Cover only the current task's metadata borrow, never child tasks."""
     token = _metadata_executor.set(asyncio.current_task())
     try:
         yield
@@ -269,19 +255,19 @@ def metadata_execution_scope() -> Iterator[None]:
 
 
 def record_metadata_borrow() -> None:
-    """Call on system_conn entry to disclose direct, unobserved cursor access."""
+    """Call on a metadata connection borrow to disclose direct, unobserved cursor access."""
     measured = current_measurements()
     if measured is not None and _metadata_executor.get() is not asyncio.current_task():
         measured.metadata_direct_unobserved = True
 
 
 def metadata_read_coverage() -> bool:
-    from app.core.database import db
+    """Whether a metadata owner counts its reads; none does.
 
-    return (
-        getattr(db.execute_system, "__lakespace_metadata_read_observer__", False) is True
-        and getattr(db.system_conn, "__lakespace_metadata_borrow_observer__", False) is True
-    )
+    Control metadata is read from PostgreSQL, whose owner is not instrumented,
+    so ``metadata_reads`` is reported unavailable rather than as zero.
+    """
+    return False
 
 
 def record_metadata_read() -> None:

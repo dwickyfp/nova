@@ -46,11 +46,8 @@ def store(monkeypatch):
 
     monkeypatch.setattr(module, "agent_metadata", scope)
     monkeypatch.setattr(migration, "agent_metadata", scope)
-    engine = AsyncMock(side_effect=AssertionError("Artifact metadata reached StarRocks"))
-    monkeypatch.setattr("app.core.database.db.execute_system", engine)
     with acting_as(SecurityContext("alice", "ANALYST", session_id="login")):
         yield repo
-    engine.assert_not_awaited()
 
 
 async def test_artifacts_read_their_historical_specs_unless_they_pointed_at_bi(store):

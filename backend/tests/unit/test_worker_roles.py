@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from app.core import database as core_database
 from app.core.config import settings
 from app.worker import __main__ as entry
 from app.worker import supervisor
@@ -54,11 +53,11 @@ def test_delegation_rejects_privileged_account(role, username, monkeypatch):
 
 async def test_unknown_role_does_not_open_dependencies(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
-    pool = AsyncMock()
-    monkeypatch.setattr(core_database.db, "init_system_pool", pool)
+    lifecycle = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
+    monkeypatch.setattr(entry, "_engine_lifecycle", lambda: lifecycle)
     with pytest.raises(ValueError, match="Unknown worker role"):
         await entry._run("typo")
-    pool.assert_not_awaited()
+    lifecycle.start.assert_not_awaited()
 
 
 @pytest.mark.parametrize("failed", ["workload", "heartbeat"])
@@ -127,14 +126,14 @@ async def test_drain_timeout_cancels_work():
 async def test_single_role_owns_only_its_lifecycle(role, monkeypatch, metadata):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     monkeypatch.setattr(entry, "validate_role", Mock())
-    pool = SimpleNamespace(init_system_pool=AsyncMock(), close_system_pool=AsyncMock())
+    pool = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
     session = SimpleNamespace(init=AsyncMock(), close=AsyncMock())
     client = SimpleNamespace(ping=AsyncMock(), aclose=AsyncMock())
     health = SimpleNamespace(publish=AsyncMock(), close=AsyncMock())
     factory = Mock(return_value=health)
     build = AsyncMock(return_value=object())
     run = AsyncMock()
-    monkeypatch.setattr(core_database, "db", pool)
+    monkeypatch.setattr(entry, "_engine_lifecycle", lambda: pool)
     monkeypatch.setattr(entry, "session_store", session)
     monkeypatch.setattr(entry.aioredis, "from_url", Mock(return_value=client))
     monkeypatch.setattr(entry, "WorkerProcessHeartbeat", factory)
@@ -154,12 +153,12 @@ async def test_single_role_owns_only_its_lifecycle(role, monkeypatch, metadata):
     if role == "outbox":
         session.init.assert_not_awaited()
         session.close.assert_not_awaited()
-        pool.init_system_pool.assert_not_awaited()
-        pool.close_system_pool.assert_not_awaited()
+        pool.start.assert_not_awaited()
+        pool.stop.assert_not_awaited()
         entry.require_configured_secrets.assert_not_called()
     else:
         session.close.assert_awaited_once()
-        pool.close_system_pool.assert_awaited_once()
+        pool.stop.assert_awaited_once()
     metadata.open.assert_awaited_once()
     assert metadata.open.call_args.args == (role,)
     metadata.close.assert_awaited_once_with(metadata.database, entry.METRICS_SERVICES[role])
@@ -170,14 +169,14 @@ async def test_single_role_owns_only_its_lifecycle(role, monkeypatch, metadata):
 @pytest.mark.parametrize("failure", ["pool", "session", "ping", "build", "metrics"])
 async def test_partial_startup_releases_opened_dependencies(failure, monkeypatch, metadata):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
-    pool = SimpleNamespace(init_system_pool=AsyncMock(), close_system_pool=AsyncMock())
+    pool = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
     session = SimpleNamespace(init=AsyncMock(), close=AsyncMock())
     client = SimpleNamespace(ping=AsyncMock(), aclose=AsyncMock())
     health = SimpleNamespace(publish=AsyncMock(), close=AsyncMock())
     build, metrics = AsyncMock(), Mock()
-    {"pool": pool.init_system_pool, "session": session.init, "ping": client.ping,
+    {"pool": pool.start, "session": session.init, "ping": client.ping,
      "build": build, "metrics": metrics}[failure].side_effect = ValueError("fixture")
-    monkeypatch.setattr(core_database, "db", pool)
+    monkeypatch.setattr(entry, "_engine_lifecycle", lambda: pool)
     monkeypatch.setattr(entry, "session_store", session)
     monkeypatch.setattr(entry.aioredis, "from_url", Mock(return_value=client))
     monkeypatch.setattr(entry, "WorkerProcessHeartbeat", Mock(return_value=health))
@@ -185,7 +184,7 @@ async def test_partial_startup_releases_opened_dependencies(failure, monkeypatch
     monkeypatch.setattr(entry, "start_metrics_server", metrics)
     with pytest.raises(ValueError, match="fixture"):
         await entry._run("ml")
-    pool.close_system_pool.assert_awaited_once()
+    pool.stop.assert_awaited_once()
     if failure != "pool":
         session.close.assert_awaited_once()
         client.aclose.assert_awaited_once()
@@ -290,9 +289,9 @@ class FakeClock:
 
 
 def _planner_timeout():
-    import asyncmy.errors
+    from app.sql_frontend.engine.lakespace import GatewayNotReady
 
-    return asyncmy.errors.ProgrammingError(1064, "planner use long time")
+    return GatewayNotReady("The LakeSpace gateway is not ready: starting", waiting=True)
 
 
 async def test_readiness_retries_transient_engine_failure(monkeypatch):
@@ -353,8 +352,8 @@ async def test_shutdown_while_waiting_returns_without_workload():
 async def test_role_waits_for_engine_instead_of_exiting(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     monkeypatch.setattr(entry, "validate_role", Mock())
-    monkeypatch.setattr(core_database, "db", SimpleNamespace(
-        init_system_pool=AsyncMock(), close_system_pool=AsyncMock()))
+    monkeypatch.setattr(entry, "_engine_lifecycle", lambda: SimpleNamespace(
+        start=AsyncMock(), stop=AsyncMock()))
     session = SimpleNamespace(init=AsyncMock(), close=AsyncMock())
     monkeypatch.setattr(entry, "session_store", session)
     client = SimpleNamespace(ping=AsyncMock(), aclose=AsyncMock())
@@ -401,8 +400,8 @@ async def test_metrics_port_held_by_draining_role_is_retried(monkeypatch):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
     monkeypatch.setattr(entry, "validate_role", Mock())
     monkeypatch.delenv(supervisor.PARENT_PID_ENV, raising=False)
-    monkeypatch.setattr(core_database, "db", SimpleNamespace(
-        init_system_pool=AsyncMock(), close_system_pool=AsyncMock()))
+    monkeypatch.setattr(entry, "_engine_lifecycle", lambda: SimpleNamespace(
+        start=AsyncMock(), stop=AsyncMock()))
     session = SimpleNamespace(init=AsyncMock(), close=AsyncMock())
     monkeypatch.setattr(entry, "session_store", session)
     client = SimpleNamespace(ping=AsyncMock(), aclose=AsyncMock())
@@ -433,27 +432,27 @@ async def test_metadata_refusal_stops_the_role_before_any_other_dependency(
     from app.core.metadata_process import MetadataConfigurationError
 
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
-    pool = SimpleNamespace(init_system_pool=AsyncMock(), close_system_pool=AsyncMock())
-    monkeypatch.setattr(core_database, "db", pool)
+    pool = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
+    monkeypatch.setattr(entry, "_engine_lifecycle", lambda: pool)
     from_url = Mock()
     monkeypatch.setattr(entry.aioredis, "from_url", from_url)
     failure = MetadataSchemaMismatch() if error == "mismatch" else MetadataConfigurationError()
     metadata.open.side_effect = failure
     with pytest.raises(type(failure)):
         await entry._run("ml")
-    pool.init_system_pool.assert_not_awaited()
+    pool.start.assert_not_awaited()
     from_url.assert_not_called()
     metadata.close.assert_not_awaited()
 
 
 async def test_shutdown_while_waiting_for_metadata_opens_nothing_else(monkeypatch, metadata):
     monkeypatch.setattr(entry, "require_configured_secrets", Mock())
-    pool = SimpleNamespace(init_system_pool=AsyncMock(), close_system_pool=AsyncMock())
-    monkeypatch.setattr(core_database, "db", pool)
+    pool = SimpleNamespace(start=AsyncMock(), stop=AsyncMock())
+    monkeypatch.setattr(entry, "_engine_lifecycle", lambda: pool)
     metadata.open.return_value = None
     await entry._run("maintenance")
     assert metadata.open.call_args.kwargs["stop"] is not None
-    pool.init_system_pool.assert_not_awaited()
+    pool.start.assert_not_awaited()
     metadata.close.assert_not_awaited()
 
 
@@ -500,3 +499,13 @@ def test_readiness_also_requires_metadata(ready_value, expected):
         body += f'lakespace_metadata_ready{{service="ml-worker"}} {ready_value}\n'
     assert healthy(body, "ml-worker", now=100, stale_seconds=30) is True
     assert healthy(body, "ml-worker", now=100, stale_seconds=30, ready=True) is expected
+
+
+async def test_readiness_does_not_retry_a_gateway_that_refuses_the_time_zone():
+    from app.sql_frontend.engine.lakespace import GatewayNotReady
+
+    refused = GatewayNotReady("refuses the configured time zone", waiting=False)
+    prepare = AsyncMock(side_effect=refused)
+    with pytest.raises(GatewayNotReady):
+        await entry.await_dependencies(prepare, asyncio.Event(), role="task")
+    assert prepare.await_count == 1

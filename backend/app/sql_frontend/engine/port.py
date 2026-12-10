@@ -268,25 +268,17 @@ class EngineSession(Protocol):
 
 
 class EngineAdmin(Protocol):
-    """Privileged engine administration for one stated purpose.
+    """Engine administration for one stated purpose: ``engine_lifecycle``.
 
     Separate from caller and service-principal sessions; never used for a
-    caller's data access. See ``app.sql_frontend.engine.admin``.
+    caller's data access. It starts and stops with the process, checks
+    readiness and the configured time zone, and runs no other statement.
     """
 
     @property
     def purpose(self) -> str: ...
 
-    def connection(self) -> AbstractAsyncContextManager[Any]: ...
-
     async def execute(self, sql: str, params: list | tuple | None = None) -> dict: ...
-
-    async def change(
-        self, sql: str, *, action: str, object_type: str, object_name: str,
-        params: list | tuple | None = None,
-    ) -> dict: ...
-
-    async def open_root_connection(self, **options: Any) -> Any: ...
 
     async def start(self) -> None: ...
 

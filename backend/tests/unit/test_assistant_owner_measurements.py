@@ -19,9 +19,7 @@ from app.modules.assistant.measurements import (
     AttemptMeasurements,
     current_measurements,
     measurement_scope,
-    metadata_borrows_observed,
     metadata_execution_scope,
-    metadata_reads_observed,
     record_metadata_borrow,
     record_metadata_read,
     record_metadata_read_failure,
@@ -263,18 +261,7 @@ async def test_shared_client_concurrent_scopes_and_nested_observation_do_not_dou
 
 
 def test_metadata_hook_declares_coverage_and_count_budgets_fail_closed(monkeypatch):
-    from app.core.database import db
-
-    @metadata_reads_observed
-    async def owner():
-        pass
-
-    @metadata_borrows_observed
-    async def connection_owner():
-        pass
-
-    monkeypatch.setattr(db, "execute_system", owner)
-    monkeypatch.setattr(db, "system_conn", connection_owner)
+    monkeypatch.setattr(module, "metadata_read_coverage", lambda: True)
     measured = AttemptMeasurements()
     with measurement_scope(measured):
         record_metadata_read()

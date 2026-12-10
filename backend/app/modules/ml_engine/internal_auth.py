@@ -10,7 +10,7 @@ protect them instead:
    holds even when the process binds ``0.0.0.0``; it does not rely on
    deployment documentation.
 2. **Shared secret** — the caller must present the secret in
-   ``X-Nova-Internal-Token``, compared in constant time.
+   ``X-LakeSpace-Internal-Token``, compared in constant time.
 
 The secret is read from ``LAKESPACE_INTERNAL_TOKEN``. No credential is committed:
 the deployment supplies the value. If the variable is unset the dependency
@@ -29,7 +29,7 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-INTERNAL_TOKEN_HEADER = "X-Nova-Internal-Token"
+INTERNAL_TOKEN_HEADER = "X-LakeSpace-Internal-Token"
 
 
 def _is_loopback(host: str) -> bool:
