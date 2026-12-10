@@ -61,11 +61,16 @@ export function useSecurable(catalog: string, database: string, table: string) {
   })
 }
 
-export function useLineage(id: string | undefined) {
+/**
+ * Lineage of one relation. The name lets the server answer for an object the
+ * catalog has no record of yet (a table made in the engine), which an id alone
+ * cannot find.
+ */
+export function useLineage(id: string | undefined, catalog: string, database: string, object: string) {
   const epoch = useAuthStore((state) => state.securityEpoch)
   return useQuery({
-    queryKey: ['catalog-lineage', epoch, id],
-    queryFn: () => getLineage(id as string),
+    queryKey: ['catalog-lineage', epoch, id, catalog, database, object],
+    queryFn: () => getLineage(id as string, catalog, database, object),
     enabled: Boolean(id),
     staleTime: 60_000,
     retry: false,
@@ -236,7 +241,7 @@ export function InsightsTab({
   const usage = useTableUsage(detail.database, detail.name)
   const access = useTableAccess(detail.database, detail.name)
   const securable = useSecurable(catalog, detail.database, detail.name)
-  const lineage = useLineage(securable.data?.id)
+  const lineage = useLineage(securable.data?.id, catalog, detail.database, detail.name)
   const history = useTableHistory(catalog, detail.database, detail.name)
   const growth = growthLabel(history.data?.available ? rowsGrowth(history.data.snapshots, new Date()) : null)
   const lastClassified = latest((securable.data?.columns ?? []).map((column) => column.classified_at))
@@ -491,7 +496,7 @@ export type RelationRef = Pick<TableDetailResponse, 'database' | 'name'> &
 export function LineageTab({ catalog, detail, kind = 'Table' }: { catalog: string; detail: RelationRef; kind?: string }) {
   const [level, setLevel] = useState<'table' | 'column'>('table')
   const securable = useSecurable(catalog, detail.database, detail.name)
-  const lineage = useLineage(securable.data?.id)
+  const lineage = useLineage(securable.data?.id, catalog, detail.database, detail.name)
   const upstream = lineage.data?.upstream ?? []
   const downstream = lineage.data?.downstream ?? []
   const updated = detail.update_time ? formatRelativeTime(detail.update_time) : null

@@ -93,7 +93,7 @@ function WritesChart({ values }: { values: number[] }) {
 function TabletInsights({ catalog, detail }: { catalog: string; detail: TableDetailResponse }) {
   const usage = useTableUsage(detail.database, detail.name)
   const securable = useSecurable(catalog, detail.database, detail.name)
-  const lineage = useLineage(securable.data?.id)
+  const lineage = useLineage(securable.data?.id, catalog, detail.database, detail.name)
   const columns = securable.data?.columns ?? []
   const sensitive = columns.filter((column) => ['CONFIDENTIAL', 'RESTRICTED'].includes(column.classification ?? ''))
   const categories = [...new Set(columns.flatMap((column) => column.tags.map((tag) => tag.value ?? tag.key)))]
