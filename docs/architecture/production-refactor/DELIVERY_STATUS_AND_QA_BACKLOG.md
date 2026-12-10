@@ -246,6 +246,14 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   revert it had been renamed to the new names, which exist only from 0130 on. They now name the objects as
   they are at that revision. Open: the `nova.*` session settings the store's
   functions read and the `nova.*` preference keys are R8f2.
+- R8 guard: once only R8 and R9 are pending, the rebrand guard counts every
+  old name outside the allowlist (R9's repository name excepted) instead of
+  the names of finished phases. The change that activates it records the
+  measured counts as a blocking baseline (10 December, on main at `f7ed4b531`:
+  backend 1772, docker 383, docs 875, engine 518, frontend 86, other 73,
+  paths 24); each area may then only go down, so other pull requests are not
+  blocked by names they do not add. Open: R8a to R8f lower the counts; the
+  guard reaches zero only when R8 is done.
 
 ## Implementation order from this checkpoint
 
