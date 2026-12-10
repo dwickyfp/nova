@@ -255,6 +255,7 @@ scope = "The names the backend's tests own: test modules, test functions, fixtur
 paths = ["backend/tests/**"]
 names = ['(?<![A-Za-z0-9])test_(?:nova|neva)_(?!system_)']
 
+[[phases]]
 id = "R8e1"
 done = true
 scope = "Documentation prose and frontend-only names, part 1 of R8e (scripts/rebrand/r8e1-docs-frontend.py): Nova and Neva in the prose of the current docs become LakeSpace and Astro, the notebook, streams, assistant and support asset files are renamed, example hosts, buckets and secrets say lakespace, and the frontend's table drag MIME constant, attach action id, token storage key, connection placeholder and test fixtures lose nova. API fields, the notebook format and names other areas own move with R8b, R8f and W5 B2; part 2 renames the doc references to them."
