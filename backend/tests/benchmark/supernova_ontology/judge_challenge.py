@@ -171,11 +171,12 @@ async def session_user() -> dict:  # pragma: no cover - needs a deployment
     import httpx
 
     from app.common.setup_state import probe_control_metadata
-    from app.core.database import db
+    from app.core.metadata_process import open_process_metadata
     from app.core.redis import session_store
     from app.core.security import decode_token
 
-    await db.init_system_pool()
+    # The evaluation service reads the control metadata, as the API does.
+    await open_process_metadata("web")
     await session_store.init()
     await probe_control_metadata()
     base = os.environ.get("LAKESPACE_BENCH_URL", "http://localhost:8000").rstrip("/")

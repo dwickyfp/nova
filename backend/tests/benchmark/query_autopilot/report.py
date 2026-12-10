@@ -5,7 +5,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from app.core.database import db
+from app.core.metadata_process import close_process_metadata, open_process_metadata
 from app.modules.query_autopilot.detection import detect, diagnose, serialize_findings
 from app.modules.query_autopilot.judge import RUBRIC_VERSION, judge, provider_smoke
 from app.modules.query_autopilot.models import Policy
@@ -20,8 +20,10 @@ async def report(output: Path, *, live_llm=False):
         "rubric_version": RUBRIC_VERSION,
     }
     if live_llm:
-        await db.init_system_pool()
+        metadata = None
         try:
+            # The provider registry is read from the control metadata.
+            metadata = await open_process_metadata("autopilot")
             smoke = await provider_smoke()
             judgments = []
             from dataclasses import asdict
@@ -85,7 +87,7 @@ async def report(output: Path, *, live_llm=False):
         except Exception as exc:
             result["live_llm"] = {"status": "FAIL", "error_type": type(exc).__name__}
         finally:
-            await db.close_system_pool()
+            await close_process_metadata(metadata, "autopilot")
     output.mkdir(parents=True, exist_ok=True)
     (output / "report.json").write_text(json.dumps(result, indent=2) + "\n")
     card = result["deterministic"]

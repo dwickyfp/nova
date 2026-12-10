@@ -459,68 +459,22 @@ async def evaluate_live(
 
 
 async def bench_identity(execute) -> tuple[str, str, str]:
-    """The account live runs use: ``LAKESPACE_BENCH_USER``/``LAKESPACE_BENCH_PASSWORD`` when set.
-
-    A provided account is used as-is (its default role becomes the active role);
-    otherwise a least-privilege benchmark account is prepared. The password is
-    read from the environment and never printed or stored.
+    """The account live runs use: ``LAKESPACE_BENCH_USER``, ``LAKESPACE_BENCH_PASSWORD``
+    and ``LAKESPACE_BENCH_ROLE``, a least-privilege account an administrator
+    prepared with SELECT on ``LAKESPACE_BENCH``. The password is read from the
+    environment and never printed or stored.
     """
-    username = os.environ.get("LAKESPACE_BENCH_USER")
-    password = os.environ.get("LAKESPACE_BENCH_PASSWORD")
-    if not username or not password:
-        created_user, created_password = await ensure_bench_user(execute)
-        return created_user, created_password, BENCH_ROLE
-    from app.core.database import db
-
-    async with db.user_conn(username, password) as conn, conn.cursor() as cursor:
-        await cursor.execute("SELECT CURRENT_ROLE()")
-        row = await cursor.fetchone()
-    raw = str(row[0] if row else "")
-    role = os.environ.get("LAKESPACE_BENCH_ROLE") or raw.strip("[]` '").split(",")[0].strip("` '")
-    if not role:
-        raise RuntimeError("The benchmark account has no active role.")
-    return username, password, role
-
-
-BENCH_USER = "lakespace_bench_user"
-BENCH_ROLE = "lakespace_bench_reader"
-
-
-async def ensure_bench_user(execute) -> tuple[str, str]:
-    """A least-privilege StarRocks account for live runs: SELECT on LAKESPACE_BENCH only.
-
-    LakeSpace refuses ``root`` as a data identity, so the agent runs as this user.
-    The password is random per run and lives only in memory.
-    """
-    import secrets
-
-    password = secrets.token_urlsafe(24)
-    for statement in (
-        f"CREATE ROLE IF NOT EXISTS {BENCH_ROLE}",
-        f"CREATE USER IF NOT EXISTS '{BENCH_USER}'@'%' IDENTIFIED BY '{password}'",
-        f"ALTER USER '{BENCH_USER}'@'%' IDENTIFIED BY '{password}'",
-        f"GRANT SELECT ON ALL TABLES IN DATABASE LAKESPACE_BENCH TO ROLE {BENCH_ROLE}",
-        f"GRANT {BENCH_ROLE} TO USER '{BENCH_USER}'@'%'",
-        f"SET DEFAULT ROLE {BENCH_ROLE} TO '{BENCH_USER}'@'%'",
-    ):
-        await execute(statement)
-    await _grant_policy_read()
-    return BENCH_USER, password
-
-
-async def _grant_policy_read() -> None:
-    """Column-level authorization needs a policy, not only a SQL GRANT."""
-    from app.modules.access_control.security_context import SecurityContext
-    from app.modules.access_control.service import access_control_service
-
-    admin = SecurityContext(principal="nova_admin", active_role="ACCOUNTADMIN")
-    try:
-        await access_control_service.grant_access(
-            admin, role=BENCH_ROLE, catalog="default_catalog", database="LAKESPACE_BENCH",
-            table="*", accesses=["select"],
+    del execute
+    identity = tuple(
+        os.environ.get(key)
+        for key in ("LAKESPACE_BENCH_USER", "LAKESPACE_BENCH_PASSWORD", "LAKESPACE_BENCH_ROLE")
+    )
+    if not all(identity):
+        raise RuntimeError(
+            "Set LAKESPACE_BENCH_USER, LAKESPACE_BENCH_PASSWORD and LAKESPACE_BENCH_ROLE"
         )
-    except Exception as exc:  # noqa: BLE001 - a stack without the policy service needs only the GRANT
-        print(f"policy store grant skipped: {type(exc).__name__}", file=sys.stderr)
+    username, password, role = identity
+    return str(username), str(password), str(role)
 
 
 def filter_answered(expect: dict[str, Any], table: dict[str, Any], want: Any) -> bool:
@@ -751,13 +705,6 @@ def gate(summary: dict[str, Any], baseline: dict[str, Any] | None) -> list[str]:
     return failures
 
 
-async def _engine_execute():
-    from app.core.database import db
-
-    await db.init_system_pool()
-    return db.execute_system, db.close_system_pool
-
-
 async def main_async(args: argparse.Namespace) -> int:
     today = date.today()
     model = bench_model()
@@ -778,10 +725,10 @@ async def main_async(args: argparse.Namespace) -> int:
                 sample.append(case)
         cases = sample
     results = evaluate_offline(cases, model)
-    close = None
     if args.engine or args.live:
-        execute, close = await _engine_execute()
-        try:
+        from tests.benchmark.lakespace_session import gateway_executor
+
+        async with gateway_executor() as execute:
             if args.load:
                 from tests.benchmark.studio_accuracy.dataset import load
 
@@ -794,8 +741,6 @@ async def main_async(args: argparse.Namespace) -> int:
                     return 2
                 results += await evaluate_live(cases, model, today, execute,
                                                subset=args.subset, repeat=args.repeat)
-        finally:
-            await close()
     summary = summarize(results)
     report = {
         "date": today.isoformat(),

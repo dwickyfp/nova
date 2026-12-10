@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from app.core.database import db
+from app.core.metadata_process import close_process_metadata, open_process_metadata
 from app.modules.query_autopilot.detection import (
     Facts,
     detect,
@@ -291,9 +291,11 @@ async def review(cases: list[dict], output: Path) -> dict:
     results = []
     output.mkdir(parents=True, exist_ok=True)
     initialization_error = None
+    metadata = None
     try:
         try:
-            await db.init_system_pool()
+            # The judge reads its provider from the control metadata.
+            metadata = await open_process_metadata("autopilot")
         except Exception as exc:
             initialization_error = type(exc).__name__
         for case in cases:
@@ -322,7 +324,7 @@ async def review(cases: list[dict], output: Path) -> dict:
             temporary.replace(output / "measured-judge-progress.json")
             print(f"{case['case']}: {results[-1]['status']}", flush=True)
     finally:
-        await db.close_system_pool()
+        await close_process_metadata(metadata, "autopilot")
     valid = [r for r in results if r["status"] == "VALID"]
     mean = sum(r["mean"] for r in valid) / len(valid) if valid else None
     hallucinations = sum(r["scores"]["critical_hallucinations"] for r in valid)

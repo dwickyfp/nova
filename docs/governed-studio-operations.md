@@ -205,7 +205,7 @@ PY
 For shared-loop overhead changes, also run:
 
 ```bash
-uv run pytest tests/benchmark/test_assistant_loop.py tests/benchmark/test_assistant_engine.py \
+uv run pytest tests/benchmark/test_assistant_loop.py \
   tests/benchmark/test_governed_studio_performance.py
 ```
 

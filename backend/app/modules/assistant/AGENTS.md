@@ -68,7 +68,7 @@ streaming/cancellation, and shared-engine consumer behavior. When changing
 overhead or scheduling, run the offline microbenchmarks as well:
 
 ```bash
-uv run pytest tests/benchmark/test_assistant_loop.py tests/benchmark/test_assistant_engine.py
+uv run pytest tests/benchmark/test_assistant_loop.py
 ```
 
 Live provider benchmarks are separate acceptance evidence, not replacements for
