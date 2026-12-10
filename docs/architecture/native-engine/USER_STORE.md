@@ -52,7 +52,7 @@ Only the web login (`lakespace_meta_web`) has grants. Forced row security and th
 |---|---|
 | Administrator (active role `ACCOUNTADMIN`, `SECURITYADMIN`, `user_admin` or `security_admin`, compared folded) | Create and remove users, set passwords, lock and unlock, set the default role, grant and revoke roles, read every user's state |
 | The user themself | Read their own state and roles; replace their own password after confirming the current one, which ends a forced change |
-| Sign-in (SERVICE actor `nova-sign-in`) | Call `user_sign_in_credential` and `user_sign_in_recorded`; nothing else |
+| Sign-in (SERVICE actor `lakespace-sign-in`) | Call `user_sign_in_credential` and `user_sign_in_recorded`; nothing else |
 | Any signed-in person (a USER actor on the web login) | Look up names through the 0126 directory functions: every user name, every role with how many people hold it directly, and one named person's roles |
 
 The directory functions (`directory_users`, `directory_roles`,

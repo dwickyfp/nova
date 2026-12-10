@@ -46,7 +46,7 @@ run_up() {  # bootstrap: fail|ok; prints the script's output, returns its status
     schema_count() { echo 126; }
     admin_sql() {
       case "$*" in
-        *coalesce*) echo nova_meta ;;  # rebrand-r7a: keep, rebrand-r8d: keep
+        *coalesce*) echo nova_meta ;;  # rebrand-r7a: keep, rebrand-r8d: keep, rebrand-r8: keep
         *schema_version*) echo "126 f t" ;;
       esac
     }
@@ -80,7 +80,7 @@ LAKESPACE_LOCAL_DIR=$work/deploy bash -c 'source "$0"; init_secrets' "$root/scri
 # What a deployment created before the lakespace_meta logins holds.
 helper 'cd /deploy/secrets && for f in *; do
   grep -q lakespace_meta_ "$f" || continue
-  sed s/lakespace_meta_/nova_meta_/g "$f" >"$f.tmp"  # rebrand-r7a: keep, rebrand-r8d: keep
+  sed s/lakespace_meta_/nova_meta_/g "$f" >"$f.tmp"  # rebrand-r7a: keep, rebrand-r8d: keep, rebrand-r8: keep
   chown "$(stat -c %u "$f"):$(stat -c %g "$f")" "$f.tmp"; chmod "$(stat -c %a "$f")" "$f.tmp"
   mv "$f.tmp" "$f"
 done'
@@ -105,7 +105,7 @@ grep -q "renamed the metadata logins" <<<"$out" &&
 helper 'mkdir -m 700 /deploy/secrets.before
   for f in /deploy/secrets/*; do ln "$f" /deploy/secrets.before/; done
   cd /deploy/secrets && f=metadata_login_web
-  sed s/nova_meta_/lakespace_meta_/g "$f" >"$f.tmp" && mv "$f.tmp" "$f" && : >stray_new_file'  # rebrand-r7a: keep, rebrand-r8d: keep
+  sed s/nova_meta_/lakespace_meta_/g "$f" >"$f.tmp" && mv "$f.tmp" "$f" && : >stray_new_file'  # rebrand-r7a: keep, rebrand-r8d: keep, rebrand-r8: keep
 status=0; out=$(run_up ok) || status=$?
 [[ $status -ne 0 ]] && grep -q "run restore-secrets first" <<<"$out" &&
   pass "a left snapshot blocks the next upgrade" || fail "a left snapshot did not block: $out"
@@ -117,7 +117,7 @@ LAKESPACE_LOCAL_DIR=$work/deploy bash "$root/scripts/prod-local-up.sh" restore-s
 # ── 1c. the bootstrap succeeds: the renamed files stay ───────────────
 status=0; out=$(run_up ok) || status=$?
 [[ $status -eq 0 ]] && pass "an upgrade whose bootstrap succeeds finishes" || fail "upgrade failed: $out"
-helper '! grep -l nova_meta_ /deploy/secrets/* >/dev/null' &&  # rebrand-r7a: keep, rebrand-r8d: keep
+helper '! grep -l nova_meta_ /deploy/secrets/* >/dev/null' &&  # rebrand-r7a: keep, rebrand-r8d: keep, rebrand-r8: keep
   pass "the renamed logins are kept" || fail "legacy login names are back after a successful upgrade"
 [[ ! -e $work/deploy/secrets.before ]] && pass "the snapshot is dropped" || fail "secrets.before is left"
 

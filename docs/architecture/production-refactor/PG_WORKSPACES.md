@@ -143,7 +143,7 @@ migration 0060) removes these:
   is far longer than any save's transaction can stay open, so a write that may
   still commit is never considered. Imported files, version snapshots under
   `.versions` and notebook outputs are never touched.
-- As the SERVICE principal `nova-workspace-objects` on the maintenance login,
+- As the SERVICE principal `lakespace-workspace-objects` on the maintenance login,
   it asks PostgreSQL which of a batch of keys a live entry or a reserved or
   published version still references. The login can read object keys and
   nothing else: no names, paths, owners or digests, and no metadata writes.

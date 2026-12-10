@@ -246,6 +246,23 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   revert it had been renamed to the new names, which exist only from 0130 on. They now name the objects as
   they are at that revision. Open: the `nova.*` session settings the store's
   functions read and the `nova.*` preference keys are R8f2.
+- R8f2: the names the metadata store keeps are `lakespace*` (migration 0131,
+  `scripts/rebrand/r8f2-persisted-names.py`): the session settings
+  (`lakespace.principal` and the rest) and preference keys, the service actors
+  (`lakespace-*`, `LAKESPACE_WORKER`, `LAKESPACE_SERVICE`, `__lakespace__`),
+  skill-body pointers, catalog sources, managed connection references
+  (`lakespace://`), new managed stage prefixes and the audit column
+  `lakespace_execution_id`. Function bodies, row policies, defaults, views
+  and check constraints are rewritten, and live actor rows move with them;
+  audit and history rows keep the names they recorded. The rollback restores
+  the earlier names. Connection references, model artifacts and the
+  bootstrap marker written before are read through one compat module each
+  (`legacy_connections.py`, `legacy_artifacts.py`, the bootstrap's
+  `LEGACY_MARKER_PREFIX`); a managed stage registered before keeps its
+  prefix. Local: unit suite, changed-file Ruff and mypy. Open: the PG17
+  apply/revert/re-apply test and the bootstrap marker test run in CI only;
+  the backend writes `lakespace://` to the engine, so it merges after the
+  engine's reader (#760).
 - R8 guard: once only R8 and R9 are pending, the rebrand guard counts every
   old name outside the allowlist (R9's repository name excepted) instead of
   the names of finished phases. The change that activates it records the

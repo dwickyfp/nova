@@ -620,9 +620,9 @@ the load held 1.7 MB. Free disk stayed at or above 14 GiB.
 2. There is no command for the first stored `accountadmin`. The import's
    actor must already be in the store, so the rehearsal seeded `nova_admin`
    as the PG17 tests do. Decided (T4); the command is `first_admin`.
-3. `nova_task_worker` and `nova_stream_writer` are service principals.
+3. `nova_task_worker` and `nova_stream_writer` are service principals. <!-- rebrand-r8: keep (StarRocks users) -->
    They were imported as users with a forced password change.
-   `nova_task_worker_role` has no Ranger policy, so the plan creates no role
+   `nova_task_worker_role` has no Ranger policy, so the plan creates no role <!-- rebrand-r8: keep (StarRocks role) -->
    for it. Decided (T3); the import skips them.
 4. In governance mode, no role can run `CREATE SCHEMA`. The policy engine
    has no rule for `CREATE` on a database, and the Ranger plan grants no

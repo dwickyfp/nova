@@ -183,7 +183,7 @@ client trust configuration.
 
 The bootstrap also updates the three S3 endpoint fields in the existing Polaris catalog
 (`endpoint`, `endpointInternal`, and `stsEndpoint`). Each field moves from
-`http://nova-lake:9000` to `http://lakespace-lake:9000` on an exact match. <!-- rebrand-r5b: keep, rebrand-r8d: keep -->
+`http://nova-lake:9000` to `http://lakespace-lake:9000` on an exact match. <!-- rebrand-r5b: keep, rebrand-r8d: keep, rebrand-r8: keep -->
 It uses the catalog version read from Polaris. A version conflict stops the update so the
 next bootstrap can read the new state.
 The update preserves the bucket, allowed locations, storage role and custom endpoints.

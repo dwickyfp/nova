@@ -37,7 +37,7 @@ own; [WAVE_J](WAVE_J_REVIEW.md) assigns it to the `automation` workload, so the
 
 `agent`, `task`, `ingestion`, `ml`, `notebook`, `maintenance` and `outbox` have
 no grant: maintenance owns sweeps, not the Autopilot executor. All access needs
-a bound actor (`nova.service_identity` equal to the login); the migrator writes
+a bound actor (`lakespace.service_identity` equal to the login); the migrator writes
 only as `lakespace_meta_owner` while the deployment is in maintenance.
 
 ## Rules the store enforces

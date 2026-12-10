@@ -2277,7 +2277,7 @@
       "source_file_sha256": "70787869b3042dfe2926abaa0b8a370812d80dac437cfe1497560538ce12589e",
       "callsite_sha256": "485974e182cdce18aba8158f0a6808d634796ac38d89cac308279b68636cc526",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
     },
     {
       "path": "backend/app/common/news_entitlement.py",
@@ -2299,7 +2299,7 @@
       "source_file_sha256": "70787869b3042dfe2926abaa0b8a370812d80dac437cfe1497560538ce12589e",
       "callsite_sha256": "063bcc562de92f69b27f7271cb5d72667b7d38c8eb00642d0ac55e040442ca0f",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
     },
     {
       "path": "backend/app/common/nova_system.py",
@@ -3167,7 +3167,7 @@
       "source_file_sha256": "79d993d4d1b21a0299efbfe9ae5e38bc6717d72fb96962fd0a7e9f9e1d846781",
       "callsite_sha256": "353504558293e7b01de2e12cb44a979fc2735aaeb33c5a0ab0a23960d0b70c36",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
     },
     {
       "path": "backend/app/common/user_flags.py",
@@ -3189,7 +3189,7 @@
       "source_file_sha256": "79d993d4d1b21a0299efbfe9ae5e38bc6717d72fb96962fd0a7e9f9e1d846781",
       "callsite_sha256": "cce9512ff44b7ffef6230ddb637a4c256e56fa95755dc2fa85afa3e613053574",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
     },
     {
       "path": "backend/app/core/database.py",

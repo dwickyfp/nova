@@ -373,7 +373,7 @@ services:
     profiles: ["lakespace-engine"]
     image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     environment:
-      RUSTFS_ACCESS_KEY: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}  # rebrand-r8d: keep (existing object store)
+      RUSTFS_ACCESS_KEY: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}  # rebrand-r8d: keep, rebrand-r8: keep (existing object store)
       RUSTFS_SECRET_KEY: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
       RUSTFS_CONSOLE_ENABLE: "false"
       RUSTFS_REGION: us-east-1
@@ -399,9 +399,9 @@ services:
     depends_on:
       lakespace-lake: { condition: service_healthy }
     environment:
-      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}  # rebrand-r8d: keep (existing object store)
+      LAKESPACE_OBJECT_STORE_ROOT_USER: ${LAKESPACE_LAKE_ROOT_USER:-nova-lake-root}  # rebrand-r8d: keep, rebrand-r8: keep (existing object store)
       LAKESPACE_OBJECT_STORE_ROOT_PASSWORD: ${LAKESPACE_LAKE_ROOT_PASSWORD:-}
-      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}  # rebrand-r8d: keep (the bucket holds existing tables)
+      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}  # rebrand-r8d: keep, rebrand-r8: keep (the bucket holds existing tables)
       POLARIS_S3_ACCESS_KEY: ${LAKESPACE_POLARIS_S3_ACCESS_KEY:-}
       POLARIS_S3_SECRET_KEY: ${LAKESPACE_POLARIS_S3_SECRET_KEY:-}
     volumes:
@@ -426,7 +426,7 @@ services:
       QUARKUS_DATASOURCE_PASSWORD: ${LAKESPACE_POLARIS_OWNER_PASSWORD:-}
       POLARIS_ROOT_SECRET: ${LAKESPACE_POLARIS_ROOT_SECRET:-}
       # The Polaris realm. A profile created before the setting keeps its
-      # realm (set LAKESPACE_POLARIS_REALM=nova): a realm cannot be renamed.  rebrand-r8d: keep
+      # realm (set LAKESPACE_POLARIS_REALM=nova): a realm cannot be renamed.  rebrand-r8d: keep, rebrand-r8: keep
       LAKESPACE_POLARIS_REALM: ${LAKESPACE_POLARIS_REALM:-lakespace}
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -484,7 +484,7 @@ services:
       LAKESPACE_ENGINE_DB_OWNER_PASSWORD: ${LAKESPACE_ENGINE_DB_OWNER_PASSWORD:-}
       LAKESPACE_ENGINE_DB_APP_PASSWORD: ${LAKESPACE_ENGINE_DB_APP_PASSWORD:-}
       POLARIS_ROOT_SECRET: ${LAKESPACE_POLARIS_ROOT_SECRET:-}
-      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}  # rebrand-r8d: keep (the bucket holds existing tables)
+      LAKE_BUCKET: ${LAKESPACE_LAKE_BUCKET:-nova-lake}  # rebrand-r8d: keep, rebrand-r8: keep (the bucket holds existing tables)
       LAKESPACE_POLARIS_REALM: ${LAKESPACE_POLARIS_REALM:-lakespace}
       # Empty: the lake catalog this deployment has, else lakespace.
       LAKESPACE_CATALOG_NAME: ${LAKESPACE_CATALOG_NAME:-}
@@ -540,8 +540,8 @@ volumes:
   opensandbox_data:
     name: docker_opensandbox_data
   lakespace_catalog_db:
-    name: docker_nova_catalog_db  # rebrand-r8d: keep (existing data)
+    name: docker_nova_catalog_db  # rebrand-r8d: keep, rebrand-r8: keep (existing data)
   lakespace_lake_object_store:
     name: docker_lakespace_lake_object_store
   lakespace_engine_state:
-    name: docker_nova_engine_state  # rebrand-r8d: keep (existing data)
+    name: docker_nova_engine_state  # rebrand-r8d: keep, rebrand-r8: keep (existing data)

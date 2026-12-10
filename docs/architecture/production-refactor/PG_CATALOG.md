@@ -86,7 +86,7 @@ or plaintext except `read_credentials`, which decrypts for engine use only.
 Audit rows name the connection, never a value, and driver errors are mapped to
 generic categories. Catalog properties and connection options are refused when a
 key matches the `sql_guard` credential-key rule. `secret_ref` must be a
-reference (`nova://<own name>`, a supported scheme or a Secrets Manager ARN).
+reference (`lakespace://<own name>`, a supported scheme or a Secrets Manager ARN).
 
 ## Stewardship
 

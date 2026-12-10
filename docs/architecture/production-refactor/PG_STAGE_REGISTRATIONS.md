@@ -13,7 +13,9 @@ explicitly; it does not claim that historical mappings were authorized or safe.
 Source byte widths are enforced in addition to PostgreSQL character widths.
 Timestamp conversion still requires the recorded source provenance.
 
-New registrations use a server-generated UUID and `nova/stages/<UUID>`.
+New registrations use a server-generated UUID and `lakespace/stages/<UUID>`
+(migration 0131; a stage registered before keeps the prefix it was
+registered with, where its files are).
 Custom mappings require active ACCOUNTADMIN and a normalized relative folder.
 The service verifies the exact named connection without resolving credentials.
 The database independently checks new identity/prefix correspondence, mapped

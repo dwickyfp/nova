@@ -11,8 +11,8 @@ The SQL variables module operates on the caller's engine session.
 
 | Key family | Logical owner and current writer | Required scope |
 | --- | --- | --- |
-| `nova.must_change_password` | `common/user_flags.py` | Account administration and the authenticated password-change flow |
-| `nova.news_enabled` | `common/news_entitlement.py` | Administrator write, current principal read |
+| `lakespace.must_change_password` | `common/user_flags.py` | Account administration and the authenticated password-change flow |
+| `lakespace.news_enabled` | `common/news_entitlement.py` | Administrator write, current principal read |
 | `account.profile` | `auth/profile.py` | Current principal only |
 | `workspace.*` | `workspaces/service.py` through `workspaces/repository.py` | Current principal's fixed UI keys; never arbitrary reserved keys |
 | `studio.*` | `agents/studio_service.py` | Current principal; fixed theme/language/name/role/warehouse/thinking keys |

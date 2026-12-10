@@ -9,7 +9,7 @@ download. The original failed acceptance cases remain in the evidence packet.
 
 ## Current correction
 
-New ordinary registrations allocate `nova/stages/<server-generated UUID>`.
+New ordinary registrations allocate `lakespace/stages/<server-generated UUID>`.
 The caller cannot choose that location through a stage name, database name or
 an object ID. The existing schema DELETE authorization still runs under the
 authenticated principal and exactly one active role. A nonempty custom prefix

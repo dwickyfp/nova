@@ -12,7 +12,7 @@ from __future__ import annotations
 #: The earlier name of LakeSpace's tables, attached read-only.
 LEGACY_ALIAS = "nova"  # rebrand-r8b: keep (read old notebooks)
 #: The earlier name of ``LakeSpaceConnection.lakespace``.
-LEGACY_METHOD = "nova"  # rebrand-r8b: keep (read old notebooks)
+LEGACY_METHOD = "nova"  # rebrand-r8b: keep, rebrand-r8: keep (read old notebooks)
 
 
 def add_legacy_method(cls: type) -> None:

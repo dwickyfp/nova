@@ -312,7 +312,7 @@ def test_lakespace_needs_no_import(shell):
 
 
 def test_the_old_module_name_is_gone(shell):
-    old = "novaduck"  # rebrand-r3c: keep, rebrand-r3e: keep, rebrand-r8b: keep (checks it is gone)
+    old = "novaduck"  # rebrand-r3c: keep, rebrand-r3e: keep, rebrand-r8b: keep, rebrand-r8: keep (checks it is gone)
     assert old not in shell.user_ns
     with pytest.raises(ImportError):
         __import__(old)

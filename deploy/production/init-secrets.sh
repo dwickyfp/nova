@@ -97,8 +97,8 @@ WORKLOADS="web query proxy agent scheduler task ingestion ml notebook automation
 # A deployment created before the logins were named lakespace_meta_* keeps its
 # passwords under the new names; the metadata bootstrap renames the roles.
 legacy_logins() {  # file owner
-  [ -e "$dir/$1" ] && grep -q 'nova_meta_' "$dir/$1" || return 0  # rebrand-r7a: keep, rebrand-r8d: keep
-  sed 's/nova_meta_/lakespace_meta_/g' "$dir/$1" >"$dir/$1.tmp"  # rebrand-r7a: keep, rebrand-r8d: keep
+  [ -e "$dir/$1" ] && grep -q 'nova_meta_' "$dir/$1" || return 0  # rebrand-r7a: keep, rebrand-r8d: keep, rebrand-r8: keep
+  sed 's/nova_meta_/lakespace_meta_/g' "$dir/$1" >"$dir/$1.tmp"  # rebrand-r7a: keep, rebrand-r8d: keep, rebrand-r8: keep
   chown "$2:$2" "$dir/$1.tmp"
   chmod 600 "$dir/$1.tmp"
   mv "$dir/$1.tmp" "$dir/$1"
