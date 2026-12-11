@@ -12,7 +12,10 @@
 //! - a target row matched by two source rows: cardinality violation,
 //!   nothing committed, the transaction aborted;
 //! - duplicate source keys that match nothing are all inserted;
-//! - INSERT-only MERGE leaves matched target rows unrewritten.
+//! - INSERT-only MERGE leaves matched target rows unrewritten;
+//! - ordered conditional clauses (NSQL-DML-008): each matched row takes the
+//!   first clause whose condition holds, a row no clause takes is untouched,
+//!   and a conditional insert writes only the flagged not-matched rows.
 //!
 //! Run with `cargo test -p lakespace-iceberg-write --test it -- --ignored merge::`
 //! after setting up `engine/catalog-stack/`.
@@ -21,7 +24,7 @@ mod recovery;
 
 use std::sync::Arc;
 
-use datafusion::arrow::array::{Array, AsArray, Int32Array, Int64Array, StringArray};
+use datafusion::arrow::array::{Array, AsArray, BooleanArray, Int32Array, Int64Array, StringArray};
 use datafusion::arrow::compute::kernels::numeric;
 use datafusion::arrow::datatypes::{DataType, Field, Int32Type, Int64Type, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
@@ -30,7 +33,8 @@ use iceberg::{Catalog, NamespaceIdent, TableIdent};
 use lakespace_iceberg::{StorageProfiles, catalog};
 use lakespace_iceberg_write::intent::{IntentStore, TxnState};
 use lakespace_iceberg_write::merge::{
-    MERGE_CARDINALITY, Merge, MergeUpdate, WhenMatched, merge, set_from_source,
+    MERGE_CARDINALITY, MatchedClause, Merge, MergeChoose, MergeUpdate, WhenMatched, merge,
+    set_from_source,
 };
 use lakespace_iceberg_write::producer::Change;
 use lakespace_iceberg_write::rest::RestCommitPort;
@@ -112,6 +116,7 @@ fn m(
         source: vec![src],
         when_matched,
         insert_not_matched: insert,
+        insert_where: None,
         merge_on_read: mor,
     }
 }
@@ -396,6 +401,75 @@ async fn case(
         summary.get("deleted-data-files").is_none_or(|v| v == "0")
             && summary.get("added-delete-files").is_none_or(|v| v == "0"),
         "{label}: insert-only rewrote rows: {summary:?}"
+    );
+
+    // 8. Ordered conditional clauses: DELETE when the source qty is 0,
+    // UPDATE qty when it is positive, leave the row otherwise; insert only
+    // the not-matched rows whose `ins` flag is true.
+    let flagged = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, true),
+            Field::new("region", DataType::Utf8, true),
+            Field::new("qty", DataType::Int32, true),
+            Field::new("ins", DataType::Boolean, true),
+        ])),
+        vec![
+            Arc::new(Int64Array::from(vec![21, 22, 23, 600, 601])),
+            Arc::new(StringArray::from(vec![
+                None,
+                None,
+                None,
+                Some("central"),
+                Some("central"),
+            ])),
+            Arc::new(Int32Array::from(vec![0, 42, -1, 6, 7])),
+            Arc::new(BooleanArray::from(vec![
+                None,
+                None,
+                None,
+                Some(true),
+                Some(false),
+            ])),
+        ],
+    )
+    .unwrap();
+    let choose: MergeChoose = Arc::new(|_target: &RecordBatch, source: &RecordBatch| {
+        let qty = source
+            .column_by_name("qty")
+            .unwrap()
+            .as_primitive::<Int32Type>();
+        Ok((0..source.num_rows())
+            .map(|i| match qty.value(i) {
+                0 => Some(0),
+                q if q > 0 => Some(1),
+                _ => None,
+            })
+            .collect())
+    });
+    let mut conditional = m(
+        &["id"],
+        flagged,
+        Some(WhenMatched::Clauses {
+            choose,
+            clauses: vec![
+                MatchedClause::Delete,
+                MatchedClause::Update(set_from_source(&["qty"])),
+            ],
+        }),
+        true,
+        mor,
+    );
+    conditional.insert_where = Some("ins".into());
+    merge(c, &table, conditional).await.unwrap();
+    model.retain(|r| r.0 != 21);
+    for r in model.iter_mut().filter(|r| r.0 == 22) {
+        r.2 = Some(42);
+    }
+    model.push((600, Some("central".into()), Some(6)));
+    assert_eq!(
+        rows(c, &ident).await,
+        sorted(model.clone()),
+        "{label}: conditional clauses"
     );
     serde_json::json!({"case": label, "final_rows": model.len()})
 }

@@ -78,7 +78,7 @@ after a restart verifies the original intent and snapshot count.
 
 W4/W5 below is the proposed integration and verification window. The
 [conformance registry](../../../engine/crates/lakespace-sql/conformance/registry.tsv)
-tracks NSQL-DML-008/010 in B-W2. NSQL-DML-009 and NSQL-TT-004/008
+tracks NSQL-DML-010 in B-W2. NSQL-DML-008/009 and NSQL-TT-004/008
 have Flight SQL and Iceberg snapshot evidence.
 
 | Priority and integration window | Work and prerequisite | Delivery owner and exit |

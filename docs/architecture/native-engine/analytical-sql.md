@@ -45,17 +45,19 @@ first applicable clause, and reserves `NOT MATCHED BY SOURCE` for Phase 2.
 [LakeSpace DML and transaction rules](grammar/dml.md)
 
 At this revision the parser admits ordinary `MERGE` and holds `ALL BY NAME`.
-Session dispatch sends DML to the insert path, which returns
-`LAKESPACE_FEATURE_UNSUPPORTED` for a merge. The Iceberg writer takes same-named
-equality keys, a batch source, one matched update or delete, and an optional
-unmatched insert. Its partitioned CoW/MoR tests cover duplicate matches and
-NULL keys. NSQL-DML-008/009/010 remain pending. Lane A must bind arbitrary
-`ON` and ordered actions, extend the insert-only write hook, and map the writer's
-`LAKESPACE_MERGE_CARDINALITY_VIOLATION` to SQL's `LAKESPACE_DML_NONDETERMINISTIC`.
+Session `MERGE` binds an equality `ON`, ordered `WHEN MATCHED [AND <condition>]`
+clauses (update or delete) and one `WHEN NOT MATCHED [AND <condition>] THEN INSERT`.
+Each matched row takes the first clause whose condition holds; a NULL condition
+does not hold, and a row no clause takes is left as it is. A matched clause after
+one without a condition is a syntax error, and a not-matched condition may read
+only the source. The writer applies every clause in one Iceberg commit, CoW or MoR.
+NSQL-DML-008 and NSQL-DML-009 pass through the gateway. Conditional clauses inside
+an explicit transaction, several `WHEN NOT MATCHED` clauses, `DO NOTHING` and
+NSQL-DML-010 (`ALL BY NAME`) remain pending.
 [Parser](../../../engine/crates/lakespace-sql/src/parser/statements.rs), [session DML](../../../engine/crates/lakespace-sql/src/plan/dml.rs),
 [gateway write hook](../../../engine/crates/lakespace-gateway/src/iceberg_source.rs), [writer](../../../engine/crates/lakespace-iceberg-write/src/merge.rs), [writer tests](../../../engine/crates/lakespace-iceberg-write/tests/it/merge.rs)
 
-Use two tables with integer columns `(k,v)` for this proposed gateway acceptance query.
+Use two tables with integer columns `(k,v)` for this gateway acceptance query (NSQL-DML-008).
 
 ```sql
 MERGE INTO balances t USING delta_rows s ON t.k = s.k

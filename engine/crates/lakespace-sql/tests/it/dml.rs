@@ -23,6 +23,7 @@ use lakespace_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarg
 use lakespace_sql::plan::policy::{PolicyProvider, Privilege, Securable, TablePolicy};
 
 mod merge_authorization;
+mod merge_clauses;
 mod merge_values;
 
 /// `owner` owns `t`; `writer` may insert into `t` and reads `src`;
@@ -643,8 +644,8 @@ fn merge_refusals_never_submit_a_write() {
         ),
         (
             "owner",
-            format!("{prefix} when matched and s.salary = 2 then delete"),
-            ErrorCode::FeatureUnsupported,
+            format!("{prefix} when matched then delete when matched then delete"),
+            ErrorCode::SyntaxError,
         ),
         (
             "analyst",

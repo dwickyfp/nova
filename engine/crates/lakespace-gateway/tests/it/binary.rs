@@ -5299,6 +5299,8 @@ mod iceberg_stack {
             .unwrap();
 
         verify_restored_query_history(&mut cy, &stack, &c, &src, &history, &restored).await;
+        conditional_merge_clauses(&mut cy, &format!("{dst}_balances"), &format!("{dst}_delta"))
+            .await;
 
         child.kill().ok();
         child.wait().ok();
@@ -5308,6 +5310,55 @@ mod iceberg_stack {
         }
         merge_recovery::verify(&path, &c, &src, &dst).await;
         std::fs::remove_dir_all(&dir).ok();
+    }
+    /// NSQL-DML-008: the first applicable WHEN clause wins, and the whole
+    /// MERGE lands as one snapshot.
+    async fn conditional_merge_clauses(
+        client: &mut FlightSqlServiceClient<Channel>,
+        balances: &str,
+        delta: &str,
+    ) {
+        for (table, rows) in [
+            (balances, "(1, 10), (2, 20), (NULL, 5)"),
+            (delta, "(1, 11), (2, 0), (3, 30), (NULL, 6)"),
+        ] {
+            query(client, &format!("create table {table} (k BIGINT, v INT)"))
+                .await
+                .unwrap();
+            query(client, &format!("insert into {table} values {rows}"))
+                .await
+                .unwrap();
+        }
+        let (before, _) = recorded(client, &format!("select count(*) from {balances}")).await;
+        let merge = format!(
+            "merge into {balances} t using {delta} s on t.k = s.k \
+             when matched and s.v = 0 then delete \
+             when matched then update set v = s.v \
+             when not matched then insert (k, v) values (s.k, s.v)"
+        );
+        let (merged, _) = recorded(client, &merge).await;
+        let all =
+            |at: &str| format!("select k, v from {balances} at (query => '{at}') order by k, v");
+        assert_eq!(
+            query(client, &all(&merged)).await.unwrap(),
+            ["1|11", "3|30", "NULL|5", "NULL|6"]
+        );
+        assert_eq!(
+            query(client, &all(&before)).await.unwrap(),
+            ["1|10", "2|20", "NULL|5"]
+        );
+        // A clause after one without a condition is never used.
+        let unreachable = format!(
+            "merge into {balances} t using {delta} s on t.k = s.k \
+             when matched then delete when matched and s.v = 0 then delete"
+        );
+        assert_eq!(
+            lakespace_code(client, &unreachable).await,
+            "LAKESPACE_SYNTAX_ERROR"
+        );
+        for table in [balances, delta] {
+            query(client, &format!("drop table {table}")).await.unwrap();
+        }
     }
     async fn verify_restored_query_history(
         client: &mut FlightSqlServiceClient<Channel>,

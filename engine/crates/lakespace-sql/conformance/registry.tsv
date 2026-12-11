@@ -120,7 +120,7 @@ NSQL-DML-004	v1	frontend	tests/it/dml.rs	B-W2
 NSQL-DML-005	v1	pass	../lakespace-gateway/tests/it/binary/joined_change.rs	-
 NSQL-DML-006	v1	pass	../lakespace-gateway/tests/it/binary/joined_change.rs	-
 NSQL-DML-007	v1	pass	../lakespace-gateway/tests/it/binary/joined_change.rs	-
-NSQL-DML-008	v1	pending	-	B-W2
+NSQL-DML-008	v1	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DML-009	v1	pass	../lakespace-gateway/tests/it/binary.rs	-
 NSQL-DML-010	v1	pending	-	B-W2
 NSQL-DML-011	v1	pass	tests/it/frontend.rs	-

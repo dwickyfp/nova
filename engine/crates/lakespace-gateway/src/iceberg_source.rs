@@ -95,7 +95,9 @@ use lakespace_sql::plan::engine_error;
 use lakespace_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
 };
-use lakespace_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarget};
+use lakespace_sql::plan::merge::{
+    BoundMerge, MatchedAction, MatchedClause, MergeBase, MergeTarget,
+};
 use lakespace_sql::plan::streams::{
     ConsumedStream, NewStream, StreamDefinition, StreamMode, StreamRows, StreamStatus,
 };
@@ -3919,13 +3921,29 @@ impl TableWrite for IcebergDdl {
             &base.table_uuid,
         )?;
         let failed = RowFailure::default();
+        let kept = |apply: lakespace_sql::plan::merge::MergeApply| -> merge::MergeUpdate {
+            let failed = failed.clone();
+            Arc::new(move |target, source| apply(target, source).map_err(|e| failed.keep(e)))
+        };
         let when_matched = request.matched.map(|action| match action {
             MatchedAction::Delete => WhenMatched::Delete,
-            MatchedAction::Update(update) => {
-                let (apply, failed) = (update.apply, failed.clone());
-                WhenMatched::Update(Arc::new(move |target, source| {
-                    apply(target, source).map_err(|e| failed.keep(e))
-                }))
+            MatchedAction::Update(update) => WhenMatched::Update(kept(update.apply)),
+            MatchedAction::Clauses { choose, clauses } => {
+                let failed = failed.clone();
+                WhenMatched::Clauses {
+                    choose: Arc::new(move |target, source| {
+                        choose(target, source).map_err(|e| failed.keep(e))
+                    }),
+                    clauses: clauses
+                        .into_iter()
+                        .map(|clause| match clause {
+                            MatchedClause::Delete => merge::MatchedClause::Delete,
+                            MatchedClause::Update(update) => {
+                                merge::MatchedClause::Update(kept(update.apply))
+                            }
+                        })
+                        .collect(),
+                }
             }
         });
         use lakespace_iceberg_write::row_level::{RowLevelMode, RowLevelOp, mode_for};
@@ -3945,6 +3963,7 @@ impl TableWrite for IcebergDdl {
             source: request.source,
             when_matched,
             insert_not_matched: request.insert,
+            insert_where: request.insert_where,
             merge_on_read: mode == RowLevelMode::MergeOnRead,
         };
         let result = match &receipt {
