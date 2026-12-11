@@ -49,7 +49,7 @@ const ROWS: Record<DateGrain, [string, number][]> = {
 }
 const requests: DatasetQueryRequest[] = []
 let categoryLabels: string[] = []
-/** A date grain the engine refuses for this role, as Ranger does for a denied detail. */
+/** A date grain the engine refuses for this role, as the gateway does for a denied detail. */
 let deniedGrain: DateGrain | null = null
 
 async function route(input: RequestInfo | URL, options: RequestInit = {}) {

@@ -55,9 +55,10 @@ export function chartRequest({ chart, draft, context, parameters }: ChartRequest
 }
 
 /**
- * How long a chart may show rows it already read without asking again. Ranger
- * can narrow or revoke access without changing the role, so this is short, an
- * error from the next read replaces the rows, and downloads never use it.
+ * How long a chart may show rows it already read without asking again. The
+ * policy store can narrow or revoke access without changing the role, so this
+ * is short, an error from the next read replaces the rows, and downloads never
+ * use it.
  */
 const SHOWN_ROWS_STALE_TIME = 30_000
 

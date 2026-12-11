@@ -77,7 +77,7 @@ describe('chart text alternative', () => {
   })
 })
 
-describe('Ranger policy changes while a session is open', () => {
+describe('Access rule changes while a session is open', () => {
   const columns = [
     { key: 'd0', name: 'region', logical_type: 'string', role: 'dimension', field_id: 'region' },
     { key: 'm0', name: 'revenue', logical_type: 'decimal', role: 'measure', field_id: 'revenue', aggregation: 'sum' }]
@@ -105,7 +105,7 @@ describe('Ranger policy changes while a session is open', () => {
 
     // A steward revokes the policy; the role and security epoch stay the same.
     await laterThanTheShownRowsWindow()
-    respond(403, { detail: 'Access denied by Ranger' })
+    respond(403, { detail: 'Access denied by the policy store' })
     const again = await mount(client)
     await expect.element(again.getByRole('alert')).toHaveTextContent('This data is unavailable with your current role.')
     expect(again.container.textContent).not.toContain('Jakarta')

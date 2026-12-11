@@ -63,16 +63,8 @@ You can do the same in a worksheet:
 GRANT SELECT ON TABLE DOCS_QA_ACL.orders TO ROLE DOCS_QA_ACL_VIEWER;
 ```
 
-```text
-Action  Role                Authorization
-GRANT   DOCS_QA_ACL_VIEWER  Ranger
-```
-
-Before the grant, a person working under the role gets an error such as:
-
-```text
-Access denied; you need (at least one of) the SELECT privilege(s) on COLUMN amount for this operation.
-```
+Before the grant, a person working under the role gets an *Access denied*
+error for the table.
 
 ## Step 2: Show a person only some rows
 
@@ -190,10 +182,6 @@ disappears from `SHOW GRANTS FOR ROLE DOCS_QA_ACL_VIEWER;`.
 
 ## Limits and errors
 
-- **One role per table, for now.** Giving a second role access to a table that
-  another role already has fails (the console shows *Internal server error*;
-  SQL shows *Ranger rejected ...*). Until this is fixed, put the people who
-  need the same table under one role.
 - **No remove button for row limits and hidden columns.** The console has no
   way to delete these two kinds of rule yet. To change a row limit, save new
   values; to change how a column is hidden, save the column again with another

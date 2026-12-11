@@ -34,7 +34,7 @@ Astro** opens the assistant with a question about roles.
 1. Click **Create role**.
 2. Type the **Name**, for example `ANALYST_READONLY`: uppercase letters,
    numbers, and underscores.
-3. Choose **Empty role**, or choose **Inherit from a role** and select the role to nest. Each role needs its own data privileges while Ranger serves access. **Copy privileges from a role** is unavailable until the W5 policy cutover.
+3. Choose **Empty role**, or choose **Inherit from a role** and select the role to nest. The new role then holds every privilege of the role it inherits. **Copy privileges from a role** is not available yet.
 4. Click **Create role**.
 
 You can also create a role with a description on the **Data Access** page
@@ -81,10 +81,7 @@ In SQL, list a role's permissions with:
 SHOW GRANTS FOR ROLE DOCS_QA_ACL_VIEWER;
 ```
 
-```text
-Role                Policy                                                                   Authorization  PolicyHealth
-DOCS_QA_ACL_VIEWER  lakespace-managed/access/DOCS_QA_ACL_VIEWER/default_catalog/DOCS_QA_ACL/orders  Ranger         ACTIVE
-```
+Each row is one privilege the role holds, with the object it is on.
 
 List every role with `SHOW ROLES;`.
 
