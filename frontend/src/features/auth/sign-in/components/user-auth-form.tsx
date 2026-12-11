@@ -1,4 +1,4 @@
-import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
+import { NEW_PASSWORD_RULE, PASSWORD_HISTORY_NOTE, validNewPassword } from "@/lib/new-password";
 import { useCallback, useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -298,7 +298,8 @@ export function UserAuthForm({
           {...props}
         >
           <div className="rounded-md bg-muted px-3 py-2 type-caption text-ink-secondary">
-            Your administrator requires a new password before first use.
+            Your administrator requires a new password before first use.{" "}
+            {PASSWORD_HISTORY_NOTE}
           </div>
           <FormField
             control={setupForm.control}

@@ -20,6 +20,13 @@ Paths below are repository-relative; local Python commands run from `backend/`.
   SQL, Semantic Views, ML, Studio, delegation, and caches. Revalidate delegated
   state at established checkpoints. Cache data with the existing security
   partition and any policy scope required by its owner.
+- A change that takes a role away from users (revoking it from a user,
+  revoking or dropping a role in the hierarchy) runs inside
+  `auth/session_roles.role_change` and names the affected users before it
+  commits, so their open sessions advance their context version and drop a
+  revoked active role ([user store](../../../../docs/architecture/native-engine/USER_STORE.md#sessions-and-role-changes)).
+  New passwords go through `LakeSpaceUserRepository`, which refuses the last
+  three; never write `password_hash` around it.
 - Access Control writes roles and members through the policy store functions.
   Permissions, row filters and masks are `GRANT`/`REVOKE` and row access or
   masking policy statements sent in the caller's own gateway session, so the

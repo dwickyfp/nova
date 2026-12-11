@@ -30,6 +30,7 @@ from app.core.exceptions import LakeSpaceException
 from app.core.metadata_runtime import metadata_db
 from app.modules.access_control.policy_store import LakeSpacePolicyRepository
 from app.modules.access_control.security_context import SecurityContext
+from app.modules.auth.session_roles import role_change, users_reaching
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.sql_frontend.engine.assertion import fold_role
 
@@ -191,11 +192,17 @@ class LakeSpaceRoleAdmin:
         name = _name(role)
         if name == _PROTECTED:
             raise PermissionError("ACCOUNTADMIN is immutable")
-        async with metadata_db().transaction(actor) as connection:
+        # The store refuses to drop a role a user holds. Roles that inherit it
+        # lose it, so their holders' open sessions re-read their roles.
+        async with (
+            role_change(actor) as roles_changed,
+            metadata_db().transaction(actor) as connection,
+        ):
             policy = LakeSpacePolicyRepository(connection, actor)
             current = {r.name: r for r in (await policy.roles()).roles}.get(name)
             if current is None:
                 raise RoleAdminError(f"Role '{name}' does not exist")
+            await roles_changed.affect(await users_reaching(connection, actor, name))
             await policy.drop_role(name, expected_revision=current.revision)
 
     async def members(self, actor: SecurityContext, role: str) -> dict[str, Any]:
@@ -304,10 +311,16 @@ class LakeSpaceRoleAdmin:
         self, actor: SecurityContext, role: str, *, member_type: str, member: str
     ) -> None:
         name = _name(role)
-        async with metadata_db().transaction(actor) as connection:
+        # The users who lose the role, directly or through the hierarchy, have
+        # their open sessions re-read their roles once the change commits.
+        async with (
+            role_change(actor) as roles_changed,
+            metadata_db().transaction(actor) as connection,
+        ):
             if member_type == "user":
                 if name == _PROTECTED:
                     raise PermissionError("ACCOUNTADMIN membership cannot be revoked here")
+                await roles_changed.affect([member.strip()])
                 if not await LakeSpaceUserRepository(connection, actor).revoke_role(
                     member.strip(), name
                 ):
@@ -316,6 +329,7 @@ class LakeSpaceRoleAdmin:
             child = _name(member)
             if _PROTECTED in {name, child}:
                 raise PermissionError("ACCOUNTADMIN hierarchy is immutable")
+            await roles_changed.affect(await users_reaching(connection, actor, name))
             if not await LakeSpacePolicyRepository(connection, actor).revoke_role(child, name):
                 raise RoleAdminError(f"Role '{name}' does not inherit role '{child}'")
 

@@ -295,8 +295,11 @@ async def test_the_revision_reverts_and_reapplies(store):
     migrator = store.environment.role_config("lakespace_meta_migrator")
     version = len(load_migrations())
     await store.admin("UPDATE lakespace_meta.deployment_state SET maintenance=true")
-    result = await revert(migrator, version=version)
-    assert result.schema_version == version - 1
+    # Later revisions are reverted first; 0133 is the last one reverted.
+    for later in range(version, 133, -1):
+        assert (await revert(migrator, version=later)).schema_version == later - 1
+    result = await revert(migrator, version=133)
+    assert result.schema_version == 132
     [row] = await store.admin("SELECT to_regclass(%s) IS NULL AS gone", (TABLE,))
     assert row["gone"]
     result = await migrate(migrator, app_version="d" * 40)

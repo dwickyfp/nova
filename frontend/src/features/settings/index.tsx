@@ -1,4 +1,4 @@
-import { NEW_PASSWORD_RULE, validNewPassword } from "@/lib/new-password";
+import { NEW_PASSWORD_RULE, PASSWORD_HISTORY_NOTE, validNewPassword } from "@/lib/new-password";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -245,6 +245,7 @@ function ChangePasswordDialog({
                 </li>
               ))}
             </ul>
+            <p className="type-caption text-muted-foreground">{PASSWORD_HISTORY_NOTE}</p>
             {error ? (
               <p role="alert" className="type-caption text-status-danger">
                 {error}

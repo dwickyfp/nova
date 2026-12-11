@@ -142,6 +142,7 @@ jobs:
               tests/integration/test_metadata_query_autopilot.py
               tests/integration/test_metadata_retained_legacy.py
               tests/integration/test_metadata_retire_routine_load.py
+              tests/integration/test_metadata_session_role_changes.py
               tests/integration/test_metadata_task_failure_notifications.py
               tests/integration/test_metadata_viz.py
               tests/integration/test_metadata_viz_widget_count.py
@@ -168,6 +169,7 @@ jobs:
               tests/integration/test_metadata_model_aliases.py
               tests/integration/test_metadata_lakespace_users.py
               tests/integration/test_metadata_operations_monitoring.py
+              tests/integration/test_metadata_password_history.py
               tests/integration/test_metadata_policy_data_policies.py
               tests/integration/test_metadata_policy_engine_login.py
               tests/integration/test_metadata_policy_grant_login.py

@@ -16,6 +16,7 @@ from fakeredis.aioredis import FakeRedis
 from app.core import metadata_scope
 from app.core.metadata_db import MetadataIntegrityViolation, MetadataPermissionDenied
 from app.core.redis import session_store
+from app.modules.auth import session_roles
 from app.modules.auth.user_store import LakeSpaceUserRepository
 from app.modules.users import lakespace_users
 from app.modules.users.lakespace_users import LakeSpaceUserAdmin, UserAdminError
@@ -38,6 +39,8 @@ async def admin(store, monkeypatch):  # noqa: F811
     monkeypatch.setattr(lakespace_users, "metadata_db", lambda: web)
     # Creating a user joins or opens a metadata transaction on the same store.
     monkeypatch.setattr(metadata_scope, "metadata_db", lambda: web)
+    # A revoked role is published to the user's open sessions, read on the same store.
+    monkeypatch.setattr(session_roles, "metadata_db", lambda: web)
 
     async def no_logins(self):
         return {"ana": "2026-12-06 09:00:00+00:00"}
@@ -111,7 +114,9 @@ async def test_reset_and_drop(admin, store) -> None:  # noqa: F811
     async with store.transaction(ADMIN) as connection:
         repo = LakeSpaceUserRepository(connection, ADMIN)
         user = await repo.user("ana")
-        await repo.set_password("ana", PASSWORD, expected_revision=int(user["revision"]),
+        # Not the creation password: a password may not repeat one of the last three.
+        await repo.set_password("ana", "another passphrase 9",
+                                expected_revision=int(user["revision"]),
                                 must_change_password=False)
     session = await session_store.create(
         "ana", "", ["analyst"], default_role="analyst", active_role="analyst"

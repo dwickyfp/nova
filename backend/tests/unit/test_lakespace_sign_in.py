@@ -72,6 +72,9 @@ class Sessions:
     async def credential_epoch(self, username):
         return "current"
 
+    async def role_epoch(self, username):
+        return "roles-seen"
+
     async def create(
         self,
         username,
@@ -81,8 +84,11 @@ class Sessions:
         default_role=None,
         active_role=None,
         credential_epoch=None,
+        role_epoch=None,
     ):
         assert credential_epoch == "current"
+        # Read before the store, so a role change during sign-in is noticed.
+        assert role_epoch == "roles-seen"
         self.created.append({"username": username, "roles": roles,
                              "default_role": default_role, "active_role": active_role})
         self.stored_passwords.append(encrypted)
@@ -106,7 +112,7 @@ def gateway(monkeypatch) -> Gateway:
 @pytest.fixture
 def sessions(monkeypatch) -> Sessions:
     store = Sessions()
-    for name in ("create", "delete", "set_active_role", "credential_epoch"):
+    for name in ("create", "delete", "set_active_role", "credential_epoch", "role_epoch"):
         monkeypatch.setattr(service_module.session_store, name, getattr(store, name),
                             raising=False)
     # Sign-in never encrypts a password for a session: there is none to keep.

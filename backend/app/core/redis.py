@@ -1,7 +1,7 @@
 """Redis-backed session store. Stores encrypted DB passwords per session."""
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
@@ -46,6 +46,48 @@ redis.call('HSET', KEYS[1], 'active_role', ARGV[1])
 redis.call('EXPIRE', KEYS[1], ARGV[2])
 return redis.call('HGET', KEYS[1], 'security_context_version')
 """
+
+#: Per user: which change to the user's roles every open session must have
+#: taken (``role_epoch`` in the session). ``pending:<token>`` while a change is
+#: being committed. See ``app.modules.auth.session_roles``.
+ROLE_EPOCH_PREFIX = "lakespace:role_epoch:"
+
+# One session takes the user's roles as the user store holds them. The active
+# role stays only while it is still granted; otherwise the session has none and
+# must choose one again (its worksheet state belonged to that role). Any change,
+# including a new role epoch, advances the security context version, so
+# caches, data tokens and delegated work bound to the earlier version stop.
+_APPLY_ROLES = """
+if redis.call('HGET', KEYS[1], 'username') ~= ARGV[1] then return {-1, ''} end
+local revision = redis.call('HGET', KEYS[1], 'security_context_version') or '1'
+if not string.match(revision, '^[1-9]%d*$') then return {-3, ''} end
+local active = redis.call('HGET', KEYS[1], 'active_role') or ''
+local held = false
+for role in string.gmatch(ARGV[2], '[^,]+') do
+    if role == active then held = true end
+end
+local roles = redis.call('HGET', KEYS[1], 'assigned_roles')
+if not roles or roles == '' then roles = redis.call('HGET', KEYS[1], 'roles') or '' end
+local changed = roles ~= ARGV[2]
+    or (redis.call('HGET', KEYS[1], 'default_role') or '') ~= ARGV[3]
+    or (redis.call('HGET', KEYS[1], 'role_epoch') or '0') ~= ARGV[4]
+    or (active ~= '' and not held)
+if active ~= '' and not held then
+    active = ''
+    redis.call('DEL', KEYS[2])
+end
+redis.call('HSET', KEYS[1], 'roles', ARGV[2], 'assigned_roles', ARGV[2],
+           'default_role', ARGV[3], 'active_role', active, 'role_epoch', ARGV[4])
+if changed then
+    if tonumber(revision) >= 9007199254740991 then return {-3, ''} end
+    revision = redis.call('HINCRBY', KEYS[1], 'security_context_version', 1)
+end
+return {tonumber(revision), active}
+"""
+
+
+def _text(value: Any) -> str | None:
+    return value.decode() if isinstance(value, bytes) else value
 
 
 class SessionStore:
@@ -95,6 +137,77 @@ class SessionStore:
         if not result:
             raise RuntimeError("A newer password reset has started")
 
+    async def role_epoch(self, username: str) -> str:
+        """The change to ``username``'s roles open sessions must have taken."""
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        value = await self._redis.get(f"{ROLE_EPOCH_PREFIX}{username}")
+        return value.decode() if isinstance(value, bytes) else value or "0"
+
+    async def begin_role_change(self, usernames: Iterable[str], token: str | None = None) -> str:
+        """Mark a change to these users' roles before it commits.
+
+        Until ``finish_role_change``, their sessions are unconfirmed: ``get``
+        reports no active role, and a request re-reads the store.
+        """
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        token = token or uuid.uuid4().hex
+        names = sorted(set(usernames))
+        if names:
+            await self._redis.mset({f"{ROLE_EPOCH_PREFIX}{name}": f"pending:{token}"
+                                    for name in names})
+        return token
+
+    async def finish_role_change(self, username: str, token: str) -> bool:
+        """The change committed (or rolled back): sessions may confirm again.
+
+        A newer change that began meanwhile keeps its own mark.
+        """
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        return bool(await self._redis.eval(
+            "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end "
+            "redis.call('SET',KEYS[1],ARGV[2]); return 1",
+            1, f"{ROLE_EPOCH_PREFIX}{username}", f"pending:{token}", token,
+        ))
+
+    async def apply_roles(
+        self, session_id: str, username: str, *, roles: list[str], default_role: str,
+        epoch: str,
+    ) -> tuple[int, str | None] | None:
+        """Give one session the user's stored roles, as of role epoch ``epoch``.
+
+        ``epoch`` is the value read *before* the roles were read, so a change
+        that began in between leaves the session unconfirmed. Returns the
+        session's security context version and active role (``None`` when the
+        active role is no longer granted), or ``None`` without that session.
+        """
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        version, active = await self._redis.eval(
+            _APPLY_ROLES, 2, f"{SESSION_PREFIX}{session_id}",
+            f"{WORKSHEET_SESSION_PREFIX}{session_id}",
+            username, ",".join(roles), default_role, epoch,
+        )
+        if int(version) == -1:
+            return None
+        if int(version) < 1:
+            raise ValueError("Session security revision is invalid")
+        text = active.decode() if isinstance(active, bytes) else str(active or "")
+        return int(version), text or None
+
+    async def sessions_of(self, username: str) -> list[str]:
+        """The IDs of ``username``'s open sessions."""
+        if self._redis is None:
+            raise RuntimeError("Session store is unavailable")
+        found = []
+        async for key in self._redis.scan_iter(match=f"{SESSION_PREFIX}*", count=128):
+            name = key.decode() if isinstance(key, bytes) else str(key)
+            if await self._redis.hget(name, "username") == username:
+                found.append(name[len(SESSION_PREFIX):])
+        return found
+
     async def create(
         self,
         username: str,
@@ -104,6 +217,7 @@ class SessionStore:
         default_role: str | None = None,
         active_role: str | None = None,
         credential_epoch: str | None = None,
+        role_epoch: str | None = None,
     ) -> str:
         """Create a new session. Returns session_id (UUID)."""
         if not self._redis:
@@ -128,6 +242,9 @@ class SessionStore:
             "active_role": active_role or "",
             "security_context_version": "1",
             "credential_epoch": credential_epoch or "0",
+            # The role epoch read before the roles were: a change that began
+            # since then leaves this session unconfirmed until it re-reads.
+            "role_epoch": role_epoch or "0",
             "device_label": console_device.get(),
             # Shown as "signed in 2 h ago" on the phone Menu (frame P12).
             "signed_in_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -152,10 +269,22 @@ class SessionStore:
             else value
             for key, value in raw.items()
         }
-        if not data.get("username") or (
-            data.get("credential_epoch", "0") != await self.credential_epoch(data["username"])
-        ):
+        if not data.get("username"):
             return None
+        credential, roles_epoch = await self._redis.mget(
+            f"lakespace:session_epoch:{data['username']}",
+            f"{ROLE_EPOCH_PREFIX}{data['username']}",
+        )
+        if data.get("credential_epoch", "0") != (_text(credential) or "0"):
+            return None
+        current = _text(roles_epoch) or "0"
+        # A session that has not taken the latest change to the user's roles
+        # has no active role until it re-reads them (fail closed).
+        data["roles_confirmed"] = (
+            not current.startswith("pending:") and data.get("role_epoch", "0") == current
+        )
+        if not data["roles_confirmed"]:
+            data["active_role"] = ""
         roles_value = data.get("assigned_roles") or data.get("roles", "")
         data["roles"] = roles_value.split(",") if roles_value else []
         data["assigned_roles"] = list(data["roles"])

@@ -418,6 +418,35 @@ findings. In particular:
   the panel does not yet read the state endpoint on reconnect, a decision
   sent in the few milliseconds before the request is committed answers 404
   on another process, and no multi-replica or live AI acceptance was run.
+- User store follow-ups (12 December 2026, metadata 0134,
+  [USER_STORE.md](../native-engine/USER_STORE.md)): implemented and active.
+  Password history: a new password may not be one of the user's last three
+  (creation, administrative set/reset, own change and the forced change at
+  sign-in); only Argon2id verifiers are kept, at most three, in
+  `lakespace_user_password_history` (forced RLS, no login privilege, read
+  through `user_password_history` by the web login for the user or an
+  administrator); the comparison always verifies three entries and refuses
+  with one generic answer; the write is revision CAS. Profile and the forced
+  change show the rule, and /docs describe it. Revoked roles: revoking a role
+  from a user, removing a role member (user or role) and dropping a role that
+  others inherit fence the affected users' role epoch before commit and,
+  after it, advance the security context version of each open web session; a
+  session whose active role was revoked has none and chooses again, others
+  continue; a session that missed the publication reports no active role
+  and re-reads the store as the user at its next request. Notebook/task data
+  tokens stop at their next command. Tested: unit (`test_password_history.py`,
+  `test_session_role_changes.py`, `test_lakespace_sign_in.py`) and real PG17
+  on a disposable fixture (`test_metadata_password_history.py`: retention,
+  refusals, rehash, concurrent CAS, store-side refusal, function
+  authorization, no table privilege for any login, no verifier in audit,
+  revert/reapply; `test_metadata_session_role_changes.py`: user revoke,
+  member revoke, hierarchy revoke, drop of an inherited role, lost
+  publication, sign-in racing the change). Still open: a MySQL proxy
+  connection signed in with a password keeps its pinned role until it
+  reconnects (the gateway checks the grant per session, not per statement:
+  engine work); dropping or locking a user does not end their open web
+  sessions; a statement or delegated scheduled run already in flight
+  finishes; no live browser or multi-replica acceptance was run.
 - Earlier live AI/MCP/Studio timeouts, a stalled run and one creation failure
   after commit remain recorded. New passing attempts do not erase them.
 - Workspace CAS, notebook package identity, Task orphan reconciliation,

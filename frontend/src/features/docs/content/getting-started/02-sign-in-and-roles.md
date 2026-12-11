@@ -43,7 +43,8 @@ LakeSpace asks for a new password in two cases:
   Fill in **New password** and **Confirm password** and click
   **Set password**. After this, the factory password no longer works.
 
-Use 12 to 1024 characters, including a number. Both fields must match.
+Use 12 to 1024 characters, including a number. Both fields must match. You
+can't reuse any of your last three passwords.
 
 ## Switch your role
 
@@ -57,6 +58,14 @@ time.
 
 LakeSpace reloads the page under the new role. The role name under your username
 shows which role is active.
+
+### If an administrator takes your role away
+
+If an administrator removes the role you are working under, LakeSpace stops
+using it at your next action. Queries, notebooks and LakeStudio need a role
+again: choose one of your remaining roles under **Switch role**. A query that
+was already running finishes. If you were working under another role, you
+keep working without interruption.
 
 ### Switch your role from SQL
 
@@ -89,6 +98,7 @@ whole session, including later worksheets.
 | Message | What it means |
 | --- | --- |
 | *Role is not granted to this user* | You do not have that role, or it was given to you after you signed in. Sign out and sign in again to pick up new roles. |
+| *Choose a password that is not one of the last three for this account* | The new password is one you used recently. Choose a different one. |
 | *Exactly one named role must be active* | `SET ROLE ALL` and `SET ROLE NONE` are not allowed. LakeSpace always works under exactly one role. |
 | *Invalid username or password* | The username or password is wrong. Ask your administrator to reset your password. |
 | *Sign-in is unavailable because the data engine is not responding* | Your password was not checked, so it may be right. Wait a moment and sign in again. If it keeps happening, tell your administrator. |
