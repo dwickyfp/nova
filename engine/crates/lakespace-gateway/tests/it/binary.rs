@@ -3991,6 +3991,7 @@ mod iceberg_stack {
         let sch = format!("{made}_s");
         let (sa, sv) = (format!("lake.{sch}.a"), format!("{m}_sv"));
         let rv = format!("{m}_rv");
+        let keyed = format!("{m}_keyed");
         let (v, v2, w, vt, r) = (
             format!("{m}_v"),
             format!("{m}_v2"),
@@ -4034,7 +4035,8 @@ mod iceberg_stack {
                 {"name": "accountadmin", "grants": [{"table": t}]},
                 {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
                                                {"table": v2}, {"table": w}, {"table": r},
-                                               {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv}],
+                                               {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv},
+                                               {"table": keyed}],
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "create", "on": "lake"},
                                 {"privilege": "create", "on": format!("lake.{sch}")},
@@ -4049,7 +4051,9 @@ mod iceberg_stack {
                                 {"privilege": "ownership", "on": v2},
                                 {"privilege": "ownership", "on": w},
                                 {"privilege": "ownership", "on": vt},
-                                {"privilege": "ownership", "on": r}]},
+                                {"privilege": "ownership", "on": r},
+                                {"privilege": "ownership", "on": keyed},
+                                {"privilege": "insert", "on": keyed}]},
                 // Views read with the reader's rights: analyst reads vt through
                 // its filter and mask on r; viewonly holds vt but not r.
                 {"name": "viewonly", "grants": [{"table": vt}]},
@@ -4905,6 +4909,7 @@ mod iceberg_stack {
         let history = format!("{dst}_history");
         let restored = format!("{history}_restored");
         let published = format!("{src}_published");
+        let (balances, delta) = (format!("{dst}_balances"), format!("{dst}_delta"));
 
         let dir = dir();
         let read = stack.catalog_config(PLANNER);
@@ -4938,7 +4943,8 @@ mod iceberg_stack {
                  "privileges": [{"privilege": "update", "on": dst},
                                 {"kind": "dynamic_table", "privilege": "select", "on": published}]},
                 {"name": "reader", "grants": [{"table": dst}]},
-                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}, {"table": published}],
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}, {"table": published},
+                                               {"table": balances}, {"table": delta}],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst},
                                 {"privilege": "create", "on": format!("lake.{WRITE_NS}")},
@@ -4946,6 +4952,12 @@ mod iceberg_stack {
                                 {"privilege": "ownership", "on": feed},
                                 {"privilege": "ownership", "on": history},
                                 {"privilege": "insert", "on": history},
+                                {"privilege": "ownership", "on": balances},
+                                {"privilege": "insert", "on": balances},
+                                {"privilege": "update", "on": balances},
+                                {"privilege": "delete", "on": balances},
+                                {"privilege": "ownership", "on": delta},
+                                {"privilege": "insert", "on": delta},
                                 {"privilege": "create dynamic table", "on": format!("lake.{WRITE_NS}")},
                                 {"kind": "dynamic_table", "privilege": "ownership", "on": published},
                                 {"kind": "dynamic_table", "privilege": "select", "on": published},
@@ -5337,8 +5349,7 @@ mod iceberg_stack {
             .unwrap();
 
         verify_restored_query_history(&mut cy, &stack, &c, &src, &history, &restored).await;
-        conditional_merge_clauses(&mut cy, &format!("{dst}_balances"), &format!("{dst}_delta"))
-            .await;
+        conditional_merge_clauses(&mut cy, &balances, &delta).await;
 
         child.kill().ok();
         child.wait().ok();
