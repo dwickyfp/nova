@@ -5,7 +5,7 @@
 
 use crate::support;
 
-use lakespace_sql::ast::Statement;
+use lakespace_sql::ast::{Scope, Show, Statement};
 use lakespace_sql::features::Phase;
 use lakespace_sql::{
     ErrorCode, LakeSpaceError, ParsedStatement, Position, ValidationContext, parse, validate,
@@ -1056,6 +1056,34 @@ fn nsql_parse_002_lossy_cases_are_intercepted() {
         "create or alter table t (a int)",
         ErrorCode::FeatureUnsupported,
     );
+}
+
+/// QA D15: as in Snowflake, a bare name after `IN` names a schema.
+#[test]
+fn show_in_a_bare_name_means_in_schema() {
+    for sql in [
+        "show tables in lake.sales",
+        "show tables like 'o%' in sales limit 5",
+        "show views in \"lake\".\"sales\"",
+    ] {
+        let Statement::Show(show) = &ok(sql)[0].statement else {
+            panic!("{sql} is not a SHOW");
+        };
+        assert!(matches!(show.scope, Some(Scope::Schema(_))), "{sql}");
+    }
+    assert_eq!(
+        ok("show tables in lake.sales")[0].statement.to_string(),
+        ok("show tables in schema lake.sales")[0]
+            .statement
+            .to_string()
+    );
+    assert!(matches!(
+        ok("show tables in account")[0].statement,
+        Statement::Show(Show {
+            scope: Some(Scope::Account),
+            ..
+        })
+    ));
 }
 
 /// NSQL-PARSE-003: the display of a parsed statement parses back to the

@@ -157,6 +157,7 @@ AS SELECT order_id, amount FROM orders;
 ```sql
 SHOW SCHEMAS IN DATABASE lake;
 SHOW TABLES;
+SHOW TABLES IN lake.sql_demo;
 SHOW TABLES LIKE 'order%';
 SHOW COLUMNS IN TABLE orders;
 ```

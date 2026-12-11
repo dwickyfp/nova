@@ -1413,6 +1413,25 @@ fn parse_scope(p: &mut Parser) -> Result<Scope> {
     })
 }
 
+/// The scope of a `SHOW`: a scope keyword, or as in Snowflake a bare name,
+/// which names a schema (`SHOW TABLES IN lake.sales`).
+fn parse_show_scope(p: &mut Parser) -> Result<Scope> {
+    const KEYWORDS: [&str; 7] = [
+        "ACCOUNT", "SESSION", "DATABASE", "SCHEMA", "TABLE", "ROLE", "USER",
+    ];
+    let tok = p.peek_token();
+    let bare = match &tok.token {
+        Token::Word(w) => {
+            w.quote_style.is_some() || !KEYWORDS.contains(&w.value.to_uppercase().as_str())
+        }
+        _ => false,
+    };
+    if bare && !peek_is(p, "LIMIT") {
+        return Ok(Scope::Schema(parse_object_name(p)?));
+    }
+    parse_scope(p)
+}
+
 fn parse_show(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
     p.next_token();
     let tok = p.peek_token();
@@ -1463,7 +1482,7 @@ fn parse_show(p: &mut Parser, ctx: &mut Ctx) -> Result<Statement> {
         );
     }
     let scope = if eat(p, "IN") {
-        Some(parse_scope(p)?)
+        Some(parse_show_scope(p)?)
     } else {
         None
     };
