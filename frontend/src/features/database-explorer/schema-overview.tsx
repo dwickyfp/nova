@@ -195,7 +195,7 @@ export function SchemaOverview({
                   </div>
                 ))
               ) : (
-                <Quiet>Nothing in this schema runs on its own.</Quiet>
+                <Quiet>No pipes or streams in this schema.</Quiet>
               )}
             </InsightCard>
             <InsightCard title='Recent changes' link={{ label: 'View all', to: '/monitoring/audit' }}>

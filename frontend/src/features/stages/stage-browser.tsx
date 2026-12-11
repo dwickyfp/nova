@@ -404,7 +404,7 @@ export function StageBrowser({ stage, onBack, onDelete }: StageBrowserProps) {
                   : `Upload a file to query it as SELECT * FROM @${stage.name}.your_file.csv`
               }
               action={
-                <Button size='sm' onClick={openUpload}>
+                <Button variant='outline' size='sm' onClick={openUpload}>
                   <Upload />
                   Upload
                 </Button>

@@ -541,7 +541,6 @@ export function WorkspacesPage() {
   const swipeStartRef = useRef<number | null>(null);
   const [rowLimit, setRowLimit] = useRowLimit();
   const [resultsTab, setResultsTab] = groups.field(group, "resultsTab");
-  const [isResizingResults, setIsResizingResults] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"file" | "all">("file");
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
   // Closed entirely (02h), remembered for this viewer; the File menu opens it again.
@@ -1411,7 +1410,6 @@ export function WorkspacesPage() {
     };
     const onMouseUp = () => {
       dragRef.current = null;
-      setIsResizingResults(false);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
     };
@@ -2802,7 +2800,6 @@ export function WorkspacesPage() {
       startY: event.clientY,
       startHeight: visibleResultsHeight,
     };
-    setIsResizingResults(true);
     document.body.style.cursor = "row-resize";
     document.body.style.userSelect = "none";
   }
@@ -3602,9 +3599,8 @@ export function WorkspacesPage() {
                       medium ? "min-h-0 flex-1 pt-4" : "shrink-0",
                       // A past version (02g) is read only and has no run: the diff takes the height.
                       viewingPast && "hidden",
-                      isResizingResults
-                        ? "transition-none"
-                        : "transition-[height] duration-200 ease-in-out",
+                      // No height animation: the frames draw panels static and the
+                      // owner reads a sliding panel as decoration (audit 2026-12-12).
                     )}
                   >
                     {medium ? (
@@ -4988,7 +4984,7 @@ function TreeChevron({ open }: { open: boolean }) {
     <ChevronRight
       aria-hidden
       className={cn(
-        "size-3 shrink-0 text-muted-foreground transition-transform duration-200",
+        "size-3 shrink-0 text-muted-foreground",
         open && "rotate-90",
       )}
     />

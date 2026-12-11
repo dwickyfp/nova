@@ -347,6 +347,19 @@ export function StageFilesPanel({
                 <ToolbarSpacer />
                 <nav aria-label='Folder' className='flex items-center gap-1 type-caption text-muted-foreground'>
                   {currentPath.length ? (
+                    <button
+                      type='button'
+                      aria-label={`Back to the top of @${stageName}`}
+                      className='hover:text-foreground'
+                      onClick={() => {
+                        setCurrentPath([])
+                        setActiveName(null)
+                      }}
+                    >
+                      /
+                    </button>
+                  ) : null}
+                  {currentPath.length ? (
                     currentPath.map((segment, index) => (
                       <Fragment key={index}>
                         <button

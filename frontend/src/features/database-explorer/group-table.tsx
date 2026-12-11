@@ -54,7 +54,7 @@ export function GroupPager({
       </span>
       <span className='type-caption text-muted-foreground'>Rows per page</span>
       <Select value={pageSize} onValueChange={(value) => onPageSize(value as PageSize)}>
-        <SelectTrigger size='sm' aria-label='Rows per page' className='h-[26px] w-[64px]'>
+        <SelectTrigger size='sm' aria-label='Rows per page' className='w-[60px]'>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

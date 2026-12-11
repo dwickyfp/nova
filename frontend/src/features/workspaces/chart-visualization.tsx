@@ -584,7 +584,9 @@ export const ChartVisualization = memo(function ChartVisualization({
             name={series.label}
             fill={series.color}
             stackId={stacked ? "stack" : undefined}
-            maxBarSize={stacked ? 30 : 14}
+            // 14 px is the frame's grouped bar (two series side by side). A lone
+            // series takes the stacked width so few categories do not read as needles.
+            maxBarSize={stacked || model.series.length === 1 ? 30 : 14}
             radius={horizontal ? [0, 3, 3, 0] : [3, 3, 0, 0]}
           >
             {labels(series.key)}

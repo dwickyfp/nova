@@ -364,7 +364,7 @@ export default function TaskList() {
           <div className="relative w-full sm:w-[220px]">
             <Search
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute top-1/2 left-2 size-[13px] -translate-y-1/2 text-muted-foreground"
             />
             <Input
               type="search"
@@ -375,7 +375,7 @@ export default function TaskList() {
               }}
               placeholder="Search tasks"
               aria-label="Search tasks"
-              className="ps-8"
+              className="h-[26px] ps-[27px]"
             />
           </div>
           <Tabs

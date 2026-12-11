@@ -280,7 +280,7 @@ export default function FunctionsPage() {
             title='No user-defined functions yet'
             description='Create a SQL function, then call it from any query your role can run.'
             action={
-              <Button size='sm' onClick={() => setCreateOpen(true)}>
+              <Button variant='outline' size='sm' onClick={() => setCreateOpen(true)}>
                 <Plus />
                 New function
               </Button>

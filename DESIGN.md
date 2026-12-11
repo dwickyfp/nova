@@ -280,6 +280,12 @@ salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
 | Tempat | Desain | Frontend | Alasan |
 |---|---|---|---|
 | Field di kartu Sign in (frame 00) | 28 | 32 | Sama tinggi dengan tombol Sign in 32 di bawahnya; field lebih pendek dari tombolnya terlihat tidak sejajar |
+| Tombol Reload di header Connections (frame 05) | Tidak digambar | Icon button 26 (bukan 22) | Berdiri di samping tombol New connection 26; ikon 22 di sebelahnya terlihat turun dan tidak sejajar |
+| Aksi empty state Connections, Stages, Functions dan stage kosong | Satu aksi (pola empty state) | Secondary, bukan Primary | Header sudah memegang satu-satunya tombol Primary di view itu (RULES §4); dua tombol biru dengan label sama terasa hasil generator |
+| Panel results Workspaces dan drawer run history Tasks (02, 09b) | Statis | Tanpa animasi tinggi 200 ms | Sama dengan sidebar: panel yang meluncur terbaca sebagai dekorasi, frame menggambarnya statis |
+| Chevron pohon Workspaces dan Database Explorer | Statis | Tanpa animasi rotasi 200 ms | Sama dengan chevron sidebar |
+| Grafik kolom/bar satu seri di Results chart (02h) | Lebar bar 14 | Maksimal 30 bila hanya satu seri | 14 adalah lebar bar berkelompok (dua seri); satu seri dengan sedikit kategori tampil seperti jarum |
+| Kartu Storage and writes (04) tanpa tulisan | Selalu grafik batang | Teks "No rows written in the last 30 days." | Tiga puluh batang 2 px tampil seperti garis putus-putus, bukan "tidak ada tulisan" |
 | LakeStudio · tombol New chat di sidebar (SPEC "LakeStudio · Studio sidebar") | 30, radius 8, padding 8 | 26, radius 7, padding 7 + border 1 | Sama tinggi dengan item nav 26 di bawahnya; ikon dan label sekarang satu kolom dengan News, Dashboards dan seterusnya |
 | LakeStudio · baris Role di menu akun (L11) | 32 | 28 | Sama dengan Appearance, Memory dan Sign out di menu yang sama (menu item 28) |
 | Dashboards · bintang favorit di kartu dan header (D1, D2) | 24, radius 6 | 22, radius 8 | Sama tinggi dan sudut dengan tombol ikon ghost 22 (⋯, Refresh, Comments) yang berdiri di sebelahnya |

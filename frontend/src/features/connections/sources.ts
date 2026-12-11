@@ -50,7 +50,7 @@ export const SOURCES: SourceDescriptor[] = [
   {
     type: 'starrocks',
     label: 'StarRocks',
-    summary: 'Another StarRocks cluster, read through its FE query port.',
+    summary: 'Another StarRocks cluster, read as an external catalog.',
     fields: [
       { key: 'host', label: 'FE host', placeholder: 'starrocks-fe.internal', required: true },
       { key: 'port', label: 'Query port', placeholder: '9030', required: false, numeric: true },

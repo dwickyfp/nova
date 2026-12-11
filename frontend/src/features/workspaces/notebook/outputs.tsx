@@ -220,7 +220,7 @@ function ErrorOutput({ output }: { output: Extract<CellOutput, { type: "error" }
             aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
           >
-            <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+            <ChevronRight className={cn("size-3.5", open && "rotate-90")} />
             Traceback
           </button>
           {open ? (

@@ -303,7 +303,7 @@ function StageManager({ securityEpoch, canChoosePrefix }: {
             title='No stages yet'
             description='A stage is a named folder bound to a database and schema. Create one to upload and query files.'
             action={
-              <Button size='sm' onClick={openCreate}>
+              <Button variant='outline' size='sm' onClick={openCreate}>
                 <Plus />
                 Create stage
               </Button>
