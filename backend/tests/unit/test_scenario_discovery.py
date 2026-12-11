@@ -47,7 +47,7 @@ async def client():
     app = FastAPI()
     app.include_router(engine_router.router, prefix="/intelligence")
     app.dependency_overrides[get_current_user] = lambda: USER
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://nova") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://lakespace") as client:
         yield client
 
 

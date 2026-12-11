@@ -77,7 +77,10 @@ PRESERVED_CASES = [
     # A DESCRIBE target that is already engine-shaped, or has no placeholder.
     ("DESCRIBE db.t", "DESCRIBE db.t"),
     ("DESCRIBE t", "DESCRIBE t"),
-    ("DESC NOVA_ANALYTICS.channel_performance", "DESC NOVA_ANALYTICS.channel_performance"),
+    (
+        "DESC LAKESPACE_ANALYTICS.channel_performance",
+        "DESC LAKESPACE_ANALYTICS.channel_performance",
+    ),
     # A DESCRIBE of a stage reference: the mask wins, as in the FROM case.
     ("DESCRIBE @stage1.data.default.csv", "DESCRIBE @stage1.data.default.csv"),
     # A `.default.` inside a string literal after DESCRIBE is user data.
@@ -129,18 +132,18 @@ COLLAPSED_CASES = [
     # table-reference anchor above does not reach it. Without this anchor the
     # statement reached StarRocks with the placeholder and failed with a syntax
     # error at the first dot (the assistant's ``DESCRIBE
-    # NOVA_ANALYTICS.default.channel_performance`` regression).
+    # LAKESPACE_ANALYTICS.default.channel_performance`` regression).
     (
-        "DESCRIBE NOVA_ANALYTICS.default.channel_performance",
-        "DESCRIBE NOVA_ANALYTICS.channel_performance",
+        "DESCRIBE LAKESPACE_ANALYTICS.default.channel_performance",
+        "DESCRIBE LAKESPACE_ANALYTICS.channel_performance",
     ),
     ("DESC mydb.default.orders", "DESC mydb.orders"),
-    ("describe nova_analytics.default.t", "describe nova_analytics.t"),
+    ("describe lakespace_analytics.default.t", "describe lakespace_analytics.t"),
     # A catalogue-qualified target keeps its catalogue; only the placeholder
     # `db.default.table` span is collapsed.
     (
-        "DESCRIBE default_catalog.NOVA_ANALYTICS.default.channel_performance",
-        "DESCRIBE default_catalog.NOVA_ANALYTICS.channel_performance",
+        "DESCRIBE default_catalog.LAKESPACE_ANALYTICS.default.channel_performance",
+        "DESCRIBE default_catalog.LAKESPACE_ANALYTICS.channel_performance",
     ),
     ("DESC `mydb`.default.`orders`", "DESC `mydb`.`orders`"),
     # A DESCRIBE later in a multi-statement script is rewritten too.

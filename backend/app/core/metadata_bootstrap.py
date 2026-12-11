@@ -285,6 +285,37 @@ async def _rename_legacy_roles(
     return tuple(legacy[name] for name in sorted(found))
 
 
+#: The marker prefix a deployment bootstrapped before rebrand R8f2 carries; read only.
+LEGACY_MARKER_PREFIX = "nova-control-bootstrap:v1:"  # rebrand-r8: keep, rebrand-r8b: keep
+
+
+async def _adopt_legacy_marker(
+    conn: psycopg.AsyncConnection[dict[str, Any]], database_marker: str | None, marker: str,
+) -> str | None:
+    """Give a deployment bootstrapped before rebrand R8f2 the current marker.
+
+    Only when the database carries this deployment's earlier marker; the roles
+    that carry the same earlier marker, under their current or legacy names,
+    take the current one with it. Anything else is left for the checks below.
+    """
+    legacy = LEGACY_MARKER_PREFIX + marker.rsplit(":", 1)[1]
+    if database_marker != legacy:
+        return database_marker
+    cursor = await conn.execute(
+        "SELECT rolname FROM pg_roles WHERE rolname=ANY(%s) "
+        "AND shobj_description(oid, 'pg_authid')=%s",
+        ([*ALL_ROLES, *(legacy_role(role) for role in ALL_ROLES)], legacy),
+    )
+    for row in await cursor.fetchall():
+        await conn.execute(sql.SQL("COMMENT ON ROLE {} IS {}").format(
+            sql.Identifier(row["rolname"]), sql.Literal(marker),
+        ))
+    await conn.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(
+        sql.Identifier(metadata_database()), sql.Literal(marker),
+    ))
+    return marker
+
+
 async def bootstrap(
     config: MetadataPoolConfig, credentials: BootstrapCredentials, *, deployment_id: UUID,
 ) -> BootstrapResult:
@@ -296,7 +327,7 @@ async def bootstrap(
         value.get_secret_value() == admin_password for value in credentials.passwords.values()
     ):
         raise BootstrapConfigurationError()
-    marker = f"nova-control-bootstrap:v1:{deployment_id}"
+    marker = f"lakespace-control-bootstrap:v1:{deployment_id}"
     created = False
     added: tuple[str, ...] = ()
     renamed: tuple[str, ...] = ()
@@ -339,6 +370,9 @@ async def bootstrap(
                 database = await cursor.fetchone()
                 if not database:
                     raise MetadataSchemaMismatch()
+                database["marker"] = await _adopt_legacy_marker(
+                    conn, database["marker"], marker,
+                )
                 renamed = await _rename_legacy_roles(conn, database["marker"], marker)
                 cursor = await conn.execute(
                     "SELECT rolname FROM pg_roles WHERE rolname=ANY(%s)", (list(ALL_ROLES),),

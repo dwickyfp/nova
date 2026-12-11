@@ -266,7 +266,8 @@ async def test_long_skill_bodies_publish_only_complete(agents):
     with pytest.raises(MetadataIntegrityViolation):
         async with agents.transaction() as (_, conn):
             await conn.execute(
-                "UPDATE lakespace_meta.config_agent_skills SET body='nova-skill-body:v1:nope:3',"
+                "UPDATE lakespace_meta.config_agent_skills "
+                "SET body='lakespace-skill-body:v1:nope:3',"
                 "metadata_revision=metadata_revision+1 WHERE skill_id=%s", (skill["skill_id"],))
     async with agents.transaction() as (repo, _):
         assert await repo.delete_skill(skill["skill_id"]) is True
@@ -692,7 +693,9 @@ async def test_workload_privileges(agents, workload):
 async def test_unbound_or_mismatched_actors_are_refused(agents):
     agent = await create_agent(agents)
     async with agents.transaction("agent") as (repo, conn):
-        await conn.execute("SELECT set_config('nova.service_identity','lakespace_meta_web',true)")
+        await conn.execute(
+            "SELECT set_config('lakespace.service_identity','lakespace_meta_web',true)"
+        )
         with pytest.raises(MetadataPermissionDenied):
             await repo.get_agent(agent["agent_id"])
         cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_agents")
@@ -940,7 +943,7 @@ async def test_knowledge_consolidation_admits_one_durable_run_for_its_source(
                 )
             with pytest.raises(MetadataPermissionDenied):
                 await task_orchestration_repository.for_actor(SecurityContext(
-                    "another-service", "NOVA_WORKER", principal_type="SERVICE",
+                    "another-service", "LAKESPACE_WORKER", principal_type="SERVICE",
                 )).create_task(definition, actor.principal)
             with pytest.raises(MetadataPermissionDenied):
                 await task_orchestration_repository.create_task(definition, "another-owner")
@@ -1288,34 +1291,35 @@ async def test_platform_mcp_keeps_admin_actor_and_refuses_nonadmin_writes(runtim
     admin = SecurityContext.from_session(session("platform-admin", active="ACCOUNTADMIN"))
     reader = SecurityContext.from_session(session("colleague", active="ANALYST"))
     with acting_as(admin):
-        server = await repo.create_mcp_server(owner_name="__nova__", fields={
+        server = await repo.create_mcp_server(owner_name="__lakespace__", fields={
             "name": "Synthetic arithmetic", "endpoint": "https://mcp.example.test/tools"})
-        tool = await repo.upsert_tool(owner_name="__nova__", fields={
+        tool = await repo.upsert_tool(owner_name="__lakespace__", fields={
             "name": "total", "source": "mcp:" + server["server_id"]})
-        again = await repo.upsert_tool(owner_name="__nova__", fields={
+        again = await repo.upsert_tool(owner_name="__lakespace__", fields={
             "name": "total", "source": "mcp:" + server["server_id"], "description": "Sum"})
         assert tool["tool_id"] == again["tool_id"]
-        changed = await repo.update_mcp_server(server["server_id"], owner_name="__nova__",
+        changed = await repo.update_mcp_server(server["server_id"], owner_name="__lakespace__",
                                               fields={"last_status": "connected"})
         assert changed["last_status"] == "connected"
     with acting_as(reader):
-        assert [row["server_id"] for row in await repo.list_mcp_servers(owner_name="__nova__")] == [
+        builtin = await repo.list_mcp_servers(owner_name="__lakespace__")
+        assert [row["server_id"] for row in builtin] == [
             server["server_id"]
         ]
-        assert [row["tool_id"] for row in await repo.list_tools(owner_name="__nova__")] == [
+        assert [row["tool_id"] for row in await repo.list_tools(owner_name="__lakespace__")] == [
             tool["tool_id"]
         ]
         with pytest.raises(MetadataPermissionDenied):
-            await repo.create_mcp_server(owner_name="__nova__", fields={
+            await repo.create_mcp_server(owner_name="__lakespace__", fields={
                 "name": "Forbidden", "endpoint": "https://mcp.example.test/forbidden"})
         assert (
-            await repo.set_tool_enabled(tool["tool_id"], owner_name="__nova__", enabled=False)
+            await repo.set_tool_enabled(tool["tool_id"], owner_name="__lakespace__", enabled=False)
             is None
         )
-        assert not await repo.delete_mcp_server(server["server_id"], owner_name="__nova__")
+        assert not await repo.delete_mcp_server(server["server_id"], owner_name="__lakespace__")
     with acting_as(admin):
-        assert await repo.delete_mcp_server(server["server_id"], owner_name="__nova__")
-        assert await repo.list_tools(owner_name="__nova__") == []
+        assert await repo.delete_mcp_server(server["server_id"], owner_name="__lakespace__")
+        assert await repo.list_tools(owner_name="__lakespace__") == []
 
 
 async def test_private_agent_hides_retained_role_grants_and_shared_resources(
@@ -1854,8 +1858,8 @@ async def test_artifact_facade_shared_membership_preserves_the_viewer(
     async with agents.transaction(
         workload="maintenance",
         actor=SecurityContext(
-            "nova-artifact-converter",
-            "NOVA_WORKER",
+            "lakespace-artifact-converter",
+            "LAKESPACE_WORKER",
             principal_type="SERVICE",
         ),
     ) as (_, conn):

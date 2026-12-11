@@ -56,7 +56,7 @@ function createTestClient(options?: ConstructorParameters<typeof QueryClient>[0]
 
 const AGENT: Agent = {
   agent_id: "a1",
-  owner_name: "nova",
+  owner_name: "lakespace",
   database_name: "sales",
   schema_name: null,
   name: "Revenue Analyst",
@@ -192,7 +192,7 @@ function mockFetch(
       return new Response(
         JSON.stringify({
           identity: {
-            username: "nova",
+            username: "lakespace",
             roles: [],
             active_role: "ACCOUNTADMIN",
             warehouses: [],
@@ -532,9 +532,9 @@ it("welcomes by first name, notes a role switch and mixes artifacts into Continu
     if (url.endsWith("/studio/artifacts"))
       return Response.json({ artifacts: [{
         artifact_id: "art-1", kind: "slides", title: "Q4 revenue deck", subtitle: null,
-        owner: { principal: "nova", display_name: "LakeSpace" }, revision: 1,
+        owner: { principal: "lakespace", display_name: "LakeSpace" }, revision: 1,
         updated_at: new Date(Date.now() - hour).toISOString(),
-        updated_by: { type: "person", person: { principal: "nova", display_name: "LakeSpace" } },
+        updated_by: { type: "person", person: { principal: "lakespace", display_name: "LakeSpace" } },
         thread_id: null, access: "owner", pending_changes: 0, shared_with: [], general: "restricted", thumbnail: {},
       }] });
     return fallback(input, init);

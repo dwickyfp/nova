@@ -90,7 +90,7 @@ class CatalogTableSummary(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Catalog store records (NOVA_SYSTEM.CATALOG_*)
+# Catalog store records (LAKESPACE_SYSTEM.CATALOG_*)
 # ---------------------------------------------------------------------------
 
 
@@ -122,7 +122,7 @@ class CatalogSummary(BaseModel):
     """A catalog the caller can see, with what the store knows about it.
 
     ``managed`` is true for catalogs created through LakeSpace; ``source`` says who
-    first recorded it (``nova`` or ``engine``, for a catalog made in raw SQL).
+    first recorded it (``lakespace`` or ``engine``, for a catalog made in raw SQL).
     ``status`` is the last sync's outcome. No field can carry a credential.
     """
 
@@ -214,7 +214,7 @@ class ConnectionCreate(BaseModel):
     ``secret_ref`` names a credential in a secret store (``aws://...`` or an
     AWS Secrets Manager ARN). Alternatively ``credentials`` are entered here and
     stored encrypted by LakeSpace, and the connection's reference becomes
-    ``nova://<name>``. Exactly one of the two is given.
+    ``lakespace://<name>``. Exactly one of the two is given.
     """
 
     name: str = Field(..., min_length=1, max_length=256, pattern=_NAME_PATTERN)

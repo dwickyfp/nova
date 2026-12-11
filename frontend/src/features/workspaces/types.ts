@@ -67,7 +67,7 @@ export type QueryResponse = {
   fetch_ms?: number | null;
   /** Of the engine round trip, the wait for a place in the workload pool; absent when not reported. */
   queue_ms?: number | null;
-  nova_execution_id?: string | null;
+  lakespace_execution_id?: string | null;
   engine_query_ids?: string[];
   /** Engine counters for the run (LakeSpace engine only); absent elsewhere. */
   statistics?: QueryStatistics | null;

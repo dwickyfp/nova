@@ -25,8 +25,8 @@ CHECKS = {
     ),
     "skill_document_chunks": (
         "SELECT count(*) AS n FROM lakespace_meta.config_agent_skills s "
-        "WHERE s.body LIKE 'nova-skill-body:v1:%' AND ("
-        "s.body !~ '^nova-skill-body:v1:[0-9a-f-]{36}:[0-9]+$' OR NOT EXISTS ("
+        "WHERE s.body LIKE 'lakespace-skill-body:v1:%' AND ("
+        "s.body !~ '^lakespace-skill-body:v1:[0-9a-f-]{36}:[0-9]+$' OR NOT EXISTS ("
         "SELECT 1 FROM lakespace_meta.config_skill_body_chunks c "
         "WHERE c.skill_id=s.skill_id AND c.owner_name=s.owner_name "
         "AND c.revision=split_part(s.body,':',3) GROUP BY c.skill_id "

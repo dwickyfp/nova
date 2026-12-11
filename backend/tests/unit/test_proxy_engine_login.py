@@ -124,7 +124,7 @@ class Session:
 
 
 class Engine:
-    name = "nova"
+    name = "lakespace"
     signs_in_by_identity = True
 
     def __init__(self) -> None:
@@ -400,7 +400,7 @@ async def test_the_old_role_attribute_is_refused_before_a_password_is_asked(
 ):
     raw, _ = await _raw(proxy, certificate)
     flags = _CLIENT_FLAGS | CLIENT_SSL | CLIENT_CONNECT_ATTRS
-    old = b"nova_role"  # rebrand-r1a: keep
+    old = b"nova_role"  # rebrand-r1a: keep, rebrand-r8a: keep, rebrand-r8: keep
     response = _response(
         "alice", b"\x02" * 32, b"caching_sha2_password", flags=flags, role_attribute=old
     )

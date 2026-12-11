@@ -34,7 +34,7 @@ def plan_of(*metrics: str) -> SemanticPlan:
 
 
 READABLE = [{"semantic_model_id": "retail", "name": "retail_sales"},
-            {"semantic_model_id": "bench", "name": "nova_business_360"}]
+            {"semantic_model_id": "bench", "name": "lakespace_business_360"}]
 
 
 @pytest.mark.parametrize(("metrics", "found", "expected"), [

@@ -54,7 +54,7 @@ ROLE_GRANTS = {
     "carol": ["ANALYST"],
     "task_worker": ["TASK_ROLE"],
     "other_worker": ["TASK_ROLE"],
-    "nova_stream_writer": ["STREAM_WRITER"],
+    "lakespace_stream_writer": ["STREAM_WRITER"],
 }
 USERS = {
     "alice": {"enabled": True, "kind": "user"},
@@ -66,10 +66,10 @@ USERS = {
     "other_worker": {
         "enabled": True, "kind": "service", "purposes": ["task_worker_impersonation"],
     },
-    "nova_stream_writer": {"enabled": True, "kind": "service", "purposes": ["stream_writer"]},
+    "lakespace_stream_writer": {"enabled": True, "kind": "service", "purposes": ["stream_writer"]},
 }
 #: Role -> the users it may act as (``GRANT IMPERSONATE ON USER u TO ROLE r``).
-IMPERSONATION_GRANTS = {"TASK_ROLE": ["alice", "bob", "nova_stream_writer"]}
+IMPERSONATION_GRANTS = {"TASK_ROLE": ["alice", "bob", "lakespace_stream_writer"]}
 ACT = {"sub": "alice", "role": "ANALYST", "task": "task:7"}
 FEATURE_VIEW_ACT = {
     "sub": "alice", "role": "ANALYST",
@@ -172,7 +172,7 @@ def build_vectors() -> dict:
         ("impersonation_replayed", ok_service, "refused", "replayed"),
         ("impersonation_without_act", acting(21, act=None), "refused", "bad_claims"),
         ("act_without_impersonation",
-         acting(22, sub="nova_stream_writer", role="STREAM_WRITER", purpose="stream_writer"),
+         acting(22, sub="lakespace_stream_writer", role="STREAM_WRITER", purpose="stream_writer"),
          "refused", "bad_claims"),
         ("act_on_a_user_assertion", raw(_header(), _claims(act=ACT, jti=_jti(23))),
          "refused", "bad_claims"),
@@ -186,7 +186,7 @@ def build_vectors() -> dict:
         ("impersonation_of_an_unknown_owner", acting(28, act={**ACT, "sub": "mallory"}),
          "refused", "owner_unavailable"),
         ("impersonation_of_a_service",
-         acting(29, act={**ACT, "sub": "nova_stream_writer", "role": "STREAM_WRITER"}),
+         acting(29, act={**ACT, "sub": "lakespace_stream_writer", "role": "STREAM_WRITER"}),
          "refused", "owner_unavailable"),
         ("impersonation_not_granted", acting(30, act={**ACT, "sub": "carol"}),
          "refused", "impersonation_not_granted"),
@@ -492,9 +492,9 @@ def test_the_signing_key_loads_from_its_settings(monkeypatch) -> None:
 
     private = Ed25519PrivateKey.generate()
     monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_SIGNING_KEY", SecretStr(_encoded(private)))
-    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", "nova-2026-12")
+    monkeypatch.setattr(settings, "LAKESPACE_ASSERTION_KEY_ID", "lakespace-2026-12")
     key = configured_assertion_key()
-    assert key.kid == "nova-2026-12"
+    assert key.kid == "lakespace-2026-12"
     raw = Encoding.Raw, PublicFormat.Raw
     assert key.private_key.public_key().public_bytes(*raw) == private.public_key().public_bytes(
         *raw

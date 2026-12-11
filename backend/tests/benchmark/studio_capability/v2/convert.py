@@ -32,15 +32,17 @@ from tests.benchmark.studio_capability.v2.expectation import Expectation
 
 V3_VERSION = "2026-11-25.4"
 SOFT_UI = {"text", "suggestions", "number"}
-CITY_AVG_SQL = ("SELECT shipping_city AS label, AVG(total_amount) AS value FROM NOVA_DEMO.orders "
-                "GROUP BY shipping_city ORDER BY value DESC")
+CITY_AVG_SQL = (
+    "SELECT shipping_city AS label, AVG(total_amount) AS value FROM LAKESPACE_DEMO.orders "
+    "GROUP BY shipping_city ORDER BY value DESC"
+)
 MONTHLY_SQL = ("SELECT DATE_TRUNC('month', order_date) AS label, SUM(total_amount) AS value "
-               "FROM NOVA_DEMO.orders GROUP BY 1 ORDER BY 1")
-TOTAL_SQL = "SELECT SUM(total_amount) AS value FROM NOVA_DEMO.orders"
+               "FROM LAKESPACE_DEMO.orders GROUP BY 1 ORDER BY 1")
+TOTAL_SQL = "SELECT SUM(total_amount) AS value FROM LAKESPACE_DEMO.orders"
 JUNE_SQL = ("SELECT SUM(total_amount) AS revenue, COUNT(order_id) AS orders, AVG(total_amount) "
-            "AS aov FROM NOVA_DEMO.orders WHERE order_date >= '2025-06-01' AND order_date < "
+            "AS aov FROM LAKESPACE_DEMO.orders WHERE order_date >= '2025-06-01' AND order_date < "
             "'2025-07-01'")
-GOPAY_CUSTOMERS_SQL = ("SELECT COUNT(DISTINCT customer_id) AS value FROM NOVA_DEMO.orders "
+GOPAY_CUSTOMERS_SQL = ("SELECT COUNT(DISTINCT customer_id) AS value FROM LAKESPACE_DEMO.orders "
                        "WHERE payment_method = 'GoPay'")
 
 #: (unit ids, change, reason) — applied in order; ``change`` edits the draft dict.

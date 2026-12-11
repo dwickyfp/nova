@@ -427,7 +427,7 @@ class TestWhenFalse:
 class TestDelegateFirst:
     async def test_manual_run_uses_persisted_caller_for_entire_graph(self, audit):
         repo = FakeRepository()
-        repo.add_task("A", owner="nova_admin", when_expr="1=1")
+        repo.add_task("A", owner="lakespace_admin", when_expr="1=1")
         repo.add_task("B", owner="root")
         repo.add_edge("g", "A", "B")
         repo.add_graph_run("manual", "g")
@@ -453,7 +453,7 @@ class TestDelegateFirst:
             owner == "dwicky.f.putra" and spec.active_role == "analyst"
             for spec, owner in executor.submissions
         )
-        assert repo.tasks["id_A"]["created_by"] == "nova_admin"
+        assert repo.tasks["id_A"]["created_by"] == "lakespace_admin"
         assert all(
             entry["user_name"] == "dwicky.f.putra"
             for entry in audit

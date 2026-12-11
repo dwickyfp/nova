@@ -2,7 +2,7 @@
 
 Process startup opens a `MetadataDatabase` for its workload login and installs
 it here. Services take actor-bound transactions from `metadata_db()`; they never
-open their own pool or fall back to `NOVA_SYSTEM` when none is installed.
+open their own pool or fall back to `LAKESPACE_SYSTEM` when none is installed.
 """
 
 from __future__ import annotations

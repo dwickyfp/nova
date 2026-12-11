@@ -131,7 +131,7 @@ async def test_shared_namespace_follows_assigned_role_share(files, permission):
     bob = session("workspace-bob", active="OTHER", roles=["OTHER", "TEAM"])
     async with files.transaction(bob) as (repo, conn):
         assert [row["id"] for row in await repo.list_entries(namespace)] == [entry["id"]]
-        cursor = await conn.execute("SELECT current_setting('nova.active_role') AS role")
+        cursor = await conn.execute("SELECT current_setting('lakespace.active_role') AS role")
         assert (await cursor.fetchone())["role"] == "OTHER"
     if permission == "view":
         for call in (
@@ -446,7 +446,9 @@ async def test_import_preserves_duplicate_versions_and_numbers_new_ones_above(fi
 async def test_scope_rejects_changed_context(files):
     entry = await create_file(files)
     async with files.transaction() as (repo, conn), conn.transaction():
-        await conn.execute("SELECT set_config('nova.workspace_roles','[\"ANALYST\",\"X\"]',true)")
+        await conn.execute(
+            "SELECT set_config('lakespace.workspace_roles','[\"ANALYST\",\"X\"]',true)"
+        )
         with pytest.raises(MetadataPermissionDenied):
             await repo.list_entries(ALICE)
         with pytest.raises(MetadataPermissionDenied):

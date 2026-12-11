@@ -214,7 +214,7 @@ def automation_creation_id(owner_name: str, role_name: str, agent_id: str, ident
     return fingerprint(["studio-automation-v1", owner_name, role_name, agent_id, identity])
 
 
-AUTOMATION_ACTOR = service_actor("automation-worker", "nova_service")
+AUTOMATION_ACTOR = service_actor("automation-worker", "lakespace_service")
 
 
 @asynccontextmanager

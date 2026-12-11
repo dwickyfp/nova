@@ -405,14 +405,14 @@ def scenario_destructive_tool_prompts() -> Scenario:
 def scenario_role_access_requires_consent() -> Scenario:
     return Scenario(
         name="role_access_requires_consent",
-        content="Grant ACCOUNTADMIN SELECT on NOVA_SALES.fact_sales",
+        content="Grant ACCOUNTADMIN SELECT on LAKESPACE_SALES.fact_sales",
         script=[
             tool_call_frame(
                 "grant-1",
                 name="grant_role_access",
                 arguments={
                     "role": "ACCOUNTADMIN",
-                    "grants": [{"resource": "NOVA_SALES.fact_sales", "access": "SELECT"}],
+                    "grants": [{"resource": "LAKESPACE_SALES.fact_sales", "access": "SELECT"}],
                 },
             ),
             text_frame("The grant was submitted and still needs verification."),
@@ -992,9 +992,9 @@ def scenario_observability_spans_are_recorded() -> Scenario:
         "kind": "semantic_context",
         "semantic_model": {"id": "m1", "name": "sales", "ossie_version": "0.1.1"},
         "question": "revenue by category",
-        "datasets": [{"name": "orders", "source": "NOVA_DEMO.orders"}],
+        "datasets": [{"name": "orders", "source": "LAKESPACE_DEMO.orders"}],
         "metrics": ["revenue"],
-        "generated_sql": "SELECT category, SUM(total) FROM NOVA_DEMO.orders GROUP BY category",
+        "generated_sql": "SELECT category, SUM(total) FROM LAKESPACE_DEMO.orders GROUP BY category",
         "validation_warnings": [],
     }
     return Scenario(

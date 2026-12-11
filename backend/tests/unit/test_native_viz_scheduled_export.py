@@ -281,8 +281,11 @@ def wired(monkeypatch):
         read=AsyncMock(return_value={"definition": board()}),
         workspace_of=AsyncMock(return_value="0123456789abcdef0123456789abcdef"),
     )
-    tasks = SimpleNamespace(get_role_execution_user=AsyncMock(return_value="nova_task_service_mkt"),
-                            list_tasks=AsyncMock(return_value=[]), delete_task=AsyncMock())
+    tasks = SimpleNamespace(
+        get_role_execution_user=AsyncMock(return_value="lakespace_task_service_mkt"),
+        list_tasks=AsyncMock(return_value=[]),
+        delete_task=AsyncMock(),
+    )
     configure = AsyncMock(return_value={"task_id": "task-1", "enabled": True})
     resolve = AsyncMock()
     monkeypatch.setattr(document_service, "native_document_service", documents)
@@ -299,16 +302,17 @@ async def test_a_schedule_runs_as_the_roles_account_in_its_time_zone(wired):
     assert saved["schedule_id"] == "task-1" and saved["cadence"] == "weekly"
     kwargs = wired.configure.await_args.kwargs
     assert kwargs["handler"] == "viz.dashboard_export"
-    assert kwargs["execution_scope"].principal == "nova_task_service_mkt"
+    assert kwargs["execution_scope"].principal == "lakespace_task_service_mkt"
     assert kwargs["execution_scope"].active_role == "marketing"
     assert (kwargs["schedule_kind"], kwargs["schedule_expr"], kwargs["timezone"]) == (
         "cron", "0 7 * * 1", "Asia/Jakarta")
     # The account it runs as is checked for view+export and workspace edit.
     wired.documents.scheduled_permissions.assert_awaited_once_with(
-        "nova_task_service_mkt", "marketing", DASHBOARD)
+        "lakespace_task_service_mkt", "marketing", DASHBOARD)
     runner = wired.resolve.await_args.args[0]
-    assert runner["username"] == "nova_task_service_mkt" and wired.resolve.await_args.kwargs == {
-        "edit": True}
+    assert runner[
+        "username"
+    ] == "lakespace_task_service_mkt" and wired.resolve.await_args.kwargs == {"edit": True}
 
 
 @pytest.mark.parametrize("change, status, words", [
@@ -386,7 +390,7 @@ async def test_only_the_same_role_removes_a_schedule(wired):
 def _expected(session_id: str):
     from app.modules.access_control.security_context import SecurityContext
 
-    return SecurityContext(principal="nova_task_service_mkt", active_role="marketing",
+    return SecurityContext(principal="lakespace_task_service_mkt", active_role="marketing",
                            session_id=session_id)
 
 
@@ -397,9 +401,9 @@ def test_a_task_session_is_accepted_only_inside_the_matching_delegation():
     assert _scheduled_session(_expected("task:run-1")) is None
     with delegated_connection("someone_else", object()):
         assert _scheduled_session(_expected("task:run-1")) is None
-    with delegated_connection("nova_task_service_mkt", object()):
+    with delegated_connection("lakespace_task_service_mkt", object()):
         session = _scheduled_session(_expected("task:run-1"))
-        assert session == {"username": "nova_task_service_mkt", "session_id": "task:run-1",
+        assert session == {"username": "lakespace_task_service_mkt", "session_id": "task:run-1",
                            "active_role": "marketing", "assigned_roles": ["marketing"],
                            "security_context_version": 1}
         # A sign-in session id never skips the live-session check.
@@ -413,7 +417,7 @@ async def test_current_session_still_refuses_a_task_session_outside_the_worker(m
     monkeypatch.setattr(document_service.session_store, "get", AsyncMock(return_value=None))
     with pytest.raises(SessionExpiredError):
         await document_service.current_session({
-            "username": "nova_task_service_mkt", "active_role": "marketing",
+            "username": "lakespace_task_service_mkt", "active_role": "marketing",
             "assigned_roles": ["marketing"], "session_id": "task:run-1",
             "security_context_version": 1})
 
@@ -444,10 +448,10 @@ def test_only_the_matching_delegated_connection_counts_as_a_worker_session():
     from app.modules.query.service import delegated_connection
 
     worker = object()
-    assert not _worker_session(worker, "nova_task_service_mkt")
-    with delegated_connection("nova_task_service_mkt", worker):
-        assert _worker_session(worker, "nova_task_service_mkt")
-        assert not _worker_session(object(), "nova_task_service_mkt")
+    assert not _worker_session(worker, "lakespace_task_service_mkt")
+    with delegated_connection("lakespace_task_service_mkt", worker):
+        assert _worker_session(worker, "lakespace_task_service_mkt")
+        assert not _worker_session(object(), "lakespace_task_service_mkt")
         assert not _worker_session(worker, "alice")
 
 

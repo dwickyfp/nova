@@ -270,7 +270,7 @@ class WorkspaceFileRepository(WorkspaceMetadataScope):
     async def mark_astro_edit(self) -> None:
         """The versions this transaction records come from an accepted Astro suggestion."""
         await self._transaction()
-        await self.connection.execute("SELECT set_config('nova.edit_source','astro',true)")
+        await self.connection.execute("SELECT set_config('lakespace.edit_source','astro',true)")
 
     async def events(
         self, namespace: str, *, entry_id: str | None = None, limit: int = 100,

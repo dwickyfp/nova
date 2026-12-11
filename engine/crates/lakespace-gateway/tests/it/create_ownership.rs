@@ -1,9 +1,9 @@
 //! A `CREATE` grants the creating role ownership of the new object in the
 //! policy store, after recording it (POLICY_STORE.md): `CREATE SCHEMA`,
-//! `CREATE TABLE`, and the new table of `CREATE OR REPLACE TABLE`, which is
-//! a new object. When the grant fails, the statement still succeeds with
-//! the pending warning, and the record keeps the owner the reconciler
-//! grants later.
+//! `CREATE TABLE`, `CREATE VIEW`, and the new table of `CREATE OR REPLACE
+//! TABLE`, which is a new object. When the grant fails, the statement still
+//! succeeds with the pending warning, and the record keeps the owner the
+//! reconciler grants later.
 //!
 //! Against the catalog stack, with in-memory ownership stores. Run with
 //! `cargo test -p lakespace-gateway --test it -- --ignored create_ownership::`.
@@ -25,6 +25,7 @@ use lakespace_policy::ownership::{
 };
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::ddl::{Created, NewColumn, NewSchema, NewTable, TableDdl};
+use lakespace_sql::plan::views::{NewView, ViewColumn, source_name};
 use lakespace_sql::types::LakeSpaceType;
 use lakespace_testkit::catalog_stack::{CatalogStack, PLANNER, WRITER};
 use lakespace_testkit::write_support::WRITE_NS;
@@ -158,6 +159,37 @@ async fn a_create_grants_the_creating_role_ownership_after_recording() {
         .unwrap()
         .unwrap();
     assert_eq!(store.owner(&first.id), builder);
+
+    // CREATE VIEW: the view is owned by its creator as soon as it is
+    // recorded, so the creator can see and read it without waiting for the
+    // reconciler.
+    let vname = format!("own_{run}_v");
+    let v = TableReference::full("lake", WRITE_NS, vname.as_str());
+    ddl.create_view(
+        &v,
+        &NewView {
+            definition: format!("SELECT id FROM {}", source_name(&first.id)),
+            columns: vec![ViewColumn {
+                name: "id".into(),
+                data_type: "BIGINT".into(),
+            }],
+            sources: vec![first.id.clone()],
+            owner_role: Some("viewer".into()),
+            comment: None,
+        },
+    )
+    .await
+    .unwrap();
+    let view = objects
+        .get(&ObjectName::new("lake", WRITE_NS, &vname))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store.owner(&view.id),
+        Some(("viewer".to_owned(), Source::Create))
+    );
+    ddl.drop_view(&v, false).await.unwrap();
 
     // CREATE OR REPLACE TABLE: the new table is a new object with its own
     // owner; the old one's owner stays with its tombstone until the

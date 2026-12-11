@@ -62,7 +62,7 @@ async def test_failed_model_artifact_cleanup_retains_retryable_registry_identity
         store.delete.side_effect = OSError("credential-bearing provider detail")
     service = MLEngineService(artifact_store=store)
     service.get_model = AsyncMock(
-        return_value={"versions": [{"artifact_uri": "nova-artifact://test/owned-model.joblib"}]}
+        return_value={"versions": [{"artifact_uri": "lakespace-artifact://test/owned-model.joblib"}]}
     )
     service.repository = Mock()
     service.repository.delete_model = AsyncMock()
@@ -85,6 +85,6 @@ def test_artifact_absence_requires_a_missing_object_response(monkeypatch, code):
     monkeypatch.setattr(store, "_connection", lambda: SimpleNamespace(bucket="test"))
     if code == "AccessDenied":
         with pytest.raises(ClientError):
-            store.exists("nova-artifact://test/owned-model.joblib")
+            store.exists("lakespace-artifact://test/owned-model.joblib")
     else:
-        assert not store.exists("nova-artifact://test/owned-model.joblib")
+        assert not store.exists("lakespace-artifact://test/owned-model.joblib")

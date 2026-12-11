@@ -172,7 +172,7 @@ downloads at startup; the dashboards use only its Prometheus datasource.
 Metric labels contain bounded route templates, outcome, source, job, and
 service names. They do not contain SQL text, user names, run IDs, storage
 paths, or credentials. Detailed per-query and per-run records stay in LakeSpace's
-existing monitoring UI and `NOVA_SYSTEM`; Grafana shows operational aggregates.
+existing monitoring UI and `LAKESPACE_SYSTEM`; Grafana shows operational aggregates.
 
 The node exporter host namespace and read-only root mount follow its
 [official container deployment guide](https://github.com/prometheus/node_exporter/blob/master/README.md#docker).

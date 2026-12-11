@@ -1,15 +1,15 @@
-# Architecture 04: Database Model — NOVA_SYSTEM
+# Architecture 04: Database Model — LAKESPACE_SYSTEM
 
 > Status: HISTORICAL DESIGN, NON-NORMATIVE. The nested schema diagram and
 > persistence/credential claims below are superseded. Current relational names
-> are flat tables in `NOVA_SYSTEM`; Redis holds runtime state and managed storage
+> are flat tables in `LAKESPACE_SYSTEM`; Redis holds runtime state and managed storage
 > holds object payloads. Inspect the owning schema initialization and [root contracts](../AGENTS.md).
 > The approved [production migration](architecture/production-refactor/ACCEPTANCE.md)
 > replaces this historical placement rule with PG17 after verified cutover.
 > Consult its [baseline](architecture/production-refactor/BASELINE_AUDIT.md) and
 > [migration state](architecture/production-refactor/TRACEABILITY.md) for progress.
 
-> All persistent state lives in StarRocks `NOVA_SYSTEM` database.
+> All persistent state lives in StarRocks `LAKESPACE_SYSTEM` database.
 > No SQLite, no PostgreSQL. LakeSpace is a pure StarRocks application.
 
 ---
@@ -22,7 +22,7 @@
 │  StarRocks connection (host, port, user, password)      │
 └─────────────────────────────────────────────────────────┘
 
-┌─ StarRocks: NOVA_SYSTEM ───────────────────────────────┐
+┌─ StarRocks: LAKESPACE_SYSTEM ───────────────────────────────┐
 │                                                          │
 │  CONFIG schema     ← user-facing config (CRUD)          │
 │  AUDIT schema      ← action logs                        │
@@ -39,14 +39,14 @@
 
 ---
 
-## Schema: `NOVA_SYSTEM.CONFIG`
+## Schema: `LAKESPACE_SYSTEM.CONFIG`
 
 User-facing configuration data. Low volume, infrequent writes, frequent reads.
 
 ### STAGES
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_STAGES (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_STAGES (
     id                    VARCHAR(64) PRIMARY KEY,
     name                  VARCHAR(128) NOT NULL,
     database_name         VARCHAR(128) NOT NULL,
@@ -81,7 +81,7 @@ PROPERTIES(
 ### PINNED_QUERIES
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_PINNED_QUERIES (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_PINNED_QUERIES (
     id              VARCHAR(64) PRIMARY KEY,
     user_name       VARCHAR(128) NOT NULL,
     name            VARCHAR(256) NOT NULL,
@@ -104,7 +104,7 @@ PROPERTIES(
 ### USER_PREFERENCES
 
 ```sql
-CREATE TABLE NOVA_SYSTEM.CONFIG_USER_PREFERENCES (
+CREATE TABLE LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES (
     user_name       VARCHAR(128),
     pref_key        VARCHAR(128),
     pref_value      TEXT,
@@ -131,9 +131,9 @@ PROPERTIES(
 
 ---
 
-## Schema: `NOVA_SYSTEM.AUDIT`
+## Schema: `LAKESPACE_SYSTEM.AUDIT`
 
-See [arch-06-nova-system-database.md](./arch-06-nova-system-database.md) for full DDL.
+See [arch-06-lakespace-system-database.md](./arch-06-lakespace-system-database.md) for full DDL.
 
 ---
 
@@ -160,26 +160,26 @@ LINEAGE.LOAD_HISTORY ──── standalone (append-only)
 ## Initialization
 
 ```python
-async def init_nova_system():
-    """Auto-create NOVA_SYSTEM and all schemas/tables on startup."""
+async def init_lakespace_system():
+    """Auto-create LAKESPACE_SYSTEM and all schemas/tables on startup."""
     
     schemas = ["CONFIG", "AUDIT", "STAGE", "LINEAGE", "QUALITY", "USAGE"]
     for schema in schemas:
-        sr_execute(f"CREATE SCHEMA IF NOT EXISTS NOVA_SYSTEM.{schema}")
+        sr_execute(f"CREATE SCHEMA IF NOT EXISTS LAKESPACE_SYSTEM.{schema}")
     
     # CONFIG tables
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_STAGES (...)""")
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_PINNED_QUERIES (...)""")
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_USER_PREFERENCES (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.CONFIG_STAGES (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.CONFIG_PINNED_QUERIES (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES (...)""")
     
     # Analytics tables
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.AUDIT_LOG (...)""")
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.STAGE_FILE_MANIFEST (...)""")
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.LINEAGE_LOAD_HISTORY (...)""")
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.QUALITY_TABLE_STATS (...)""")
-    sr_execute("""CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.USAGE_QUERY_STATS (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.AUDIT_LOG (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.STAGE_FILE_MANIFEST (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.LINEAGE_LOAD_HISTORY (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.QUALITY_TABLE_STATS (...)""")
+    sr_execute("""CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.USAGE_QUERY_STATS (...)""")
     
-    print("✅ NOVA_SYSTEM initialized")
+    print("✅ LAKESPACE_SYSTEM initialized")
 ```
 
 ---
@@ -191,32 +191,32 @@ async def init_nova_system():
 class StageRepository:
     def create(self, stage: Stage):
         sr_execute(
-            "INSERT INTO NOVA_SYSTEM.CONFIG_STAGES VALUES (%s,%s,%s,%s,%s,%s,NOW(),%s)",
+            "INSERT INTO LAKESPACE_SYSTEM.CONFIG_STAGES VALUES (%s,%s,%s,%s,%s,%s,NOW(),%s)",
             [stage.id, stage.name, stage.database_name, stage.schema_name,
              stage.storage_connection, stage.base_prefix, stage.created_by]
         )
     
     def find(self, db: str, schema: str, name: str):
         return sr_execute(
-            "SELECT * FROM NOVA_SYSTEM.CONFIG_STAGES WHERE database_name=%s AND schema_name=%s AND name=%s",
+            "SELECT * FROM LAKESPACE_SYSTEM.CONFIG_STAGES WHERE database_name=%s AND schema_name=%s AND name=%s",
             [db, schema, name]
         )
     
     def delete(self, stage_id: str):
-        sr_execute("DELETE FROM NOVA_SYSTEM.CONFIG_STAGES WHERE id=%s", [stage_id])
+        sr_execute("DELETE FROM LAKESPACE_SYSTEM.CONFIG_STAGES WHERE id=%s", [stage_id])
 
 
 # Preference CRUD (upsert = INSERT INTO Primary Key table)
 class PreferenceRepository:
     def set(self, user: str, key: str, value: str):
         sr_execute(
-            "INSERT INTO NOVA_SYSTEM.CONFIG_USER_PREFERENCES VALUES (%s,%s,%s,NOW())",
+            "INSERT INTO LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES VALUES (%s,%s,%s,NOW())",
             [user, key, value]
         )
     
     def get(self, user: str, key: str):
         result = sr_execute(
-            "SELECT pref_value FROM NOVA_SYSTEM.CONFIG_USER_PREFERENCES WHERE user_name=%s AND pref_key=%s",
+            "SELECT pref_value FROM LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES WHERE user_name=%s AND pref_key=%s",
             [user, key]
         )
         return result['rows'][0][0] if result['rows'] else None

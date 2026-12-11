@@ -28,10 +28,12 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 pass() { echo "ok: $*"; }
 
 # expect_refusal SERVICE PATTERN [run options...]: the service must exit 78
-# within 90 seconds and print PATTERN.
+# within 90 seconds and print PATTERN. Its image is pulled first, outside the
+# 90 seconds, which time the refusal and not the download.
 expect_refusal() {
   local service=$1 pattern=$2 output status
   shift 2
+  compose pull --quiet --ignore-buildable "$service" >/dev/null 2>&1 || true
   set +e
   output=$(timeout 90 docker compose -p "$project" -f "$work/compose.yaml" \
     run --rm --no-deps "$@" "$service" 2>&1)

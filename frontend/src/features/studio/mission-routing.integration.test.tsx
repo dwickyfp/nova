@@ -16,7 +16,7 @@ const mission: Mission = {
   cancel_requested: false, created_at: "2026-10-04T00:00:00Z", updated_at: "2026-10-04T00:00:00Z",
 };
 const agent: Agent = {
-  agent_id: "routing-agent", owner_name: "nova", database_name: null, schema_name: null, name: "Analyst",
+  agent_id: "routing-agent", owner_name: "lakespace", database_name: null, schema_name: null, name: "Analyst",
   description: "Governed analysis", avatar: null, color: null, model_provider_id: null, model_name: null,
   instructions_response: "", instructions_orchestration: "", response_style: null, sample_questions: [],
   budget_seconds: null, budget_tokens: null, tool_not_accessible: "", default_tools: [], default_skills: [],

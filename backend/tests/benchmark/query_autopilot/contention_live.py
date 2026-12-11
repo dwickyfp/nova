@@ -32,7 +32,7 @@ def retained_history(value: dict, database: str, now: datetime) -> dict:
         observed = datetime.fromisoformat(observation["observed_at"])
         latency = latencies[index]
         if (not start <= observed < start + timedelta(minutes=30)
-                or observation.get("nova_execution_id") != ids[index]
+                or observation.get("lakespace_execution_id") != ids[index]
                 or not isinstance(latency, (int, float)) or isinstance(latency, bool)
                 or not math.isfinite(latency) or latency < 0):
             raise ValueError("retained_history_binding_invalid")

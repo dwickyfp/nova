@@ -10,8 +10,8 @@
 | User | Password | Purpose | Access |
 |------|----------|---------|--------|
 | `root` | (empty) | Docker internal (FE↔BE) | Docker network only, NOT exposed |
-| `nova_admin` | `nova` → user changes on first login | Application admin | Full access |
-| Other users | Created by nova_admin | Per-role access | RBAC enforced by StarRocks |
+| `lakespace_admin` | `nova` → user changes on first login | Application admin | Full access |
+| Other users | Created by lakespace_admin | Per-role access | RBAC enforced by StarRocks |
 
 **Critical:** LakeSpace has NO separate user table. StarRocks IS the user database.
 
@@ -21,14 +21,14 @@
 
 ```
 Step 1: Docker starts
-  starrocks-init → CREATE USER 'nova_admin' IDENTIFIED BY 'nova'
-                 → GRANT ALL ON *.* TO USER 'nova_admin'
+  starrocks-init → CREATE USER 'lakespace_admin' IDENTIFIED BY 'nova'
+                 → GRANT ALL ON *.* TO USER 'lakespace_admin'
 
 Step 2: User opens LakeSpace (http://localhost:3000)
-  Login: nova_admin / !1password (default password, docker/init-nova.sql)
+  Login: lakespace_admin / !1password (default password, docker/init-nova.sql)
 
 Step 3: API detects first login
-  Check: NOVA_SYSTEM.CONFIG_USER_PREFERENCES
+  Check: LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES
          WHERE user_name = '__system__' AND pref_key = 'setup_complete'
   Result: not found → SETUP_REQUIRED
 
@@ -45,12 +45,12 @@ Step 4: Force password change
   └─────────────────────────────────────────────┘
 
 Step 5: Password changed
-  API runs: ALTER USER 'nova_admin' IDENTIFIED BY 'new_password'
-  API sets: setup_complete = true in NOVA_SYSTEM
+  API runs: ALTER USER 'lakespace_admin' IDENTIFIED BY 'new_password'
+  API sets: setup_complete = true in LAKESPACE_SYSTEM
   User redirected to LakeSpace dashboard
 
 Step 6: Create other users
-  As nova_admin:
+  As lakespace_admin:
     CREATE USER 'analyst' IDENTIFIED BY '***';
     GRANT SELECT ON ALL TABLES IN ALL DATABASES TO USER 'analyst';
 ```
@@ -82,11 +82,11 @@ async def login(username: str, password: str):
     is_setup = is_system_setup_complete()
 
     # 3. Block default password after setup
-    if is_setup and password == "nova" and username == "nova_admin":
+    if is_setup and password == "nova" and username == "lakespace_admin":
         raise HTTPException(403, "Default password must be changed")
 
     # 4. Force setup on first login
-    if not is_setup and username == "nova_admin":
+    if not is_setup and username == "lakespace_admin":
         session_id = create_session(username, password)
         return {
             "status": "SETUP_REQUIRED",
@@ -110,9 +110,9 @@ async def login(username: str, password: str):
 async def setup(session_id: str, new_password: str, confirm_password: str):
     session = get_session(session_id)
 
-    # Only nova_admin can run setup
-    if session.username != "nova_admin":
-        raise HTTPException(403, "Only nova_admin can run setup")
+    # Only lakespace_admin can run setup
+    if session.username != "lakespace_admin":
+        raise HTTPException(403, "Only lakespace_admin can run setup")
 
     # Setup already done?
     if is_system_setup_complete():
@@ -127,14 +127,14 @@ async def setup(session_id: str, new_password: str, confirm_password: str):
         raise HTTPException(400, "Password must be at least 8 characters")
 
     # 1. Change password in StarRocks
-    execute_as_root(f"ALTER USER 'nova_admin' IDENTIFIED BY '{escape(new_password)}'")
+    execute_as_root(f"ALTER USER 'lakespace_admin' IDENTIFIED BY '{escape(new_password)}'")
 
     # 2. Update session with new password
     update_session_password(session_id, new_password)
 
     # 3. Mark setup complete
     execute_as_root("""
-        INSERT INTO NOVA_SYSTEM.CONFIG_USER_PREFERENCES
+        INSERT INTO LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES
         (user_name, pref_key, pref_value, updated_at)
         VALUES ('__system__', 'setup_complete', 'true', NOW())
     """)
@@ -149,7 +149,7 @@ def is_system_setup_complete() -> bool:
     """Check if the initial setup has been completed."""
     try:
         result = execute_as_root("""
-            SELECT pref_value FROM NOVA_SYSTEM.CONFIG_USER_PREFERENCES
+            SELECT pref_value FROM LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES
             WHERE user_name = '__system__' AND pref_key = 'setup_complete'
         """)
         return result.get("rows") and result["rows"][0][0] == "true"
@@ -174,7 +174,7 @@ async def create_user(
     session = get_session(request)
 
     # Only admin can create users
-    if session.username != "nova_admin":
+    if session.username != "lakespace_admin":
         raise HTTPException(403, "Only admin can create users")
 
     if not is_system_setup_complete():
@@ -196,7 +196,7 @@ async def create_user(
 async def list_users(request: Request):
     session = get_session(request)
 
-    if session.username != "nova_admin":
+    if session.username != "lakespace_admin":
         raise HTTPException(403, "Admin only")
 
     conn = get_starrocks_connection(session)
@@ -307,7 +307,7 @@ The MySQL proxy (port 4406) also authenticates against StarRocks:
 
 ```bash
 # Connect via LakeSpace MySQL Proxy
-mysql -h localhost -P 4406 -u nova_admin -p
+mysql -h localhost -P 4406 -u lakespace_admin -p
 
 # Same auth flow:
 # 1. Proxy receives username + password

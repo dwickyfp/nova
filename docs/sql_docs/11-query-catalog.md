@@ -19,7 +19,7 @@
 | `CREATE TASK` (LakeSpace) | `is_create_task` → lowering ke `CONFIG_TASK*` | **Tidak** (statement; SUBMIT TASK dijalankan worker) | `SUBMIT TASK` (engine) + grammar LakeSpace |
 | `AI_*` (7 fungsi) | SQL UDF di StarRocks | Ya (UDF wrapper) | `ai_query()` |
 | `ML_PREDICT` | UDF placeholder | Ya (UDF placeholder) | tidak ada |
-| `NOVA_SYSTEM.*` | dibaca LakeSpace langsung / via SQL | Ya (tabel biasa) | tidak ada |
+| `LAKESPACE_SYSTEM.*` | dibaca LakeSpace langsung / via SQL | Ya (tabel biasa) | tidak ada |
 
 ---
 
@@ -93,7 +93,7 @@ Parser: `dialect/ml_model.py` (`parse_create_ml_model`). Interception: `service.
 
 **Bukti uji:** `test_ml_model_ddl.py` (parse + routing `test_query_service_routes_create_ml_model_to_ml_engine`).
 
-**Penyimpanan:** `NOVA_SYSTEM.ML_MODELS` (metadata + `training_sql` yang sudah diredaksi) dan `NOVA_SYSTEM.ML_MODEL_VERSIONS` (`model_binary` base64 joblib, `metrics`). `training_sql` disimpan dalam bentuk redacted (`_redacted_user_sql`, `service.py:152`).
+**Penyimpanan:** `LAKESPACE_SYSTEM.ML_MODELS` (metadata + `training_sql` yang sudah diredaksi) dan `LAKESPACE_SYSTEM.ML_MODEL_VERSIONS` (`model_binary` base64 joblib, `metrics`). `training_sql` disimpan dalam bentuk redacted (`_redacted_user_sql`, `service.py:152`).
 
 ---
 
@@ -143,7 +143,7 @@ RETURNS CONCAT('Use POST /api/v1/ml/predict with {"model_alias":"', model_alias,
 
 ---
 
-## 5. `NOVA_SYSTEM` — tabel sistem LakeSpace
+## 5. `LAKESPACE_SYSTEM` — tabel sistem LakeSpace
 
 **Daftar tabel (dari `docker/init-nova.sql`):**
 
@@ -158,28 +158,28 @@ RETURNS CONCAT('Use POST /api/v1/ml/predict with {"model_alias":"', model_alias,
 | QUALITY | `QUALITY_TABLE_STATS` | Duplicate Key |
 | USAGE | `USAGE_QUERY_STATS` | Duplicate Key, partisi bulanan |
 
-**Semantik StarRocks:** `NOVA_SYSTEM` adalah database biasa berisi tabel Primary/Duplicate Key biasa. Padanan `information_schema` **tidak ada** — `information_schema` di StarRocks adalah database metadata read-only terpisah. LakeSpace membacanya untuk: `information_schema.columns`, `information_schema.tasks`/`task_runs`, `information_schema.applicable_roles`, `information_schema.tables_config`/`tables`/`views`.
+**Semantik StarRocks:** `LAKESPACE_SYSTEM` adalah database biasa berisi tabel Primary/Duplicate Key biasa. Padanan `information_schema` **tidak ada** — `information_schema` di StarRocks adalah database metadata read-only terpisah. LakeSpace membacanya untuk: `information_schema.columns`, `information_schema.tasks`/`task_runs`, `information_schema.applicable_roles`, `information_schema.tables_config`/`tables`/`views`.
 
 **Contoh query yang valid (aman, tanpa kredensial):**
 ```sql
 SELECT model_id, model_name, model_type, created_at
-FROM NOVA_SYSTEM.ML_MODELS ORDER BY created_at DESC;
+FROM LAKESPACE_SYSTEM.ML_MODELS ORDER BY created_at DESC;
 
 SELECT m.model_name, v.version, v.status, v.training_rows, v.metrics
-FROM NOVA_SYSTEM.ML_MODELS m
-JOIN NOVA_SYSTEM.ML_MODEL_VERSIONS v ON m.model_id = v.model_id
+FROM LAKESPACE_SYSTEM.ML_MODELS m
+JOIN LAKESPACE_SYSTEM.ML_MODEL_VERSIONS v ON m.model_id = v.model_id
 ORDER BY m.model_name, v.version DESC;
 
 SELECT event_time, user_name, action, status, duration_ms
-FROM NOVA_SYSTEM.AUDIT_LOG
+FROM LAKESPACE_SYSTEM.AUDIT_LOG
 WHERE event_type = 'query' ORDER BY event_time DESC LIMIT 20;
 ```
 
-**Error/visibility path:** `NOVA_SYSTEM` termasuk `HIDDEN_DATABASES` di proxy (`proxy/session.py:509`), bersama `information_schema`, `sys`, `_statistics_` — artinya tidak muncul di listing katalog user.
+**Error/visibility path:** `LAKESPACE_SYSTEM` termasuk `HIDDEN_DATABASES` di proxy (`proxy/session.py:509`), bersama `information_schema`, `sys`, `_statistics_` — artinya tidak muncul di listing katalog user.
 
 **Bukti uji:** `test_audit_credential_redaction.py`, `test_credential_leaks.py`, `test_query_pre_engine_audit.py`, `test_task_orchestration_*`.
 
-**Invariant:** tidak ada kolom kredensial di `NOVA_SYSTEM` (dinyatakan `nova_system.py:154-156`); `init-nova.sql` juga credential-free.
+**Invariant:** tidak ada kolom kredensial di `LAKESPACE_SYSTEM` (dinyatakan `lakespace_system.py:154-156`); `init-nova.sql` juga credential-free.
 
 ---
 
@@ -209,7 +209,7 @@ WHERE event_type = 'query' ORDER BY event_time DESC LIMIT 20;
 - [BELUM TERVERIFIKASI] Ekuivalensi jalur translate `@stage` pada MySQL proxy (4406) vs `QueryService`. Proxy memanggil `parse_sql`, tetapi seluruh rantai translate+inject belum diuji di dokumen ini.
 - [BELUM TERVERIFIKASI] Parameter `csv.trim_space` terhadap dokumentasi `FILES()`.
 - [BELUM TERVERIFIKASI] Ketersediaan `ai_query()` pada image `starrocks/fe-ubuntu:4.1.4` (hanya dibuktikan di tree git commit pin, bukan probe live).
-- [BELUM TERVERIFIKASI] Semua contoh `NOVA_SYSTEM.*` di atas belum dieksekusi terhadap engine hidup dalam tugas ini; validitas grammar/kolom berasal dari DDL `init-nova.sql`.
+- [BELUM TERVERIFIKASI] Semua contoh `LAKESPACE_SYSTEM.*` di atas belum dieksekusi terhadap engine hidup dalam tugas ini; validitas grammar/kolom berasal dari DDL `init-nova.sql`.
 
 ---
 

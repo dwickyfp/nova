@@ -1,7 +1,7 @@
 {
   "head_revision": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-  "pull_request": "https://github.com/dwickyfp/nova/pull/184",
-  "run_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134",
+  "pull_request": "https://github.com/dwickyfp/lakespace/pull/184",
+  "run_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134",
   "all_five_jobs_passed": true,
   "jobs": [
     {
@@ -10,7 +10,7 @@
       "status": "completed",
       "conclusion": "success",
       "head_sha": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115434757156"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115434757156"
     },
     {
       "name": "Backend unit (L1)",
@@ -18,7 +18,7 @@
       "status": "completed",
       "conclusion": "success",
       "head_sha": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115434757314"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115434757314"
     },
     {
       "name": "Backend static (ruff, mypy)",
@@ -26,7 +26,7 @@
       "status": "completed",
       "conclusion": "success",
       "head_sha": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115434757332"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115434757332"
     },
     {
       "name": "Grammar drift (ANTLR regenerate-and-diff)",
@@ -34,7 +34,7 @@
       "status": "completed",
       "conclusion": "success",
       "head_sha": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115434757520"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115434757520"
     },
     {
       "name": "Backend integration (L3, real engine)",
@@ -42,7 +42,7 @@
       "status": "completed",
       "conclusion": "success",
       "head_sha": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-      "job_url": "https://github.com/dwickyfp/nova/actions/runs/38437368134/job/115438423602"
+      "job_url": "https://github.com/dwickyfp/lakespace/actions/runs/38437368134/job/115438423602"
     }
   ],
   "unit": {

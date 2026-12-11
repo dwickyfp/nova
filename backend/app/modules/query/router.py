@@ -263,7 +263,7 @@ class QueryResponse(BaseModel):
     statement_kind: str | None = None
     effects: dict[str, bool] | None = None
     execution_failure: dict | None = None
-    nova_execution_id: str | None = None
+    lakespace_execution_id: str | None = None
     engine_query_ids: list[str] = []
     correlation_status: str = "unavailable"
     truncated: bool = False
@@ -430,7 +430,7 @@ async def _execute_statements(req: QueryRequest, sql: str, user: dict, native: b
                 session_id=user["session_id"],
                 file_id=req.file_id,
                 security_context_version=int(user.get("security_context_version") or 1),
-                nova_execution_id=result.nova_execution_id,
+                lakespace_execution_id=result.lakespace_execution_id,
                 engine_query_ids=result.engine_query_ids,
             )
     else:
@@ -502,7 +502,7 @@ async def _execute_statements(req: QueryRequest, sql: str, user: dict, native: b
                 statement_kind=result.statement_kind,
                 effects=result.effects,
                 execution_failure=result.execution_failure,
-                nova_execution_id=result.nova_execution_id,
+                lakespace_execution_id=result.lakespace_execution_id,
                 engine_query_ids=result.engine_query_ids,
                 correlation_status=result.correlation_status,
                 truncated=result.truncated,

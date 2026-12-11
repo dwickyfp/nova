@@ -86,7 +86,7 @@ def run(coro):
 
 
 def _server(mock, **extra):
-    return {"server_id": "srv-1", "owner_name": "__nova__", "name": "Tickets",
+    return {"server_id": "srv-1", "owner_name": "__lakespace__", "name": "Tickets",
             "transport": "http", "endpoint": f"{mock.base}/mcp", "is_active": True,
             "auth_mode": "token", "oauth_config": {}, "auth_headers_ciphertext": None,
             "oauth_client_secret_ciphertext": None, **extra}

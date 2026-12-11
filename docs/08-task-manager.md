@@ -112,7 +112,7 @@ name, so a graph run is unambiguous across schemas.
 > **Scope & identity.** Stored columns `CONFIG_TASKS.database_name` +
 > `schema_name`; a name that omits the scope falls back to the session's
 > database/schema. This mirrors `CONFIG_STAGES`, which is already
-> schema-scoped, and keeps the single-database rule (`NOVA_SYSTEM` owns state).
+> schema-scoped, and keeps the single-database rule (`LAKESPACE_SYSTEM` owns state).
 
 ```sql
 -- Cron root task in analytics.etl (LakeSpace cron, not an engine cron)
@@ -189,7 +189,7 @@ task can be executed; naming a task that runs `AFTER` another is refused with
 the root to execute instead. A graph is the unit of a run, so executing one
 root of a graph with several roots runs the whole graph. An unknown task and a
 task the caller's role does not own answer the same way. `EXECUTE TASK` is a
-LakeSpace statement (`novaExecuteTaskStatement`); it never reaches the engine. It is
+LakeSpace statement; it never reaches the engine. It is
 not allowed inside a task script.
 
 ### `DROP TASK`
@@ -307,9 +307,9 @@ CREATE TASK sales.etl.score_customers
 AS $$
 import lakespace
 con = lakespace.connect()
-df = con.sql("SELECT * FROM nova.sales.customers").df()
+df = con.sql("SELECT * FROM lakespace.sales.customers").df()
 df["score"] = df["orders"] / df["orders"].max()
-con.write(df, "nova.sales.customer_scores", mode="overwrite")
+con.write(df, "lakespace.sales.customer_scores", mode="overwrite")
 print(f"scored {len(df)} customers")
 $$;
 ```
@@ -568,7 +568,7 @@ worker, or execution.
 
 ### Tables
 
-All four live in `NOVA_SYSTEM` as Primary-Key (CRUD) tables, following the flat
+All four live in `LAKESPACE_SYSTEM` as Primary-Key (CRUD) tables, following the flat
 `CONFIG_*` convention in `docker/init-nova.sql`.
 
 | Table | Holds | Key columns |

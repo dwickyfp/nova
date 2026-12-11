@@ -19,8 +19,8 @@ LIMIT 25;`,
     sql: `SELECT c.city,
        COUNT(*) AS order_count,
        SUM(o.total_amount) AS revenue_idr
-FROM NOVA_DEMO.orders AS o
-JOIN NOVA_DEMO.customers AS c
+FROM LAKESPACE_DEMO.orders AS o
+JOIN LAKESPACE_DEMO.customers AS c
   ON c.customer_id = o.customer_id
 WHERE o.status = 'completed'
 GROUP BY c.city
@@ -34,8 +34,8 @@ ORDER BY revenue_idr DESC;`,
     sql: `EXPLAIN ANALYZE
 SELECT p.category,
        SUM(i.subtotal) AS revenue_idr
-FROM NOVA_DEMO.order_items AS i
-JOIN NOVA_CATALOG.products AS p
+FROM LAKESPACE_DEMO.order_items AS i
+JOIN LAKESPACE_CATALOG.products AS p
   ON p.product_id = i.product_id
 GROUP BY p.category
 ORDER BY revenue_idr DESC;`,
@@ -45,12 +45,12 @@ ORDER BY revenue_idr DESC;`,
     title: "Detect unusual demo orders",
     category: "Machine learning",
     topic: "Anomaly detection",
-    sql: `CREATE ML_MODEL nova_demo_order_anomalies
+    sql: `CREATE ML_MODEL lakespace_demo_order_anomalies
 TYPE = ANOMALY_DETECTION
 FEATURES = (total_amount, payment_method)
 MODE = INTERACTIVE
 AS SELECT order_id, total_amount, payment_method
-FROM NOVA_DEMO.orders;`,
+FROM LAKESPACE_DEMO.orders;`,
   },
   {
     id: "classify-products",
@@ -60,7 +60,7 @@ FROM NOVA_DEMO.orders;`,
     sql: `SELECT product_id,
        product_name,
        AI_CLASSIFY(product_name, 'Electronics,Audio,Accessories,Storage') AS ai_category
-FROM NOVA_CATALOG.products
+FROM LAKESPACE_CATALOG.products
 LIMIT 10;`,
   },
   {
@@ -68,19 +68,19 @@ LIMIT 10;`,
     title: "Schedule a demo sales rollup",
     category: "Tasks",
     topic: "Automation",
-    sql: `CREATE TABLE IF NOT EXISTS NOVA_ANALYTICS.demo_daily_sales (
+    sql: `CREATE TABLE IF NOT EXISTS LAKESPACE_ANALYTICS.demo_daily_sales (
   order_day DATE NOT NULL,
   revenue_idr DECIMAL(16,2) NOT NULL
 ) PRIMARY KEY (order_day)
 DISTRIBUTED BY HASH(order_day) BUCKETS 2
 PROPERTIES ("replication_num" = "1");
 
-CREATE TASK NOVA_ANALYTICS.default.demo_daily_sales_refresh
+CREATE TASK LAKESPACE_ANALYTICS.default.demo_daily_sales_refresh
 SCHEDULE = 'USING CRON 0 2 * * * Asia/Jakarta'
-AS INSERT INTO NOVA_ANALYTICS.demo_daily_sales
+AS INSERT INTO LAKESPACE_ANALYTICS.demo_daily_sales
 SELECT DATE(order_date) AS order_day,
        SUM(total_amount) AS revenue_idr
-FROM NOVA_DEMO.orders
+FROM LAKESPACE_DEMO.orders
 WHERE status = 'completed'
 GROUP BY DATE(order_date);`,
   },

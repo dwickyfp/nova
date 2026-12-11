@@ -105,7 +105,7 @@ Konsekuensinya untuk data stage yang sudah ada:
 Fixture Parquet `backend/tests/integration/fixtures/utc_flag_false_int64_ts.parquet`
 berisi kolom `id` (INT) dan `ts` (INT64 microseconds, `isAdjustedToUTC=false`)
 dengan nilai wall-clock `2024-01-02 03:04:05` dan `2024-01-02 04:05:06`. Suite
-meng-upload fixture ini sendiri ke `stages/NOVA_ANALYTICS/public/fixtures/`, jadi
+meng-upload fixture ini sendiri ke `stages/LAKESPACE_ANALYTICS/public/fixtures/`, jadi
 tidak ada langkah unggah manual. Bila fixture di-regenerate, ubah juga konstanta
 `FIXTURE_TS_ROWS` di file test agar assertion tetap cocok (lihat komentar di
 `test_engine_4_1_4_regressions.py:43-46`).
@@ -221,7 +221,7 @@ memakai nilai contoh.
 > Konfigurasi di atas hanya contoh untuk development lokal. Jangan gunakan
 > secret development di production.
 
-Setting runtime yang dulu berprefiks `NOVA_` sekarang memakai `LAKESPACE_`,
+Setting runtime yang dulu berprefiks `NOVA_` sekarang memakai `LAKESPACE_`, <!-- rebrand-r8: keep -->
 misalnya `LAKESPACE_PROCESS_ROLE`, `LAKESPACE_METADATA_HOST` dan
 `LAKESPACE_ENGINE`. Nama lama tidak dibaca lagi. Proses menolak start bila
 environment atau `.env` masih memuatnya, dan pesannya menyebut setiap key lama
@@ -468,7 +468,7 @@ Ranger tetap berlaku. Panduan pemakaian ada di `/docs` bagian **Dataviz**.
 
 Apache Superset (dulu di `/bi`) sudah dihapus sejak 2026-11-16
 ([catatan historis](docs/arch-17-superset.md)). Variabel `SUPERSET_*` dan
-`NOVA_SUPERSET_SERVICE_TOKEN` di `docker/.env` lama tidak dipakai lagi dan
+`NOVA_SUPERSET_SERVICE_TOKEN` di `docker/.env` lama tidak dipakai lagi dan <!-- rebrand-r8: keep -->
 boleh dihapus.
 
 Snapshot engine lama bukan backup lengkap control plane PG. Backup deployment
@@ -502,7 +502,7 @@ NOTEBOOK_SANDBOX_NETWORKS=      # OrbStack: 127.0.0.1/32,0.250.250.0/24
 
 Runtime dijalankan oleh `lakespace-worker` (langkah 5), jadi worker harus hidup.
 Di notebook, `con = lakespace.connect()` (tanpa import) sudah terhubung
-ke semua catalog yang dilihat role aktif (`nova`, Postgres, Snowflake). Contoh
+ke semua catalog yang dilihat role aktif (`lakespace`, Postgres, Snowflake). Contoh
 lengkap (baca tiga catalog, transformasi, merge ke LakeSpace dan Postgres) ada di
 [`docs/examples/lakespace-tour.ipynb`](docs/examples/lakespace-tour.ipynb); upload
 ke Workspaces untuk mencobanya. `con.write(...)`,
@@ -533,7 +533,7 @@ tidak dicetak:
 ```bash
 cd backend
 read -rs LAKESPACE_PASSWORD && export LAKESPACE_PASSWORD
-LAKESPACE_USER=nova_admin uv run --no-sync python scripts/notebook_live_check.py
+LAKESPACE_USER=lakespace_admin uv run --no-sync python scripts/notebook_live_check.py
 ```
 
 ---
@@ -688,7 +688,7 @@ perbarui metrik) setiap `STREAM_MAINTENANCE_INTERVAL_SECONDS` (default 300).
 Detail: `docs/sql_docs/13-lakespace-streams.md`.
 
 Amati graph dan node run lewat read API berikut serta audit LakeSpace.
-Metadata PG tidak tersedia melalui SQL pengguna; salinan `NOVA_SYSTEM`
+Metadata PG tidak tersedia melalui SQL pengguna; salinan `LAKESPACE_SYSTEM`
 sebelum cutover tidak mencerminkan aktivitas runtime baru.
 
 ### Read API orkestrasi (NOVA-54)
@@ -821,18 +821,19 @@ Buka:
 
 [http://localhost:5173/sign-in](http://localhost:5173/sign-in)
 
-Gunakan user StarRocks:
+Instalasi baru belum punya user. Buat administrator pertama sekali dari folder
+`backend`:
 
-```text
-Username: nova_admin
-Password: nova
+```bash
+cd backend
+python -m app.modules.auth.first_admin --user <nama> --password-out <file>
 ```
 
-LakeSpace melakukan autentikasi langsung ke StarRocks. LakeSpace tidak memiliki tabel
-user terpisah.
-
-Password default `nova_admin` hanya untuk setup development awal dan harus
-diganti ketika diminta.
+Perintah ini membuat user dengan role `accountadmin` dan password sementara acak
+yang ditulis ke `<file>` (hanya bisa dibaca pemiliknya). Login dengan user dan
+password itu, lalu ganti password saat diminta. Hapus file tersebut setelahnya.
+User berikutnya dibuat dari halaman Access. Detailnya ada di
+[USER_STORE.md](docs/architecture/native-engine/USER_STORE.md).
 
 ---
 
@@ -917,7 +918,7 @@ Untuk deployment Compose dengan profil `app`, `docker-compose-engine.yml`
 menjalankan `lakespace-worker` bersama backend. Isi kredensial akun worker khusus
 (`WORKER_IMPERSONATION_USER`, `WORKER_IMPERSONATION_PASSWORD`, dan, jika Ranger
 aktif, `WORKER_IMPERSONATION_ROLE`) di `docker/.env` sebelum mengaktifkan profil
-tersebut. Jangan gunakan akun `root` atau `nova_admin`.
+tersebut. Jangan gunakan akun `root` atau `lakespace_admin`.
 
 Otomasi agen terjadwal di Studio juga berjalan di `lakespace-worker`, sebagai pemilik
 jadwal. Di LakeSpace engine, gateway memeriksa privilege `IMPERSONATE` atas
@@ -944,11 +945,11 @@ http://localhost:5173
 Mulai rebrand R5c, metric Prometheus memakai prefiks `lakespace_` (misalnya
 `lakespace_http_requests_total`). Dashboard Grafana dan alert di
 `docker/observability` sudah memakai nama baru. UID dan URL dashboard tidak
-berubah. Query atau dashboard buatan sendiri yang masih memakai `nova_*` perlu
+berubah. Query atau dashboard buatan sendiri yang masih memakai `nova_*` perlu <!-- rebrand-r8: keep -->
 diganti dengan nama barunya. Header respons run Agent sekarang
 `X-LakeSpace-Run-ID`.
 
-Key Redis pindah dari `nova:` ke `lakespace:`. Sesi login, state worksheet,
+Key Redis pindah dari `nova:` ke `lakespace:`. Sesi login, state worksheet, <!-- rebrand-r8: keep -->
 data token, sesi delegated dan sesi job ML yang dibuat sebelum upgrade
 dipindahkan saat pertama kali dibaca, jadi tidak ada yang perlu login ulang.
 Saat startup, satu proses memegang leader lock dan memindahkan key runtime

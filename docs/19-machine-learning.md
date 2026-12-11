@@ -170,7 +170,7 @@ shows provider-specific storage URLs or credential values.
 - Logical model IDs remain stable across retraining. Versions increase, and
   aliases are deterministic owner/database-scoped Primary Key rows.
 - SQL-facing ML actions continue to use LakeSpace audit logging. ML-specific run
-  telemetry is stored in `NOVA_SYSTEM.ML_RUNS` for every execution attempt.
+  telemetry is stored in `LAKESPACE_SYSTEM.ML_RUNS` for every execution attempt.
 
 ## Limitations
 

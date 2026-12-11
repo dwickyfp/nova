@@ -139,7 +139,7 @@ async def test_a_user_administrator_forgets_a_removed_person(agents):  # noqa: F
                 await repo.mcp_oauth_forget_user("ana")
     # The function's setting opens nothing directly.
     async with agents.transaction(name="colleague", active="user_admin") as (_, conn):
-        await conn.execute("SELECT set_config('nova.mcp_oauth_forget','ana',true)")
+        await conn.execute("SELECT set_config('lakespace.mcp_oauth_forget','ana',true)")
         cursor = await conn.execute("SELECT count(*) AS n FROM "
                                     "lakespace_meta.config_mcp_oauth_tokens")
         assert (await cursor.fetchall()) == [{"n": 0}]
@@ -159,13 +159,13 @@ async def test_an_admin_sets_how_a_server_is_signed_in_to(agents):  # noqa: F811
     async with agents.transaction(name="platform-admin", active="ACCOUNTADMIN") as (repo, _):
         server = await repo.create_mcp_server({"name": "tickets", "transport": "http",
                                                "endpoint": "https://tickets.example/mcp"},
-                                              owner_name="__nova__")
+                                              owner_name="__lakespace__")
         assert server["auth_mode"] == "token"
         changed = await repo.update_mcp_server(
             server["server_id"], {"auth_mode": "oauth", "oauth_config": {
                 "issuer": "https://auth.example", "client_id": "c1"},
                 "oauth_client_secret": "enc:sealed"},
-            expected_revision=server["metadata_revision"], owner_name="__nova__")
+            expected_revision=server["metadata_revision"], owner_name="__lakespace__")
         assert changed["auth_mode"] == "oauth" and changed["oauth_config"]["client_id"] == "c1"
     from app.modules.agents.metadata_repository import CredentialRefused as Refused
 
@@ -173,7 +173,7 @@ async def test_an_admin_sets_how_a_server_is_signed_in_to(agents):  # noqa: F811
         async with agents.transaction(name="platform-admin", active="ACCOUNTADMIN") as (repo, _):
             await repo.update_mcp_server(
                 server["server_id"], {"oauth_client_secret": "plain"},
-                expected_revision=changed["metadata_revision"], owner_name="__nova__")
+                expected_revision=changed["metadata_revision"], owner_name="__lakespace__")
 
 
 def test_the_reversal_drops_exactly_what_0080_adds():

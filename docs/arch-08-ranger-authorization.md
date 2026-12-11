@@ -33,7 +33,7 @@ Trust boundaries:
 1. StarRocks authenticates users and owns marker assignment/default state.
 2. LakeSpace validates exactly one role and reasserts it on every delegated query.
 3. Ranger owns policy decisions and role-scoped user attributes.
-4. Root and system pools are limited to `NOVA_SYSTEM`, health, and bootstrap.
+4. Root and system pools are limited to `LAKESPACE_SYSTEM`, health, and bootstrap.
 5. StarRocks port 9030 stays on the compose network; clients enter through 4406.
 6. FE reaches Ranger downloads only through an authenticated, allowlisted
    bridge on an internal Docker network; the bridge has no public listener.
@@ -57,7 +57,7 @@ and mask requests. `active_role` mode rejects zero or multiple active role IDs.
 The upstream-compatible default remains `assigned_roles`; LakeSpace's XML opts in.
 
 Under Ranger, `information_schema` itself is governed. The managed policy
-`nova-managed/bi/metadata/default_catalog` (provisioned by
+`lakespace-managed/bi/metadata/default_catalog` (provisioned by
 `docker/ranger/bootstrap.py`, defined by `compile_reflection_policy`) lets
 Ranger's `public` group read the reflection views `tables`, `tables_config`,
 `columns`, `views` and `materialized_views`. It adds no object access: the rows
@@ -74,8 +74,8 @@ access to it. Ranger applies a deny item to `_any` only when the deny covers
 every access type of the service definition, so a deny of `select` alone
 hides a table's data but not its name from anyone with a wildcard grant
 (verified on the pinned FE and Ranger 2.8, 2026-11-23). The Streams journal
-guard `nova-managed/stream-journals` therefore denies every access type, read
-from the service definition, on `__nova_stream_*`; see
+guard `lakespace-managed/stream-journals` therefore denies every access type, read
+from the service definition, on `__lakespace_stream_*`; see
 [LakeSpace Streams](sql_docs/13-lakespace-streams.md#journal-tables). This works the same
 for LakeSpace SQL and a direct engine login, with no FE patch.
 
@@ -89,7 +89,7 @@ for LakeSpace SQL and a direct engine login, with no FE patch.
 - Caches: principal, role, and context version partition data-derived entries.
 - Governance: row filters and masks compile to Ranger policies only.
 - Audit: LakeSpace records queries, role switches, and security administration in
-  `NOVA_SYSTEM`; see the deployment limitation for FE Ranger audit destinations.
+  `LAKESPACE_SYSTEM`; see the deployment limitation for FE Ranger audit destinations.
 
 ## Configuration
 

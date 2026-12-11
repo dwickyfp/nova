@@ -64,7 +64,7 @@ def test_the_open_sql_is_the_reference_when_nothing_is_selected():
 
     app = AstroAppContext.model_validate({
         "version": 1, "surface": {"id": "workspace.sql", "route": "/workspaces"},
-        "editor": {"language": "sql", "text": "SELECT city FROM NOVA_RETAIL_FIELD.outlets"},
+        "editor": {"language": "sql", "text": "SELECT city FROM LAKESPACE_RETAIL_FIELD.outlets"},
     })
     assert resolve_app_references("make this faster", app)["editorText"].startswith("SELECT city")
     selected = AstroAppContext.model_validate({

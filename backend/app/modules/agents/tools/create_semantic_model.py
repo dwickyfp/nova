@@ -38,8 +38,8 @@ _PARAMETERS = {
             "type": "array",
             "items": {"type": "string"},
             "description": (
-                "Fully-qualified tables to include, e.g. ['NOVA_DEMO.orders', "
-                "'NOVA_CATALOG.products']. Column metadata for these is fetched "
+                "Fully-qualified tables to include, e.g. ['LAKESPACE_DEMO.orders', "
+                "'LAKESPACE_CATALOG.products']. Column metadata for these is fetched "
                 "and used to ground the model."
             ),
         },

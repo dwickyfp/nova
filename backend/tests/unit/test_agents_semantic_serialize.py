@@ -16,7 +16,7 @@ SPEC = {
     "datasets": [
         {
             "name": "orders",
-            "source": "NOVA_DEMO.orders",
+            "source": "LAKESPACE_DEMO.orders",
             "primary_key": "order_id",
             "description": "One row per order",
             "fields": [
@@ -27,7 +27,7 @@ SPEC = {
         },
         {
             "name": "customers",
-            "source": "NOVA_DEMO.customers",
+            "source": "LAKESPACE_DEMO.customers",
             "fields": [{"name": "customer_id", "datatype": "Integer"}],
         },
     ],

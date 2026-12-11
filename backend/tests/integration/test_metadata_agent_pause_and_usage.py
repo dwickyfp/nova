@@ -80,7 +80,7 @@ async def test_figures_follow_who_may_open_the_agent(agents):  # noqa: F811
         assert set(await repo.usage_figures([agent["agent_id"]])) == {""}
     # Turning the function's setting on does not open anyone else's rows directly.
     async with agents.transaction(read_only=True) as (_, conn):
-        await conn.execute("SELECT set_config('nova.agent_usage_read','on',true)")
+        await conn.execute("SELECT set_config('lakespace.agent_usage_read','on',true)")
         cursor = await conn.execute("SELECT DISTINCT owner_name FROM "
                                     "lakespace_meta.config_agent_runs")
         assert [r["owner_name"] for r in await cursor.fetchall()] == ["agent-owner"]
@@ -189,7 +189,7 @@ async def test_a_non_owner_cannot_transfer_or_read_the_subject(agents):  # noqa:
     # Turning the transfer setting on does not let anyone write the rows directly.
     with pytest.raises(MetadataPermissionDenied):
         async with agents.transaction(name="colleague", active="VIEWER") as (_, conn):
-            await conn.execute("SELECT set_config('nova.agent_transfer',%s,true)",
+            await conn.execute("SELECT set_config('lakespace.agent_transfer',%s,true)",
                                (agent["agent_id"],))
             await conn.execute("UPDATE lakespace_meta.config_agents SET owner_name='colleague' "
                                "WHERE agent_id=%s", (agent["agent_id"],))

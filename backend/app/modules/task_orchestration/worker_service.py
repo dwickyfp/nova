@@ -7,7 +7,7 @@ through a consumer group. The loop does three things on each cycle:
 2. **Claim** deliveries whose consumer died before acking, so a crashed worker's
    job is finished by another.
 3. **Reconcile** on a slower cadence, re-deriving graph runs the stream lost
-   (Redis flush, worker death mid-node) from ``NOVA_SYSTEM`` alone.
+   (Redis flush, worker death mid-node) from ``LAKESPACE_SYSTEM`` alone.
 
 Every handler is idempotent, so steps 2 and 3 can re-process a job without
 executing a node twice.
@@ -92,7 +92,7 @@ class WorkerService:
            ``SUBMIT TASK`` has settled in ``information_schema.task_runs`` and
            surface an auto-paused task, so a DAG never hangs silently (NOVA-37).
         2. **Lost trace by heartbeat** — a node whose worker died stops stamping
-           ``heartbeat_at``; it is abandoned from durable ``NOVA_SYSTEM`` state,
+           ``heartbeat_at``; it is abandoned from durable ``LAKESPACE_SYSTEM`` state,
            never inferred from the engine's (engine-wide, uninformative) archive
            failure (NOVA-46). Without this the row stays ``running`` and the DAG
            cannot re-evaluate it.

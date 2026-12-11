@@ -146,10 +146,10 @@ class TestSplitScheme:
         assert _split_scheme(REF) == (None, REF)
 
     def test_scheme_is_split(self):
-        assert _split_scheme("aws://nova/s3") == ("aws", "nova/s3")
+        assert _split_scheme("aws://lakespace/s3") == ("aws", "lakespace/s3")
 
     def test_bare_name_has_no_scheme(self):
-        assert _split_scheme("nova/s3") == (None, "nova/s3")
+        assert _split_scheme("lakespace/s3") == (None, "lakespace/s3")
 
 
 class TestResolveSecretReference:
@@ -168,9 +168,9 @@ class TestResolveSecretReference:
 
         provider = FakeProvider(SecretValue(ACCESS_KEY, SECRET_KEY))
         resolve_secret_reference(
-            "aws://nova/s3", providers={"aws": provider}, use_cache=False
+            "aws://lakespace/s3", providers={"aws": provider}, use_cache=False
         )
-        assert provider.calls == ["nova/s3"]
+        assert provider.calls == ["lakespace/s3"]
 
     def test_provider_error_is_wrapped(self):
         provider = FakeProvider(error=RuntimeError("AccessDenied"))
@@ -534,8 +534,8 @@ class TestConfigParsing:
 
         from app.core import config as config_module
 
-        nova = tmp_path / "lakespace.yaml"
-        nova.write_text(
+        lakespace = tmp_path / "lakespace.yaml"
+        lakespace.write_text(
             yaml.safe_dump(
                 {
                     "storage": {
@@ -550,7 +550,7 @@ class TestConfigParsing:
                 }
             )
         )
-        monkeypatch.setattr(config_module.settings, "LAKESPACE_CONFIG_PATH", str(nova))
+        monkeypatch.setattr(config_module.settings, "LAKESPACE_CONFIG_PATH", str(lakespace))
         config_module.load_lakespace_app_config.cache_clear()
         try:
             loaded = config_module.load_lakespace_app_config()
@@ -559,7 +559,7 @@ class TestConfigParsing:
             config_module.load_lakespace_app_config.cache_clear()
 
 
-def test_secret_value_not_in_nova_system_reference_tuple():
+def test_secret_value_not_in_lakespace_system_reference_tuple():
     """Acceptance 8: only the reference — never a value — is a persisted token."""
     conn = StorageConnectionConfig(
         name="x", type="s3", endpoint="", bucket="b", access_key="a",

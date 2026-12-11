@@ -27,7 +27,7 @@ def user(name: str, role: str, *, version: int = 1) -> dict:
     }
 
 
-ADMIN = user("nova_admin", "ACCOUNTADMIN")
+ADMIN = user("lakespace_admin", "ACCOUNTADMIN")
 FINANCE_STEWARD = user("fiona", "finance_steward")
 SALES_STEWARD = user("sam", "sales_steward")
 ANALYST = user("ana", "finance_analyst")

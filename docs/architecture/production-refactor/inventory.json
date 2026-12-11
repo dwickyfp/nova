@@ -379,7 +379,7 @@
       "backend/app/modules/agents/versions.py:67"
     ],
     "CONFIG_AI_MODELS": [
-      "backend/app/common/nova_system.py:436",
+      "backend/app/common/lakespace_system.py:436",
       "backend/app/modules/ai_ml/service.py:176",
       "backend/app/modules/ai_ml/service.py:254",
       "backend/app/modules/ai_ml/service.py:263",
@@ -577,7 +577,7 @@
       "backend/app/modules/superset/publication.py:41"
     ],
     "CONFIG_DATA_SCOPE_ASSIGNMENTS": [
-      "backend/app/common/nova_system.py:251",
+      "backend/app/common/lakespace_system.py:251",
       "backend/app/modules/access_control/service.py:407",
       "backend/migrations/20260922_ranger_access_control.sql:38"
     ],
@@ -597,8 +597,8 @@
       "backend/app/modules/agents/deep_research.py:92"
     ],
     "CONFIG_ENTITIES": [
-      "backend/app/common/nova_system.py:23",
-      "backend/app/common/nova_system.py:518",
+      "backend/app/common/lakespace_system.py:23",
+      "backend/app/common/lakespace_system.py:518",
       "backend/app/modules/catalog/links.py:191",
       "backend/app/modules/intelligence/entities.py:135",
       "backend/app/modules/intelligence/entities.py:148",
@@ -876,13 +876,13 @@
       "docker/init-nova.sql:92"
     ],
     "CONFIG_SECURITY_POLICIES": [
-      "backend/app/common/nova_system.py:239",
+      "backend/app/common/lakespace_system.py:239",
       "backend/app/modules/access_control/service.py:540",
       "backend/app/modules/access_control/service.py:894",
       "backend/migrations/20260922_ranger_access_control.sql:26"
     ],
     "CONFIG_SECURITY_ROLE_PROJECTIONS": [
-      "backend/app/common/nova_system.py:227",
+      "backend/app/common/lakespace_system.py:227",
       "backend/app/modules/access_control/service.py:152",
       "backend/app/modules/access_control/service.py:83",
       "backend/app/modules/access_control/service.py:898",
@@ -1105,7 +1105,7 @@
       "backend/app/modules/agents/sharing.py:20"
     ],
     "CONFIG_TASKS": [
-      "backend/app/common/nova_system.py:126",
+      "backend/app/common/lakespace_system.py:126",
       "backend/app/modules/explorer/repository.py:291",
       "backend/app/modules/objects/service.py:344",
       "backend/app/modules/task_orchestration/repository.py:16",
@@ -1128,7 +1128,7 @@
       "docker/init-nova.sql:479"
     ],
     "CONFIG_TASK_EDGES": [
-      "backend/app/common/nova_system.py:152",
+      "backend/app/common/lakespace_system.py:152",
       "backend/app/modules/task_orchestration/repository.py:17",
       "backend/app/modules/task_orchestration/repository.py:322",
       "backend/app/modules/task_orchestration/repository.py:323",
@@ -1143,7 +1143,7 @@
       "docker/init-nova.sql:504"
     ],
     "CONFIG_TASK_GRAPH_RUNS": [
-      "backend/app/common/nova_system.py:164",
+      "backend/app/common/lakespace_system.py:164",
       "backend/app/modules/task_orchestration/repository.py:1004",
       "backend/app/modules/task_orchestration/repository.py:18",
       "backend/app/modules/task_orchestration/repository.py:377",
@@ -1174,14 +1174,14 @@
       "docker/init-nova.sql:524"
     ],
     "CONFIG_TASK_ROLE_BINDINGS": [
-      "backend/app/common/nova_system.py:116",
+      "backend/app/common/lakespace_system.py:116",
       "backend/app/modules/task_orchestration/repository.py:187",
       "backend/app/modules/task_orchestration/repository.py:193",
       "backend/app/modules/task_orchestration/repository.py:20",
       "docker/init-nova.sql:515"
     ],
     "CONFIG_TASK_RUNS": [
-      "backend/app/common/nova_system.py:182",
+      "backend/app/common/lakespace_system.py:182",
       "backend/app/modules/task_orchestration/repository.py:19",
       "backend/app/modules/task_orchestration/repository.py:549",
       "backend/app/modules/task_orchestration/repository.py:550",
@@ -1215,10 +1215,10 @@
     "CONFIG_USER_PREFERENCES": [
       "backend/app/common/news_entitlement.py:39",
       "backend/app/common/news_entitlement.py:55",
-      "backend/app/common/nova_system.py:523",
-      "backend/app/common/nova_system.py:528",
-      "backend/app/common/nova_system.py:574",
-      "backend/app/common/nova_system.py:585",
+      "backend/app/common/lakespace_system.py:523",
+      "backend/app/common/lakespace_system.py:528",
+      "backend/app/common/lakespace_system.py:574",
+      "backend/app/common/lakespace_system.py:585",
       "backend/app/common/user_flags.py:32",
       "backend/app/common/user_flags.py:48",
       "backend/app/modules/agents/studio_service.py:103",
@@ -1248,8 +1248,8 @@
       "backend/app/modules/agents/verified_candidates.py:95"
     ],
     "CONFIG_WORKSPACES": [
-      "backend/app/common/nova_system.py:516",
-      "backend/app/common/nova_system.py:65",
+      "backend/app/common/lakespace_system.py:516",
+      "backend/app/common/lakespace_system.py:65",
       "backend/app/modules/workspaces/spaces.py:120",
       "backend/app/modules/workspaces/spaces.py:139",
       "backend/app/modules/workspaces/spaces.py:146",
@@ -1258,8 +1258,8 @@
       "docker/init-nova.sql:133"
     ],
     "CONFIG_WORKSPACE_ENTRIES": [
-      "backend/app/common/nova_system.py:43",
-      "backend/app/common/nova_system.py:514",
+      "backend/app/common/lakespace_system.py:43",
+      "backend/app/common/lakespace_system.py:514",
       "backend/app/modules/workspaces/repository.py:168",
       "backend/app/modules/workspaces/repository.py:172",
       "backend/app/modules/workspaces/repository.py:180",
@@ -1275,8 +1275,8 @@
       "docker/init-nova.sql:114"
     ],
     "CONFIG_WORKSPACE_FILE_VERSIONS": [
-      "backend/app/common/nova_system.py:515",
-      "backend/app/common/nova_system.py:98",
+      "backend/app/common/lakespace_system.py:515",
+      "backend/app/common/lakespace_system.py:98",
       "backend/app/modules/workspaces/repository.py:107",
       "backend/app/modules/workspaces/repository.py:113",
       "backend/app/modules/workspaces/repository.py:119",
@@ -1290,8 +1290,8 @@
       "docker/init-nova.sql:154"
     ],
     "CONFIG_WORKSPACE_SHARES": [
-      "backend/app/common/nova_system.py:517",
-      "backend/app/common/nova_system.py:80",
+      "backend/app/common/lakespace_system.py:517",
+      "backend/app/common/lakespace_system.py:80",
       "backend/app/modules/workspaces/spaces.py:115",
       "backend/app/modules/workspaces/spaces.py:128",
       "backend/app/modules/workspaces/spaces.py:158",
@@ -1314,8 +1314,8 @@
       "docker/init-nova.sql:638"
     ],
     "ML_MODELS": [
-      "backend/app/common/nova_system.py:470",
-      "backend/app/common/nova_system.py:480",
+      "backend/app/common/lakespace_system.py:470",
+      "backend/app/common/lakespace_system.py:480",
       "backend/app/modules/ml_engine/registry/repository.py:136",
       "backend/app/modules/ml_engine/registry/repository.py:167",
       "backend/app/modules/ml_engine/registry/repository.py:174",
@@ -1333,17 +1333,17 @@
       "docker/init-nova.sql:581"
     ],
     "ML_MODELS_PK": [
-      "backend/app/common/nova_system.py:298",
-      "backend/app/common/nova_system.py:468",
-      "backend/app/common/nova_system.py:470",
-      "backend/app/common/nova_system.py:481",
+      "backend/app/common/lakespace_system.py:298",
+      "backend/app/common/lakespace_system.py:468",
+      "backend/app/common/lakespace_system.py:470",
+      "backend/app/common/lakespace_system.py:481",
       "backend/migrations/20260921_native_ml.sql:59",
       "backend/migrations/20260921_native_ml.sql:77",
       "backend/migrations/20260921_native_ml.sql:90"
     ],
     "ML_MODEL_ALIASES": [
-      "backend/app/common/nova_system.py:486",
-      "backend/app/common/nova_system.py:491",
+      "backend/app/common/lakespace_system.py:486",
+      "backend/app/common/lakespace_system.py:491",
       "backend/app/modules/ml_engine/registry/repository.py:313",
       "backend/app/modules/ml_engine/registry/repository.py:379",
       "backend/app/modules/ml_engine/service.py:1353",
@@ -1354,18 +1354,18 @@
       "docker/init-nova.sql:626"
     ],
     "ML_MODEL_ALIASES_PK": [
-      "backend/app/common/nova_system.py:284",
-      "backend/app/common/nova_system.py:484",
-      "backend/app/common/nova_system.py:486",
-      "backend/app/common/nova_system.py:493",
+      "backend/app/common/lakespace_system.py:284",
+      "backend/app/common/lakespace_system.py:484",
+      "backend/app/common/lakespace_system.py:486",
+      "backend/app/common/lakespace_system.py:493",
       "backend/migrations/20260921_native_ml.sql:106",
       "backend/migrations/20260921_native_ml.sql:111",
       "backend/migrations/20260921_native_ml.sql:92"
     ],
     "ML_MODEL_VERSIONS": [
-      "backend/app/common/nova_system.py:454",
-      "backend/app/common/nova_system.py:462",
-      "backend/app/common/nova_system.py:470",
+      "backend/app/common/lakespace_system.py:454",
+      "backend/app/common/lakespace_system.py:462",
+      "backend/app/common/lakespace_system.py:470",
       "backend/app/modules/ml_engine/registry/repository.py:126",
       "backend/app/modules/ml_engine/registry/repository.py:141",
       "backend/app/modules/ml_engine/registry/repository.py:191",
@@ -1396,17 +1396,17 @@
       "docker/init-nova.sql:600"
     ],
     "ML_MODEL_VERSIONS_PK": [
-      "backend/app/common/nova_system.py:319",
-      "backend/app/common/nova_system.py:452",
-      "backend/app/common/nova_system.py:454",
-      "backend/app/common/nova_system.py:465",
+      "backend/app/common/lakespace_system.py:319",
+      "backend/app/common/lakespace_system.py:452",
+      "backend/app/common/lakespace_system.py:454",
+      "backend/app/common/lakespace_system.py:465",
       "backend/migrations/20260921_native_ml.sql:23",
       "backend/migrations/20260921_native_ml.sql:49",
       "backend/migrations/20260921_native_ml.sql:57"
     ],
     "ML_RUNS": [
-      "backend/app/common/nova_system.py:202",
-      "backend/app/common/nova_system.py:445",
+      "backend/app/common/lakespace_system.py:202",
+      "backend/app/common/lakespace_system.py:445",
       "backend/app/modules/ml_engine/registry/repository.py:279",
       "backend/migrations/20260921_native_ml.sql:113",
       "docker/init-nova.sql:648"
@@ -1716,7 +1716,7 @@
       "backend/app/modules/superset/publication.py:40"
     ],
     "CONFIG_DATA_SCOPE_ASSIGNMENTS": [
-      "backend/app/common/nova_system.py:251",
+      "backend/app/common/lakespace_system.py:251",
       "backend/migrations/20260922_ranger_access_control.sql:38"
     ],
     "CONFIG_DECISION_EVENTS": [
@@ -1732,8 +1732,8 @@
       "backend/app/modules/agents/deep_research.py:92"
     ],
     "CONFIG_ENTITIES": [
-      "backend/app/common/nova_system.py:23",
-      "backend/app/common/nova_system.py:518",
+      "backend/app/common/lakespace_system.py:23",
+      "backend/app/common/lakespace_system.py:518",
       "backend/migrations/20260923_intelligence_entities.sql:1",
       "docker/init-nova.sql:202"
     ],
@@ -1913,11 +1913,11 @@
       "docker/init-nova.sql:92"
     ],
     "CONFIG_SECURITY_POLICIES": [
-      "backend/app/common/nova_system.py:239",
+      "backend/app/common/lakespace_system.py:239",
       "backend/migrations/20260922_ranger_access_control.sql:26"
     ],
     "CONFIG_SECURITY_ROLE_PROJECTIONS": [
-      "backend/app/common/nova_system.py:227",
+      "backend/app/common/lakespace_system.py:227",
       "backend/migrations/20260922_ranger_access_control.sql:5"
     ],
     "CONFIG_SEMANTIC_BI_DATASETS": [
@@ -2005,23 +2005,23 @@
       "backend/app/modules/agents/sharing.py:20"
     ],
     "CONFIG_TASKS": [
-      "backend/app/common/nova_system.py:126",
+      "backend/app/common/lakespace_system.py:126",
       "docker/init-nova.sql:479"
     ],
     "CONFIG_TASK_EDGES": [
-      "backend/app/common/nova_system.py:152",
+      "backend/app/common/lakespace_system.py:152",
       "docker/init-nova.sql:504"
     ],
     "CONFIG_TASK_GRAPH_RUNS": [
-      "backend/app/common/nova_system.py:164",
+      "backend/app/common/lakespace_system.py:164",
       "docker/init-nova.sql:524"
     ],
     "CONFIG_TASK_ROLE_BINDINGS": [
-      "backend/app/common/nova_system.py:116",
+      "backend/app/common/lakespace_system.py:116",
       "docker/init-nova.sql:515"
     ],
     "CONFIG_TASK_RUNS": [
-      "backend/app/common/nova_system.py:182",
+      "backend/app/common/lakespace_system.py:182",
       "docker/init-nova.sql:541"
     ],
     "CONFIG_TOOLS": [
@@ -2036,23 +2036,23 @@
       "backend/app/modules/agents/verified_candidates.py:95"
     ],
     "CONFIG_WORKSPACES": [
-      "backend/app/common/nova_system.py:516",
-      "backend/app/common/nova_system.py:65",
+      "backend/app/common/lakespace_system.py:516",
+      "backend/app/common/lakespace_system.py:65",
       "docker/init-nova.sql:133"
     ],
     "CONFIG_WORKSPACE_ENTRIES": [
-      "backend/app/common/nova_system.py:43",
-      "backend/app/common/nova_system.py:514",
+      "backend/app/common/lakespace_system.py:43",
+      "backend/app/common/lakespace_system.py:514",
       "docker/init-nova.sql:114"
     ],
     "CONFIG_WORKSPACE_FILE_VERSIONS": [
-      "backend/app/common/nova_system.py:515",
-      "backend/app/common/nova_system.py:98",
+      "backend/app/common/lakespace_system.py:515",
+      "backend/app/common/lakespace_system.py:98",
       "docker/init-nova.sql:154"
     ],
     "CONFIG_WORKSPACE_SHARES": [
-      "backend/app/common/nova_system.py:517",
-      "backend/app/common/nova_system.py:80",
+      "backend/app/common/lakespace_system.py:517",
+      "backend/app/common/lakespace_system.py:80",
       "docker/init-nova.sql:144"
     ],
     "LINEAGE_LOAD_HISTORY": [
@@ -2068,29 +2068,29 @@
       "docker/init-nova.sql:581"
     ],
     "ML_MODELS_PK": [
-      "backend/app/common/nova_system.py:298",
-      "backend/app/common/nova_system.py:468",
+      "backend/app/common/lakespace_system.py:298",
+      "backend/app/common/lakespace_system.py:468",
       "backend/migrations/20260921_native_ml.sql:59"
     ],
     "ML_MODEL_ALIASES": [
       "docker/init-nova.sql:626"
     ],
     "ML_MODEL_ALIASES_PK": [
-      "backend/app/common/nova_system.py:284",
-      "backend/app/common/nova_system.py:484",
+      "backend/app/common/lakespace_system.py:284",
+      "backend/app/common/lakespace_system.py:484",
       "backend/migrations/20260921_native_ml.sql:92"
     ],
     "ML_MODEL_VERSIONS": [
       "docker/init-nova.sql:600"
     ],
     "ML_MODEL_VERSIONS_PK": [
-      "backend/app/common/nova_system.py:319",
-      "backend/app/common/nova_system.py:452",
+      "backend/app/common/lakespace_system.py:319",
+      "backend/app/common/lakespace_system.py:452",
       "backend/migrations/20260921_native_ml.sql:23"
     ],
     "ML_RUNS": [
-      "backend/app/common/nova_system.py:202",
-      "backend/app/common/nova_system.py:445",
+      "backend/app/common/lakespace_system.py:202",
+      "backend/app/common/lakespace_system.py:445",
       "backend/migrations/20260921_native_ml.sql:113",
       "docker/init-nova.sql:648"
     ],
@@ -2277,7 +2277,7 @@
       "source_file_sha256": "70787869b3042dfe2926abaa0b8a370812d80dac437cfe1497560538ce12589e",
       "callsite_sha256": "485974e182cdce18aba8158f0a6808d634796ac38d89cac308279b68636cc526",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
     },
     {
       "path": "backend/app/common/news_entitlement.py",
@@ -2299,10 +2299,10 @@
       "source_file_sha256": "70787869b3042dfe2926abaa0b8a370812d80dac437cfe1497560538ce12589e",
       "callsite_sha256": "063bcc562de92f69b27f7271cb5d72667b7d38c8eb00642d0ac55e040442ca0f",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.news_enabled preference; engine NOW; admin entitlement writer; see WAVE_A_REVIEW.md"
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 399,
       "column": 19,
       "end_line": 404,
@@ -2320,7 +2320,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 409,
       "column": 19,
       "end_line": 409,
@@ -2338,7 +2338,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 419,
       "column": 18,
       "end_line": 421,
@@ -2356,7 +2356,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 435,
       "column": 18,
       "end_line": 437,
@@ -2378,7 +2378,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 445,
       "column": 10,
       "end_line": 445,
@@ -2406,7 +2406,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 448,
       "column": 18,
       "end_line": 450,
@@ -2432,7 +2432,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 452,
       "column": 14,
       "end_line": 452,
@@ -2460,7 +2460,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 453,
       "column": 14,
       "end_line": 460,
@@ -2489,7 +2489,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 461,
       "column": 14,
       "end_line": 463,
@@ -2517,7 +2517,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 464,
       "column": 14,
       "end_line": 466,
@@ -2545,7 +2545,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 468,
       "column": 14,
       "end_line": 468,
@@ -2573,7 +2573,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 469,
       "column": 14,
       "end_line": 479,
@@ -2603,7 +2603,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 480,
       "column": 14,
       "end_line": 480,
@@ -2631,7 +2631,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 481,
       "column": 14,
       "end_line": 481,
@@ -2659,7 +2659,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 484,
       "column": 10,
       "end_line": 484,
@@ -2687,7 +2687,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 485,
       "column": 10,
       "end_line": 489,
@@ -2716,7 +2716,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 490,
       "column": 10,
       "end_line": 492,
@@ -2744,7 +2744,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 493,
       "column": 10,
       "end_line": 493,
@@ -2772,7 +2772,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 503,
       "column": 14,
       "end_line": 503,
@@ -2790,7 +2790,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 514,
       "column": 14,
       "end_line": 514,
@@ -2798,7 +2798,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "CREATE",
       "literal_tables": [
         "CONFIG_WORKSPACE_ENTRIES"
@@ -2817,7 +2817,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 515,
       "column": 14,
       "end_line": 515,
@@ -2825,7 +2825,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "CREATE",
       "literal_tables": [
         "CONFIG_WORKSPACE_FILE_VERSIONS"
@@ -2844,7 +2844,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 516,
       "column": 14,
       "end_line": 516,
@@ -2852,7 +2852,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "CREATE",
       "literal_tables": [
         "CONFIG_WORKSPACES"
@@ -2871,7 +2871,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 517,
       "column": 14,
       "end_line": 517,
@@ -2879,7 +2879,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "CREATE",
       "literal_tables": [
         "CONFIG_WORKSPACE_SHARES"
@@ -2898,7 +2898,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 518,
       "column": 14,
       "end_line": 518,
@@ -2906,7 +2906,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "CREATE",
       "literal_tables": [
         "CONFIG_ENTITIES"
@@ -2925,7 +2925,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 520,
       "column": 18,
       "end_line": 520,
@@ -2933,7 +2933,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "DYNAMIC",
       "literal_tables": [],
       "function_candidate_tables": [
@@ -2950,7 +2950,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 522,
       "column": 23,
       "end_line": 525,
@@ -2958,7 +2958,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "SELECT",
       "literal_tables": [
         "CONFIG_USER_PREFERENCES"
@@ -2977,7 +2977,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 527,
       "column": 18,
       "end_line": 531,
@@ -2985,7 +2985,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "INSERT",
       "literal_tables": [
         "CONFIG_USER_PREFERENCES"
@@ -3004,7 +3004,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 538,
       "column": 14,
       "end_line": 538,
@@ -3012,7 +3012,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "DYNAMIC",
       "literal_tables": [],
       "function_candidate_tables": [
@@ -3029,7 +3029,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 558,
       "column": 18,
       "end_line": 558,
@@ -3037,7 +3037,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "DYNAMIC",
       "literal_tables": [],
       "function_candidate_tables": [
@@ -3054,7 +3054,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 562,
       "column": 26,
       "end_line": 564,
@@ -3062,7 +3062,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "ALTER",
       "literal_tables": [],
       "function_candidate_tables": [
@@ -3079,7 +3079,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 567,
       "column": 14,
       "end_line": 567,
@@ -3087,7 +3087,7 @@
       "api": "execute_system",
       "dispatch": "direct",
       "receiver": "db",
-      "function": "init_nova_system",
+      "function": "init_lakespace_system",
       "statement_kind": "DYNAMIC",
       "literal_tables": [],
       "function_candidate_tables": [
@@ -3104,7 +3104,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 573,
       "column": 23,
       "end_line": 576,
@@ -3126,7 +3126,7 @@
       "review_notes": "Reviewed current SQL and fixed dynamic table callers; see WAVE_H_REVIEW.md for governance, publication, bootstrap and raw-connection inventory gap."
     },
     {
-      "path": "backend/app/common/nova_system.py",
+      "path": "backend/app/common/lakespace_system.py",
       "line": 584,
       "column": 10,
       "end_line": 588,
@@ -3167,7 +3167,7 @@
       "source_file_sha256": "79d993d4d1b21a0299efbfe9ae5e38bc6717d72fb96962fd0a7e9f9e1d846781",
       "callsite_sha256": "353504558293e7b01de2e12cb44a979fc2735aaeb33c5a0ab0a23960d0b70c36",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
     },
     {
       "path": "backend/app/common/user_flags.py",
@@ -3189,7 +3189,7 @@
       "source_file_sha256": "79d993d4d1b21a0299efbfe9ae5e38bc6717d72fb96962fd0a7e9f9e1d846781",
       "callsite_sha256": "cce9512ff44b7ffef6230ddb637a4c256e56fa95755dc2fa85afa3e613053574",
       "review_status": "CLASSIFIED_METADATA",
-      "review_notes": "METADATA: reserved nova.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
+      "review_notes": "METADATA: reserved lakespace.must_change_password preference; engine NOW; account-flow writer; see WAVE_A_REVIEW.md"
     },
     {
       "path": "backend/app/core/database.py",
@@ -24597,17 +24597,17 @@
       },
       "system_calls": []
     },
-    "backend/tests/integration/_nova_system_ddl.py": {
+    "backend/tests/integration/_lakespace_system_ddl.py": {
       "references": {
         "AUDIT_LOG": [
-          "backend/tests/integration/_nova_system_ddl.py:22",
-          "backend/tests/integration/_nova_system_ddl.py:68",
-          "backend/tests/integration/_nova_system_ddl.py:77"
+          "backend/tests/integration/_lakespace_system_ddl.py:22",
+          "backend/tests/integration/_lakespace_system_ddl.py:68",
+          "backend/tests/integration/_lakespace_system_ddl.py:77"
         ]
       },
       "system_calls": [
         {
-          "path": "backend/tests/integration/_nova_system_ddl.py",
+          "path": "backend/tests/integration/_lakespace_system_ddl.py",
           "line": 63,
           "column": 17,
           "end_line": 63,
@@ -24627,7 +24627,7 @@
           "review_notes": ""
         },
         {
-          "path": "backend/tests/integration/_nova_system_ddl.py",
+          "path": "backend/tests/integration/_lakespace_system_ddl.py",
           "line": 68,
           "column": 18,
           "end_line": 68,
@@ -24649,7 +24649,7 @@
           "review_notes": ""
         },
         {
-          "path": "backend/tests/integration/_nova_system_ddl.py",
+          "path": "backend/tests/integration/_lakespace_system_ddl.py",
           "line": 69,
           "column": 18,
           "end_line": 72,
@@ -24669,7 +24669,7 @@
           "review_notes": ""
         },
         {
-          "path": "backend/tests/integration/_nova_system_ddl.py",
+          "path": "backend/tests/integration/_lakespace_system_ddl.py",
           "line": 67,
           "column": 22,
           "end_line": 67,
@@ -24689,7 +24689,7 @@
           "review_notes": ""
         },
         {
-          "path": "backend/tests/integration/_nova_system_ddl.py",
+          "path": "backend/tests/integration/_lakespace_system_ddl.py",
           "line": 76,
           "column": 26,
           "end_line": 78,
@@ -32824,10 +32824,10 @@
         }
       ]
     },
-    "backend/tests/unit/test_nova118_batch_predict_as_caller.py": {
+    "backend/tests/unit/test_batch_predict_as_caller.py": {
       "references": {
         "CONFIG_STAGES": [
-          "backend/tests/unit/test_nova118_batch_predict_as_caller.py:22"
+          "backend/tests/unit/test_batch_predict_as_caller.py:22"
         ]
       },
       "system_calls": []

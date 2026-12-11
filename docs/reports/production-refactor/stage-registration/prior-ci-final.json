@@ -3,7 +3,7 @@
   "commit": "033ed8d3",
   "status": "completed",
   "conclusion": "failure",
-  "url": "https://github.com/dwickyfp/nova/actions/runs/43089852697",
+  "url": "https://github.com/dwickyfp/lakespace/actions/runs/43089852697",
   "jobs": [
     {
       "name": "Grammar drift (ANTLR regenerate-and-diff)",

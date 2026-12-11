@@ -27,7 +27,7 @@ from app.modules.catalog.sync import Harvest, Relation
 from tests.unit.single_engine import starrocks_path
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "encrypted_password": "enc",
     "session_id": "s1",
     "active_role": "ACCOUNTADMIN",
@@ -75,7 +75,7 @@ async def test_upsert_drops_credential_properties(recording_db):
             "name": "lake",
             "kind": "external",
             "catalog_type": "iceberg",
-            "source": "nova",
+            "source": "lakespace",
             "properties": {
                 "aws.s3.secret_key": "LEAK_SECRET",
                 "hive.metastore.password": "LEAK_PW",
@@ -291,7 +291,7 @@ def memory_repo(monkeypatch):
 
         @contextlib.asynccontextmanager
         async def transaction(actor=None, *, read_only=False):
-            assert actor is not None and actor.principal in {"alice", "nova_admin"}
+            assert actor is not None and actor.principal in {"alice", "lakespace_admin"}
             yield repo
 
         for owner in (sync, service, pg_module):
@@ -853,7 +853,7 @@ async def test_listing_merges_store_rows_into_visible_catalogs(memory_repo, lake
                 "kind": "external",
                 "catalog_type": "iceberg",
                 "managed": True,
-                "source": "nova",
+                "source": "lakespace",
                 "status": "ok",
             },
             {"name": "hidden", "kind": "external", "catalog_type": "hive"},
@@ -861,7 +861,7 @@ async def test_listing_merges_store_rows_into_visible_catalogs(memory_repo, lake
     )
     listing = await catalog_service(repo).list_catalogs(ANALYST)
     assert [(c.name, c.managed, c.source, c.databases) for c in listing.catalogs] == [
-        ("lake", True, "nova", ["sales"])
+        ("lake", True, "lakespace", ["sales"])
     ]
 
 

@@ -237,10 +237,10 @@ async def _unavailable_mcp_tools(tools: list[str]) -> list[str]:
     selected = [value for value in tools if value.startswith("mcp:")]
     if not selected:
         return []
-    available_tools = await agent_repository.list_tools(owner_name="__nova__")
+    available_tools = await agent_repository.list_tools(owner_name="__lakespace__")
     servers = {
         server["server_id"]: server
-        for server in await agent_repository.list_mcp_servers(owner_name="__nova__")
+        for server in await agent_repository.list_mcp_servers(owner_name="__lakespace__")
     }
     available_ids = {
         tool["tool_id"]

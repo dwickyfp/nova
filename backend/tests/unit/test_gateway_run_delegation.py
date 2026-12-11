@@ -252,9 +252,9 @@ async def test_a_token_after_its_run_ended_is_refused(
 async def test_a_privileged_owner_is_never_delegated_to(
     redis, key, proxy, certificate, store, engine, audit  # noqa: F811
 ) -> None:
-    _, token = await _run_token(redis, owner="nova_admin", role="accountadmin")
+    _, token = await _run_token(redis, owner="lakespace_admin", role="accountadmin")
     with pytest.raises(Refused):
-        await _sign_in(proxy, certificate, "nova_admin", token)
+        await _sign_in(proxy, certificate, "lakespace_admin", token)
     assert engine.opened == []
     assert "Privileged" in audit.await_args.kwargs["error_message"]
 
@@ -310,7 +310,7 @@ async def test_a_run_the_gateway_does_not_accept_never_gets_a_session(
     assert await redis.keys(data_tokens.DELEGATED_PREFIX + "*") == []
 
 
-@pytest.mark.parametrize("owner", ["root", "nova_admin", "not a name"])
+@pytest.mark.parametrize("owner", ["root", "lakespace_admin", "not a name"])
 async def test_privileged_or_invalid_owners_are_refused_before_any_session(
     redis, key, engine, owner  # noqa: F811
 ) -> None:

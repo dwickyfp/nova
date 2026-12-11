@@ -20,7 +20,7 @@ from tests.integration.test_metadata_policy_roles import ADMIN, SECURITY, store 
 
 pytestmark = pytest.mark.metadata_pg
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 
 MIGRATION = 118
 SERVICE_ROLES = ("ai_search", "syntax_analysis")

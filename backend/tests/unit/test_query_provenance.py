@@ -61,7 +61,7 @@ async def test_private_execution_is_correlated_without_autopilot_source_capture(
     with dataset_query(provenance):
         result = await execute("SELECT private_formula FROM private_source", "alice")
     assert result.original_sql == provenance.label and result.executed_sql == ""
-    assert result.nova_execution_id and result.total_ms is not None
+    assert result.lakespace_execution_id and result.total_ms is not None
     assert result.rows == [[1]] and result.columns == ["total"]
     assert bool(result.error) is failed
     assert "private_formula" not in repr(result)

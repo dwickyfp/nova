@@ -438,7 +438,7 @@ class HandshakeResponse:
 #: The connection attribute a client sets to start in a role other than its default.
 ROLE_ATTRIBUTE = "lakespace_role"
 #: Its name before the LakeSpace rename; a login that sends it is refused.
-RENAMED_ROLE_ATTRIBUTE = "nova_role"  # rebrand-r1a: keep, rebrand-r8b: keep (refuses it by name)
+RENAMED_ROLE_ATTRIBUTE = "nova_role"  # rebrand-r1a: keep, rebrand-r8b: keep, rebrand-r8: keep
 
 
 def parse_handshake_response(payload: bytes) -> HandshakeResponse:

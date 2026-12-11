@@ -7,6 +7,7 @@ import io
 
 import joblib
 
+from app.modules.ml_engine.artifacts import legacy_artifacts
 from app.modules.ml_engine.spec import CorruptArtifact
 
 SERIALIZATION_FORMAT = "joblib"
@@ -17,7 +18,7 @@ def serialize_bundle(bundle: dict) -> tuple[bytes, str]:
     buffer = io.BytesIO()
     joblib.dump(
         {
-            "__nova_artifact__": {
+            legacy_artifacts.ENVELOPE: {
                 "format": SERIALIZATION_FORMAT,
                 "version": SERIALIZATION_VERSION,
             },
@@ -40,8 +41,8 @@ def deserialize_bundle(payload: bytes, expected_sha256: str | None = None) -> di
         raise CorruptArtifact(
             f"Model artifact cannot be deserialized: {type(exc).__name__}"
         ) from exc
-    if isinstance(decoded, dict) and "__nova_artifact__" in decoded:
-        metadata = decoded["__nova_artifact__"]
+    metadata = legacy_artifacts.envelope(decoded)
+    if metadata is not None:
         if metadata != {"format": SERIALIZATION_FORMAT, "version": SERIALIZATION_VERSION}:
             raise CorruptArtifact("Model artifact serialization format is incompatible")
         bundle = decoded.get("bundle")

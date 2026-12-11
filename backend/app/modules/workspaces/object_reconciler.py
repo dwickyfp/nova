@@ -9,7 +9,7 @@ maintenance worker under a Redis leader lock and:
 1. lists ``.objects`` keys last written before the retention cut-off, so no write
    that may still commit is considered (a write's transaction is bounded far
    below the retention);
-2. asks PostgreSQL, as the SERVICE principal ``nova-workspace-objects`` on the
+2. asks PostgreSQL, as the SERVICE principal ``lakespace-workspace-objects`` on the
    maintenance login (0060), which of them a live entry or a reserved or
    published version references, reading keys only;
 3. removes the others, a bounded number per pass.
@@ -39,7 +39,7 @@ from app.modules.access_control.security_context import SecurityContext
 logger = logging.getLogger(__name__)
 
 RECONCILER = SecurityContext(
-    "nova-workspace-objects", "WORKSPACE_RECONCILER", principal_type="SERVICE",
+    "lakespace-workspace-objects", "WORKSPACE_RECONCILER", principal_type="SERVICE",
 )
 RETENTION = timedelta(hours=24)
 INTERVAL_SECONDS = 6 * 3600

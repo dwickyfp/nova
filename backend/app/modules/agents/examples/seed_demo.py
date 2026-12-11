@@ -49,7 +49,7 @@ async def seed(owner: str, view_id: str) -> tuple[str, str]:
                 "Answers sales, order, customer, and product questions from the "
                 "LakeSpace e-commerce sample data."
             ),
-            "database_name": "NOVA_DEMO",
+            "database_name": "LAKESPACE_DEMO",
             "schema_name": None,
             "instructions_response": (
                 "You are an e-commerce sales analyst. Answer revenue, order, and "

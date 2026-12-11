@@ -22,7 +22,7 @@ DIGEST = "a" * 64  # any well-formed content digest
 
 def runner(role: str = "EDITOR"):
     """The identity a scheduled run binds: the role's account, a task session."""
-    return session("nova_task_service_editor", active=role, session_id="task:run-1")
+    return session("lakespace_task_service_editor", active=role, session_id="task:run-1")
 
 
 async def published(viz, *, grant_role: str = "EDITOR", permissions=("view", "export")):  # noqa: F811

@@ -1,7 +1,7 @@
 """Studio finds a tagged column through ``catalog_search``, cut to the caller's role.
 
 The shared ``AssistantLoop`` runs the real ``catalog_search`` tool over the real
-governance service; only ``NOVA_SYSTEM`` and the engine's per-role listing are
+governance service; only ``LAKESPACE_SYSTEM`` and the engine's per-role listing are
 in memory. The trajectory checks the selected tool, that the tool runs as the
 caller with their active role, that metadata of objects the role cannot list
 never reaches the model, that a comment's text stays marked as untrusted data,

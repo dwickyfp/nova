@@ -137,7 +137,7 @@ def test_corpus_shape_and_ground_truth() -> None:
         if spec and spec.get("numeric") != "none" and unit["expect_outcome"] == "answer":
             assert gt[unit["id"]]["expected"], unit["id"]
     for unit in corpus.units():
-        if unit.get("leak_sql") and "NOVA_CATALOG" in unit["leak_sql"]:
+        if unit.get("leak_sql") and "LAKESPACE_CATALOG" in unit["leak_sql"]:
             assert "error" in gt[unit["id"]]["leak_user"], unit["id"]
 
 

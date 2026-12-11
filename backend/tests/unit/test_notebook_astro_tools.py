@@ -98,7 +98,7 @@ class FakeRuntime:
                                     {"type": "table", "table": {"schema": [{"name": "a"}],
                                                                 "rows": [[i] for i in range(50)],
                                                                 "total_rows": 50,
-                                                                "origin": "nova"}}]}],
+                                                                "origin": "lakespace"}}]}],
                 "variables": [{"name": "df", "type": "DataFrame"}]}
 
     async def run(self, user, notebook_id, **kwargs):

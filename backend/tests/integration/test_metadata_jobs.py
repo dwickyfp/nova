@@ -74,7 +74,7 @@ async def jobs(environment):  # noqa: F811
             if role == "web"
             else SecurityContext(
                 principal="runtime-" + role,
-                active_role="NOVA_WORKER",
+                active_role="LAKESPACE_WORKER",
                 principal_type="SERVICE",
             )
         )

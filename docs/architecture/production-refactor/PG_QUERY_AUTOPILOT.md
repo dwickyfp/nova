@@ -2,8 +2,8 @@
 
 Revision 0023 prepares the thirteen `QUERY_AUTOPILOT_*` tables in `lakespace_meta`,
 with `AutopilotMetadataRepository` as the prepared replacement for the
-`NOVA_SYSTEM` paths of `AutopilotRepository`. Running API, proxy, scheduler and
-autopilot worker code still uses `NOVA_SYSTEM`; nothing imports the repository.
+`LAKESPACE_SYSTEM` paths of `AutopilotRepository`. Running API, proxy, scheduler and
+autopilot worker code still uses `LAKESPACE_SYSTEM`; nothing imports the repository.
 
 Every table keeps the source envelope: `id`, `family_id`, `cohort_id`,
 `version`, `state`, `payload`, `created_at`, `updated_at`, `expires_at`.
@@ -37,7 +37,7 @@ own; [WAVE_J](WAVE_J_REVIEW.md) assigns it to the `automation` workload, so the
 
 `agent`, `task`, `ingestion`, `ml`, `notebook`, `maintenance` and `outbox` have
 no grant: maintenance owns sweeps, not the Autopilot executor. All access needs
-a bound actor (`nova.service_identity` equal to the login); the migrator writes
+a bound actor (`lakespace.service_identity` equal to the login); the migrator writes
 only as `lakespace_meta_owner` while the deployment is in maintenance.
 
 ## Rules the store enforces
@@ -119,7 +119,7 @@ keep `actor_session_id` as the source does; API reads redact it.
 - The generic listing route returns every collection (other cohorts' families,
   jobs with actor ids) to any reader. RLS here is per workload, not per cohort;
   per-person scoping stays an API authorization item. The overview route counts
-  `NOVA_SYSTEM` tables directly and must be ported too.
+  `LAKESPACE_SYSTEM` tables directly and must be ported too.
 - Imported `APPROVED` candidates have no bound approval (the source keeps only
   `approved_by` in the payload). They cannot move to `APPLYING` until a person
   approves again. Imported `APPLYING` actions have no lease; they cannot be

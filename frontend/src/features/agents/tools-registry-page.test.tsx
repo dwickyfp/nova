@@ -9,7 +9,7 @@ import '@/styles/index.css'
 vi.mock('@/components/layout/header', () => ({ Header: () => null }))
 
 const tool = (tool_id: string, name: string, annotations: Record<string, unknown>) => ({
-  tool_id, owner_name: '__nova__', name, description: `${name} description`, source: 'mcp:server-1',
+  tool_id, owner_name: '__lakespace__', name, description: `${name} description`, source: 'mcp:server-1',
   is_enabled: true, annotations, input_schema: {}, created_at: '', updated_at: '',
 })
 const TOOLS = [
@@ -18,7 +18,7 @@ const TOOLS = [
   tool('t-merge', 'merge_pr', { destructiveHint: true }),
 ]
 const server = {
-  server_id: 'server-1', owner_name: '__nova__', name: 'github', transport: 'http',
+  server_id: 'server-1', owner_name: '__lakespace__', name: 'github', transport: 'http',
   description: 'Issues', is_active: true, last_status: 'connected', auth_mode: 'token',
   endpoint: 'https://mcp.example/github', command: null, args: [], auth_header_names: [],
   created_at: '', updated_at: '',

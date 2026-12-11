@@ -318,7 +318,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
 
     _COMMENT_COLUMNS = ("comment_id,resource_id,page_id,widget_id,author,body,created_at,"
                         "resolved_at,resolved_by,"
-                        "author=current_setting('nova.principal',true) AS mine")
+                        "author=current_setting('lakespace.principal',true) AS mine")
 
     async def comments(self, identity: UUID) -> list[dict[str, Any]]:
         """Comments on a document the caller can view, oldest first."""
@@ -350,7 +350,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self.connection.execute(
             "INSERT INTO lakespace_meta.viz_assets (asset_id,resource_id,object_key,media_type,"
             "size_bytes,content_sha256,width,height,created_by) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,current_setting('nova.principal',true))",
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,current_setting('lakespace.principal',true))",
             (asset_id, identity, object_key, picture.media_type, picture.size_bytes,
              picture.sha256, picture.width, picture.height),
         )
@@ -378,7 +378,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self.connection.execute(
             "INSERT INTO lakespace_meta.viz_comments "
             "(comment_id,resource_id,page_id,widget_id,author,body) "
-            "VALUES (%s,%s,%s,%s,current_setting('nova.principal',true),%s) "
+            "VALUES (%s,%s,%s,%s,current_setting('lakespace.principal',true),%s) "
             "ON CONFLICT (comment_id) DO NOTHING", (comment_id, identity, page_id, widget_id, body),
         )
         return await self._comment(identity, comment_id)
@@ -399,7 +399,7 @@ class VizDocumentRepository(WorkspaceMetadataScope):
         await self._comment(identity, comment_id)
         await self.connection.execute(
             "UPDATE lakespace_meta.viz_comments SET resolved_by=CASE WHEN %s "
-            "THEN current_setting('nova.principal',true) END,"
+            "THEN current_setting('lakespace.principal',true) END,"
             "resolved_at=CASE WHEN %s THEN clock_timestamp() END "
             "WHERE resource_id=%s AND comment_id=%s", (resolved, resolved, identity, comment_id),
         )

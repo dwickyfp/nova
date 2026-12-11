@@ -143,7 +143,7 @@ and views are labeled **Iceberg table** and **Iceberg view**.
 Use a read-only PostgreSQL account with access to the source schemas and
 tables you want to share. An administrator creates the gateway connection
 with the same name and PostgreSQL endpoint as the connection in **Manage
-connections**, and uses `nova://` followed by that name as its secret
+connections**, and uses `lakespace://` followed by that name as its secret
 reference. Choose **Enter credentials** to bind the account to that endpoint.
 
 For a connection named `sales_source`, run

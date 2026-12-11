@@ -66,7 +66,7 @@ async def test_publish_happens_after_claim_commit_and_sends_only_ids(fixture):
     store.delivered.assert_awaited_once_with(event)
     store.defer.assert_not_awaited()
     assert all(
-        actor.principal_type == "SERVICE" and actor.principal == "nova-outbox"
+        actor.principal_type == "SERVICE" and actor.principal == "lakespace-outbox"
         for actor in state.actors
     )
 

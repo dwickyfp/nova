@@ -771,8 +771,12 @@ async def test_failed_task_run_is_not_a_successful_execution():
         {"target": "127.0.0.1:4426"},
         {"api_url": "http://127.0.0.1:8026"},
         {"user": "root"},
-        {"database": "NOVA_SYSTEM"},
-        {"models": [{"name": "customer_model", "database_name": "nova_sql_test_123456abcdef"}]},
+        {"database": "LAKESPACE_SYSTEM"},
+        {
+            "models": [
+                {"name": "customer_model", "database_name": "lakespace_sql_test_123456abcdef"}
+            ]
+        },
         {"tasks": ["customer_task"]},
     ],
 )
@@ -782,8 +786,8 @@ def test_fixture_recovery_rejects_other_principals_targets_and_unowned_objects(c
     journal = {
         "target": "127.0.0.1:4406",
         "api_url": "http://127.0.0.1:8000",
-        "user": "nova_admin",
-        "database": "nova_sql_test_123456abcdef",
+        "user": "lakespace_admin",
+        "database": "lakespace_sql_test_123456abcdef",
         **change,
     }
     with pytest.raises(AssertionError):
@@ -812,7 +816,7 @@ async def test_partial_ml_training_keeps_verified_results_and_cleanup_identity()
 
     api = AsyncMock()
     api.request.side_effect = request
-    fixtures = MLFixtures(api, "nova_sql_test_123456abcdef")
+    fixtures = MLFixtures(api, "lakespace_sql_test_123456abcdef")
     with pytest.raises(RuntimeError, match="dependency unavailable"):
         await fixtures.provision()
     assert len(fixtures.evidence) == 1

@@ -13,7 +13,7 @@ deployment does (the gateway location and the assertion key, read by
 
 StarRocks stays the default engine until the W5 cutover. No Docker and no
 StarRocks: audit and metadata writes are recorded in memory, because they are
-not user data and stay with ``NOVA_SYSTEM``.
+not user data and stay with ``LAKESPACE_SYSTEM``.
 
 Sessions open by identity assertion (IDENTITY_ASSERTION.md), signed with a
 key generated for this test and verified by the gateway with its public key.
@@ -60,7 +60,7 @@ KEY = AssertionKey("e2e-test", Ed25519PrivateKey.generate())  # test-only, per r
 
 def _binary() -> Path:
     """The gateway binary; CI names it in ``LAKESPACE_GATEWAY_BIN`` and never skips."""
-    prefix = "NOVA_GATEWAY_"  # rebrand-r1: keep
+    prefix = "NOVA_GATEWAY_"  # rebrand-r1: keep, rebrand-r8a: keep, rebrand-r8: keep
     old = sorted(name for name in os.environ if name.startswith(prefix))
     if old:  # renamed in rebrand R1, without a fallback
         pytest.fail(f"{', '.join(old)} renamed to LAKESPACE_GATEWAY_*")
@@ -170,7 +170,7 @@ def gateway_extra(tmp_path: Path, request: pytest.FixtureRequest) -> dict:
 
 @pytest.fixture
 def events(tmp_path: Path) -> dict:
-    """A second table for a test that asks for it: ``nova.public.events``, with
+    """A second table for a test that asks for it: ``lakespace.public.events``, with
     a ``TIMESTAMPTZ`` column, granted to alice's analyst role unfiltered."""
     path = tmp_path / "events.parquet"
     pq.write_table(
@@ -182,8 +182,8 @@ def events(tmp_path: Path) -> dict:
         }),
         path,
     )
-    return {"table": {"name": "nova.public.events", "parquet": str(path)},
-            "grant": {"table": "nova.public.events"}}
+    return {"table": {"name": "lakespace.public.events", "parquet": str(path)},
+            "grant": {"table": "lakespace.public.events"}}
 
 
 @pytest.fixture
@@ -192,8 +192,8 @@ def gateway(
     request: pytest.FixtureRequest,
 ) -> Iterator[str]:
     """The gateway on loopback: alice's analyst role reads eng rows, salary
-    masked, and may create models in ``nova.public``; bob's reader may not.
-    With the ``events`` fixture, analyst also reads ``nova.public.events``."""
+    masked, and may create models in ``lakespace.public``; bob's reader may not.
+    With the ``events`` fixture, analyst also reads ``lakespace.public.events``."""
     emp = tmp_path / "emp.parquet"
     pq.write_table(
         pa.table({
@@ -206,7 +206,7 @@ def gateway(
     settings = {
         "listen": "127.0.0.1:0",
         "session_ttl_secs": gateway_ttl,
-        "tables": [{"name": "nova.public.emp", "parquet": str(emp)}],
+        "tables": [{"name": "lakespace.public.emp", "parquet": str(emp)}],
         "assertion_keys": {KEY.kid: base64.b64encode(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
@@ -221,9 +221,9 @@ def gateway(
              "purposes": ["task_worker_impersonation"], "roles": ["reader"]},
         ],
         "roles": [
-            {"name": "analyst", "grants": [{"table": "nova.public.emp",
+            {"name": "analyst", "grants": [{"table": "lakespace.public.emp",
              "row_filter": "dept = 'eng'", "masks": {"salary": "NULL"}}],
-             "privileges": [{"privilege": "create model", "on": "nova.public"}]},
+             "privileges": [{"privilege": "create model", "on": "lakespace.public"}]},
             {"name": "reader", "grants": []},
             {"name": "accountadmin", "grants": []},
         ],
@@ -277,7 +277,7 @@ def running_gateway(settings: dict, tmp_path: Path, gateway_audit: Path) -> Iter
 
 
 @pytest.fixture
-def nova(gateway: str, monkeypatch) -> Iterator[LakeSpaceEngine]:
+def lakespace(gateway: str, monkeypatch) -> Iterator[LakeSpaceEngine]:
     """The engine ``current_engine()`` builds from LakeSpace settings, recording
     each identity it signs an assertion for in ``opened``."""
     from app.core.config import settings
@@ -323,7 +323,7 @@ def session_key(monkeypatch) -> None:
 
 @pytest.fixture
 def audited(monkeypatch) -> list:
-    """Audit events, kept at the storage boundary instead of NOVA_SYSTEM."""
+    """Audit events, kept at the storage boundary instead of LAKESPACE_SYSTEM."""
     from app.common import audit
 
     events: list = []
@@ -344,7 +344,7 @@ def _studio_user(name: str = "alice", role: str = "analyst") -> dict:
         "default_role": role,
         "active_role": role,
         "security_context_version": 3,
-        "encrypted_password": encrypt_password("never-sent-to-nova"),
+        "encrypted_password": encrypt_password("never-sent-to-lakespace"),
     }
 
 
@@ -364,15 +364,15 @@ async def _run(user: dict, sql: str, **extra):
         )
 
 
-async def test_studio_runs_the_first_select_on_lakespace(nova, audited) -> None:
+async def test_studio_runs_the_first_select_on_lakespace(lakespace, audited) -> None:
     result = await _run(
-        _studio_user(), "SELECT name, salary FROM nova.public.emp ORDER BY name"
+        _studio_user(), "SELECT name, salary FROM lakespace.public.emp ORDER BY name"
     )
     assert result.error is None, result.error
     assert result.columns == ["name", "salary"]
     assert result.rows == [["ana", None], ["bo", None]]  # eng rows only, salary masked
     assert result.engine_query_ids and result.correlation_status == "available"
-    assert nova.opened and set(nova.opened) == {("alice", "analyst", 3)}
+    assert lakespace.opened and set(lakespace.opened) == {("alice", "analyst", 3)}
     actor, event, success = audited[-1]
     assert (actor.principal, actor.active_role, actor.security_context_version) == (
         "alice", "analyst", 3
@@ -380,17 +380,17 @@ async def test_studio_runs_the_first_select_on_lakespace(nova, audited) -> None:
     assert success and event.engine_query_ids == tuple(result.engine_query_ids)
 
 
-async def test_dataviz_reads_through_one_held_session_on_lakespace(nova, audited) -> None:
+async def test_dataviz_reads_through_one_held_session_on_lakespace(lakespace, audited) -> None:
     from app.modules.viz.dataset_service import held_engine_session
 
     user = _studio_user()
     async with acting_as(SecurityContext.from_session(user)), held_engine_session(user):
-        opened_for_request = len(nova.opened)
-        first = await _run(user, "SELECT dept, name FROM nova.public.emp ORDER BY name")
+        opened_for_request = len(lakespace.opened)
+        first = await _run(user, "SELECT dept, name FROM lakespace.public.emp ORDER BY name")
         second = await _run(
-            user, "SELECT count(*) AS n FROM nova.public.emp", max_rows=512
+            user, "SELECT count(*) AS n FROM lakespace.public.emp", max_rows=512
         )
-        assert len(nova.opened) == opened_for_request  # both ran on the held session
+        assert len(lakespace.opened) == opened_for_request  # both ran on the held session
     assert first.rows == [["eng", "ana"], ["eng", "bo"]]
     assert second.rows == [[2]]
     # The gateway names the output columns and their LakeSpace types.
@@ -399,24 +399,24 @@ async def test_dataviz_reads_through_one_held_session_on_lakespace(nova, audited
     ]
 
 
-async def test_dataviz_holds_a_session_without_a_stored_password(nova, audited) -> None:
+async def test_dataviz_holds_a_session_without_a_stored_password(lakespace, audited) -> None:
     from app.modules.viz.dataset_service import held_engine_session
 
     user = _studio_user()
     # The gateway signs the held session in by identity; no password needed.
     signed_in = {key: value for key, value in user.items() if key != "encrypted_password"}
     async with acting_as(SecurityContext.from_session(user)), held_engine_session(signed_in):
-        assert nova.opened == [("alice", "analyst", 3)]
-        result = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
-        assert nova.opened == [("alice", "analyst", 3)]  # ran on the held session
+        assert lakespace.opened == [("alice", "analyst", 3)]
+        result = await _run(user, "SELECT name FROM lakespace.public.emp ORDER BY name")
+        assert lakespace.opened == [("alice", "analyst", 3)]  # ran on the held session
     assert result.error is None and result.rows == [["ana"], ["bo"]]
 
 
-async def test_a_role_without_a_grant_is_refused_and_audited(nova, audited) -> None:
+async def test_a_role_without_a_grant_is_refused_and_audited(lakespace, audited) -> None:
     # The gateway's bound analysis refuses before anything runs (W5 R11), with
     # the wording of a missing table so the refusal does not reveal the table
     # exists (NSQL-VAL-008).
-    refused = await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
+    refused = await _run(_studio_user("bob", "reader"), "SELECT name FROM lakespace.public.emp")
     assert refused.error_code == "lakespace_object_not_found"
     assert "the active role may not use it" in (refused.error or "")
     assert (refused.columns, refused.rows) == ([], [])
@@ -425,33 +425,35 @@ async def test_a_role_without_a_grant_is_refused_and_audited(nova, audited) -> N
         "bob", "reader", False, "ERROR"
     )
     assert event.error_message == refused.error
-    missing = await _run(_studio_user("bob", "reader"), "SELECT name FROM nova.public.ghost")
+    missing = await _run(_studio_user("bob", "reader"), "SELECT name FROM lakespace.public.ghost")
     assert (missing.error, missing.error_code) == (refused.error, refused.error_code)
     # The table exists and alice's role reads it.
-    assert (await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")).rows == [[2]]
+    assert (await _run(_studio_user(), "SELECT count(*) AS n FROM lakespace.public.emp")).rows == [
+        [2]
+    ]
 
 
 async def test_a_role_the_principal_lacks_never_opens_a_session(
-    nova, audited, gateway_audit
+    lakespace, audited, gateway_audit
 ) -> None:
     # alice's session claims a role she is not granted: the gateway refuses
     # the assertion itself, before any statement.
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
-        await _run(_studio_user("alice", "reader"), "SELECT name FROM nova.public.emp")
-    assert nova.opened == [("alice", "reader", 3)]
+        await _run(_studio_user("alice", "reader"), "SELECT name FROM lakespace.public.emp")
+    assert lakespace.opened == [("alice", "reader", 3)]
     logged = gateway_audit.read_text()
     assert "role_not_granted" in logged
     assert "eyJ" not in logged and "Bearer" not in logged  # no assertion, no token
 
 
-async def test_the_binder_sees_only_what_the_role_may_read(nova) -> None:
+async def test_the_binder_sees_only_what_the_role_may_read(lakespace) -> None:
     from app.sql_frontend.binding.models import TableName
     from app.sql_frontend.context import ExecutionContext
 
-    emp = TableName("emp", database="public", catalog="nova")
+    emp = TableName("emp", database="public", catalog="lakespace")
     alice, bob = _studio_user(), _studio_user("bob", "reader")
     async with acting_as(SecurityContext.from_session(alice)):
-        catalog = nova.catalog(ExecutionContext(username="alice"), lambda: "")
+        catalog = lakespace.catalog(ExecutionContext(username="alice"), lambda: "")
         table = await catalog.resolve_table(emp)
     assert table is not None and table.table_type == "BASE TABLE"
     assert [(c.name, c.data_type) for c in table.columns] == [
@@ -459,13 +461,15 @@ async def test_the_binder_sees_only_what_the_role_may_read(nova) -> None:
     ]
     assert table.columns[2].nullable  # masked to NULL under analyst's policy
     async with acting_as(SecurityContext.from_session(bob)):
-        hidden = await nova.catalog(ExecutionContext(username="bob"), lambda: "").resolve_table(emp)
+        hidden = await lakespace.catalog(
+            ExecutionContext(username="bob"), lambda: ""
+        ).resolve_table(emp)
     assert hidden is None  # no grant: not listed, so not found
 
 
 @pytest.mark.parametrize("gateway_ttl", [1])
 async def test_an_expired_gateway_session_is_renewed_by_a_new_assertion(
-    nova, audited, gateway_audit, monkeypatch
+    lakespace, audited, gateway_audit, monkeypatch
 ) -> None:
     from app.modules.viz.dataset_service import held_engine_session
 
@@ -479,9 +483,9 @@ async def test_an_expired_gateway_session_is_renewed_by_a_new_assertion(
     monkeypatch.setattr(LakeSpaceSession, "_renew", recording)
     user = _studio_user()
     async with acting_as(SecurityContext.from_session(user)), held_engine_session(user):
-        first = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
+        first = await _run(user, "SELECT name FROM lakespace.public.emp ORDER BY name")
         await asyncio.sleep(1.5)  # the gateway expires the held session
-        second = await _run(user, "SELECT name FROM nova.public.emp ORDER BY name")
+        second = await _run(user, "SELECT name FROM lakespace.public.emp ORDER BY name")
     assert first.rows == second.rows == [["ana"], ["bo"]]
     assert second.error is None
     assert renewed == ["alice"]  # the held session, once
@@ -537,34 +541,34 @@ async def _run_script(user: dict, sql: str, **extra):
         )
 
 
-async def test_a_worksheet_script_runs_each_statement_on_lakespace(nova, audited) -> None:
+async def test_a_worksheet_script_runs_each_statement_on_lakespace(lakespace, audited) -> None:
     results = await _run_script(
         _studio_user(),
-        "SELECT count(*) AS n FROM nova.public.emp;\n"
-        "SELECT name, salary FROM nova.public.emp ORDER BY name",
+        "SELECT count(*) AS n FROM lakespace.public.emp;\n"
+        "SELECT name, salary FROM lakespace.public.emp ORDER BY name",
     )
     assert [result.error for result in results] == [None, None]
     assert results[0].rows == [[2]]
     assert results[1].rows == [["ana", None], ["bo", None]]
-    assert set(nova.opened) == {("alice", "analyst", 3)}
+    assert set(lakespace.opened) == {("alice", "analyst", 3)}
 
 
 async def test_a_worksheet_session_statement_is_refused_before_anything_runs(
-    nova, audited
+    lakespace, audited
 ) -> None:
     results = await _run_script(
-        _studio_user(), "SELECT name FROM nova.public.emp; SET @limit = 1"
+        _studio_user(), "SELECT name FROM lakespace.public.emp; SET @limit = 1"
     )
     # The gateway's analysis of the whole script, in the caller's session,
     # refuses it before any statement runs (W5 R11).
     assert len(results) == 1 and results[0].error
     assert "SET @limit" in results[0].original_sql
-    assert set(nova.opened) == {("alice", "analyst", 3)}
+    assert set(lakespace.opened) == {("alice", "analyst", 3)}
     assert [success for _, _, success in audited] == [False]
 
 
 async def test_worksheet_state_left_from_starrocks_does_not_break_a_lakespace_run(
-    nova, audited, monkeypatch
+    lakespace, audited, monkeypatch
 ) -> None:
     """Redis sessions outlive a restart that switches the engine. A worksheet
     that remembers StarRocks settings runs on LakeSpace: the held session keeps
@@ -598,7 +602,7 @@ async def test_worksheet_state_left_from_starrocks_does_not_break_a_lakespace_ru
     store = Store()
     monkeypatch.setattr(worksheet_session, "_store", lambda: store)
 
-    results = await _run_script(user, "SELECT name FROM nova.public.emp ORDER BY name")
+    results = await _run_script(user, "SELECT name FROM lakespace.public.emp ORDER BY name")
     assert [result.error for result in results] == [None]
     assert results[0].rows == [["ana"], ["bo"]]
     notices = " ".join(results[0].warnings)
@@ -606,15 +610,17 @@ async def test_worksheet_state_left_from_starrocks_does_not_break_a_lakespace_ru
     assert store.states == {}  # nothing LakeSpace refused is kept for the next run
 
 
-async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) -> None:
+async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(lakespace) -> None:
     from app.modules.explorer.service import explorer_service
 
     alice = _studio_user()
     catalogs = (await explorer_service.get_catalogs(alice)).catalogs
-    assert [(c.name, c.databases) for c in catalogs] == [("nova", ["public"])]
-    objects = await explorer_service.get_database_objects("public", catalog="nova", user=alice)
+    assert [(c.name, c.databases) for c in catalogs] == [("lakespace", ["public"])]
+    objects = await explorer_service.get_database_objects("public", catalog="lakespace", user=alice)
     assert objects is not None and [t.name for t in objects.tables] == ["emp"]
-    detail = await explorer_service.get_table_detail("public", "emp", user=alice, catalog="nova")
+    detail = await explorer_service.get_table_detail(
+        "public", "emp", user=alice, catalog="lakespace"
+    )
     assert detail is not None
     assert [(c.name, c.data_type) for c in detail.columns] == [
         ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
@@ -623,10 +629,10 @@ async def test_the_explorer_lists_what_the_role_may_read_from_the_gateway(nova) 
     bob = _studio_user("bob", "reader")  # no grant: nothing to list
     assert (await explorer_service.get_catalogs(bob)).catalogs == []
     assert await explorer_service.get_table_detail("public", "emp", user=bob,
-                                                   catalog="nova") is None
+                                                   catalog="lakespace") is None
 
 
-async def test_the_explorer_describes_a_lakespace_schema_in_the_callers_session(nova) -> None:
+async def test_the_explorer_describes_a_lakespace_schema_in_the_callers_session(lakespace) -> None:
     """B2: a gateway database is a LakeSpace catalog. Its schema's objects are
     the caller's listing and ``SHOW`` statements, all in their own session;
     nothing is read on a service connection."""
@@ -643,33 +649,33 @@ async def test_the_explorer_describes_a_lakespace_schema_in_the_callers_session(
     # nothing or is refused, and the tree still shows the table.
     assert (objects.functions, objects.pipes, objects.stages, objects.tasks) == ([], [], [], [])
     assert "routine_loads" not in objects.summary
-    detail = await router.get_table_detail("public", "emp", alice, catalog="nova")
+    detail = await router.get_table_detail("public", "emp", alice, catalog="lakespace")
     assert (detail.catalog, [c.name for c in detail.columns]) == (
-        "nova", ["dept", "name", "salary"]
+        "lakespace", ["dept", "name", "salary"]
     )
     assert not hasattr(detail, "partitions")
     # The gateway serves no snapshot log: the history says so.
-    history = await router.get_table_history("public", "emp", alice, catalog="nova")
+    history = await router.get_table_history("public", "emp", alice, catalog="lakespace")
     assert history.available is False
     for call in (
-        router.get_view_detail("public", "emp", alice, catalog="nova"),
-        router.get_function_detail("public", "net_price", alice, catalog="nova"),
-        router.get_pipe_detail("public", "emp_pipe", alice, catalog="nova"),
+        router.get_view_detail("public", "emp", alice, catalog="lakespace"),
+        router.get_function_detail("public", "net_price", alice, catalog="lakespace"),
+        router.get_pipe_detail("public", "emp_pipe", alice, catalog="lakespace"),
     ):
         with pytest.raises(HTTPException) as missing:
             await call
         assert missing.value.status_code == 404
-    assert set(nova.opened) == {("alice", "analyst", 3)}
+    assert set(lakespace.opened) == {("alice", "analyst", 3)}
 
     bob = _studio_user("bob", "reader")  # no grant: the schema is not found
     with pytest.raises(HTTPException) as hidden:
-        await router.list_database_objects("public", bob, catalog="nova")
+        await router.list_database_objects("public", bob, catalog="lakespace")
     assert hidden.value.status_code == 404
-    assert ("bob", "reader", 3) in nova.opened
-    assert not any(principal not in ("alice", "bob") for principal, _, _ in nova.opened)
+    assert ("bob", "reader", 3) in lakespace.opened
+    assert not any(principal not in ("alice", "bob") for principal, _, _ in lakespace.opened)
 
 
-async def test_the_workspace_picker_lists_the_callers_databases_and_schemas(nova) -> None:
+async def test_the_workspace_picker_lists_the_callers_databases_and_schemas(lakespace) -> None:
     """Smoke (a): the Workspace database and schema pickers are the gateway's
     ``SHOW DATABASES`` and ``SHOW SCHEMAS`` in the caller's own session."""
     from app.modules.query.service import query_service
@@ -678,36 +684,36 @@ async def test_the_workspace_picker_lists_the_callers_databases_and_schemas(nova
     async with acting_as(SecurityContext.from_session(alice)):
         databases = await query_service._list_user_databases("alice", "", "analyst")
         schemas = await query_service.list_schemas(
-            "nova", username="alice", password="", role="analyst"
+            "lakespace", username="alice", password="", role="analyst"
         )
-    assert "nova" in databases and "information_schema" not in databases
+    assert "lakespace" in databases and "information_schema" not in databases
     assert "public" in schemas and "information_schema" not in schemas
 
     bob = _studio_user("bob", "reader")  # no grant: no database to pick
     async with acting_as(SecurityContext.from_session(bob)):
-        assert "nova" not in await query_service._list_user_databases("bob", "", "reader")
+        assert "lakespace" not in await query_service._list_user_databases("bob", "", "reader")
         assert await query_service.list_schemas(
-            "nova", username="bob", password="", role="reader"
+            "lakespace", username="bob", password="", role="reader"
         ) == []
-    assert {principal for principal, _, _ in nova.opened} == {"alice", "bob"}
+    assert {principal for principal, _, _ in lakespace.opened} == {"alice", "bob"}
 
 
-async def test_a_request_session_is_the_callers_own_gateway_session(nova) -> None:
+async def test_a_request_session_is_the_callers_own_gateway_session(lakespace) -> None:
     from app.core.deps import get_starrocks_user_connection, get_user_connection
     from app.core.exceptions import LakeSpaceException
 
     alice = {**_studio_user(), "encrypted_password": ""}  # nothing to decrypt
     async for session in get_user_connection(alice):
         async with session.cursor() as cursor:
-            await cursor.execute("SELECT name, salary FROM nova.public.emp ORDER BY name")
+            await cursor.execute("SELECT name, salary FROM lakespace.public.emp ORDER BY name")
             assert await cursor.fetchall() == [("ana", None), ("bo", None)]
     bob = _studio_user("bob", "reader")
     with pytest.raises(StarRocksError) as refused:
         async for session in get_user_connection(bob):
             async with session.cursor() as cursor:
-                await cursor.execute("SELECT name FROM nova.public.emp")
+                await cursor.execute("SELECT name FROM lakespace.public.emp")
     assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
-    assert nova.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
+    assert lakespace.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
     # Routes whose SQL is StarRocks syntax refuse before a session opens.
     with pytest.raises(LakeSpaceException) as unsupported:
         await get_starrocks_user_connection(alice)
@@ -715,7 +721,7 @@ async def test_a_request_session_is_the_callers_own_gateway_session(nova) -> Non
 
 
 async def test_the_worksheet_database_list_comes_from_the_callers_gateway_session(
-    nova,
+    lakespace,
 ) -> None:
     from app.core.exceptions import InsufficientRoleError, LakeSpaceException
     from app.modules.objects.repository import object_repo
@@ -724,13 +730,13 @@ async def test_the_worksheet_database_list_comes_from_the_callers_gateway_sessio
     alice = _studio_user()
     assert await object_service.browse_tree(
         username="alice", encrypted_password="", user=alice
-    ) == [{"name": "nova", "table_count": 1, "view_count": 0, "mv_count": 0,
+    ) == [{"name": "lakespace", "table_count": 1, "view_count": 0, "mv_count": 0,
            "total_objects": 1}]
     bob = _studio_user("bob", "reader")  # no grant: no database to pick
     assert await object_service.browse_tree(
         username="bob", encrypted_password="", user=bob
     ) == []
-    assert nova.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
+    assert lakespace.opened == [("alice", "analyst", 3), ("bob", "reader", 3)]
     with pytest.raises(InsufficientRoleError):
         await object_service.browse_tree(
             username="alice", encrypted_password="", role="reader", user=alice
@@ -741,41 +747,41 @@ async def test_the_worksheet_database_list_comes_from_the_callers_gateway_sessio
             "public", "emp", username="alice", encrypted_password=""
         )
     assert refused.value.status_code == 501
-    assert len(nova.opened) == 2
+    assert len(lakespace.opened) == 2
 
 
-async def test_monitoring_reads_the_gateway_as_the_caller(nova, audited) -> None:
+async def test_monitoring_reads_the_gateway_as_the_caller(lakespace, audited) -> None:
     from app.modules.monitoring.service import monitoring_service
 
     alice = SecurityContext.from_session(_studio_user())
     ada = SecurityContext.from_session(_studio_user("ada", "ACCOUNTADMIN"))
-    first = await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")
+    first = await _run(_studio_user(), "SELECT count(*) AS n FROM lakespace.public.emp")
     assert first.error is None, first.error
 
     # Running statements come from SHOW QUERIES on the caller's own session.
     # This gateway keeps no query records, so it answers that itself.
     with pytest.raises(StarRocksError, match="keeps no query records"):
         await monitoring_service.get_active_queries(actor=alice)
-    assert nova.opened[-1] == ("alice", "analyst", 3)
+    assert lakespace.opened[-1] == ("alice", "analyst", 3)
     # A malformed query ID is refused before any session opens.
-    opened = len(nova.opened)
+    opened = len(lakespace.opened)
     assert await monitoring_service.kill_query("1; DROP", actor=alice) is False
-    assert len(nova.opened) == opened
+    assert len(lakespace.opened) == opened
 
     # Only ACCOUNTADMIN reads the gateway's metrics; anyone else gets nothing.
     assert await monitoring_service.get_fe_metrics_summary(actor=alice) == {}
     summary = await monitoring_service.get_fe_metrics_summary(actor=ada)
     assert summary["query_total"] >= 1 and summary["query_success"] >= 1
     assert summary["connection_total"] >= 1
-    assert ("ada", "ACCOUNTADMIN", 3) in nova.opened
+    assert ("ada", "ACCOUNTADMIN", 3) in lakespace.opened
 
 
-async def test_alerts_on_lakespace_are_the_gateways_own_rules(nova, audited) -> None:
+async def test_alerts_on_lakespace_are_the_gateways_own_rules(lakespace, audited) -> None:
     from app.modules.monitoring.service import monitoring_service
 
     alice = SecurityContext.from_session(_studio_user())
     ada = SecurityContext.from_session(_studio_user("ada", "ACCOUNTADMIN"))
-    done = await _run(_studio_user(), "SELECT count(*) AS n FROM nova.public.emp")
+    done = await _run(_studio_user(), "SELECT count(*) AS n FROM lakespace.public.emp")
     assert done.error is None, done.error
 
     report = await monitoring_service.get_alerts(actor=ada)
@@ -797,7 +803,7 @@ async def test_alerts_on_lakespace_are_the_gateways_own_rules(nova, audited) -> 
 
 
 async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
-    nova, gateway_audit
+    lakespace, gateway_audit
 ) -> None:
     from app.modules.ml_engine.service import ml_engine_service
     from app.sql_frontend.engine.lakespace import ModelCreationRefused
@@ -808,7 +814,7 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
             role=user["active_role"],
             session_id=user["session_id"],
             security_context_version=user["security_context_version"],
-            database="nova",
+            database="lakespace",
             schema=schema,
         )
 
@@ -819,7 +825,11 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     assert "LAKESPACE_PERMISSION_DENIED" in refused.value.message
     assert refused.value.status_code == 403
     # Each answer is the caller's own session, never a service principal's.
-    assert nova.opened == [("alice", "analyst", 3), ("alice", "analyst", 3), ("bob", "reader", 3)]
+    assert lakespace.opened == [
+        ("alice", "analyst", 3),
+        ("alice", "analyst", 3),
+        ("bob", "reader", 3),
+    ]
     records = [
         json.loads(line.removeprefix("lakespace-gateway audit: "))
         for line in gateway_audit.read_text().splitlines()
@@ -831,7 +841,7 @@ async def test_create_model_is_decided_by_the_gateway_for_the_callers_role(
     ]
 
 
-async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
+async def test_a_refused_role_trains_nothing(lakespace, monkeypatch) -> None:
     from unittest.mock import AsyncMock
 
     from app.modules.ml_engine.service import ml_engine_service
@@ -844,9 +854,9 @@ async def test_a_refused_role_trains_nothing(nova, monkeypatch) -> None:
     with pytest.raises(ModelCreationRefused):
         await ml_engine_service.train_model(
             model_name="pay", model_type="regression", algorithm="linear",
-            training_sql="SELECT dept, salary FROM nova.public.emp",
+            training_sql="SELECT dept, salary FROM lakespace.public.emp",
             target_column="salary", feature_columns=["dept"], hyperparameters=None,
-            test_size=0.2, database_name="nova", schema_name="public", created_by="bob",
+            test_size=0.2, database_name="lakespace", schema_name="public", created_by="bob",
             username="bob", password="", role="reader",
             security_context_version=3, session_id="sid-bob",
         )
@@ -870,36 +880,38 @@ async def _ml_rows(sql: str, security) -> pa.Table:
     return pa.Table.from_batches(batches) if batches else pa.table({})
 
 
-async def test_ml_reads_the_callers_rows_on_the_gateway(nova) -> None:
+async def test_ml_reads_the_callers_rows_on_the_gateway(lakespace) -> None:
     from app.modules.ml_engine.data.mysql_fallback import PreferredDataSource
 
     alice = _ml_caller("alice", "analyst")
-    sql = "SELECT name, salary FROM nova.public.emp ORDER BY name"
+    sql = "SELECT name, salary FROM lakespace.public.emp ORDER BY name"
     assert await PreferredDataSource().columns(sql, alice) == ["name", "salary"]
     rows = await _ml_rows(sql, alice)
     # Training sees what the role may read: eng rows only, salary masked.
     assert rows.column("name").to_pylist() == ["ana", "bo"]
     assert rows.column("salary").to_pylist() == [None, None]
     # The selected database and schema complete an unqualified name.
-    scoped = _ml_caller("alice", "analyst", database="nova", schema="public")
+    scoped = _ml_caller("alice", "analyst", database="lakespace", schema="public")
     assert (await _ml_rows("SELECT count(*) AS n FROM emp", scoped)).column(
         "n"
     ).to_pylist() == [2]
-    assert set(nova.opened) == {("alice", "analyst", 3)}
+    assert set(lakespace.opened) == {("alice", "analyst", 3)}
 
 
-async def test_an_ml_read_without_a_grant_is_refused_on_the_gateway(nova) -> None:
+async def test_an_ml_read_without_a_grant_is_refused_on_the_gateway(lakespace) -> None:
     with pytest.raises(StarRocksError) as refused:
-        await _ml_rows("SELECT name FROM nova.public.emp", _ml_caller("bob", "reader"))
+        await _ml_rows("SELECT name FROM lakespace.public.emp", _ml_caller("bob", "reader"))
     assert "LAKESPACE_PERMISSION_DENIED" in str(refused.value)
     # A role the principal lacks is refused at sign-in, before any statement.
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
-        await _ml_rows("SELECT name FROM nova.public.emp", _ml_caller("alice", "reader"))
-    assert nova.opened == [("bob", "reader", 3), ("alice", "reader", 3)]
+        await _ml_rows("SELECT name FROM lakespace.public.emp", _ml_caller("alice", "reader"))
+    assert lakespace.opened == [("bob", "reader", 3), ("alice", "reader", 3)]
 
 
-async def test_the_stream_writer_signs_in_as_itself_under_its_role(nova, gateway_audit) -> None:
-    async with nova.connect_as_service_principal(
+async def test_the_stream_writer_signs_in_as_itself_under_its_role(
+    lakespace, gateway_audit
+) -> None:
+    async with lakespace.connect_as_service_principal(
         "lakespace_stream_writer", "never-sent", purpose="stream_writer", role="reader"
     ) as session:
         assert (session.principal, session._role) == ("lakespace_stream_writer", "reader")
@@ -910,12 +922,12 @@ async def test_the_stream_writer_signs_in_as_itself_under_its_role(nova, gateway
 
 
 async def test_the_task_worker_without_impersonate_never_acts_as_the_owner(
-    nova, gateway_audit
+    lakespace, gateway_audit
 ) -> None:
     from app.sql_frontend.engine.port import ActingAs
 
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
-        async with nova.connect_as_service_principal(
+        async with lakespace.connect_as_service_principal(
             "task_worker", "", purpose="task_worker_impersonation", role="reader",
             acting_as=ActingAs("alice", "analyst", "task:7"),
         ):
@@ -926,7 +938,7 @@ async def test_the_task_worker_without_impersonate_never_acts_as_the_owner(
 
 
 async def test_a_feature_view_build_reaches_the_owner_check_and_is_audited(
-    nova, gateway_audit
+    lakespace, gateway_audit
 ) -> None:
     from app.sql_frontend.engine.port import ActingAs
 
@@ -934,7 +946,7 @@ async def test_a_feature_view_build_reaches_the_owner_check_and_is_audited(
     # IMPERSONATE on the owner, which no role holds here; it names the view.
     view = "0f8e7d6c-5b4a-3928-1706-f5e4d3c2b1a0"
     with pytest.raises(StarRocksError, match="refused the caller's identity"):
-        async with nova.connect_as_service_principal(
+        async with lakespace.connect_as_service_principal(
             "task_worker", "", purpose="task_worker_impersonation", role="reader",
             acting_as=ActingAs("alice", "analyst", f"feature_view:{view}"),
         ):
@@ -950,13 +962,13 @@ async def test_a_feature_view_build_reaches_the_owner_check_and_is_audited(
 
 
 async def test_owner_work_without_a_recorded_role_and_reference_is_refused_on_lakespace(
-    nova,
+    lakespace,
 ) -> None:
     from app.sql_frontend.engine.port import ActingAs, ServicePrincipalRefused
 
     # Autopilot, automations and delegation record neither yet (W5 R7).
     with pytest.raises(ServicePrincipalRefused, match="recorded role"):
-        async with nova.connect_as_service_principal(
+        async with lakespace.connect_as_service_principal(
             "task_worker", "", purpose="task_worker_impersonation", role="reader",
             acting_as=ActingAs("alice"),
         ):
@@ -975,24 +987,28 @@ async def _validate(user: dict, sql: str):
     )
 
 
-async def test_the_assistant_checks_sql_with_the_gateways_own_analysis(nova) -> None:
+async def test_the_assistant_checks_sql_with_the_gateways_own_analysis(lakespace) -> None:
     # W5 R11: the gateway parses and binds as the caller; the app parses nothing.
-    checked = await _validate(_studio_user(), "SELECT name, salary FROM nova.public.emp")
+    checked = await _validate(_studio_user(), "SELECT name, salary FROM lakespace.public.emp")
     assert checked.ok and checked.data["valid"] and checked.data["objects_verified"]
     assert checked.data["statements"][0]["dialect"] == "LakeSpace query"
-    assert nova.opened == [("alice", "analyst", 3)]
+    assert lakespace.opened == [("alice", "analyst", 3)]
 
-    missing = await _validate(_studio_user(), "SELECT nope FROM nova.public.emp")
+    missing = await _validate(_studio_user(), "SELECT nope FROM lakespace.public.emp")
     assert not missing.data["valid"] and missing.data["statements"][0]["errors"]
 
     # bob's role may not read the table: the same wording as a missing one.
-    refused = await _validate(_studio_user("bob", "reader"), "SELECT name FROM nova.public.emp")
-    unknown = await _validate(_studio_user("bob", "reader"), "SELECT name FROM nova.public.ghost")
+    refused = await _validate(
+        _studio_user("bob", "reader"), "SELECT name FROM lakespace.public.emp"
+    )
+    unknown = await _validate(
+        _studio_user("bob", "reader"), "SELECT name FROM lakespace.public.ghost"
+    )
     assert not refused.data["valid"]
     assert refused.data["statements"][0]["errors"] == unknown.data["statements"][0]["errors"]
 
     script = await _validate(
-        _studio_user(), "SELECT name FROM nova.public.emp; DELETE FROM nova.public.emp"
+        _studio_user(), "SELECT name FROM lakespace.public.emp; DELETE FROM lakespace.public.emp"
     )
     assert [s["dialect"] for s in script.data["statements"]] == [
         "LakeSpace query", "LakeSpace delete"]
@@ -1012,7 +1028,7 @@ async def _bound_functions(sql: str) -> tuple[str, ...] | None:
 
 
 async def test_table_query_checks_functions_by_the_gateways_canonical_names(
-    nova, events, audited
+    lakespace, events, audited
 ) -> None:
     # W5 R11: an agent's table_query compares the functions the gateway reports
     # with the approved read-only built-ins, by the engine's own names.
@@ -1022,7 +1038,7 @@ async def test_table_query_checks_functions_by_the_gateways_canonical_names(
     from app.modules.assistant.tools import ToolInvocation
 
     tool = TableQueryTool({"tables": [
-        {"table": "nova.events", "columns": ["name", "amount", "ts"]}]})
+        {"table": "lakespace.events", "columns": ["name", "amount", "ts"]}]})
     alice = {**_studio_user(), "encrypted_password": ""}
 
     async def ask(sql: str):
@@ -1032,14 +1048,14 @@ async def test_table_query_checks_functions_by_the_gateways_canonical_names(
     window = ("SELECT name, row_number() OVER (ORDER BY ts) AS n, "
               "lag(amount) OVER (ORDER BY ts) AS prev, "
               "sum(amount) OVER (PARTITION BY name) AS total "
-              "FROM nova.public.events ORDER BY ts")
+              "FROM lakespace.public.events ORDER BY ts")
     dates = ("SELECT date_trunc(day, ts) AS d, date_part(year, ts) AS y, "
              "date_add(day, 1, ts) AS next_day, to_varchar(ts, '%Y-%m') AS m "
-             "FROM nova.public.events ORDER BY ts")
+             "FROM lakespace.public.events ORDER BY ts")
     strings = ("SELECT upper(name) AS u, length(name) AS l, substring(name, 1, 2) AS s, "
                "trim(name) AS t, concat(name, '!') AS c, replace(name, 'a', 'o') AS r "
-               "FROM nova.public.events ORDER BY ts")
-    refused = "SELECT reverse(name) AS r FROM nova.public.events"
+               "FROM lakespace.public.events ORDER BY ts")
+    refused = "SELECT reverse(name) AS r FROM lakespace.public.events"
 
     # The names CI proves the mapping with.
     assert await _bound_functions(window) == ("lag", "row_number", "sum")
@@ -1071,7 +1087,7 @@ async def test_table_query_checks_functions_by_the_gateways_canonical_names(
     assert {(a.principal, ok) for a, _e, ok in audited} >= {("alice", True), ("alice", False)}
 
 
-async def test_task_runs_and_tasks_are_read_in_the_callers_gateway_session(nova) -> None:
+async def test_task_runs_and_tasks_are_read_in_the_callers_gateway_session(lakespace) -> None:
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.monitoring.service import monitoring_service
 
@@ -1082,13 +1098,13 @@ async def test_task_runs_and_tasks_are_read_in_the_callers_gateway_session(nova)
         "items": [], "total": 0
     }
     assert await monitoring_service.get_task_runs(
-        actor=alice, limit=50, offset=0, task_name="nova.public.nightly"
+        actor=alice, limit=50, offset=0, task_name="lakespace.public.nightly"
     ) == {"items": [], "total": 0}
     assert await monitoring_service.get_tasks(actor=alice) == []
-    assert nova.opened == [("alice", "analyst", 3)] * 3
+    assert lakespace.opened == [("alice", "analyst", 3)] * 3
 
 
-async def test_loads_are_read_in_the_callers_gateway_session(nova) -> None:
+async def test_loads_are_read_in_the_callers_gateway_session(lakespace) -> None:
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.monitoring.service import monitoring_service
 
@@ -1099,19 +1115,19 @@ async def test_loads_are_read_in_the_callers_gateway_session(nova) -> None:
         "items": [], "total": 0
     }
     assert await monitoring_service.get_data_loads(
-        actor=alice, limit=50, offset=0, db_name="nova"
+        actor=alice, limit=50, offset=0, db_name="lakespace"
     ) == {"items": [], "total": 0}
     assert await monitoring_service.get_load_stats(actor=alice) == {
         "total": 0, "finished": 0, "cancelled": 0, "loading": 0, "other": 0
     }
     # A database name that is not a plain name opens no session.
     assert await monitoring_service.get_data_loads(
-        actor=alice, limit=50, offset=0, db_name='nova" OR 1=1'
+        actor=alice, limit=50, offset=0, db_name='lakespace" OR 1=1'
     ) == {"items": [], "total": 0}
-    assert nova.opened == [("alice", "analyst", 3)] * 3
+    assert lakespace.opened == [("alice", "analyst", 3)] * 3
 
 
-async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> None:
+async def test_user_functions_are_asked_of_the_gateway_as_the_caller(lakespace) -> None:
     from app.modules.access_control.security_context import SecurityContext
     from app.modules.functions import gateway as functions
     from app.modules.functions.schemas import UDFCreate
@@ -1122,7 +1138,7 @@ async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> No
     with pytest.raises(functions.GatewayFunctionError, match="not served yet"):
         await functions.list_functions(alice, None)
     body = UDFCreate(
-        name="net_price", database="nova", args=[{"name": "price", "type": "INT"}],
+        name="net_price", database="lakespace", args=[{"name": "price", "type": "INT"}],
         return_type="INT", body="price * 2",
     )
     # The gateway decides who may create one: alice's role holds no CREATE
@@ -1132,29 +1148,29 @@ async def test_user_functions_are_asked_of_the_gateway_as_the_caller(nova) -> No
     # A Java function has no LakeSpace form: refused before any session.
     with pytest.raises(functions.GatewayFunctionError, match="SQL functions only"):
         await functions.create_function(body.model_copy(update={"function_type": "java"}), alice)
-    assert nova.opened == [("alice", "analyst", 3)] * 2
+    assert lakespace.opened == [("alice", "analyst", 3)] * 2
 
 
-async def test_the_worksheet_object_tree_comes_from_the_callers_gateway_session(nova) -> None:
+async def test_the_worksheet_object_tree_comes_from_the_callers_gateway_session(lakespace) -> None:
     from app.modules.objects.service import object_service
 
     def ask(user: dict) -> dict:
         return {"username": user["username"], "encrypted_password": "", "user": user}
 
     alice, bob = _studio_user(), _studio_user("bob", "reader")
-    assert await object_service.list_schemas("nova", **ask(alice)) == [{"name": "public"}]
-    tree = await object_service.get_schema_tree("nova", "public", **ask(alice))
-    assert tree["tables"] == [{"name": "emp", "database": "nova", "type": "TABLE"}]
+    assert await object_service.list_schemas("lakespace", **ask(alice)) == [{"name": "public"}]
+    tree = await object_service.get_schema_tree("lakespace", "public", **ask(alice))
+    assert tree["tables"] == [{"name": "emp", "database": "lakespace", "type": "TABLE"}]
     assert (tree["views"], tree["stages"], tree["tasks"]) == ([], [], [])
-    columns = await object_service.get_columns("nova", "emp", schema="public", **ask(alice))
+    columns = await object_service.get_columns("lakespace", "emp", schema="public", **ask(alice))
     # The columns a SELECT * returns under alice's policy; salary is masked.
     assert [(c["name"], c["type"]) for c in columns] == [
         ("dept", "VARCHAR"), ("name", "VARCHAR"), ("salary", "INT")
     ]
     # bob's role reads nothing: no schema, no table, no columns.
-    assert await object_service.list_schemas("nova", **ask(bob)) == []
-    assert await object_service.get_columns("nova", "emp", schema="public", **ask(bob)) == []
-    assert nova.opened == [("alice", "analyst", 3)] * 3 + [("bob", "reader", 3)] * 2
+    assert await object_service.list_schemas("lakespace", **ask(bob)) == []
+    assert await object_service.get_columns("lakespace", "emp", schema="public", **ask(bob)) == []
+    assert lakespace.opened == [("alice", "analyst", 3)] * 3 + [("bob", "reader", 3)] * 2
 
 
 async def _ask_studio(user: dict, sql: str):
@@ -1169,40 +1185,40 @@ async def _ask_studio(user: dict, sql: str):
     return await tool.classify(invocation, context), await tool.run(invocation, context)
 
 
-async def test_studios_query_tool_runs_as_the_caller_on_the_gateway(nova, audited) -> None:
+async def test_studios_query_tool_runs_as_the_caller_on_the_gateway(lakespace, audited) -> None:
     # The session holds no engine password on LakeSpace.
     alice = {**_studio_user(), "encrypted_password": ""}
     classification, read = await _ask_studio(
-        alice, "SELECT name, salary FROM nova.public.emp ORDER BY name"
+        alice, "SELECT name, salary FROM lakespace.public.emp ORDER BY name"
     )
     assert classification == "read_only" and read.ok, read.error
     assert read.table["columns"] == ["name", "salary"]
     assert read.table["rows"] == [["ana", None], ["bo", None]]  # eng rows only, salary masked
 
     # The discovery the tool's description tells the model to write runs there.
-    for sql in ("SHOW VIEWS IN SCHEMA nova.public", "DESCRIBE TABLE nova.public.emp"):
+    for sql in ("SHOW VIEWS IN SCHEMA lakespace.public", "DESCRIBE TABLE lakespace.public.emp"):
         classification, shown = await _ask_studio(alice, sql)
         assert classification == "read_only" and shown.ok, (sql, shown.error)
-    _, described = await _ask_studio(alice, "DESCRIBE TABLE nova.public.emp")
+    _, described = await _ask_studio(alice, "DESCRIBE TABLE lakespace.public.emp")
     assert [row[0] for row in described.table["rows"]] == ["dept", "name", "salary"]
 
     # The gateway's analysis refuses a write before anything runs.
-    classification, deleted = await _ask_studio(alice, "DELETE FROM nova.public.emp")
+    classification, deleted = await _ask_studio(alice, "DELETE FROM lakespace.public.emp")
     assert classification != "read_only" and not deleted.ok
-    _, still = await _ask_studio(alice, "SELECT count(*) AS n FROM nova.public.emp")
+    _, still = await _ask_studio(alice, "SELECT count(*) AS n FROM lakespace.public.emp")
     assert still.table["rows"] == [[2]]
 
     # bob's role reads nothing of the table: refused, with no other identity tried.
     bob = {**_studio_user("bob", "reader"), "encrypted_password": ""}
-    _, refused = await _ask_studio(bob, "SELECT name FROM nova.public.emp")
+    _, refused = await _ask_studio(bob, "SELECT name FROM lakespace.public.emp")
     assert not refused.ok
-    assert {who for who in nova.opened} == {("alice", "analyst", 3), ("bob", "reader", 3)}
+    assert {who for who in lakespace.opened} == {("alice", "analyst", 3), ("bob", "reader", 3)}
     outcomes = [(actor.principal, success) for actor, _event, success in audited]
     assert ("alice", True) in outcomes and ("bob", False) in outcomes
 
 
 async def test_ai_functions_are_answered_by_the_app_under_the_caller(
-    nova, ai_app, audited
+    lakespace, ai_app, audited
 ) -> None:
     """W5 R9: an AI function on the gateway binary is one request per batch
     to the app's internal API, with the caller and the statement's query ID,
@@ -1210,7 +1226,8 @@ async def test_ai_functions_are_answered_by_the_app_under_the_caller(
     caller and the gateway counts the rows in ``function_calls``."""
     result = await _run(
         _studio_user(),
-        "SELECT name, AI_CLASSIFY(name, 'eng,ops') AS topic FROM nova.public.emp ORDER BY name",
+        "SELECT name, AI_CLASSIFY(name, 'eng,ops') AS topic "
+        "FROM lakespace.public.emp ORDER BY name",
     )
     assert result.error is None, result.error
     # alice's row filter keeps eng's two rows; ops' row never reaches the app.
@@ -1224,36 +1241,36 @@ async def test_ai_functions_are_answered_by_the_app_under_the_caller(
     assert (event["user_name"], event["active_role"].lower()) == ("alice", "analyst")
     assert event["rows_affected"] == 2
     assert event["engine_query_ids"] == list(result.engine_query_ids)
-    assert nova.opened == [("alice", "analyst", 3)]
+    assert lakespace.opened == [("alice", "analyst", 3)]
 
 
 async def test_an_ai_function_turned_off_is_refused_with_the_reason(
-    nova, ai_app, audited
+    lakespace, ai_app, audited
 ) -> None:
     from app.modules.llm_functions import engine_api
 
     ai_app["refusal"] = engine_api.PROVIDER_OFF
     # The gateway repeats the app's own reason; the SQL caller sees why.
     with pytest.raises(StarRocksError, match="provider is turned off"):
-        await _run(_studio_user(), "SELECT AI_SENTIMENT(name) AS s FROM nova.public.emp")
+        await _run(_studio_user(), "SELECT AI_SENTIMENT(name) AS s FROM lakespace.public.emp")
     assert ai_app["prompts"] == []
     [event] = ai_app["audits"]
     assert (event["status"], event["user_name"]) == ("DENIED", "alice")
 
 
-async def test_pipes_are_the_gateways_and_read_in_the_callers_session(nova) -> None:
+async def test_pipes_are_the_gateways_and_read_in_the_callers_session(lakespace) -> None:
     """W5 R8: the Pipes API is a control surface over the gateway's pipes,
     each request in the caller's own gateway session under the active role."""
     from app.modules.pipes import router
 
     user = _studio_user()
-    listed = await router.list_pipes(user, database="nova", schema="public")
+    listed = await router.list_pipes(user, database="lakespace", schema="public")
     assert (listed.count, listed.pipes) == (0, [])
     assert await router.list_pipes(user, database=None, schema=None) is not None
-    assert nova.opened == [("alice", "analyst", 3)] * 2
+    assert lakespace.opened == [("alice", "analyst", 3)] * 2
 
 
-async def test_a_pipe_create_is_decided_by_the_gateway_as_the_caller(nova) -> None:
+async def test_a_pipe_create_is_decided_by_the_gateway_as_the_caller(lakespace) -> None:
     """A pipe created through the API reaches the gateway as ``CREATE PIPE ...
     AS COPY INTO``, without the StarRocks properties' defaults, and the
     gateway's own answer comes back. This gateway has no stage, so it refuses."""
@@ -1262,19 +1279,21 @@ async def test_a_pipe_create_is_decided_by_the_gateway_as_the_caller(nova) -> No
     from app.modules.pipes.schemas import PipeCreate
 
     body = PipeCreate(
-        name="emp_pipe", database="nova", sql="COPY INTO nova.public.emp FROM @nova.public.landing"
+        name="emp_pipe",
+        database="lakespace",
+        sql="COPY INTO lakespace.public.emp FROM @lakespace.public.landing",
     )
     with pytest.raises(GatewayPipeError) as refused:
         await router.create_pipe(body, _studio_user())
     assert "StarRocks pipe properties" not in str(refused.value)
-    assert nova.opened == [("alice", "analyst", 3)]
+    assert lakespace.opened == [("alice", "analyst", 3)]
     # A StarRocks property is refused by the app before any session opens.
     with pytest.raises(GatewayPipeError, match="StarRocks pipe properties"):
         await router.create_pipe(body.model_copy(update={"poll_interval": 30}), _studio_user())
-    assert nova.opened == [("alice", "analyst", 3)]
+    assert lakespace.opened == [("alice", "analyst", 3)]
 
 
-async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
+async def test_the_stage_manager_asks_the_gateway_as_the_caller(lakespace) -> None:
     """W5 R8: the Stages API lists stages with ``SHOW STAGES`` and a stage's
     files with ``LIST`` in the caller's own gateway session, and the gateway's
     own answer comes back. This gateway has no stage catalog, so it answers
@@ -1291,17 +1310,17 @@ async def test_the_stage_manager_asks_the_gateway_as_the_caller(nova) -> None:
         await router.list_stages(user)
     with pytest.raises(GatewayStageError, match="STAGE on this gateway is not served yet"):
         await router.list_files("stage-id", prefix="", user=user)
-    assert nova.opened == [("alice", "analyst", 3)] * 2
+    assert lakespace.opened == [("alice", "analyst", 3)] * 2
     with pytest.raises(HTTPException) as upload:
         await router.upload_file(
             "stage-id", file=UploadFile(BytesIO(b"id\n1\n"), filename="a.csv"), user=user,
             path="", overwrite=False,
         )
     assert "STAGE on this gateway is not served yet" in upload.value.detail
-    assert nova.opened == [("alice", "analyst", 3)] * 3
+    assert lakespace.opened == [("alice", "analyst", 3)] * 3
 
 
-async def test_from_a_stage_asks_the_gateway_what_it_serves_as_the_caller(nova) -> None:
+async def test_from_a_stage_asks_the_gateway_what_it_serves_as_the_caller(lakespace) -> None:
     """LakeStudio "From a stage" (frames F4, M3): the app asks the gateway's
     ``Capabilities`` action in the caller's own session whether ``GET
     @stage/path`` is served. This gateway has no stage storage, so it is not:
@@ -1315,16 +1334,16 @@ async def test_from_a_stage_asks_the_gateway_what_it_serves_as_the_caller(nova) 
     assert await router.attach_availability(user) == {
         "available": False, "max_bytes": None, "reason": UNAVAILABLE,
     }
-    assert nova.opened == [("alice", "analyst", 3)]
+    assert lakespace.opened == [("alice", "analyst", 3)]
     with pytest.raises(HTTPException) as read:
         await router.read_attachment("stage-id", "terms/q4.pdf", user)
     assert (read.value.status_code, read.value.detail) == (501, UNAVAILABLE)
     # The read asked only for the capability: no SHOW STAGES, LIST or GET.
-    assert nova.opened == [("alice", "analyst", 3)] * 2
+    assert lakespace.opened == [("alice", "analyst", 3)] * 2
 
 
 async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
-    nova, audited, monkeypatch
+    lakespace, audited, monkeypatch
 ) -> None:
     """W5 R7: a SQL node of the app scheduler's graph (a task after a Python
     task) runs on the gateway, not as ``SUBMIT TASK``. A manual run signs the
@@ -1351,12 +1370,12 @@ async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
     task = {"id": "7", "name": "score", "handler": "sql",
             "definition": "SELECT name, salary FROM emp"}
     spec = TaskSpec(
-        "score", "", "nova", "analyst", execution_session_id=user["session_id"],
+        "score", "", "lakespace", "analyst", execution_session_id=user["session_id"],
         schema="public", work="task:7",
     )
     summary = await run_sql_script(task, spec, "alice", executor)
     assert summary.startswith("1 statement ran")
-    assert set(nova.opened) == {("alice", "analyst", 3)}
+    assert set(lakespace.opened) == {("alice", "analyst", 3)}
     actor, event, success = audited[-1]
     assert (actor.principal, actor.active_role, actor.security_context_version, success) == (
         "alice", "analyst", 3, True
@@ -1365,22 +1384,22 @@ async def test_an_app_scheduler_sql_node_runs_on_the_gateway_as_the_starter(
 
     with pytest.raises(NodeExecutionError, match="not this run's active role"):
         await run_sql_script(
-            task, TaskSpec("score", "", "nova", "reader",
+            task, TaskSpec("score", "", "lakespace", "reader",
                            execution_session_id=user["session_id"], schema="public",
                            work="task:7"),
             "alice", executor,
         )
 
 
-async def test_routine_load_is_refused_as_retired_on_lakespace(nova, audited) -> None:
+async def test_routine_load_is_refused_as_retired_on_lakespace(lakespace, audited) -> None:
     """W5 R8: routine load is retired. The gateway refuses the statement at
     parsing, and the worksheet names the retirement and what to use."""
     from app.modules.query.native import ROUTINE_LOAD_RETIRED as RETIRED
 
     results = await _run_script(
         _studio_user(),
-        'CREATE ROUTINE LOAD nova.emp_job ON emp PROPERTIES ("format" = "json") '
+        'CREATE ROUTINE LOAD lakespace.emp_job ON emp PROPERTIES ("format" = "json") '
         'FROM KAFKA ("kafka_connection" = "events", "kafka_topic" = "emp")',
     )
     assert len(results) == 1 and results[0].error == RETIRED
-    assert set(nova.opened) == {("alice", "analyst", 3)}
+    assert set(lakespace.opened) == {("alice", "analyst", 3)}

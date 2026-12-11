@@ -64,7 +64,7 @@ const space = (permission: WorkspaceSpace["permission"]): WorkspaceSpace => ({
   id: permission === "owner" ? "personal" : "ws1",
   name: permission === "owner" ? "Personal Workspace" : "Finance",
   kind: permission === "owner" ? "personal" : "shared",
-  owner: "nova_admin",
+  owner: "lakespace_admin",
   permission,
 });
 

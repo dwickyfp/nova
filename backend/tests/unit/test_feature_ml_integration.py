@@ -10,7 +10,7 @@ from app.modules.ml_engine.service import ml_engine_service
 def test_training_requires_label_target():
     with pytest.raises(ValidationError):
         FeatureTrainRequest(
-            label_relation="NOVA_SYSTEM.labels",
+            label_relation="LAKESPACE_SYSTEM.labels",
             entity_keys=["customer_id"],
             event_timestamp="label_ts",
             label_columns=["churn"],
@@ -69,7 +69,7 @@ async def test_training_persists_model_and_exact_feature_versions(monkeypatch):
     result = await feature_store.train(
         "customer",
         FeatureTrainRequest(
-            label_relation="NOVA_SYSTEM.labels",
+            label_relation="LAKESPACE_SYSTEM.labels",
             entity_keys=["customer_id"],
             event_timestamp="label_ts",
             label_columns=["churn"],
@@ -120,7 +120,7 @@ async def test_spent_training_budget_is_reported_not_a_server_error(monkeypatch)
         await feature_store.train(
             "customer",
             FeatureTrainRequest(
-                label_relation="NOVA_SYSTEM.labels",
+                label_relation="LAKESPACE_SYSTEM.labels",
                 entity_keys=["customer_id"],
                 event_timestamp="label_ts",
                 label_columns=["churn"],

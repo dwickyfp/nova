@@ -119,7 +119,7 @@ async def test_semantic_publish_requires_acknowledgement_for_regression(
         ),
     )
     user = {
-        "username": "nova_admin",
+        "username": "lakespace_admin",
         "active_role": "ACCOUNTADMIN",
         "encrypted_password": "opaque",
         "session_id": "admin-session",
@@ -143,7 +143,7 @@ async def test_semantic_publish_requires_acknowledgement_for_regression(
     view = {
         **service._owned.return_value,
         "id": "view-id",
-        "owner_name": "nova_admin",
+        "owner_name": "lakespace_admin",
         "metadata_revision": 4,
     }
     store = AsyncMock()
@@ -152,7 +152,7 @@ async def test_semantic_publish_requires_acknowledgement_for_regression(
 
     @asynccontextmanager
     async def metadata(actor):
-        assert actor.principal == "nova_admin" and actor.session_id == "admin-session"
+        assert actor.principal == "lakespace_admin" and actor.session_id == "admin-session"
         yield store
 
     monkeypatch.setattr(module, "intelligence_metadata", metadata)
@@ -165,7 +165,7 @@ async def test_semantic_publish_requires_acknowledgement_for_regression(
     assert "bi_datasets" not in result
     identity_check.assert_awaited_once_with(
         sql="SELECT 1",
-        username="nova_admin",
+        username="lakespace_admin",
         encrypted_password="opaque",
         database="sales_db",
         role="ACCOUNTADMIN",
@@ -207,7 +207,7 @@ async def test_semantic_publish_revalidates_after_active_version_changes(
         ),
     )
     with pytest.raises(HTTPException, match="Active version changed") as error:
-        await service.publish("view-id", 3, {"username": "nova_admin"})
+        await service.publish("view-id", 3, {"username": "lakespace_admin"})
     assert error.value.status_code == 409
 
 
@@ -230,7 +230,7 @@ async def test_accountadmin_can_manage_semantic_view_owned_by_another_user(monke
     admin = await service._owned(
         "view-id",
         {
-            "username": "nova_admin",
+            "username": "lakespace_admin",
             "active_role": "ACCOUNTADMIN",
         },
     )

@@ -16,6 +16,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.common import legacy_principals
 from app.common.metadata_audit import AuditReader
 from app.common.news_entitlement import (
     is_news_enabled,
@@ -68,7 +69,7 @@ PREFERRED_NAME = "studio.preferred_name"
 
 
 #: Accounts the Access pages never change.
-PROTECTED_USERS = frozenset({"root", "nova_admin"})
+PROTECTED_USERS = legacy_principals.PRIVILEGED
 
 
 def _security(user: dict) -> SecurityContext:

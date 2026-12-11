@@ -26,7 +26,7 @@ const featureOverview = (name: string, entityId: string) => ({ features: 1, view
   owner: "ML_ENG", status: "fresh", models: 0, schedule: null,
 }] });
 const featureView = (name: string, entityId: string) => ({
-  name, entity_id: entityId, source_relation: "NOVA_SYSTEM.events", feature_columns: ["orders_30d"],
+  name, entity_id: entityId, source_relation: "LAKESPACE_SYSTEM.events", feature_columns: ["orders_30d"],
   active_version: 2, status: "ACTIVE", schedule: null,
 });
 
@@ -46,25 +46,25 @@ describe("LakeSpace Intelligence", () => {
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/explorer/catalogs") return { catalogs: [{
         name: "lake", type: "internal", comment: null,
-        databases: ["NOVA_SYSTEM"],
+        databases: ["LAKESPACE_SYSTEM"],
       }] };
-      if (path === "/explorer/databases/NOVA_SYSTEM?catalog=lake") return {
-        database: "NOVA_SYSTEM", tables: [
+      if (path === "/explorer/databases/LAKESPACE_SYSTEM?catalog=lake") return {
+        database: "LAKESPACE_SYSTEM", tables: [
           { name: "catalog" }, { name: "labels" },
         ], views: [],
       };
-      if (path === "/explorer/databases/NOVA_SYSTEM/tables/catalog?catalog=lake") return {
-        database: "NOVA_SYSTEM", table: "catalog",
+      if (path === "/explorer/databases/LAKESPACE_SYSTEM/tables/catalog?catalog=lake") return {
+        database: "LAKESPACE_SYSTEM", table: "catalog",
         columns: [{ name: "id" }, { name: "body" }],
       };
-      if (path === "/explorer/databases/NOVA_SYSTEM/tables/labels?catalog=lake") return {
-        database: "NOVA_SYSTEM", table: "labels",
+      if (path === "/explorer/databases/LAKESPACE_SYSTEM/tables/labels?catalog=lake") return {
+        database: "LAKESPACE_SYSTEM", table: "labels",
         columns: [{ name: "customer_id" }, { name: "label_ts" }, { name: "churn" }],
       };
       if (path === "/stages") return { stages: [], count: 0 };
       if (path === "/ai/providers") return { providers: [] };
       if (path === "/ai/search") return [{
-        name: "docs", source_relation: "NOVA_SYSTEM.docs", model_alias: "lakespace.embedding.default",
+        name: "docs", source_relation: "LAKESPACE_SYSTEM.docs", model_alias: "lakespace.embedding.default",
         active_version: 1, status: "ACTIVE",
       }];
       if (path === "/ai/search/docs") return {
@@ -96,7 +96,7 @@ describe("LakeSpace Intelligence", () => {
   it("opens a Semantic View on its own detail route", async () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => path === "/semantic-views"
-      ? [{ id: "sv1", name: "sales_360", database_name: "NOVA_DEMO",
+      ? [{ id: "sv1", name: "sales_360", database_name: "LAKESPACE_DEMO",
         active_version: 1, status: "ACTIVE" }]
       : defaultGet?.(path));
     const screen = await renderIntelligence("semantic");
@@ -123,7 +123,7 @@ describe("LakeSpace Intelligence", () => {
         score: 0.91, columns: { title: "Returns policy", body: "Items can be returned" } }],
     });
     const screen = await renderIntelligence();
-    await expect.element(screen.getByRole("cell", { name: "NOVA_SYSTEM.docs" })).toBeVisible();
+    await expect.element(screen.getByRole("cell", { name: "LAKESPACE_SYSTEM.docs" })).toBeVisible();
     await userEvent.fill(screen.getByRole("textbox", { name: "Search query" }), "refund");
     await userEvent.click(screen.getByRole("button", { name: "Search", exact: true }));
     await expect.element(screen.getByText("1 result in docs · 42 ms")).toBeVisible();
@@ -205,7 +205,7 @@ describe("LakeSpace Intelligence", () => {
     await userEvent.click(screen.getByRole("button", { name: /A table column/ }));
     await userEvent.fill(screen.getByRole("textbox", { name: "Name", exact: true }), "catalog");
     await userEvent.click(screen.getByRole("button", { name: "Source relation database" }));
-    await userEvent.click(screen.getByRole("button", { name: "lake.NOVA_SYSTEM", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "lake.LAKESPACE_SYSTEM", exact: true }));
     // A closing popover returns focus to its trigger and would dismiss the next
     // one, so let it unmount before opening another.
     await onlyTheDialog();
@@ -225,7 +225,7 @@ describe("LakeSpace Intelligence", () => {
     await expect.poll(() => mocks.post.mock.calls.length).toBe(1);
     await expect.element(createDialog).not.toBeInTheDocument();
     expect(mocks.post).toHaveBeenCalledWith("/ai/search", expect.objectContaining({
-      name: "catalog", source_relation: "lake.NOVA_SYSTEM.catalog", key_columns: ["id"],
+      name: "catalog", source_relation: "lake.LAKESPACE_SYSTEM.catalog", key_columns: ["id"],
       content_columns: ["body"], model_alias: null,
     }));
   });
@@ -234,7 +234,7 @@ describe("LakeSpace Intelligence", () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/entities") return [{ id: "e1", name: "customer",
-        relation: "NOVA_SYSTEM.customers", key_columns: ["customer_id"] }];
+        relation: "LAKESPACE_SYSTEM.customers", key_columns: ["customer_id"] }];
       if (path === "/features/groups") return [{
         name: "customer_features", entity_id: "e1", active_version: 2, status: "ACTIVE",
       }];
@@ -251,7 +251,7 @@ describe("LakeSpace Intelligence", () => {
     await Promise.all(sheet.getAnimations().map((animation) => animation.finished));
     await userEvent.click(screen.getByRole("button", { name: /customer_features/ }));
     await userEvent.click(screen.getByRole("button", { name: "Label table database" }));
-    await userEvent.click(screen.getByRole("button", { name: "lake.NOVA_SYSTEM" }));
+    await userEvent.click(screen.getByRole("button", { name: "lake.LAKESPACE_SYSTEM" }));
     // A closing popover returns focus to its trigger and would dismiss the next
     // one, so let it unmount before opening another.
     await expect.element(screen.getByRole("textbox", { name: "Search label table database" })).not.toBeInTheDocument();
@@ -278,7 +278,7 @@ describe("LakeSpace Intelligence", () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/entities") return [{ id: "e2", name: "account",
-        relation: "NOVA_SYSTEM.accounts", key_columns: ["tenant_id", "account_id"] }];
+        relation: "LAKESPACE_SYSTEM.accounts", key_columns: ["tenant_id", "account_id"] }];
       if (path === "/features/groups") return [{
         name: "account_features", entity_id: "e2", active_version: 1, status: "ACTIVE",
       }];
@@ -302,11 +302,11 @@ describe("LakeSpace Intelligence", () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/semantic-views") return [{
-        id: "sv1", name: "sales_360", database_name: "NOVA_DEMO",
+        id: "sv1", name: "sales_360", database_name: "LAKESPACE_DEMO",
         active_version: 1, status: "ACTIVE",
       }];
       if (path === "/semantic-views/sv1") return {
-        id: "sv1", name: "sales_360", database_name: "NOVA_DEMO",
+        id: "sv1", name: "sales_360", database_name: "LAKESPACE_DEMO",
         active_version: 1, status: "ACTIVE", versions: [
           { version: 2, status: "VALIDATED", definition: {
             metrics: [{ name: "total_revenue" }], datasets: [],
@@ -337,13 +337,13 @@ describe("LakeSpace Intelligence", () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/semantic-views") return [{
-        id: "sv1", name: "sales_360", database_name: "NOVA_DEMO",
+        id: "sv1", name: "sales_360", database_name: "LAKESPACE_DEMO",
         active_version: 1, status: "ACTIVE",
       }];
       if (path === "/semantic-views/sv1") return {
         id: "sv1", name: "sales_360", active_version: 1, versions: [{ version: 1, status: "ACTIVE", validation: null,
           definition: { name: "sales_360", datasets: [{ name: "orders",
-            source: "NOVA_DEMO.orders", fields: [{ name: "amount", expression: "amount" }] }],
+            source: "LAKESPACE_DEMO.orders", fields: [{ name: "amount", expression: "amount" }] }],
           metrics: [{ name: "total", expression: "SUM(orders.amount)" }] },
         }],
       };
@@ -370,7 +370,7 @@ describe("LakeSpace Intelligence", () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/semantic-views") return [{
-        id: "sv1", name: "sales_360", database_name: "NOVA_DEMO",
+        id: "sv1", name: "sales_360", database_name: "LAKESPACE_DEMO",
         active_version: 1, status: "ACTIVE",
       }];
       if (path === "/semantic-views/sv1") return {
@@ -408,19 +408,19 @@ describe("LakeSpace Intelligence", () => {
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/semantic-views") return [{
         id: "sv1", name: "sales_360", catalog_name: "default_catalog",
-        database_name: "NOVA_DEMO", schema_name: "", owner_name: "nova_admin",
+        database_name: "LAKESPACE_DEMO", schema_name: "", owner_name: "lakespace_admin",
         active_version: 1, status: "ACTIVE", created_at: "2026-09-24T00:00:00Z",
         updated_at: "2026-09-24T00:00:00Z",
       }];
       if (path === "/semantic-views/sv1") return {
         id: "sv1", name: "sales_360", catalog_name: "default_catalog",
-        database_name: "NOVA_DEMO", schema_name: "", owner_name: "nova_admin",
+        database_name: "LAKESPACE_DEMO", schema_name: "", owner_name: "lakespace_admin",
         active_version: 1, status: "ACTIVE", created_at: "2026-09-24T00:00:00Z",
         updated_at: "2026-09-24T00:00:00Z", versions: [{
           version: 1, status: "ACTIVE", fingerprint: "fingerprint-1", validation: null,
           definition: {
             name: "sales_360", description: "Sales measures", hierarchies: { location: ["country", "city"] },
-            datasets: [{ name: "orders", source: "NOVA_DEMO.orders", grain: { keys: ["id"] },
+            datasets: [{ name: "orders", source: "LAKESPACE_DEMO.orders", grain: { keys: ["id"] },
               unique_keys: [["id", "region"]],
               fields: [{ name: "region", datatype: "String", expression: "region", dimension: {},
                 sample_values: ["West"] }] }],
@@ -460,7 +460,7 @@ describe("LakeSpace Intelligence", () => {
     await expect.element(screen.getByText("orders.customer_id = customers.id", { exact: true })).toBeVisible();
     await screen.getByRole("tab", { name: "YAML", exact: true }).click();
     const yaml = screen.getByRole("region", { name: "sales_360.yaml, read only" });
-    await expect.element(yaml.getByText("source: NOVA_DEMO.orders")).toBeVisible();
+    await expect.element(yaml.getByText("source: LAKESPACE_DEMO.orders")).toBeVisible();
     await expect.element(yaml.getByText("unique_keys:")).toBeVisible();
     await expect.element(yaml.getByText("location: [country, city]")).toBeVisible();
     await expect.element(yaml.getByText("dependencies: [gross_revenue]")).toBeVisible();
@@ -482,11 +482,11 @@ describe("LakeSpace Intelligence", () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/semantic-views") return [{ id: "sv1", name: "sales_360",
-        database_name: "NOVA_DEMO", active_version: 1, status: "ACTIVE" }];
+        database_name: "LAKESPACE_DEMO", active_version: 1, status: "ACTIVE" }];
       if (path === "/semantic-views/sv1") return { id: "sv1", name: "sales_360",
-        database_name: "NOVA_DEMO", active_version: 1, status: "ACTIVE",
+        database_name: "LAKESPACE_DEMO", active_version: 1, status: "ACTIVE",
         versions: [{ version: 1, status: "ACTIVE", definition: {
-          datasets: [{ name: "orders", source: "NOVA_DEMO.orders",
+          datasets: [{ name: "orders", source: "LAKESPACE_DEMO.orders",
             fields: [{ name: "long_field_name", datatype: "String",
               expression: "a_long_expression_that_requires_horizontal_table_scrolling" }] }],
           metrics: [], relationships: [], named_filters: [],
@@ -498,7 +498,7 @@ describe("LakeSpace Intelligence", () => {
     try {
       const screen = await renderIntelligence("semantic", "sv1");
       await screen.getByRole("tab", { name: "YAML", exact: true }).click();
-      await expect.element(screen.getByText("source: NOVA_DEMO.orders")).toBeInTheDocument();
+      await expect.element(screen.getByText("source: LAKESPACE_DEMO.orders")).toBeInTheDocument();
       const surface = screen.getByRole("region", { name: "Semantic View details" }).element();
       expect(surface.getBoundingClientRect().right).toBeLessThanOrEqual(320);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
@@ -514,10 +514,10 @@ describe("LakeSpace Intelligence", () => {
       metrics: { revenue: { sql: "SUM(amount)" } } };
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/semantic-views") return [{ id: "legacy-1", name: "legacy_sales",
-        catalog_name: "default_catalog", database_name: "NOVA_SYSTEM", schema_name: "",
+        catalog_name: "default_catalog", database_name: "LAKESPACE_SYSTEM", schema_name: "",
         owner_name: "owner", visibility: "PRIVATE", active_version: null, status: "DRAFT" }];
       if (path === "/semantic-views/legacy-1") return { id: "legacy-1", name: "legacy_sales",
-        catalog_name: "default_catalog", database_name: "NOVA_SYSTEM", schema_name: "",
+        catalog_name: "default_catalog", database_name: "LAKESPACE_SYSTEM", schema_name: "",
         owner_name: "owner", visibility: "PRIVATE", active_version: null, status: "DRAFT",
         versions: [{ version: 1, status: "DRAFT", definition: {
           ...original, verified_queries: [{ question: "Old revenue?", semantic_plan: {},
@@ -656,7 +656,7 @@ describe("LakeSpace Intelligence", () => {
     const defaultGet = mocks.get.getMockImplementation();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/semantic-views") return [{ id: "sv1", name: "sales_360",
-        database_name: "NOVA_DEMO", active_version: 1, status: "ACTIVE" }];
+        database_name: "LAKESPACE_DEMO", active_version: 1, status: "ACTIVE" }];
       if (path === "/semantic-views/sv1") return { id: "sv1", name: "sales_360",
         active_version: 1, status: "ACTIVE", versions: [{ version: 1, status: "ACTIVE",
           definition: { datasets: [], metrics: [] }, validation: null }] };

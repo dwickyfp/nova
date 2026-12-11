@@ -16,7 +16,7 @@ from app.modules.assistant.tools import (
 def _context(active_role: str = "ACCOUNTADMIN") -> SimpleNamespace:
     return SimpleNamespace(
         user={
-            "username": "nova_admin",
+            "username": "lakespace_admin",
             "active_role": active_role,
             "assigned_roles": [active_role],
             "session_id": "session-1",
@@ -32,8 +32,8 @@ def _invocation(name: str = "grant_role_access") -> ToolInvocation:
         {
             "role": "ACCOUNTADMIN",
             "grants": [
-                {"resource": "NOVA_SALES.fact_sales", "access": "SELECT"},
-                {"resource": "NOVA_SALES", "access": "USAGE"},
+                {"resource": "LAKESPACE_SALES.fact_sales", "access": "SELECT"},
+                {"resource": "LAKESPACE_SALES", "access": "USAGE"},
             ],
         },
     )
@@ -52,7 +52,7 @@ def test_default_astro_registry_keeps_typed_role_access_without_api_bridge() -> 
     assert requires_consent(role_access.grant_role_access_tool)
     preview = role_access.grant_role_access_tool.preview(_invocation())
     assert "ACCOUNTADMIN" in preview
-    assert "SELECT on NOVA_SALES.fact_sales" in preview
+    assert "SELECT on LAKESPACE_SALES.fact_sales" in preview
     assert "/api/" not in preview
 
 
@@ -92,8 +92,8 @@ async def test_grant_role_access_uses_internal_service_and_exact_role(monkeypatc
     assert calls[1][1]["table"] == "*"
     assert calls[1][1]["accesses"] == ["USAGE"]
     assert reads == [
-        ("nova_admin", "ACCOUNTADMIN", "NOVA_SALES.fact_sales"),
-        ("nova_admin", "ACCOUNTADMIN", "NOVA_SALES.*"),
+        ("lakespace_admin", "ACCOUNTADMIN", "LAKESPACE_SALES.fact_sales"),
+        ("lakespace_admin", "ACCOUNTADMIN", "LAKESPACE_SALES.*"),
     ]
     assert result.data["status"] == "VERIFIED"
     assert all(item["granted"] for item in result.data["verified"])
@@ -132,7 +132,7 @@ async def test_grant_role_access_never_reports_success_without_postconditions(mo
 
     assert result.ok is False
     assert result.data["status"] == "UNVERIFIED"
-    assert result.data["unverified"] == [{"resource": "NOVA_SALES.*", "access": "USAGE"}]
+    assert result.data["unverified"] == [{"resource": "LAKESPACE_SALES.*", "access": "USAGE"}]
     assert result.error_class == "POSTCONDITION_UNVERIFIED"
     assert result.recoverable is False
     assert len(writes) == 2
@@ -156,7 +156,7 @@ async def test_grant_role_access_retries_readback_without_repeating_write(monkey
 
         async def effective_access(self, *, principal, active_role, resource, actor=None):
             reads.append(resource)
-            if resource == "NOVA_SALES.*" and reads.count(resource) == 1:
+            if resource == "LAKESPACE_SALES.*" and reads.count(resource) == 1:
                 return {"object_access": []}
             return {"object_access": ["SELECT", "USAGE"]}
 
@@ -235,7 +235,7 @@ async def test_inspect_role_access_reports_the_actual_permission(monkeypatch) ->
             return [{"name": "ACCOUNTADMIN"}]
 
         async def effective_access(self, *, principal, active_role, resource, actor=None):
-            assert principal == "nova_admin"
+            assert principal == "lakespace_admin"
             assert active_role == "ACCOUNTADMIN"
             return {"object_access": ["SELECT"] if resource.endswith("fact_sales") else []}
 
@@ -268,7 +268,7 @@ async def test_grant_role_access_rejects_missing_role_and_invalid_resource(monke
     assert "does not exist" in missing.error
 
     injected = _invocation()
-    injected.arguments["grants"][0]["resource"] = "NOVA_SALES.fact_sales;DROP_ROLE"
+    injected.arguments["grants"][0]["resource"] = "LAKESPACE_SALES.fact_sales;DROP_ROLE"
     invalid = await role_access.grant_role_access_tool.run(injected, _context())
     assert invalid.ok is False
     assert "Invalid resource" in invalid.error

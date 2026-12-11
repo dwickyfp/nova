@@ -123,7 +123,7 @@ async def manifest(executor: Executor, *, database: str, active_role: str,
     for table in TPCH_TABLES:
         counts[table] = await _scalar(executor, f"SELECT COUNT(*) FROM `{database}`.{table}")
     return {
-        "benchmark_id": "NOVA-BENCH-C1-STARROCKS-BASELINE",
+        "benchmark_id": "LAKESPACE-BENCH-C1-STARROCKS-BASELINE",
         "run_started_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "path": path,
         "active_role": active_role,
@@ -132,7 +132,7 @@ async def manifest(executor: Executor, *, database: str, active_role: str,
             "version": await _scalar(executor, "SELECT current_version()"),
             "mode": "native_olap",
         },
-        "nova": {"git_sha": _git_sha()},
+        "lakespace": {"git_sha": _git_sha()},
         "client_host": {
             "platform": platform.platform(),
             "machine": platform.machine(),
@@ -168,7 +168,7 @@ async def _session(args: argparse.Namespace) -> tuple[Any, str]:
     if who.username.strip().casefold() == "root":
         raise BaselineRefused("The baseline runs as a LakeSpace user, never as root")
     session = await sign_in(who, api=args.api)
-    client = session.nova()
+    client = session.lakespace()
     me = await client.get("/auth/me")
     role = me.json().get("active_role", "") if me.status_code == 200 else ""
     return client, role

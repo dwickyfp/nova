@@ -29,7 +29,7 @@ class EngineConfigurationError(RuntimeError):
 
 
 #: Prefix of the gateway settings before rebrand R1. There is no fallback.
-_RENAMED_PREFIX = "NOVA_GATEWAY_"  # rebrand-r1: keep, rebrand-r8b: keep (refuses them by name)
+_RENAMED_PREFIX = "NOVA_GATEWAY_"  # rebrand-r1: keep, rebrand-r8b: keep, rebrand-r8: keep
 
 _ENGINE: Engine | None = None
 _LOCK = threading.Lock()

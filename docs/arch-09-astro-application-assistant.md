@@ -122,7 +122,7 @@ message, in their original order. Some OpenAI-compatible gateways keep only
 the first system message and silently drop the rest, which removed the page
 context, the turn plan and the loop's corrections from the model's view.
 
-Authenticated client action dispatch is recorded in `NOVA_SYSTEM.AUDIT_LOG` before the SSE action is sent. If that write fails, the action is not dispatched. Only capability and surface names are logged; arguments and page data are excluded.
+Authenticated client action dispatch is recorded in `LAKESPACE_SYSTEM.AUDIT_LOG` before the SSE action is sent. If that write fails, the action is not dispatched. Only capability and surface names are logged; arguments and page data are excluded.
 
 A capability that intentionally navigates away from its surface declares `mayChangeSurface`; all other actions fail if the page changes while they run. The action's originating surface and correlation ID remain attached to its outcome event.
 
@@ -178,6 +178,6 @@ publishEvent({
 
 ## Configuration
 
-The application context and event buffer are request-local or in-memory frontend state; no new database or credentials store is introduced. Existing assistant provider configuration, thread persistence in `NOVA_SYSTEM`, and consent policy continue to apply. The generic API bridge still uses its existing operation catalog and security filters.
+The application context and event buffer are request-local or in-memory frontend state; no new database or credentials store is introduced. Existing assistant provider configuration, thread persistence in `LAKESPACE_SYSTEM`, and consent policy continue to apply. The generic API bridge still uses its existing operation catalog and security filters.
 
 The current client action vocabulary is intentionally small. Add a new action to the backend allowlist and a page registration only when its arguments and postcondition are explicit. The action must be covered by a behavior eval as well as frontend validation tests.

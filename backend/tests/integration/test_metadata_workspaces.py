@@ -95,7 +95,7 @@ async def test_assigned_inactive_roles_share_files_without_changing_data_role(wo
             assert (await repo.get(row["id"]))["permission"] == permission
             assert len(await repo.visible()) == 1
             assert len(await repo.shares(row["id"])) == 2
-            cursor = await conn.execute("SELECT current_setting('nova.active_role') AS role")
+            cursor = await conn.execute("SELECT current_setting('lakespace.active_role') AS role")
             assert (await cursor.fetchone())["role"] == "OTHER"
     for user in (session("unshared"), session("administrator", active="ACCOUNTADMIN")):
         async with workspaces.transaction(user) as (repo, _):
@@ -228,16 +228,18 @@ async def test_scope_cleanup_and_no_use_after_scope(workspaces, failure):
                     raise RuntimeError("scope abort")
         except RuntimeError:
             assert failure
-        cursor = await conn.execute("SELECT current_setting('nova.workspace_roles',true) AS roles")
+        cursor = await conn.execute(
+            "SELECT current_setting('lakespace.workspace_roles',true) AS roles"
+        )
         assert not (await cursor.fetchone())["roles"]
         with pytest.raises(ValueError, match="scope"):
             await captured.visible()
 
 
 @pytest.mark.parametrize("setting,value", [
-    ("nova.principal", "another"), ("nova.active_role", "OTHER"),
-    ("nova.session_id", "another-login"), ("nova.security_context_version", "6"),
-    ("nova.workspace_roles", '["ANALYST","UNASSIGNED"]'),
+    ("lakespace.principal", "another"), ("lakespace.active_role", "OTHER"),
+    ("lakespace.session_id", "another-login"), ("lakespace.security_context_version", "6"),
+    ("lakespace.workspace_roles", '["ANALYST","UNASSIGNED"]'),
 ])
 async def test_scope_rejects_changed_context_before_read_or_write(workspaces, setting, value):
     async with workspaces.transaction() as (repo, conn), conn.transaction():

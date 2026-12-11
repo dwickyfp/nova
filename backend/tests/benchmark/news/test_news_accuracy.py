@@ -34,10 +34,10 @@ def test_every_label_names_who_may_read_it():
 
     bandung = next(item for item in stories if item["anomaly"] == "bandung-drop")
     assert bandung["visible_to"] == [
-        "news_bandung", "news_manager", "news_west_java", "nova_task_service_news",
+        "news_bandung", "news_manager", "news_west_java", "lakespace_task_service_news",
     ]
     total = next(item for item in stories if item["type"] == "total")
-    assert total["visible_to"] == ["news_manager", "nova_task_service_news"]
+    assert total["visible_to"] == ["news_manager", "lakespace_task_service_news"]
     assert all("news_off" not in item["visible_to"] for item in stories)
 
 

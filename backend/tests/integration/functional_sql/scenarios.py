@@ -210,7 +210,7 @@ def core_cases(database: str) -> list[Case]:
         Case(
             "session.missing_database",
             "session",
-            "USE nova_sql_database_that_does_not_exist",
+            "USE lakespace_sql_database_that_does_not_exist",
             error_code=5501,
             error_contains="Unknown database",
         ),
@@ -307,7 +307,7 @@ def core_cases(database: str) -> list[Case]:
         Case(
             "session.reject_role_missing",
             "security",
-            "SET ROLE nova_sql_unassigned_role",
+            "SET ROLE lakespace_sql_unassigned_role",
             error_code=1045,
         ),
         Case("security.root_protected", "security", "DROP USER root", error_code=1064),
@@ -344,7 +344,7 @@ def core_cases(database: str) -> list[Case]:
         Case(
             "query.unknown_function",
             "query",
-            "SELECT nova_sql_unknown_function(1)",
+            "SELECT lakespace_sql_unknown_function(1)",
             error_code=1064,
         ),
         Case(
@@ -463,7 +463,7 @@ def core_cases(database: str) -> list[Case]:
         Case(
             "stage.missing",
             "stage",
-            "SELECT * FROM @nova_sql_absent_stage.data.csv",
+            "SELECT * FROM @lakespace_sql_absent_stage.data.csv",
             error_code=1064,
         ),
     ]

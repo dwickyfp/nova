@@ -300,7 +300,7 @@ async def test_scaling_can_never_raise_a_limit():
 # ── Page work: SQL for the person's editor ──────────────────────────────────
 
 
-def _workspace(text="SELECT order_date FROM NOVA_RETAIL_FIELD.sales_orders"):
+def _workspace(text="SELECT order_date FROM LAKESPACE_RETAIL_FIELD.sales_orders"):
     from app.modules.assistant.app_context import AstroAppContext
 
     return AstroAppContext.model_validate({
@@ -343,16 +343,18 @@ def _page_tools():
 
 async def test_checked_sql_goes_into_the_editor_as_an_added_suggestion():
     validate, propose, catalog = _page_tools()
-    draft = "Faster:\n```sql\nSELECT order_date FROM NOVA_RETAIL_FIELD.sales_orders LIMIT 100\n```"
+    draft = (
+        "Faster:\n```sql\nSELECT order_date FROM LAKESPACE_RETAIL_FIELD.sales_orders LIMIT 100\n```"
+    )
     await _run_page([validate, propose, catalog], [text_frame(draft)] * 6,
                     ["catalog_search", "validate_sql", "invoke_client_capability"], _workspace())
     assert catalog.runs == []  # the SQL being changed is on screen
     assert [run.arguments["sql"] for run in validate.runs] == [
-        "SELECT order_date FROM NOVA_RETAIL_FIELD.sales_orders LIMIT 100"]
+        "SELECT order_date FROM LAKESPACE_RETAIL_FIELD.sales_orders LIMIT 100"]
     assert len(propose.runs) == 1
     assert propose.runs[0].arguments == {
         "capability": "editor.propose_sql",
-        "args": {"sql": "SELECT order_date FROM NOVA_RETAIL_FIELD.sales_orders LIMIT 100",
+        "args": {"sql": "SELECT order_date FROM LAKESPACE_RETAIL_FIELD.sales_orders LIMIT 100",
                  "mode": "insert"},
     }
 
@@ -386,7 +388,7 @@ async def test_a_suggested_edit_is_explained_in_the_person_s_words():
     from app.modules.assistant.tools.client_capability import InvokeClientCapabilityTool
 
     validate, _propose, catalog = _page_tools()
-    sql = "SELECT order_date FROM NOVA_RETAIL_FIELD.sales_orders LIMIT 100"
+    sql = "SELECT order_date FROM LAKESPACE_RETAIL_FIELD.sales_orders LIMIT 100"
     explanation = "Saya membatasi hasilnya ke 100 baris; tinjau perubahannya di editor."
     result = await _run_page(
         [validate, InvokeClientCapabilityTool(), catalog],
@@ -412,7 +414,7 @@ async def test_sql_that_fails_its_check_never_reaches_the_editor():
         "type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"],
     }, data={"valid": False, "objects_verified": True})
     propose = InvokeClientCapabilityTool()
-    draft = "Faster:\n```sql\nSELECT town FROM NOVA_RETAIL_FIELD.sales_orders\n```"
+    draft = "Faster:\n```sql\nSELECT town FROM LAKESPACE_RETAIL_FIELD.sales_orders\n```"
     result = await _run_page(
         [validate, propose, EvalTool("catalog_search")], [text_frame(draft)] * 6,
         ["validate_sql", "invoke_client_capability"], _workspace(),
@@ -425,7 +427,7 @@ async def test_the_model_cannot_propose_sql_that_was_never_checked():
     from app.modules.assistant.tools.client_capability import InvokeClientCapabilityTool
 
     validate, _propose, catalog = _page_tools()
-    sql = "SELECT order_date FROM NOVA_RETAIL_FIELD.sales_orders LIMIT 100"
+    sql = "SELECT order_date FROM LAKESPACE_RETAIL_FIELD.sales_orders LIMIT 100"
     result = await _run_page(
         [validate, InvokeClientCapabilityTool(), catalog],
         [tool_call_frame("p1", name="invoke_client_capability", arguments={

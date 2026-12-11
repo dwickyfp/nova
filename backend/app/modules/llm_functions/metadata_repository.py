@@ -1,6 +1,6 @@
 """AI function usage metering in PostgreSQL.
 
-The prepared replacement for the ``NOVA_SYSTEM.USAGE_LLM_FUNCTIONS`` writes in
+The prepared replacement for the ``LAKESPACE_SYSTEM.USAGE_LLM_FUNCTIONS`` writes in
 ``UsageMeter.flush`` and the reads in ``AIUsageService._function_tokens``,
 switched in at the all-domain cutover. Usage is append-only: every flushed
 total is a new record with its own identity and server time, never changed or
@@ -34,10 +34,10 @@ class LLMUsageMetadataRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Usage metadata requires an active metadata transaction")
         cursor = await self.connection.execute(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version)),
         )

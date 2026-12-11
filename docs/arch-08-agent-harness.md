@@ -27,7 +27,7 @@ Studio thread
                          ↓
                  synthesized Studio answer
 
-API → NOVA_SYSTEM queued run → nova-agent-worker → waiting checkpoint
+API → LAKESPACE_SYSTEM queued run → nova-agent-worker → waiting checkpoint
                                              ↑
                          child completion or message requeues root
 ```

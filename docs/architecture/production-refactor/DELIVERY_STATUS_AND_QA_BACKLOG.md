@@ -246,6 +246,37 @@ whole repository; the rules are in the root `AGENTS.md` ("Naming: LakeSpace").
   revert it had been renamed to the new names, which exist only from 0130 on. They now name the objects as
   they are at that revision. Open: the `nova.*` session settings the store's
   functions read and the `nova.*` preference keys are R8f2.
+- R8f2: the names the metadata store keeps are `lakespace*` (migration 0132,
+  `scripts/rebrand/r8f2-persisted-names.py`): the session settings
+  (`lakespace.principal` and the rest) and preference keys, the service actors
+  (`lakespace-*`, `LAKESPACE_WORKER`, `LAKESPACE_SERVICE`, `__lakespace__`),
+  skill-body pointers, catalog sources, managed connection references
+  (`lakespace://`), new managed stage prefixes and the audit column
+  `lakespace_execution_id`. Function bodies, row policies, defaults, views
+  and check constraints are rewritten, and live actor rows move with them;
+  audit and history rows keep the names they recorded. The rollback restores
+  the earlier names. Connection references, model artifacts and the
+  bootstrap marker written before are read through one compat module each
+  (`legacy_connections.py`, `legacy_artifacts.py`, the bootstrap's
+  `LEGACY_MARKER_PREFIX`); a managed stage registered before keeps its
+  prefix. Local: unit suite, changed-file Ruff and mypy. Open: the PG17
+  apply/revert/re-apply test and the bootstrap marker test run in CI only;
+  the backend writes `lakespace://` to the engine, so it merges after the
+  engine's reader (#760).
+- R8e part 2: the names left in the backend's tests, fixtures and workspace
+  demos are renamed (`scripts/rebrand/r8e2-backend-tests.py`); tests that check
+  an old name is refused or still read keep it on a marked line, and the
+  identity assertion vectors are re-signed. The StarRocks-era names R8
+  allowlisted until B2 (the system and demo databases, the bootstrap
+  administrator, the Ranger service and the stream journal prefix) take the
+  `lakespace` prefix (`scripts/rebrand/r8g-starrocks-names.py`); an
+  administrator account created under the earlier name stays protected
+  through `app/common/legacy_principals.py`.
+  The Studio benchmark's v3 ground truth is rekeyed by the renamed SQL.
+  Guard after this change: backend, docker and engine 0; docs, frontend and
+  root files are left to the docs pull request (#762). Local: unit and eval
+  suites (only the 5 known macOS scipy failures), changed-file Ruff, mypy,
+  `cargo fmt --check`. Integration, engine and PG17 suites run in CI.
 - R8 guard: once only R8 and R9 are pending, the rebrand guard counts every
   old name outside the allowlist (R9's repository name excepted) instead of
   the names of finished phases. The change that activates it records the

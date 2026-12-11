@@ -2,7 +2,7 @@
 
 ``WorkspaceService`` delegates every file command here: the same method names
 and arguments, with metadata in ``lakespace_meta`` and payloads in the existing
-Workspace object storage. There is no ``NOVA_SYSTEM`` path or fallback.
+Workspace object storage. There is no ``LAKESPACE_SYSTEM`` path or fallback.
 
 Every save writes a new object under a fresh key, then publishes it with a
 revision check in one metadata transaction. The previous live object becomes

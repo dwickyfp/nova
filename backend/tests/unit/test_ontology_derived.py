@@ -104,7 +104,7 @@ async def test_three_lab_views_give_a_traversable_graph_without_human_input():
     }
     assert {"Outlet", "Product", "Employee", "Sales order", "Route plan"} <= entities
     # One Outlet entity, proven by all three views.
-    outlet = found["entity:nova_retail_field.outlets"]
+    outlet = found["entity:lakespace_retail_field.outlets"]
     assert {e.semantic.view_id for e in outlet.evidence} == set(VIEWS)
     assert outlet.confidence == 1.0
 
@@ -151,7 +151,7 @@ async def test_recompiling_is_idempotent_and_a_dropped_dataset_is_retired():
     await compile_view(await catalog.published("retail_sales"), ACTOR, repository)
     found = items(repository)
     # Employee is still proven by delivery_routes; the salesman role is gone.
-    employee = found["entity:nova_retail_field.employees"]
+    employee = found["entity:lakespace_retail_field.employees"]
     assert {e.semantic.view_id for e in employee.evidence} == {"delivery_routes"}
     assert ("sales_orders", "employees", "salesman") not in relations(found, "RELATED_TO")
 
@@ -180,10 +180,10 @@ async def test_readers_see_only_evidence_from_views_they_can_see():
     layer = await visible_layer(ANALYST, catalog, repository)
     shown = {item["key"]: item for item in layer["items"]}
     assert "metric:delivery_routes.avg_distance_gap_km" not in shown
-    employee = shown["entity:nova_retail_field.employees"]
+    employee = shown["entity:lakespace_retail_field.employees"]
     assert {e["semantic"]["view_id"] for e in employee["evidence"]} == {"retail_sales"}
     assert employee["roles"] == ["salesman"]
-    name = shown["dimension:nova_retail_field.employees.employee_name"]
+    name = shown["dimension:lakespace_retail_field.employees.employee_name"]
     assert "driver" not in json.dumps(name).casefold()  # text from the hidden view
     assert "delivery_routes" not in {c["view_id"] for c in layer["compilations"]}
     for item in shown.values():
@@ -192,7 +192,7 @@ async def test_readers_see_only_evidence_from_views_they_can_see():
 
     layer = await visible_layer(ADMIN, catalog, repository)
     admin = {item["key"]: item for item in layer["items"]}
-    assert admin["entity:nova_retail_field.employees"]["roles"] == ["driver", "salesman"]
+    assert admin["entity:lakespace_retail_field.employees"]["roles"] == ["driver", "salesman"]
 
 
 async def test_publishing_a_view_compiles_it(monkeypatch):

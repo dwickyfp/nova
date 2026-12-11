@@ -144,7 +144,10 @@ async def test_the_migration_reverses(store):  # noqa: F811
     assert await create(store, ADMIN, name="kept") == "ACTIVE"
     await store.environment.admin.execute(
         "UPDATE lakespace_meta.deployment_state SET maintenance=true")
-    result = await revert(store.environment.role_config("lakespace_meta_migrator"), version=131)
+    migrator = store.environment.role_config("lakespace_meta_migrator")
+    # The persisted-names revision (0132) came after this one and reverses first.
+    assert (await revert(migrator, version=132)).schema_version == 131
+    result = await revert(migrator, version=131)
     assert result.schema_version == 130
     assert await store.inspect(
         "SELECT to_regprocedure('lakespace_meta.create_semantic_view_from_import("

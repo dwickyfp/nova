@@ -142,8 +142,8 @@ owner.
 ```
 ┌─ Connections ──────────────────────────────────── [⟳] [+ Add connection] ┐
 │  Name         Type        Credentials          Catalogs   Owner      ⋯  │
-│  shop_pg      PostgreSQL  Stored in LakeSpace  pg_shop    nova_admin ⋯  │
-│  sales_sf     Snowflake   Stored in LakeSpace  sf_sales   nova_admin ⋯  │
+│  shop_pg      PostgreSQL  Stored in LakeSpace  pg_shop    lakespace_admin ⋯  │
+│  sales_sf     Snowflake   Stored in LakeSpace  sf_sales   lakespace_admin ⋯  │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -167,15 +167,15 @@ statement with all credential values redacted to `***`.
   `alter`/`drop` on the `catalog` resource) whether the caller's active role may
   manage catalogs. Ranger policies on `catalog/database/table/column` also govern
   reads of external tables, including row filters and masks (verified for JDBC
-  and Iceberg tables; see `docs/proposals/nova-catalog-standalone.md` §6.1).
+  and Iceberg tables; see `docs/proposals/nova-catalog-standalone.md` §6.1). <!-- rebrand-r8: keep -->
   LakeSpace does not implement catalog permissions.
 - **Engine values (4.1.4):** the Iceberg metastore selector is
   `iceberg.catalog.type`; the accepted values are `hive` (Hive Metastore),
   `hadoop` (filesystem warehouse) and `rest`. The docs' `hms` alias is **not**
   accepted by the engine — LakeSpace maps the UI's "Hive Metastore" to `hive`.
-- **Catalog store:** `NOVA_SYSTEM.CATALOG_CATALOGS` stores the catalog name,
+- **Catalog store:** `LAKESPACE_SYSTEM.CATALOG_CATALOGS` stores the catalog name,
   type, metastore URI, **storage connection name**, comment, non-secret
-  properties, origin (`nova` or `engine`), and last sync. No credential-bearing
+  properties, origin (`lakespace` or `engine`), and last sync. No credential-bearing
   column exists, and a credential-named property is dropped on write and on
   read. On startup, rows from the earlier `CONFIG_EXTERNAL_CATALOGS` table are
   copied once; that table is no longer written. The engine catalog remains the
@@ -192,7 +192,7 @@ statement with all credential values redacted to `***`.
 
 ## Connections and foreign catalogs
 
-A **connection** (`NOVA_SYSTEM.CATALOG_CONNECTIONS`) records a source's type,
+A **connection** (`LAKESPACE_SYSTEM.CATALOG_CONNECTIONS`) records a source's type,
 host, port, database, non-secret driver options, owner, comment, and a
 **secret reference**. A **foreign catalog** is a StarRocks JDBC catalog built
 from a connection, so every query against `catalog.schema.table` goes through
@@ -252,13 +252,13 @@ masks.
 - **Performance.** JDBC pushdown on 4.1.4 sends simple comparison filters and
   `LIMIT` to the source; aggregation, joins, functions on columns, and
   `ORDER BY ... LIMIT` run in StarRocks after a scan
-  (`docs/proposals/nova-catalog-standalone.md` §6.1, S2). Masks are applied in
+  (`docs/proposals/nova-catalog-standalone.md` §6.1, S2). Masks are applied in <!-- rebrand-r8: keep -->
   StarRocks, so the connection's account should be read-only and as narrow as
   possible.
 
 - **Writing into LakeSpace.** A foreign catalog is a read-only source. Copy or
   synchronise its data into LakeSpace Primary Key tables with `INSERT ... SELECT`,
-  `CREATE TABLE ... AS SELECT`, or `MERGE INTO nova_table USING catalog.schema.table
+  `CREATE TABLE ... AS SELECT`, or `MERGE INTO lakespace_table USING catalog.schema.table
   ON ... WHEN [NOT] MATCHED ...` ([MERGE INTO](02-sql-worksheet.md#merge-into)).
   A MERGE reads the source through the caller's Ranger policies like any query;
   lineage records the external table as the source of the LakeSpace table.
@@ -290,7 +290,7 @@ masks.
 ## Credential security
 
 The invariant (AGENTS.md §2) is that storage credentials never appear in an API
-response, log, `NOVA_SYSTEM` row, audit row, or frontend state. Catalog
+response, log, `LAKESPACE_SYSTEM` row, audit row, or frontend state. Catalog
 credentials flow like `@stage` credentials:
 
 1. **One resolver.** `resolve_storage_credentials()` (the same function `@stage`
@@ -306,7 +306,7 @@ credentials flow like `@stage` credentials:
    therefore covers the whole catalog credential family
    (`access_key`, `secret_key`, `session_token`, `shared_key`, `private_key`,
    `password`, `credential`, …) and the API returns only the redacted form.
-3. **Audit** records the redacted statement (`NOVA_SYSTEM.AUDIT_LOG.rewritten_sql`)
+3. **Audit** records the redacted statement (`LAKESPACE_SYSTEM.AUDIT_LOG.rewritten_sql`)
    because catalog DDL runs through `QueryService`; the engine receives the real
    credentials, the audit row and the response never do.
 4. **JDBC catalogs** carry `user` and `password` properties. The password is

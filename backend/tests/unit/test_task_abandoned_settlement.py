@@ -204,7 +204,7 @@ class TestSettleUnknownOutcome:
 
     async def test_provisional_message_written_before_the_rename_is_replaced(self, audit):
         repo, task_id = _repo()
-        legacy = STOPPED_REPORTING_MESSAGE.replace("LakeSpace", "Nova")  # rebrand-r3f: keep
+        legacy = STOPPED_REPORTING_MESSAGE.replace("LakeSpace", "Nova")  # rebrand-r3f: keep, rebrand-r8a: keep, rebrand-r8: keep  # noqa: E501
         node = repo.abandoned_node(task_id, error_message=legacy)
 
         await _reconciler(repo).settle_abandoned_runs(now=NOW)
@@ -410,7 +410,7 @@ class TestDropTaskWaitsOnlyForLiveRuns:
         monkeypatch.setattr(lowering, "task_orchestration_repository", repo)
         return repo
 
-    OWNER = {"username": "nova_admin", "active_role": "ACCOUNTADMIN"}
+    OWNER = {"username": "lakespace_admin", "active_role": "ACCOUNTADMIN"}
 
     async def test_a_run_held_by_an_expired_abandoned_step_does_not_block(self, repo):
         from app.modules.task_orchestration.lowering import drop_lakespace_task

@@ -22,7 +22,7 @@ from app.modules.users import router
 from app.modules.users.schemas import RoleCreate, RoleMemberChange, UserRoleAssign
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "active_role": "ACCOUNTADMIN",
     "roles": ["ACCOUNTADMIN"],
     "session_id": "sid-admin",
@@ -65,7 +65,7 @@ async def test_role_endpoints_answer_from_the_policy_store(lakespace) -> None:
     await router.revoke_role("ana", "analyst", user=ADMIN)
 
     actor = lakespace.create_role.await_args.args[0]
-    assert (actor.principal, actor.active_role) == ("nova_admin", "ACCOUNTADMIN")
+    assert (actor.principal, actor.active_role) == ("lakespace_admin", "ACCOUNTADMIN")
     assert lakespace.add_member.await_args_list[0].kwargs == {
         "member_type": "role", "member": "reader"
     }
@@ -175,7 +175,7 @@ async def test_user_endpoints_answer_from_the_user_store(lakespace_users) -> Non
     reset = await router.reset_user_password("ana", host="%", user=ADMIN)
     assert reset.password == "Generated12345"
     actor = lakespace_users.create.await_args.args[0]
-    assert (actor.principal, actor.active_role) == ("nova_admin", "ACCOUNTADMIN")
+    assert (actor.principal, actor.active_role) == ("lakespace_admin", "ACCOUNTADMIN")
 
 
 async def test_user_refusals_keep_their_status(lakespace_users) -> None:
@@ -216,7 +216,7 @@ async def test_a_new_user_keeps_their_display_name_password_change_and_news(
     assert (await router.create_user(body, user=ADMIN)).username == "ana"
     assert lakespace_users.create.await_args.args[1].require_password_change is True
     assert written == [("preference", "ana", {"studio.preferred_name": "Ana"}),
-                       ("news", "ana", True, "nova_admin")]
+                       ("news", "ana", True, "lakespace_admin")]
     assert len(lakespace_users.transactions) == 1
 
     # Nothing to set: no settings are written.
@@ -262,5 +262,5 @@ async def test_the_user_store_records_the_password_change_choice(monkeypatch, re
                       require_password_change=required,
                       default_role_mode="explicit", default_roles=["reader"])
     await lakespace_users.lakespace_user_admin.create(
-        SecurityContext(principal="nova_admin", active_role="accountadmin"), body)
+        SecurityContext(principal="lakespace_admin", active_role="accountadmin"), body)
     assert repository.create_user.await_args.kwargs["must_change_password"] is required

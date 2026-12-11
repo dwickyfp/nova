@@ -7,7 +7,7 @@ requests, errors, usage and the timings of the first visible activity, the
 first page section and the first answer token. Each recorded event carries
 ``t`` (seconds since the request was sent), added by the runner.
 
-Pages (``nova-layout-1``, F5) arrive as one ``ui`` part whose deltas are the
+Pages (``lakespace-layout-1``, F5) arrive as one ``ui`` part whose deltas are the
 server-checked statements: ``Page``, ``Header``, ``Section``, ``KpiTiles``,
 ``DatavizChart``, ``ResultTable``, ``GeoMap``, ``PlaceMap``, ``Picture`` and
 the controls. Chart drafts and the save suggestion (F4) are their own events.

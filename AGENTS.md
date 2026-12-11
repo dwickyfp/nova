@@ -94,7 +94,7 @@ path and describe the request as complete.
 | File, notebook and model payloads | Existing managed object/file storage owner |
 
 Control metadata lives only in PostgreSQL; nothing reads or writes
-`NOVA_SYSTEM`. A fresh install publishes its first epoch with
+`LAKESPACE_SYSTEM`. A fresh install publishes its first epoch with
 `metadata_cutover initialize-epoch`. Do not introduce dual-write, an opt-in
 metadata backend flag, a generic SQL dialect-rewrite proxy or fallback to stale
 metadata.
@@ -168,7 +168,7 @@ requires verification/reconciliation, not automatic replay of a mutation.
 
 ### Naming: LakeSpace
 
-The product is being renamed Nova → LakeSpace, Neva → Astro and Studio →
+The product was renamed Nova → LakeSpace, Neva → Astro and Studio → <!-- rebrand-r8: keep -->
 LakeStudio across code, crates, packages, services, environment variables,
 error codes, metrics, schemas and docs (owner decision, 4 December 2026). This
 full scope replaces §3b "Must stay" of the LakeSpace redesign plan
@@ -185,10 +185,10 @@ that section is updated when the redesign branch is rebased.
   repeatable script under `scripts/rebrand/` so concurrent branches rebase
   with the same script. Contracts that are not live yet (engine error codes,
   Flight metadata, engine env) change without aliases. Runtime env vars use a
-  hard cut that refuses to start on old `NOVA_*` names, with no fallback.
+  hard cut that refuses to start on old `NOVA_*` names, with no fallback. <!-- rebrand-r8: keep -->
 - History is not rewritten: applied migrations, reports, ticket IDs
-  (`NOVA-<n>`), protocol document IDs (`NOVA-TXN-002`) and `NSQL-*` registry
-  IDs stay. StarRocks names (`NOVA_SYSTEM`, `NOVA_DEMO`, `nova_admin`) stay
+  (`NOVA-<n>`), protocol document IDs (`NOVA-TXN-002`) and `NSQL-*` registry <!-- rebrand-r8: keep -->
+  IDs stay. StarRocks names (`LAKESPACE_SYSTEM`, `LAKESPACE_DEMO`, `lakespace_admin`) stay
   until the W5 cutover window. The metadata database and schema are renamed
   (`lakespace_control`, `lakespace_meta`); applied migrations keep the earlier
   names, which the installer reads as the new ones. The engine schema and
@@ -198,7 +198,7 @@ that section is updated when the redesign branch is rebased.
   (`lakespace_planner` and the rest); the Polaris realm and lake catalog are
   `lakespace` on a new install and keep the name a deployment was created
   with. Notebooks attach LakeSpace's tables as `lakespace`; the earlier
-  `nova` stays attached read-only for saved notebooks until R8.
+  `nova` stays attached read-only for saved notebooks. <!-- rebrand-r8: keep -->
 - CI's rebrand guard (`.github/scripts/rebrand_guard.py`) counts, per area,
   the lines that still carry a name of a finished phase in
   `.github/rebrand-guard/phases.toml`; the count and its baseline may only go

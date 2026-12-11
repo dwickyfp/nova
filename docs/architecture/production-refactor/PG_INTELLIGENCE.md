@@ -3,11 +3,11 @@
 Revisions 0022 and 0025 prepare all 36 tables owned by `intelligence` in
 `lakespace_meta`, with `IntelligenceMetadataRepository`
 (`backend/app/modules/intelligence/metadata_repository.py`) as the prepared
-replacement for their `NOVA_SYSTEM` paths in the Semantic View service,
+replacement for their `LAKESPACE_SYSTEM` paths in the Semantic View service,
 `IntelligenceRepository`, the Business Event revision store, News feedback,
 `SearchService`, `EntityRegistry`, `FeatureStoreService`, the legacy semantic
 migration and the agent semantic usage log. Running API, agent, task and
-maintenance code still uses `NOVA_SYSTEM`; nothing imports the repository.
+maintenance code still uses `LAKESPACE_SYSTEM`; nothing imports the repository.
 
 Revision 0022:
 

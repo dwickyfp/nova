@@ -141,7 +141,7 @@ async def write_audit_log(
     decision: str | None = None,
     ranger_policy_ids: str | None = None,
     query_id: str | None = None,
-    nova_execution_id: str | None = None,
+    lakespace_execution_id: str | None = None,
     engine_query_ids: list[str] | None = None,
     membership_host: str | None = None,
     deny_reason: str | None = None,
@@ -152,7 +152,7 @@ async def write_audit_log(
 
     execution = EXECUTION.get()
     if execution is not None:
-        nova_execution_id = nova_execution_id or execution.id
+        lakespace_execution_id = lakespace_execution_id or execution.id
         engine_query_ids = engine_query_ids if engine_query_ids is not None else execution.query_ids
     qid = query_id or str(uuid.uuid4())
     actor = audit_actor(user_name, active_role, security_context_version, session_id)
@@ -183,7 +183,7 @@ async def write_audit_log(
         schema_name=schema_name,
         decision=decision,
         ranger_policy_ids=ranger_policy_ids,
-        nova_execution_id=nova_execution_id,
+        lakespace_execution_id=lakespace_execution_id,
         engine_query_ids=tuple(engine_query_ids) if engine_query_ids else None,
         membership_host=membership_host,
         client_category=AUDIT_CLIENT.get(),

@@ -224,7 +224,7 @@ async def test_data_that_changed_after_the_press_hides_the_story_until_repressed
 
 @pytest.mark.requires_gateway
 async def test_an_edition_from_another_account_is_never_read(room):
-    room.warehouse.view["news_config"]["execution_user"] = "nova_task_service_other"
+    room.warehouse.view["news_config"]["execution_user"] = "lakespace_task_service_other"
 
     assert (await room.service.newspaper(room.user("news_manager"), day=BANDUNG_DAY))[
         "sections"

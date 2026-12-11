@@ -79,10 +79,10 @@ async def test_import_retains_null_flags_timestamps_and_author(aliases, environm
     raw = '{ "temperature" : 0.2500 }'
     async with environment.admin.transaction():
         await environment.admin.execute(
-            "SELECT set_config('nova.principal','fixture-import',true), "
-            "set_config('nova.active_role','ACCOUNTADMIN',true), "
-            "set_config('nova.security_context_version','1',true), "
-            "set_config('nova.principal_type','SERVICE',true)"
+            "SELECT set_config('lakespace.principal','fixture-import',true), "
+            "set_config('lakespace.active_role','ACCOUNTADMIN',true), "
+            "set_config('lakespace.security_context_version','1',true), "
+            "set_config('lakespace.principal_type','SERVICE',true)"
         )
         await environment.admin.execute(
             "INSERT INTO lakespace_meta.config_model_aliases "

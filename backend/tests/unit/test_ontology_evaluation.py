@@ -156,7 +156,7 @@ def models_for(catalog):
                 "semantic_model_id": view_id,
                 "name": view.name,
                 "definition": view.definition,
-                "database_name": "nova_retail_field",
+                "database_name": "lakespace_retail_field",
             }
             for view_id, view in catalog.views.items()
         }

@@ -14,7 +14,7 @@ export type CatalogInfo = {
 }
 
 /** The system database is LakeSpace's own; it is never a valid agent/semantic target. */
-export const EXCLUDED_DATABASES = ['NOVA_SYSTEM', 'information_schema', '_statistics_']
+export const EXCLUDED_DATABASES = ['LAKESPACE_SYSTEM', 'information_schema', '_statistics_']
 
 export type TableSummary = {
   name: string

@@ -1,6 +1,6 @@
 """Create and remove the disposable fixture agent for MCP and skill turns.
 
-    uv run --script tests/fixtures/mcp/nova_test_tools.py --port 8299   # beside LakeSpace
+    uv run --script tests/fixtures/mcp/lakespace_test_tools.py --port 8299   # beside LakeSpace
     uv run python -m tests.benchmark.studio_capability.fixtures setup
     uv run python -m tests.benchmark.studio_capability.fixtures teardown
 

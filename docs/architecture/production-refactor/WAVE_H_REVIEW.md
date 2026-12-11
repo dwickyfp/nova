@@ -47,7 +47,7 @@ conversion completes.
 
 ## Bootstrap, probes and less visible writers
 
-`nova_system`'s 33 calls are metadata bootstrap, migration and setup markers.
+`lakespace_system`'s 33 calls are metadata bootstrap, migration and setup markers.
 The fixed Task/Streams/Ranger/ML definitions and helper columns were inspected.
 Source ML `*_PK` intermediate tables and `*_LEGACY` archives must be recognized
 if discovered after an interrupted legacy migration. The four history sort-key

@@ -9,7 +9,7 @@
 //! 1. the server's logging settings must keep statement text and parameters
 //!    out of the log (as `logging_is_private` checks), or nothing is sent;
 //! 2. the actor context is set for this transaction only: SERVICE principal
-//!    `nova-object-ownership`, the only actor 0066 lets read or change
+//!    `lakespace-object-ownership`, the only actor 0066 lets read or change
 //!    ownership on the `lakespace_meta_engine` login (0080), or the policy reader
 //!    that 0068 to 0070 let read the store;
 //! 3. the shared deployment lock is taken and the deployment state must
@@ -71,9 +71,9 @@ const LOGGING: &[(&str, &str)] = &[
 ];
 
 /// The ownership service and the policy reader, as 0066 and 0068 name them.
-const OWNERSHIP_PRINCIPAL: &str = "nova-object-ownership";
-const READER_PRINCIPAL: &str = "nova-policy"; // rebrand-r2: keep (a PG actor name until W5)
-const ACTIVE_ROLE: &str = "NOVA_WORKER";
+const OWNERSHIP_PRINCIPAL: &str = "lakespace-object-ownership";
+const READER_PRINCIPAL: &str = "lakespace-policy";
+const ACTIVE_ROLE: &str = "LAKESPACE_WORKER";
 
 fn unavailable() -> LakeSpaceError {
     LakeSpaceError::new(
@@ -518,13 +518,13 @@ impl Store {
             return Err(mismatch());
         }
         tx.execute(
-            "SELECT set_config('nova.principal', $1, true), \
-             set_config('nova.active_role', $2, true), \
-             set_config('nova.security_context_version', '1', true), \
-             set_config('nova.principal_type', $3, true), \
-             set_config('nova.session_id', '', true), \
-             set_config('nova.request_id', '', true), \
-             set_config('nova.service_identity', current_user, true), \
+            "SELECT set_config('lakespace.principal', $1, true), \
+             set_config('lakespace.active_role', $2, true), \
+             set_config('lakespace.security_context_version', '1', true), \
+             set_config('lakespace.principal_type', $3, true), \
+             set_config('lakespace.session_id', '', true), \
+             set_config('lakespace.request_id', '', true), \
+             set_config('lakespace.service_identity', current_user, true), \
              set_config('synchronous_commit', 'on', true), \
              set_config('TimeZone', 'UTC', true), \
              set_config('statement_timeout', '5000', true), \

@@ -85,7 +85,7 @@ class Session:
 
 
 class Engine:
-    name = "nova"
+    name = "lakespace"
     signs_in_by_identity = True
 
     def __init__(self) -> None:

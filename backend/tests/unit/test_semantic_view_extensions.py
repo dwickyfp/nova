@@ -112,7 +112,7 @@ async def test_shared_entity_key_must_match_semantic_dataset_grain(monkeypatch):
     source["entities"] = {"customer": "entity-id"}
     model = SemanticModelIR.from_ossie(source)
     monkeypatch.setattr(module.entity_registry, "get", AsyncMock(return_value=SimpleNamespace(
-        relation="NOVA_DEMO.customers", key_columns=["customer_id"],
+        relation="LAKESPACE_DEMO.customers", key_columns=["customer_id"],
     )))
     assert await module.SemanticViewService._entity_access(model, {})
     module.entity_registry.get.return_value.key_columns = ["missing_id"]

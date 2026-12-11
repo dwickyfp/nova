@@ -23,7 +23,7 @@ Nova sudah mempunyai banyak komponen yang sering dianggap belum ada: semantic vi
 
 **Perbaikan pertama yang dipilih adalah Pipe Manager.** Pada baseline, endpoint pipe memang meminta login, tetapi service membuka koneksi langsung sebagai `root` dengan password kosong. Identitas login tidak diteruskan untuk eksekusi. Beberapa nama kolom metadata juga salah untuk engine yang dipin. Perbaikan mengganti jalur tersebut dengan SQL pipeline sebagai pemanggil, memperbaiki metadata, menyamarkan credential, dan menutup background execution di Ranger ketika engine belum mempertahankan principal serta active role.
 
-**Status kode:** perbaikan telah di-commit dan di-push sebagai `c70156b` pada draft [PR #184](https://github.com/dwickyfp/nova/pull/184). Pengguna mengizinkan pengecualian untuk satu required integration check lokal yang gagal. Seluruh lima job GitHub CI untuk commit ini lulus, termasuk 214 tes integrasi real engine. Kegagalan lokal tetap dicatat terpisah. [Hasil dan diagnostik lengkap](#10-validasi-implementasi-dan-reproduksi).
+**Status kode:** perbaikan telah di-commit dan di-push sebagai `c70156b` pada draft [PR #184](https://github.com/dwickyfp/lakespace/pull/184). Pengguna mengizinkan pengecualian untuk satu required integration check lokal yang gagal. Seluruh lima job GitHub CI untuk commit ini lulus, termasuk 214 tes integrasi real engine. Kegagalan lokal tetap dicatat terpisah. [Hasil dan diagnostik lengkap](#10-validasi-implementasi-dan-reproduksi).
 
 Prioritas lanjutan yang paling dekat dengan manfaat pengguna adalah:
 
@@ -537,7 +537,7 @@ Validasi terakhir berlanjut pada **14 Oktober 2026 WIB**. Source audit dan nama 
 | Patched-FE/Ranger acceptance | Passed untuk role, row filter, mask, session, root guard, agent tools, dan pipe execution gate |
 | Isolated Studio replay dengan diagnostik timing | 1 failed; assertion dan deadline asli dipertahankan |
 
-**Riset dan rancangan prioritas selesai; patch dipublikasikan sebagai draft untuk review.** Delapan file perbaikan di branch `feat/governed-ingestion-pipes` telah di-commit sebagai `c70156bc860339e4cd4af1156cbf15a7d4d0f59f` dan di-push pada [PR #184](https://github.com/dwickyfp/nova/pull/184). Pengguna secara eksplisit mengizinkan pengecualian untuk kegagalan integrasi lokal dan meminta verifikasi melalui GitHub CI. Fetch sebelum commit dan sebelum push memastikan tidak ada commit `main` yang tertinggal. [Run CI untuk commit patch](https://github.com/dwickyfp/nova/actions/runs/38437368134) selesai dengan seluruh lima job lulus; hasil lokal tetap dipertahankan sebagai bukti tersendiri.
+**Riset dan rancangan prioritas selesai; patch dipublikasikan sebagai draft untuk review.** Delapan file perbaikan di branch `feat/governed-ingestion-pipes` telah di-commit sebagai `c70156bc860339e4cd4af1156cbf15a7d4d0f59f` dan di-push pada [PR #184](https://github.com/dwickyfp/lakespace/pull/184). Pengguna secara eksplisit mengizinkan pengecualian untuk kegagalan integrasi lokal dan meminta verifikasi melalui GitHub CI. Fetch sebelum commit dan sebelum push memastikan tidak ada commit `main` yang tertinggal. [Run CI untuk commit patch](https://github.com/dwickyfp/lakespace/actions/runs/38437368134) selesai dengan seluruh lima job lulus; hasil lokal tetap dipertahankan sebagai bukti tersendiri.
 
 Satu kegagalan full suite terjadi saat retry evaluasi outcome Studio menerima HTTP 404 `semantic_version_unavailable`. Replay terpisah pada stack baru gagal lebih awal ketika consolidate knowledge menerima 404. Diagnostik merekam empat pembatalan query sekitar deadline source probe 10 detik, lalu `_source_access` mengembalikan false setelah 27,407 detik. Log engine juga mencatat logical planner melampaui batas waktunya. Ini bukti gangguan pada query/access availability; belum membuktikan penyebabnya GC, kapasitas, bug aplikasi, atau patch pipe. Service semantic views, engine outcome, dan test Studio identik dengan fetched `origin/main`; tidak ada statement CREATE/ALTER PIPE pada skenario itu.
 
@@ -571,7 +571,7 @@ Acceptance patched-FE/Ranger memakai verification script repository melalui prox
 
 ### 10.2 GitHub CI pada commit yang dikirim
 
-[GitHub Actions run 38437368134](https://github.com/dwickyfp/nova/actions/runs/38437368134) memverifikasi commit `c70156bc860339e4cd4af1156cbf15a7d4d0f59f` pada draft [PR #184](https://github.com/dwickyfp/nova/pull/184). Kelima job selesai dengan conclusion `success` pada 14 Oktober 2026 WIB:
+[GitHub Actions run 38437368134](https://github.com/dwickyfp/lakespace/actions/runs/38437368134) memverifikasi commit `c70156bc860339e4cd4af1156cbf15a7d4d0f59f` pada draft [PR #184](https://github.com/dwickyfp/lakespace/pull/184). Kelima job selesai dengan conclusion `success` pada 14 Oktober 2026 WIB:
 
 | Job/check | Hasil GitHub CI |
 | --- | --- |

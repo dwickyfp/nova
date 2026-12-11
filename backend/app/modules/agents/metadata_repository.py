@@ -1,6 +1,6 @@
 """Studio agent metadata in the caller's PostgreSQL transaction.
 
-The prepared replacement for the ``NOVA_SYSTEM`` paths of the agent
+The prepared replacement for the ``LAKESPACE_SYSTEM`` paths of the agent
 repositories (``AgentRepository``, ``AgentRunJournal``, ``MissionService``,
 ``AutomationRepository``, memory, quality, sharing and Studio stores),
 switched in at the all-domain cutover. Revision 0021 holds the rules; this
@@ -39,7 +39,7 @@ from app.core.metadata_actor import actor_for, current_actor, metadata_transacti
 from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied, storable_text
 from app.modules.access_control.security_context import SecurityContext
 
-SKILL_BODY_PREFIX = "nova-skill-body:v1:"
+SKILL_BODY_PREFIX = "lakespace-skill-body:v1:"
 _SKILL_PART = 16000
 _INLINE_SKILL_BYTES = 60000
 RUN_TERMINAL = ("completed", "failed", "interrupted", "cancelled")
@@ -139,11 +139,11 @@ class AgentMetadataRepository:
         if self.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise ValueError("Agent metadata requires an active metadata transaction")
         row = await self._one(
-            "SELECT current_setting('nova.principal',true)=%s "
-            "AND current_setting('nova.active_role',true)=%s "
-            "AND current_setting('nova.security_context_version',true)=%s "
-            "AND current_setting('nova.session_id',true)=%s "
-            "AND current_setting('nova.service_identity',true)=current_user AS valid",
+            "SELECT current_setting('lakespace.principal',true)=%s "
+            "AND current_setting('lakespace.active_role',true)=%s "
+            "AND current_setting('lakespace.security_context_version',true)=%s "
+            "AND current_setting('lakespace.session_id',true)=%s "
+            "AND current_setting('lakespace.service_identity',true)=current_user AS valid",
             (self.actor.principal, self.actor.active_role,
              str(self.actor.security_context_version), self.actor.session_id or ""),
         )
@@ -527,7 +527,7 @@ class AgentMetadataRepository:
             "EXISTS ("
             "SELECT 1 FROM lakespace_meta.config_skill_roles r WHERE r.skill_id=s.skill_id "
             "AND r.owner_name=s.owner_name "
-            "AND r.role_name=current_setting('nova.active_role',true)) "
+            "AND r.role_name=current_setting('lakespace.active_role',true)) "
             "ORDER BY s.name,s.owner_name",
             (self.actor.principal,))
         return [await self._load_skill_body(row) for row in rows]
@@ -2040,7 +2040,9 @@ async def agent_metadata(
 ) -> AsyncIterator[AgentMetadataRepository]:
     # Shared reads retain the reader; the owner name is never a delegated credential.
     actor = (
-        current_actor() if read_only or owner is None or owner == "__nova__" else actor_for(owner)
+        current_actor()
+        if read_only or owner is None or owner == "__lakespace__"
+        else actor_for(owner)
     )
     async with metadata_transaction(actor, read_only=read_only) as (connection, bound):
         yield AgentMetadataRepository(connection, bound)

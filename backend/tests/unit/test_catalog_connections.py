@@ -1,6 +1,6 @@
 """LakeSpace Catalog phase 2: connections, JDBC foreign catalogs, DDL, catalog grants.
 
-The engine, ``NOVA_SYSTEM``, and audit are faked. What is checked here is what
+The engine, ``LAKESPACE_SYSTEM``, and audit are faked. What is checked here is what
 LakeSpace itself decides: which statements it builds, what it refuses before any
 credential is resolved, and that no response, row, or audit entry carries an
 endpoint, a reference, or a credential it should not.
@@ -27,7 +27,7 @@ from app.modules.catalog.metadata_repository import CatalogMetadataRepository
 from app.storage.secrets import SecretValue, _parse_secret_payload
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "encrypted_password": "enc",
     "session_id": "s1",
     "active_role": "ACCOUNTADMIN",
@@ -44,9 +44,9 @@ PASSWORD = "Pg-s3cr3t\\'pw"
 @pytest.mark.parametrize(
     "ref",
     [
-        "nova://pg_sales",
-        "aws://nova/pg_sales",
-        "arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/pg-AbCdEf",
+        "lakespace://pg_sales",
+        "aws://lakespace/pg_sales",
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:lakespace/pg-AbCdEf",
     ],
 )
 def test_secret_references_are_accepted(ref):
@@ -54,7 +54,7 @@ def test_secret_references_are_accepted(ref):
 
 
 @pytest.mark.parametrize(
-    "ref", ["admin:hunter2", "hunter2", "nova://bad name", "vault://x", "aws://", ""]
+    "ref", ["admin:hunter2", "hunter2", "lakespace://bad name", "vault://x", "aws://", ""]
 )
 def test_values_that_are_not_references_are_refused(ref):
     with pytest.raises(CatalogError):
@@ -205,11 +205,11 @@ async def test_managed_connection_never_shows_endpoint_reference_or_credentials(
     summary = await _managed(svc)
     assert summary is not None
     payload = summary.model_dump_json()
-    for hidden in ("pg:5432", "5432", "nova://", "reader", "s3cr3t", "endpoint"):
+    for hidden in ("pg:5432", "5432", "lakespace://", "reader", "s3cr3t", "endpoint"):
         assert hidden not in payload
     assert summary.credential_source == "managed" and summary.has_credentials
     stored = svc.repo.rows["pg_shop"]
-    assert stored["secret_ref"] == "nova://pg_shop"
+    assert stored["secret_ref"] == "lakespace://pg_shop"
     assert "s3cr3t" not in json.dumps(stored, default=str)
     assert all("s3cr3t" not in json.dumps(a, default=str) for a in audits)
     assert audits[-1]["action"] == "CREATE_CONNECTION" and audits[-1]["status"] == "SUCCESS"
@@ -221,7 +221,7 @@ async def test_create_needs_exactly_one_credential_source(audits):
         {"secret_ref": None},
         {"secret_ref": "aws://x", "username": "u", "password": "p"},
         {"secret_ref": None, "username": "u"},
-        {"secret_ref": "nova://someone_else"},
+        {"secret_ref": "lakespace://someone_else"},
     ):
         with pytest.raises(CatalogError):
             await svc.create(name="pg", connector_type="postgres", endpoint="pg/shop",
@@ -268,7 +268,7 @@ async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connect
 async def test_foreign_catalog_needs_entered_credentials(audits, engine):
     svc = _service()
     await svc.create(name="pg_shop", connector_type="postgres", endpoint="pg/shop",
-                     secret_ref="nova://pg_shop", user=ADMIN)
+                     secret_ref="lakespace://pg_shop", user=ADMIN)
     summary = await svc.describe("pg_shop", ADMIN)
     assert summary is not None and not summary.has_credentials
     with pytest.raises(CatalogError, match="credentials have not been configured"):
@@ -289,10 +289,10 @@ async def test_external_reference_is_resolved_only_at_create(audits, engine, mon
     monkeypatch.setattr(connections, "resolve_secret_reference", resolve)
     svc = _service()
     await svc.create(name="sr_shop", connector_type="starrocks", endpoint="sr-fe:9031",
-                     secret_ref="aws://nova/sr_shop", user=ADMIN)
+                     secret_ref="aws://lakespace/sr_shop", user=ADMIN)
     assert resolved == []
     await svc.create_foreign_catalog(name="sr_x", connection="sr_shop", user=ADMIN)
-    assert resolved == ["aws://nova/sr_shop"]
+    assert resolved == ["aws://lakespace/sr_shop"]
     assert "'jdbc_uri' = 'jdbc:mariadb://sr-fe:9031'" in engine.await_args.args[0]
 
 
@@ -373,7 +373,7 @@ def test_rest_create_takes_write_only_credentials_and_returns_no_secret(client, 
     )
     assert response.status_code == 201, response.text
     body = response.text
-    for hidden in ("s3cr3t", "reader", "pg:5432", "nova://", "endpoint"):
+    for hidden in ("s3cr3t", "reader", "pg:5432", "lakespace://", "endpoint"):
         assert hidden not in body
     listed = client.get("/api/v1/catalog/connections").json()
     assert listed["count"] == 1 and listed["connections"][0]["credential_source"] == "managed"
@@ -430,7 +430,7 @@ async def test_only_an_admin_sets_a_write_credential_and_only_where_writes_exist
     with pytest.raises(service.CatalogAccessDenied):
         await svc.set_write_credentials("pg_shop", "w", "p", ANALYST)
     await svc.create(name="sr_shop", connector_type="starrocks", endpoint="sr-fe:9031",
-                     secret_ref="aws://nova/sr_shop", user=ADMIN)
+                     secret_ref="aws://lakespace/sr_shop", user=ADMIN)
     with pytest.raises(CatalogError, match="do not take a write credential"):
         await svc.set_write_credentials("sr_shop", "w", "p", ADMIN)
     with pytest.raises(CatalogError, match="both"):

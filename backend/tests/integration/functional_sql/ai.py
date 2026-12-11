@@ -16,7 +16,7 @@ MAX_OUTPUT_TOKENS = 1024
 
 
 async def verify_redaction(api: ApiClient) -> None:
-    name = "nova_sql_canary_" + uuid4().hex[:12]
+    name = "lakespace_sql_canary_" + uuid4().hex[:12]
     connection = await api.target.connect()
     created = False
     try:
@@ -99,7 +99,7 @@ async def configure_aliases(api: ApiClient) -> None:
         "filter",
     ):
         payload = {
-            "alias_name": "nova_" + kind,
+            "alias_name": "lakespace_" + kind,
             "function_type": kind,
             "provider_id": provider["id"],
             "model_id": model["id"],

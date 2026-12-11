@@ -126,20 +126,20 @@ class TestRoutingToThePipeline:
         assert fake_service.last_sql == "SELECT 1"
 
     async def test_session_database_is_passed_to_the_pipeline(self, fake_service):
-        session = SessionState(database="NOVA_DEMO")
+        session = SessionState(database="LAKESPACE_DEMO")
         executor = ProxyQueryExecutor(session)
         await executor.execute("SELECT 1", username="u", connection=object())
-        assert fake_service.last_database == "NOVA_DEMO"
+        assert fake_service.last_database == "LAKESPACE_DEMO"
 
     async def test_use_updates_context_after_engine_validation(self, fake_service):
         session = SessionState()
         executor = ProxyQueryExecutor(session)
 
-        result = await executor.execute("USE NOVA_DEMO", username="u", connection=object())
+        result = await executor.execute("USE LAKESPACE_DEMO", username="u", connection=object())
 
         assert result.is_ok
-        assert session.database == "NOVA_DEMO"
-        assert fake_service.last_sql == "USE NOVA_DEMO"
+        assert session.database == "LAKESPACE_DEMO"
+        assert fake_service.last_sql == "USE LAKESPACE_DEMO"
 
     async def test_failed_use_preserves_previous_database(self, monkeypatch):
         fake = FakeQueryService([QueryResult(error="Unknown database")])
@@ -232,9 +232,9 @@ class TestRoutingToThePipeline:
     async def test_use_mid_script_takes_effect(self, fake_service):
         session = SessionState()
         executor = ProxyQueryExecutor(session)
-        await executor.execute("USE NOVA_DEMO", username="u", connection=object())
+        await executor.execute("USE LAKESPACE_DEMO", username="u", connection=object())
         await executor.execute("SELECT 1", username="u", connection=object())
-        assert fake_service.last_database == "NOVA_DEMO"
+        assert fake_service.last_database == "LAKESPACE_DEMO"
 
     async def test_empty_query_is_an_error(self, fake_service):
         executor = ProxyQueryExecutor(SessionState())
@@ -618,14 +618,14 @@ class TestUserVariableSubstitutionIsWiredIn:
 
 
 class TestShowDatabasesFiltering:
-    """``NOVA_SYSTEM`` must not be visible to any client."""
+    """``LAKESPACE_SYSTEM`` must not be visible to any client."""
 
-    async def test_nova_system_is_removed(self, monkeypatch):
+    async def test_lakespace_system_is_removed(self, monkeypatch):
         fake = FakeQueryService(
             [
                 QueryResult(
                     columns=["Database"],
-                    rows=[["NOVA_DEMO"], ["NOVA_SYSTEM"], ["NOVA_ANALYTICS"]],
+                    rows=[["LAKESPACE_DEMO"], ["LAKESPACE_SYSTEM"], ["LAKESPACE_ANALYTICS"]],
                     row_count=3,
                 )
             ]
@@ -636,7 +636,7 @@ class TestShowDatabasesFiltering:
         result = await executor.execute("SHOW DATABASES", username="u", connection=object())
 
         assert result.is_resultset
-        assert [row[0] for row in result.rows] == ["NOVA_DEMO", "NOVA_ANALYTICS"]
+        assert [row[0] for row in result.rows] == ["LAKESPACE_DEMO", "LAKESPACE_ANALYTICS"]
 
     async def test_engine_internals_are_removed(self, monkeypatch):
         fake = FakeQueryService(
@@ -644,7 +644,7 @@ class TestShowDatabasesFiltering:
                 QueryResult(
                     columns=["Database"],
                     rows=[
-                        ["NOVA_DEMO"],
+                        ["LAKESPACE_DEMO"],
                         ["information_schema"],
                         ["sys"],
                         ["_statistics_"],
@@ -658,11 +658,11 @@ class TestShowDatabasesFiltering:
 
         result = await executor.execute("SHOW DATABASES", username="u", connection=object())
 
-        assert [row[0] for row in result.rows] == ["NOVA_DEMO"]
+        assert [row[0] for row in result.rows] == ["LAKESPACE_DEMO"]
 
     async def test_show_schemas_alias_is_filtered_too(self, monkeypatch):
         fake = FakeQueryService(
-            [QueryResult(columns=["Database"], rows=[["NOVA_SYSTEM"], ["db1"]], row_count=2)]
+            [QueryResult(columns=["Database"], rows=[["LAKESPACE_SYSTEM"], ["db1"]], row_count=2)]
         )
         _patch_service(monkeypatch, fake)
         executor = ProxyQueryExecutor(SessionState())
@@ -993,7 +993,7 @@ class TestStreamedResults:
 
     async def test_hidden_databases_are_filtered_while_streaming(self, monkeypatch):
         service = self.StreamingService(
-            [[["NOVA_SYSTEM"], ["sales"]], [["information_schema"], ["ops"]]],
+            [[["LAKESPACE_SYSTEM"], ["sales"]], [["information_schema"], ["ops"]]],
             columns=("Database",),
         )
         _patch_service(monkeypatch, service)

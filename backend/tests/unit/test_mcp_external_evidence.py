@@ -23,7 +23,7 @@ from app.modules.assistant.intelligence import EvidenceTracker
 from app.modules.assistant.tools import ToolInvocation
 
 SERVER = {
-    "server_id": "server-1", "owner_name": "__nova__", "name": "LakeSpace test tools",
+    "server_id": "server-1", "owner_name": "__lakespace__", "name": "LakeSpace test tools",
     "transport": "http", "endpoint": "http://127.0.0.1:8299/mcp", "is_active": True,
 }
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False}

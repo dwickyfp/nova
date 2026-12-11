@@ -3,7 +3,7 @@
 ``executed_sql`` is the one field that carries the statement LakeSpace actually ran —
 post ``@stage`` → ``FILES()`` translation, with real storage credentials
 injected because the engine needs them. Every such statement leaves the process
-twice (API JSON body, ``NOVA_SYSTEM.AUDIT_LOG``) and both destinations are on
+twice (API JSON body, ``LAKESPACE_SYSTEM.AUDIT_LOG``) and both destinations are on
 the never-store-credentials list in AGENTS.md §2.
 
 Redaction therefore lives here, on the constructor: this is the single point at
@@ -112,7 +112,7 @@ class QueryResult:
     statement_kind: str | None = None
     effects: dict[str, bool] | None = None
     execution_failure: dict | None = None
-    nova_execution_id: str | None = None
+    lakespace_execution_id: str | None = None
     engine_query_ids: list[str] = field(default_factory=list)
     correlation_status: str = "unavailable"
     column_types: tuple[str, ...] = ()

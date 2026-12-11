@@ -138,7 +138,7 @@ async def _execute(args, root: Path, dataset: dict, execute_gold, boundary) -> N
         # would evade this process's provider budget and is deliberately unsupported.
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=create_app()),
-            base_url="http://nova.benchmark",
+            base_url="http://lakespace.benchmark",
             timeout=180,
         ) as http:
             client = StudioClient(http)

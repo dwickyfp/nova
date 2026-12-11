@@ -178,7 +178,7 @@ async def _import_model(
         if supported:
             raise ValueError("database scope cannot be determined")
         # Placeholder scope name for an unsupported review draft, not a table read.
-        database = "NOVA_SYSTEM"
+        database = "LAKESPACE_SYSTEM"
     schema_name = str(model.get("schema_name") or "")
     if len(schema_name) > 128:
         raise ValueError("schema scope is too long")

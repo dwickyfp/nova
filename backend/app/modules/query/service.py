@@ -105,7 +105,7 @@ def _observe_sql_execution(
                 elapsed = (time.perf_counter() - started) * 1000
                 if parent is None:
                     if result is not None:
-                        result.nova_execution_id = identity.id
+                        result.lakespace_execution_id = identity.id
                         result.engine_query_ids = list(identity.query_ids)
                         result.total_ms = elapsed
                         if identity.engine_roundtrip_ms:
@@ -141,7 +141,7 @@ def _redact_error_message(message: str) -> str:
 
     An engine failure message can echo the rejected statement, and a statement
     that carried resolved storage credentials would put the keys in
-    ``NOVA_SYSTEM.AUDIT_LOG``. ``redact_for_output`` fails closed on a
+    ``LAKESPACE_SYSTEM.AUDIT_LOG``. ``redact_for_output`` fails closed on a
     credential value it cannot rewrite; this runs on the exception path, so a
     refusal must not replace the original error with a redaction error — the
     row gets a fixed placeholder instead, never the raw string.
@@ -193,7 +193,7 @@ _DEFAULT_SCHEMA_TABLE_REF = re.compile(
 #: keyword: the target starts immediately after ``DESCRIBE``/``DESC`` (with an
 #: optional ``EXTENDED``/``FORMATTED`` modifier the engine rejects but the UI
 #: can still emit). The table-reference anchor above does not cover it, so
-#: ``DESCRIBE NOVA_ANALYTICS.default.channel_performance`` reached StarRocks
+#: ``DESCRIBE LAKESPACE_ANALYTICS.default.channel_performance`` reached StarRocks
 #: untranslated and the engine answered with a syntax error at the first dot —
 #: ``DESCRIBE`` accepts ``[catalog.]db.table`` but has no ``default``
 #: placeholder. This anchor collapses the middle segment the same way the table

@@ -1011,11 +1011,11 @@ REFUSED = (LakeSpaceException, HTTPException)
     # A service or metadata login name with no LakeSpace sign-in session.
     {
         "username": "lakespace_meta_web", "session_id": "lakespace_meta_web",
-        "active_role": "NOVA_SERVICE",
+        "active_role": "LAKESPACE_SERVICE",
     },
     {"username": "root", "session_id": "root-login", "active_role": "ACCOUNTADMIN"},
     # A forged scheduled-task session with no impersonated engine connection.
-    {"username": "nova_task", "session_id": "task:forged", "active_role": "PUBLIC"},
+    {"username": "lakespace_task", "session_id": "task:forged", "active_role": "PUBLIC"},
     # No session at all.
     {"username": "alice", "session_id": "", "active_role": "ANALYST"},
 ])
@@ -1056,6 +1056,6 @@ async def test_task_connection_for_one_account_does_not_serve_another(preview_se
     monkeypatch.setattr(document_service.session_store, "get", AsyncMock(return_value=None))
     user = {**case.user, "username": "alice", "session_id": "task:run-1",
             "active_role": "ANALYST", "assigned_roles": ["ANALYST"]}
-    with delegated_connection("nova_task_reporting", object()), pytest.raises(REFUSED):
+    with delegated_connection("lakespace_task_reporting", object()), pytest.raises(REFUSED):
         await case.service.preview(user, case.document.dataset_id, case.request)
     case.execute.assert_not_awaited()

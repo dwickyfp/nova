@@ -135,7 +135,7 @@ async def test_an_auditor_cannot_change_a_conversation_and_the_setting_opens_not
             )
     # Turning the function's setting on by hand does not open other people's rows.
     async with agents.transaction(name="rina", read_only=True) as (_, conn):
-        await conn.execute("SELECT set_config('nova.agent_conversation_read','on',true)")
+        await conn.execute("SELECT set_config('lakespace.agent_conversation_read','on',true)")
         cursor = await conn.execute(
             "SELECT count(*) AS n FROM lakespace_meta.config_assistant_messages WHERE "
             "user_name='budi'"

@@ -48,11 +48,17 @@ from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
 pytestmark = pytest.mark.metadata_pg
 
 PASSWORD = "correct horse battery 4"
-ADMIN = SecurityContext("nova_admin", "ACCOUNTADMIN", session_id="login-admin")
+ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
+# The sign-in service's name before migration 0132 renamed it.
+EARLIER_SIGN_IN_ACTOR = SecurityContext(
+    "nova-sign-in",  # rebrand-r8f2: keep, rebrand-r8: keep
+    "NOVA_WORKER",  # rebrand-r8f2: keep, rebrand-r8: keep
+    principal_type="SERVICE",
+)
 SECURITY = SecurityContext("sec_officer", "SECURITYADMIN", session_id="login-sec")
 VERSION = len(load_migrations())
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 #: The roles the shared fixture creates in the policy store before any user.
 ROLES = ("analyst", "public", "reader")
 
@@ -180,7 +186,7 @@ async def test_a_hash_is_write_only_and_a_user_sees_only_themself(store):
         cursor = await conn.execute("SELECT user_name FROM lakespace_meta.lakespace_users")
         assert await cursor.fetchall() == []
     # Someone else's sign-in actor name does not open the credential function.
-    impostor = SecurityContext("nova-sign-in", "NOVA_WORKER")
+    impostor = SecurityContext("lakespace-sign-in", "LAKESPACE_WORKER")
     with pytest.raises(MetadataPermissionDenied):
         async with store.transaction(impostor) as (users, _):
             await users.credential("bob")
@@ -232,7 +238,7 @@ async def test_ten_failures_lock_a_user_and_every_attempt_is_audited(store):
         "WHERE event_type='authentication' ORDER BY event_time")
     assert [row["error_message"] for row in rows] == (
         ["refused"] * 9 + ["locked", "refused", "unknown"])
-    assert {row["user_name"] for row in rows} == {"nova-sign-in"}
+    assert {row["user_name"] for row in rows} == {"lakespace-sign-in"}
     async with store.transaction(ADMIN) as (users, _):
         state = await users.user("alice")
         assert state["locked"] and state["failed_sign_ins"] == 10
@@ -404,7 +410,7 @@ async def test_changes_are_audited_and_no_hash_is_ever_recorded(store):
         ("ALTER_USER", {"user_name": "alice", "changed": ["password"]}),
     ]
     assert {(row["user_name"], row["active_role"]) for row in rows} == {
-        ("nova_admin", "ACCOUNTADMIN")}
+        ("lakespace_admin", "ACCOUNTADMIN")}
     text = json.dumps(await store.inspect("SELECT * FROM lakespace_meta.audit_log"), default=str)
     assert "$argon2" not in text and PASSWORD not in text
 
@@ -515,7 +521,7 @@ async def test_the_proxy_login_signs_in_with_the_same_lockout_and_audit(store):
     assert [row["error_message"] for row in rows] == (
         [None] + ["refused"] * 9 + ["locked", "refused"])
     assert {(row["writer_role"], row["user_name"]) for row in rows} == {
-        ("lakespace_meta_proxy", "nova-sign-in")}
+        ("lakespace_meta_proxy", "lakespace-sign-in")}
     bookkeeping = await store.inspect(
         "SELECT DISTINCT writer_role FROM lakespace_meta.audit_log "
         "WHERE event_type='metadata' AND action='SIGN_IN_STATE'")
@@ -552,10 +558,13 @@ async def test_0067_reverts_to_sign_in_on_the_web_login_only(store, tmp_path):
     for version in range(VERSION, 67, -1):
         assert (await revert(migrator, version=version)).schema_version == version - 1
     assert (await revert(migrator, version=67)).schema_version == 66
+    # Schema 66 knows the sign-in service by its earlier name.
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        async with deployment.actor_transaction("lakespace_meta_proxy", SIGN_IN_ACTOR) as conn:
+        async with deployment.actor_transaction(
+            "lakespace_meta_proxy", EARLIER_SIGN_IN_ACTOR,
+        ) as conn:
             await conn.execute(credential)
-    async with deployment.actor_transaction("lakespace_meta_web", SIGN_IN_ACTOR) as conn:
+    async with deployment.actor_transaction("lakespace_meta_web", EARLIER_SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1
     # Up to 0068, which starts the role table again; alice's role is created
     # (audited) before 0069 requires it.

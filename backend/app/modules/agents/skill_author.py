@@ -23,7 +23,7 @@ def skill_author_config(owner_name: str) -> dict:
 def is_legacy_skill_author(agent: dict) -> bool:
     return (
         agent.get("name")
-        == "Nova Studio"  # rebrand-r3f: keep, rebrand-r8b: keep (stored rows, R8f2)
+        == "Nova Studio"  # rebrand-r3f: keep, rebrand-r8b: keep, rebrand-r8: keep (stored rows)
         and agent.get("description") == "Helps you write reusable skills."
         and agent.get("default_tools") == ["load_skill"]
         and agent.get("visibility") == "private"

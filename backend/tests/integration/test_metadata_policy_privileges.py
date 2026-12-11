@@ -34,9 +34,11 @@ from tests.integration.test_metadata_policy_roles import (  # noqa: F401
 
 pytestmark = pytest.mark.metadata_pg
 # The prefix the policy store's objects had before migration 0130.
-EARLIER = "nova_"  # rebrand-r8f: keep
+EARLIER = "nova_"  # rebrand-r8f: keep, rebrand-r8a: keep, rebrand-r8: keep
 
-OWNERSHIP = SecurityContext("nova-object-ownership", "NOVA_WORKER", principal_type="SERVICE")
+OWNERSHIP = SecurityContext(
+    "lakespace-object-ownership", "LAKESPACE_WORKER", principal_type="SERVICE"
+)
 
 
 async def grant(fixture, object_id, kind, privilege, role, option=False, **kw):

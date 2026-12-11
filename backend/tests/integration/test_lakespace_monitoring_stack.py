@@ -51,23 +51,23 @@ def engine(tmp_path, monkeypatch):
         "listen": "127.0.0.1:0",
         "coordinator": {"db": catalog_config(Path(stack))["engine_db"],
                         "name": "monitoring_" + uuid.uuid4().hex[:12]},
-        "tables": [{"name": "nova.public.emp", "parquet": str(emp)}],
+        "tables": [{"name": "lakespace.public.emp", "parquet": str(emp)}],
         "assertion_keys": {KEY.kid: base64.b64encode(
             KEY.private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         ).decode()},
         "users": [{"name": "alice", "roles": ["analyst"]}, {"name": "bob", "roles": ["reader"]},
                   {"name": "ops", "roles": ["accountadmin"]}],
-        "roles": [{"name": "analyst", "grants": [{"table": "nova.public.emp"}]},
-                  {"name": "reader", "grants": [{"table": "nova.public.emp"}]},
+        "roles": [{"name": "analyst", "grants": [{"table": "lakespace.public.emp"}]},
+                  {"name": "reader", "grants": [{"table": "lakespace.public.emp"}]},
                   {"name": "accountadmin", "grants": []}],
     }
     with running_gateway(config, tmp_path, tmp_path / "audit.log") as address:
-        nova = RecordingLakeSpaceEngine("grpc://" + address)
-        monkeypatch.setattr(selection, "_ENGINE", nova)  # what current_engine() returns
+        lakespace = RecordingLakeSpaceEngine("grpc://" + address)
+        monkeypatch.setattr(selection, "_ENGINE", lakespace)  # what current_engine() returns
         try:
-            yield nova
+            yield lakespace
         finally:
-            nova._client.close()
+            lakespace._client.close()
 
 
 async def _queries(actor: SecurityContext) -> list[dict]:
@@ -78,7 +78,7 @@ async def _queries(actor: SecurityContext) -> list[dict]:
 
 async def _read(actor: SecurityContext) -> None:
     async with monitoring._session(actor) as session:
-        await session.execute("SELECT name FROM nova.public.emp", role=actor.active_role)
+        await session.execute("SELECT name FROM lakespace.public.emp", role=actor.active_role)
 
 
 async def test_the_gateway_decides_whose_statements_a_caller_sees(engine) -> None:

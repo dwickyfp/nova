@@ -18,7 +18,7 @@ an unknown or foreign id answers 404, never 403, so existence does not leak.
 The scoping is enforced in SQL (``repository.py``), so one user's history can
 never be returned to another.
 
-Threads and messages are persisted in ``NOVA_SYSTEM`` and survive a reload.
+Threads and messages are persisted in ``LAKESPACE_SYSTEM`` and survive a reload.
 Read-only tools run without asking: the caller's active role decides what they
 may read. Any other action asks each time, through ``/tool-calls/{id}/decision``.
 """

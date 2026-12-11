@@ -14,10 +14,10 @@ const userMessage: TranscriptMessage = {
 
 const attachment: AttachedQuery = {
   id: "att-1",
-  sql: "SELECT * FROM NOVA_ANALYTICS.default.channel_performance",
+  sql: "SELECT * FROM LAKESPACE_ANALYTICS.default.channel_performance",
   tabId: "tab-1",
   fileName: "Untitled-2.sql",
-  database: "NOVA_ANALYTICS",
+  database: "LAKESPACE_ANALYTICS",
   schema: "default",
   role: "ACCOUNTADMIN",
   startLine: 1,

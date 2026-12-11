@@ -19,7 +19,7 @@ SERVICE_SCOPE = Scope(
     principal=warehouse.SERVICE.username, active_role="news_editor", security_context_version=1
 )
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "active_role": "ACCOUNTADMIN",
     "roles": ["ACCOUNTADMIN"],
     "assigned_roles": ["ACCOUNTADMIN"],
@@ -53,7 +53,7 @@ async def test_enabling_stores_the_configuration_and_schedules_the_bound_account
 
 @pytest.mark.requires_gateway
 async def test_the_execution_account_is_never_taken_from_the_request(room):
-    view = await room.enable(execution_user="nova_admin")
+    view = await room.enable(execution_user="lakespace_admin")
 
     assert view["news_config"]["execution_user"] == warehouse.SERVICE.username
     assert room.schedules[0]["execution_scope"].principal == warehouse.SERVICE.username
@@ -93,7 +93,7 @@ async def test_an_administration_role_cannot_publish_news(room, role):
 
 
 async def test_a_manager_must_hold_the_execution_role(room):
-    room.bindings.bindings["finance"] = "nova_task_service_finance"
+    room.bindings.bindings["finance"] = "lakespace_task_service_finance"
 
     with pytest.raises(HTTPException) as refused:
         await room.enable(execution_role="finance")
@@ -168,15 +168,15 @@ async def test_any_manager_may_switch_news_off_without_the_execution_role(room):
 async def test_a_changed_execution_account_retires_the_old_schedule_first(room):
     await room.enable()
     room.schedules.clear()
-    room.bindings.bindings["news_editor"] = "nova_task_service_news_2"
+    room.bindings.bindings["news_editor"] = "lakespace_task_service_news_2"
 
     await room.enable()
 
     assert [(row["enabled"], row["execution_scope"].principal) for row in room.schedules] == [
         (False, warehouse.SERVICE.username),
-        (True, "nova_task_service_news_2"),
+        (True, "lakespace_task_service_news_2"),
     ]
-    assert room.warehouse.view["news_config"]["execution_user"] == "nova_task_service_news_2"
+    assert room.warehouse.view["news_config"]["execution_user"] == "lakespace_task_service_news_2"
 
 
 @pytest.mark.requires_gateway
@@ -302,7 +302,7 @@ async def test_the_schedule_belongs_to_the_bound_account_not_the_manager(tasks):
 
 
 async def test_a_schedule_is_refused_when_the_binding_no_longer_matches(tasks):
-    tasks.bound = "nova_task_service_other"
+    tasks.bound = "lakespace_task_service_other"
 
     with pytest.raises(HTTPException) as refused:
         await _schedule(warehouse.PRINCIPALS["news_manager"].user())
@@ -314,7 +314,7 @@ async def test_a_schedule_is_refused_when_the_binding_no_longer_matches(tasks):
 async def test_disabling_turns_the_schedule_manual_even_after_a_rebinding(tasks):
     manager = warehouse.PRINCIPALS["news_manager"].user()
     await _schedule(manager)
-    tasks.bound = "nova_task_service_other"
+    tasks.bound = "lakespace_task_service_other"
 
     result = await _schedule(manager, enabled=False)
 

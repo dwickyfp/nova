@@ -677,7 +677,7 @@ class GraphRunWorker:
             logger.info("graph run %s settled as %s", job.graph_run_id, state.value)
             await write_audit_log(
                 event_type="task_graph_run",
-                user_name="nova-worker",
+                user_name="lakespace-worker",
                 action="GRAPH_RUN_" + state.value.upper(),
                 object_type="TASK_GRAPH_RUN",
                 object_name=job.graph_run_id,
@@ -696,7 +696,7 @@ class GraphRunWorker:
     ) -> None:
         await write_audit_log(
             event_type="task_node_run",
-            user_name=owner or "nova-worker",
+            user_name=owner or "lakespace-worker",
             active_role=task.get("owner_role"),
             action="NODE_" + state.upper(),
             object_type="TASK",

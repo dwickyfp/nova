@@ -343,7 +343,7 @@
     "implementation_path": "/Users/dwickyferiansyahputra/.codex/worktrees/snowflake-gap-improvements/nova/backend/app/modules/pipes/service.py",
     "implementation_branch": "feat/governed-ingestion-pipes",
     "implementation_commit": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-    "implementation_pr": "https://github.com/dwickyfp/nova/pull/184",
+    "implementation_pr": "https://github.com/dwickyfp/lakespace/pull/184",
     "delivery": "draft PR; not merged into main"
   },
   {
@@ -357,7 +357,7 @@
     "implementation_path": "/Users/dwickyferiansyahputra/.codex/worktrees/snowflake-gap-improvements/nova/backend/app/sql_frontend/analysis/validation.py",
     "implementation_branch": "feat/governed-ingestion-pipes",
     "implementation_commit": "c70156bc860339e4cd4af1156cbf15a7d4d0f59f",
-    "implementation_pr": "https://github.com/dwickyfp/nova/pull/184",
+    "implementation_pr": "https://github.com/dwickyfp/lakespace/pull/184",
     "delivery": "draft PR; not merged into main"
   },
   {

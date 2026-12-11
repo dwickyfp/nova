@@ -91,9 +91,9 @@ async def test_usage_detail_is_refused_to_anyone_else(agents):  # noqa: F811
         assert (await repo.usage_detail(agent["agent_id"], 7))["questions"] == 3
     # The function's setting opens nothing directly.
     async with agents.transaction(name="colleague", active="VIEWER", read_only=True) as (_, conn):
-        await conn.execute("SELECT set_config('nova.agent_usage_detail',%s,true)",
+        await conn.execute("SELECT set_config('lakespace.agent_usage_detail',%s,true)",
                            (agent["agent_id"],))
-        await conn.execute("SELECT set_config('nova.tool_usage_stats','on',true)")
+        await conn.execute("SELECT set_config('lakespace.tool_usage_stats','on',true)")
         cursor = await conn.execute(
             "SELECT count(*) AS n FROM lakespace_meta.config_assistant_messages "
             "WHERE user_name<>'colleague'")

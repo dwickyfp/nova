@@ -140,8 +140,8 @@ async def test_delete_and_recreate_keep_revision_and_reject_old_writers(preferen
 async def test_account_flags_require_active_admin_and_preserve_self_clear(preferences, role):
     async with preferences() as (repo, _):
         changes = {
-            "nova.news_enabled": PreferenceChange(0, "true"),
-            "nova.must_change_password": PreferenceChange(0, "true"),
+            "lakespace.news_enabled": PreferenceChange(0, "true"),
+            "lakespace.must_change_password": PreferenceChange(0, "true"),
         }
         with pytest.raises(MetadataPermissionDenied):
             await repo.change(actor(), "alice", changes)
@@ -149,25 +149,28 @@ async def test_account_flags_require_active_admin_and_preserve_self_clear(prefer
         assert len(await repo.read(actor(), "alice", list(changes))) == 2
         assert not await repo.read(actor("bob"), "alice", list(changes))
         with pytest.raises(MetadataPermissionDenied):
-            await repo.change(actor(), "alice", {"nova.news_enabled": PreferenceChange(1, "false")})
+            await repo.change(
+                actor(), "alice", {"lakespace.news_enabled": PreferenceChange(1, "false")}
+            )
         with pytest.raises(MetadataPermissionDenied):
             await repo.change(
-                actor(), "alice", {"nova.must_change_password": PreferenceChange(1, None, True)}
+                actor(), "alice",
+                {"lakespace.must_change_password": PreferenceChange(1, None, True)},
             )
         cleared = await repo.change(
             actor(),
             "alice",
             {
-                "nova.must_change_password": PreferenceChange(1, "false"),
+                "lakespace.must_change_password": PreferenceChange(1, "false"),
             },
         )
-        assert cleared["nova.must_change_password"].revision == 2
+        assert cleared["lakespace.must_change_password"].revision == 2
         with pytest.raises(MetadataPermissionDenied):
             await repo.change(
                 actor(),
                 "alice",
                 {
-                    "nova.must_change_password": PreferenceChange(2, "true"),
+                    "lakespace.must_change_password": PreferenceChange(2, "true"),
                 },
             )
 
@@ -347,7 +350,7 @@ async def test_saved_role_does_not_change_the_active_role_or_entitlement(prefere
                 actor(),
                 "alice",
                 {
-                    "nova.news_enabled": PreferenceChange(0, "true"),
+                    "lakespace.news_enabled": PreferenceChange(0, "true"),
                 },
             )
 
@@ -494,22 +497,22 @@ async def test_sql_workload_password_flags_require_active_admin(preferences, wor
     async with preferences(workload) as (repo, _):
         administrator = actor("admin", "SECURITYADMIN")
         await repo.change(administrator, "alice", {
-            "nova.must_change_password": PreferenceChange(0, "true"),
+            "lakespace.must_change_password": PreferenceChange(0, "true"),
         })
-        record = await repo.read(administrator, "alice", ["nova.must_change_password"])
-        assert record["nova.must_change_password"].revision == 1
+        record = await repo.read(administrator, "alice", ["lakespace.must_change_password"])
+        assert record["lakespace.must_change_password"].revision == 1
         with pytest.raises(MetadataPermissionDenied):
             await repo.change(actor(), "alice", {
-                "nova.must_change_password": PreferenceChange(1, "false"),
+                "lakespace.must_change_password": PreferenceChange(1, "false"),
             })
-        for key, owner in (("nova.news_enabled", "alice"), ("studio.theme", "admin")):
+        for key, owner in (("lakespace.news_enabled", "alice"), ("studio.theme", "admin")):
             with pytest.raises(MetadataPermissionDenied):
                 await repo.change(administrator, owner, {key: PreferenceChange(0, "true")})
         await repo.change(administrator, "alice", {
-            "nova.must_change_password": PreferenceChange(1, "false"),
+            "lakespace.must_change_password": PreferenceChange(1, "false"),
         })
-        assert (await repo.read(actor(), "alice", ["nova.must_change_password"]))[
-            "nova.must_change_password"
+        assert (await repo.read(actor(), "alice", ["lakespace.must_change_password"]))[
+            "lakespace.must_change_password"
         ].revision == 2
 
 
@@ -528,7 +531,7 @@ async def test_password_policy_upgrade_preserves_existing_preference_rows(enviro
     await environment.admin.execute(
         "INSERT INTO lakespace_meta.config_user_preferences "
         "(user_name,pref_key,pref_value,revision) "
-        "VALUES ('alice','nova.must_change_password','true',7)"
+        "VALUES ('alice','lakespace.must_change_password','true',7)"
     )
     before = await environment.admin.execute(
         "SELECT * FROM lakespace_meta.config_user_preferences WHERE user_name='alice'"

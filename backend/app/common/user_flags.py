@@ -22,9 +22,9 @@ from __future__ import annotations
 from app.common.preference_store import read_value, write_values
 from app.modules.access_control.security_context import SecurityContext
 
-#: Reserved preference key. The ``nova.`` prefix keeps it out of the user-facing
+#: Reserved preference key. The ``lakespace.`` prefix keeps it out of the user-facing
 #: preference namespace, which uses plain keys.
-MUST_CHANGE_PASSWORD = "nova.must_change_password"
+MUST_CHANGE_PASSWORD = "lakespace.must_change_password"
 
 
 async def set_must_change_password(

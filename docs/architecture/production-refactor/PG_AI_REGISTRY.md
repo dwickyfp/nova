@@ -57,7 +57,7 @@ sees no rows. These policies do not replace caller-data authorization in Ranger.
 Revision 0043 adds `ai_runtime_credential(text)`, a fixed SECURITY DEFINER
 projection for the current outbound invocation owners: web, agent, query, proxy,
 task, ingestion, ML, automation and maintenance. It requires a valid SERVICE
-actor with principal `nova-ai` and active role `NOVA_WORKER`. It returns only the
+actor with principal `lakespace-ai` and active role `LAKESPACE_WORKER`. It returns only the
 requested active, non-deleted provider's ciphertext at its matching metadata
 revision. The owner policies are restricted to that same runtime identity and
 login allowlist; public execution is revoked. Scheduler, notebook, outbox and

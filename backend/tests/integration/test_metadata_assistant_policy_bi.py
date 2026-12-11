@@ -470,7 +470,7 @@ async def test_projection_changes_need_the_revision_read_and_an_admin_role(meta)
             await repo.put_role_projection("ACCOUNTADMIN", ProjectionState.DELETING,
                                            expected_revision=None)
     async with meta.transaction("access", name="sec", role="SECURITYADMIN") as (repo, _):
-        await repo.put_policy_state("nova/p1", {"id": 7, "guid": "g"},
+        await repo.put_policy_state("lakespace/p1", {"id": 7, "guid": "g"},
                                     ProjectionState.PROPAGATING, expected_revision=None)
         assert await repo.health_counts() == {"pending_propagation": 1, "drift_count": 0}
         await repo.delete_role_projection("analyst_eu", expected_revision=2)
@@ -631,12 +631,12 @@ async def test_workload_privileges(meta, workload):
 
 async def test_unbound_actor_is_refused(meta):
     async with meta.transaction() as (_, conn):
-        await conn.execute("SELECT set_config('nova.service_identity','someone-else',true)")
+        await conn.execute("SELECT set_config('lakespace.service_identity','someone-else',true)")
         cursor = await conn.execute("SELECT count(*) AS n FROM lakespace_meta.config_i18n_messages")
         assert (await cursor.fetchone())["n"] == 0
     with pytest.raises(MetadataPermissionDenied):
         async with meta.transaction() as (repo, conn):
-            await conn.execute("SELECT set_config('nova.principal','bob',true)")
+            await conn.execute("SELECT set_config('lakespace.principal','bob',true)")
             await repo.list_threads()
 
 

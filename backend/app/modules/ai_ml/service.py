@@ -8,7 +8,7 @@ credential table: responses carry only presence and the masked hint, and the
 plaintext is produced only for an outbound provider request.
 
 Metadata-only reads without a caller (assistant, embeddings, gateway) use the
-explicit ``nova-ai`` SERVICE actor. Credential resolution with that actor
+explicit ``lakespace-ai`` SERVICE actor. Credential resolution with that actor
 returns a key only in the agent workload; other workloads fail closed.
 """
 

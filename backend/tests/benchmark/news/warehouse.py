@@ -99,7 +99,7 @@ class Principal:
         }
 
 
-SERVICE = Principal("nova_task_service_news", "news_editor")
+SERVICE = Principal("lakespace_task_service_news", "news_editor")
 #: The reader role is granted the business database only, not engineering.
 _READER = frozenset({"news_demo"})
 PRINCIPALS = {

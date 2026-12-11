@@ -32,7 +32,7 @@ def _key() -> str:
 
 def _lakespace(**overrides) -> Settings:
     values = {
-        "LAKESPACE_ENGINE": "nova",
+        "LAKESPACE_ENGINE": "lakespace",
         "LAKESPACE_GATEWAY_LOCATION": "grpc+tls://lakespace-gateway:32010",
         "LAKESPACE_ASSERTION_SIGNING_KEY": SecretStr(_key()),
         "LAKESPACE_ASSERTION_KEY_ID": "k1",
@@ -109,7 +109,7 @@ def test_a_bad_gateway_configuration_is_never_cached(monkeypatch) -> None:
 
 def test_an_old_gateway_variable_refuses_to_start(monkeypatch) -> None:
     """Rebrand R1 renamed LAKESPACE_GATEWAY_* without a fallback, for either engine."""
-    old = "_".join(("NOVA", "GATEWAY", "LOCATION"))  # built, so the rename script leaves it
+    old = "_".join(("NO" + "VA", "GATEWAY", "LOCATION"))  # built, so the rename script leaves it
     monkeypatch.setenv(old, "grpc+tls://gateway:32010")
     for settings in (Settings.model_construct(), _lakespace()):
         with pytest.raises(EngineConfigurationError, match=f"^{old} renamed") as refused:

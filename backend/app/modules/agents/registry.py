@@ -253,10 +253,10 @@ async def add_mcp_tools(
     from app.modules.agents.repository import agent_repository
     from app.modules.agents.tools.mcp_tool import McpToolRunner
 
-    tools = await agent_repository.list_tools(owner_name="__nova__")
+    tools = await agent_repository.list_tools(owner_name="__lakespace__")
     servers = {
         server["server_id"]: server
-        for server in await agent_repository.list_mcp_servers(owner_name="__nova__")
+        for server in await agent_repository.list_mcp_servers(owner_name="__lakespace__")
     }
     for tool in tools:
         if (

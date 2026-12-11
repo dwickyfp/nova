@@ -16,7 +16,7 @@ from app.modules.users import router as users_router
 from app.modules.users.schemas import UserUpdate
 
 ADMIN = {
-    "username": "nova_admin",
+    "username": "lakespace_admin",
     "roles": ["ACCOUNTADMIN"],
     "active_role": "ACCOUNTADMIN",
     "session_id": "s-admin",
@@ -117,7 +117,7 @@ async def test_entitlement_changes_are_audited_with_the_administrator_context(st
     assert store.audit == [
         {
             "event_type": "USER_ADMIN",
-            "user_name": "nova_admin",
+            "user_name": "lakespace_admin",
             "action": "SET_NEWS_ENTITLEMENT",
             "object_type": "USER",
             "object_name": "manager",
@@ -130,9 +130,13 @@ async def test_entitlement_changes_are_audited_with_the_administrator_context(st
     ]
 
 
-async def test_scheduled_execution_accounts_cannot_be_enabled(store):
+@pytest.mark.parametrize("account", [
+    "lakespace_task_service_news",
+    "nova_task_service_news",  # rebrand-r8a: keep, rebrand-r8: keep (created before the rename)
+])
+async def test_scheduled_execution_accounts_cannot_be_enabled(store, account):
     with pytest.raises(ValueError, match="scheduled execution account"):
-        await news_entitlement.set_news_enabled("nova_task_service_news", enabled=True, actor=ADMIN)
+        await news_entitlement.set_news_enabled(account, enabled=True, actor=ADMIN)
 
     assert store.rows == {}
 

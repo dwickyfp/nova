@@ -95,7 +95,7 @@
         "tests/unit/test_metadata_db_config.py",
         "tests/unit/test_metadata_schema.py",
         "tests/unit/test_notebook_data_tokens.py",
-        "tests/unit/test_nova119_assistant_ssrf_and_provider_gate.py",
+        "tests/unit/test_assistant_ssrf_and_provider_gate.py",
         "tests/unit/test_observability_metrics.py",
         "tests/unit/test_process_role.py",
         "tests/unit/test_superset_bridge.py",
@@ -140,7 +140,7 @@
   "ci": {
     "result": "PASS",
     "commit": "a7894247db84c9a9627b5c9a390a4c6636ef0d9a",
-    "run_url": "https://github.com/dwickyfp/nova/actions/runs/43029919010",
+    "run_url": "https://github.com/dwickyfp/lakespace/actions/runs/43029919010",
     "jobs_succeeded": 8,
     "metadata_pg": {
       "passed": 59,

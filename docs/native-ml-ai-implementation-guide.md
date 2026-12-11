@@ -531,7 +531,7 @@ CREATE TABLE ML_MODELS (...) PRIMARY KEY (model_id);
 │   ┌──────────────┐    ┌──────────────────┐    ┌────────────────┐   │
 │   │ SQL Worksheet │    │ Database Explorer│    │ ML Manager     │   │
 │   │              │    │                  │    │                │   │
-│   │ SELECT       │    │ └ NOVA_DEMO     │    │ Model List     │   │
+│   │ SELECT       │    │ └ LAKESPACE_DEMO     │    │ Model List     │   │
 │   │   ML_PREDICT(│    │   ├ Tables      │    │ Training       │   │
 │   │    'churn',  │    │   ├ Views       │    │ Wizard         │   │
 │   │    age, $)   │    │   ├ Functions   │    │ Prediction     │   │
@@ -571,7 +571,7 @@ CREATE TABLE ML_MODELS (...) PRIMARY KEY (model_id);
 │   │                   STARROCKS 4.1.4                           │   │
 │   │                                                             │   │
 │   │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │   │
-│   │  │ NOVA_SYSTEM  │  │ ai_query()   │  │ Python UDFs      │  │   │
+│   │  │ LAKESPACE_SYSTEM  │  │ ai_query()   │  │ Python UDFs      │  │   │
 │   │  │              │  │              │  │                  │  │   │
 │   │  │ ML_MODELS    │  │ LLM wrappers │  │ ML_PREDICT()     │  │   │
 │   │  │ ML_VERSIONS  │  │ (SQL UDF)    │  │ ML_FORECAST()    │  │   │
@@ -708,10 +708,10 @@ SELECT AI_COMPLETE('Summarize: ' || article) FROM documents;
 
 ### 6.2 Model Alias Registry
 
-**New table**: `NOVA_SYSTEM.CONFIG_MODEL_ALIASES`
+**New table**: `LAKESPACE_SYSTEM.CONFIG_MODEL_ALIASES`
 
 ```sql
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.CONFIG_MODEL_ALIASES (
+CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.CONFIG_MODEL_ALIASES (
     id VARCHAR(64),
     alias_name VARCHAR(128),           -- 'default_llm', 'sentiment_model'
     function_type VARCHAR(32),         -- 'complete', 'sentiment', 'classify', 'summarize', 'extract', 'filter', 'embed', 'translate'
@@ -749,11 +749,11 @@ CREATE OR REPLACE FUNCTION AI_COMPLETE(prompt VARCHAR)
 RETURNS VARCHAR
 AS "ai_query(prompt,
     CONCAT('{',
-        '\"model\": \"', (SELECT m.model_name FROM NOVA_SYSTEM.CONFIG_AI_MODELS m
-                          JOIN NOVA_SYSTEM.CONFIG_MODEL_ALIASES a ON a.model_id = m.id
+        '\"model\": \"', (SELECT m.model_name FROM LAKESPACE_SYSTEM.CONFIG_AI_MODELS m
+                          JOIN LAKESPACE_SYSTEM.CONFIG_MODEL_ALIASES a ON a.model_id = m.id
                           WHERE a.function_type = 'complete' AND a.is_default = TRUE),
-        '\", \"api-key\": \"', (SELECT p.api_key FROM NOVA_SYSTEM.CONFIG_AI_PROVIDERS p
-                                 JOIN NOVA_SYSTEM.CONFIG_MODEL_ALIASES a ON a.provider_id = p.id
+        '\", \"api-key\": \"', (SELECT p.api_key FROM LAKESPACE_SYSTEM.CONFIG_AI_PROVIDERS p
+                                 JOIN LAKESPACE_SYSTEM.CONFIG_MODEL_ALIASES a ON a.provider_id = p.id
                                  WHERE a.function_type = 'complete' AND a.is_default = TRUE),
         '\"}'
     )
@@ -987,7 +987,7 @@ SELECT * FROM ML_EVALUATE('churn_predictor');
 -- ============================================================
 -- ML_MODELS: Model Registry (Primary Key — supports UPDATE)
 -- ============================================================
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_MODELS (
+CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.ML_MODELS (
     model_id VARCHAR(64),
     model_name VARCHAR(128),
     database_name VARCHAR(128),        -- Which database this model belongs to
@@ -1018,7 +1018,7 @@ PROPERTIES ("replication_num" = "1");
 -- ============================================================
 -- ML_MODEL_VERSIONS: Version History
 -- ============================================================
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_MODEL_VERSIONS (
+CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.ML_MODEL_VERSIONS (
     model_id VARCHAR(64),
     version INT,
     algorithm VARCHAR(64),
@@ -1041,7 +1041,7 @@ PROPERTIES ("replication_num" = "1");
 -- ============================================================
 -- ML_TRAINING_RUNS: Audit Trail (Append-only)
 -- ============================================================
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_TRAINING_RUNS (
+CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.ML_TRAINING_RUNS (
     run_id VARCHAR(64),
     model_id VARCHAR(64),
     version INT,
@@ -1062,7 +1062,7 @@ PROPERTIES ("replication_num" = "1");
 -- ============================================================
 -- ML_PREDICTION_LOGS: Usage tracking (for monitoring)
 -- ============================================================
-CREATE TABLE IF NOT EXISTS NOVA_SYSTEM.ML_PREDICTION_LOGS (
+CREATE TABLE IF NOT EXISTS LAKESPACE_SYSTEM.ML_PREDICTION_LOGS (
     log_id VARCHAR(64),
     model_id VARCHAR(64),
     model_version INT,
@@ -1498,7 +1498,7 @@ GET    /api/v1/ml/training-runs/{run_id}           — Run detail + logs
 Add "ML Models" as the 7th group in every database:
 
 ```
-└── NOVA_DEMO
+└── LAKESPACE_DEMO
     ├── Tables (5)
     ├── Views (2)
     ├── Materialized Views (1)
@@ -1527,7 +1527,7 @@ async def list_ml_models(self, database: str) -> list[dict]:
            JSON_PARSE(metrics) AS metrics,
            JSON_PARSE(feature_importance) AS feature_importance,
            training_row_count, owner, created_at, updated_at
-    FROM NOVA_SYSTEM.ML_MODELS
+    FROM LAKESPACE_SYSTEM.ML_MODELS
     WHERE database_name = %s AND status != 'archived'
     ORDER BY updated_at DESC
     """
@@ -1538,8 +1538,8 @@ async def get_ml_model_detail(self, model_id: str) -> dict:
     query = """
     SELECT m.*, v.version, v.metrics AS version_metrics,
            v.training_log, v.created_at AS version_created_at
-    FROM NOVA_SYSTEM.ML_MODELS m
-    LEFT JOIN NOVA_SYSTEM.ML_MODEL_VERSIONS v
+    FROM LAKESPACE_SYSTEM.ML_MODELS m
+    LEFT JOIN LAKESPACE_SYSTEM.ML_MODEL_VERSIONS v
         ON v.model_id = m.model_id AND v.version = m.default_version
     WHERE m.model_id = %s
     """
@@ -1551,7 +1551,7 @@ async def get_model_versions(self, model_id: str) -> list[dict]:
     SELECT version, status, metrics, hyperparams,
            training_row_count, training_log, comment,
            created_at, created_by
-    FROM NOVA_SYSTEM.ML_MODEL_VERSIONS
+    FROM LAKESPACE_SYSTEM.ML_MODEL_VERSIONS
     WHERE model_id = %s
     ORDER BY version DESC
     """
@@ -1565,7 +1565,7 @@ async def get_model_versions(self, model_id: str) -> list[dict]:
 │ 🤖 churn_predictor                                      │
 │ Classification · XGBoost · Version 3 (default)          │
 │ Status: ● Ready                                         │
-│ Database: NOVA_DEMO · Owner: nova_admin                 │
+│ Database: LAKESPACE_DEMO · Owner: lakespace_admin                 │
 ├─────────────────────────────────────────────────────────┤
 │                                                         │
 │ ┌── Metrics ──────────────────────────────────────────┐ │
@@ -1680,7 +1680,7 @@ Step 2: Training Data
   ┌─────────────────────────────────────────────┐
   │ Where is your training data?                │
   │                                             │
-  │ Database: [NOVA_DEMO            ▼]          │
+  │ Database: [LAKESPACE_DEMO            ▼]          │
   │                                             │
   │ ○ Select table/view                         │
   │   Table: [customer_features     ▼]          │
@@ -1763,7 +1763,7 @@ TYPE = CLASSIFICATION
 ALGORITHM = XGBOOST
 HYPERPARAMS = {"n_estimators": 200, "max_depth": 5, "learning_rate": 0.1}
 AS SELECT age, income, tenure, plan_type, support_calls
-   FROM NOVA_DEMO.customer_features
+   FROM LAKESPACE_DEMO.customer_features
 TARGET churned;
 ```
 
@@ -1805,7 +1805,7 @@ SELECT
     ABS(production_mean - training_mean) / (training_stddev || 1) AS z_score,
     CASE WHEN ABS(production_mean - training_mean) / (training_stddev || 1) > 2
          THEN 'DRIFT DETECTED' ELSE 'OK' END AS status
-FROM NOVA_SYSTEM.ML_FEATURE_STATS
+FROM LAKESPACE_SYSTEM.ML_FEATURE_STATS
 WHERE model_id = 'churn_predictor'
 ORDER BY z_score DESC;
 ```
