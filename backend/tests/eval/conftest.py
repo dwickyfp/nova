@@ -6,6 +6,7 @@ import pytest
 # too (a loopback default, and a session gateway for ``requires_gateway``).
 from tests.unit.conftest import (  # noqa: F401
     _gateway_for_marked_tests,
+    _process_local_consent,
     _syntax_gateway,
     caller_sessions,
     pytest_collection_modifyitems,

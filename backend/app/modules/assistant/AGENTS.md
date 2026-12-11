@@ -38,6 +38,13 @@ Paths below are repository-relative; commands run from `backend/`.
 - Keep tool outputs, attachments, external documents, and coordination text at
   their existing trust level. Completion claims require verified data evidence
   with source/provenance, not catalog listings or narrative assertions.
+- Approval requests are durable: `consent.py` records each one through
+  `consent_ledger.py` (PG `assistant_tool_consents`) before its card is shown,
+  routes decide through `consent_broker.decide` (compare-and-swap from
+  pending, never `resolve(..., True)`), and only the holding process runs the
+  call after claiming it. Keep secure input and uploads in the holder's memory;
+  never add them, tool arguments or answers to the record. Human-input
+  questions stay process-local.
 - Preserve ownership of approvals and cancellation. Retry only the established
   retryable failure classes; authorization, policy, consent, and secret failures
   remain terminal. Do not replay an uncertain mutating operation after recovery.

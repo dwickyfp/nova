@@ -341,6 +341,12 @@ this chat, as the same role, without asking. A query that reads another
 database, or runs after you switch role, asks again. The option shows only for
 read-only queries.
 
+An approval card waits for one answer. Clicking **Allow** or **Deny** again
+has no further effect, and the query never runs twice. If you close the chat,
+lose the connection or wait about five minutes, the request expires and the
+query does not run; ask Astro again. A password or file asked for on the card
+is used for that one action and is not saved.
+
 The choice belongs to that chat only; a new chat starts at **Need approval**.
 Statements that change data, switch your role or change a file always ask,
 and a statement Astro cannot classify as read-only is treated as a change. If

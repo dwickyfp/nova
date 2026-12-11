@@ -397,3 +397,10 @@ class HumanInputAnswerRequest(BaseModel):
 class ConsentDecisionResponse(BaseModel):
     tool_call_id: str
     status: ToolStatus
+
+
+class ConsentStateResponse(BaseModel):
+    """The recorded state of one approval request (a reconnecting panel reads it)."""
+
+    tool_call_id: str
+    state: Literal["pending", "approved", "denied", "expired", "consumed"]

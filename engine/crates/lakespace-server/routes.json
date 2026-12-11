@@ -2,8 +2,8 @@
  "generated_by": "backend/scripts/generate_route_manifest.py",
  "sample_parameter": "00000000-0000-4000-8000-000000000000",
  "counts": {
-  "routes": 764,
-  "public": 748,
+  "routes": 765,
+  "public": 749,
   "private": 16
  },
  "routes": [
@@ -224,6 +224,7 @@
  {"method": "POST", "path": "/api/v1/assistant/threads/{thread_id}/application-events", "module": "app.modules.assistant.router", "visibility": "public", "upstream": "execution"},
  {"method": "POST", "path": "/api/v1/assistant/threads/{thread_id}/messages", "module": "app.modules.assistant.router", "visibility": "public", "upstream": "execution"},
  {"method": "PUT", "path": "/api/v1/assistant/threads/{thread_id}/messages/{message_id}/feedback", "module": "app.modules.assistant.router", "visibility": "public", "upstream": "execution"},
+ {"method": "GET", "path": "/api/v1/assistant/tool-calls/{tool_call_id}", "module": "app.modules.assistant.router", "visibility": "public", "upstream": "execution"},
  {"method": "POST", "path": "/api/v1/assistant/tool-calls/{tool_call_id}/decision", "module": "app.modules.assistant.router", "visibility": "public", "upstream": "execution"},
  {"method": "POST", "path": "/api/v1/assistant/tool-calls/{tool_call_id}/upload-decision", "module": "app.modules.assistant.router", "visibility": "public", "upstream": "execution"},
  {"method": "POST", "path": "/api/v1/auth/change-password", "module": "app.modules.auth.router", "visibility": "public", "upstream": "web"},

@@ -926,6 +926,9 @@ async def supervised_action(
                 thread_id=body.thread_id,
                 user=user,
                 classification=classification,
+                tool_name=call.tool_name,
+                summary=f"{classification} call to {call.tool_name}",
+                timeout_seconds=90,
             )
         try:
             return await asyncio.wait_for(future, timeout=90)

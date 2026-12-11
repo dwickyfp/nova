@@ -32,7 +32,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any
 from uuid import uuid4
 
@@ -46,7 +46,15 @@ from app.modules.assistant import astro_memory, events, ui_access
 from app.modules.assistant.app_context import AstroApplicationEvent
 from app.modules.assistant.application_events import application_event_broker
 from app.modules.assistant.attachments import attachment_prompt
-from app.modules.assistant.consent import ConsentApproval, Decision, consent_broker
+from app.modules.assistant.consent import (
+    ConsentApproval,
+    ConsentDecisionConflictError,
+    ConsentExpiredError,
+    ConsentHeldElsewhereError,
+    Decision,
+    consent_broker,
+    settled_result,
+)
 from app.modules.assistant.history import history_repository
 from app.modules.assistant.plain_language import plain_frames
 from app.modules.assistant.provider import assistant_provider
@@ -58,6 +66,7 @@ from app.modules.assistant.schemas import (
     AttachmentView,
     ConsentDecisionRequest,
     ConsentDecisionResponse,
+    ConsentStateResponse,
     MessageFeedbackRequest,
     MessageRequest,
     MessageView,
@@ -68,7 +77,7 @@ from app.modules.assistant.schemas import (
     ThreadView,
 )
 from app.modules.assistant.security import observation_context, session_security
-from app.modules.assistant.service import AssistantLoop, LoopContext
+from app.modules.assistant.service import CONSENT_TIMEOUT_SECONDS, AssistantLoop, LoopContext
 from app.modules.assistant.state import AssistantMessage, thread_store
 from app.modules.assistant.tools import ToolInvocation
 
@@ -717,22 +726,27 @@ async def send_message(
     ) -> asyncio.Future[Decision]:
         # Registration precedes publication so an immediate decision can resolve.
         approval_user = dict(context.user or user)
+        # The loop read this call's scopes before asking (chat_grants).
+        chat_scopes = (
+            context.chat_scopes.get(invocation.tool_call_id, frozenset())
+            if classification == "read_only" else frozenset()
+        )
 
         future = consent_broker.open(
             invocation.tool_call_id,
             thread_id=thread_id,
             user=approval_user,
             classification=classification,
-            # The loop read this call's scopes before asking (chat_grants).
-            chat_scopes=(
-                context.chat_scopes.get(invocation.tool_call_id, frozenset())
-                if classification == "read_only" else frozenset()
-            ),
+            chat_scopes=chat_scopes,
             secure_fields=(
                 ("password",)
                 if invocation.tool_name == "provision_user"
                 else ()
             ),
+            tool_name=invocation.tool_name,
+            summary=f"{classification} call to {invocation.tool_name}",
+            timeout_seconds=CONSENT_TIMEOUT_SECONDS,
+            on_grant=consent_grant(thread_id, user_name, chat_scopes),
         )
 
         async def _watch_disconnect() -> None:
@@ -880,6 +894,30 @@ async def send_message(
     )
 
 
+def consent_grant(
+    thread_id: str, user_name: str, chat_scopes: frozenset[str],
+) -> Callable[[str, bool], None]:
+    """What an approval grants beyond its call, applied where the turn runs.
+
+    The broker calls it in the process that holds the conversation, whichever
+    process took the decision.
+    """
+
+    def grant(scope: str, always_allow_read_only: bool) -> None:
+        runtime = thread_store.get(thread_id, user_name=user_name)
+        if runtime is None:
+            return
+        if always_allow_read_only:
+            # A3b checkbox: later read-only calls in this chat run without asking.
+            runtime.consent.read_only_mode = "allow"
+        if scope == "chat" and chat_scopes:
+            # P9 "Allow for this chat": the sources this read-only call reads,
+            # as this role; a write or an unscoped call has none.
+            runtime.consent.chat_grants |= chat_scopes
+
+    return grant
+
+
 @router.post(
     "/tool-calls/{tool_call_id}/decision",
     response_model=ConsentDecisionResponse,
@@ -901,25 +939,28 @@ async def resolve_tool_call(
     chat" (P9): then later read-only calls that read the same sources as the
     same role run without asking. Writes always ask, and an admin's "ask every
     time" policy still asks.
+
+    The decision is recorded in PostgreSQL first, so it holds when this request
+    reaches another web process than the open conversation; that process is
+    woken and applies it. Repeating a decision returns the recorded state and
+    never runs the call twice; a different answer or an expired request is a
+    409. Secure input is applied only by the process holding the conversation.
     """
-    owner = consent_broker.owner_of(tool_call_id, user=user)
-    if owner is None or owner[1] != user["username"]:
-        # Unknown id, already resolved, or someone else's pending call.
-        raise HTTPException(status_code=404, detail="Tool call not found")
+    pending = await consent_broker.pending(tool_call_id, user=user)
+    if pending is not None and pending.principal != user["username"]:
+        pending = None
+    if pending is None:
+        # Unknown id, someone else's call, or one already decided: a repeated
+        # decision answers with the recorded state, never applies twice.
+        return await _repeated_decision(tool_call_id, body, user)
 
     if body.decision == "deny":
         if body.secure_input:
             raise HTTPException(status_code=400, detail="Secure input is not valid for denial")
-        resolved = consent_broker.resolve(
-            tool_call_id, False, user=user
-        )
-        return ConsentDecisionResponse(
-            tool_call_id=tool_call_id,
-            status="denied" if resolved else "cancelled",
-        )
+        return await _decide(tool_call_id, False, user=user)
 
-    secure_fields = consent_broker.secure_fields_of(tool_call_id) or ()
-    if consent_broker.upload_required_of(tool_call_id):
+    secure_fields = pending.secure_fields
+    if pending.upload_required:
         raise HTTPException(status_code=400, detail="Choose a file for this action")
     if body.secure_input is not None:
         if (
@@ -930,28 +971,77 @@ async def resolve_tool_call(
             raise HTTPException(status_code=400, detail="Invalid secure input")
     elif secure_fields and body.decision == "allow_once":
         raise HTTPException(status_code=400, detail="Secure input is required")
-    if body.always_allow_read_only:
-        # A3b checkbox: later read-only calls in this chat run without asking.
-        runtime = thread_store.get(owner[0], user_name=user["username"])
-        if runtime is not None:
-            runtime.consent.read_only_mode = "allow"
-    if body.scope == "chat":
-        # P9 "Allow for this chat": the sources this read-only call reads, as
-        # this role. The broker recorded them from the loop's own view of the
-        # call; a write or an unscoped call has none, so this is "Allow once".
-        scopes = consent_broker.chat_scopes_of(tool_call_id)
-        runtime = thread_store.get(owner[0], user_name=user["username"])
-        if scopes and runtime is not None:
-            runtime.consent.chat_grants |= scopes
-    resolved = consent_broker.resolve(
+    return await _decide(
         tool_call_id,
         ConsentApproval(body.secure_input) if body.secure_input is not None else True,
         user=user,
+        # "Allow for this chat" applies only where the call can be scoped.
+        scope="chat" if body.scope == "chat" and pending.chat_scope_offered else "once",
+        always_allow_read_only=body.always_allow_read_only,
     )
-    return ConsentDecisionResponse(
-        tool_call_id=tool_call_id,
-        status="approved" if resolved else "cancelled",
-    )
+
+
+async def _decide(
+    tool_call_id: str,
+    decision: bool | ConsentApproval,
+    *,
+    user: dict,
+    scope: str = "once",
+    always_allow_read_only: bool = False,
+) -> ConsentDecisionResponse:
+    """Record the decision durably and apply it where the turn waits."""
+    try:
+        result = await consent_broker.decide(
+            tool_call_id, decision, user=user, scope=scope,
+            always_allow_read_only=always_allow_read_only,
+        )
+    except ConsentExpiredError:
+        raise HTTPException(status_code=409, detail="This approval request has expired") from None
+    except ConsentDecisionConflictError:
+        raise HTTPException(
+            status_code=409, detail="This approval request was already answered differently",
+        ) from None
+    except ConsentHeldElsewhereError:
+        raise HTTPException(
+            status_code=409,
+            detail="This approval needs the open conversation. Reopen it and answer again.",
+        ) from None
+    if result is None:
+        raise HTTPException(status_code=404, detail="Tool call not found")
+    return ConsentDecisionResponse(tool_call_id=tool_call_id, status=result.status)
+
+
+async def _repeated_decision(
+    tool_call_id: str, body: ConsentDecisionRequest, user: dict,
+) -> ConsentDecisionResponse:
+    state = await consent_broker.status(tool_call_id, user=user)
+    if state is None or state == "pending":
+        raise HTTPException(status_code=404, detail="Tool call not found")
+    try:
+        result = settled_result(state, approve=body.decision != "deny")
+    except ConsentExpiredError:
+        raise HTTPException(status_code=409, detail="This approval request has expired") from None
+    except ConsentDecisionConflictError:
+        raise HTTPException(
+            status_code=409, detail="This approval request was already answered differently",
+        ) from None
+    return ConsentDecisionResponse(tool_call_id=tool_call_id, status=result.status)
+
+
+@router.get("/tool-calls/{tool_call_id}", response_model=ConsentStateResponse)
+async def tool_call_consent_state(
+    tool_call_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """The recorded state of the caller's approval request, for a reconnecting panel.
+
+    ``pending``, ``approved``, ``denied``, ``expired`` or ``consumed`` (approved
+    and run). Another login, role or security version gets 404.
+    """
+    state = await consent_broker.status(tool_call_id, user=user)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Tool call not found")
+    return ConsentStateResponse.model_validate({"tool_call_id": tool_call_id, "state": state})
 
 
 @router.post("/attachments", status_code=201)
@@ -994,10 +1084,10 @@ async def resolve_upload_tool_call(
     user: dict = Depends(get_current_user),
 ):
     """Approve one stage upload with browser-owned bytes outside the model context."""
-    owner = consent_broker.owner_of(tool_call_id, user=user)
-    if owner is None or owner[1] != user["username"]:
+    pending = await consent_broker.pending(tool_call_id, user=user)
+    if pending is None or pending.principal != user["username"]:
         raise HTTPException(status_code=404, detail="Tool call not found")
-    if not consent_broker.upload_required_of(tool_call_id):
+    if not pending.upload_required:
         raise HTTPException(status_code=400, detail="A file is not valid for this action")
 
     from app.modules.stages.service import stage_service
@@ -1020,19 +1110,17 @@ async def resolve_upload_tool_call(
                 raise HTTPException(status_code=413, detail="File exceeds the 256 MB limit")
             stream.write(chunk)
         stream.seek(0)
-        resolved = consent_broker.resolve(
+        # The file stays in this process's memory; it is never recorded.
+        response = await _decide(
             tool_call_id,
             ConsentApproval(
                 upload=(filename, stream, file.content_type or "application/octet-stream")
             ),
             user=user,
         )
-        if not resolved:
+        if response.status != "approved":
             raise HTTPException(status_code=404, detail="Tool call not found")
     except BaseException:
         stream.close()
         raise
-    return ConsentDecisionResponse(
-        tool_call_id=tool_call_id,
-        status="approved",
-    )
+    return response

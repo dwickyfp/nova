@@ -4,6 +4,9 @@ The outbox publisher appends ``{event_id, job_id}`` to one capped stream after
 the job and its outbox event committed in PostgreSQL. Workers wait on the
 stream only to shorten their poll interval: they always claim from the PG
 queue, so a lost, duplicated or flushed wakeup changes latency, not outcome.
+
+Assistant consent uses its own stream the same way: a decision recorded in PG
+wakes the process that holds the paused turn, which then reads PG.
 """
 
 from __future__ import annotations
@@ -18,18 +21,21 @@ WAKEUP_STREAM = "lakespace:jobs:wakeup"
 WAKEUP_STREAM_MAXLEN = 10_000
 
 
-async def publish_wakeup(client: Any, notification: dict[str, str]) -> None:
+async def publish_wakeup(
+    client: Any, notification: dict[str, str], *, stream: str = WAKEUP_STREAM,
+) -> None:
     """Append one wakeup; raises when Redis refuses so the publisher defers."""
     await client.xadd(
-        WAKEUP_STREAM, notification, maxlen=WAKEUP_STREAM_MAXLEN, approximate=True,
+        stream, notification, maxlen=WAKEUP_STREAM_MAXLEN, approximate=True,
     )
 
 
 class WakeupListener:
     """Waits for the next wakeup after the last one seen, or a timeout."""
 
-    def __init__(self, client: Any | None) -> None:
+    def __init__(self, client: Any | None, *, stream: str = WAKEUP_STREAM) -> None:
         self._client = client
+        self._stream = stream
         self._last_id = "$"
 
     async def wait(self, timeout_seconds: float) -> bool:
@@ -39,7 +45,7 @@ class WakeupListener:
             return False
         try:
             response = await self._client.xread(
-                {WAKEUP_STREAM: self._last_id},
+                {self._stream: self._last_id},
                 count=100,
                 block=max(1, int(timeout_seconds * 1000)),
             )

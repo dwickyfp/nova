@@ -105,7 +105,12 @@ from app.modules.agents.versions import (
 )
 from app.modules.assistant import events
 from app.modules.assistant.attachments import attachment_prompt
-from app.modules.assistant.consent import Decision, consent_broker
+from app.modules.assistant.consent import (
+    ConsentDecisionConflictError,
+    ConsentExpiredError,
+    Decision,
+    consent_broker,
+)
 from app.modules.assistant.context import ContextManager
 from app.modules.assistant.events_v2 import (
     FLUSH_EVENTS,
@@ -2597,6 +2602,8 @@ async def send_agent_message(
             user=approval_user,
             classification=classification,
             run_id=run_id,
+            tool_name=invocation.tool_name,
+            summary=f"{classification} call to {invocation.tool_name}",
         )
 
         return future
@@ -2985,6 +2992,14 @@ async def answer_agent_input(
         request_id, user=user, run_id=run_id, thread_id=thread_id,
     )
     if request is None:
+        # An approval held by another process is answered through its record.
+        recorded = await consent_broker.pending(request_id, user=user)
+        if (
+            recorded is not None and not recorded.local
+            and recorded.run_id == run_id and recorded.thread_id == thread_id
+        ):
+            request = {"kind": "approval", "classification": recorded.classification}
+    if request is None:
         raise HTTPException(status_code=404, detail="This request is no longer waiting")
 
     kind = request.get("kind")
@@ -3007,7 +3022,15 @@ async def answer_agent_input(
         except human_input.HumanInputError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         status = decision.status
-    if not consent_broker.resolve(request_id, decision, user=user):
+    if kind == "approval":
+        # Recorded in PostgreSQL first; applied once where the run waits.
+        try:
+            decided = await consent_broker.decide(request_id, bool(decision), user=user)
+        except (ConsentExpiredError, ConsentDecisionConflictError):
+            decided = None
+        if decided is None or decided.status == "cancelled":
+            raise HTTPException(status_code=404, detail="This request is no longer waiting")
+    elif not consent_broker.resolve(request_id, decision, user=user):
         raise HTTPException(status_code=404, detail="This request is no longer waiting")
     await write_audit_log(
         event_type="AGENT_RUN", user_name=user["username"], action="HUMAN_INPUT",
@@ -3027,12 +3050,18 @@ async def resolve_agent_tool_call(
 ):
     """Allow or deny a pending agent action, for its owner's own login only."""
     await _require_agent(agent_id, user, platform=True)
-    owner = consent_broker.owner_of(tool_call_id, user=user)
-    if owner is None or owner[1] != user["username"]:
+    pending = await consent_broker.pending(tool_call_id, user=user)
+    if pending is None or pending.principal != user["username"]:
         raise HTTPException(status_code=404, detail="Tool call not found")
     allowed = body.decision == "allow_once"
-    resolved = consent_broker.resolve(tool_call_id, allowed, user=user)
-    return ConsentDecisionResponse(
-        tool_call_id=tool_call_id,
-        status=("approved" if allowed else "denied") if resolved else "cancelled",
-    )
+    try:
+        decided = await consent_broker.decide(tool_call_id, allowed, user=user)
+    except ConsentExpiredError:
+        raise HTTPException(status_code=409, detail="This approval request has expired") from None
+    except ConsentDecisionConflictError:
+        raise HTTPException(
+            status_code=409, detail="This approval request was already answered differently",
+        ) from None
+    if decided is None:
+        raise HTTPException(status_code=404, detail="Tool call not found")
+    return ConsentDecisionResponse(tool_call_id=tool_call_id, status=decided.status)
