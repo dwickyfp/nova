@@ -21,7 +21,7 @@ LAKESPACE_SYSTEM
 └── USAGE_QUERY_STATS     ← query analytics (Duplicate Key, partitioned)
 ```
 
-> **Important:** the historical `arch-06-nova-system-database.md` describes a `CONFIG` *schema* with `CONFIG.STAGES` etc. The actual implementation uses flat table names: `LAKESPACE_SYSTEM.CONFIG_STAGES`. Both notations appear in older docs and code comments; **the flat name is the real one**. The `{group}_{table}` split is logical, not physical.
+> **Important:** the historical `arch-06-lakespace-system-database.md` describes a `CONFIG` *schema* with `CONFIG.STAGES` etc. The actual implementation uses flat table names: `LAKESPACE_SYSTEM.CONFIG_STAGES`. Both notations appear in older docs and code comments; **the flat name is the real one**. The `{group}_{table}` split is logical, not physical.
 
 ---
 

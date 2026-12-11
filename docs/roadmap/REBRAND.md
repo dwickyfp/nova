@@ -4,12 +4,12 @@
 
 Phases R0 to R7 have landed. The final guard (R8) is active and blocking: `.github/scripts/rebrand_guard.py` counts every old-name line outside the allowlist, per area, and each count may only go down until it reaches zero. Phase R8 is done when every area is at zero. R9, the repository rename, landed on 11 December 2026.
 
-On 11 December 2026, after #768 merged, the guard counted on `main`: backend 0, docker 0, docs 540, engine 0, frontend 0, other 10 and 2 tracked paths. What is left, by owner:
+On 11 December 2026, after #768 and the pass over the docs in use, the guard counted on `main`: docs 500 and 0 everywhere else. What is left, by owner:
 
 | Work | Where | Owner and state |
 | --- | --- | --- |
 | R8f2, R8e part 2 and the StarRocks-era names | backend, docker, engine, the backend's tests, root files | Done in #768. |
-| Docs | 540 lines, mostly `docs/architecture/production-refactor/` (inventory, ownership CSVs, reviews) and StarRocks-era guides | Next: a docs pass. Most are records: rename what describes current behaviour, keep the rest with a reason (allowlist or `rebrand-r8: keep`). |
+| Docs | 500 lines. 437 are dated records in `docs/architecture/production-refactor/` (inventory, ownership CSVs, reviews); the rest are in records and plans (`STARROCKS_DEPENDENCIES.md`, `W5_CUTOVER_PLAN.md`, `roadmap-snowflake-parity.md`, `native-ml-ai-implementation-guide.md`, `arch-08-agent-harness.md`) and in guides that still describe the StarRocks setup removed in W5 (the StarRocks bootstrap SQL in `docs/sql_docs/`, `08-task-manager.md`, `18-authentication.md`, `29-ranger-access-control.md`). | The owner keeps the records as they are (11 December 2026). The StarRocks-era guides need their content rewritten for the LakeSpace engine, not a rename, because the files and settings they name no longer exist. |
 | Frontend | none left outside the allowlist | Done in #768. |
 | The design package | Done in the repo copy (`docs/design/lakespace/AGENTS.md`, `RULES.md` and `source/**`) | These are copies of the owner's FigCraft folder, which `source/handoff.py` writes. The owner makes the same edits in FigCraft before the next handoff, so it does not bring the old names back. |
 | Persona spelling | none left outside the allowlist | Done in R4. |

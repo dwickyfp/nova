@@ -189,7 +189,7 @@ task can be executed; naming a task that runs `AFTER` another is refused with
 the root to execute instead. A graph is the unit of a run, so executing one
 root of a graph with several roots runs the whole graph. An unknown task and a
 task the caller's role does not own answer the same way. `EXECUTE TASK` is a
-LakeSpace statement (`novaExecuteTaskStatement`); it never reaches the engine. It is
+LakeSpace statement; it never reaches the engine. It is
 not allowed inside a task script.
 
 ### `DROP TASK`
@@ -307,9 +307,9 @@ CREATE TASK sales.etl.score_customers
 AS $$
 import lakespace
 con = lakespace.connect()
-df = con.sql("SELECT * FROM nova.sales.customers").df()
+df = con.sql("SELECT * FROM lakespace.sales.customers").df()
 df["score"] = df["orders"] / df["orders"].max()
-con.write(df, "nova.sales.customer_scores", mode="overwrite")
+con.write(df, "lakespace.sales.customer_scores", mode="overwrite")
 print(f"scored {len(df)} customers")
 $$;
 ```

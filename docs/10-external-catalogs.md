@@ -167,7 +167,7 @@ statement with all credential values redacted to `***`.
   `alter`/`drop` on the `catalog` resource) whether the caller's active role may
   manage catalogs. Ranger policies on `catalog/database/table/column` also govern
   reads of external tables, including row filters and masks (verified for JDBC
-  and Iceberg tables; see `docs/proposals/nova-catalog-standalone.md` §6.1).
+  and Iceberg tables; see `docs/proposals/nova-catalog-standalone.md` §6.1). <!-- rebrand-r8: keep -->
   LakeSpace does not implement catalog permissions.
 - **Engine values (4.1.4):** the Iceberg metastore selector is
   `iceberg.catalog.type`; the accepted values are `hive` (Hive Metastore),
@@ -175,7 +175,7 @@ statement with all credential values redacted to `***`.
   accepted by the engine — LakeSpace maps the UI's "Hive Metastore" to `hive`.
 - **Catalog store:** `LAKESPACE_SYSTEM.CATALOG_CATALOGS` stores the catalog name,
   type, metastore URI, **storage connection name**, comment, non-secret
-  properties, origin (`nova` or `engine`), and last sync. No credential-bearing
+  properties, origin (`lakespace` or `engine`), and last sync. No credential-bearing
   column exists, and a credential-named property is dropped on write and on
   read. On startup, rows from the earlier `CONFIG_EXTERNAL_CATALOGS` table are
   copied once; that table is no longer written. The engine catalog remains the
@@ -252,13 +252,13 @@ masks.
 - **Performance.** JDBC pushdown on 4.1.4 sends simple comparison filters and
   `LIMIT` to the source; aggregation, joins, functions on columns, and
   `ORDER BY ... LIMIT` run in StarRocks after a scan
-  (`docs/proposals/nova-catalog-standalone.md` §6.1, S2). Masks are applied in
+  (`docs/proposals/nova-catalog-standalone.md` §6.1, S2). Masks are applied in <!-- rebrand-r8: keep -->
   StarRocks, so the connection's account should be read-only and as narrow as
   possible.
 
 - **Writing into LakeSpace.** A foreign catalog is a read-only source. Copy or
   synchronise its data into LakeSpace Primary Key tables with `INSERT ... SELECT`,
-  `CREATE TABLE ... AS SELECT`, or `MERGE INTO nova_table USING catalog.schema.table
+  `CREATE TABLE ... AS SELECT`, or `MERGE INTO lakespace_table USING catalog.schema.table
   ON ... WHEN [NOT] MATCHED ...` ([MERGE INTO](02-sql-worksheet.md#merge-into)).
   A MERGE reads the source through the caller's Ranger policies like any query;
   lineage records the external table as the source of the LakeSpace table.

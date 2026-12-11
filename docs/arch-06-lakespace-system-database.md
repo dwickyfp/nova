@@ -129,7 +129,7 @@ CREATE TABLE LAKESPACE_SYSTEM.CONFIG_AI_MODELS (
     display_name    VARCHAR(256),                   -- "GPT-4o (128K context)"
     type            VARCHAR(32) NOT NULL,           -- llm, embedding
     max_tokens      INT DEFAULT 4096,
-    logical_alias   VARCHAR(128),                   -- e.g. nova.embedding.default
+    logical_alias   VARCHAR(128),                   -- e.g. lakespace.embedding.default
     revision        VARCHAR(128),                   -- pinned provider model revision
     dimensions      INT,
     modality        VARCHAR(32),                    -- text

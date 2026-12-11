@@ -114,7 +114,7 @@ Create and query a Search Index:
 POST /api/v1/ai/search
 Content-Type: application/json
 
-{"name":"product_search","source_relation":"COMMERCE.PRODUCTS","key_columns":["id"],"content_columns":["title","description"],"filter_columns":["category"],"model_alias":"nova.embedding.default"}
+{"name":"product_search","source_relation":"COMMERCE.PRODUCTS","key_columns":["id"],"content_columns":["title","description"],"filter_columns":["category"],"model_alias":"lakespace.embedding.default"}
 
 POST /api/v1/ai/search/product_search/query
 Content-Type: application/json
@@ -156,4 +156,4 @@ Operational checks: inspect Search index versions and sync state when a build fa
 
 ## Limitations
 
-Search source reconciliation currently scans a bounded source set and runs from the API process. Large or rapidly changing sources need a dedicated durable worker and change stream. Feature refresh is manual; a scheduled refresh trigger is not yet connected to LakeSpace Task Orchestration. Semantic result comparison is exact over a bounded snapshot and can report a change when source rows mutate between executions; it does not provide transactional snapshot isolation across versions. A full Ranger policy matrix and scale benchmark remain release gates. See [the acceptance plan](specs/nova-intelligence-foundation-plan.md) for the test evidence and remaining gates.
+Search source reconciliation currently scans a bounded source set and runs from the API process. Large or rapidly changing sources need a dedicated durable worker and change stream. Feature refresh is manual; a scheduled refresh trigger is not yet connected to LakeSpace Task Orchestration. Semantic result comparison is exact over a bounded snapshot and can report a change when source rows mutate between executions; it does not provide transactional snapshot isolation across versions. A full Ranger policy matrix and scale benchmark remain release gates. See [the acceptance plan](specs/nova-intelligence-foundation-plan.md) for the test evidence and remaining gates. <!-- rebrand-r8: keep -->

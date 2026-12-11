@@ -1,6 +1,6 @@
 # LakeSpace user store (ADR-003 D3.1, D3.2)
 
-Status: active on the LakeSpace engine. With `LAKESPACE_ENGINE=nova`, HTTP sign-in,
+Status: active on the LakeSpace engine. With `LAKESPACE_ENGINE=lakespace`, HTTP sign-in,
 role switch and password change go through this store and the gateway
 confirms each identity by assertion (see [Product sign-in](#product-sign-in)).
 StarRocks, the default engine until the W5 cutover, still authenticates users
@@ -8,7 +8,7 @@ on its own path.
 
 ## What it holds
 
-Migration `backend/metadata_migrations/0065_nova_users.sql`, in
+Migration `backend/metadata_migrations/0065_nova_users.sql`, in <!-- rebrand-r8: keep -->
 `lakespace_control.lakespace_meta`:
 
 | Table | Holds |
@@ -218,7 +218,7 @@ end to end" job, with a refused plaintext client, a wrong password, a
 disabled user, and a notebook token that reads until its runtime stops. The
 same token signs in through the sandbox's own client: the notebook runtime's
 pinned DuckDB and its `mysql` extension, attached by `lakespace_runtime`'s
-`_attach_nova` with the proxy's CA, as a sandbox does.
+`_attach_lakespace` with the proxy's CA, as a sandbox does.
 `backend/tests/unit/test_proxy_token_tls_login.py` covers the token login's
 refusals. `backend/tests/integration/test_metadata_lakespace_users.py` covers
 0067's grants and its reversal.
@@ -276,7 +276,7 @@ An `ALTER_USER` event lists which facts changed (`password`, `locked`,
 
 ## Reversal
 
-`backend/metadata_migrations/rollback/0065_nova_users.sql` drops everything
+`backend/metadata_migrations/rollback/0065_nova_users.sql` drops everything <!-- rebrand-r8: keep -->
 0065 creates, and `rollback/0126_user_directory.sql` drops the directory
 functions. The migrator applies it with `--revert 65` in maintenance (see
 `docs/architecture/production-refactor/PG_MIGRATIONS.md`). The audit history
