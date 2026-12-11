@@ -15,6 +15,9 @@ import pytest
 from app.common.metadata_audit import AuditFilter, store_change
 from app.modules.monitoring import repository as monitoring_repository
 
+#: The store's object type prefix before metadata migration 0129.
+OLD = "nova"  # rebrand-r8b: keep, rebrand-r8: keep
+
 
 def test_history_selects_page_and_store_events_of_access_changes():
     where, params = AuditFilter(rule_changes_only=True).where()
@@ -25,12 +28,12 @@ def test_history_selects_page_and_store_events_of_access_changes():
         assert f"'{kind}'" in where
     # The policy store's own record, under its current and its earlier names.
     for kind in ("role", "privilege", "data_policy", "impersonation"):
-        assert f"'lakespace_{kind}'" in where and f"'nova_{kind}'" in where
+        assert f"'lakespace_{kind}'" in where and f"'{OLD}_{kind}'" in where
     assert "a.action IN ('GRANT_ROLE','REVOKE_ROLE')" in where
     # Only changes that took effect; a store event a page already recorded is left out.
     assert where.startswith("a.status='SUCCESS'")
     assert "NOT EXISTS (SELECT 1 FROM lakespace_meta.audit_log page" in where
-    assert "WHEN a.object_type IN ('lakespace_privilege','nova_privilege') " \
+    assert f"WHEN a.object_type IN ('lakespace_privilege','{OLD}_privilege') " \
            "THEN ARRAY['PRIVILEGE']::text[]" in where
     assert where.count("(") == where.count(")")
 
@@ -53,7 +56,7 @@ def test_detaching_a_policy_counts_as_a_removal():
                        "object_kind": "table", "privilege": "SELECT",
                        "grantee_role": "qa_ui_role"}},
      ("qa_ui_role on a table", "Granted SELECT on a table to qa_ui_role")),
-    ({"object_type": "nova_privilege", "action": "REVOKE_PRIVILEGE",
+    ({"object_type": f"{OLD}_privilege", "action": "REVOKE_PRIVILEGE",
       "metadata_key": {"scope": "future", "database_name": "lake", "schema_name": "sales",
                        "object_kind": "table", "privilege": "SELECT",
                        "grantee_role": "analyst"}},
