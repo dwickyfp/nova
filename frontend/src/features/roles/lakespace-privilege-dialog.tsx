@@ -1,8 +1,7 @@
 /**
  * Add privilege on the LakeSpace engine (frame 43c, RULES 9a). The engine
  * grants on its own object kinds, and on ALL or FUTURE objects of a kind in a
- * database or schema, so this form offers those where the Ranger form offers
- * StarRocks tables, databases and catalogs. Each privilege runs as one GRANT
+ * database or schema, so this form offers those. Each privilege runs as one GRANT
  * on the caller's session; the "Runs" box shows those statements exactly.
  */
 import { useState } from 'react'

@@ -186,18 +186,27 @@ describe('AddCatalogDialog', () => {
     await expect.element(page.getByRole('button', { name: 'Add catalog' })).toBeDisabled()
   })
 
-  it('offers LakeSpace first, then StarRocks, PostgreSQL, Snowflake and Iceberg', async () => {
+  it('offers LakeSpace first, then PostgreSQL, the one source the gateway links', async () => {
     await render(<AddCatalogDialog open onOpenChange={() => {}} connections={[]} />)
     const labels = (await page.getByRole('radio').all()).map((radio) =>
       radio.element().getAttribute('id'),
     )
-    expect(labels).toEqual([
-      'catalog-source-internal',
-      'catalog-source-starrocks',
-      'catalog-source-postgres',
-      'catalog-source-snowflake',
-      'catalog-source-iceberg',
-    ])
+    expect(labels).toEqual(['catalog-source-internal', 'catalog-source-postgres'])
+  })
+
+  it('never offers a Snowflake connection as a catalog', async () => {
+    await render(
+      <AddCatalogDialog
+        open
+        onOpenChange={() => {}}
+        connections={[connection({ name: 'wh', connector_type: 'snowflake' })]}
+        initialConnection='wh'
+      />
+    )
+    await expect.element(page.getByRole('radio', { name: 'Snowflake' })).not.toBeInTheDocument()
+    await expect
+      .element(page.getByRole('radio', { name: 'LakeSpace (internal)' }))
+      .toBeChecked()
   })
 
   it('registers a new connection, then the catalog over it', async () => {
@@ -272,7 +281,7 @@ describe('A Kafka connection left from before', () => {
         connections={[connection({ name: 'events_kafka', connector_type: 'kafka' })]}
       />
     )
-    await expect.element(page.getByRole('radio', { name: 'Iceberg' })).toBeVisible()
+    await expect.element(page.getByRole('radio', { name: 'PostgreSQL' })).toBeVisible()
     await expect.element(page.getByRole('radio', { name: 'Kafka' })).not.toBeInTheDocument()
   })
 })

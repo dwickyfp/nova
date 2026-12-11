@@ -173,7 +173,7 @@ function ColumnMetadataDialog({
         <DialogHeader>
           <DialogTitle>Column {column.column_name}</DialogTitle>
           <DialogDescription>
-            Business metadata for this column. Ranger policies still decide who can read its values.
+            Business metadata for this column. Access rules still decide who can read its values.
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-4 py-1'>

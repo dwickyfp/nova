@@ -11,6 +11,7 @@ import pytest
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.ml_engine import gateway_models
 from app.modules.ml_engine.gateway_models import ModelStatementRefused, training_request
+from app.modules.ml_engine.spec import MLMode
 from app.sql_frontend.engine.analysis import ModelDefinition
 
 
@@ -32,7 +33,7 @@ def test_every_property_and_option_reaches_the_training_request() -> None:
         "training_sql": "SELECT * FROM sales", "target_column": "units",
         "feature_columns": ["price", "promo"], "hyperparameters": {"seasonality": 7},
         "test_size": 0.1, "timestamp_column": "day", "series_column": "Store",
-        "horizon": 14, "frequency": "D", "mode": "fast",
+        "horizon": 14, "frequency": "D", "mode": "interactive",
     }
 
 
@@ -59,6 +60,14 @@ def test_unsupervised_types_need_no_target(kind: str, model_type: str) -> None:
 def test_a_definition_the_engine_cannot_train_is_refused(properties: dict, message: str) -> None:
     with pytest.raises(ModelStatementRefused, match=message):
         training_request(_model(properties))
+
+
+@pytest.mark.parametrize(("written", "mode"), [
+    ("FAST", MLMode.INTERACTIVE), ("balanced", MLMode.BALANCED), ('"BEST"', MLMode.BEST),
+])
+def test_every_mode_is_one_the_trainer_takes(written: str, mode: MLMode) -> None:
+    request = training_request(_model({"TYPE": "ANOMALY", "OPTIONS": {"MODE": written}}))
+    assert MLMode(request["mode"]) is mode
 
 
 def test_a_model_name_has_one_part() -> None:

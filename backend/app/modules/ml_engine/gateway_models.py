@@ -14,7 +14,8 @@ How: the properties map onto the training request. ``TYPE`` is ``FORECAST``,
 ``CLASSIFICATION``, ``REGRESSION``, ``ANOMALY`` (anomaly detection) or
 ``CLUSTERING``; ``SERIES`` names at most one column; ``OPTIONS`` takes
 ``ALGORITHM``, ``FEATURES``, ``HYPERPARAMETERS`` (a JSON object as text),
-``TEST_SIZE``, ``HORIZON``, ``FREQUENCY`` and ``MODE``. A model belongs to the
+``TEST_SIZE``, ``HORIZON``, ``FREQUENCY`` and ``MODE`` (``FAST`` trains on the
+engine's interactive budget). A model belongs to the
 current database, so its name has one part. ``CREATE MODEL`` refuses a model
 that exists, ``OR REPLACE`` trains a new version of it and ``IF NOT EXISTS``
 leaves it as it is. The training query runs as the caller on the gateway.
@@ -41,7 +42,9 @@ _PROPERTIES = frozenset({"TYPE", "TARGET", "TIMESTAMP_COLUMN", "SERIES", "OPTION
 _OPTIONS = frozenset({
     "ALGORITHM", "FEATURES", "HYPERPARAMETERS", "TEST_SIZE", "HORIZON", "FREQUENCY", "MODE",
 })
-_MODES = frozenset({"fast", "balanced", "best"})
+#: ``MODE`` values and the ML engine's mode (:class:`~app.modules.ml_engine.spec.MLMode`).
+#: ``FAST`` is the SQL word for the engine's ``interactive`` budget.
+MODES = {"FAST": "interactive", "BALANCED": "balanced", "BEST": "best"}
 
 
 class ModelStatementRefused(ValueError):
@@ -131,8 +134,8 @@ def training_request(model: ModelDefinition) -> dict[str, Any]:
         if horizon_value < 1 or horizon_value != int(horizon_value):
             raise ModelStatementRefused("HORIZON is a positive whole number")
         horizon = int(horizon_value)
-    mode = str(options.get("MODE", "balanced")).strip('"').lower()
-    if mode not in _MODES:
+    mode = MODES.get(str(options.get("MODE", "BALANCED")).strip('"').upper())
+    if mode is None:
         raise ModelStatementRefused("MODE is FAST, BALANCED or BEST")
     return {
         "model_name": _name(model.name, "The model"),

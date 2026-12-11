@@ -141,11 +141,12 @@ export const INTERNAL_CATALOG = {
 } as const
 
 /**
- * Sources an external catalog can be built from: every connection source.
- * StarRocks is one: another StarRocks cluster read through its FE query port,
- * the only place LakeSpace sends a query to StarRocks.
+ * Sources an external catalog can be built from. The LakeSpace gateway reads
+ * another system only as a linked database over a PostgreSQL connection
+ * (`CREATE DATABASE name FROM CONNECTION source`), so PostgreSQL is the one.
  */
-export const CATALOG_SOURCES = (): SourceDescriptor[] => SOURCES
+export const CATALOG_SOURCES = (): SourceDescriptor[] =>
+  SOURCES.filter((s) => s.type === 'postgres')
 
 /** Whether a connection with these address values needs a credential. */
 export function needsCredentials(source: SourceDescriptor, values: Record<string, string>) {

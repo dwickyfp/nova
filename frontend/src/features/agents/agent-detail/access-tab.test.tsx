@@ -67,7 +67,7 @@ describe("AgentAccessTab verification", () => {
           kind: "table",
           name: "SALES.fact_sales",
           granted: false,
-          detail: "No Ranger permission.",
+          detail: "No grant in the policy store.",
         },
       ],
     });
@@ -104,10 +104,11 @@ describe("AgentAccessTab verification", () => {
     expect(prompt).toContain(
       "Keep this exact role; do not create or suggest a replacement role",
     );
-    expect(prompt).toContain("adding a Ranger access policy for it is allowed");
+    expect(prompt).toContain("granting it a privilege is allowed");
     expect(prompt).toContain(
-      "Engine-level grants alone do not satisfy Verify Access",
+      "Verify Access reads the role's grants in the LakeSpace policy store",
     );
+    expect(prompt).not.toMatch(/Ranger/);
     // The request reads as plain words: no tool names or routes for the
     // assistant to repeat.
     expect(prompt).not.toMatch(/inspect_role_access|grant_role_access|HTTP|API|endpoint/i);
@@ -141,7 +142,7 @@ describe("AgentAccessTab verification", () => {
           kind: "table",
           name: "SALES.vw_sales_rep_monthly_performance",
           granted: false,
-          detail: "No Ranger permission.",
+          detail: "No grant in the policy store.",
         },
       ],
     });

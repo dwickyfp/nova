@@ -427,10 +427,10 @@ function TabLead({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * Ranger's state as the badge next to the page title: it belongs to the
- * whole page, so it stays put whichever tab is open.
+ * The policy store's state as the badge next to the page title: it belongs
+ * to the whole page, so it stays put whichever tab is open.
  */
-function RangerStatus({
+function AuthorizationStatus({
   state,
   loading,
 }: {
@@ -443,7 +443,7 @@ function RangerStatus({
         aria-label="Authorization status"
         className="type-caption text-muted-foreground"
       >
-        Checking Ranger…
+        Checking access rules…
       </span>
     );
   }
@@ -457,12 +457,12 @@ function RangerStatus({
       <StatusBadge tone={state?.healthy ? "success" : "warning"}>
         {state?.healthy
           ? "Enforcing"
-          : `Ranger ${state?.reason || "unavailable"}`}
+          : `Policy store ${state?.reason || "unavailable"}`}
       </StatusBadge>
       {pending ? (
         <span
           className="type-caption text-muted-foreground tabular-nums"
-          title="Changes Ranger has accepted that are still reaching the engine"
+          title="Saved changes that are still reaching the gateway"
         >
           {pending} {pending === 1 ? "change" : "changes"} syncing
         </span>
@@ -704,7 +704,7 @@ function NamedMaskEditor({definition, revision, roles}: {
     mutationFn: () => api.post("/access-control/named-masks", {...draft, expected_revision: revision}),
     onSuccess: async () => {
       await queryClient.invalidateQueries({queryKey: ["access-control"]});
-      toast.success("Mask sent to Ranger");
+      toast.success("Mask saved");
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save mask"),
   });
@@ -727,7 +727,7 @@ function NamedMaskEditor({definition, revision, roles}: {
       <h3 className="type-title-section">Preview as {previewRole}</h3>
       <PreviewTable {...preview.data.preview} rows={preview.data.preview.rows.slice(0, 2)} />
     </section>}
-    <Callout tone="info">Changes apply to new queries once Ranger syncs.</Callout>
+    <Callout tone="info">Changes apply to new queries once the gateway picks them up.</Callout>
   </div>;
 }
 
@@ -829,8 +829,8 @@ function RuleInspector({
             className="size-4 shrink-0 text-status-info"
           />
           <p className="type-body text-ink-secondary">
-            Ranger applies a rule to new queries once it syncs. Every change is
-            recorded in Audit.
+            The gateway applies a rule to new queries once it picks it up. Every
+            change is recorded in Audit.
           </p>
         </div>
       </div>}
@@ -1184,7 +1184,7 @@ export function AccessControlPage() {
     onSuccess: async () => {
       await refreshManagedState();
       closeRule();
-      toast.success("Permission sent to Ranger");
+      toast.success("Permission saved");
     },
     onError: (error) =>
       toast.error(
@@ -1227,7 +1227,7 @@ export function AccessControlPage() {
     onSuccess: async (_, role) => {
       await refreshManagedState();
       closeRule();
-      toast.success(`Row filter saved for ${role}. Ranger sync pending.`);
+      toast.success(`Row filter saved for ${role}. It applies once the gateway picks it up.`);
     },
     onError: (error, role) =>
       toast.error(
@@ -1244,7 +1244,7 @@ export function AccessControlPage() {
     onSuccess: async () => {
       await refreshManagedState();
       closeRule();
-      toast.success("Column mask sent to Ranger");
+      toast.success("Column mask saved");
     },
     onError: (error) =>
       toast.error(
@@ -1439,7 +1439,7 @@ export function AccessControlPage() {
         <Header className={HEADER_WITH_TABS}>
           <PageTitle
             title="Data Access"
-            badge={<RangerStatus state={state} loading={health.isPending} />}
+            badge={<AuthorizationStatus state={state} loading={health.isPending} />}
             description="Who can see which data. Every rule applies to every query, agent and dashboard."
             actions={
               <>
@@ -1541,7 +1541,7 @@ export function AccessControlPage() {
                   description={
                     policySearch || kindFilter !== "all"
                       ? "Try a different rule, role or table name."
-                      : "Ranger enforces the rules LakeSpace writes. Start with one of the three kinds above."
+                      : "The gateway enforces the rules you save here. Start with one of the three kinds above."
                   }
                 />
               </div>
@@ -1780,8 +1780,8 @@ export function AccessControlPage() {
           <DialogTitleRow
             title="New rule"
             description={ruleKind === "rows" && !perPerson
-              ? "This rule narrows each member’s existing scope once Ranger syncs."
-              : "Applies to every query, agent and dashboard once Ranger syncs."}
+              ? "This rule narrows each member’s existing scope once the gateway picks it up."
+              : "Applies to every query, agent and dashboard once the gateway picks it up."}
           />
           <RuleSteps step={ruleStep} />
           {ruleStep === 0 ? (

@@ -41,7 +41,7 @@ export type RolePrivilegeRow = {
 }
 
 
-/** Table privileges the role API grants through Ranger. */
+/** Table privileges the role API grants in the LakeSpace policy store. */
 const TABLE_PRIVILEGES = [
   'SELECT',
   'INSERT',
@@ -178,13 +178,13 @@ export function CreateRoleDialog({
               selected={false}
               disabled
               title='Copy privileges from a role'
-              description='Copying is unavailable until the W5 policy cutover. Ranger cannot verify that source privileges stayed unchanged during a copy.'
+              description='Not available yet. To give a role the same privileges, inherit from that role instead.'
             />
             <OptionCard
               value='nested'
               selected={startFrom === 'nested'}
               title='Inherit from a role'
-              description='Nest a role. While Ranger serves access, each role needs its own data privileges.'
+              description='Nest a role. This role then holds every privilege of the role it inherits.'
             >
               {startFrom === 'nested' && <Select value={nestedRole} onValueChange={setNestedRole}>
                 <SelectTrigger aria-label='Role to nest'><SelectValue placeholder='Pick a role' /></SelectTrigger>
@@ -707,7 +707,7 @@ export function NestRoleDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Nest a role in ${role}`}
-      description={`Record a role as nested in ${role}. Ranger checks each role’s data access separately.`}
+      description={`Nest a role in ${role}. ${role} then holds every privilege of the role it inherits.`}
       searchLabel='Search roles'
       items={roles.map((name) => ({ value: name, label: name }))}
       emptyText='There is no other role to nest.'

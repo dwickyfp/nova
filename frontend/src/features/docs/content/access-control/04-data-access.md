@@ -34,8 +34,8 @@ four tabs:
 | **History** | Every access change made in LakeSpace: who changed it, which rule or role, and what changed. |
 | **Roles** | Every role with its description and number of **People**, plus **Create a role**. |
 
-Next to the page title, a status shows **Enforcing** when Ranger is healthy (or
-the problem), how many changes are still **syncing** to the query engine, and
+Next to the page title, a status shows **Enforcing** when the policy store is healthy (or
+the problem), how many changes are still **syncing** to the gateway, and
 how many are **out of sync**.
 
 To start a rule, click its card on the **Rules** tab, or click **New rule** at
@@ -53,7 +53,7 @@ to the step before.
 3. In **Allowed to**, choose what the role may do: **Read**, **Add rows**,
    **Change rows**, **Delete rows**. **Read** is selected for you.
 4. Click **Review**, check the summary, then click **Give access**. LakeSpace
-   shows *Permission sent to Ranger*.
+   shows *Permission saved*.
 
 Wait a few seconds, then people working under that role can query the table.
 
@@ -63,16 +63,8 @@ You can do the same in a worksheet:
 GRANT SELECT ON TABLE DOCS_QA_ACL.orders TO ROLE DOCS_QA_ACL_VIEWER;
 ```
 
-```text
-Action  Role                Authorization
-GRANT   DOCS_QA_ACL_VIEWER  Ranger
-```
-
-Before the grant, a person working under the role gets an error such as:
-
-```text
-Access denied; you need (at least one of) the SELECT privilege(s) on COLUMN amount for this operation.
-```
+Before the grant, a person working under the role gets an *Access denied*
+error for the table.
 
 ## Step 2: Show a person only some rows
 
@@ -82,7 +74,7 @@ is in their list.
 To narrow a whole role, open **Show only some rows**, enter a **Rule name**,
 choose the table and role, and enter a column with an integer list in **Rows
 to show**. The named condition applies alongside the existing per-person
-scope. A member needs to satisfy both. Use **Add a role** to select one target per save. The confirmation names the role and shows when Ranger sync is pending. **Preview rows** shows matching rows
+scope. A member needs to satisfy both. Use **Add a role** to select one target per save. The confirmation names the role and says when the gateway picks the rule up. **Preview rows** shows matching rows
 and counts within your current access when you can activate the selected role.
 
 To set a person’s scope values:
@@ -95,7 +87,7 @@ To set a person’s scope values:
    differently.
 4. In **Allowed values**, type the values, separated by commas, for example
    `Jakarta, Bandung`. A row matching any of them is shown.
-5. Click **Review**, then **Limit rows**. The confirmation names the role and shows that Ranger sync is pending.
+5. Click **Review**, then **Limit rows**. The confirmation names the role and says when the gateway picks the rule up.
 
 Saving again for the same person, role, and table replaces their values.
 
@@ -132,8 +124,7 @@ The Surabaya row is not shown. (The email column is hidden by step 3.)
    | **Replace with a hash** | A long code of letters and digits. The same value always gives the same code, so people can still count or match values without seeing them. |
    | **Show as empty** | An empty value (`NULL`). |
 
-3. Click **Review**, then **Hide column**. LakeSpace shows *Column mask sent to
-   Ranger*.
+3. Click **Review**, then **Hide column**. LakeSpace shows *Column mask saved*.
 
 People under the role still see the column, but not its real values.
 Administrators and other roles are not affected.
@@ -191,10 +182,6 @@ disappears from `SHOW GRANTS FOR ROLE DOCS_QA_ACL_VIEWER;`.
 
 ## Limits and errors
 
-- **One role per table, for now.** Giving a second role access to a table that
-  another role already has fails (the console shows *Internal server error*;
-  SQL shows *Ranger rejected ...*). Until this is fixed, put the people who
-  need the same table under one role.
 - **No remove button for row limits and hidden columns.** The console has no
   way to delete these two kinds of rule yet. To change a row limit, save new
   values; to change how a column is hidden, save the column again with another

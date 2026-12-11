@@ -62,6 +62,8 @@ export interface AuditItem {
   change_summary?: string
   deny_reason?: string
   client_label?: string
+  /** IDs of the access rules that decided the event. The name is the stored
+   *  audit column's, kept so earlier events still read; the page calls it Policy. */
   ranger_policy_ids?: string | null
 }
 
