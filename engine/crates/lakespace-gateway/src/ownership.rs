@@ -295,14 +295,20 @@ impl OwnerLookup for StoreOwners {
             .map(|(_, role)| role))
     }
 
-    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+    async fn transfer(
+        &self,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+        drop_grants: bool,
+    ) -> Result<()> {
         let Some(id) = self.catalog.live(object).await? else {
             return Err(LakeSpaceError::new(
                 ErrorCode::ObjectNotFound,
                 format!("{object} does not exist"),
             ));
         };
-        self.store.transfer(&id, role, actor).await
+        self.store.transfer(&id, role, actor, drop_grants).await
     }
 
     async fn transfer_catalog_object(
@@ -311,6 +317,7 @@ impl OwnerLookup for StoreOwners {
         object: &Securable,
         role: &str,
         actor: &Actor,
+        drop_grants: bool,
     ) -> Result<()> {
         let catalog = self.catalog.writable_catalog().ok_or_else(|| {
             LakeSpaceError::new(
@@ -329,7 +336,9 @@ impl OwnerLookup for StoreOwners {
             .await?
             .filter(|r| matches_kind(r.kind, kind))
             .ok_or_else(missing)?;
-        self.store.transfer(&record.id, role, actor).await?;
+        self.store
+            .transfer(&record.id, role, actor, drop_grants)
+            .await?;
         publish_owner(catalog, &record, role).await
     }
 }

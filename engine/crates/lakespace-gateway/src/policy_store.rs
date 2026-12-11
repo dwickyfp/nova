@@ -49,6 +49,9 @@ pub const DATABASE_CREATOR_SCHEMA_VERSION: i64 = 128;
 pub const DATA_POLICIES_SCHEMA_VERSION: i64 = 79;
 /// `replace_data_policy` (0120), for `CREATE OR REPLACE` of a stored policy.
 pub const REPLACE_DATA_POLICY_SCHEMA_VERSION: i64 = 120;
+/// `GRANT ROLE` and `REVOKE ROLE` (`change_role_grant`) and `GRANT OWNERSHIP
+/// ... DROP CURRENT GRANTS` (`transfer_ownership_dropping_grants`), 0136.
+pub const SQL_ROLE_GRANTS_SCHEMA_VERSION: i64 = 136;
 
 /// The shared lock application transactions hold (`METADATA_DEPLOYMENT_LOCK`).
 const DEPLOYMENT_LOCK: i64 = 0x4E4F_5641_4D45_5441;
@@ -755,7 +758,13 @@ impl OwnershipStore for PgOwnership {
             .await
     }
 
-    async fn transfer(&self, object: &str, role: &str, actor: &Actor) -> Result<()> {
+    async fn transfer(
+        &self,
+        object: &str,
+        role: &str,
+        actor: &Actor,
+        drop_grants: bool,
+    ) -> Result<()> {
         if uuid::Uuid::parse_str(object).is_err() {
             return Err(LakeSpaceError::new(
                 ErrorCode::Internal,
@@ -794,15 +803,25 @@ impl OwnershipStore for PgOwnership {
             role: &actor.role,
             kind: "USER",
         };
+        // DROP CURRENT GRANTS: the transfer and the removal of the object's
+        // grants are one store transaction (0136).
+        let (sql, schema_version) = if drop_grants {
+            (
+                "SELECT lakespace_meta.transfer_ownership_dropping_grants($1::text::uuid, $2, $3)",
+                SQL_ROLE_GRANTS_SCHEMA_VERSION,
+            )
+        } else {
+            (
+                "SELECT lakespace_meta.transfer_ownership($1::text::uuid, $2, $3)",
+                TRANSFER_SCHEMA_VERSION,
+            )
+        };
         self.store
-            .acting(true, &acting, TRANSFER_SCHEMA_VERSION, move |tx| {
+            .acting(true, &acting, schema_version, move |tx| {
                 Box::pin(async move {
-                    tx.execute(
-                        "SELECT lakespace_meta.transfer_ownership($1::text::uuid, $2, $3)",
-                        &[&id, &role, &revision],
-                    )
-                    .await
-                    .map_err(pg)?;
+                    tx.execute(sql, &[&id, &role, &revision])
+                        .await
+                        .map_err(pg)?;
                     Ok(())
                 })
             })
@@ -981,6 +1000,78 @@ impl PgPrivileges {
                         };
                         done.map_err(change_refused)?;
                     }
+                    Ok(())
+                })
+            })
+            .await
+    }
+}
+
+/// A refused role change, as the user reads it: the SQLSTATE decides, never
+/// the store's message. `user` is a change to a user's roles.
+fn role_refused(e: tokio_postgres::Error, user: bool) -> LakeSpaceError {
+    match e.code() {
+        Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE => LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            "the active role cannot grant or revoke this role",
+        )
+        .with_hint(
+            "use an administrator role, such as SECURITYADMIN; only ACCOUNTADMIN grants \
+             ACCOUNTADMIN or changes the roles of a user who holds it, and the roles \
+             around ACCOUNTADMIN do not change in SQL",
+        ),
+        Some(c) if *c == SqlState::UNDEFINED_OBJECT => LakeSpaceError::new(
+            ErrorCode::ObjectNotFound,
+            if user {
+                "the role or the user does not exist"
+            } else {
+                "the role does not exist"
+            },
+        ),
+        Some(c) if *c == SqlState::CHECK_VIOLATION => LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "the grant makes a role cycle: the role already inherits the grantee",
+        ),
+        Some(c) if *c == SqlState::DEPENDENT_OBJECTS_STILL_EXIST => LakeSpaceError::new(
+            ErrorCode::DependentObjects,
+            "the role is the user's default role",
+        )
+        .with_hint("give the user another default role first"),
+        _ => pg(e),
+    }
+}
+
+impl PgPrivileges {
+    /// `GRANT ROLE` (`change.grant`) or `REVOKE ROLE` as `actor`, in one
+    /// transaction (0136). The store checks who may (an administrator role)
+    /// and guards `accountadmin`; it refuses a cycle, bumps the store
+    /// revision and audits the change. Revoking what was not granted, or
+    /// granting what was, changes nothing.
+    pub async fn change_role(
+        &self,
+        change: &lakespace_sql::plan::policy::RoleChange,
+        actor: &Actor,
+    ) -> Result<()> {
+        use lakespace_sql::plan::policy::RoleGrantee;
+        let acting = Acting {
+            principal: &actor.user,
+            role: &actor.role,
+            kind: "USER",
+        };
+        let (kind, grantee) = match &change.grantee {
+            RoleGrantee::Role(r) => ("role", r.clone()),
+            RoleGrantee::User(u) => ("user", u.clone()),
+        };
+        let (grant, role) = (change.grant, change.role.clone());
+        self.store
+            .acting(true, &acting, SQL_ROLE_GRANTS_SCHEMA_VERSION, move |tx| {
+                Box::pin(async move {
+                    tx.execute(
+                        "SELECT lakespace_meta.change_role_grant($1, $2, $3, $4)",
+                        &[&grant, &role, &kind, &grantee],
+                    )
+                    .await
+                    .map_err(|e| role_refused(e, kind == "user"))?;
                     Ok(())
                 })
             })

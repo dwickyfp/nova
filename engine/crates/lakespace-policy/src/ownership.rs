@@ -75,9 +75,17 @@ pub trait OwnershipStore: Send + Sync {
 
     /// `GRANT OWNERSHIP`: makes `role` the owner of the owned `object`, as
     /// `actor`, whom the store checks again (an administrator role or the
-    /// current owner). An object without an owner is refused.
-    async fn transfer(&self, object: &str, role: &str, actor: &Actor) -> Result<()> {
-        let _ = (object, role, actor);
+    /// current owner). With `drop_grants` (`DROP CURRENT GRANTS`) the
+    /// privileges granted on `object` are removed in the same transaction.
+    /// An object without an owner is refused.
+    async fn transfer(
+        &self,
+        object: &str,
+        role: &str,
+        actor: &Actor,
+        drop_grants: bool,
+    ) -> Result<()> {
+        let _ = (object, role, actor, drop_grants);
         Err(LakeSpaceError::new(
             ErrorCode::FeatureUnsupported,
             "this ownership store does not transfer ownership",

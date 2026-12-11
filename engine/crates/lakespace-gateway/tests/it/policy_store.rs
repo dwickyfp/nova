@@ -524,7 +524,7 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
     // Created by the cutover operator: no owner until its grant lands.
     let id = catalog.create(&pipe);
     let e = owners
-        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"))
+        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"), false)
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
@@ -535,13 +535,13 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
 
     // Neither another role nor the old owner after the transfer may move it.
     let e = owners
-        .transfer(&pipe, "eve_role", &actor("eve", "eve_role"))
+        .transfer(&pipe, "eve_role", &actor("eve", "eve_role"), false)
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
     let start = store.revision().await.unwrap();
     owners
-        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"))
+        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"), false)
         .await
         .unwrap();
     assert_eq!(store.revision().await.unwrap(), start + 1);
@@ -566,7 +566,7 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
     assert_eq!(audited, 1);
     // The new owner may pass it on.
     owners
-        .transfer(&pipe, "loader", &actor("bob", "analyst"))
+        .transfer(&pipe, "loader", &actor("bob", "analyst"), false)
         .await
         .unwrap();
     assert_eq!(
@@ -576,7 +576,7 @@ async fn a_pipe_is_transferred_as_the_signed_in_user() {
     // A pipe the catalog no longer has is not found.
     catalog.forget(&pipe);
     let e = owners
-        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"))
+        .transfer(&pipe, "analyst", &actor("operator", "accountadmin"), false)
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e:?}");
@@ -1310,4 +1310,460 @@ async fn grants_and_policies_scenario() {
             .unwrap(),
         ["200", "300"]
     );
+}
+
+/// [`StoreOwners`] for a session whose catalog has no writable object
+/// catalog: `GRANT OWNERSHIP` on a catalog object moves the owner in the
+/// store, as `transfer_catalog_object` does before it publishes the
+/// catalog's display copy.
+#[derive(Debug)]
+struct CatalogOwners(StoreOwners);
+
+#[async_trait]
+impl OwnerLookup for CatalogOwners {
+    async fn owner(&self, object: &Securable) -> Result<Option<String>> {
+        self.0.owner(object).await
+    }
+
+    async fn transfer_catalog_object(
+        &self,
+        _: lakespace_sql::ast::ObjectKind,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+        drop_grants: bool,
+    ) -> Result<()> {
+        self.0.transfer(object, role, actor, drop_grants).await
+    }
+}
+
+/// `GRANT ROLE`, `REVOKE ROLE` and `GRANT OWNERSHIP ... KEEP | DROP CURRENT
+/// GRANTS` run as SQL statements in sessions over the policy store (0136),
+/// with the store as the only source of grants:
+///
+/// - NSQL-GOV-004: `GRANT ROLE r TO ROLE p` records the hierarchy edge and
+///   `p` reads what `r` may on the next statement; `REVOKE ROLE` takes it
+///   away on the next statement. `GRANT ROLE r TO USER u` lets `u` activate
+///   `r` on the next sign-in, `REVOKE ROLE` stops it. A cycle, an unknown
+///   role, a role that is not an administrator, the hierarchy around
+///   `accountadmin` (in the session and again in the store), revoking
+///   `accountadmin` or a user's default role, and granting `accountadmin`
+///   to a user as `securityadmin` are refused and change nothing. Each
+///   change is audited under the signed-in user.
+/// - NSQL-GOV-005: `GRANT OWNERSHIP` moves the owner in the store; `KEEP
+///   CURRENT GRANTS` keeps the table's grants, `DROP CURRENT GRANTS` removes
+///   them in the same store transaction (audited), so a grantee is refused
+///   on the next statement while the new owner reads. A refused transfer
+///   keeps the owner and the grants.
+#[test]
+#[ignore = "needs a prepared PostgreSQL 17 metadata database (module docs)"]
+fn role_grants_and_ownership_transfers_in_sql_change_the_store() {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(role_grants_and_ownership_scenario())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn role_grants_and_ownership_scenario() {
+    use lakespace_gateway::policy_store::PgPrivileges;
+    use lakespace_gateway::store_grants::StoreGrants;
+    use lakespace_sql::plan::policy::{RoleChange, RoleGrantee};
+    let _serial = SERIAL.lock().await;
+    let p = prepared();
+    let db = admin(&p).await;
+    let s = uuid::Uuid::now_v7().simple().to_string();
+    let r = |name: &str| format!("{name}_{s}");
+    let (analyst, heir, steward, builder, reader, plain) = (
+        r("analyst"),
+        r("heir"),
+        r("steward"),
+        r("builder"),
+        r("reader"),
+        r("plain"),
+    );
+    seed_roles(
+        &db,
+        &[&analyst, &heir, &steward, &builder, &reader, &plain],
+        &[],
+    )
+    .await;
+    let bob = r("bob");
+    db.batch_execute("BEGIN; SET LOCAL session_replication_role = replica")
+        .await
+        .unwrap();
+    db.execute(
+        "INSERT INTO lakespace_meta.lakespace_users (user_name,default_role,created_by,updated_by) \
+         VALUES ($1,$2,'test','test')",
+        &[&bob, &steward],
+    )
+    .await
+    .unwrap();
+    db.execute(
+        "INSERT INTO lakespace_meta.lakespace_user_roles (user_name,role_name,granted_by) \
+         VALUES ($1,$2,'test')",
+        &[&bob, &steward],
+    )
+    .await
+    .unwrap();
+    db.batch_execute("COMMIT").await.unwrap();
+
+    let (emp, pay) = (r("emp"), r("pay"));
+    let tables = Arc::new(Tables::default());
+    for name in [&emp, &pay] {
+        tables.0.lock().unwrap().push((
+            name.clone(),
+            mem_table(&[("eng", 300, "ana", "2021-06-15")]),
+        ));
+    }
+    let table = |name: &str| Securable::Table(TableReference::full("lakespace", "public", name));
+    let catalog = Arc::new(Live::default());
+    catalog.create(&Securable::Schema {
+        database: "lakespace".into(),
+        schema: "public".into(),
+    });
+    catalog.create(&table(&emp));
+    let pay_id = catalog.create(&table(&pay));
+    let ownership = Arc::new(PgOwnership::new(&p.dsn, &p.epoch).unwrap());
+    ownership
+        .grant_if_unowned(&pay_id, &builder, Source::Create)
+        .await
+        .unwrap();
+
+    let writer = Arc::new(PgPrivileges::new(&p.dsn, &p.epoch).unwrap());
+    let grants = Arc::new(
+        StoreGrants::new(catalog.clone(), std::time::Duration::from_secs(60))
+            .with_writer(writer.clone())
+            .with_schemas(Arc::new(Schemas(tables.clone())))
+            .store_only(),
+    );
+    grants.load(writer.read().await.unwrap()).await;
+    let owners = StoreOwners::new(catalog.clone(), ownership.clone());
+    let policy = lakespace_gateway::ownership::over_store(
+        Arc::new(NoStaticGrants),
+        Arc::new(CatalogOwners(StoreOwners::new(
+            catalog.clone(),
+            ownership.clone(),
+        ))),
+        grants.clone(),
+        Arc::new(lakespace_gateway::impersonation::Snapshot::new(
+            std::time::Duration::from_secs(60),
+        )),
+        true,
+    );
+    let run = |user: &str, role: &str, sql: String| {
+        let (policy, tables, user, role) = (
+            policy.clone(),
+            tables.clone(),
+            user.to_owned(),
+            role.to_owned(),
+        );
+        async move { run_as(&policy, &tables, &user, &role, &sql).await }
+    };
+    let as_admin = |sql: String| {
+        let done = run("operator", "accountadmin", sql.clone());
+        async move {
+            done.await.unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        }
+    };
+    let fails = |result: Result<Vec<String>>, code: ErrorCode| {
+        assert_eq!(result.expect_err("refused").code, code);
+    };
+    let edges = |grantee: String| {
+        let db = &db;
+        async move {
+            db.query(
+                "SELECT granted_role FROM lakespace_meta.lakespace_role_grants \
+                 WHERE grantee_role = $1 ORDER BY 1",
+                &[&grantee],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<_, String>(0))
+            .collect::<Vec<_>>()
+        }
+    };
+    let audited = |object_type: &'static str, object: String, action: &'static str| {
+        let db = &db;
+        async move {
+            db.query_one(
+                "SELECT count(*) FROM lakespace_meta.audit_log WHERE object_type = $1 \
+                 AND object_name = $2 AND action = $3 AND user_name = 'operator'",
+                &[&object_type, &object, &action],
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+        }
+    };
+
+    for role in [&analyst, &heir, &steward, &builder, &reader] {
+        as_admin(format!("GRANT USAGE ON DATABASE lakespace TO ROLE {role}")).await;
+        as_admin(format!(
+            "GRANT USAGE ON SCHEMA lakespace.public TO ROLE {role}"
+        ))
+        .await;
+    }
+    as_admin(format!("GRANT SELECT ON TABLE {emp} TO ROLE {analyst}")).await;
+    let names = format!("SELECT name FROM {emp}");
+
+    // GOV-004, a role to a role: the next statement reads through it.
+    fails(
+        run("ana", &heir, names.clone()).await,
+        ErrorCode::PermissionDenied,
+    );
+    as_admin(format!(
+        "GRANT ROLE {} TO ROLE {heir}",
+        analyst.to_uppercase()
+    ))
+    .await;
+    assert_eq!(edges(heir.clone()).await, [analyst.as_str()]);
+    assert_eq!(run("ana", &heir, names.clone()).await.unwrap(), ["ana"]);
+    assert_eq!(
+        audited("lakespace_role", heir.clone(), "GRANT_ROLE").await,
+        1
+    );
+    // Granting it again changes nothing.
+    as_admin(format!("GRANT ROLE {analyst} TO ROLE {heir}")).await;
+    assert_eq!(
+        audited("lakespace_role", heir.clone(), "GRANT_ROLE").await,
+        1
+    );
+
+    // A cycle, an unknown role, a role that is not an administrator, and
+    // the hierarchy around accountadmin are refused; nothing changes.
+    let start = store_revision(&db).await;
+    fails(
+        run(
+            "operator",
+            "accountadmin",
+            format!("GRANT ROLE {heir} TO ROLE {analyst}"),
+        )
+        .await,
+        ErrorCode::FeatureUnsupported,
+    );
+    fails(
+        run(
+            "operator",
+            "accountadmin",
+            format!("GRANT ROLE {} TO ROLE {heir}", r("ghost")),
+        )
+        .await,
+        ErrorCode::ObjectNotFound,
+    );
+    fails(
+        run(
+            "ana",
+            &plain,
+            format!("GRANT ROLE {analyst} TO ROLE {plain}"),
+        )
+        .await,
+        ErrorCode::PermissionDenied,
+    );
+    for sql in [
+        format!("GRANT ROLE accountadmin TO ROLE {heir}"),
+        format!("REVOKE ROLE {analyst} FROM ROLE accountadmin"),
+    ] {
+        fails(
+            run("operator", "accountadmin", sql).await,
+            ErrorCode::PermissionDenied,
+        );
+    }
+    // The store refuses them too, without the session's check.
+    let operator = Actor {
+        user: "operator".into(),
+        role: "accountadmin".into(),
+    };
+    for change in [
+        RoleChange {
+            grant: true,
+            role: "accountadmin".into(),
+            grantee: RoleGrantee::Role(heir.clone()),
+        },
+        RoleChange {
+            grant: true,
+            role: analyst.clone(),
+            grantee: RoleGrantee::Role("accountadmin".into()),
+        },
+    ] {
+        let e = writer.change_role(&change, &operator).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    }
+    assert_eq!(edges(analyst.clone()).await, Vec::<String>::new());
+    assert_eq!(edges(plain.clone()).await, Vec::<String>::new());
+    assert_eq!(store_revision(&db).await, start);
+
+    // REVOKE: the next statement is refused.
+    as_admin(format!("REVOKE ROLE {analyst} FROM ROLE {heir}")).await;
+    assert_eq!(edges(heir.clone()).await, Vec::<String>::new());
+    fails(
+        run("ana", &heir, names.clone()).await,
+        ErrorCode::PermissionDenied,
+    );
+    assert_eq!(
+        audited("lakespace_role", heir.clone(), "REVOKE_ROLE").await,
+        1
+    );
+
+    // GOV-004, a role to a user: the user may activate it once granted.
+    assert!(!policy.may_activate(&bob, &analyst).unwrap());
+    as_admin(format!("GRANT ROLE {analyst} TO USER {bob}")).await;
+    assert!(policy.may_activate(&bob, &analyst).unwrap());
+    assert_eq!(run(&bob, &analyst, names.clone()).await.unwrap(), ["ana"]);
+    assert_eq!(
+        audited("lakespace_user", bob.clone(), "GRANT_ROLE").await,
+        1
+    );
+    // The default role stays; accountadmin is never revoked here, and only
+    // accountadmin grants it.
+    fails(
+        run(
+            "operator",
+            "accountadmin",
+            format!("REVOKE ROLE {steward} FROM USER {bob}"),
+        )
+        .await,
+        ErrorCode::DependentObjects,
+    );
+    fails(
+        run(
+            "operator",
+            "accountadmin",
+            format!("REVOKE ROLE accountadmin FROM USER {bob}"),
+        )
+        .await,
+        ErrorCode::PermissionDenied,
+    );
+    fails(
+        run(
+            "sec",
+            "securityadmin",
+            format!("GRANT ROLE accountadmin TO USER {bob}"),
+        )
+        .await,
+        ErrorCode::PermissionDenied,
+    );
+    fails(
+        run(
+            "operator",
+            "accountadmin",
+            format!("GRANT ROLE {analyst} TO USER {}", r("nobody")),
+        )
+        .await,
+        ErrorCode::ObjectNotFound,
+    );
+    assert!(!policy.may_activate(&bob, "accountadmin").unwrap());
+    as_admin(format!("REVOKE ROLE {analyst} FROM USER {bob}")).await;
+    assert!(!policy.may_activate(&bob, &analyst).unwrap());
+    assert!(policy.may_activate(&bob, &steward).unwrap());
+    assert_eq!(
+        audited("lakespace_user", bob.clone(), "REVOKE_ROLE").await,
+        1
+    );
+
+    // GOV-005: KEEP CURRENT GRANTS by the owner keeps the table's grants.
+    let pay_rows = format!("SELECT name FROM {pay}");
+    as_admin(format!("GRANT SELECT ON TABLE {pay} TO ROLE {reader}")).await;
+    assert_eq!(
+        run("ana", &reader, pay_rows.clone()).await.unwrap(),
+        ["ana"]
+    );
+    run(
+        "bo",
+        &builder,
+        format!("GRANT OWNERSHIP ON TABLE {pay} TO ROLE {steward} KEEP CURRENT GRANTS"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(owner(&db, &pay_id).await.unwrap().0, steward);
+    assert_eq!(
+        run("ana", &reader, pay_rows.clone()).await.unwrap(),
+        ["ana"]
+    );
+    assert_eq!(
+        run("ana", &steward, pay_rows.clone()).await.unwrap(),
+        ["ana"]
+    );
+    let object_grants = || {
+        let (db, id) = (&db, pay_id.clone());
+        async move {
+            db.query_one(
+                "SELECT count(*) FROM lakespace_meta.lakespace_object_privileges \
+                 WHERE object_id = $1::text::uuid",
+                &[&id],
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+        }
+    };
+    assert_eq!(object_grants().await, 1);
+
+    // DROP CURRENT GRANTS: the grants go with the transfer; the grantee is
+    // refused on the next statement and the new owner reads.
+    run(
+        "cy",
+        &steward,
+        format!("GRANT OWNERSHIP ON TABLE {pay} TO ROLE {heir} DROP CURRENT GRANTS"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        owner(&db, &pay_id).await,
+        Some((heir.clone(), "transfer".into()))
+    );
+    assert_eq!(object_grants().await, 0);
+    fails(
+        run("ana", &reader, pay_rows.clone()).await,
+        ErrorCode::PermissionDenied,
+    );
+    assert_eq!(run("ana", &heir, pay_rows.clone()).await.unwrap(), ["ana"]);
+    let revoked: i64 = db
+        .query_one(
+            "SELECT count(*) FROM lakespace_meta.audit_log WHERE object_type = \
+             'lakespace_privilege' AND object_name = $1 AND action = 'REVOKE_PRIVILEGE' \
+             AND user_name = 'cy'",
+            &[&pay_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(revoked, 1);
+
+    // A refused transfer keeps the owner and the grants: in the session
+    // (not the owner) and in the store itself.
+    as_admin(format!("GRANT SELECT ON TABLE {pay} TO ROLE {reader}")).await;
+    fails(
+        run(
+            "eve",
+            &plain,
+            format!("GRANT OWNERSHIP ON TABLE {pay} TO ROLE {plain} DROP CURRENT GRANTS"),
+        )
+        .await,
+        ErrorCode::PermissionDenied,
+    );
+    let e = owners
+        .transfer(
+            &table(&pay),
+            &plain,
+            &Actor {
+                user: "eve".into(),
+                role: plain.clone(),
+            },
+            true,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
+    assert_eq!(owner(&db, &pay_id).await.unwrap().0, heir);
+    assert_eq!(object_grants().await, 1);
+    assert_eq!(run("ana", &reader, pay_rows).await.unwrap(), ["ana"]);
 }

@@ -187,24 +187,35 @@ pub trait OwnerLookup: Send + Sync + Debug {
 
     /// `GRANT OWNERSHIP`: makes `role` the owner of the live `object` in
     /// the store, which stays the authority, as `actor` (the signed-in user
-    /// and active role, which the store checks again). A lookup that only
-    /// reads refuses.
-    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
-        let _ = (object, role, actor);
+    /// and active role, which the store checks again). With `drop_grants`
+    /// (`DROP CURRENT GRANTS`) the privileges granted on the object are
+    /// removed in the same store transaction. A lookup that only reads
+    /// refuses.
+    async fn transfer(
+        &self,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+        drop_grants: bool,
+    ) -> Result<()> {
+        let _ = (object, role, actor, drop_grants);
         Err(LakeSpaceError::new(
             ErrorCode::FeatureUnsupported,
             "GRANT OWNERSHIP needs the policy store",
         ))
     }
 
+    /// [`transfer`](Self::transfer) of the engine catalog object of `kind`,
+    /// which also publishes the new owner to the catalog.
     async fn transfer_catalog_object(
         &self,
         kind: crate::ast::ObjectKind,
         object: &Securable,
         role: &str,
         actor: &Actor,
+        drop_grants: bool,
     ) -> Result<()> {
-        let _ = (kind, object, role, actor);
+        let _ = (kind, object, role, actor, drop_grants);
         Err(LakeSpaceError::new(
             ErrorCode::FeatureUnsupported,
             "GRANT OWNERSHIP needs a writable engine object catalog and policy store",
@@ -271,6 +282,23 @@ pub trait GrantLookup: Send + Sync + Debug {
             "a database creator's grants need the policy store",
         ))
     }
+
+    /// `GRANT ROLE` or `REVOKE ROLE` as `actor`: the role hierarchy, or a
+    /// user's roles. The store checks who may (an administrator role) and
+    /// guards `accountadmin`; the next statement sees the change. A store
+    /// that cannot record changes refuses.
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT ROLE and REVOKE ROLE need the policy store",
+        ))
+    }
+
+    /// Reads the grants again after a change made elsewhere in the store
+    /// (`GRANT OWNERSHIP ... DROP CURRENT GRANTS`), so the next statement
+    /// sees it. A lookup without a snapshot has nothing to read.
+    async fn reload(&self) {}
 
     /// Records a change to a row access or masking policy, or to where one
     /// is attached, as `actor`. The store checks who may: an administrator
@@ -388,6 +416,24 @@ pub struct PrivilegeChange {
     pub privileges: Vec<String>,
     pub on: GrantOn,
     pub role: String,
+}
+
+/// One `GRANT ROLE` or `REVOKE ROLE`, as the policy store records it. Names
+/// are folded as the session folds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleChange {
+    /// `GRANT`, or `REVOKE`.
+    pub grant: bool,
+    /// The role granted or revoked.
+    pub role: String,
+    pub grantee: RoleGrantee,
+}
+
+/// Who a role is granted to: a role, which inherits it, or a user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoleGrantee {
+    Role(String),
+    User(String),
 }
 
 /// What a privilege is granted on.

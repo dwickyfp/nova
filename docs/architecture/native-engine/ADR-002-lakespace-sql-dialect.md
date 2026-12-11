@@ -1057,10 +1057,10 @@ Grant and policy cases (`NSQL-GOV`, `NSQL-POL`) run against the gateway with
 the PostgreSQL policy store, as the root contract requires for security
 changes: `lakespace-gateway` `tests/it/policy_store.rs` writes grants and
 policies through SQL into a PostgreSQL 17 store and reads under each role,
-in CI's "Engine policy store (PostgreSQL 17)" job. `NSQL-GOV-004` (`GRANT ROLE` as a
-statement; roles are granted through the app's policy store API today) and
-the `DROP CURRENT GRANTS` half of `NSQL-GOV-005` wait for the W5 cutover
-([W5_CUTOVER_PLAN.md](W5_CUTOVER_PLAN.md)) and stay pending.
+in CI's "Engine policy store (PostgreSQL 17)" job. `NSQL-GOV-004` (`GRANT ROLE`
+and `REVOKE ROLE` as statements) and `NSQL-GOV-005` (`GRANT OWNERSHIP` with
+`KEEP` or `DROP CURRENT GRANTS`) run there too, over metadata 0136
+([POLICY_STORE.md](POLICY_STORE.md)).
 
 ## Phases
 

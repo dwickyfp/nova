@@ -587,6 +587,11 @@ struct PolicyStoreLog {
 #[derive(Debug)]
 struct PolicyStore(Arc<PolicyStoreLog>);
 
+/// How a transfer is recorded: `DROP CURRENT GRANTS` is marked.
+fn dropping(drop_grants: bool) -> &'static str {
+    if drop_grants { " dropping grants" } else { "" }
+}
+
 #[async_trait]
 impl OwnerLookup for PolicyStore {
     async fn owner(&self, _: &Securable) -> Result<Option<String>> {
@@ -599,18 +604,29 @@ impl OwnerLookup for PolicyStore {
         object: &Securable,
         role: &str,
         actor: &Actor,
+        drop_grants: bool,
     ) -> Result<()> {
         self.0.transfers.lock().unwrap().push(format!(
-            "{kind} {object} to {role} by {}/{}",
-            actor.user, actor.role
+            "{kind} {object} to {role} by {}/{}{}",
+            actor.user,
+            actor.role,
+            dropping(drop_grants)
         ));
         Ok(())
     }
 
-    async fn transfer(&self, object: &Securable, role: &str, actor: &Actor) -> Result<()> {
+    async fn transfer(
+        &self,
+        object: &Securable,
+        role: &str,
+        actor: &Actor,
+        drop_grants: bool,
+    ) -> Result<()> {
         self.0.transfers.lock().unwrap().push(format!(
-            "{object} to {role} by {}/{}",
-            actor.user, actor.role
+            "{object} to {role} by {}/{}{}",
+            actor.user,
+            actor.role,
+            dropping(drop_grants)
         ));
         Ok(())
     }
@@ -673,7 +689,11 @@ async fn ownership_dispatch_preserves_kind_actor_and_current_grants() {
         "dynamic table",
         "function",
     ] {
-        for suffix in ["", " keep current grants"] {
+        for (suffix, recorded) in [
+            ("", ""),
+            (" keep current grants", ""),
+            (" drop current grants", " dropping grants"),
+        ] {
             let name = if kind == "schema" {
                 "sales.public"
             } else {
@@ -688,7 +708,7 @@ async fn ownership_dispatch_preserves_kind_actor_and_current_grants() {
             assert!(
                 event.starts_with(kind)
                     && event.contains(name)
-                    && event.ends_with("to analyst by alice/accountadmin"),
+                    && event.ends_with(&format!("to analyst by alice/accountadmin{recorded}")),
                 "{event}"
             );
         }
@@ -697,11 +717,7 @@ async fn ownership_dispatch_preserves_kind_actor_and_current_grants() {
     for (target, suffix, reason) in [
         ("database sales", "", "object ID"),
         ("connection account_connection", "", "object ID"),
-        (
-            "table sales.public.t",
-            " drop current grants",
-            "W5 privilege-reader",
-        ),
+        ("database sales", " drop current grants", "object ID"),
     ] {
         let sql = format!("grant ownership on {target} to role analyst{suffix}");
         let error = governed("accountadmin", &store, &policy, &sql)
@@ -745,6 +761,20 @@ async fn grant_ownership_and_run_as_user_move_a_pipe_to_its_owner() {
     assert_eq!(
         policy.transfers.lock().unwrap().as_slice(),
         [format!("pipe {p} to analyst by alice/accountadmin")]
+    );
+    assert_eq!(store.pipe(p).1.run_role, "analyst");
+    // DROP CURRENT GRANTS reaches the store with the pipe's transfer.
+    governed(
+        "accountadmin",
+        &store,
+        &policy,
+        &format!("grant ownership on pipe {p} to role analyst drop current grants"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        policy.transfers.lock().unwrap().last().unwrap(),
+        &format!("pipe {p} to analyst by alice/accountadmin dropping grants")
     );
     assert_eq!(store.pipe(p).1.run_role, "analyst");
     // The run-as user must be able to activate the pipe's role.
@@ -800,11 +830,6 @@ async fn changing_a_pipes_owner_or_run_as_user_needs_both_privileges() {
             "loader",
             format!("alter pipe {p} set run_as_user = carol"),
             ErrorCode::PermissionDenied,
-        ),
-        (
-            "loader",
-            format!("grant ownership on pipe {p} to role analyst drop current grants"),
-            ErrorCode::FeatureUnsupported,
         ),
         (
             "loader",

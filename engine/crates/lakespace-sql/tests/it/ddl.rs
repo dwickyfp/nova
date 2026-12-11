@@ -31,7 +31,7 @@ use lakespace_sql::plan::maintenance::{
 };
 use lakespace_sql::plan::policy::{
     Actor, GrantLookup, GrantOn, GrantRow, OwnerLookup, PolicyChange, PolicyProvider, PolicyTable,
-    Privilege, PrivilegeChange, Securable, TablePolicy,
+    Privilege, PrivilegeChange, RoleChange, RoleGrantee, Securable, TablePolicy,
 };
 use lakespace_sql::plan::{LakeSpaceSession, Output, engine_error};
 use lakespace_sql::types::LakeSpaceType;
@@ -1711,6 +1711,7 @@ fn ctas_fails_on_a_row_its_table_cannot_take() {
 struct ChangeRecorder {
     changes: Mutex<Vec<(PrivilegeChange, String, String)>>,
     policies: Mutex<Vec<(PolicyChange, String, String)>>,
+    roles: Mutex<Vec<(RoleChange, String, String)>>,
 }
 
 #[async_trait]
@@ -1727,6 +1728,20 @@ impl GrantLookup for ChangeRecorder {
             ));
         }
         self.changes
+            .lock()
+            .unwrap()
+            .push((change.clone(), actor.user.clone(), actor.role.clone()));
+        Ok(())
+    }
+
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        if actor.role == "refused" {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "the active role cannot grant or revoke roles",
+            ));
+        }
+        self.roles
             .lock()
             .unwrap()
             .push((change.clone(), actor.user.clone(), actor.role.clone()));
@@ -1999,6 +2014,107 @@ fn grant_and_revoke_of_privileges_reach_the_policy_store() {
     .unwrap_err();
     assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e}");
     assert!(recorder.changes.lock().unwrap().is_empty());
+}
+
+/// NSQL-GOV-004 (the frontend and planner half; the store half is the
+/// gateway's `policy_store.rs`): `GRANT ROLE` and `REVOKE ROLE` reach the
+/// policy store as the signed-in user and its active role, with names folded
+/// as the session folds them. The hierarchy around `accountadmin`, and
+/// revoking `accountadmin` from a user, are refused before the store is
+/// asked; granting it to a user is the store's to decide. The store's
+/// refusal is the statement's, and a provider without the store refuses.
+#[test]
+fn grant_and_revoke_of_roles_reach_the_policy_store() {
+    let recorder = Arc::new(ChangeRecorder::default());
+    let with =
+        |grants: Arc<ChangeRecorder>| -> Arc<dyn PolicyProvider> { Arc::new(Recording(grants)) };
+    let role = |name: &str| RoleGrantee::Role(name.into());
+    let user = |name: &str| RoleGrantee::User(name.into());
+    let cases = [
+        (
+            "grant role Analyst to role heir",
+            true,
+            "analyst",
+            role("heir"),
+        ),
+        (
+            "grant role analyst to role \"Heir\"",
+            true,
+            "analyst",
+            role("Heir"),
+        ),
+        (
+            "revoke role analyst from role HEIR",
+            false,
+            "analyst",
+            role("heir"),
+        ),
+        (
+            "grant role analyst to user Bob",
+            true,
+            "analyst",
+            user("bob"),
+        ),
+        (
+            "grant role analyst to user \"Bob\"",
+            true,
+            "analyst",
+            user("Bob"),
+        ),
+        (
+            "revoke role analyst from user bob",
+            false,
+            "analyst",
+            user("bob"),
+        ),
+        (
+            "grant role accountadmin to user bob",
+            true,
+            "accountadmin",
+            user("bob"),
+        ),
+    ];
+    for (sql, grant, granted, grantee) in cases {
+        grant_as(with(recorder.clone()), "securityadmin", sql)
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let (change, by, active) = recorder.roles.lock().unwrap().pop().unwrap();
+        assert_eq!(
+            change,
+            RoleChange {
+                grant,
+                role: granted.into(),
+                grantee,
+            },
+            "{sql}"
+        );
+        assert_eq!((by.as_str(), active.as_str()), ("ana", "securityadmin"));
+    }
+    for sql in [
+        "grant role accountadmin to role heir",
+        "grant role analyst to role ACCOUNTADMIN",
+        "revoke role analyst from role accountadmin",
+        "revoke role accountadmin from role heir",
+        "revoke role accountadmin from user bob",
+    ] {
+        let e = grant_as(with(recorder.clone()), "accountadmin", sql).unwrap_err();
+        assert_eq!(e.code, ErrorCode::PermissionDenied, "{sql}: {e}");
+        assert!(e.message.contains("protected role"), "{sql}: {e}");
+    }
+    let e = grant_as(
+        with(recorder.clone()),
+        "refused",
+        "grant role analyst to role heir",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::PermissionDenied, "{e}");
+    let e = grant_as(
+        Arc::new(GrantedElsewhere(Arc::default())),
+        "securityadmin",
+        "grant role analyst to user bob",
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::FeatureUnsupported, "{e}");
+    assert!(recorder.roles.lock().unwrap().is_empty());
 }
 
 /// Grants every read; its grants record changes.

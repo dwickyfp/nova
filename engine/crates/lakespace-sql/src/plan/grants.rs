@@ -7,6 +7,11 @@
 //! an administrator role for grants by name (the account, a database, `ALL`
 //! and `FUTURE`). A grant on one object is keyed by its object ID in the
 //! engine object catalog, so the object must exist.
+//!
+//! `GRANT ROLE` and `REVOKE ROLE` change the role hierarchy or a user's
+//! roles in the same store, as the signed-in user and its active role; the
+//! store admits an administrator role only and guards `accountadmin`
+//! (metadata 0136).
 
 use std::sync::Arc;
 
@@ -14,10 +19,10 @@ use arrow::array::{ArrayRef, BooleanArray, RecordBatch, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use sqlparser::ast::Ident;
 
-use crate::ast::{GrantTarget, ObjectKind, Privilege, Scope, folded};
+use crate::ast::{GrantTarget, Grantee, ObjectKind, Privilege, Scope, folded};
 use crate::error::{ErrorCode, LakeSpaceError, Result};
 
-use super::policy::{GrantLookup, GrantOn, PrivilegeChange, Securable};
+use super::policy::{GrantLookup, GrantOn, PrivilegeChange, RoleChange, RoleGrantee, Securable};
 use super::{LakeSpaceSession, parts};
 
 fn unsupported(what: String) -> LakeSpaceError {
@@ -171,6 +176,49 @@ impl LakeSpaceSession {
         let actor = self.actor()?;
         self.store_grants("GRANT and REVOKE of privileges")?
             .change(&change, &actor)
+            .await
+    }
+
+    /// `GRANT ROLE r TO ROLE p | USER u` (`grant`), or `REVOKE ROLE r FROM
+    /// ROLE p | USER u`. The hierarchy around `accountadmin` is never
+    /// changed here, and `accountadmin` is never revoked from a user: both
+    /// are `LAKESPACE_PERMISSION_DENIED` before the store is asked, which
+    /// refuses them as well. A grant that makes a cycle is refused by the
+    /// store.
+    pub(super) async fn change_role(
+        &self,
+        grant: bool,
+        role: &Ident,
+        grantee: &Grantee,
+    ) -> Result<()> {
+        let role = folded(role);
+        let grantee = match grantee {
+            Grantee::Role(r) => RoleGrantee::Role(folded(r)),
+            Grantee::User(u) => RoleGrantee::User(folded(u)),
+        };
+        let protected = |name: &str| name.eq_ignore_ascii_case(super::queries::ACCOUNTADMIN);
+        let refused = match &grantee {
+            RoleGrantee::Role(to) => protected(&role) || protected(to),
+            RoleGrantee::User(_) => !grant && protected(&role),
+        };
+        if refused {
+            return Err(LakeSpaceError::new(
+                ErrorCode::PermissionDenied,
+                "accountadmin is a protected role",
+            )
+            .with_hint(
+                "the roles around ACCOUNTADMIN do not change in SQL, and it is \
+                 not revoked from a user",
+            ));
+        }
+        let change = RoleChange {
+            grant,
+            role,
+            grantee,
+        };
+        let actor = self.actor()?;
+        self.store_grants("GRANT ROLE and REVOKE ROLE")?
+            .change_role(&change, &actor)
             .await
     }
 

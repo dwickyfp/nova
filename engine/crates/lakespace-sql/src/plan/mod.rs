@@ -1758,6 +1758,18 @@ impl LakeSpaceSession {
                     .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
                 Ok(Output::Done)
             }
+            Statement::Grant(crate::ast::Grant::Role { role, to }) => {
+                self.change_role(true, role, to)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
+            Statement::Revoke(crate::ast::Revoke::Role { role, from }) => {
+                self.change_role(false, role, from)
+                    .await
+                    .map_err(|e| e.at_if_unset(Some(stmt.position)))?;
+                Ok(Output::Done)
+            }
             Statement::Grant(crate::ast::Grant::Privileges {
                 privileges,
                 target,

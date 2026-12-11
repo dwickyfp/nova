@@ -236,12 +236,9 @@ impl LakeSpaceSession {
     ) -> Result<()> {
         use crate::ast::{GrantTarget, ObjectKind};
         use policy::Securable;
-        if current_grants == Some(false) {
-            return Err(LakeSpaceError::new(
-                ErrorCode::FeatureUnsupported,
-                "DROP CURRENT GRANTS requires the W5 privilege-reader cutover",
-            ));
-        }
+        // DROP CURRENT GRANTS: the object's grants go with the transfer, in
+        // the same store transaction; KEEP (the default) leaves them.
+        let drop_grants = current_grants == Some(false);
         let GrantTarget::Object(kind, name) = target else {
             return Err(LakeSpaceError::new(
                 ErrorCode::FeatureUnsupported,
@@ -268,7 +265,9 @@ impl LakeSpaceSession {
             ObjectKind::Stage => Securable::Stage(self.full_name(name)?),
             ObjectKind::DynamicTable => Securable::DynamicTable(self.full_name(name)?),
             ObjectKind::Function => Securable::Function(self.full_name(name)?),
-            ObjectKind::Pipe => return self.grant_pipe_ownership(name, role).await,
+            ObjectKind::Pipe => {
+                return self.grant_pipe_ownership(name, role, drop_grants).await;
+            }
             _ => return Err(unsupported(&format!("GRANT OWNERSHIP ON {kind}"))),
         };
         let actor = self.actor()?;
@@ -282,16 +281,35 @@ impl LakeSpaceSession {
             .and_then(|p| p.owners())
             .ok_or_else(|| unsupported("GRANT OWNERSHIP without the policy store"))?;
         owners
-            .transfer_catalog_object(*kind, &object, &folded(role), &actor)
-            .await
+            .transfer_catalog_object(*kind, &object, &folded(role), &actor, drop_grants)
+            .await?;
+        self.reload_grants(drop_grants).await;
+        Ok(())
+    }
+
+    /// After `DROP CURRENT GRANTS` the store's grants are read again, so the
+    /// next statement no longer sees the removed ones.
+    async fn reload_grants(&self, dropped: bool) {
+        if let Some(grants) = dropped
+            .then(|| self.policy.as_ref().and_then(|p| p.grants()))
+            .flatten()
+        {
+            grants.reload().await;
+        }
     }
 
     /// `GRANT OWNERSHIP ON PIPE p TO ROLE r`: the pipe's owner role in the
     /// policy store (the authority), then the role it runs under and the
     /// catalog's display copy. Needs `OWNERSHIP` of the pipe, or
     /// `accountadmin`. The pipe keeps its run-as user, which must be able
-    /// to activate `r` before the next load runs (`SET RUN_AS_USER`).
-    pub(crate) async fn grant_pipe_ownership(&self, name: &ObjectName, role: &Ident) -> Result<()> {
+    /// to activate `r` before the next load runs (`SET RUN_AS_USER`). With
+    /// `drop_grants` the pipe's grants go with the transfer.
+    pub(crate) async fn grant_pipe_ownership(
+        &self,
+        name: &ObjectName,
+        role: &Ident,
+        drop_grants: bool,
+    ) -> Result<()> {
         let reference = self.full_name(name)?;
         let id = self
             .task_id(&reference, TaskKind::Pipe)
@@ -308,7 +326,8 @@ impl LakeSpaceSession {
             .as_ref()
             .and_then(|p| p.owners())
             .ok_or_else(|| unsupported("GRANT OWNERSHIP without the policy store"))?;
-        owners.transfer(&pipe, &role, &actor).await?;
+        owners.transfer(&pipe, &role, &actor, drop_grants).await?;
+        self.reload_grants(drop_grants).await;
         let hook = self
             .table_ddl
             .clone()

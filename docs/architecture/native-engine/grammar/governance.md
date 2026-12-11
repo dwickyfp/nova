@@ -83,6 +83,26 @@ show_effective_access ::= SHOW EFFECTIVE ACCESS TO ROLE role_name ON TABLE objec
 - `GRANT` and `REVOKE` change the policy store as the signed-in user and its
   active role; the store decides who may, and the next statement sees the
   change.
+- `GRANT ROLE r TO ROLE p` makes `p` inherit `r`'s privileges; `GRANT ROLE
+  r TO USER u` lets `u` use `r`. Only an administrator role
+  (`ACCOUNTADMIN`, `SECURITYADMIN`, `USER_ADMIN`, `SECURITY_ADMIN`) runs
+  them, as in the app's role administration. A grant that would make a role
+  inherit itself is `LAKESPACE_FEATURE_UNSUPPORTED`; an unknown role or user
+  is `LAKESPACE_OBJECT_NOT_FOUND`. The roles around `ACCOUNTADMIN` never
+  change in SQL (`GRANT ROLE accountadmin TO ROLE ...`, `GRANT ROLE ... TO
+  ROLE accountadmin` and their revokes), and `ACCOUNTADMIN` is never
+  revoked from a user: `LAKESPACE_PERMISSION_DENIED`, `protected role`.
+  Only `ACCOUNTADMIN` grants `ACCOUNTADMIN` to a user or changes the roles
+  of a user who holds it. Revoking a user's default role is
+  `LAKESPACE_DEPENDENT_OBJECTS`. Granting what is already granted, or
+  revoking what is not, changes nothing ([POLICY_STORE.md](../POLICY_STORE.md),
+  0136).
+- `GRANT OWNERSHIP` keeps the object's current grants unless `DROP CURRENT
+  GRANTS` is written, which removes every privilege granted on that object
+  in the same store transaction as the transfer. Grants recorded by name
+  (`ALL ... IN`, `FUTURE ... IN`) are not on the object and stay. A database
+  or account connection is not transferred yet
+  (`LAKESPACE_FEATURE_UNSUPPORTED`).
 - There is no `USE SECONDARY ROLES`; privileges never combine across roles in
   one statement.
 - An object's owner (the role holding `OWNERSHIP` on it, granted or recorded

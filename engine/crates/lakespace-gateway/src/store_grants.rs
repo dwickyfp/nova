@@ -45,7 +45,7 @@ use lakespace_policy::{Governance, LakeSpacePolicy, Object, ScopedKind, TableNam
 use lakespace_sql::error::{ErrorCode, LakeSpaceError, Result};
 use lakespace_sql::plan::policy::{
     Actor, GrantLookup, GrantOn, GrantRow, Inspection, PolicyChange, Privilege, PrivilegeChange,
-    Securable, TablePolicy,
+    RoleChange, Securable, TablePolicy,
 };
 
 use crate::assertion::{Kind, PrincipalRecord, PrincipalStore};
@@ -455,12 +455,25 @@ pub trait PrivilegeWriter: Send + Sync {
             "row access and masking policies need the policy store",
         ))
     }
+
+    /// `GRANT ROLE` or `REVOKE ROLE` as the signed-in user (0136).
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        let _ = (change, actor);
+        Err(LakeSpaceError::new(
+            ErrorCode::FeatureUnsupported,
+            "GRANT ROLE and REVOKE ROLE need the policy store",
+        ))
+    }
 }
 
 #[async_trait]
 impl PrivilegeWriter for PgPrivileges {
     async fn change_policy(&self, change: &PolicyChange, actor: &Actor) -> Result<()> {
         PgPrivileges::change_policy(self, change, actor).await
+    }
+
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        PgPrivileges::change_role(self, change, actor).await
     }
 
     async fn change(
@@ -837,6 +850,34 @@ impl GrantLookup for StoreGrants {
             Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
         }
         Ok(())
+    }
+
+    /// Records a role grant or revoke as `actor`, then reads the store
+    /// again, so the next statement sees the grantee's privileges (the
+    /// hierarchy) and roles (a user's activation).
+    async fn change_role(&self, change: &RoleChange, actor: &Actor) -> Result<()> {
+        let writer = self.writer.as_ref().ok_or_else(|| {
+            LakeSpaceError::new(
+                ErrorCode::FeatureUnsupported,
+                "GRANT ROLE and REVOKE ROLE need the policy store",
+            )
+        })?;
+        writer.change_role(change, actor).await?;
+        self.reload().await;
+        Ok(())
+    }
+
+    /// Reads the store again after a change made through another of its
+    /// clients (`DROP CURRENT GRANTS` through the ownership store). A failed
+    /// read leaves the snapshot to the next refresh.
+    async fn reload(&self) {
+        let Some(writer) = self.writer.as_ref() else {
+            return;
+        };
+        match writer.read().await {
+            Ok(read) => self.load(read).await,
+            Err(e) => log::warn!("policy store grants not read after a change: {}", e.message),
+        }
     }
 
     /// Records a policy `change` as `actor`, then reads the store again so

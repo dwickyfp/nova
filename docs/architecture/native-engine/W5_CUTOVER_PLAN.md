@@ -84,11 +84,19 @@ of W5.
 | R19 | No StarRocks administration in the app | Lane B (B1, Explorer, catalog sync, task orchestration), Lane C (users and sign-in), Lane A (monitoring, functions, streams, vector search on pgvector) | `LakeSpaceEngine.admin()` serves only engine lifecycle; every other read uses a gateway service-principal session or PostgreSQL. `StarRocksAdmin`, the asyncmy system pool and the `STARROCKS_*` settings are deleted once the last area moves | Decided 2026-12-07 by the coordinator: B1 first, then one PR per area, each verified by the CI gateway end-to-end job. Sign-in uses only the PG user store; the cluster panel is replaced by gateway and service health; routine load is removed (pipes replace it); the `LAKESPACE_SYSTEM` vector backend moves to pgvector in the metadata database. B1 removes the StarRocks migration connector (API, `ingestion` worker role, Console page and user doc); the `lakespace_meta_ingestion` login, the `ingestion` queue name and the `config_migration_*` tables stay in the applied metadata migrations  until a later metadata migration drops them. Owner rule (7 December 2026): LakeSpace sends no query to StarRocks except through the external StarRocks catalog connector (**Add catalog**). `backend/tests/unit/test_no_starrocks_access.py` enforces it from B1: outside the connector, no MySQL driver import, StarRocks administration, `STARROCKS_*` setting, non-lifecycle `current_engine().admin()` or system pool, and no MySQL client crate in the engine. Its `TRANSITIONAL` list named each remaining file and its lane and could only shrink. B2 (10 December 2026) emptied and removed it: `StarRocksAdmin`, the asyncmy system pool, `metadata_read_coverage`'s StarRocks owner and the `STARROCKS_*` settings are deleted, and `LakeSpaceEngine.admin()` refuses every purpose but `engine_lifecycle`. The guard's only exceptions are the connector and `MYSQL_PROXY_CLIENTS`, tests of LakeSpace's own MySQL listener |
 | Session self-revocation | Authenticated gateway control call for the LakeSpace Profile page (frame 62b) | Gateway and Profile owners, after the current R11 PRs | As the signed-in principal, end all other MySQL proxy (4406) and Flight SQL sessions for that principal, cancel their in-flight queries, preserve the calling session and audit the action. Verify other principals’ sessions remain usable. | Planned. Profile can currently end Console sessions. After W5 it will also call the gateway. |
 
-At W5, enable `DROP CURRENT GRANTS` on ownership transfer once the live
-gateway reads the privilege store and removal of the previous grants can
-commit with the transfer. Enable database and account-connection ownership
-transfer once these targets have stable catalog identities and their readers
-honor the transferred ownership. Until then both operations fail explicitly.
+`DROP CURRENT GRANTS` on ownership transfer is enabled (12 December 2026,
+metadata 0136): the store removes the object's grants in the transfer's
+transaction and the gateway reads the store again before the next statement
+(NSQL-GOV-005, [POLICY_STORE.md](POLICY_STORE.md)). Enable database and
+account-connection ownership transfer once these targets have stable catalog
+identities and their readers honor the transferred ownership. Until then it
+fails explicitly.
+
+Open: a `REVOKE ROLE ... FROM USER` run in SQL (NSQL-GOV-004, 0136) does not
+fence the user's open web sessions, because the gateway cannot reach the
+app's session store. Gateway data access follows the store at the next read;
+the web session's cached roles do not until sign-in or expiry
+([POLICY_STORE.md](POLICY_STORE.md#roles-granted-in-sql-0136)).
 
 
 R1–R13, R16 and R17 are independent and run in parallel across lanes. R15 is

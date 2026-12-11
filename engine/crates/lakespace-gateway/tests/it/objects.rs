@@ -203,7 +203,7 @@ async fn ownership_requires_the_exact_live_kind_and_repairs_a_stale_catalog_owne
         };
         for kind in [ObjectKind::Table, ObjectKind::Stream] {
             let e = owners
-                .transfer_catalog_object(kind, &target, "analyst", &actor)
+                .transfer_catalog_object(kind, &target, "analyst", &actor, false)
                 .await
                 .unwrap_err();
             assert_eq!(e.code, ErrorCode::ObjectNotFound);

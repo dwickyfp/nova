@@ -740,17 +740,7 @@ here:
 
 - NSQL-VAL-007 (`frontend`, `A-W4`): the `AT`/`BEFORE` and `SAMPLE` halves
   are checked on the plan; the `CHANGES` half waits for streams.
-- NSQL-GOV-004 (`pending`, `C-W5`): `GRANT ROLE` and `REVOKE ROLE` are not
-  session statements yet. Roles are granted through the app's policy store
-  API (metadata 0068 and the user store); the gateway's
-  `lakespace_meta_engine` login has no grant on those functions, so the
-  statement needs a metadata migration first.
-- NSQL-GOV-005 (`pending`, `C-W5`): `GRANT OWNERSHIP` with `KEEP CURRENT
-  GRANTS` (the default) moves the owner in the policy store and keeps the
-  grants; `DROP CURRENT GRANTS` is refused
-  (`LAKESPACE_FEATURE_UNSUPPORTED`) until the store can remove the grants in
-  the transfer's transaction (W5_CUTOVER_PLAN.md).
-- The other grant and policy cases (NSQL-GOV-001..003, NSQL-POL-001..003,
+- The grant and policy cases (NSQL-GOV-001..005, NSQL-POL-001..003,
   -007..010) pass in lakespace-gateway's `tests/it/policy_store.rs`, which
   needs PostgreSQL 17 (`engine/scripts/policy-store-pg17.py`, CI's "Engine
   policy store (PostgreSQL 17)" job).
