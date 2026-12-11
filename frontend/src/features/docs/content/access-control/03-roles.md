@@ -150,11 +150,11 @@ roles on this page the same way, with these differences:
   worksheet, and a change runs as you, under your active role.
 - **Add privilege** offers LakeSpace's own objects. Choose an **Object type**:
   **Table**, **View**, **Dynamic table**, **Stream**, **Stage**, **Task**,
-  **Pipe**, **Schema** or **Database**. Then choose the **Database**, the
+  **Pipe**, **Model**, **Schema** or **Database**. Then choose the **Database**, the
   **Schema** and the object, and the **Privileges** that kind has. A table or
   view is picked from a list; for other objects, type the name. **Runs** shows
   each `GRANT` the form will run, one for each privilege.
-- For tables, views, streams, stages, tasks and pipes, **Applies to** also
+- For tables, views, streams, stages, tasks, pipes and models, **Applies to** also
   offers **All** and **Future** objects of that kind. Choose a schema, or
   **Every schema in the database**. All and Future both cover every object of
   that kind there, including ones created later. A scope only gives the
@@ -164,9 +164,13 @@ roles on this page the same way, with these differences:
 - In the **Privileges** list, **Object** is the database, schema and name
   (`sales.public.orders`), with `.*` for an All or Future scope, and **Kind**
   says which, such as **All tables** or **Future stages**.
-- A privilege on a model, on one model or through an `ALL` or `FUTURE`
-  scope, is saved and listed but gives no access yet. Only the user who
-  created a model can use it.
+- A model takes one privilege, **USAGE**: members can see the model and
+  predict with it, but only the person who trained it can change or delete
+  it. For one model, the **Schema** is optional (**Any schema**), and you
+  type the model's name, or its ID when two people have a model with that
+  name in the database. See [ML Models](/docs/ai-ml/ml-models#share-a-model-with-a-role).
+  A privilege on one model is not a `GRANT` you can run in a worksheet;
+  give it here.
 - An administrator role can change any privilege. The owner of an object, or
   a role that holds a privilege with grant option, can grant that privilege
   on that one object. Only an administrator role can change privileges on the

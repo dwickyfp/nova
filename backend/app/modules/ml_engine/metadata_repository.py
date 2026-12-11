@@ -46,6 +46,22 @@ _PUBLISHED = ("training_rows", "metrics", "artifact_uri", "artifact_sha256", "ar
               "task", "framework", "framework_version", "algorithm", "feature_schema",
               "training_duration_ms")
 ABORT_REASON = "artifact registration did not complete"
+#: A model with its current version's summary, as the model list shows it.
+_MODEL_LISTING = (
+    "SELECT m.*,v.version AS latest_version,v.status AS latest_status,"
+    "v.metrics AS latest_metrics,v.training_rows,v.algorithm AS algorithm, "
+    "(SELECT previous.metrics FROM lakespace_meta.ml_model_versions previous "
+    "WHERE previous.model_id=m.model_id AND previous.version<v.version "
+    "AND previous.status IN ('READY','ARCHIVED') ORDER BY previous.version DESC LIMIT 1) "
+    "AS previous_metrics, "
+    "(SELECT completed.training_duration_ms FROM lakespace_meta.ml_model_versions "
+    "completed "
+    "WHERE completed.model_id=m.model_id AND completed.status='READY' "
+    "ORDER BY completed.ready_at DESC NULLS LAST,completed.version DESC LIMIT 1) "
+    "AS latest_training_duration_ms "
+    "FROM lakespace_meta.ml_models m LEFT JOIN lakespace_meta.ml_model_versions v "
+    "ON m.model_id=v.model_id AND v.version=m.current_version "
+)
 
 
 def _generation(value: int) -> int:
@@ -446,23 +462,84 @@ class MLMetadataRepository:
         await self._bound()
         scoped = database_name is not None
         return await self._all(
-            "SELECT m.*,v.version AS latest_version,v.status AS latest_status,"
-            "v.metrics AS latest_metrics,v.training_rows,v.algorithm AS algorithm, "
-            "(SELECT previous.metrics FROM lakespace_meta.ml_model_versions previous "
-            "WHERE previous.model_id=m.model_id AND previous.version<v.version "
-            "AND previous.status IN ('READY','ARCHIVED') ORDER BY previous.version DESC LIMIT 1) "
-            "AS previous_metrics, "
-            "(SELECT completed.training_duration_ms FROM lakespace_meta.ml_model_versions "
-            "completed "
-            "WHERE completed.model_id=m.model_id AND completed.status='READY' "
-            "ORDER BY completed.ready_at DESC NULLS LAST,completed.version DESC LIMIT 1) "
-            "AS latest_training_duration_ms "
-            "FROM lakespace_meta.ml_models m LEFT JOIN lakespace_meta.ml_model_versions v "
-            "ON m.model_id=v.model_id AND v.version=m.current_version "
-            "WHERE m.created_by=%s AND m.tenant_name=%s "
+            _MODEL_LISTING
+            + "WHERE m.created_by=%s AND m.tenant_name=%s "
             + ("AND coalesce(m.database_name,'')=coalesce(%s,'') " if scoped else "")
             + "ORDER BY m.updated_at DESC,m.model_id",
             (owner_name, tenant, database_name) if scoped else (owner_name, tenant),
+        )
+
+    async def list_candidate_models(
+        self, *, owner_name: str, model_ids: list[str], databases: list[str],
+        everything: bool, database_name: str | None = None, tenant: str = "default",
+    ) -> list[dict[str, Any]]:
+        """The tenant's models that the caller may see: their own, the ones
+        named in ``model_ids``, the ones in ``databases``, or, with
+        ``everything``, all of them. The caller filters the result again by
+        the policy store's rules (``model_access``); this only narrows it."""
+        await self._bound()
+        scoped = database_name is not None
+        return await self._all(
+            _MODEL_LISTING
+            + "WHERE m.tenant_name=%s AND (%s OR m.created_by=%s OR m.model_id=ANY(%s) "
+            "OR m.database_name=ANY(%s)) "
+            + ("AND coalesce(m.database_name,'')=coalesce(%s,'') " if scoped else "")
+            + "ORDER BY m.updated_at DESC,m.model_id",
+            (tenant, everything, owner_name, model_ids, databases, database_name) if scoped
+            else (tenant, everything, owner_name, model_ids, databases),
+        )
+
+    async def model_row(self, model_id: str, *, tenant: str = "default") -> dict[str, Any] | None:
+        """One model's identity and scope, whoever owns it; access is the caller's check."""
+        await self._bound()
+        return await self._one(
+            "SELECT model_id,model_name,created_by,database_name,schema_name,tenant_name,"
+            "metadata_revision FROM lakespace_meta.ml_models WHERE model_id=%s AND tenant_name=%s",
+            (model_id, tenant),
+        )
+
+    async def models_matching(
+        self, reference: str, *, database: str | None, schema: str | None,
+    ) -> list[dict[str, Any]]:
+        """Models whose ID is ``reference``, else those named ``reference`` in
+        ``database`` (and ``schema`` when given), of any owner or tenant: the
+        targets an administrator may name in a model grant."""
+        await self._bound()
+        rows = await self._all(
+            "SELECT model_id,model_name,created_by,database_name,schema_name,tenant_name "
+            "FROM lakespace_meta.ml_models WHERE model_id=%s OR (model_name=%s "
+            "AND coalesce(database_name,'')=coalesce(%s,'') "
+            "AND (%s::text IS NULL OR schema_name=%s)) ORDER BY model_id",
+            (reference, reference, database, schema, schema),
+        )
+        exact = [row for row in rows if row["model_id"] == reference]
+        return exact or rows
+
+    async def models_by_id(self, model_ids: list[str]) -> list[dict[str, Any]]:
+        """The models with these IDs, of any owner or tenant, to name grants."""
+        await self._bound()
+        if not model_ids:
+            return []
+        return await self._all(
+            "SELECT model_id,model_name,created_by,database_name,schema_name,tenant_name "
+            "FROM lakespace_meta.ml_models WHERE model_id=ANY(%s) ORDER BY model_id",
+            (model_ids,),
+        )
+
+    async def shared_version(
+        self, model_id: str, version: int, *, database_name: str | None, tenant: str = "default",
+    ) -> dict[str, Any] | None:
+        """A READY version of a model in the database, whoever owns it, with
+        the model's owner and scope; access is the caller's check."""
+        await self._bound()
+        return await self._one(
+            "SELECT v.*,m.model_name,m.model_type,m.tenant_name,m.created_by AS model_owner,"
+            "m.database_name,m.schema_name "
+            "FROM lakespace_meta.ml_model_versions v JOIN lakespace_meta.ml_models m "
+            "ON m.model_id=v.model_id WHERE v.model_id=%s AND v.version=%s "
+            "AND coalesce(m.database_name,'')=coalesce(%s,'') "
+            "AND m.tenant_name=%s AND v.status='READY'",
+            (model_id, version, database_name, tenant),
         )
 
     async def list_versions(self, model_id: str) -> list[dict[str, Any]]:
@@ -545,6 +622,7 @@ class MLMetadataRepository:
         await self._bound()
         return await self._one(
             "SELECT a.model_id,a.version,m.model_name,m.model_type,m.tenant_name,"
+            "m.created_by AS model_owner,m.database_name,m.schema_name,"
             "v.artifact_uri,v.artifact_sha256,v.artifact_size,v.model_binary "
             "FROM lakespace_meta.ml_model_aliases a "
             "JOIN lakespace_meta.ml_models m ON m.model_id=a.model_id "

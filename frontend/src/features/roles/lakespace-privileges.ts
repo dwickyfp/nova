@@ -13,6 +13,7 @@ export const KINDS = [
   { label: 'Stage', scope: 'STAGE', plural: 'stages' },
   { label: 'Task', scope: 'TASK', plural: 'tasks' },
   { label: 'Pipe', scope: 'PIPE', plural: 'pipes' },
+  { label: 'Model', scope: 'MODEL', plural: 'models' },
   { label: 'Schema', scope: 'DATABASE', plural: 'schemas' },
   { label: 'Database', scope: 'CATALOG', plural: 'databases' },
 ] as const
@@ -27,13 +28,14 @@ export const PRIVILEGES: Record<Kind['scope'], readonly string[]> = {
   STAGE: ['READ', 'WRITE', 'USAGE'],
   TASK: ['OPERATE', 'MONITOR'],
   PIPE: ['OPERATE', 'MONITOR'],
+  MODEL: ['USAGE'],
   DATABASE: ['USAGE', 'MONITOR', 'CREATE TABLE', 'CREATE VIEW', 'CREATE DYNAMIC TABLE', 'CREATE STREAM',
     'CREATE STAGE', 'CREATE TASK', 'CREATE PIPE', 'CREATE FUNCTION'],
   CATALOG: ['USAGE', 'MONITOR', 'CREATE SCHEMA'],
 }
 
-/** Kinds a grant can cover all or all future objects of (models are deferred and grant nothing). */
-export const SCOPED = new Set<string>(['TABLE', 'VIEW', 'STREAM', 'STAGE', 'TASK', 'PIPE'])
+/** Kinds a grant can cover all or all future objects of. */
+export const SCOPED = new Set<string>(['TABLE', 'VIEW', 'STREAM', 'STAGE', 'TASK', 'PIPE', 'MODEL'])
 export type Reach = 'one' | 'ALL' | 'FUTURE'
 /** Radix Select needs a value for "no schema": the whole database. */
 export const WHOLE_DATABASE = '*'
@@ -65,6 +67,9 @@ export function grantStatement(role: string, grant: LakeSpaceGrant): string {
     const [which, ...kind] = scope.split(' ')
     const within = database ? `SCHEMA ${ident(catalog)}.${ident(database)}` : `DATABASE ${ident(catalog)}`
     target = `${which} ${kind.join(' ')}S IN ${within}`
+  } else if (scope === 'MODEL') {
+    // A model may have no schema; it is named by what it has.
+    target = `MODEL ${[catalog, database, name].filter(Boolean).map((part) => ident(part as string)).join('.')}`
   } else target = `${scope} ${ident(catalog)}.${ident(database ?? '')}.${ident(name ?? '')}`
   const option = grant.with_grant_option ? ' WITH GRANT OPTION' : ''
   return `GRANT ${grant.privilege} ON ${target} TO ROLE ${ident(role.toLowerCase())}${option};`

@@ -16,9 +16,15 @@ How: the caller is the gateway, checked like every internal endpoint (a
 loopback or trusted peer, and the internal token in
 ``X-LakeSpace-Internal-Token``). ``model`` names a model the user owns in the
 database, used at its current version, or else one of the user's aliases
-there. A model or alias that does not exist is ``404``; rows the model cannot
-score, a forecast model given to ``PREDICT`` or a series the model does not
-know is ``400``; a forecast past the inline budget is ``429``. Refusals use
+there, or else the one model of that name in the database that another
+person shares with the caller's active role (``USAGE`` in the policy store,
+``model_access``; several such models are refused, and an alias names one).
+An alias may also point at a shared model. Access is checked at each call
+with the caller bound as the metadata actor: without it the call is
+``404`` (a model the role cannot see) or ``403`` (one it can see), and an
+unreadable store is ``503``. A model or alias that does not exist is
+``404``; rows the model cannot score, a forecast model given to ``PREDICT``
+or a series the model does not know is ``400``; a forecast past the inline budget is ``429``. Refusals use
 the form ``{"error": {"type": "lakespace_ml_function_error", "message": ...}}``
 with a fixed message that never quotes a row. Every request, answered or
 refused, is an audit event under the caller (``ML_FUNCTION``) with the model,
@@ -40,7 +46,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.common.audit import write_audit_log
-from app.modules.access_control.security_context import SecurityContext
+from app.core.metadata_actor import acting_as
+from app.modules.access_control.model_access import ModelAccessDenied, ModelAccessUnavailable
+from app.modules.access_control.security_context import SecurityContext, SecurityContextError
 from app.modules.llm_functions.engine_api import require_gateway_caller
 
 logger = logging.getLogger(__name__)
@@ -104,6 +112,30 @@ async def _version(call: Caller) -> tuple[str, int] | None:
     return None
 
 
+async def _shared(call: Caller) -> tuple[str, int] | None:
+    """The current version of the one model named ``call.model`` in the
+    database that another person shares with the caller's active role
+    (``USAGE`` in the policy store), when the caller has no model or alias of
+    that name. Several such models are refused: an alias names one."""
+    from app.modules.ml_engine.service import ml_engine_service
+
+    named = [
+        model for model in await ml_engine_service.list_visible_models(
+            actor=SecurityContext(call.user, call.role), database_name=call.database,
+        )
+        if model.get("model_name") == call.model and model.get("access") == "usage"
+    ]
+    if not named:
+        return None
+    if len(named) > 1:
+        raise Refused(404, f"Several models named {call.model} are shared with the active "
+                           f"role in {call.database}; use an alias")
+    version = named[0].get("current_version") or named[0].get("latest_version")
+    if version is None:
+        raise Refused(404, f"Model {call.model} has no trained version")
+    return str(named[0]["model_id"]), int(version)
+
+
 def _plain(value: Any) -> Any:
     """A JSON value: numpy scalars as Python values, NaN as null, times as ISO."""
     if hasattr(value, "item") and not isinstance(value, (list, dict, str, bytes)):
@@ -146,6 +178,10 @@ def _scoring_refusal(exc: Exception) -> Refused:
 
     if isinstance(exc, Refused):
         return exc
+    if isinstance(exc, ModelAccessDenied):
+        return Refused(exc.status_code, str(exc))
+    if isinstance(exc, ModelAccessUnavailable):
+        return Refused(503, str(exc))
     if isinstance(exc, InvalidMLSpec):
         message = str(exc)
         if "Forecast models" in message:
@@ -160,9 +196,28 @@ def _scoring_refusal(exc: Exception) -> Refused:
     raise exc
 
 
+def _caller(call: Caller) -> SecurityContext:
+    """The statement's user and active role, as the metadata actor of the call."""
+    try:
+        return SecurityContext(call.user, call.role)
+    except SecurityContextError:
+        raise Refused(403, "An active role is required") from None
+
+
 @router.post("/functions/forecast", dependencies=[Depends(require_gateway_caller)])
 async def forecast(call: ForecastCall) -> JSONResponse:
     """The next ``horizon`` periods of the caller's forecast model."""
+    try:
+        actor = _caller(call)
+    except Refused as exc:
+        await _audit("FORECAST", call, rows=0, status="ERROR", error=exc.message,
+                     started=time.monotonic())
+        return _refusal(exc)
+    with acting_as(actor):
+        return await _forecast(call)
+
+
+async def _forecast(call: ForecastCall) -> JSONResponse:
     from app.modules.ml_engine.service import ml_engine_service
 
     started = time.monotonic()
@@ -181,11 +236,17 @@ async def forecast(call: ForecastCall) -> JSONResponse:
                         database_name=call.database, level=call.level, series=call.series,
                     )
                 except ValueError as exc:
-                    if "was not found" in str(exc):
+                    if "was not found" not in str(exc):
+                        raise
+                    shared = await _shared(call)
+                    if shared is None:
                         raise Refused(
                             404, f"No model or alias {call.model} in {call.database}",
                         ) from exc
-                    raise
+                    result = await ml_engine_service.forecast_version(
+                        shared[0], shared[1], call.horizon, owner_name=call.user,
+                        database_name=call.database, level=call.level, series=call.series,
+                    )
         except Exception as exc:
             raise _scoring_refusal(exc) from exc
     except Refused as exc:
@@ -205,6 +266,17 @@ async def forecast(call: ForecastCall) -> JSONResponse:
 @router.post("/functions/predict", dependencies=[Depends(require_gateway_caller)])
 async def predict(call: PredictCall) -> JSONResponse:
     """The caller's model's prediction for each row, in order."""
+    try:
+        actor = _caller(call)
+    except Refused as exc:
+        await _audit("PREDICT", call, rows=len(call.rows), status="ERROR", error=exc.message,
+                     started=time.monotonic())
+        return _refusal(exc)
+    with acting_as(actor):
+        return await _predict(call)
+
+
+async def _predict(call: PredictCall) -> JSONResponse:
     from app.modules.ml_engine.service import ml_engine_service
 
     started = time.monotonic()
@@ -228,11 +300,17 @@ async def predict(call: PredictCall) -> JSONResponse:
                             database_name=call.database,
                         )
                     except ValueError as exc:
-                        if "was not found" in str(exc):
+                        if "was not found" not in str(exc):
+                            raise
+                        shared = await _shared(call)
+                        if shared is None:
                             raise Refused(
                                 404, f"No model or alias {call.model} in {call.database}",
                             ) from exc
-                        raise
+                        _, predictions, _ = await runtime.predict_version(
+                            shared[0], shared[1], table, owner_name=call.user,
+                            database_name=call.database,
+                        )
             except Exception as exc:
                 raise _scoring_refusal(exc) from exc
             if len(predictions) != len(call.rows):

@@ -21,6 +21,12 @@ from app.core.config import settings
 from app.modules.llm_functions.engine_api import TOKEN_HEADER
 from app.modules.ml_engine import engine_api
 from app.modules.ml_engine.service import ml_engine_service
+from app.modules.access_control.model_access import (
+    NO_USAGE,
+    NOT_FOUND,
+    ModelAccessDenied,
+    ModelAccessUnavailable,
+)
 from app.modules.ml_engine.spec import InvalidMLSpec
 
 SERVICE_TOKEN = "internal-service-token-for-tests"
@@ -37,6 +43,8 @@ def client(monkeypatch):
     monkeypatch.setattr(ml_engine_service, "list_models", AsyncMock(return_value=[
         {"model_id": "m-1", "model_name": "demand", "current_version": 3},
     ]))
+    # Models other people share with the caller's role: none unless a test says.
+    monkeypatch.setattr(ml_engine_service, "list_visible_models", AsyncMock(return_value=[]))
     app = FastAPI()
     app.include_router(engine_api.router, prefix="/api/v1/internal/ml")
     return TestClient(app)
@@ -109,3 +117,63 @@ def test_only_the_gateway_is_answered(client) -> None:
     assert _post(client, "forecast", body, token="wrong").status_code == 401
     assert _post(client, "forecast", {**body, "horizon": 0}).status_code == 422
     assert _post(client, "forecast", {**body, "extra": 1}).status_code == 422
+
+
+# ── Models shared with the caller's role (decision B) ──
+
+SHARED = {"model_id": "m-9", "model_name": "churn", "current_version": 2, "access": "usage"}
+
+
+def test_a_name_neither_owned_nor_aliased_reaches_one_shared_model(client, monkeypatch) -> None:
+    monkeypatch.setattr(ml_engine_service.runtime, "predict_alias", AsyncMock(
+        side_effect=ValueError("Model alias 'churn' was not found in this scope")))
+    visible = AsyncMock(return_value=[
+        SHARED,
+        # Seen only as an administrator, or under another name: not a target.
+        {**SHARED, "model_id": "m-8", "access": "administrator"},
+        {**SHARED, "model_id": "m-7", "model_name": "other"},
+    ])
+    monkeypatch.setattr(ml_engine_service, "list_visible_models", visible)
+    actors = []
+
+    async def predict_version(model_id, version, table, **kwargs):
+        from app.core.metadata_actor import current_actor
+
+        actors.append(current_actor())
+        return {}, [1] * table.num_rows, None
+
+    monkeypatch.setattr(ml_engine_service.runtime, "predict_version", predict_version)
+    response = _post(client, "predict", {**CALLER, "model": "churn", "rows": [{"a": 1}]})
+    assert response.status_code == 200 and response.json() == {"predictions": [1]}
+    assert visible.await_args.kwargs["database_name"] == "sales"
+    # The statement's user and role are the bound actor while the model is used.
+    assert [(a.principal, a.active_role) for a in actors] == [("ana", "ANALYST")]
+
+
+def test_several_shared_models_of_one_name_are_refused(client, monkeypatch) -> None:
+    monkeypatch.setattr(ml_engine_service, "forecast_alias", AsyncMock(
+        side_effect=ValueError("Model alias 'churn' was not found in this scope")))
+    monkeypatch.setattr(ml_engine_service, "list_visible_models", AsyncMock(
+        return_value=[SHARED, {**SHARED, "model_id": "m-10"}]))
+    forecast = AsyncMock()
+    monkeypatch.setattr(ml_engine_service, "forecast_version", forecast)
+    response = _post(client, "forecast", {**CALLER, "model": "churn", "horizon": 3})
+    assert response.status_code == 404
+    assert "use an alias" in response.json()["error"]["message"]
+    forecast.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("refusal", "status", "message"), [
+    (ModelAccessDenied(NOT_FOUND, visible=False), 404, NOT_FOUND),
+    (ModelAccessDenied(NO_USAGE, visible=True), 403, NO_USAGE),
+    (ModelAccessUnavailable(), 503, "Model access could not be checked; try again"),
+])
+def test_an_alias_to_a_model_the_role_may_not_use_is_refused(
+    client, monkeypatch, refusal, status, message,
+) -> None:
+    monkeypatch.setattr(ml_engine_service.runtime, "predict_alias",
+                        AsyncMock(side_effect=refusal))
+    response = _post(client, "predict", {**CALLER, "model": "scores", "rows": [{"a": 1}]})
+    assert response.status_code == status
+    assert response.json()["error"]["message"] == message
+    assert AUDIT.await_args.kwargs["status"] == "ERROR"

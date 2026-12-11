@@ -2,6 +2,8 @@ import type { StatusTone } from '@/components/ui/status-badge'
 
 /** A model as `GET /ml/models` returns it. */
 export type ModelInfo = {
+  /** How the caller reaches the model: their own, USAGE granted to their role, or seen as ACCOUNTADMIN. */
+  access?: 'owner' | 'usage' | 'administrator'
   description?: string | null
   metadata_revision?: number | null
   training_version?: number | null

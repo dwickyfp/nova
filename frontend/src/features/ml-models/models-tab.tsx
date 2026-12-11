@@ -340,15 +340,18 @@ export function ModelsTab({
                           <Eye />
                           View versions
                         </DropdownMenuItem>
-                        <DropdownMenuItem disabled={!model.metadata_revision} onClick={() => {
-                          setEditing(model)
-                          setDescription(model.description ?? '')
-                        }}>Edit description</DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant='destructive' onClick={() => setDeleteDialog(model)}>
-                          <Trash2 />
-                          Delete model
-                        </DropdownMenuItem>
+                        {/* Only the owner changes or deletes a model; a shared one is used, not managed. */}
+                        {!model.access || model.access === 'owner' ? <>
+                          <DropdownMenuItem disabled={!model.metadata_revision} onClick={() => {
+                            setEditing(model)
+                            setDescription(model.description ?? '')
+                          }}>Edit description</DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant='destructive' onClick={() => setDeleteDialog(model)}>
+                            <Trash2 />
+                            Delete model
+                          </DropdownMenuItem>
+                        </> : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </>

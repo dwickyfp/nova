@@ -20,6 +20,9 @@ PrivilegeScope = Literal[
     "STAGE",
     "TASK",
     "PIPE",
+    # A model of the ML registry, by its database, schema and name or its ID
+    # (decision B: the ML API checks USAGE from the policy store).
+    "MODEL",
     "ALL TABLE",
     "ALL VIEW",
     "ALL STREAM",
@@ -268,6 +271,13 @@ class RolePrivilegeChange(BaseModel):
                 raise ValueError("catalog is required for CATALOG scope")
             if self.database or self.object_name:
                 raise ValueError("CATALOG scope cannot target database/object")
+            return self
+
+        if scope == "MODEL":
+            if mode != "specific":
+                raise ValueError("MODEL privileges only support selector_mode='specific'")
+            if not self.object_name:
+                raise ValueError("object_name, the model's name or ID, is required for MODEL")
             return self
 
         if scope.startswith(("ALL ", "FUTURE ")):

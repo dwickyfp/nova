@@ -33,6 +33,13 @@ Paths below are repository-relative; local Python commands run from `backend/`.
   gateway authorizes every change. Reads use `policy_store_roles()` for an
   administrator and `policy_store_session_roles()` for anyone else; an
   unreadable store fails closed.
+- ML models are not engine objects, so the gateway grants nothing with a
+  model grant. Every ML path that lists, reads, scores, changes or deletes
+  a model asks `model_access` (ownership by the trainer, else `USAGE` from
+  `policy_store_session_model_grants()`, metadata 0135); do not add a model
+  check elsewhere or bypass it with a direct registry read. An unreadable
+  store refuses (503) and refusals are audited
+  ([policy store](../../../../docs/architecture/native-engine/POLICY_STORE.md#model-grants-in-the-ml-api-0135)).
 - Never substitute root/system, agent-owner, or more privileged service
   credentials for the caller. Existing scheduled service work must use its
   explicitly authorized principal/role and revalidation contract. Control-plane,

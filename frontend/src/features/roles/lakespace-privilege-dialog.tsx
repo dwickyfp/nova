@@ -75,15 +75,17 @@ export function LakeSpacePrivilegeDialog({ role, open, onOpenChange, onDone }: {
   const scoped = SCOPED.has(kind.scope)
   const wholeDatabase = reach !== 'one' && schema === WHOLE_DATABASE
   const needsSchema = kind.scope !== 'CATALOG'
+  // One model may have no schema: it is found by name in the database, or by its ID.
+  const anySchema = kind.scope === 'MODEL' && reach === 'one'
   const needsName = reach === 'one' && kind.scope !== 'CATALOG' && kind.scope !== 'DATABASE'
-  const ready = Boolean(database) && (!needsSchema || Boolean(schema)) && (!needsName || Boolean(name.trim()))
+  const ready = Boolean(database) && (!needsSchema || anySchema || Boolean(schema)) && (!needsName || Boolean(name.trim()))
   const chosen = choices.filter((privilege) => privileges.includes(privilege))
   const grants: LakeSpaceGrant[] = ready ? chosen.map((privilege) => ({
     privilege,
     scope: reach === 'one' ? kind.scope : `${reach} ${kind.scope}`,
     selector_mode: 'specific',
     catalog: database,
-    database: kind.scope === 'CATALOG' || wholeDatabase ? null : schema,
+    database: kind.scope === 'CATALOG' || wholeDatabase || (anySchema && (!schema || schema === WHOLE_DATABASE)) ? null : schema,
     object_name: needsName ? name.trim() : null,
     with_grant_option: grantable,
   })) : []
@@ -158,6 +160,7 @@ export function LakeSpacePrivilegeDialog({ role, open, onOpenChange, onDone }: {
               <SelectTrigger className='w-full' aria-label='Schema'><SelectValue placeholder='Pick a schema' /></SelectTrigger>
               <SelectContent>
                 {reach !== 'one' ? <SelectItem value={WHOLE_DATABASE}>Every schema in the database</SelectItem> : null}
+                {anySchema ? <SelectItem value={WHOLE_DATABASE}>Any schema</SelectItem> : null}
                 {schemas.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
               </SelectContent>
             </Select>
@@ -172,7 +175,8 @@ export function LakeSpacePrivilegeDialog({ role, open, onOpenChange, onDone }: {
                 <SelectContent>{names.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
               </Select>
             ) : (
-              <Input id='lakespace-privilege-object' value={name} disabled={!schema} placeholder={`The ${label}'s name`}
+              <Input id='lakespace-privilege-object' value={name} disabled={anySchema ? !database : !schema}
+                placeholder={anySchema ? "The model's name or ID" : `The ${label}'s name`}
                 onChange={(event) => setName(event.target.value)} />
             )}
           </div> : null}

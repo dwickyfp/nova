@@ -17,7 +17,9 @@ import pyarrow as pa
 
 from app.common.metadata_actors import service_actor
 from app.core.config import settings
+from app.core.metadata_actor import current_actor
 from app.core.security import encrypt_password
+from app.modules.access_control import model_access
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.ml_engine.artifacts.serializer import serialize_bundle
 from app.modules.ml_engine.artifacts.store import ArtifactStore, ObjectArtifactStore
@@ -1500,6 +1502,21 @@ class MLEngineService:
         )
         return [self._deserialize_metadata(row) for row in rows]
 
+    async def list_visible_models(
+        self,
+        *,
+        actor: SecurityContext,
+        database_name: str | None = None,
+        tenant: str = "default",
+    ) -> list[dict[str, Any]]:
+        """The models the caller may see: their own, those their active role
+        has ``USAGE`` on in the policy store, and, for ``ACCOUNTADMIN``, all
+        of them (``model_access``). Each carries ``access``."""
+        rows = await self.repository.list_visible_models(
+            actor=actor, database_name=database_name, tenant=tenant
+        )
+        return [self._deserialize_metadata(row) for row in rows]
+
     async def get_model(
         self,
         model_id: str,
@@ -1509,10 +1526,19 @@ class MLEngineService:
         tenant: str = "default",
         actor: SecurityContext | None = None,
     ) -> dict[str, Any] | None:
+        """A model the caller may see, with its versions; ``None`` when there
+        is none in the scope. A model the caller may not see is refused
+        (``ModelAccessDenied``, answered as not found) and audited."""
+        del owner_name  # the caller is the actor; visibility is model_access's rule
+        actor = actor or current_actor()
+        row = await self.repository.model_row(model_id, tenant=tenant, actor=actor)
+        if row is None:
+            return None
+        await model_access.require("see", actor, row)
         models = [
             item
-            for item in await self.list_models(
-                owner_name=owner_name, database_name=database_name, tenant=tenant, actor=actor
+            for item in await self.list_visible_models(
+                actor=actor, database_name=database_name, tenant=tenant
             )
             if item["model_id"] == model_id
         ]
@@ -1532,7 +1558,12 @@ class MLEngineService:
         database_name: str | None = None,
         tenant: str = "default",
     ) -> dict[str, Any]:
-        """Delete the caller's model: artifacts first, then its metadata in one transaction."""
+        """Delete the caller's model: artifacts first, then its metadata in one transaction.
+        Only the owner deletes a model; anyone else is refused and audited."""
+        row = await self.repository.model_row(model_id, tenant=tenant, actor=actor)
+        if row is None:
+            raise ValueError("Model not found in this scope")
+        await model_access.require("manage", actor, row)
         detail = await self.get_model(
             model_id,
             owner_name=actor.principal,

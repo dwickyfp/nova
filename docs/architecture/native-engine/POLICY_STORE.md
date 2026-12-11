@@ -287,6 +287,71 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
 `test_metadata_lakespace_users_admin.py` on PG17, and
 `backend/tests/unit/test_users_lakespace_roles.py`.
 
+## Model grants in the ML API (0135)
+
+Decision B (docs/roadmap/DECISIONS_2026-12-11.md), built 2026-12-12. Models
+are trained, stored and scored by the app; the gateway has no model object,
+so it grants nothing with a model grant. The app's ML API checks them.
+
+- **What the store holds.** `USAGE` (or `ALL`) on one model is a grant on
+  object kind `model` keyed by the ML registry's model ID
+  (`lakespace_object_privileges`); `ALL` or `FUTURE MODELS IN DATABASE` or
+  `IN SCHEMA` is a grant by name (`lakespace_scope_privileges`). The latter
+  is written by the gateway's `GRANT`; the former by the users router's role
+  privileges (`LakeSpaceRoleAdmin`, scope `MODEL`), which names the model by
+  ID, or by name in its database (and schema) when one owner has that name
+  there, and calls `grant_object_privilege` / `revoke_object_privilege` in
+  the administrator's own metadata transaction. Those functions check the
+  administrator and audit the change. A model imported with an ID that is
+  not a UUID cannot be granted. The role's privilege list adds these grants
+  from `policy_store_privileges()`, named from the registry, because
+  `SHOW GRANTS TO ROLE` leaves out objects the engine catalog does not have.
+- **The read.** `policy_store_session_model_grants()` (0135) returns the
+  model `USAGE`/`ALL` grants that reach the caller's active role, directly
+  or through the hierarchy, with the store revision. Only the active role
+  counts, not other roles the person holds. Bound USER or SERVICE actors of
+  the web, query, proxy, agent and automation logins may call it, each bound
+  as its own service identity; other logins are refused (`42501`).
+  `LakeSpacePolicyRepository.session_model_grants()` reads it.
+- **The rule.** `app.modules.access_control.model_access` applies it; there
+  is no second policy engine. The owner is the person who trained the model
+  (`created_by`, the ML naming contract), under any active role, with no
+  store read. Use (detail, versions, predict, forecast, pointing one's own
+  alias at it) needs ownership or a grant above; names compare exactly. An
+  active `ACCOUNTADMIN` sees every model of its tenant so that it can grant
+  them, but needs `USAGE` to score with one, as the gateway gives it no
+  implicit table read. Changing the description and deleting need the
+  owner; the ML tables' row security refuses anyone else as well.
+- **Where it applies.** Every ML API path that lists, reads, scores,
+  changes or deletes a model: the model list (only visible models, each
+  with `access` `owner`, `usage` or `administrator`), detail, lineage,
+  description, delete, prediction and forecast by version, alias
+  resolution for prediction, batch prediction, materialization and
+  forecast, alias creation, and the gateway's `PREDICT` and `FORECAST`
+  callback (which binds the statement's user and role as the metadata
+  actor). The naming contract stays: a name in `PREDICT`/`FORECAST`
+  resolves the caller's own model, else the caller's alias, else the one
+  model of that name in the database shared with the active role by
+  `USAGE`; several shared models of one name are refused (404, "use an
+  alias"), and an alias may point at a shared model.
+- **Failure and audit.** An unreadable store, or an actor the store
+  refuses, grants nothing (503 `Model access could not be checked`). A
+  model the caller cannot see is answered as not found (404), one it can
+  see but not use or change is 403. Each refusal is an audit event
+  (`event_type` `ml`, action `MODEL_SEE`, `MODEL_USE` or `MODEL_MANAGE`,
+  status `DENIED`, the model ID and a reason), never a row or a feature.
+- **What the gateway still does not do.** It does not check model grants
+  (it logs and skips `ALL`/`FUTURE` models), it refuses `GRANT ... ON MODEL
+  <name>` for one model (`LAKESPACE_FEATURE_UNSUPPORTED`), and the ownership
+  reconciler does not retire grants of a deleted model, because models have
+  no owner row in this store. Model IDs are random, so a leftover grant never
+  reaches another model; the role's privilege list leaves it out.
+- **Tests.** `backend/tests/unit/test_ml_model_access.py` (the rule, the
+  refusals, the list, the API and scoring paths),
+  `backend/tests/unit/test_users_lakespace_privileges.py` (granting one
+  model) and `backend/tests/integration/test_metadata_policy_model_grants.py`
+  on PG17 (the hierarchy, the active role only, logins, a revoke, reversal).
+
 ## Why object IDs, and why no shared transaction
 
 - **Object IDs, not names.** An object that takes a dropped object's name
@@ -442,8 +507,9 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   database grant reaches every schema of it, with `USAGE` on each schema
   still needed; a scope never grants ownership, so `ALTER` and `DROP` still
   need the owner). `ALL` and `FUTURE` models, and grants on connections,
-  are left out (logged), so they grant nothing yet. Model grants are
-  deferred after W5 (W5_CUTOVER_PLAN.md, R2).
+  are left out (logged): the gateway grants nothing with them. Models are
+  not engine objects; the app's ML API applies model grants itself
+  ([Model grants in the ML API](#model-grants-in-the-ml-api-0135)).
 - **Role activation.** The same read takes `policy_store_user_roles()`
   (metadata 0077, schema version 77 or later): every user's direct role
   grants and whether the user is locked. A locked user is left out of the
@@ -675,8 +741,9 @@ roles.
   - The engine reads roles, the hierarchy and privileges from this store for
     DDL and users' roles for role activation, `SELECT` for reads, and row
     access and masking policies (above); with `policy_store` it is the only
-    source (above). Still open: model grants (deferred after W5), the
-    built-in service roles' migration (after #618) and the window grants
+    source (above). Model grants are applied by the app's ML API, not by
+    the gateway ([below](#model-grants-in-the-ml-api-0135)). Still open:
+    the built-in service roles' migration (after #618) and the window grants
     above.
   - Granting the task worker's role `IMPERSONATE` on each task owner: no
     caller writes these grants yet; an administrator calls

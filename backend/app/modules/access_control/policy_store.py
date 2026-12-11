@@ -152,6 +152,27 @@ class LakeSpacePolicyRepository:
             ),
         )
 
+    async def session_model_grants(self) -> Snapshot:
+        """The ``USAGE`` (or ``ALL``) grants on models that reach the caller's
+        active role, directly or through the hierarchy (0135): on one model
+        (scope ``object``, ``object_id`` the model ID) or on ALL or FUTURE
+        models in a database or schema. Any bound person or service actor of
+        the workloads that read models may call it."""
+        rows = await self._rows(
+            "SELECT * FROM lakespace_meta.policy_store_session_model_grants()")
+        return Snapshot(
+            revision=int(rows[0]["store_revision"]) if rows else 0,
+            grants=tuple(
+                StoreGrant(
+                    scope=row["scope"], privilege=row["privilege"],
+                    grantee_role=row["grantee_role"], grant_option=False,
+                    object_id=row["object_id"], object_kind="model",
+                    database=row["database_name"], schema=row["schema_name"],
+                )
+                for row in rows
+            ),
+        )
+
     async def impersonations(self) -> Snapshot:
         """Every ``IMPERSONATE`` grant, as (role, user)."""
         rows = await self._rows("SELECT * FROM lakespace_meta.policy_store_impersonations()")
