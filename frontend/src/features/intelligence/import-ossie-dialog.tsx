@@ -7,7 +7,6 @@ import { ApiError } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useAuthStore } from '@/stores/auth-store'
@@ -15,7 +14,6 @@ import { metadataApi } from '@/features/agents/metadata-api'
 import { IconTile } from './lake-kit'
 import { semanticViewsApi, type OssieImportResult, type OssieProblem } from './semantic-views-api'
 
-const SCHEMA = /^[A-Za-z_][A-Za-z0-9_]*$/
 /** The largest Ossie YAML the import reads, as the server does. */
 const MAX_BYTES = 1_000_000
 
@@ -47,7 +45,8 @@ function Problems({ label, items, tone }: { label: string; items: OssieProblem[]
 
 /**
  * Import Ossie YAML (Semantic Views list). The person uploads or pastes one
- * Apache Ossie semantic model, picks the database and schema, validates it and
+ * Apache Ossie semantic model, picks the database (`catalog.database`, the
+ * schema the view is created in), validates it and
  * then creates the view. Every check runs as the active role: the role needs
  * CREATE SEMANTIC VIEW on the schema and must be able to read each source
  * table. Problems are listed with their YAML path.
@@ -58,7 +57,6 @@ export function ImportOssieDialog({ open, onOpenChange }: { open: boolean; onOpe
   const role = useAuthStore((state) => state.auth.user?.activeRole) ?? 'your role'
   const file = useRef<HTMLInputElement>(null)
   const [database, setDatabase] = useState('')
-  const [schema, setSchema] = useState('public')
   const [yaml, setYaml] = useState('')
   const [fileName, setFileName] = useState('')
   const [result, setResult] = useState<OssieImportResult | null>(null)
@@ -70,15 +68,13 @@ export function ImportOssieDialog({ open, onOpenChange }: { open: boolean; onOpe
     queryFn: ({ signal }) => metadataApi.listDatabases(false, signal),
     enabled: open,
   })
-  const chosenDatabase = database || databases.data?.[0] || ''
-  const target = `${chosenDatabase}.${schema.trim()}`
+  const target = database || databases.data?.[0] || ''
   const key = `${target}\n${yaml}`
-  const schemaValid = SCHEMA.test(schema.trim())
-  const ready = Boolean(chosenDatabase) && schemaValid && yaml.trim() !== ''
+  const ready = Boolean(target) && yaml.trim() !== ''
   const current = result !== null && checked === key
 
   const reset = () => {
-    setDatabase(''); setSchema('public'); setYaml(''); setFileName(''); setResult(null); setChecked('')
+    setDatabase(''); setYaml(''); setFileName(''); setResult(null); setChecked('')
   }
   const close = (next: boolean) => {
     onOpenChange(next)
@@ -134,22 +130,20 @@ export function ImportOssieDialog({ open, onOpenChange }: { open: boolean; onOpe
           </div>
         </DialogHeader>
         <div className='-mx-5 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5'>
-          <div className='flex gap-2'>
-            <div className='flex min-w-0 flex-1 flex-col gap-1.5'>
-              <span id='ossie-import-database' className='type-caption text-ink-secondary'>Database</span>
-              <Select value={chosenDatabase} onValueChange={setDatabase}>
-                <SelectTrigger aria-labelledby='ossie-import-database' className='w-full'><SelectValue placeholder='Choose a database' /></SelectTrigger>
-                <SelectContent>
-                  {(databases.data ?? []).map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <label className='flex min-w-0 flex-1 flex-col gap-1.5'>
-              <span className='type-caption text-ink-secondary'>Schema</span>
-              <Input value={schema} aria-invalid={!schemaValid} onChange={(event) => setSchema(event.target.value)} />
-            </label>
+          <div className='flex min-w-0 flex-col gap-1.5'>
+            <span id='ossie-import-database' className='type-caption text-ink-secondary'>Database</span>
+            <Select value={target} onValueChange={setDatabase} disabled={databases.isPending || databases.isError}>
+              <SelectTrigger aria-labelledby='ossie-import-database' className='w-full'>
+                <SelectValue placeholder={databases.isPending ? 'Loading databases…' : 'Choose a database'} />
+              </SelectTrigger>
+              <SelectContent>
+                {(databases.data ?? []).map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {databases.isError ? <p role='alert' className='type-caption text-status-danger'>Databases could not be loaded with your current access.</p>
+              : databases.data?.length === 0 ? <p role='status' className='type-caption text-muted-foreground'>No databases are available with your current role.</p>
+                : null}
           </div>
-          {!schemaValid ? <p className='-mt-2 type-caption text-status-danger'>Use letters, digits and underscores, starting with a letter.</p> : null}
           <div className='flex flex-col gap-1.5'>
             <div className='flex items-center gap-2'>
               <label htmlFor='ossie-import-yaml' className='type-caption text-ink-secondary'>Ossie YAML</label>
@@ -166,7 +160,7 @@ export function ImportOssieDialog({ open, onOpenChange }: { open: boolean; onOpe
               onChange={(event) => { setYaml(event.target.value); setFileName('') }} />
           </div>
           <p className='type-caption text-muted-foreground'>
-            The view is created as {role}. It needs the CREATE SEMANTIC VIEW privilege on the schema and read access to each table.
+            The view is created as {role}. It needs the CREATE SEMANTIC VIEW privilege on {target || 'the database'} and read access to each table.
           </p>
           {current && result ? <>
             <div role='status' className={cn('flex items-center gap-2 rounded-lg px-3 py-2.5 type-body text-ink-secondary',

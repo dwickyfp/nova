@@ -16,7 +16,7 @@ vi.mock('@/lib/api-client', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/api-client')>(), api: mocks,
 }))
 vi.mock('@/features/agents/metadata-api', () => ({
-  metadataApi: { listDatabases: () => Promise.resolve(['tpcds', 'sales']) },
+  metadataApi: { listDatabases: () => Promise.resolve(['tpcds.public', 'tpcds.staging']) },
 }))
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...await importOriginal<typeof import('@tanstack/react-router')>(), useNavigate: () => mocks.navigate,
@@ -90,16 +90,21 @@ describe('ImportOssieDialog (Semantic Views list)', () => {
     expect(mocks.navigate).not.toHaveBeenCalled()
   })
 
-  it('asks for a new check after the YAML or the schema changes', async () => {
+  it('asks for a new check after the YAML or the database changes', async () => {
     mocks.post.mockResolvedValue(valid)
     show()
     await userEvent.fill(page.getByRole('textbox', { name: 'Ossie YAML' }), YAML)
     await userEvent.click(page.getByRole('button', { name: 'Validate' }))
     const create = page.getByRole('button', { name: 'Create', exact: true })
     await expect.element(create).toBeEnabled()
-    await userEvent.fill(page.getByRole('textbox', { name: 'Schema' }), 'staging')
+    await userEvent.click(page.getByRole('combobox', { name: 'Database' }))
+    await userEvent.click(page.getByRole('option', { name: 'tpcds.staging' }))
     await expect.element(create).toBeDisabled()
-    await userEvent.fill(page.getByRole('textbox', { name: 'Schema' }), '1bad')
+    await userEvent.click(page.getByRole('button', { name: 'Validate' }))
+    await vi.waitFor(() => expect(mocks.post).toHaveBeenLastCalledWith('/semantic-views/ossie/validate',
+      { schema_name: 'tpcds.staging', yaml: YAML }))
+    await expect.element(create).toBeEnabled()
+    await userEvent.fill(page.getByRole('textbox', { name: 'Ossie YAML' }), '')
     await expect.element(page.getByRole('button', { name: 'Validate' })).toBeDisabled()
   })
 

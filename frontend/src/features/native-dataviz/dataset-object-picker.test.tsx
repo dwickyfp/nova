@@ -13,8 +13,8 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
   status, headers: { 'Content-Type': 'application/json' },
 })
 const catalog = { catalogs: [
-  { name: 'default_catalog', databases: ['Sales', 'Other', 'LAKESPACE_SYSTEM', 'information_schema'] },
-  { name: 'external', databases: ['External records'] },
+  { name: 'lake', databases: ['sales', 'other', 'LAKESPACE_SYSTEM', 'information_schema'] },
+  { name: 'partner', databases: ['records'] },
 ] }
 
 async function mount() {
@@ -47,19 +47,21 @@ describe('native source catalog picker', () => {
     const screen = await mount()
     await expect.element(screen.getByRole('button', { name: 'Dataset database' })).toBeEnabled()
     await screen.getByRole('button', { name: 'Dataset database' }).click()
+    // Every catalog the role sees, as catalog.database, without system databases.
     expect(document.body.textContent).not.toContain('LAKESPACE_SYSTEM')
-    expect(document.body.textContent).not.toContain('External records')
-    await page.getByRole('button', { name: 'Sales', exact: true }).click()
+    expect(document.body.textContent).not.toContain('information_schema')
+    await expect.element(page.getByRole('button', { name: 'partner.records', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'lake.sales', exact: true }).click()
     await expect.element(screen.getByRole('button', { name: 'Dataset table or view' })).toBeEnabled()
     await screen.getByRole('button', { name: 'Dataset table or view' }).click()
     await page.getByRole('button', { name: 'Revenue', exact: true }).click()
     expect(selected).toHaveBeenLastCalledWith({ kind: 'view', catalog: 'default_catalog',
-      database: 'Sales', schema_name: 'default', object_name: 'Revenue' })
+      database: 'lake', schema_name: 'sales', object_name: 'Revenue' })
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      '/api/v1/explorer/catalogs', '/api/v1/explorer/databases/Sales',
+      '/api/v1/explorer/catalogs', '/api/v1/explorer/databases/sales?catalog=lake',
     ])
     await screen.getByRole('button', { name: 'Dataset database' }).click()
-    await page.getByRole('button', { name: 'Other', exact: true }).click()
+    await page.getByRole('button', { name: 'lake.other', exact: true }).click()
     expect(selected).toHaveBeenLastCalledWith(null)
     await expect.element(screen.getByRole('button', { name: 'Dataset table or view' }))
       .toHaveTextContent('Choose a table or view')
@@ -83,7 +85,7 @@ describe('native source catalog picker', () => {
     const screen = await mount()
     await expect.element(screen.getByRole('button', { name: 'Dataset database' })).toBeEnabled()
     await screen.getByRole('button', { name: 'Dataset database' }).click()
-    await page.getByRole('button', { name: 'Sales', exact: true }).click()
+    await page.getByRole('button', { name: 'lake.sales', exact: true }).click()
     await expect.poll(() => fetchMock.mock.calls.length).toBe(2)
     const signal = fetchMock.mock.calls[1][1].signal as AbortSignal
     useAuthStore.getState().auth.setUser({ username: 'alice', roles: ['VIEWER'], activeRole: 'VIEWER' })

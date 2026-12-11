@@ -67,12 +67,13 @@ export function SemanticBuilderPage() {
   const yaml = useMemo(() => draftToOssieYaml(draft), [draft])
 
   const create = useMutation({
-    mutationFn: () =>
-      semanticViewsApi.create({
-        name: draft.name.trim(),
-        database: draft.datasets[0]?.source.split('.').slice(-2)[0] ?? '',
-        definition: yaml,
-      }),
+    mutationFn: () => {
+      // The first dataset's source, `catalog.database.table`, places the view.
+      const [database = '', schema = ''] = draft.datasets[0]?.source.split('.') ?? []
+      return semanticViewsApi.create({
+        name: draft.name.trim(), database, schema_name: schema, definition: yaml,
+      })
+    },
     onSuccess: (view) => {
       toast.success(`"${view.name}" saved as a draft. Check it, then make it live.`)
       setSaveOpen(false)

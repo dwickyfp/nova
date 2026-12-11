@@ -405,6 +405,28 @@ findings. In particular:
   (16 s cold) and `ontology/lint` 1.7 s warm; one page reload did not recur.
 - Historical Agent runs with missing events remain preserved; their provenance
   is unresolved. Do not fabricate events or silently discard history.
+- Live recheck on prod-local, 10 December 2026 (main c19a6ef35) found six
+  defects. Lineage by name (#769) and CREATE VIEW ownership (#770) have
+  their own pull requests. One combined change fixes the rest:
+  - The database pickers list `catalog.database` from every catalog.
+  - A worksheet `CALL` creates a semantic view through migration 0131's
+    function; the query login stays SELECT-only. The gateway alone decides
+    CREATE SEMANTIC VIEW. The PR's first version also checked schema grants
+    in the store, which refused every role but ACCOUNTADMIN (schema grants
+    are keyed by engine object ID), and the Intelligence write guard refused
+    the function's own writes. CI showed both; the PR now drops the store
+    check and lets the guard admit the function's writes.
+  - Internal databases' stages take the template's stage vendor, and the
+    storage user's policy covers `databases/*/_stages/`.
+  - `REMOVE @s/file` removes that file.
+  - The stage Files tab shows the server's reason.
+  - The stage header refreshes after an upload.
+  - Top queries match the full name.
+  - Ossie validation names a missing schema.
+
+  Local checks were unit tests, ruff, mypy and frontend tests. Engine
+  builds and the PG17 suite ran in CI only, because the disk was below the
+  floor. The live recheck after the merge is still open.
 
 ## Existing validation to reuse only when applicable
 

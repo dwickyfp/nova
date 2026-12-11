@@ -34,6 +34,9 @@ CREATE STAGE landing;
 CREATE STAGE csv_files FORMAT = (TYPE = CSV HEADER = TRUE) COMMENT = 'CSV files with a header line';
 ```
 
+A stage in a database you made with `CREATE DATABASE` works the same way: it
+can receive, list and remove files as soon as it is created.
+
 A stage's `FORMAT` is the file format its files use when a statement does not
 give one. `TYPE` is `CSV`, `JSON` or `PARQUET`. CSV also takes `HEADER`,
 `DELIMITER`, `QUOTE` and `NULL_IF`. A stage without `FORMAT` needs one in each
@@ -137,7 +140,14 @@ COPY INTO @landing/tmp/ FROM orders FORMAT = (TYPE = JSON);
 REMOVE @landing/tmp/;
 ```
 
-`REMOVE` asks you to confirm, and reports `files_removed`.
+Remove one file by its path, as `LIST` names it:
+
+```sql no-run
+REMOVE @landing/orders/data_01a25069605177d98a6219177b7df422_0.csv;
+```
+
+`REMOVE` asks you to confirm, and reports `files_removed`. A file that is
+not there removes nothing and reports `0`.
 
 ## Use the files in SQL
 

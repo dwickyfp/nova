@@ -220,14 +220,16 @@ schema, creates the same view.
 ## Import and export on the Semantic Views page
 
 1. Open **Semantics → Semantic Views** and click **Import Ossie YAML**.
-2. Choose the **Database** and enter the **Schema**.
+2. Choose the **Database**, such as `retail.public`. The list shows every
+   database your role can see, written `<catalog>.<database>`; the view is
+   created in it.
 3. Click **Upload file** to pick a `.yaml` file, or paste the YAML into
    **Ossie YAML**.
 4. Click **Validate**. The result lists every error and warning with its
    place in the YAML, such as `semantic_model[0].datasets[1].source`.
 5. When the check passes, click **Create**. The new view opens.
 
-Changing the schema or the YAML asks for a new **Validate** before
+Changing the database or the YAML asks for a new **Validate** before
 **Create**.
 
 To export, open a view and click **Export Ossie YAML** in its header. The
@@ -285,7 +287,9 @@ $$, TRUE);
 
 A role without **CREATE SEMANTIC VIEW** on the schema gets: `The active role
 may not create a semantic view in retail.public; it needs CREATE SEMANTIC VIEW
-on the schema`.
+on the schema`. A schema that does not exist, or that your role cannot see,
+gets: `The schema retail.missing does not exist, or the active role cannot see
+it`.
 
 A client connected straight to the engine over Arrow Flight SQL gets
 `LAKESPACE_FEATURE_UNSUPPORTED` for the procedures; run them in the SQL

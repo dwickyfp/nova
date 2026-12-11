@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { SearchableSelect } from '@/components/ui/searchable-select'
-import { metadataApi } from '@/features/agents/metadata-api'
+import { metadataApi, splitDatabase } from '@/features/agents/metadata-api'
 import { useAuthStore } from '@/stores/auth-store'
 import type { ObjectSelection } from './contracts'
 import { useDatasetDatabases } from './dataset-source-queries'
@@ -53,9 +53,11 @@ function ObjectPicker({ disabled, onSelect, securityEpoch }: PickerProps & { sec
           onChange={name => {
             const matches = relations.filter(item => item.name === name)
             setObject(name)
+            // The picker's `catalog.database` is the engine's database and schema.
+            const { catalog, database: schema } = splitDatabase(database)
             onSelect(matches.length === 1 ? {
-              kind: matches[0].kind, catalog: 'default_catalog', database, schema_name: 'default',
-              object_name: name,
+              kind: matches[0].kind, catalog: 'default_catalog', database: catalog,
+              schema_name: schema, object_name: name,
             } : null)
           }} />
       </div>

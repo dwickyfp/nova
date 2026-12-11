@@ -475,8 +475,9 @@ pub struct IcebergConfig {
 /// The storage user that issues stage credentials, through STS
 /// `AssumeRole` with a session policy limited to one stage's folder and to
 /// the access that was checked. Its own permissions should cover only
-/// `<lake_root>/_stages/`.
-#[derive(Deserialize)]
+/// `<lake_root>/_stages/`, and on the internal catalog's template database
+/// also `<internal lake_root>/*/_stages/`, which its internal databases use.
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct StageVendorConfig {
     /// The STS endpoint, `http://` or `https://`.

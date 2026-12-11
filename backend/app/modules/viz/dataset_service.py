@@ -193,7 +193,12 @@ async def _native_dataset(user: Mapping[str, Any], sql: str, database: str,
     session = delegated_connection_for(str(user["username"]))
     if session is None:
         raise SemanticError("Dataset inspection requires a caller-bound gateway session")
-    await session.select_database(database)
+    # The SQL's context: a database, or `database.schema` as the source
+    # pickers write it, whose schema is then the current one.
+    name, _, schema = database.partition(".")
+    await session.select_database(name)
+    if schema:
+        await session.select_schema(schema)
     return await session.prepare_dataset(sql, specs)
 
 

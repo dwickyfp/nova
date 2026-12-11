@@ -5,10 +5,11 @@ transaction: row-level security shows an administration role every statement
 and anyone else only their own under the active role, so a figure never
 reveals another person's work to a caller who could not see it in Audit.
 
-A statement counts for a relation when its text names it, alone or qualified
-by its database. Text matching is how LakeSpace's own lineage harvest reads
-statements too; it can count a same-named relation of another database that a
-statement reaches without qualifying it, which the database filter limits.
+A statement counts for a relation when its text names it in full
+(``catalog.database.name``), or by a shorter name in a statement run where
+that name reaches it: ``database.name`` in the catalog, ``name`` alone in the
+catalog and database. Text matching is how LakeSpace's own lineage harvest
+reads statements too.
 """
 
 from __future__ import annotations
@@ -38,19 +39,53 @@ _LITERAL = re.compile(r"'(?:[^']|'')*'|\b\d+(?:\.\d+)?\b")
 _SPACE = re.compile(r"\s+")
 
 
+def _engine(catalog: str) -> str | None:
+    """The catalog a relation's full name starts with; ``None`` for the
+    earlier ``default_catalog``, whose relations were named ``database.name``."""
+    return None if catalog == "default_catalog" else catalog
+
+
 def scope_of(user: dict) -> str:
     return "all" if roles.is_user_admin(user.get("active_role")) else "own"
 
 
-def names_relation(sql: str, database: str, name: str, event_database: str | None) -> bool:
-    """Whether ``sql`` names ``database.name`` (or ``name`` while in ``database``)."""
+def names_relation(
+    sql: str,
+    database: str,
+    name: str,
+    event_database: str | None,
+    *,
+    catalog: str | None = None,
+    event_schema: str | None = None,
+) -> bool:
+    """Whether ``sql`` names ``database.name`` (or ``name`` while in ``database``).
+
+    With ``catalog`` (a gateway database whose schema is ``database``), the
+    relation is ``catalog.database.name``: a three-part name counts only in
+    that catalog, ``database.name`` only in a statement run in ``catalog``,
+    and ``name`` alone only in one run in ``catalog`` and ``database``. A
+    same-named relation of another catalog or schema is not counted.
+    """
+    ident = r"`?[\w$]+`?"
+    full = re.compile(
+        rf"(?<![\w.`])({ident})\s*\.\s*`?{re.escape(database)}`?\s*\.\s*`?{re.escape(name)}`?(?![\w`])",
+        re.IGNORECASE,
+    )
+    if catalog is not None:
+        if any(m.group(1).strip("`").casefold() == catalog.casefold() for m in full.finditer(sql)):
+            return True
+        if event_database is None or event_database.casefold() != catalog.casefold():
+            return False
     qualified = re.compile(
         rf"(?<![\w.`]){re.escape(database)}`?\s*\.\s*`?{re.escape(name)}(?![\w`])",
         re.IGNORECASE,
     )
     if qualified.search(sql):
         return True
-    if event_database is not None and event_database.casefold() != database.casefold():
+    if catalog is not None:
+        if event_schema is not None and event_schema.casefold() != database.casefold():
+            return False
+    elif event_database is not None and event_database.casefold() != database.casefold():
         return False
     bare = re.compile(rf"(?<![\w.`]){re.escape(name)}(?![\w`])|`{re.escape(name)}`", re.IGNORECASE)
     return bool(bare.search(sql))
@@ -149,6 +184,7 @@ async def _events(user: dict, database: str, words: tuple[str, ...], since: date
                 "sql_text",
                 "rows_affected",
                 "database_name",
+                "schema_name",
                 "status",
                 "duration_ms",
                 "engine_query_ids",
@@ -171,7 +207,8 @@ async def table_usage(
     rows = [
         row
         for row in await _events(user, database, (table,), since)
-        if names_relation(row["sql_text"] or "", database, table, row.get("database_name"))
+        if names_relation(row["sql_text"] or "", database, table, row.get("database_name"),
+                          catalog=_engine(catalog), event_schema=row.get("schema_name"))
     ]
     queries: Counter[str] = Counter()
     roles: Counter[str] = Counter()
@@ -280,7 +317,8 @@ async def database_usage(
                 continue
             seen.add(key)
             for name in tables:
-                if names_relation(row["sql_text"] or "", database, name, row.get("database_name")):
+                if names_relation(row["sql_text"] or "", database, name, row.get("database_name"),
+                                  catalog=_engine(catalog), event_schema=row.get("schema_name")):
                     counts[name] += 1
                     if row.get("user_name"):
                         readers[name].add(str(row["user_name"]))

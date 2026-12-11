@@ -269,7 +269,8 @@ const viewPath = (id: string) => `/semantic-views/${encodeURIComponent(id)}`
 export const semanticViewsApi = {
   list: ({ signal }: { signal?: AbortSignal } = {}) => api.get<SemanticView[]>('/semantic-views', signal),
   get: (id: string, signal?: AbortSignal) => api.get<SemanticViewDetail>(viewPath(id), signal),
-  create: (body: { name: string; database: string; definition: string }) =>
+  /** `database` and `schema_name` are the two parts of a picker's `catalog.database`. */
+  create: (body: { name: string; database: string; schema_name: string; definition: string }) =>
     api.post<SemanticViewDetail>('/semantic-views', body),
   addVersion: (id: string, definition: string, changeNote?: string) =>
     api.post<SemanticVersion>(`${viewPath(id)}/versions`, { definition, change_note: changeNote || undefined }),
