@@ -267,29 +267,32 @@ impl TaskDecoder {
 /// Fails unless `rebuilt` is the task iceberg-rust planned, with the range's
 /// `start` and `length` and the fields the plan deliberately omits.
 pub fn check_round_trip(original: &FileScanTask, rebuilt: &FileScanTask) -> Result<()> {
-    let mut want = serde_json::to_value(original).map_err(|e| internal(&e.to_string()))?;
-    let got = serde_json::to_value(rebuilt).map_err(|e| internal(&e.to_string()))?;
+    let mut want = comparable(original)?;
+    let got = comparable(rebuilt)?;
     let obj = want
         .as_object_mut()
         .ok_or_else(|| internal("task is not an object"))?;
-    // Not needed to read rows: sort metadata, column statistics and the
-    // unified partition type (only for the `_partition` column, never projected).
-    for key in [
-        "unified_partition_type",
-        "sort_order_id",
-        "sort_order",
-        "column_stats",
-    ] {
-        obj.remove(key);
-    }
     obj.insert("start".into(), rebuilt.start().into());
     obj.insert("length".into(), rebuilt.length().into());
     match rebuilt.record_count() {
         Some(n) => obj.insert("record_count".into(), n.into()),
         None => obj.remove("record_count"),
     };
-    let mut got = got;
-    if let Some(o) = got.as_object_mut() {
+    if want != got {
+        return Err(internal(&format!(
+            "scan task for {} does not survive the LakeSpace task message",
+            original.data_file_path()
+        )));
+    }
+    Ok(())
+}
+
+/// A task as JSON, without what reading rows does not need (sort metadata,
+/// column statistics and the unified partition type, only for the
+/// `_partition` column, never projected) and with every set in one order.
+fn comparable(task: &FileScanTask) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(task).map_err(|e| internal(&e.to_string()))?;
+    if let Some(o) = value.as_object_mut() {
         for key in [
             "unified_partition_type",
             "sort_order_id",
@@ -299,13 +302,29 @@ pub fn check_round_trip(original: &FileScanTask, rebuilt: &FileScanTask) -> Resu
             o.remove(key);
         }
     }
-    if want != got {
-        return Err(internal(&format!(
-            "scan task for {} does not survive the LakeSpace task message",
-            original.data_file_path()
-        )));
+    sort_sets(&mut value);
+    Ok(value)
+}
+
+/// A schema keeps its identifier fields as a set and serializes them in hash
+/// order, which differs between two equal schemas; sorted, equal sets compare
+/// equal.
+fn sort_sets(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(o) => {
+            for (key, inner) in o.iter_mut() {
+                if key == "identifier-field-ids"
+                    && let serde_json::Value::Array(ids) = inner
+                {
+                    ids.sort_by_key(|id| id.as_i64());
+                } else {
+                    sort_sets(inner);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(sort_sets),
+        _ => {}
     }
-    Ok(())
 }
 
 fn delete_ref(d: &FileScanTaskDeleteFile) -> Result<DeleteFileRef> {
@@ -374,4 +393,28 @@ fn from_json<T: serde::de::DeserializeOwned>(s: &str, what: &str) -> Result<T> {
 
 fn internal(msg: &str) -> DataFusionError {
     DataFusionError::Internal(format!("LAKESPACE_SCAN_TASK: {msg}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two equal schemas can list their identifier fields in different
+    /// orders; the round-trip check must not tell them apart.
+    #[test]
+    fn identifier_field_sets_compare_in_one_order() {
+        let mut a = serde_json::json!({
+            "schema": {"identifier-field-ids": [2, 1], "fields": [{"id": 1}, {"id": 2}]}
+        });
+        let mut b = serde_json::json!({
+            "schema": {"identifier-field-ids": [1, 2], "fields": [{"id": 1}, {"id": 2}]}
+        });
+        sort_sets(&mut a);
+        sort_sets(&mut b);
+        assert_eq!(a, b);
+        // Other arrays keep their order.
+        let mut c = serde_json::json!({"fields": [{"id": 2}, {"id": 1}]});
+        sort_sets(&mut c);
+        assert_eq!(c["fields"][0]["id"], 2);
+    }
 }
