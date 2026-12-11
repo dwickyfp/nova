@@ -56,7 +56,7 @@ afterEach(async () => {
 });
 
 describe("Access Control", () => {
-  it("keeps the Ranger status with the page, not with one tab", async () => {
+  it("keeps the policy store status with the page, not with one tab", async () => {
     const screen = await mount();
     const status = screen.getByLabelText("Authorization status");
     await expect.element(status).toHaveTextContent("Enforcing");
@@ -68,6 +68,18 @@ describe("Access Control", () => {
     ).toBeTruthy();
     await screen.getByRole("tab", { name: "Check access" }).click();
     await expect.element(status).toBeVisible();
+  });
+
+  it("names the policy store, not Ranger, when access rules are unavailable", async () => {
+    mocks.get.mockImplementation(async (path: string) =>
+      path === "/access-control/health"
+        ? { healthy: false, reason: "unreachable", pending_propagation: 0, drift_count: 0 }
+        : DATA[path] ?? {},
+    );
+    const screen = await mount();
+    const status = screen.getByLabelText("Authorization status");
+    await expect.element(status).toHaveTextContent("Policy store unreachable");
+    expect(document.body.textContent ?? "").not.toMatch(/Ranger/);
   });
 
   it("lists rules by kind and opens a new rule from its card", async () => {
@@ -129,7 +141,7 @@ describe("Access Control", () => {
       principal: "ana",
       active_role: "SALES_JAKARTA",
       resource: "RETAIL.orders",
-      authorization_provider: "Ranger",
+      authorization_provider: "LakeSpace",
       policy_health: "healthy",
       policies: [],
       object_access: ["SELECT"],

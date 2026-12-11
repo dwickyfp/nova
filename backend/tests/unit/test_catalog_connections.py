@@ -249,12 +249,10 @@ async def test_foreign_catalog_runs_create_as_the_caller_and_records_its_connect
     await _managed(svc)
     await svc.create_foreign_catalog(
         name="pg_x", connection="pg_shop", user=ADMIN, comment="Orders",
-        properties={"jdbc_meta_default_cache_enable": "false"},
     )
     sql, user = engine.await_args.args
     assert user is ADMIN
-    assert "'jdbc_uri' = 'jdbc:postgresql://pg:5432/shop'" in sql
-    assert "'user' = 'reader'" in sql and "'password' =" in sql
+    assert sql == 'CREATE DATABASE "pg_x" FROM CONNECTION "pg_shop" COMMENT = \'Orders\''
     row = svc.catalogs.rows["pg_x"]
     assert row["kind"] == "foreign" and row["catalog_type"] == "postgres"
     assert row["properties"]["lakespace.connection"] == "pg_shop"
@@ -274,9 +272,16 @@ async def test_foreign_catalog_needs_entered_credentials(audits, engine):
     with pytest.raises(CatalogError, match="credentials have not been configured"):
         await svc.create_foreign_catalog(name="pg_x", connection="pg_shop", user=ADMIN)
     engine.assert_not_awaited()
+    engine.reset_mock()
     await svc.set_credentials("pg_shop", "reader", PASSWORD, ADMIN)
     await svc.create_foreign_catalog(name="pg_x", connection="pg_shop", user=ADMIN)
     engine.assert_awaited_once()
+
+
+@pytest.fixture
+def unbound(monkeypatch):
+    """No gateway to verify entered credentials against: the binding is skipped."""
+    monkeypatch.setattr(connections, "gateway_binding", AsyncMock(return_value=None))
 
 
 async def test_external_reference_is_resolved_only_at_create(audits, engine, monkeypatch):
@@ -288,12 +293,93 @@ async def test_external_reference_is_resolved_only_at_create(audits, engine, mon
 
     monkeypatch.setattr(connections, "resolve_secret_reference", resolve)
     svc = _service()
+    await svc.create(name="pg_shop", connector_type="postgres", endpoint="pg:5432/shop",
+                     secret_ref="aws://lakespace/pg_shop", user=ADMIN)
+    assert resolved == []
+    await svc.create_foreign_catalog(name="pg_x", connection="pg_shop", user=ADMIN)
+    assert resolved == ["aws://lakespace/pg_shop"]
+    sql = engine.await_args.args[0]
+    assert sql == 'CREATE DATABASE "pg_x" FROM CONNECTION "pg_shop"'
+    assert "reader" not in sql and "s3cr3t" not in sql
+
+
+async def test_a_postgres_connection_is_made_on_the_gateway_before_it_is_recorded(
+    audits, engine, unbound
+):
+    svc = _service()
+    await _managed(svc)
+    sql, user = engine.await_args_list[0].args
+    assert user is ADMIN
+    assert sql == (
+        'CREATE CONNECTION IF NOT EXISTS "pg_shop" TYPE = POSTGRES '
+        "ENDPOINT = 'pg:5432/shop' SECRET = 'lakespace://pg_shop' COMMENT = 'Shop'"
+    )
+    assert "reader" not in sql and "s3cr3t" not in sql
+    assert svc.repo.secrets["pg_shop"] == ("reader", PASSWORD)
+
+
+async def test_a_gateway_refusal_records_no_connection(audits, engine, unbound):
+    engine.side_effect = CatalogError("You need CREATE CONNECTION on the account")
+    svc = _service()
+    with pytest.raises(CatalogError, match="CREATE CONNECTION"):
+        await _managed(svc)
+    assert svc.repo.rows == {} and svc.repo.secrets == {}
+    assert audits[-1]["action"] == "CREATE_CONNECTION" and audits[-1]["status"] == "ERROR"
+
+
+async def test_a_linked_database_names_its_connection_and_no_credential(
+    audits, engine, unbound
+):
+    svc = _service()
+    await _managed(svc)
+    await svc.create_foreign_catalog(name="pg_x", connection="pg_shop", user=ADMIN,
+                                     comment="It's orders")
+    sql = engine.await_args.args[0]
+    assert sql == (
+        'CREATE DATABASE "pg_x" FROM CONNECTION "pg_shop" COMMENT = \'It\'\'s orders\''
+    )
+    assert "s3cr3t" not in sql and "reader" not in sql
+    row = svc.catalogs.rows["pg_x"]
+    assert row["kind"] == "foreign" and row["catalog_type"] == "postgres"
+    assert row["properties"]["lakespace.connection"] == "pg_shop"
+
+
+async def test_only_a_postgres_connection_backs_a_catalog(audits, engine, monkeypatch):
+    resolved: list[str] = []
+    monkeypatch.setattr(
+        connections, "resolve_secret_reference",
+        lambda ref: resolved.append(ref) or SecretValue("reader", PASSWORD),
+    )
+    svc = _service()
     await svc.create(name="sr_shop", connector_type="starrocks", endpoint="sr-fe:9031",
                      secret_ref="aws://lakespace/sr_shop", user=ADMIN)
-    assert resolved == []
-    await svc.create_foreign_catalog(name="sr_x", connection="sr_shop", user=ADMIN)
-    assert resolved == ["aws://lakespace/sr_shop"]
-    assert "'jdbc_uri' = 'jdbc:mariadb://sr-fe:9031'" in engine.await_args.args[0]
+    engine.assert_not_awaited()
+    with pytest.raises(CatalogError, match="links only PostgreSQL"):
+        await svc.create_foreign_catalog(name="sr_x", connection="sr_shop", user=ADMIN)
+    assert resolved == [] and "sr_x" not in svc.catalogs.rows
+    engine.assert_not_awaited()
+
+
+async def test_a_linked_database_takes_no_engine_properties(audits, engine, unbound):
+    svc = _service()
+    await _managed(svc)
+    engine.reset_mock()
+    with pytest.raises(CatalogError, match="no engine properties"):
+        await svc.create_foreign_catalog(
+            name="pg_x", connection="pg_shop", user=ADMIN,
+            properties={"jdbc_connection_pool_size": "4"},
+        )
+    engine.assert_not_awaited()
+
+
+async def test_dropping_a_postgres_connection_drops_it_on_the_gateway(
+    audits, engine, unbound
+):
+    svc = _service()
+    await _managed(svc)
+    assert await svc.drop("pg_shop", ADMIN) is True
+    assert engine.await_args.args[0] == 'DROP CONNECTION IF EXISTS "pg_shop"'
+    assert svc.repo.rows == {}
 
 
 @pytest.mark.requires_gateway

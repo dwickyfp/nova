@@ -1,5 +1,5 @@
 /**
- * History tab (frame 44b): every access change LakeSpace made through Ranger,
+ * History tab (frame 44b): every access change LakeSpace made in the policy store,
  * read from the Audit trail's security admin events.
  */
 import { useState } from "react";

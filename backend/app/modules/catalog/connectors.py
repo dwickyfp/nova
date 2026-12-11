@@ -114,10 +114,28 @@ class JdbcConnector:
         return f"DROP CATALOG {safe_catalog_name(name)}"
 
 
+class LinkedDatabaseConnector(JdbcConnector):
+    """A PostgreSQL catalog: a linked database on the gateway.
+
+    ``CREATE DATABASE name FROM CONNECTION source`` made it, so it is dropped
+    as a database. It has no engine properties to alter: the gateway reads
+    the source through its connection.
+    """
+
+    def build_alter_sql(self, name: str, body: ExternalCatalogAlter) -> str:
+        raise CatalogError(
+            "A linked database has no properties to alter; change its connection instead"
+        )
+
+    def build_drop_sql(self, name: str) -> str:
+        return 'DROP DATABASE "' + safe_catalog_name(name).replace('"', '""') + '"'
+
+
 _ALL: list[CatalogConnector] = [
     StarRocksNativeConnector(),
+    LinkedDatabaseConnector("postgres"),
     *(JdbcConnector(source_type) for source_type, source in SOURCES.items()
-      if source_type != "iceberg"),
+      if source_type not in ("iceberg", "postgres")),
     # Iceberg and Hive catalogs made in raw SQL before Iceberg became a source
     # keep their metastore rules; one built from a connection uses the source's.
     LakehouseConnector("iceberg"),

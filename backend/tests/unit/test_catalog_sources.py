@@ -256,7 +256,16 @@ def test_engine_tuning_properties_are_accepted():
 # ── Alter and drop of existing catalogs ───────────────────────────────────
 
 
-@pytest.mark.parametrize("catalog_type", ["postgres", "snowflake", "starrocks", "mysql", "Jdbc"])
+def test_a_postgres_catalog_is_a_linked_database_on_the_gateway():
+    connector = connector_for("postgres")
+    assert connector.build_drop_sql("pg_x") == 'DROP DATABASE "pg_x"'
+    with pytest.raises(CatalogError, match="linked database"):
+        connector.build_alter_sql(
+            "pg_x", ExternalCatalogAlter(properties={"jdbc_connection_pool_size": "4"})
+        )
+
+
+@pytest.mark.parametrize("catalog_type", ["snowflake", "starrocks", "mysql", "Jdbc"])
 def test_foreign_catalogs_alter_only_pool_and_cache_properties(catalog_type):
     connector = connector_for(catalog_type)
     body = ExternalCatalogAlter(properties={"jdbc_connection_pool_size": "4"})
