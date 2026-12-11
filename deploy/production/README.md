@@ -318,7 +318,9 @@ What `up` does:
   `LAKESPACE_IMAGES_RUN=<run id>`, tagged with that run's commit. `up --build` builds them locally instead; the gateway is
   a release Rust build that needs several GiB of build cache, pruned after
   each image. It stops when free disk would drop under 10 GiB
-  (`LAKESPACE_LOCAL_MIN_FREE_GIB`).
+  (`LAKESPACE_LOCAL_MIN_FREE_GIB`). When Docker has under 12 GiB of
+  memory the gateway compiles one crate at a time, since two of the largest
+  at once run out of memory (`LAKESPACE_LOCAL_CARGO_JOBS` overrides).
 - Image commit: every image carries the commit it was built from
   (`org.opencontainers.image.revision`). The script refuses images from
   another commit when a build input listed in `images.yml` changed between

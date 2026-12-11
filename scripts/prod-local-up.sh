@@ -33,6 +33,8 @@
 # Settings (environment): LAKESPACE_LOCAL_HOST (lakespace.localhost),
 # LAKESPACE_LOCAL_HTTPS_PORT (8443), LAKESPACE_LOCAL_ADMIN (admin),
 # LAKESPACE_LOCAL_MIN_FREE_GIB (10: refuse to load or build below this).
+# LAKESPACE_LOCAL_CARGO_JOBS (parallel rustc jobs for the gateway image; 1 when
+# Docker has under 12 GiB of memory, otherwise one per CPU).
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -133,8 +135,21 @@ build_images() {
         "$repo/docker/notebook-runtime"
     else
       local file=docker/$image.Dockerfile
-      [[ $image == gateway ]] && file=docker/lakespace-gateway.Dockerfile
-      DOCKER_BUILDKIT=1 docker build --label "$revision" -f "$repo/$file" -t "lakespace-$image:$tag" "$repo"
+      local args=()
+      if [[ $image == gateway ]]; then
+        file=docker/lakespace-gateway.Dockerfile
+        # Under 12 GiB of Docker memory, compile one crate at a time: two of
+        # the largest at once run out of memory (LAKESPACE_LOCAL_CARGO_JOBS
+        # overrides; empty means one job per CPU).
+        local jobs=${LAKESPACE_LOCAL_CARGO_JOBS-}
+        if [[ -z ${LAKESPACE_LOCAL_CARGO_JOBS+set} ]] &&
+          (( $(docker info --format '{{.MemTotal}}') < 12 * 1024 ** 3 )); then
+          jobs=1
+        fi
+        [[ -n $jobs ]] && args+=(--build-arg "CARGO_BUILD_JOBS=$jobs")
+      fi
+      DOCKER_BUILDKIT=1 docker build ${args[@]+"${args[@]}"} --label "$revision" -f "$repo/$file" \
+        -t "lakespace-$image:$tag" "$repo"
     fi
     docker builder prune --force >/dev/null
     docker image prune --force >/dev/null
