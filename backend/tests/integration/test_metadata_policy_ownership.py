@@ -35,6 +35,12 @@ VERSION = len(load_migrations())
 OWNERSHIP = SecurityContext(
     "lakespace-object-ownership", "LAKESPACE_WORKER", principal_type="SERVICE"
 )
+# The ownership service's name before migration 0132 renamed it.
+EARLIER_OWNERSHIP = SecurityContext(
+    "nova-object-ownership",  # rebrand-r8f2: keep, rebrand-r8: keep
+    "NOVA_WORKER",  # rebrand-r8f2: keep, rebrand-r8: keep
+    principal_type="SERVICE",
+)
 ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
 
 
@@ -273,7 +279,9 @@ async def test_the_migration_reverts_in_maintenance_and_reapplies(environment, t
     await environment.admin.execute(
         "UPDATE lakespace_meta.deployment_state SET metadata_epoch=%s,maintenance=false", (epoch,))
     # Before 0080 the gateway acts on the maintenance login.
-    async with environment.actor_transaction("lakespace_meta_maintenance", OWNERSHIP) as connection:
+    async with environment.actor_transaction(
+        "lakespace_meta_maintenance", EARLIER_OWNERSHIP,
+    ) as connection:
         await connection.execute(
             "SELECT lakespace_meta.grant_ownership_if_unowned(%s,'builder','create')", (uuid4(),))
 

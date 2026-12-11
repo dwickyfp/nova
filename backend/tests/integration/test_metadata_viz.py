@@ -126,6 +126,9 @@ class VizFixture:
                 if self.earlier_settings:
                     await bind_earlier_settings(connection)
                 async with repository_type.bind(connection, user) as repository:
+                    if self.earlier_settings:
+                        # The repository has bound its workspace roles too.
+                        await bind_earlier_settings(connection)
                     yield repository, connection
         finally:
             await database.close()

@@ -50,16 +50,22 @@ ACTOR_SETTINGS = (
     "principal", "active_role", "security_context_version", "principal_type",
     "session_id", "request_id", "service_identity",
 )
+# Settings a repository binds for its own scope, which an older schema reads too.
+SCOPE_SETTINGS = (
+    "workspace_roles", "edit_source", "stage_action", "stage_database", "stage_schema",
+    "catalog_sync_catalog", "catalog_sync_generation",
+)
 
 
 async def bind_earlier_settings(connection):
-    """Copy the lakespace.* actor settings this transaction has bound to the
-    namespace a schema before 0132 reads, for a test that drives an older schema."""
+    """Copy the lakespace.* settings this transaction has bound to the namespace
+    a schema before 0132 reads, for a test that drives an older schema. Call it
+    again after a repository binds its scope settings."""
     await connection.execute("SELECT " + ", ".join(
         f"CASE WHEN current_setting('lakespace.{name}', true) IS NOT NULL THEN "
         f"set_config('{EARLIER_SETTINGS}.{name}', current_setting('lakespace.{name}', true), true) "
         "END"
-        for name in ACTOR_SETTINGS
+        for name in ACTOR_SETTINGS + SCOPE_SETTINGS
     ))
 
 
