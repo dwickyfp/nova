@@ -834,7 +834,7 @@ function DeleteDialog({ files, onCancel, onConfirm, pending }: { files: MyFile[]
   const count = files.length;
   return (
     <AlertDialog open={count > 0} onOpenChange={(open) => (open ? undefined : onCancel())}>
-      <AlertDialogContent className="top-[250px] translate-y-0 gap-0 p-0 sm:max-w-[480px]">
+      <AlertDialogContent placement="center" className="top-[250px] translate-y-0 gap-0 p-0 sm:max-w-[480px]">
         <AlertDialogHeader className="flex-row items-start gap-2.5 ps-5 pe-3 pt-4 pb-3.5 text-start">
           <ToneTile tone="rose">
             <Trash2 />

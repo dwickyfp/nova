@@ -43,8 +43,16 @@ function AlertDialogOverlay({
 
 function AlertDialogContent({
   className,
+  placement = 'anchored',
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  /**
+   * The same anchor as `DialogContent`: `anchored` (the default) puts the
+   * confirmation 120 px from the top from the sm breakpoint up, so a
+   * confirmation opens where every other dialog does. `center` centres it.
+   */
+  placement?: 'anchored' | 'center'
+}) {
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
@@ -52,6 +60,8 @@ function AlertDialogContent({
         data-slot='alert-dialog-content'
         className={cn(
           'fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-2 rounded-3xl border border-border bg-surface px-5 py-[18px] shadow-xl duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-[400px]',
+          placement === 'anchored' &&
+            'sm:top-[120px] sm:max-h-[calc(100dvh-136px)] sm:translate-y-0 sm:overflow-y-auto sm:data-[state=closed]:zoom-out-100 sm:data-[state=open]:zoom-in-100',
           className
         )}
         {...props}

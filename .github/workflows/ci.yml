@@ -955,6 +955,61 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  backend-performance:
+    # BR0 proxy-overhead gate (docs/roadmap/BACKEND_RUST.md): lakespace-server
+    # in front of one Uvicorn worker against the same worker direct, each
+    # pinned to its own CPUs. Fails on added p99 > 1 ms at the same offered
+    # load, throughput < 0.95x or an SSE frame later than 20 ms p99.
+    name: Backend performance (BR0 proxy gate)
+    needs: [changes]
+    if: (needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true') && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        working-directory: engine
+        run: rustup toolchain install
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+          key: backend-performance
+
+      - name: Build lakespace-server
+        working-directory: engine
+        run: cargo build --locked --release -p lakespace-server
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: Route manifest matches the app
+        working-directory: backend
+        run: uv run python scripts/generate_route_manifest.py --check
+
+      - name: Proxy overhead
+        working-directory: backend
+        run: |
+          uv run python scripts/benchmark_front_door.py \
+            --server ../engine/target/release/lakespace-server \
+            --output backend-performance.json
+
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-performance
+          path: backend/backend-performance.json
+          if-no-files-found: warn
+
   production-compose:
     # The production Compose template (deploy/production/README.md, W5 R12):
     # it resolves without .env, passes the static rules (published ports,

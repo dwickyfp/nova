@@ -68,11 +68,50 @@ impl std::fmt::Debug for MergeUpdate {
     }
 }
 
+/// For matched target rows and their source rows, aligned: per row, the
+/// index of the first `WHEN MATCHED` clause whose condition holds, or `None`
+/// when none does and the row stays as it is.
+pub type MergeChoose =
+    Arc<dyn Fn(&RecordBatch, &RecordBatch) -> Result<Vec<Option<usize>>> + Send + Sync>;
+
+/// Values computed from aligned target and source rows.
+type PairValues =
+    Arc<dyn Fn(&RecordBatch, &RecordBatch) -> Result<Vec<arrow::array::ArrayRef>> + Send + Sync>;
+
+/// The action of one `WHEN MATCHED [AND <condition>]` clause.
 #[derive(Debug)]
-pub enum MatchedAction {
+pub enum MatchedClause {
     Update(MergeUpdate),
     Delete,
 }
+
+pub enum MatchedAction {
+    Update(MergeUpdate),
+    Delete,
+    /// Ordered `WHEN MATCHED` clauses with conditions: each matched row
+    /// takes the first whose condition holds.
+    Clauses {
+        choose: MergeChoose,
+        clauses: Vec<MatchedClause>,
+    },
+}
+
+impl std::fmt::Debug for MatchedAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Update(update) => f.debug_tuple("Update").field(update).finish(),
+            Self::Delete => f.write_str("Delete"),
+            Self::Clauses { clauses, .. } => f
+                .debug_struct("Clauses")
+                .field("clauses", clauses)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+/// The source column that holds a `WHEN NOT MATCHED AND <condition>`
+/// clause's condition: only not-matched rows where it is true are inserted.
+pub const INSERT_WHEN: &str = "$merge_insert_when";
 
 /// Source columns have been projected and named for their target columns.
 /// Source columns that `UPDATE SET` values read follow them, under names
@@ -83,6 +122,8 @@ pub struct BoundMerge {
     pub keys: Vec<String>,
     pub matched: Option<MatchedAction>,
     pub insert: bool,
+    /// Set by a conditional insert: [`INSERT_WHEN`].
+    pub insert_where: Option<String>,
     pub source: Vec<RecordBatch>,
 }
 
@@ -364,18 +405,22 @@ enum SetInput {
 }
 
 impl LakeSpaceSession {
-    /// Binds `UPDATE SET` values over a matched target row and its source
-    /// row, as a function the writer applies to matched rows. Returns it with
-    /// the source columns (indexes into `source`) the values read.
-    async fn merge_update(
+    /// Plans `values` over one target row and one source row with the
+    /// dialect's query rules. Returns the function that computes them for
+    /// aligned target and source rows, their types, the source columns
+    /// (indexes into `source`) they read and whether any reads the target.
+    /// `casts` names, per value, the target column it is cast to.
+    #[allow(clippy::too_many_arguments)]
+    async fn merge_values(
         &self,
         stmt: &ParsedStatement,
         merge: &Merge,
         params: &Parameters,
         source: &DFSchema,
-        assigned: Vec<(&InsertColumn, Expr)>,
-    ) -> Result<(MergeUpdate, Vec<usize>)> {
-        let values = assigned.iter().map(|(_, e)| e.clone()).collect();
+        values: Vec<Expr>,
+        casts: Vec<Option<&InsertColumn>>,
+        what: &str,
+    ) -> Result<(PairValues, Vec<DataType>, Vec<usize>, bool)> {
         let (plan, consumes, _) = self
             .plan_consuming(&set_query(stmt, merge, values)?, params)
             .await?;
@@ -383,20 +428,27 @@ impl LakeSpaceSession {
             return Err(unsupported("a consuming stream source"));
         }
         let LogicalPlan::Projection(projection) = plan else {
-            return Err(unsupported("these UPDATE values"));
+            return Err(unsupported(&format!("these {what}")));
         };
         if projection.expr.iter().any(has_subquery) {
-            return Err(unsupported("a subquery in an UPDATE value"));
+            return Err(unsupported(&format!("a subquery in {what}")));
         }
-        let exprs: Vec<DfExpr> = assigned
+        let types: Vec<DataType> = projection
+            .schema
+            .fields()
+            .iter()
+            .zip(&casts)
+            .map(|(f, cast)| cast.map_or_else(|| f.data_type().clone(), |c| c.data_type.clone()))
+            .collect();
+        let exprs: Vec<DfExpr> = casts
             .iter()
             .zip(projection.expr)
-            .map(|((column, _), e)| column.cast(e))
+            .map(|(column, e)| column.map_or(e.clone(), |c| c.cast(e)))
             .collect();
         if self.in_transaction() && exprs.iter().any(volatile) {
-            return Err(unsupported(
-                "a volatile function in an UPDATE value inside an explicit transaction",
-            ));
+            return Err(unsupported(&format!(
+                "a volatile function in {what} inside an explicit transaction"
+            )));
         }
         // The input is the target's columns, then the source's.
         let read = projection.input.schema().clone();
@@ -418,6 +470,7 @@ impl LakeSpaceSession {
             }
         }
         let mut source_read = vec![];
+        let mut reads_target = false;
         let inputs: Vec<SetInput> = fields
             .iter()
             .enumerate()
@@ -425,6 +478,7 @@ impl LakeSpaceSession {
                 if !used.contains(&i) {
                     SetInput::Unread
                 } else if i < first_source {
+                    reads_target = true;
                     SetInput::Target(field.name().clone())
                 } else {
                     source_read.push(i - first_source);
@@ -442,13 +496,8 @@ impl LakeSpaceSession {
                 .map(|f| f.as_ref().clone().with_nullable(true))
                 .collect::<Vec<_>>(),
         ));
-        let names: Vec<(String, bool)> = assigned
-            .iter()
-            .map(|(c, _)| (c.name.clone(), c.nullable))
-            .collect();
-        let columns = names.iter().map(|(name, _)| name.clone()).collect();
-        let apply: MergeApply = Arc::new(move |target: &RecordBatch, source: &RecordBatch| {
-            let rows = target.num_rows();
+        let values: PairValues = Arc::new(move |target: &RecordBatch, source: &RecordBatch| {
+            let rows = source.num_rows();
             let columns = inputs
                 .iter()
                 .zip(schema.fields())
@@ -474,7 +523,34 @@ impl LakeSpaceSession {
                 &RecordBatchOptions::new().with_row_count(Some(rows)),
             )
             .map_err(|e| engine_error(e.into()))?;
-            let values = evaluator.over(&input)?;
+            evaluator.over(&input)
+        });
+        Ok((values, types, source_read, reads_target))
+    }
+
+    /// Binds `UPDATE SET` values over a matched target row and its source
+    /// row, as a function the writer applies to matched rows. Returns it with
+    /// the source columns (indexes into `source`) the values read.
+    async fn merge_update(
+        &self,
+        stmt: &ParsedStatement,
+        merge: &Merge,
+        params: &Parameters,
+        source: &DFSchema,
+        assigned: Vec<(&InsertColumn, Expr)>,
+    ) -> Result<(MergeUpdate, Vec<usize>)> {
+        let values = assigned.iter().map(|(_, e)| e.clone()).collect();
+        let casts = assigned.iter().map(|(c, _)| Some(*c)).collect();
+        let (compute, _, source_read, _) = self
+            .merge_values(stmt, merge, params, source, values, casts, "UPDATE values")
+            .await?;
+        let names: Vec<(String, bool)> = assigned
+            .iter()
+            .map(|(c, _)| (c.name.clone(), c.nullable))
+            .collect();
+        let columns = names.iter().map(|(name, _)| name.clone()).collect();
+        let apply: MergeApply = Arc::new(move |target: &RecordBatch, source: &RecordBatch| {
+            let values = compute(target, source)?;
             let out_schema = target.schema();
             let mut out = target.columns().to_vec();
             for ((name, nullable), value) in names.iter().zip(&values) {
@@ -496,6 +572,40 @@ impl LakeSpaceSession {
             RecordBatch::try_new(out_schema, out).map_err(|e| engine_error(e.into()))
         });
         Ok((MergeUpdate { columns, apply }, source_read))
+    }
+
+    /// Binds the conditions of `WHEN [NOT] MATCHED AND <condition>` clauses
+    /// as boolean values over the target row and the source row.
+    async fn merge_conditions(
+        &self,
+        stmt: &ParsedStatement,
+        merge: &Merge,
+        params: &Parameters,
+        source: &DFSchema,
+        conditions: Vec<Expr>,
+    ) -> Result<(PairValues, Vec<usize>, bool)> {
+        let casts = vec![None; conditions.len()];
+        let (compute, types, source_read, reads_target) = self
+            .merge_values(
+                stmt,
+                merge,
+                params,
+                source,
+                conditions,
+                casts,
+                "WHEN conditions",
+            )
+            .await?;
+        if let Some(t) = types
+            .iter()
+            .find(|t| **t != DataType::Boolean && **t != DataType::Null)
+        {
+            return Err(LakeSpaceError::new(
+                ErrorCode::TypeMismatch,
+                format!("a WHEN condition must be BOOLEAN, not {t}"),
+            ));
+        }
+        Ok((compute, source_read, reads_target))
     }
 
     async fn authorize_merge(&self, table: &TableReference, merge: &Merge) -> Result<()> {
@@ -587,15 +697,28 @@ impl LakeSpaceSession {
         };
         let mut keys = vec![];
         binding.keys(&merge.on, &mut keys)?;
-        let mut matched: Option<Matched<'_>> = None;
-        let mut insert = false;
+        // Ordered WHEN MATCHED clauses with their conditions, and the insert.
+        let mut matched_clauses: Vec<(Option<&Expr>, Matched<'_>)> = vec![];
+        let mut insert: Option<Option<&Expr>> = None;
         for clause in &merge.clauses {
-            if clause.predicate.is_some() {
-                return Err(unsupported("a conditional WHEN clause"));
+            let condition = clause.predicate.as_ref();
+            match &clause.action {
+                MergeAction::Delete { .. } | MergeAction::Update(_)
+                    if matched_clauses.last().is_some_and(|(c, _)| c.is_none()) =>
+                {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::SyntaxError,
+                        "a WHEN MATCHED clause after one without a condition is never used",
+                    ));
+                }
+                MergeAction::Insert(_) if insert.is_some() => {
+                    return Err(unsupported("multiple WHEN NOT MATCHED clauses"));
+                }
+                _ => {}
             }
             match &clause.action {
-                MergeAction::Delete { .. } if matched.is_none() => matched = Some(Matched::Delete),
-                MergeAction::Update(action) if matched.is_none() => {
+                MergeAction::Delete { .. } => matched_clauses.push((condition, Matched::Delete)),
+                MergeAction::Update(action) => {
                     let MergeUpdateKind::Set(assignments) = &action.kind else {
                         return Err(unsupported("this UPDATE action"));
                     };
@@ -624,25 +747,108 @@ impl LakeSpaceSession {
                                 })?;
                         assigned.push((column, assigned_value(&assignment.value, column)?));
                     }
-                    matched = Some(Matched::Update(assigned));
+                    matched_clauses.push((condition, Matched::Update(assigned)));
                 }
-                MergeAction::Insert(action) if !insert => {
+                MergeAction::Insert(action) => {
                     binding.insert(&action.columns, &action.kind)?;
-                    insert = true;
+                    insert = Some(condition);
                 }
-                _ => return Err(unsupported("multiple WHEN clauses of the same kind")),
+                _ => return Err(unsupported("this WHEN action")),
             }
         }
-        let (matched, read) = match matched {
-            None => (None, vec![]),
-            Some(Matched::Delete) => (Some(MatchedAction::Delete), vec![]),
-            Some(Matched::Update(assigned)) => {
-                let (update, read) = self
-                    .merge_update(stmt, merge, params, plan.schema(), assigned)
-                    .await?;
-                (Some(MatchedAction::Update(update)), read)
+        let conditional = matched_clauses.iter().any(|(c, _)| c.is_some())
+            || matched_clauses.len() > 1
+            || insert.is_some_and(|c| c.is_some());
+        if conditional && context.is_some() {
+            return Err(unsupported(
+                "a conditional WHEN clause inside an explicit transaction",
+            ));
+        }
+        let mut read: Vec<usize> = vec![];
+        let matched = if matched_clauses.len() == 1 && matched_clauses[0].0.is_none() {
+            match matched_clauses.pop().map(|(_, m)| m) {
+                Some(Matched::Delete) => Some(MatchedAction::Delete),
+                Some(Matched::Update(assigned)) => {
+                    let (update, used) = self
+                        .merge_update(stmt, merge, params, plan.schema(), assigned)
+                        .await?;
+                    read.extend(used);
+                    Some(MatchedAction::Update(update))
+                }
+                None => None,
             }
+        } else if matched_clauses.is_empty() {
+            None
+        } else {
+            let mut clauses = vec![];
+            let mut conditions = vec![];
+            let mut conditioned = vec![];
+            for (k, (condition, action)) in matched_clauses.into_iter().enumerate() {
+                if let Some(condition) = condition {
+                    conditions.push(condition.clone());
+                    conditioned.push(k);
+                }
+                clauses.push(match action {
+                    Matched::Delete => MatchedClause::Delete,
+                    Matched::Update(assigned) => {
+                        let (update, used) = self
+                            .merge_update(stmt, merge, params, plan.schema(), assigned)
+                            .await?;
+                        read.extend(used);
+                        MatchedClause::Update(update)
+                    }
+                });
+            }
+            let (compute, used, _) = self
+                .merge_conditions(stmt, merge, params, plan.schema(), conditions)
+                .await?;
+            read.extend(used);
+            let count = clauses.len();
+            let choose: MergeChoose =
+                Arc::new(move |target: &RecordBatch, source: &RecordBatch| {
+                    let values = compute(target, source)?;
+                    let values = values
+                        .iter()
+                        .map(|v| cast(v, &DataType::Boolean).map_err(|e| engine_error(e.into())))
+                        .collect::<Result<Vec<_>>>()?;
+                    let holds = |clause: usize, row: usize| match conditioned
+                        .iter()
+                        .position(|&k| k == clause)
+                    {
+                        // A NULL condition does not hold.
+                        Some(at) => {
+                            let v = values[at].as_any().downcast_ref::<BooleanArray>();
+                            v.is_some_and(|v| v.is_valid(row) && v.value(row))
+                        }
+                        None => true,
+                    };
+                    Ok((0..source.num_rows())
+                        .map(|row| (0..count).find(|&k| holds(k, row)))
+                        .collect())
+                });
+            Some(MatchedAction::Clauses { choose, clauses })
         };
+        // A conditional insert reads only the source: its condition becomes
+        // a source column.
+        let insert_when = match insert.flatten() {
+            Some(condition) => {
+                let (compute, used, reads_target) = self
+                    .merge_conditions(stmt, merge, params, plan.schema(), vec![condition.clone()])
+                    .await?;
+                if reads_target {
+                    return Err(LakeSpaceError::new(
+                        ErrorCode::ColumnNotFound,
+                        "a WHEN NOT MATCHED condition can read only the source",
+                    ));
+                }
+                read.extend(used);
+                Some(compute)
+            }
+            None => None,
+        };
+        let insert = insert.is_some();
+        read.sort_unstable();
+        read.dedup();
         let columns = plan.schema().columns();
         let mut exprs = binding
             .slots
@@ -689,6 +895,16 @@ impl LakeSpaceSession {
         if source.is_empty() {
             source.push(RecordBatch::new_empty(schema));
         }
+        let insert_where = match insert_when {
+            Some(compute) => {
+                source = source
+                    .into_iter()
+                    .map(|batch| with_insert_flag(&compute, batch))
+                    .collect::<Result<_>>()?;
+                Some(INSERT_WHEN.to_owned())
+            }
+            None => None,
+        };
         self.authorize_merge(&reference, merge).await?;
         if self.policy.as_ref().map(|p| p.revision()).transpose()? != revision {
             return Err(LakeSpaceError::new(
@@ -709,6 +925,7 @@ impl LakeSpaceSession {
                 keys,
                 matched,
                 insert,
+                insert_where,
                 source,
             };
             return self
@@ -724,6 +941,7 @@ impl LakeSpaceSession {
                     keys,
                     matched,
                     insert,
+                    insert_where,
                     source,
                 },
             )
@@ -855,6 +1073,30 @@ impl LakeSpaceSession {
         }
         Ok(changed + inserted)
     }
+}
+
+/// `batch` with the conditional insert's condition as [`INSERT_WHEN`].
+fn with_insert_flag(compute: &PairValues, batch: RecordBatch) -> Result<RecordBatch> {
+    let rows = batch.num_rows();
+    let none = RecordBatch::try_new_with_options(
+        Arc::new(Schema::empty()),
+        vec![],
+        &RecordBatchOptions::new().with_row_count(Some(rows)),
+    )
+    .map_err(|e| engine_error(e.into()))?;
+    let flag = compute(&none, &batch)?
+        .pop()
+        .ok_or_else(|| fail(ErrorCode::Internal, "the insert condition has no value"))?;
+    let flag = cast(&flag, &DataType::Boolean).map_err(|e| engine_error(e.into()))?;
+    let mut fields = batch.schema().fields().to_vec();
+    fields.push(Arc::new(arrow::datatypes::Field::new(
+        INSERT_WHEN,
+        DataType::Boolean,
+        true,
+    )));
+    let mut columns = batch.columns().to_vec();
+    columns.push(flag);
+    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).map_err(|e| engine_error(e.into()))
 }
 
 /// Not-matched source rows shaped as the target's rows. `INSERT` names every

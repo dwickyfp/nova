@@ -97,6 +97,7 @@ fn table(columns: &[&str]) -> NewTable {
         owner_role: Some("builder".into()),
         comment: None,
         retention_days: None,
+        primary_key: vec![],
     }
 }
 

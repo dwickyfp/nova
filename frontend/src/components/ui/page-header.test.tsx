@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { Button } from './button'
 import { PageHeader } from './page-header'
+import '@/styles/index.css'
 
 describe('PageHeader', () => {
   it('renders the title as the page heading', async () => {
@@ -36,5 +37,19 @@ describe('PageHeader', () => {
     const { container } = await render(<PageHeader title='Roles' />)
     expect(container.querySelectorAll('p')).toHaveLength(0)
     expect(container.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('leaves 18 px to the body in a page with a 16 px gap (SPEC page header)', async () => {
+    const { container } = await render(
+      <main className='flex flex-col gap-4'>
+        <PageHeader title='Agents' />
+        <div data-testid='body'>Body</div>
+      </main>
+    )
+    const header = container.querySelector('main')!.firstElementChild!
+    const body = container.querySelector('[data-testid=body]')!
+    const gap = body.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+    const pad = parseFloat(getComputedStyle(header).paddingBottom)
+    expect(gap + pad).toBe(18)
   })
 })

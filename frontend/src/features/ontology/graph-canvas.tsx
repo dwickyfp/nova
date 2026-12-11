@@ -1,17 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowDownRight, ArrowUpRight, Layers, Maximize, Minus, Plus, Search, Sparkle, Table, type LucideIcon,
+  Layers, Maximize, Minus, Plus, Search, Sparkle, Table,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { StatusBadge } from '@/components/ui/status-badge'
+import { Trend } from '@/components/ui/lake-kit'
 import { AppliedFilterChip, InitialsAvatar, Segmented } from '@/features/native-dataviz/lake-kit'
 import { cn } from '@/lib/utils'
 import { ontologyApi, type GraphConcept, type GraphRelation, type Headline, type OntologyGraph, type Trust } from './api'
 import { askAstro, conceptIcon, ICONS, REGION, STROKE, TILE, toneOf, useHeadlines, type Tone } from './canvas-kit'
-import { formatChange, formatFigure, type Direction } from './figures'
+import { formatChange, formatFigure } from './figures'
 import { cardinalityText, layoutGraph, type EdgePath, type Rect } from './graph-layout'
 import { KIND_LABELS, useOntologyKey } from './model'
 
@@ -19,20 +20,6 @@ export function TrustBadge({ concept }: { concept: Pick<GraphConcept, 'trust' | 
   if (concept.trust === 'draft') return <StatusBadge tone='neutral'>Draft · v{concept.draft_release}</StatusBadge>
   if (concept.trust === 'drift') return <StatusBadge tone='warning'>Drift</StatusBadge>
   return <StatusBadge tone='success'>Certified</StatusBadge>
-}
-
-const TREND: Record<Direction, [LucideIcon, string]> = {
-  up: [ArrowUpRight, 'bg-status-success-bg text-status-success'],
-  down: [ArrowDownRight, 'bg-status-danger-bg text-status-danger'],
-  flat: [Minus, 'bg-status-neutral-bg text-status-neutral'],
-}
-
-/** SPEC Trend: 18 high, padding 0 6 0 4, gap 2, radius 6, Caption/Medium. */
-export function Trend({ direction, text }: { direction: Direction; text: string }) {
-  const [Icon, tone] = TREND[direction]
-  return <span className={cn('inline-flex h-[18px] w-fit shrink-0 items-center gap-0.5 rounded-sm ps-1 pe-1.5 type-caption-medium tabular-nums', tone)}>
-    <Icon aria-hidden className='size-3' />{text}
-  </span>
 }
 
 function Sparkline({ data, width, tone }: { data: number[]; width: number; tone: Tone }) {

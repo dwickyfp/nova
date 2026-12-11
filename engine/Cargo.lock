@@ -3394,6 +3394,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "lakespace-server"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "futures",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
 name = "lakespace-spark-connect"
 version = "0.0.0"
 dependencies = [

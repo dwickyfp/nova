@@ -14,20 +14,26 @@
 //! - A source row that matches several target rows updates (or deletes) each
 //!   of them.
 //! - Without a WHEN MATCHED clause, matched target rows are not rewritten.
+//! - Ordered conditional clauses ([`WhenMatched::Clauses`]): each matched
+//!   row takes the first clause whose condition holds; a row no clause
+//!   takes is not rewritten. An insert can be limited to the not-matched
+//!   source rows whose [`Merge::insert_where`] column is true.
 //!
 //! The source is held in memory; a distributed MERGE is later work.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use datafusion::arrow::array::{Array, ArrayRef, BooleanArray, UInt32Array};
-use datafusion::arrow::compute::{cast, concat_batches, take_record_batch};
+use datafusion::arrow::array::{Array, ArrayRef, AsArray, BooleanArray, UInt32Array};
+use datafusion::arrow::compute::{
+    cast, concat_batches, interleave_record_batch, take_record_batch,
+};
 use datafusion::arrow::datatypes::{DataType, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::arrow::row::{OwnedRow, RowConverter, Rows, SortField};
 use iceberg::{Error, ErrorKind, Result};
 
-use crate::actions::{Dml, RowPredicate, RowUpdate, run_dml};
+use crate::actions::{Dml, RowPredicate, RowRewrite, RowUpdate, run_dml};
 use crate::files::{self, err};
 use crate::producer::WriteBase;
 use crate::txn::{CommitReport, Coordinator, parse_ident};
@@ -41,9 +47,26 @@ pub use crate::txn::OUTCOME_UNKNOWN;
 /// rows (aligned row by row). Returns the target rows' columns.
 pub type MergeUpdate = Arc<dyn Fn(&RecordBatch, &RecordBatch) -> Result<RecordBatch> + Send + Sync>;
 
+/// For matched target rows and their source rows (aligned row by row): the
+/// index of the first clause whose condition holds, per row, or `None` when
+/// no clause applies and the row stays as it is.
+pub type MergeChoose =
+    Arc<dyn Fn(&RecordBatch, &RecordBatch) -> Result<Vec<Option<usize>>> + Send + Sync>;
+
+/// The action of one conditional `WHEN MATCHED` clause.
+pub enum MatchedClause {
+    Update(MergeUpdate),
+    Delete,
+}
+
 pub enum WhenMatched {
     Update(MergeUpdate),
     Delete,
+    /// Ordered `WHEN MATCHED [AND <condition>]` clauses.
+    Clauses {
+        choose: MergeChoose,
+        clauses: Vec<MatchedClause>,
+    },
 }
 
 pub struct Merge {
@@ -54,6 +77,9 @@ pub struct Merge {
     /// `WHEN NOT MATCHED THEN INSERT`: the source row's columns named for
     /// the target's, cast to its types. Other source columns are not written.
     pub insert_not_matched: bool,
+    /// `WHEN NOT MATCHED AND <condition> THEN INSERT`: a boolean source
+    /// column; only not-matched rows where it is true are inserted.
+    pub insert_where: Option<String>,
     pub merge_on_read: bool,
 }
 
@@ -120,6 +146,7 @@ impl Keys {
 struct State {
     keys: Keys,
     source: RecordBatch,
+    choose: Option<MergeChoose>,
     /// Source row indices per non-null key.
     index: HashMap<OwnedRow, Vec<u32>>,
     matched: Mutex<Matches>,
@@ -139,6 +166,32 @@ impl State {
         self.index.get(&rows.row(i).owned())
     }
 
+    /// The source row of each row of `target`, which all matched.
+    fn aligned(&self, target: &RecordBatch) -> Result<RecordBatch> {
+        let (rows, valid) = self.keys.of(target)?;
+        let idx = (0..target.num_rows())
+            .map(|i| {
+                self.lookup(&rows, &valid, i)
+                    .map(|v| v[0])
+                    .ok_or_else(|| err("matched row lost its source row"))
+            })
+            .collect::<Result<Vec<u32>>>()?;
+        take_record_batch(&self.source, &UInt32Array::from(idx)).map_err(err)
+    }
+
+    /// The clause each row of `target` (all matched) takes.
+    fn chosen(&self, target: &RecordBatch) -> Result<Vec<Option<usize>>> {
+        let choose = self
+            .choose
+            .as_ref()
+            .ok_or_else(|| err("MERGE has no conditional clauses"))?;
+        let chosen = choose(target, &self.aligned(target)?)?;
+        if chosen.len() != target.num_rows() {
+            return Err(err("a MERGE clause choice does not match its rows"));
+        }
+        Ok(chosen)
+    }
+
     fn violation(n: usize) -> Error {
         Error::new(
             ErrorKind::DataInvalid,
@@ -146,6 +199,14 @@ impl State {
         )
     }
 }
+
+/// The matched action, split for planning the rewrite.
+enum Matched {
+    /// One unconditional clause: an update, or a delete (`None`).
+    Single(Option<MergeUpdate>),
+    Clauses(Vec<MatchedClause>),
+}
+use Matched::{Clauses, Single};
 
 /// Records a client statement's association with the OPEN intent, before
 /// the coordinator can persist a recoverable change or dispatch a commit.
@@ -243,9 +304,31 @@ async fn merge_with_base(
         }
     }
     let rewrite = m.when_matched.is_some();
+    let (when_matched, choose) = match m.when_matched {
+        Some(WhenMatched::Clauses { choose, clauses }) => (Some(Clauses(clauses)), Some(choose)),
+        Some(WhenMatched::Update(f)) => (Some(Single(Some(f))), None),
+        Some(WhenMatched::Delete) => (Some(Single(None)), None),
+        None => (None, None),
+    };
+    let insert_mask = match &m.insert_where {
+        Some(column) => {
+            let flag = source
+                .column_by_name(column)
+                .ok_or_else(|| err(format!("source has no column '{column}'")))?;
+            let flag = cast(flag, &DataType::Boolean).map_err(err)?;
+            let flag = flag.as_boolean();
+            Some(
+                (0..flag.len())
+                    .map(|i| flag.is_valid(i) && flag.value(i))
+                    .collect::<Vec<_>>(),
+            )
+        }
+        None => None,
+    };
     let state = Arc::new(State {
         keys,
         source,
+        choose,
         index,
         matched: Mutex::default(),
     });
@@ -258,6 +341,7 @@ async fn merge_with_base(
             let (rows, valid) = state.keys.of(b)?;
             let mut matched = state.matched.lock().unwrap();
             let mut mask = Vec::with_capacity(b.num_rows());
+            let mut hits = vec![];
             for i in 0..b.num_rows() {
                 match state.lookup(&rows, &valid, i) {
                     Some(src) => {
@@ -265,41 +349,101 @@ async fn merge_with_base(
                             return Err(State::violation(src.len()));
                         }
                         matched.source_indices.insert(src[0]);
-                        matched.changed_targets += u64::from(rewrite);
+                        hits.push(i as u32);
                         mask.push(rewrite);
                     }
                     None => mask.push(false),
                 }
             }
+            // Conditional clauses: only rows a clause takes are rewritten.
+            if state.choose.is_some() && !hits.is_empty() {
+                let rows = take_record_batch(b, &UInt32Array::from(hits.clone())).map_err(err)?;
+                for (i, clause) in hits.iter().zip(state.chosen(&rows)?) {
+                    mask[*i as usize] = clause.is_some();
+                }
+            }
+            matched.changed_targets += mask.iter().filter(|m| **m).count() as u64;
             Ok(BooleanArray::from(mask))
         })
     };
-    let update: Option<RowUpdate> = match m.when_matched {
-        Some(WhenMatched::Update(f)) => {
+    let (update, row_rewrite): (Option<RowUpdate>, Option<RowRewrite>) = match when_matched {
+        Some(Single(Some(f))) => {
             let state = state.clone();
-            Some(Arc::new(move |target: &RecordBatch| {
-                let (rows, valid) = state.keys.of(target)?;
-                let idx = (0..target.num_rows())
-                    .map(|i| {
-                        state
-                            .lookup(&rows, &valid, i)
-                            .map(|v| v[0])
-                            .ok_or_else(|| err("matched row lost its source row"))
-                    })
-                    .collect::<Result<Vec<u32>>>()?;
-                let aligned =
-                    take_record_batch(&state.source, &UInt32Array::from(idx)).map_err(err)?;
-                f(target, &aligned)
-            }))
+            let update: RowUpdate =
+                Arc::new(move |target: &RecordBatch| f(target, &state.aligned(target)?));
+            (Some(update), None)
         }
-        Some(WhenMatched::Delete) | None => None,
+        Some(Clauses(clauses)) => {
+            let state = state.clone();
+            let rewrite: RowRewrite = Arc::new(move |target: &RecordBatch| {
+                let chosen = state.chosen(target)?;
+                let source = state.aligned(target)?;
+                // Per clause: the rows it takes, then their new versions.
+                let mut pieces: Vec<RecordBatch> = vec![target.clone()];
+                let mut at: Vec<(usize, usize)> = vec![];
+                let mut kept = Vec::with_capacity(target.num_rows());
+                let mut placed: Vec<Option<(usize, usize)>> = vec![None; target.num_rows()];
+                for (k, clause) in clauses.iter().enumerate() {
+                    let rows: Vec<u32> = (0..chosen.len() as u32)
+                        .filter(|&i| chosen[i as usize] == Some(k))
+                        .collect();
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    if let MatchedClause::Update(f) = clause {
+                        let index = UInt32Array::from(rows.clone());
+                        let new = f(
+                            &take_record_batch(target, &index).map_err(err)?,
+                            &take_record_batch(&source, &index).map_err(err)?,
+                        )?;
+                        let piece = pieces.len();
+                        for (j, &i) in rows.iter().enumerate() {
+                            placed[i as usize] = Some((piece, j));
+                        }
+                        pieces.push(new);
+                    }
+                }
+                for (i, clause) in chosen.iter().enumerate() {
+                    match clause.map(|k| &clauses[k]) {
+                        Some(MatchedClause::Delete) => kept.push(false),
+                        Some(MatchedClause::Update(_)) => {
+                            kept.push(true);
+                            at.push(
+                                placed[i]
+                                    .ok_or_else(|| err("an updated row has no new version"))?,
+                            );
+                        }
+                        // Chosen by no clause now: kept as it is.
+                        None => {
+                            kept.push(true);
+                            at.push((0, i));
+                        }
+                    }
+                }
+                let schema = pieces
+                    .get(1)
+                    .map(|b| b.schema())
+                    .unwrap_or_else(|| target.schema());
+                let pieces = pieces
+                    .iter()
+                    .map(|b| as_target_rows(b, &schema))
+                    .collect::<Result<Vec<_>>>()?;
+                let refs: Vec<&RecordBatch> = pieces.iter().collect();
+                let new = interleave_record_batch(&refs, &at).map_err(err)?;
+                Ok((BooleanArray::from(kept), new))
+            });
+            (None, Some(rewrite))
+        }
+        Some(Single(None)) | None => (None, None),
     };
     let after: Option<crate::actions::AfterRewrite> = if m.insert_not_matched {
         let state = state.clone();
+        let insert_mask = insert_mask.clone();
         Some(Box::new(move || {
             let matched = state.matched.lock().unwrap();
             let idx: Vec<u32> = (0..state.source.num_rows() as u32)
                 .filter(|i| !matched.source_indices.contains(i))
+                .filter(|i| insert_mask.as_ref().is_none_or(|m| m[*i as usize]))
                 .collect();
             let rows = take_record_batch(&state.source, &UInt32Array::from(idx)).map_err(err)?;
             Ok(vec![as_target_rows(&rows, &target_schema)?])
@@ -319,7 +463,7 @@ async fn merge_with_base(
             op,
             pred,
             update,
-            rewrite: None,
+            rewrite: row_rewrite,
             after,
             write_base: Some(base),
             observer,
@@ -329,7 +473,10 @@ async fn merge_with_base(
     .await?;
     let matched = state.matched.lock().unwrap();
     let inserted = if m.insert_not_matched {
-        state.source.num_rows() - matched.source_indices.len()
+        (0..state.source.num_rows() as u32)
+            .filter(|i| !matched.source_indices.contains(i))
+            .filter(|i| insert_mask.as_ref().is_none_or(|m| m[*i as usize]))
+            .count()
     } else {
         0
     };

@@ -13,6 +13,7 @@ members = [
   "crates/lakespace-dr",
   "crates/lakespace-spark-connect",
   "crates/lakespace-migrate",
+  "crates/lakespace-server",
 ]
 
 [workspace.package]

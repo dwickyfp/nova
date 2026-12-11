@@ -12,7 +12,7 @@ cleanup() {
   if (( result != 0 )); then
     # Only traceback locations, exception class names and the startup checks'
     # refusals (which name a setting, never its value) enter the CI log.
-    compose logs --no-color --no-log-prefix --tail 100 lakespace-web lakespace-proxy lakespace-scheduler lakespace-outbox-worker lakespace-engine-bootstrap lakespace-gateway |
+    compose logs --no-color --no-log-prefix --tail 100 lakespace-web lakespace-proxy lakespace-scheduler lakespace-outbox-worker lakespace-engine-bootstrap lakespace-gateway lakespace-server |
       sed -nE '/^lakespace: /p; /^[[:space:]]*File "[/[:alnum:]_.-]+", line [0-9]+, in [[:alnum:]_<>]+$/p; s/^([[:alnum:]_.]*(Error|Exception|Mismatch|Denied|Failed))(:.*)?$/\1/p' |
       tail -80 || true
   fi
@@ -63,6 +63,14 @@ SET session_replication_role=origin;
 SQL
 compose up -d --wait --wait-timeout 600
 curl -fsS --cacert "$work/secrets/edge_tls_cert" https://localhost/ >/dev/null
+# lakespace-server forwards the API and keeps internal routes private.
+# Without a session the web role refuses with its own JSON 401.
+status=$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$work/secrets/edge_tls_cert" \
+  https://localhost/api/v1/system/info)
+[[ $status == 401 ]] || { echo "the API answered $status through the edge" >&2; exit 1; }
+status=$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$work/secrets/edge_tls_cert" \
+  https://localhost/api/v1/internal/llm/functions/complete)
+[[ $status == 404 ]] || { echo "internal route answered $status through the edge" >&2; exit 1; }
 # Check the app's structured refusal too. An unrelated HTTP 404 maps to
 # the same gateway status and would otherwise make the SQL probe ambiguous.
 body='{"user":"compose_check","role":"checker","query_id":"smoke","rows":[["startup check"]]}'

@@ -1393,6 +1393,47 @@ mod iceberg_stack {
                 .as_deref(),
             Some("units")
         );
+        // An informational PRIMARY KEY: its columns are NOT NULL and the
+        // table's identifier fields; nothing enforces it.
+        let keyed = format!("{m}_keyed");
+        query(
+            cy,
+            &format!(
+                "create table {keyed} (region VARCHAR, id BIGINT, qty INT, \
+                 constraint keyed_pk primary key (id, region))"
+            ),
+        )
+        .await
+        .unwrap();
+        let schema = writer
+            .load_table(&ident(&keyed))
+            .await
+            .unwrap()
+            .metadata()
+            .current_schema()
+            .clone();
+        // Iceberg keeps identifier fields as a set: the key's order is not stored.
+        let mut identifiers: Vec<i32> = schema.identifier_field_ids().collect();
+        identifiers.sort();
+        assert_eq!(identifiers, [1, 2]);
+        let required: Vec<bool> = schema
+            .as_struct()
+            .fields()
+            .iter()
+            .map(|f| f.required)
+            .collect();
+        assert_eq!(required, [true, true, false]);
+        query(
+            cy,
+            &format!("insert into {keyed} values ('north', 1, 1), ('north', 1, 2)"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(cy, &format!("select count(*) from {keyed}")).await,
+            Ok(vec!["2".into()])
+        );
+        query(cy, &format!("drop table {keyed}")).await.unwrap();
         // The owner and comment are in the catalog commit, and recorded.
         let props = made.metadata().properties();
         assert_eq!(props.get("owner").map(String::as_str), Some("builder"));
@@ -3953,6 +3994,7 @@ mod iceberg_stack {
         let sch = format!("{made}_s");
         let (sa, sv) = (format!("lake.{sch}.a"), format!("{m}_sv"));
         let rv = format!("{m}_rv");
+        let keyed = format!("{m}_keyed");
         let (v, v2, w, vt, r) = (
             format!("{m}_v"),
             format!("{m}_v2"),
@@ -3996,7 +4038,8 @@ mod iceberg_stack {
                 {"name": "accountadmin", "grants": [{"table": t}]},
                 {"name": "builder", "grants": [{"table": m}, {"table": q}, {"table": v},
                                                {"table": v2}, {"table": w}, {"table": r},
-                                               {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv}],
+                                               {"table": vt}, {"table": sa}, {"table": sv}, {"table": rv},
+                                               {"table": keyed}],
                  "privileges": [{"privilege": "create", "on": format!("lake.{WRITE_NS}")},
                                 {"privilege": "create", "on": "lake"},
                                 {"privilege": "create", "on": format!("lake.{sch}")},
@@ -4011,7 +4054,9 @@ mod iceberg_stack {
                                 {"privilege": "ownership", "on": v2},
                                 {"privilege": "ownership", "on": w},
                                 {"privilege": "ownership", "on": vt},
-                                {"privilege": "ownership", "on": r}]},
+                                {"privilege": "ownership", "on": r},
+                                {"privilege": "ownership", "on": keyed},
+                                {"privilege": "insert", "on": keyed}]},
                 // Views read with the reader's rights: analyst reads vt through
                 // its filter and mask on r; viewonly holds vt but not r.
                 {"name": "viewonly", "grants": [{"table": vt}]},
@@ -4867,6 +4912,7 @@ mod iceberg_stack {
         let history = format!("{dst}_history");
         let restored = format!("{history}_restored");
         let published = format!("{src}_published");
+        let (balances, delta) = (format!("{dst}_balances"), format!("{dst}_delta"));
 
         let dir = dir();
         let read = stack.catalog_config(PLANNER);
@@ -4900,7 +4946,8 @@ mod iceberg_stack {
                  "privileges": [{"privilege": "update", "on": dst},
                                 {"kind": "dynamic_table", "privilege": "select", "on": published}]},
                 {"name": "reader", "grants": [{"table": dst}]},
-                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}, {"table": published}],
+                {"name": "builder", "grants": [{"table": src}, {"table": dst}, {"table": feed}, {"table": history}, {"table": restored}, {"table": published},
+                                               {"table": balances}, {"table": delta}],
                  "privileges": [{"privilege": "insert", "on": dst},
                                 {"privilege": "delete", "on": dst},
                                 {"privilege": "create", "on": format!("lake.{WRITE_NS}")},
@@ -4908,6 +4955,12 @@ mod iceberg_stack {
                                 {"privilege": "ownership", "on": feed},
                                 {"privilege": "ownership", "on": history},
                                 {"privilege": "insert", "on": history},
+                                {"privilege": "ownership", "on": balances},
+                                {"privilege": "insert", "on": balances},
+                                {"privilege": "update", "on": balances},
+                                {"privilege": "delete", "on": balances},
+                                {"privilege": "ownership", "on": delta},
+                                {"privilege": "insert", "on": delta},
                                 {"privilege": "create dynamic table", "on": format!("lake.{WRITE_NS}")},
                                 {"kind": "dynamic_table", "privilege": "ownership", "on": published},
                                 {"kind": "dynamic_table", "privilege": "select", "on": published},
@@ -5299,6 +5352,7 @@ mod iceberg_stack {
             .unwrap();
 
         verify_restored_query_history(&mut cy, &stack, &c, &src, &history, &restored).await;
+        conditional_merge_clauses(&mut cy, &balances, &delta).await;
 
         child.kill().ok();
         child.wait().ok();
@@ -5308,6 +5362,55 @@ mod iceberg_stack {
         }
         merge_recovery::verify(&path, &c, &src, &dst).await;
         std::fs::remove_dir_all(&dir).ok();
+    }
+    /// NSQL-DML-008: the first applicable WHEN clause wins, and the whole
+    /// MERGE lands as one snapshot.
+    async fn conditional_merge_clauses(
+        client: &mut FlightSqlServiceClient<Channel>,
+        balances: &str,
+        delta: &str,
+    ) {
+        for (table, rows) in [
+            (balances, "(1, 10), (2, 20), (NULL, 5)"),
+            (delta, "(1, 11), (2, 0), (3, 30), (NULL, 6)"),
+        ] {
+            query(client, &format!("create table {table} (k BIGINT, v INT)"))
+                .await
+                .unwrap();
+            query(client, &format!("insert into {table} values {rows}"))
+                .await
+                .unwrap();
+        }
+        let (before, _) = recorded(client, &format!("select count(*) from {balances}")).await;
+        let merge = format!(
+            "merge into {balances} t using {delta} s on t.k = s.k \
+             when matched and s.v = 0 then delete \
+             when matched then update set v = s.v \
+             when not matched then insert (k, v) values (s.k, s.v)"
+        );
+        let (merged, _) = recorded(client, &merge).await;
+        let all =
+            |at: &str| format!("select k, v from {balances} at (query => '{at}') order by k, v");
+        assert_eq!(
+            query(client, &all(&merged)).await.unwrap(),
+            ["1|11", "3|30", "NULL|5", "NULL|6"]
+        );
+        assert_eq!(
+            query(client, &all(&before)).await.unwrap(),
+            ["1|10", "2|20", "NULL|5"]
+        );
+        // A clause after one without a condition is never used.
+        let unreachable = format!(
+            "merge into {balances} t using {delta} s on t.k = s.k \
+             when matched then delete when matched and s.v = 0 then delete"
+        );
+        assert_eq!(
+            lakespace_code(client, &unreachable).await,
+            "LAKESPACE_SYNTAX_ERROR"
+        );
+        for table in [balances, delta] {
+            query(client, &format!("drop table {table}")).await.unwrap();
+        }
     }
     async fn verify_restored_query_history(
         client: &mut FlightSqlServiceClient<Channel>,

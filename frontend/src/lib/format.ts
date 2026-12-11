@@ -20,12 +20,23 @@ function formatLongSeconds(totalSeconds: number): string {
   return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`
 }
 
-/** A duration in milliseconds: `850ms`, `2.35s`, `48s`, `1m 15s`, `1h 2m`. */
+/** `63` → `1m 03s`, `3900` → `1h 05m`: two digits once a larger unit shows, as the frames print it. */
+function formatElapsedSeconds(totalSeconds: number): string {
+  const total = Math.round(totalSeconds)
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return hours ? `${hours}h ${pad(minutes)}m` : `${minutes}m ${pad(total % 60)}s`
+}
+
+/** A duration in milliseconds as the frames print it: `850ms`, `1.4s`, `48s`, `1m 03s`, `1h 05m`. */
 export function formatDuration(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return EMPTY
   if (ms < 1000) return `${Math.round(ms)}ms`
-  if (ms < 60_000) return `${Number((ms / 1000).toFixed(2))}s`
-  return formatLongSeconds(ms / 1000)
+  const seconds = ms / 1000
+  if (seconds < 10) return `${Number(seconds.toFixed(1))}s`
+  if (Math.round(seconds) < 60) return `${Math.round(seconds)}s`
+  return formatElapsedSeconds(seconds)
 }
 
 /** A duration in whole seconds: `45s`, `2m 5s`, `1h 2m`. */

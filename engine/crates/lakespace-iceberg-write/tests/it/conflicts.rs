@@ -542,6 +542,7 @@ async fn concurrent_statements_conflict_or_both_apply() {
                             source: vec![src],
                             when_matched: Some(WhenMatched::Update(set_from_source(&["qty"]))),
                             insert_not_matched: false,
+                            insert_where: None,
                             merge_on_read: mor,
                         },
                     )

@@ -100,7 +100,7 @@ export function ModelSelector({
       {/* A6b: a quiet 26 px toolbar picker, muted when idle, bg/muted open. */}
       <SelectTrigger
         size="sm"
-        className="h-[26px] data-[size=sm]:h-[26px] max-w-[11rem] min-w-0 gap-1 rounded-(--radius-nav) border-none bg-transparent px-1.5 type-caption text-ink-secondary shadow-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:bg-transparent data-[state=open]:bg-muted [&>svg:last-child]:size-2.5 max-sm:h-11 max-sm:px-2 max-sm:data-[size=sm]:h-11 max-sm:[&>svg:last-child]:size-3"
+        className="h-[26px] max-w-[11rem] min-w-0 gap-1 rounded-(--radius-nav) border-none bg-transparent px-1.5 type-caption text-ink-secondary shadow-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 disabled:bg-transparent data-[state=open]:bg-muted [&>svg:last-child]:size-2.5 max-sm:h-11 max-sm:px-2 max-sm:[&>svg:last-child]:size-3"
         aria-label="Model"
       >
         {/* P8b: a phone shows the model's name alone. */}
@@ -113,7 +113,7 @@ export function ModelSelector({
       <SelectContent align={align} side="top" sideOffset={6} className="max-h-72 w-[260px] max-w-[260px] rounded-lg">
         <SelectGroup>
           <SelectLabel className="px-2 pt-1.5 pb-1 type-caption text-muted-foreground">Model</SelectLabel>
-          <SelectItem value={DEFAULT_KEY} className="h-7 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1">
+          <SelectItem value={DEFAULT_KEY} className="h-7">
             <span className="flex w-full min-w-0 items-center gap-2">
               <Cpu aria-hidden="true" className="size-3.5 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">Default model</span>
@@ -123,7 +123,7 @@ export function ModelSelector({
         </SelectGroup>
         {options.length ? <SelectSeparator /> : null}
         {options.map((option) => (
-          <SelectItem key={optionKey(option)} value={optionKey(option)} className="h-7 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1">
+          <SelectItem key={optionKey(option)} value={optionKey(option)} className="h-7">
             <span className="flex w-full min-w-0 items-center gap-2 ps-[22px]">
               <span className="min-w-0 flex-1 truncate">{option.label}</span>
               <span className="type-caption text-muted-foreground">

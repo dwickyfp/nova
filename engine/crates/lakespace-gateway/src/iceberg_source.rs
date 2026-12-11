@@ -95,7 +95,9 @@ use lakespace_sql::plan::engine_error;
 use lakespace_sql::plan::maintenance::{
     HealthRow, MaintenanceAction, MaintenanceOutcome, OptimizeStrategy, TableMaintenance,
 };
-use lakespace_sql::plan::merge::{BoundMerge, MatchedAction, MergeBase, MergeTarget};
+use lakespace_sql::plan::merge::{
+    BoundMerge, MatchedAction, MatchedClause, MergeBase, MergeTarget,
+};
 use lakespace_sql::plan::streams::{
     ConsumedStream, NewStream, StreamDefinition, StreamMode, StreamRows, StreamStatus,
 };
@@ -1828,6 +1830,36 @@ fn literal(
 /// location of its own under the lake root named after `ident`: a table
 /// created under the name of a dropped one never shares its files, so the
 /// dropped table stays restorable and no sweep of the new one reaches them.
+/// `schema` with the informational primary key `key` as its identifier
+/// fields. The planner has checked that each column exists, is `NOT NULL`
+/// and has a key type.
+fn keyed(schema: Schema, key: &[String]) -> LakeSpaceResult<Schema> {
+    if key.is_empty() {
+        return Ok(schema);
+    }
+    let ids = key
+        .iter()
+        .map(|name| {
+            schema.field_by_name(name).map(|f| f.id).ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::ColumnNotFound,
+                    format!("the table has no column {name} for its primary key"),
+                )
+            })
+        })
+        .collect::<LakeSpaceResult<Vec<_>>>()?;
+    schema
+        .into_builder()
+        .with_identifier_field_ids(ids)
+        .build()
+        .map_err(|_| {
+            LakeSpaceError::new(
+                ErrorCode::TypeMismatch,
+                "the primary key's columns cannot be the table's identifier fields",
+            )
+        })
+}
+
 fn creation(
     writer: &Writer,
     ident: &TableIdent,
@@ -1835,6 +1867,7 @@ fn creation(
     definition: &NewTable,
 ) -> LakeSpaceResult<TableCreation> {
     let (schema, declared) = iceberg_schema_declared(&definition.columns)?;
+    let schema = keyed(schema, &definition.primary_key)?;
     let spec = partition_spec(&schema, &definition.partition_by)?;
     let mut properties = vec![("format-version".to_owned(), "3".to_owned())];
     if let Some(declared) = declared_property(&declared) {
@@ -3924,13 +3957,29 @@ impl TableWrite for IcebergDdl {
             &base.table_uuid,
         )?;
         let failed = RowFailure::default();
+        let kept = |apply: lakespace_sql::plan::merge::MergeApply| -> merge::MergeUpdate {
+            let failed = failed.clone();
+            Arc::new(move |target, source| apply(target, source).map_err(|e| failed.keep(e)))
+        };
         let when_matched = request.matched.map(|action| match action {
             MatchedAction::Delete => WhenMatched::Delete,
-            MatchedAction::Update(update) => {
-                let (apply, failed) = (update.apply, failed.clone());
-                WhenMatched::Update(Arc::new(move |target, source| {
-                    apply(target, source).map_err(|e| failed.keep(e))
-                }))
+            MatchedAction::Update(update) => WhenMatched::Update(kept(update.apply)),
+            MatchedAction::Clauses { choose, clauses } => {
+                let failed = failed.clone();
+                WhenMatched::Clauses {
+                    choose: Arc::new(move |target, source| {
+                        choose(target, source).map_err(|e| failed.keep(e))
+                    }),
+                    clauses: clauses
+                        .into_iter()
+                        .map(|clause| match clause {
+                            MatchedClause::Delete => merge::MatchedClause::Delete,
+                            MatchedClause::Update(update) => {
+                                merge::MatchedClause::Update(kept(update.apply))
+                            }
+                        })
+                        .collect(),
+                }
             }
         });
         use lakespace_iceberg_write::row_level::{RowLevelMode, RowLevelOp, mode_for};
@@ -3950,6 +3999,7 @@ impl TableWrite for IcebergDdl {
             source: request.source,
             when_matched,
             insert_not_matched: request.insert,
+            insert_where: request.insert_where,
             merge_on_read: mode == RowLevelMode::MergeOnRead,
         };
         let result = match &receipt {

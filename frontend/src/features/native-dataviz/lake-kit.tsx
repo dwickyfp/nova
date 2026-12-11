@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Plus, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { IconTile as SharedIconTile } from '@/components/ui/lake-kit'
 
 /**
  * LakeSpace pieces the dashboards area shares (docs/design/lakespace/SPEC.md):
@@ -134,11 +135,9 @@ export function BarSeparator({ className }: { className?: string }) {
   return <span aria-hidden className={cn('mx-1 h-[18px] w-px shrink-0 bg-input', className)} />
 }
 
-/** SPEC Icon tile, 28: a 16 px icon on the lake tint, radius 8. */
+/** SPEC Icon tile, 28: a 16 px icon on the lake tint, radius 8 (the shared tile). */
 export function IconTile({ children, className }: { children: ReactNode; className?: string }) {
-  return <span aria-hidden className={cn('inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-tile-lake-bg text-tile-lake [&_svg]:size-4', className)}>
-    {children}
-  </span>
+  return <SharedIconTile className={className}>{children}</SharedIconTile>
 }
 
 /** SPEC Callout, Info: a 16 px info icon and Body text on the info tint, radius 10, padding 10 12. */

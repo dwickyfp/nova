@@ -383,9 +383,12 @@ Rules:
   is filled under a staged name and renamed once it holds every row, and a
   failure drops the staged table (grammar/ddl.md §3). Forms that need more
   of the object store or the grammar (`OR REPLACE ... AS query`, `DEFAULT`
-  in `CREATE TABLE`, `PRIMARY KEY`, `CLUSTER BY`, other properties, masking policies,
-  `UNDROP` of other kinds, `DATE` to `TIMESTAMP`) are
-  `LAKESPACE_FEATURE_UNSUPPORTED`.
+  in `CREATE TABLE`, `PRIMARY KEY` with `AS query`, `CLUSTER BY`, other
+  properties, masking policies, `UNDROP` of other kinds, `DATE` to
+  `TIMESTAMP`) are `LAKESPACE_FEATURE_UNSUPPORTED`. An informational
+  `PRIMARY KEY` on a table with its column list is kept as the table's
+  Iceberg identifier fields; its columns become `NOT NULL` and nothing
+  enforces uniqueness.
 - **Dynamic table reads (M5 invoker contract).** The reader needs current
   `SELECT` on the dynamic table and access to each transitive source.
   Target row filters and masks apply to the result. Each published snapshot

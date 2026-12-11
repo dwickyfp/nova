@@ -184,8 +184,9 @@ services:
 
   # ── edge ──────────────────────────────────────────────────────────
 
-  # The only published ports. `/` goes to the frontend image, `/api` to the
-  # web and query roles, 4406 to the MySQL proxy (TLS end to end).
+  # The only published ports. HTTPS goes to lakespace-server (which sends
+  # `/` to the frontend image and `/api` to the web and query roles), 4406
+  # to the MySQL proxy (TLS end to end).
   lakespace-edge:
     <<: *unprivileged
     image: nginxinc/nginx-unprivileged:1.29-alpine-slim@sha256:59678856b05324b7f6371f26eb1520be7fcd8bdc8ab380fc4913db8503e5a842
@@ -202,9 +203,7 @@ services:
       - "4406:4406"
     depends_on:
       lakespace-config: { condition: service_completed_successfully }
-      lakespace-frontend: { condition: service_healthy }
-      lakespace-web: { condition: service_healthy }
-      lakespace-query: { condition: service_healthy }
+      lakespace-server: { condition: service_healthy }
       lakespace-proxy: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
@@ -215,6 +214,42 @@ services:
     stop_grace_period: 30s
     mem_limit: 256m
     cpus: 1.0
+    pids_limit: 256
+    networks: [front]
+
+  # The HTTP front door (engine/crates/lakespace-server, BR0 in
+  # docs/roadmap/BACKEND_RUST.md). It forwards every public route in
+  # engine/crates/lakespace-server/routes.json to its role, answers 404 for
+  # internal and management paths, and strips X-LakeSpace-Internal-Token.
+  # Rollback: point the edge's lakespace_server upstream back at the roles.
+  lakespace-server:
+    <<: *unprivileged
+    image: lakespace-gateway:__REQUIRED__
+    user: "10010:10010"
+    init: true
+    restart: unless-stopped
+    entrypoint: ["/usr/local/bin/lakespace-server"]
+    environment:
+      LAKESPACE_SERVER_LISTEN: 0.0.0.0:8000
+      LAKESPACE_SERVER_HEALTH_LISTEN: 0.0.0.0:8080
+      LAKESPACE_SERVER_FRONTEND_URL: http://lakespace-frontend:8080
+      LAKESPACE_SERVER_WEB_URL: http://lakespace-web:8000
+      LAKESPACE_SERVER_QUERY_URL: http://lakespace-query:8000
+      LAKESPACE_SERVER_EXECUTION_URL: http://lakespace-web:8000
+      LAKESPACE_SERVER_LOG: info
+    depends_on:
+      lakespace-frontend: { condition: service_healthy }
+      lakespace-web: { condition: service_healthy }
+      lakespace-query: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 30s
+    mem_limit: 256m
+    cpus: 2.0
     pids_limit: 256
     networks: [front]
 
@@ -1186,17 +1221,9 @@ configs:
         # Docker's embedded DNS: replicas added with --scale join without a restart.
         resolver 127.0.0.11 valid=10s ipv6=off;
 
-        upstream lakespace_frontend { zone lakespace_frontend 64k; server lakespace-frontend:8080 resolve; }
-        upstream lakespace_web { zone lakespace_web 64k; server lakespace-web:8000 resolve; }
-        upstream lakespace_query { zone lakespace_query 64k; server lakespace-query:8000 resolve; }
-        # Assistant and agent runs keep consent and cancel state in the
-        # process that runs them: one session stays on one web replica
-        # (docker/gateway/nginx.conf explains why not `hash ... consistent`).
-        upstream lakespace_execution {
-          zone lakespace_execution 64k;
-          hash $$http_authorization;
-          server lakespace-web:8000 resolve;
-        }
+        # lakespace-server routes each path to the frontend, web, query or
+        # execution role (engine/crates/lakespace-server/routes.json).
+        upstream lakespace_server { zone lakespace_server 64k; server lakespace-server:8000 resolve; }
 
         # Health only; not published.
         server {
@@ -1222,7 +1249,7 @@ configs:
           proxy_connect_timeout 5s;
 
           location / {
-            proxy_pass http://lakespace_frontend;
+            proxy_pass http://lakespace_server;
           }
 
           location /api/ {
@@ -1232,20 +1259,14 @@ configs:
             proxy_request_buffering off;
             proxy_read_timeout 3600s;
             proxy_send_timeout 3600s;
-            # Only requests that are safe to repeat are retried.
-            proxy_next_upstream error timeout http_502 http_503;
-            proxy_next_upstream_tries 3;
-            proxy_pass http://lakespace_web;
+            # lakespace-server retries what is safe to repeat itself.
+            proxy_next_upstream error timeout;
+            proxy_next_upstream_tries 2;
+            proxy_pass http://lakespace_server;
 
-            # Machine-to-machine routes stay on the internal network.
+            # Machine-to-machine routes stay on the internal network
+            # (lakespace-server refuses them too).
             location ^~ /api/v1/internal/ { return 404; }
-            location ~ ^/api/v1/(query|ml)(/|$$) { proxy_pass http://lakespace_query; }
-            location ~ "^/api/v1/viz/datasets/(inspect|[0-9a-fA-F-]{36}/(preview|query))/?$$" {
-              proxy_pass http://lakespace_query;
-            }
-            location ~ ^/api/v1/(assistant|agents|intelligence/actions)(/|$$) {
-              proxy_pass http://lakespace_execution;
-            }
           }
         }
       }
