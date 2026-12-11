@@ -85,7 +85,7 @@ function DocsLogo() {
   return (
     <Link
       to='/docs'
-      className='flex shrink-0 items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+      className='flex shrink-0 items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-lg:min-h-11'
     >
       <Wordmark />
       <Badge variant='secondary'>Docs</Badge>
@@ -149,7 +149,7 @@ export function DocsLayout({ children }: { children: ReactNode }) {
                 className='size-11 lg:hidden'
                 aria-label='Open documentation menu'
               >
-                <Menu className='size-4' />
+                <Menu className='size-5 text-ink-secondary' />
               </Button>
             </SheetTrigger>
             <SheetContent side='left' className='w-[280px] overflow-y-auto p-0'>
@@ -171,7 +171,8 @@ export function DocsLayout({ children }: { children: ReactNode }) {
           </div>
           <DocsBreadcrumb />
           <span className='flex-1' />
-          <DocsSearch className='max-sm:size-11 max-sm:justify-center max-sm:px-0' />
+          {/* Compact: a 44 px icon button like the app's top-bar search, not a boxed field. */}
+          <DocsSearch className='max-sm:size-11 max-sm:justify-center max-sm:rounded-[10px] max-sm:border-transparent max-sm:bg-transparent max-sm:px-0 max-sm:[&_svg]:size-5 max-sm:[&_svg]:text-ink-secondary' />
           <Button variant='secondary' asChild className='max-sm:hidden'>
             <Link to='/'>
               <ArrowLeftRight aria-hidden='true' />

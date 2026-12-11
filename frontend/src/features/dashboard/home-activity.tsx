@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "@/lib/utils";
+import { LoadErrorCard } from "@/components/ui/load-error-card";
 import { formatRelativeTime } from "./home-data";
 import { activitySentence, useHomeActivity } from "./home-api";
 
@@ -64,7 +65,7 @@ export function ActivityCard() {
         </div>
         {/* P1b: the full history is in Audit, for roles that may read everyone's. */}
         {activity.data?.scope === "all" ? (
-          <Link to="/monitoring/audit" className="type-caption-medium text-lake hover:underline sm:hidden">
+          <Link to="/monitoring/audit" className="-me-1 flex min-h-11 items-center px-1 type-caption-medium text-lake hover:underline sm:hidden">
             View audit
           </Link>
         ) : null}
@@ -72,7 +73,9 @@ export function ActivityCard() {
       {activity.isLoading ? (
         <p className="py-1 type-caption text-muted-foreground">Loading activity…</p>
       ) : activity.isError ? (
-        <p className="py-1 type-caption text-muted-foreground">Activity could not be loaded.</p>
+        <LoadErrorCard title="Activity could not load" onRetry={() => void activity.refetch()} healthLink={false} className="mt-1">
+          Try again in a moment.
+        </LoadErrorCard>
       ) : items.length === 0 ? (
         <p className="py-1 type-caption text-muted-foreground">No grants, model runs or task runs yet.</p>
       ) : (
@@ -85,7 +88,7 @@ export function ActivityCard() {
               <span
                 aria-hidden="true"
                 className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-full type-caption-medium max-sm:size-8",
+                  "flex size-[22px] shrink-0 items-center justify-center rounded-full type-caption-medium max-sm:size-8",
                   toneFor(item.user_name, item.kind),
                 )}
               >

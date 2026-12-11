@@ -1,5 +1,7 @@
 import { Bot, FileCode, FileSpreadsheet, Inbox, LayoutDashboard, NotebookPen, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EmptyState } from "@/components/ui/empty-state";
+import { LoadErrorCard } from "@/components/ui/load-error-card";
 import {
   Table,
   TableBody,
@@ -28,6 +30,9 @@ const typeMeta: Record<RecentType, { label: string; icon: LucideIcon }> = {
 
 const frame = "overflow-hidden rounded-xl border border-border bg-surface";
 
+/** What an empty tab says: SPEC "Empty state" title and cause. */
+export type EmptyCopy = { title: string; body: string };
+
 function activate(event: React.KeyboardEvent, run: () => void) {
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
@@ -40,17 +45,20 @@ export function RecentWorkTable({
   items,
   loading,
   hasError,
-  emptyText,
+  empty,
+  onRetry,
   onSelect,
 }: {
   items: RecentWorkItem[];
   loading: boolean;
   hasError: boolean;
-  emptyText: string;
+  empty: EmptyCopy;
+  onRetry: () => void;
   onSelect: (item: RecentWorkItem) => void;
 }) {
   if (loading && items.length === 0) return <SkeletonRows />;
-  if (items.length === 0) return <EmptyRows text={hasError ? "Your recent work could not be loaded." : emptyText} />;
+  if (items.length === 0 && hasError) return <RecentWorkError onRetry={onRetry} />;
+  if (items.length === 0) return <EmptyRows {...empty} />;
 
   return (
     <div className={frame}>
@@ -107,18 +115,20 @@ export function RecentWorkList({
   items,
   loading,
   hasError,
-  emptyText,
+  empty,
+  onRetry,
   onSelect,
 }: {
   items: RecentWorkItem[];
   loading: boolean;
   hasError: boolean;
-  emptyText: string;
+  empty: EmptyCopy;
+  onRetry: () => void;
   onSelect: (item: RecentWorkItem) => void;
 }) {
   if (loading && items.length === 0) return <p className="py-3 type-caption text-muted-foreground">Loading your recent work…</p>;
-  if (items.length === 0)
-    return <p className="py-3 type-caption text-muted-foreground">{hasError ? "Your recent work could not be loaded." : emptyText}</p>;
+  if (items.length === 0 && hasError) return <RecentWorkError onRetry={onRetry} className="mb-0.5" />;
+  if (items.length === 0) return <EmptyState icon={Inbox} title={empty.title} description={empty.body} className="py-5" />;
   return (
     <ul className="flex flex-col">
       {items.map((item) => {
@@ -152,16 +162,20 @@ export function QueryRunsTable({
   runs,
   loading,
   hasError,
+  empty,
+  onRetry,
   onSelect,
 }: {
   runs: QueryRun[];
   loading: boolean;
   hasError: boolean;
+  empty: EmptyCopy;
+  onRetry: () => void;
   onSelect: (run: QueryRun) => void;
 }) {
   if (loading && runs.length === 0) return <SkeletonRows />;
-  if (runs.length === 0)
-    return <EmptyRows text={hasError ? "Your query history could not be loaded." : "You have not run a query yet."} />;
+  if (runs.length === 0 && hasError) return <RecentWorkError onRetry={onRetry} />;
+  if (runs.length === 0) return <EmptyRows {...empty} />;
 
   return (
     <div className={frame}>
@@ -227,14 +241,20 @@ function SkeletonRows() {
   );
 }
 
-/** SPEC "Empty state": 36 px muted tile, Title/Section, Caption. */
-function EmptyRows({ text }: { text: string }) {
+/** SPEC "Empty state" inside the table's card: tile, Title/Section and the cause. */
+function EmptyRows({ title, body }: EmptyCopy) {
   return (
-    <div className={cn(frame, "flex flex-col items-center gap-2.5 px-4 py-6 text-center")}>
-      <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-        <Inbox aria-hidden="true" className="size-[18px]" />
-      </span>
-      <p className="type-caption text-muted-foreground">{text}</p>
+    <div className={frame}>
+      <EmptyState icon={Inbox} title={title} description={body} />
     </div>
+  );
+}
+
+/** Frame 83 "Error": what failed, that nothing is lost, and Try again. */
+function RecentWorkError({ onRetry, className }: { onRetry: () => void; className?: string }) {
+  return (
+    <LoadErrorCard title="Recent work could not load" onRetry={onRetry} healthLink={false} className={className}>
+      Your files and queries are safe. Try again in a moment.
+    </LoadErrorCard>
   );
 }

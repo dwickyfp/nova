@@ -67,6 +67,8 @@ describe("home data", () => {
     expect(formatRelativeTime(new Date(now - 2 * 3600e3).toISOString(), now)).toBe("2 h ago");
     expect(formatRelativeTime(new Date(now - 30 * 3600e3).toISOString(), now)).toBe("Yesterday");
     expect(greeting(NOW)).toBe("Good morning");
+    // Astro's welcome rule: nobody is wished a good morning at 4 a.m.
+    expect(greeting(new Date(2026, 11, 1, 4, 39))).toBe("Good evening");
   });
 
   it("merges workspace files and saved runs newest first", () => {
@@ -199,6 +201,8 @@ describe("activitySentence", () => {
   });
 });
 
+const EMPTY = { title: "Nothing yet", body: "Work you open shows here." };
+
 describe("QueryRunsTable", () => {
   it("marks failed runs and opens a run", async () => {
     const onSelect = vi.fn();
@@ -206,6 +210,8 @@ describe("QueryRunsTable", () => {
       <QueryRunsTable
         loading={false}
         hasError={false}
+        empty={EMPTY}
+        onRetry={vi.fn()}
         onSelect={onSelect}
         runs={[
           { log_id: "1", query_id: "1", event_time: new Date().toISOString(), sql_text: "SELECT 1", status: "ERROR", duration_ms: 53, rows_affected: null, database_name: "sales_db", schema_name: null, file_id: null, active_role: "ANALYST" },
@@ -225,7 +231,7 @@ describe("RecentWorkList", () => {
     const onSelect = vi.fn();
     const item = { id: "1", title: "orders_by_region.sql", type: "query" as const, location: "Shared/Sales", edited: "2 h ago", sortTime: 1, fileId: "f1", sql: null };
     const next = { ...item, id: "2", title: "margin_by_plan.sql", fileId: "f2" };
-    const screen = await render(<RecentWorkList items={[item, next]} loading={false} hasError={false} emptyText="Nothing yet" onSelect={onSelect} />);
+    const screen = await render(<RecentWorkList items={[item, next]} loading={false} hasError={false} empty={EMPTY} onRetry={vi.fn()} onSelect={onSelect} />);
     const row = screen.getByRole("button", { name: /orders_by_region\.sql/ });
     await expect.element(row).toHaveTextContent("orders_by_region.sqlSQL · Shared / Sales2 h ago");
     // P1b: rows sit on a 64 px pitch, the divider included.
@@ -251,14 +257,21 @@ describe("RecentWorkList", () => {
       ["Revenue Analyst", "a1", "3 h ago"],
     ]);
     const onSelect = vi.fn();
-    const screen = await render(<RecentWorkList items={items} loading={false} hasError={false} emptyText="Nothing yet" onSelect={onSelect} />);
+    const screen = await render(<RecentWorkList items={items} loading={false} hasError={false} empty={EMPTY} onRetry={vi.fn()} onSelect={onSelect} />);
     await expect.element(screen.getByRole("button", { name: /Churn Coach/ })).toHaveTextContent("Churn CoachAgent · Studio10 min ago");
     await screen.getByRole("button", { name: /Revenue Analyst/ }).click();
     expect(onSelect).toHaveBeenCalledWith(items[1]);
   });
 
   it("says so when there is nothing or it could not load", async () => {
-    const screen = await render(<RecentWorkList items={[]} loading={false} hasError emptyText="Nothing yet" onSelect={vi.fn()} />);
-    await expect.element(screen.getByText("Your recent work could not be loaded.")).toBeVisible();
+    const empty = await render(<RecentWorkList items={[]} loading={false} hasError={false} empty={EMPTY} onRetry={vi.fn()} onSelect={vi.fn()} />);
+    await expect.element(empty.getByText("Nothing yet")).toBeVisible();
+    await expect.element(empty.getByText("Work you open shows here.")).toBeVisible();
+    const onRetry = vi.fn();
+    const failed = await render(<RecentWorkList items={[]} loading={false} hasError empty={EMPTY} onRetry={onRetry} onSelect={vi.fn()} />);
+    // Frame 83: a load failure is an error card with Try again, not the empty state.
+    await expect.element(failed.getByRole("alert")).toHaveTextContent("Recent work could not load");
+    await failed.getByRole("button", { name: "Try again" }).click();
+    expect(onRetry).toHaveBeenCalled();
   });
 });

@@ -124,17 +124,19 @@ export function HomeMetrics({
   return (
     <section
       aria-label="Your figures"
-      // Phone (P1) two compact cards a row, tablet (T1) four; desktop (01) full cards.
+      // Phone (P1) two compact cards a row; tablet (T1), Expanded (S2 rail) and
+      // desktop (01) one row of four.
       className={cn(
         "grid grid-cols-2 gap-2 sm:gap-3",
-        shown.length >= 4 ? "md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3",
+        shown.length >= 4 ? "md:grid-cols-4" : "md:grid-cols-3",
       )}
     >
       {shown.map((def) => {
         const figure = summary.data?.[def.id];
         const value = figure?.value === null || figure === undefined ? undefined : formatCount(figure.value);
         const trend = figure ? trendOf(figure, def) : undefined;
-        const footer = footerFor(def, period, compare);
+        // A loaded figure with no value is one the engine does not record ("—"), not a zero.
+        const footer = summary.data && value === undefined ? "Not recorded" : footerFor(def, period, compare);
         const snapshot: FigureSnapshot | undefined =
           value === undefined
             ? undefined

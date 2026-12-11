@@ -111,7 +111,8 @@ export function NavUser({ user, large = false }: NavUserProps & {
               aria-label={`Account: ${name}, role ${activeRole}`}
               className={cn(
                 'flex items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
-                large ? 'size-8' : 'size-6'
+                // A 44 px touch target round the 32 px avatar on the tablet rail (RULES §5b).
+                large ? 'size-11' : 'size-6'
               )}
             >
               <UserAvatar name={name} className={large ? 'size-8' : undefined} />

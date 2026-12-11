@@ -306,6 +306,9 @@ salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
 | Role detail · Nested roles tanpa nesting (43b) | Diagram rantai | Diagram tidak tampil bila hanya ada role ini | Rantai satu kotak tidak menjelaskan apa pun; tabel di bawahnya sudah menyatakan belum ada nesting |
 | Production Health · temuan Review di Readiness audit (54) | Callout per temuan | Satu kartu "Check these separately" berisi baris polos; Pass/Needs change/Blocked tetap callout | Sepuluh callout biru bertumpuk menenggelamkan temuan yang benar-benar perlu tindakan |
 | Cluster Monitor · baris layanan sehat (53) | Teks status dari layanan | Kalimat polos per layanan ("Ready for queries", "N ready"); pesan layanan hanya tampil saat tidak sehat | Pesan layanan menyebut internal (Redis, PING, leader lease) yang tidak boleh tampil di UI (RULES §11) |
+| Home · kartu angka yang tidak dicatat engine (01, Rows scanned) | Angka dengan footer jendela waktu ("Last 24 hours") | "—" dengan footer "Not recorded" | Engine tidak mencatat rows scanned untuk setiap pernyataan; footer jendela waktu di bawah tanda pisah terbaca seperti nol, padahal nilainya memang tidak ada |
+| Home · kartu Query volume, Pinned, Activity dan Recent work gagal dimuat (tidak digambar) | Pola error frame 83 dengan Try again dan Production Health | Kartu error frame 83 dengan Try again saja, tanpa tautan Production Health | Kartu Home kecil dan dipakai semua role; Production Health hanya bisa dibuka admin, jadi tautannya menjadi jalan buntu bagi role lain. Teks lama ("could not be loaded" sebagai caption abu-abu, atau ajakan Pin saat pin gagal dimuat) tidak membedakan gagal dari kosong |
+| Docs · tombol Search docs di Compact (70, tidak digambar untuk ponsel) | Search field 26 berbingkai | Tombol ikon 44 tanpa bingkai, ikon 20 | Sama dengan tombol Search di top bar aplikasi pada Compact dan tombol menu di sebelahnya; kotak putih 44 di tepi layar terlihat terpotong |
 
 ---
 

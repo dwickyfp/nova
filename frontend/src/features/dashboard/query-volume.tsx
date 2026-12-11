@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
+import { LoadErrorCard } from "@/components/ui/load-error-card";
 import {
   CHART_RUN_LIMIT,
   hourlyCounts,
@@ -65,7 +66,17 @@ export function QueryVolumeCard({ now }: { now: Date }) {
         </div>
       </div>
       {today.isError || lastWeek.isError ? (
-        <ChartMessage text="Could not load your query history." />
+        <LoadErrorCard
+          title="Query volume could not load"
+          onRetry={() => {
+            void today.refetch();
+            void lastWeek.refetch();
+          }}
+          healthLink={false}
+          className="w-full max-w-[640px]"
+        >
+          Your query history is safe. Try again in a moment.
+        </LoadErrorCard>
       ) : !series ? (
         <div className="h-[190px] w-full max-w-[640px] animate-pulse rounded-md bg-subtle" aria-label="Loading" />
       ) : empty ? (

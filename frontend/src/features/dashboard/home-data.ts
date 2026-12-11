@@ -1,4 +1,5 @@
 import { isEditableName, isNotebookName } from "@/features/workspaces/notebook/names";
+import { GREETING, daypartAt } from "@/features/studio/greeting";
 
 /** One run from `/query/history`: the signed-in user's own queries. */
 export type QueryRun = {
@@ -182,11 +183,9 @@ export function formatRelativeTime(value: string | null | undefined, now = Date.
   });
 }
 
+/** The same daypart rule as Astro's welcome, so Home and Astro never disagree. */
 export function greeting(now: Date): string {
-  const hour = now.getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
+  return GREETING[daypartAt(now.getHours())];
 }
 
 export function compactSql(sql: string): string {
