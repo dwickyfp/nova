@@ -7,6 +7,7 @@
 //! ```
 
 mod alter;
+mod ballista_scaling;
 mod changes;
 mod chaos;
 mod clustering;
