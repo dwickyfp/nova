@@ -15,7 +15,7 @@ export type ConnectionSummary = {
   /** `managed`: entered through LakeSpace. `external`: a secret store reference. `none`: not needed. */
   credential_source: 'managed' | 'external' | 'none' | string
   has_credentials: boolean
-  /** A write credential is set: notebooks may write to its catalogs where Ranger allows. */
+  /** A write credential is set: notebooks may write to its catalogs where access rules allow. */
   writable?: boolean
   owner: string | null
   comment: string | null

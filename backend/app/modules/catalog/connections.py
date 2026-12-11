@@ -79,6 +79,53 @@ class CatalogConnectionError(CatalogError):
     """A connection request LakeSpace refused."""
 
 
+#: Connection types the gateway can read as a linked database.
+LINKABLE_TYPES = frozenset({"postgres"})
+
+
+def _quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def linked_database_sql(name: str, connection: str, comment: str | None = None) -> str:
+    """``CREATE DATABASE name FROM CONNECTION source`` for the gateway.
+
+    It names the connection, never a credential: the gateway fetches the
+    credential entered for the connection itself.
+    """
+    sql = (
+        f"CREATE DATABASE {_quoted(safe_name(name))} "
+        f"FROM CONNECTION {_quoted(safe_name(connection))}"
+    )
+    if comment:
+        sql += f" COMMENT = {_literal(comment)}"
+    return sql
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def gateway_connection_sql(
+    name: str, endpoint: Endpoint, secret_ref: str, comment: str | None = None
+) -> str:
+    """``CREATE CONNECTION IF NOT EXISTS`` for a PostgreSQL connection on the gateway.
+
+    A linked database reads through the gateway's own connection of the same
+    name, and credential entry verifies that connection, so LakeSpace makes it
+    first. It carries the secret reference, never a credential, and an endpoint
+    without options: the gateway refuses a query string in ``ENDPOINT``.
+    """
+    sql = (
+        f"CREATE CONNECTION IF NOT EXISTS {_quoted(safe_name(name))} TYPE = POSTGRES "
+        f"ENDPOINT = {_literal(f'{endpoint.host}:{endpoint.port}/{endpoint.database}')} "
+        f"SECRET = {_literal(secret_ref)}"
+    )
+    if comment:
+        sql += f" COMMENT = {_literal(comment)}"
+    return sql
+
+
 def safe_name(name: str) -> str:
     """A connection or catalog identifier, validated like a catalog name."""
     try:
@@ -329,6 +376,12 @@ class ConnectionService:
                 if if_not_exists:
                     return await self.describe(name, user)
                 raise CatalogConnectionError(f"Connection '{name}' already exists")
+            if connector_type in LINKABLE_TYPES:
+                from .service import catalog_service
+
+                await catalog_service._run_as_caller(
+                    gateway_connection_sql(name, parsed, ref, comment), user,
+                )
             now = lakespace_now()
             await self.repo.upsert(
                 {
@@ -441,7 +494,8 @@ class ConnectionService:
         name = safe_name(name)
         await self._authorize(user, "DROP_CONNECTION", name)
         try:
-            if await self.repo.get(name) is None:
+            row = await self.repo.get(name)
+            if row is None:
                 if if_exists:
                     return False
                 raise CatalogConnectionError(f"Connection '{name}' does not exist")
@@ -450,6 +504,12 @@ class ConnectionService:
                 raise CatalogConnectionError(
                     f"Connection '{name}' is used by catalog(s) {', '.join(sorted(users))}; "
                     "drop them first"
+                )
+            if row["connector_type"] in LINKABLE_TYPES:
+                from .service import catalog_service
+
+                await catalog_service._run_as_caller(
+                    f"DROP CONNECTION IF EXISTS {_quoted(name)}", user,
                 )
             await self.repo.delete(name)
         except Exception as exc:
@@ -504,7 +564,14 @@ class ConnectionService:
         properties: dict[str, str] | None = None,
         if_not_exists: bool = False,
     ) -> str:
-        """Create a JDBC catalog from a connection, as the caller. Returns its name."""
+        """Link a database to a PostgreSQL connection, as the caller. Returns its name.
+
+        The LakeSpace gateway reads an external source only as a linked
+        database (``CREATE DATABASE name FROM CONNECTION source``), and only a
+        PostgreSQL one. A connection of another type is refused here, before
+        any credential is resolved, because the gateway has no statement that
+        builds a catalog from it.
+        """
         from .service import catalog_service
 
         name, connection = safe_name(name), safe_name(connection)
@@ -519,19 +586,20 @@ class ConnectionService:
             if row is None:
                 raise CatalogConnectionError(f"Connection '{connection}' does not exist")
             source = SOURCES.get(row["connector_type"])
-            if source is None:
+            if source is None or row["connector_type"] not in LINKABLE_TYPES:
+                label = source.label if source is not None else row["connector_type"]
                 raise CatalogConnectionError(
-                    f"A {row['connector_type']} connection cannot back a catalog; catalogs "
-                    "are built from " + ", ".join(sorted(SOURCES)) + " connections"
+                    f"A {label} connection cannot back a catalog: the LakeSpace gateway "
+                    "links only PostgreSQL connections, as a linked database"
                 )
-            sql = source.build_catalog_sql(
-                name,
-                endpoint_of(row),
-                await self.resolve_credentials(row),
-                comment=comment,
-                properties=properties,
+            if properties:
+                raise CatalogConnectionError("A linked database takes no engine properties")
+            # The gateway fetches the entered credential itself; this only
+            # checks that one is configured before the statement runs.
+            await self.resolve_credentials(row)
+            await catalog_service._run_as_caller(
+                linked_database_sql(name, connection, comment), user,
             )
-            await catalog_service._run_as_caller(sql, user)
             now = lakespace_now()
             await self.catalogs.upsert_catalog(
                 {

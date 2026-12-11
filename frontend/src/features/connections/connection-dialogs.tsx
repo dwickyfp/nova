@@ -535,7 +535,7 @@ export function CredentialsDialog({
           <DialogTitle>{writing ? 'Notebook writes' : 'Enter credentials'}</DialogTitle>
           <DialogDescription>
             {writing
-              ? `Notebooks write to ${connection?.name ?? 'this source'} with this account, only where Ranger lets the person write. Use an account limited to the tables notebooks may change. It is stored encrypted and never shown again.`
+              ? `Notebooks write to ${connection?.name ?? 'this source'} with this account, only where access rules let the person write. Use an account limited to the tables notebooks may change. It is stored encrypted and never shown again.`
               : `New credentials for ${connection?.name ?? 'this connection'} replace the current ones. They are stored encrypted and never shown again.`}
           </DialogDescription>
         </DialogHeader>
@@ -581,9 +581,9 @@ type CatalogChoice = SourceType | typeof INTERNAL_CATALOG.type
 
 /**
  * Add a catalog. LakeSpace (internal), the default, takes a name only: the
- * platform's own catalog and storage hold its data. A StarRocks, PostgreSQL,
- * Snowflake, or Iceberg catalog reads another system: reuse a connection of that type,
- * or register one in the same step.
+ * platform's own catalog and storage hold its data. A PostgreSQL catalog is a
+ * linked database that reads another PostgreSQL database: reuse a PostgreSQL
+ * connection, or register one in the same step.
  */
 export function AddCatalogDialog({
   open,

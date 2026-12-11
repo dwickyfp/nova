@@ -1,6 +1,6 @@
 ---
 title: Connections and external catalogs
-description: Add a LakeSpace (internal) catalog by name, or connect a StarRocks, PostgreSQL, Snowflake or Iceberg REST source, turn it into a catalog, and query its tables next to your LakeSpace data.
+description: Add a LakeSpace (internal) catalog by name, or link a PostgreSQL database through a connection and query its tables next to your LakeSpace data.
 ---
 
 ## What it is
@@ -8,16 +8,17 @@ description: Add a LakeSpace (internal) catalog by name, or connect a StarRocks,
 - A **connection** stores how to reach another database: its type, address,
   and the account LakeSpace signs in with. The password is stored encrypted and is
   never shown again.
-- An **external catalog** is built from a connection. Its schemas and tables
+- An **external catalog** is a database linked to a PostgreSQL connection. Its schemas and tables
   appear in [Database Explorer](/docs/data/database-explorer) and can be
   queried as `catalog.schema.table`.
 
 A **LakeSpace (internal)** catalog needs no connection: LakeSpace stores its
 data itself. See [Add a LakeSpace (internal) catalog](#add-a-lakespace-internal-catalog).
 
-LakeSpace can build external catalogs from **StarRocks**, **PostgreSQL**, **Snowflake** and
-**Iceberg** (REST catalog) connections. Iceberg has its own page:
-[Iceberg catalogs](/docs/data/iceberg-catalogs).
+LakeSpace builds external catalogs from **PostgreSQL** connections only.
+Connections of other types (**StarRocks**, **Snowflake**, **Iceberg**) can be
+saved, but no catalog reads them. LakeSpace's own tables are Iceberg tables:
+see [Iceberg catalogs](/docs/data/iceberg-catalogs).
 
 ## Before you start
 
@@ -89,22 +90,27 @@ creates nothing. Ask an administrator to set it up.
 
 ## Add a source and its catalog in one step
 
+An external catalog is a linked database: LakeSpace reads another
+PostgreSQL database through a PostgreSQL connection, and the data stays read
+only. PostgreSQL is the one source a catalog can read.
+
 1. In **Database Explorer**, click **Add catalog**.
-2. Choose the source type: **StarRocks**, **PostgreSQL**, **Snowflake**, or
-   **Iceberg**.
+2. Choose **PostgreSQL**.
 3. Type a **Catalog name**, for example `sales_pg`.
-4. Under **Connection**, pick an existing connection, or choose
-   **New PostgreSQL connection** (or the type you picked) and fill in:
+4. Under **Connection**, pick an existing PostgreSQL connection, or choose
+   **New PostgreSQL connection** and fill in:
    - **Connection name**;
-   - the address: for StarRocks, **FE host** and **Query port**; for
-     PostgreSQL, **Host**, **Port**, and **Database**; for Snowflake,
-     **Account**, **Database**, **Warehouse**, and optionally **Role**; for
-     Iceberg, **Catalog URI** and optionally **Warehouse**, **Storage
-     endpoint** and **Storage region**;
-   - the account: **Username** and **Password** (for Snowflake, **User** and a
-     **Programmatic access token**; for Iceberg, the storage **Access key ID**
-     and **Secret access key**).
+   - the address: **Host**, **Port**, and **Database**;
+   - the account: **Username** and **Password**.
 5. Optionally add a comment, then click **Add catalog**.
+
+In SQL, the same catalog is a connection, then a database linked to it:
+
+```sql
+CREATE CONNECTION sales_pg_conn TYPE = POSTGRES
+  ENDPOINT = 'db.internal:5432/sales' SECRET = 'lakespace://sales_pg_conn';
+CREATE DATABASE sales_pg FROM CONNECTION sales_pg_conn;
+```
 
 To add only a connection, click **New connection** on the Connections page,
 choose the source, and click **Continue**; or pick a source under **Add another
