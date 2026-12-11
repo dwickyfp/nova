@@ -735,7 +735,5 @@ cargo test -p lakespace-sql --test it conformance_registry::coverage_report -- -
 The registry has no reason column, so these IDs record why they stay open
 here:
 
-- NSQL-NAME-003 (`A-W5`): creating a database is control-plane
-  provisioning, which does not exist yet.
 - NSQL-VAL-007 (`frontend`, `A-W4`): the `AT`/`BEFORE` and `SAMPLE` halves
   are checked on the plan; the `CHANGES` half waits for streams.

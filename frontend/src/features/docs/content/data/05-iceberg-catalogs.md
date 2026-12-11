@@ -40,7 +40,8 @@ SHOW DATABASES LIKE 'iceberg_demo';
   a letter.
 - Your role becomes able to use the database and to create schemas in it.
   Grant other roles `USAGE` on it so they can see it.
-- A new database has no schemas yet. Create one before you create tables.
+- A new database has one schema, `public`, which your role owns. Create
+  more schemas for your tables as you need them.
 - `CREATE DATABASE IF NOT EXISTS` does nothing when the name is taken.
 - **Database Explorer** does the same: **+** above the tree, then
   **Add catalog** and **LakeSpace (internal)**. See

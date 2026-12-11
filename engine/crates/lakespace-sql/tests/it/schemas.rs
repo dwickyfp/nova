@@ -419,6 +419,41 @@ fn create_database_makes_an_internal_database_for_the_active_role() {
     assert!(made.is_empty());
 }
 
+/// NSQL-NAME-003: a new database holds schema `public`, owned by the role
+/// that created it.
+#[test]
+fn a_new_database_holds_schema_public_owned_by_its_creator() {
+    let calls = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let hook = Arc::new(Recorder::default());
+            let mut s = session("builder", hook.clone());
+            s.set_internal_databases(Arc::new(Internal {
+                made: Mutex::new(Vec::new()),
+            }));
+            rt.block_on(s.execute("create database sales")).unwrap();
+            assert_eq!(s.notice(), None);
+            hook.calls.lock().unwrap().clone()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(
+        calls,
+        [format!(
+            "create sales.public {:?}",
+            NewSchema {
+                owner_role: Some("builder".to_owned()),
+                ..Default::default()
+            }
+        )]
+    );
+}
+
 /// A served or stored name is `LAKESPACE_OBJECT_EXISTS`, or a notice with
 /// `IF NOT EXISTS`; names, `OR REPLACE` and properties are checked first.
 #[test]

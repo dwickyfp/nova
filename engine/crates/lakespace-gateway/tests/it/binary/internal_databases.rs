@@ -159,7 +159,13 @@ async fn create_database_makes_an_internal_database_its_role_builds_in() {
     let writer = lakespace_iceberg::catalog::connect(&own(&write.credential))
         .await
         .unwrap();
-    assert!(writer.list_namespaces(None).await.unwrap().is_empty());
+    // NSQL-NAME-003: it holds schema `public` and nothing else.
+    let namespaces = writer.list_namespaces(None).await.unwrap();
+    assert_eq!(
+        namespaces,
+        [NamespaceIdent::new("public".into())],
+        "{namespaces:?}"
+    );
 
     // Its maker builds in it: a schema, a table, rows, and reads them back.
     query(&mut cy, &format!("create schema {schema}"))

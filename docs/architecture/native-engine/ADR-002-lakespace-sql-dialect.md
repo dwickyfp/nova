@@ -448,7 +448,7 @@ Rules:
   `internal_catalog`, and is `LAKESPACE_FEATURE_UNSUPPORTED` otherwise
   (grammar/ddl.md §2). `DROP DATABASE` of a configured or internal database
   is `LAKESPACE_FEATURE_UNSUPPORTED`. NSQL-NAME-003 (`public` in every new
-  database) stays pending.
+  database, owned by the creating role) passes.
 - **Unsigned integers** are not LakeSpace types. External unsigned columns read as
   the next wider signed type, or `DECIMAL(20,0)` for 64-bit.
 

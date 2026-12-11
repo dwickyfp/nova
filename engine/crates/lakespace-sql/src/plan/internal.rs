@@ -141,7 +141,31 @@ impl LakeSpaceSession {
         }
         self.attach_internal_databases();
         self.grant_creator(&database, &owner).await;
+        self.create_public_schema(&database, &owner).await;
         Ok(())
+    }
+
+    /// Every new database holds schema `public`, owned by the creating role
+    /// (NSQL-NAME-003). A failure leaves a notice: the database is made
+    /// either way, and `CREATE SCHEMA public` finishes it.
+    async fn create_public_schema(&self, database: &str, role: &str) {
+        let Some(hook) = self.table_ddl.clone() else {
+            return;
+        };
+        let new = super::ddl::NewSchema {
+            owner_role: Some(role.to_owned()),
+            ..Default::default()
+        };
+        match hook
+            .create_schema(database, super::schemas::PUBLIC, &new)
+            .await
+        {
+            Ok(_) => {}
+            Err(e) if e.code == ErrorCode::ObjectExists => {}
+            Err(_) => self.leave_notice(format!(
+                "database {database} was created without schema public;                  run CREATE SCHEMA {database}.public to add it"
+            )),
+        }
     }
 
     /// Grants the creating role what it needs to use its new database. A
