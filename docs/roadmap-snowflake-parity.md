@@ -105,7 +105,7 @@ engineering risk: no new component, no new dependency, no open decision.
 | **#7** | Backup / restore / time travel | `WRAP_STARROCKS` | M | P1 | nothing | `BACKUP SNAPSHOT` / `RESTORE SNAPSHOT` driven from LakeSpace; snapshot list; recycle-bin browser with recovery; a dropped table is recovered and its row count matches pre-drop, asserted by an L3 test. |
 | **#16** | Resource groups / warehouses | `WRAP_STARROCKS` | M | P1 | nothing | Resource group CRUD + classifier configuration; a query routed to a group is attributed to it in `SHOW` output, asserted by test; the group's quota is enforced by the engine, not simulated by LakeSpace. |
 | **#15** | Stage-native `@stage` file access | `NOVA_NATIVE` | M | P0 | nothing | All 8 open defects from NOVA-17 closed; `@stage` parse is grammar-based, not regex; the `ml_engine` `training_sql` path runs through the guard, the `@stage` translator, credential injection, and redaction; regression tests for each defect. |
-| **#12** | Task DAG / cron / streams | `NOVA_NATIVE` | L | P0 | nothing | **9a complete and merged. 9b complete and merged** (grammar + lowering + runtime + task graph UI, PRs #57, #60, #61, #62, #64, #65; `NOVA-54` `done`). Remaining scope: **9c (stream providers)** only. |
+| **#12** | Task DAG / cron / streams | `NOVA_NATIVE` | L | P0 | nothing | **9a complete and merged. 9b complete and merged** (grammar + lowering + runtime + task graph UI, PRs #57, #60, #61, #62, #64, #65; `NOVA-54` `done`). **9c (stream providers) is superseded** (2026-12-11): its three providers read StarRocks (`SHOW PARTITIONS` and `VisibleVersion`, MV refresh, load events), which W5 removes. A task now waits on a LakeSpace engine stream (`WHEN STREAM s HAS DATA`, checked through the gateway's `SHOW STREAMS`, W5 R7; `backend/app/modules/task_orchestration/gateway_streams.py`). |
 
 **Why #3/#4/#7/#16 can start immediately:** all four are `WRAP_STARROCKS` over
 statements the engine already accepts, with no dependency on #9 or on the engine
@@ -132,7 +132,7 @@ must keep LakeSpace's data in an open format.
 
 | Item | Capability | Strategy | Effort | Prio | Depends on | Exit criteria (measurable) |
 |---|---|---|---|---|---|---|
-| **#13** | ML registry / AI SQL functions | `EMBED_OPEN_SOURCE` (MLflow) | L | P1 | #9 (for artifact-format parity), Phase 2 audit | Full proposal in §3. `CREATE ML_MODEL` resolves a version through an **MLflow model URI**; `CONFIG_*` holds only the pointer; MLflow runs as a sidecar; artifacts land in the stage S3/MinIO; zero credential in any LakeSpace store or log. |
+| **#13** | ML registry / AI SQL functions | `EMBED_OPEN_SOURCE` (MLflow) | L | P1 | #9 (for artifact-format parity), Phase 2 audit | Full proposal in §3. `CREATE ML_MODEL` resolves a version through an **MLflow model URI**; `CONFIG_*` holds only the pointer; MLflow runs as a sidecar; artifacts land in the stage S3/MinIO; zero credential in any LakeSpace store or log. **Not built** (2026-12-11): §3 places compute on StarRocks, which W5 removes, so the sidecar waits for the owner to restate R1 against the LakeSpace engine and the in-app `CREATE MODEL` path. |
 | **#10** | Inverted index / full-text search | `COMPOSE_STARROCKS` | M | P3 | nothing (corrected by NOVA-111) | ✅ Shipped NOVA-111. Index create/list/drop; `MATCH`/`MATCH_ANY`/`MATCH_ALL` with the engine's filter semantics; engine preconditions reported via `/capabilities`. The "shared-data only" claim was wrong — verified on the pinned shared-nothing `4.1.4-4a9848e` build (§4 correction). Relevance scoring is `DEFER` (not on the 4.1.4 predicate path). |
 | **#17** | Cluster monitor | `WRAP_STARROCKS` | M | P2 | nothing | FE/BE/CN node inventory, health, and per-node metrics; alert threshold configuration; the existing metrics-only endpoint becomes a real monitor page. |
 | **#11** | Storage volumes (shared-data) | `WRAP_STARROCKS` | M | P3 | nothing | `CREATE STORAGE VOLUME` CRUD; volume-to-database binding; default volume management; volume credentials never appear in an API response or log. |
@@ -185,7 +185,7 @@ Phase 1  #3 ─┐
          #7 ─┤
          #16 ─┘
          #15 ─ no predecessor
-         #12 ─ 9a done; 9b done (NOVA-54); 9c remains
+         #12 ─ 9a done; 9b done (NOVA-54); 9c superseded by engine streams
 
 Phase 2  #8 ─ no predecessor
          #21 ── #16
