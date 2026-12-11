@@ -41,16 +41,16 @@ async def test_draft_repairs_syntax_without_consent_or_execution():
                    "required_tools": [], "skills": [], "ml_task": None},
         script=[
             tool_call_frame("invalid", name="validate_sql",
-                            arguments={"sql": "GRANT ROLE analyst TO USER 'alice'"}),
+                            arguments={"sql": "GRANT analyst TO USER alice"}),
             tool_call_frame("valid", name="validate_sql",
-                            arguments={"sql": "GRANT analyst TO USER 'alice'"}),
-            text_frame("```sql\nGRANT analyst TO USER 'alice';\n```"),
+                            arguments={"sql": "GRANT ROLE analyst TO USER alice"}),
+            text_frame("```sql\nGRANT ROLE analyst TO USER alice;\n```"),
         ],
     ))
     assert result.tool_runs == ["validate_sql", "validate_sql"]
     assert result.consent_prompts == []
     assert result.finish_reason == "stop"
-    assert "GRANT analyst" in result.text
+    assert "GRANT ROLE analyst TO USER alice" in result.text
 
 
 @pytest.mark.asyncio
@@ -127,7 +127,7 @@ async def test_protected_password_is_transient_and_never_model_input():
 @pytest.mark.asyncio
 async def test_multi_step_sql_workflow_remains_bounded_and_approved():
     queries = ["CREATE ROLE audit_role", "GRANT SELECT ON a.b TO ROLE audit_role",
-               "GRANT audit_role TO USER 'alice'"]
+               "GRANT ROLE audit_role TO USER alice"]
     result = await run_scenario(Scenario(
         name="typed_three_step", content="Create role and grant access", tools=[TrackedWrite()],
         script=[*(tool_call_frame(str(i), name="query_mutate", arguments={"sql": sql})

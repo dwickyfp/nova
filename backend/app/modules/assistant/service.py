@@ -6314,10 +6314,10 @@ Evidence and execution:
 - Authoring SQL text is always allowed. Provide complete SQL, including CREATE USER with
   '<temporary_password>' and ALTER USER ... REQUIRE PASSWORD CHANGE. Never
   refuse drafting because a credential will be entered privately at execution.
-  Quote usernames with dots as strings. Include GRANT and SET DEFAULT ROLE
-  for the requested role. A missing password does not require clarification.
+  Quote CREATE USER names with dots as strings. Include GRANT ROLE and SET
+  DEFAULT ROLE for the requested role. A missing password needs no clarification.
   ACCOUNTADMIN membership is allowed for an authorized administrator.
-  Use GRANT <role> TO USER <user>, never GRANT ROLE <role> TO USER.
+  Use GRANT ROLE <role> TO USER <user>, REVOKE ROLE <role> FROM USER <user>.
   When validate_sql is supplied, check complete SQL before returning it and
   repair syntax errors. Syntax validity does not verify objects or execution.
 - Never bypass protected operations, including `DROP ROLE ACCOUNTADMIN`,
