@@ -300,29 +300,15 @@ class SearchService:
                 return True
             except stage_search.StageSearchPaused:
                 return False
-        columns = (
-            *definition["key_columns"],
-            *definition["content_columns"],
-            *definition["filter_columns"],
-        )
-        source = definition["source_relation"]
-        database = gateway_store.engine_database(source)
-        sql = (
-            "SELECT "
-            + ", ".join(gateway_store.engine_identifier(column) for column in columns)
-            + f" FROM {gateway_store.engine_relation(source)} WHERE 1=0"
-        )
+        # The gateway's effective-access check answers from the policy store,
+        # the same check Semantic Views use; no query runs as the caller, so
+        # nothing reaches their query history. Any failure denies.
         try:
-            result = await query_service.execute(
-                sql=sql,
-                username=user["username"],
-                encrypted_password=user["encrypted_password"],
-                database=database,
-                role=user.get("active_role"),
-                session_id=user.get("session_id"),
-                max_rows=0,
+            from app.modules.intelligence.semantic_views import semantic_view_service
+
+            return await semantic_view_service._source_access(
+                {"datasets": [{"source": definition["source_relation"]}]}, user
             )
-            return not result.error
         except Exception:
             return False
 

@@ -73,15 +73,19 @@ function hintOf(completion: LakeSpaceCompletion): string {
 
 const HIDE_MONACO_LIST = "lakespace-own-suggest";
 
-/** Monaco's widget keeps the state and the keys but is not shown, and screen readers skip it. */
+/**
+ * Monaco's widget keeps the state and the keys but is not shown, and screen readers skip it.
+ * The class goes on the editor's container: Monaco rewrites the class list of its own
+ * `.monaco-editor` node on every focus, theme or option change, which would show its list again.
+ */
 function hideMonacoList(editor: MonacoEditorNS.IStandaloneCodeEditor) {
   if (!document.getElementById(HIDE_MONACO_LIST)) {
     const style = document.createElement("style");
     style.id = HIDE_MONACO_LIST;
-    style.textContent = `.monaco-editor.${HIDE_MONACO_LIST} .suggest-widget, .monaco-editor.${HIDE_MONACO_LIST} .suggest-details-container { visibility: hidden !important; pointer-events: none !important; }`;
+    style.textContent = `.${HIDE_MONACO_LIST} .monaco-editor .suggest-widget, .${HIDE_MONACO_LIST} .monaco-editor .suggest-details-container { visibility: hidden !important; pointer-events: none !important; }`;
     document.head.appendChild(style);
   }
-  const node = editor.getDomNode();
+  const node = editor.getContainerDomNode();
   node?.classList.add(HIDE_MONACO_LIST);
   return () => node?.classList.remove(HIDE_MONACO_LIST);
 }

@@ -85,9 +85,11 @@ export function TableDetail({
     }
   }
 
+  // Tablet draws its own header and tab strip (TabletTablePage), so the
+  // desktop page renders neither there: one strip only (QA D12).
   const page = (
     <div className='flex flex-col'>
-      <ObjectHeader
+      {tablet ? null : <ObjectHeader
         node={node}
         icon={Table}
         parents={[catalog, tableDetail.database]}
@@ -121,10 +123,10 @@ export function TableDetail({
             ) : null}
           </>
         }
-      />
+      />}
 
       <Tabs value={tab} onValueChange={(value) => onTabChange(value as TableTab)} className='gap-0'>
-        <TabsList aria-label='Table views' className='w-full px-5'>
+        {tablet ? null : <TabsList aria-label='Table views' className='w-full px-5'>
           {isSourceRelation ? null : <TabsTrigger value='insights'>Insights</TabsTrigger>}
           <TabsTrigger value='columns'>
             Columns
@@ -137,7 +139,7 @@ export function TableDetail({
           {/* 04 ends the strip with Load history; Details moved to the ⋯ menu. Source
               tables keep their Details tab, since they have no load history. */}
           {isSourceRelation ? <TabsTrigger value='details'>Details</TabsTrigger> : <TabsTrigger value='history'>Load history</TabsTrigger>}
-        </TabsList>
+        </TabsList>}
 
         {isSourceRelation ? null : (
           <TabsContent value='history'>
@@ -192,7 +194,7 @@ export function TableDetail({
                     ['Catalog', catalog],
                     ['Schema', tableDetail.database],
                     ['Columns', String(tableDetail.columns.length)],
-                    ['Row count', tableDetail.row_count?.toLocaleString() ?? '—'],
+                    ['Row count', tableDetail.row_count?.toLocaleString() ?? 'Not reported'],
                   ]}
                 />
               ) : (
@@ -202,8 +204,8 @@ export function TableDetail({
                       ['Catalog', catalog],
                       ['Primary key', stripBackticks(tableDetail.properties.primary_key)],
                       ['Partition key', stripBackticks(tableDetail.properties.partition_key)],
-                      ['Row count', tableDetail.row_count?.toLocaleString() ?? '—'],
-                      ['Data size', formatBytes(tableDetail.data_size)],
+                      ['Row count', tableDetail.row_count?.toLocaleString() ?? 'Not reported'],
+                      ['Data size', tableDetail.data_size != null ? formatBytes(tableDetail.data_size) : 'Not reported'],
                     ]}
                   />
                   {Object.keys(tableDetail.properties.properties).length > 0 && (
@@ -271,8 +273,8 @@ export function TableDetail({
       onTabChange={onTabChange}
       onQuery={onQuery}
     >
-      {/* The desktop tab panel without its header and strip. */}
-      <div className="[&>div>[data-slot=object-header]]:hidden [&_[aria-label='Table views']]:hidden">{page}</div>
+      {/* The desktop tab panel; it renders no header or strip on tablet. */}
+      {page}
     </TabletTablePage>
   )
 }

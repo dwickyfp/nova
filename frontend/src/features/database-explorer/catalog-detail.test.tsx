@@ -33,7 +33,7 @@ vi.mock('@/lib/api-client', async (importOriginal) => ({
   api: {
     get: vi.fn(async (path: string) =>
       path.endsWith('/sync-runs?limit=20')
-        ? { runs }
+        ? { runs: path.includes('/iceberg_managed/') ? runs : [] }
         : path.endsWith('/insights?days=30')
           ? {
             days: 30,
@@ -156,12 +156,16 @@ describe('catalog detail view', () => {
 
   it('shows when metadata was last synced and where the catalog came from', async () => {
     const synced = await renderCatalog('engine_only')
-    const unsynced = await renderCatalog('iceberg_managed')
+    const unsynced = await renderCatalog('owned_by_analyst')
+    // QA D11: a sync that finished counts even before the catalog row records its time.
+    const ran = await renderCatalog('iceberg_managed')
 
     expect(synced.text).toContain('Last sync failed')
     expect(synced.badges).toContain('Sync failed')
     expect(synced.text).toContain('Created outside LakeSpace')
     expect(unsynced.text).toContain('Metadata not synced yet')
+    expect(ran.text).not.toContain('Metadata not synced yet')
+    expect(ran.text).toContain('Synced')
   })
 
   it('offers Refresh metadata only when the role may refresh', async () => {

@@ -142,7 +142,8 @@ export function ExternalCatalog({
     )
     .slice(0, 4)
   const failed = catalog?.sync_status === 'error'
-  const synced = catalog?.last_sync_at ?? null
+  // A finished sync counts even when the catalog row has no time for it yet.
+  const synced = catalog?.last_sync_at ?? lastOk?.finished_at ?? null
 
   const facts: Fact[] = [
     {
@@ -153,10 +154,16 @@ export function ExternalCatalog({
     },
     { icon: Folder, label: `${databases.length} ${databases.length === 1 ? one : many}` },
     ...(tableTotal != null ? [{ icon: Table, label: `${tableTotal} ${tableTotal === 1 ? 'table' : 'tables'}` }] : []),
-    {
-      dot: failed ? ('danger' as const) : synced ? ('success' as const) : ('neutral' as const),
-      label: synced ? `${failed ? 'Last sync failed' : 'Synced'} ${formatRelativeTime(synced)}` : 'Metadata not synced yet',
-    },
+    // A LakeSpace catalog is read live, so "not synced" would mislead; it
+    // shows a sync only once one has run.
+    ...(internal && !synced && !failed
+      ? []
+      : [
+          {
+            dot: failed ? ('danger' as const) : synced ? ('success' as const) : ('neutral' as const),
+            label: synced ? `${failed ? 'Last sync failed' : 'Synced'} ${formatRelativeTime(synced)}` : 'Metadata not synced yet',
+          },
+        ]),
     { icon: UserCog, label: 'Queries run as your role' },
     ...(catalog?.source === 'engine' ? [{ label: 'Created outside LakeSpace' }] : []),
   ]

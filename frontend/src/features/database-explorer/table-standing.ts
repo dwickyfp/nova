@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { api } from '@/lib/api-client'
 import { useAuthStore } from '@/stores/auth-store'
 import { resolveSecurable } from './catalog-metadata-api'
-import type { DatabaseUsageResponse } from './types'
+import { useDatabaseUsage } from './schema-overview'
 
 /**
  * The header's Owner and Popularity facts (frame 04): the owner from the
@@ -18,13 +17,7 @@ export function useTableStanding(catalog: string, database: string, table: strin
     staleTime: 60_000,
     retry: false,
   })
-  const usage = useQuery<DatabaseUsageResponse>({
-    queryKey: ['explorer', 'database-usage', epoch, database],
-    queryFn: () => api.get<DatabaseUsageResponse>(`/explorer/databases/${encodeURIComponent(database)}/usage?days=30`),
-    enabled,
-    staleTime: 60_000,
-    retry: false,
-  })
+  const usage = useDatabaseUsage(catalog, database, enabled)
   const tables = usage.data?.tables ?? []
   const own = tables.find((row) => row.name === table)
   const owner = securable.data?.owner_name ?? own?.owner ?? null

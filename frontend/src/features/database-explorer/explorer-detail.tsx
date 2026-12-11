@@ -365,12 +365,12 @@ export function ExplorerDetail({
           </TabsContent>
           {external ? null : (
             <TabsContent value='changes'>
-              <SchemaChangesTab database={dbName} />
+              <SchemaChangesTab catalog={catalogName} database={dbName} />
             </TabsContent>
           )}
           <TabsContent value='overview'>
             {cached ? (
-              <SchemaOverview database={dbName} objects={cached} groups={groups} external={external} onOpenGroup={openGroup} />
+              <SchemaOverview catalog={catalogName} database={dbName} objects={cached} groups={groups} external={external} onOpenGroup={openGroup} />
             ) : null}
           </TabsContent>
           <TabsContent value='objects'>

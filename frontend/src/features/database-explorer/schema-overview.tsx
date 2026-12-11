@@ -27,12 +27,18 @@ export function AskAstroButton({ prompt }: { prompt: string }) {
   )
 }
 
-export function useDatabaseUsage(database: string, enabled = true) {
+/**
+ * A schema's per-relation usage, read for its own catalog: a schema of the same
+ * name in another catalog is a different schema (QA D11). The table header,
+ * the Objects list and the overview share this one read.
+ */
+export function useDatabaseUsage(catalog: string, database: string, enabled = true) {
   const epoch = useAuthStore((state) => state.securityEpoch)
+  const scope = catalog ? `&catalog=${encodeURIComponent(catalog)}` : ''
   return useQuery<DatabaseUsageResponse>({
-    // The same key as the table header's standing, so both share one read.
-    queryKey: ['explorer', 'database-usage', epoch, database],
-    queryFn: () => api.get<DatabaseUsageResponse>(`/explorer/databases/${encodeURIComponent(database)}/usage?days=${USAGE_DAYS}`),
+    queryKey: ['explorer', 'database-usage', epoch, catalog, database],
+    queryFn: () =>
+      api.get<DatabaseUsageResponse>(`/explorer/databases/${encodeURIComponent(database)}/usage?days=${USAGE_DAYS}${scope}`),
     enabled,
     staleTime: 60_000,
     retry: false,
@@ -92,24 +98,28 @@ const changeIcon = (text: string) => CHANGE_ICONS.find(([pattern]) => pattern.te
  * changes) from what the caller's role can see.
  */
 export function SchemaOverview({
+  catalog,
   database,
   objects,
   groups,
   external,
   onOpenGroup,
 }: {
+  catalog: string
   database: string
   objects: DatabaseObjectsResponse
   groups: string[]
   external: boolean
   onOpenGroup: (group: string) => void
 }) {
-  const usage = useDatabaseUsage(database, !external)
+  const usage = useDatabaseUsage(catalog, database, !external)
   const largest = [...objects.tables]
     .filter((table) => (table.data_size ?? 0) > 0)
     .sort((a, b) => (b.data_size ?? 0) - (a.data_size ?? 0))
     .slice(0, 5)
     .map((table) => ({ label: table.name, count: table.data_size ?? 0, display: formatBytes(table.data_size ?? 0) }))
+  // The engine may not report a size: "no data" only when it does (QA D11).
+  const sizesReported = objects.tables.some((table) => table.data_size != null)
   const queried = [...(usage.data?.tables ?? [])]
     .filter((row) => row.queries > 0)
     .sort((a, b) => b.queries - a.queries)
@@ -156,7 +166,11 @@ export function SchemaOverview({
           </div>
           <div className='grid items-start gap-3 xl:grid-cols-2'>
             <InsightCard title='Largest tables' link={{ label: 'View all tables', onClick: () => onOpenGroup('tables') }}>
-              {largest.length ? <RankedBars items={largest} mono /> : <Quiet>No table holds data yet.</Quiet>}
+              {largest.length ? (
+                <RankedBars items={largest} mono />
+              ) : (
+                <Quiet>{sizesReported ? 'No table holds data yet.' : 'Table sizes are not reported yet.'}</Quiet>
+              )}
             </InsightCard>
             <InsightCard title='Most queried' link={{ label: 'View in Queries', to: '/monitoring/queries', search: { tab: 'history' } }}>
               {usage.isLoading ? (
@@ -286,8 +300,8 @@ export function SchemaAccessTab({ catalog, database }: { catalog: string; databa
 }
 
 /** Frame 04h Changes: objects created, changed or dropped in this schema. */
-export function SchemaChangesTab({ database }: { database: string }) {
-  const usage = useDatabaseUsage(database)
+export function SchemaChangesTab({ catalog, database }: { catalog: string; database: string }) {
+  const usage = useDatabaseUsage(catalog, database)
   const changes = usage.data?.changes ?? []
   return (
     <ObjectBody tab>

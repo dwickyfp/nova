@@ -214,3 +214,120 @@ async def test_a_source_check_is_never_reused_across_requests(monkeypatch):
 
     effective.return_value = {"object_access": []}
     assert not await SemanticViewService._source_access(definition, user)
+
+_READER = {
+    "username": "reader",
+    "encrypted_password": "opaque",
+    "active_role": "ANALYST",
+    "session_id": "current",
+    "security_context_version": 7,
+}
+
+
+async def _feature_source(relation: str, user: dict) -> bool:
+    from app.modules.intelligence import feature_store
+
+    return await feature_store._source_access(relation, ["customer", "occurred", "spend"], user)
+
+
+async def _search_source(relation: str, user: dict) -> bool:
+    from app.modules.intelligence.search import SearchService
+
+    return await SearchService._source_access(
+        {
+            "source_relation": relation,
+            "key_columns": ["ticket_id"],
+            "content_columns": ["body"],
+            "filter_columns": ["region"],
+        },
+        user,
+    )
+
+
+_SOURCE_CHECKS = [
+    pytest.param(_feature_source, id="feature_store"),
+    pytest.param(_search_source, id="search"),
+]
+
+
+@pytest.mark.parametrize("check", _SOURCE_CHECKS)
+@pytest.mark.parametrize(
+    ("permission", "allowed"),
+    [(["SELECT"], True), (["ALL"], True), ([], False), (["USAGE"], False)],
+)
+async def test_feature_and_search_sources_ask_the_gateway_not_a_user_query(
+    monkeypatch, check, permission, allowed,
+):
+    """Feature Store and AI Search source checks use the gateway's effective
+    access under the caller's identity; no probe runs as the user (QA D14)."""
+    from app.modules.access_control.service import access_control_service
+
+    policies = AsyncMock(return_value={"object_access": permission})
+    probe = AsyncMock(return_value=SimpleNamespace(error=None))
+    monkeypatch.setattr(access_control_service, "effective_access", policies)
+    monkeypatch.setattr(query_service, "execute", probe)
+
+    assert await check("sales.orders", dict(_READER)) is allowed
+    policies.assert_awaited_once_with(
+        principal="reader", active_role="ANALYST", resource="sales.orders"
+    )
+    probe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("check", _SOURCE_CHECKS)
+@pytest.mark.parametrize("failure", ["policy_outage", "engine_denied"])
+async def test_feature_and_search_source_check_failure_denies(monkeypatch, check, failure):
+    """``engine_denied``: SHOW EFFECTIVE ACCESS refuses, e.g. a missing table."""
+    from app.modules.access_control.service import AccessControlError, access_control_service
+
+    error = (
+        RuntimeError("unavailable")
+        if failure == "policy_outage"
+        else AccessControlError("The object or role does not exist")
+    )
+    policies = AsyncMock(side_effect=error)
+    probe = AsyncMock(return_value=SimpleNamespace(error=None))
+    monkeypatch.setattr(access_control_service, "effective_access", policies)
+    monkeypatch.setattr(query_service, "execute", probe)
+
+    assert not await check("sales.orders", dict(_READER))
+    policies.assert_awaited_once()
+    probe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("check", _SOURCE_CHECKS)
+@pytest.mark.parametrize(
+    ("relation", "user"),
+    [
+        ("sales.orders", {"active_role": "ANALYST"}),  # no caller identity
+        ("sales.orders; DROP TABLE x", _READER),  # not a plain relation name
+        ("orders", _READER),  # no database
+    ],
+)
+async def test_feature_and_search_sources_refuse_without_asking(monkeypatch, check, relation, user):
+    from app.modules.access_control.service import access_control_service
+
+    policies = AsyncMock(return_value={"object_access": ["SELECT"]})
+    probe = AsyncMock(return_value=SimpleNamespace(error=None))
+    monkeypatch.setattr(access_control_service, "effective_access", policies)
+    monkeypatch.setattr(query_service, "execute", probe)
+
+    assert not await check(relation, dict(user))
+    policies.assert_not_awaited()
+    probe.assert_not_awaited()
+
+
+async def test_search_stage_sources_keep_their_registration_check(monkeypatch):
+    from app.modules.access_control.service import access_control_service
+    from app.modules.intelligence import search, stage_search
+
+    registration = AsyncMock()
+    policies = AsyncMock()
+    monkeypatch.setattr(stage_search, "registration", registration)
+    monkeypatch.setattr(search.StageSearchSource, "model_validate", lambda value: value)
+    monkeypatch.setattr(search, "user_actor", lambda user: user["username"])
+    monkeypatch.setattr(access_control_service, "effective_access", policies)
+
+    assert await search.SearchService._source_access({"stage_source": {"stage": "docs"}}, _READER)
+    registration.assert_awaited_once_with({"stage": "docs"}, "reader")
+    policies.assert_not_awaited()

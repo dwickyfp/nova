@@ -234,7 +234,9 @@ export function AiSearchSection({
       ))}
       <SectionHeading title='Indexes' count={loading ? undefined : indexes.length} />
       <TableCard>
-        <Table className='table-fixed'>
+        {/* The fixed columns take 600 px; below this width the table scrolls
+            instead of squeezing Index to nothing (QA D13). */}
+        <Table className='min-w-[760px] table-fixed'>
           <TableHeader>
             <TableRow>
               <TableHead>Index</TableHead>
@@ -256,7 +258,7 @@ export function AiSearchSection({
               </TableRow>
             ) : !indexes.length ? (
               <TableRow>
-                <TableCell colSpan={5} className='text-muted-foreground'>
+                <TableCell colSpan={5} className='whitespace-normal text-muted-foreground'>
                   No search indexes yet. Click New index to create one from a table.
                 </TableCell>
               </TableRow>

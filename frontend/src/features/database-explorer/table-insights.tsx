@@ -338,15 +338,20 @@ export function InsightsTab({
           ))}
         </InsightCard>
         <InsightCard title='Storage and writes' link={{ label: 'View load history', onClick: () => onTab('history') }}>
-          <div className='flex gap-4'>
-            <Figure
-              label='Rows'
-              value={detail.row_count != null ? compactCount(detail.row_count, true) : '—'}
-              note={growth}
-              tone={growth?.startsWith('+') ? 'text-status-success' : growth?.startsWith('−') ? 'text-status-danger' : undefined}
-            />
-            <Figure label='Size' value={detail.data_size ? formatBytes(detail.data_size) : '—'} />
-          </div>
+          {detail.row_count == null && detail.data_size == null ? (
+            // Not reported is not empty: say so instead of two dashes (QA D11).
+            <Quiet>Row count and size are not reported yet.</Quiet>
+          ) : (
+            <div className='flex gap-4'>
+              <Figure
+                label='Rows'
+                value={detail.row_count != null ? compactCount(detail.row_count, true) : '—'}
+                note={growth}
+                tone={growth?.startsWith('+') ? 'text-status-success' : growth?.startsWith('−') ? 'text-status-danger' : undefined}
+              />
+              <Figure label='Size' value={detail.data_size ? formatBytes(detail.data_size) : '—'} />
+            </div>
+          )}
           <span className='type-caption text-muted-foreground'>Rows written per day</span>
           <div role='img' aria-label='Rows written per day' className='flex h-[34px] w-full max-w-[240px] items-end gap-0.5'>
             {writes.map((day) => (

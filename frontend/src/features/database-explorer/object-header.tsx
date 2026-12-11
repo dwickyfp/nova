@@ -137,7 +137,9 @@ export function ObjectHeader({
   }
   const hasMenu = !!qualified || !!menuItems
   const owner = useObjectOwner(node)
-  const showsOwner = node.type !== 'group'
+  // A catalog SHOW DATABASES reports no owner for has none: it shows no Owner
+  // fact rather than a dash that reads as "not loaded" (QA D11).
+  const showsOwner = node.type !== 'group' && (node.type !== 'catalog' || !!owner)
 
   return (
     <div data-slot='object-header' className='flex flex-col gap-2 px-5 pt-3.5 pb-2.5'>

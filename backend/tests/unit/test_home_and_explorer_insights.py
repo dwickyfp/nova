@@ -156,7 +156,9 @@ def test_a_relation_of_a_catalog_is_counted_by_its_full_name():
     assert not names("SELECT * FROM orders", event_schema="ops")
     assert not names("SELECT * FROM orders", event_database="sales")
     assert not names("CREATE MATERIALIZED VIEW orders_mv AS SELECT 1", event_database="sales")
-    assert names("SELECT * FROM orders", event_schema=None)
+    # QA D11: a bare name with no recorded schema cannot be resolved, so it
+    # is not counted (it may be a same-named table of another schema).
+    assert not names("SELECT * FROM orders", event_schema=None)
 
 
 def test_repeated_statements_group_without_their_literals():

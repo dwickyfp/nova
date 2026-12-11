@@ -1,9 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
-import { api } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
-import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -26,7 +23,8 @@ import {
 import { formatRelativeTime } from '@/features/dashboard/home-data'
 import { compactCount, formatBytes, getNodeIcon, getNodeTypeLabel } from './helpers'
 import { ObjectBody, ObjectHeader, type Fact } from './object-header'
-import type { DatabaseObjectsResponse, DatabaseUsageResponse, ExplorerNode } from './types'
+import { useDatabaseUsage } from './schema-overview'
+import type { DatabaseObjectsResponse, ExplorerNode } from './types'
 
 const PAGE_SIZES = ['10', '25', '50'] as const
 export type PageSize = (typeof PAGE_SIZES)[number]
@@ -114,31 +112,28 @@ export function GroupTable({
   const [pageSize, setPageSize] = useState<PageSize>('50')
   const [owners, setOwners] = useState<string[]>([])
   const [withPolicy, setWithPolicy] = useState(false)
-  const epoch = useAuthStore((state) => state.securityEpoch)
   const catalog = node.catalog ?? ''
   const database = node.database ?? ''
   const kind = node.kind ?? node.type
   const nativeTables = kind === 'table' && Boolean(node.native) && Boolean(database)
   const objects = dbCache?.get(`${catalog}/${database}`)
-  const usage = useQuery<DatabaseUsageResponse>({
-    queryKey: ['explorer', 'database-usage', epoch, catalog, database],
-    queryFn: () =>
-      api.get<DatabaseUsageResponse>(
-        `/explorer/databases/${encodeURIComponent(database)}/usage?days=30&catalog=${encodeURIComponent(catalog)}`,
-      ),
-    enabled: nativeTables,
-    staleTime: 60_000,
-    retry: false,
-  })
+  const usage = useDatabaseUsage(catalog, database, nativeTables)
 
   const children = useMemo(() => (node.children ?? []).filter((child) => !child.id.endsWith('-empty')), [node.children])
   const { columns, rows } = useMemo(() => {
     if (nativeTables) {
       const byName = new Map((usage.data?.tables ?? []).map((row) => [row.name, row]))
       const summaries = new Map((objects?.tables ?? []).map((table) => [table.name, table]))
+      // Rows and Size show only when the engine reports them; a column of
+      // dashes read as empty tables (QA D11).
+      const stats = (objects?.tables ?? []).some((table) => table.row_count != null || table.data_size != null)
       const columns: Column[] = [
-        { key: 'rows', label: 'Rows', align: 'right' },
-        { key: 'size', label: 'Size', align: 'right' },
+        ...(stats
+          ? ([
+              { key: 'rows', label: 'Rows', align: 'right' },
+              { key: 'size', label: 'Size', align: 'right' },
+            ] satisfies Column[])
+          : []),
         { key: 'queries', label: 'Queries', align: 'right' },
         { key: 'readers', label: 'Readers', align: 'right' },
         { key: 'write', label: 'Last write' },
@@ -208,7 +203,7 @@ export function GroupTable({
   if (nativeTables && objects?.tables.length) {
     const totalRows = objects.tables.reduce((sum, table) => sum + (table.row_count ?? 0), 0)
     const totalSize = objects.tables.reduce((sum, table) => sum + (table.data_size ?? 0), 0)
-    facts.push({ label: `${compactCount(totalRows)} rows` })
+    if (objects.tables.some((table) => table.row_count != null)) facts.push({ label: `${compactCount(totalRows)} rows` })
     if (totalSize) facts.push({ label: formatBytes(totalSize) })
   }
 
