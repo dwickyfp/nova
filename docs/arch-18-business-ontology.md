@@ -3,8 +3,8 @@
 The Supernova Business Ontology (SBO) is LakeSpace's shared, governed business
 meaning: which business concepts exist, what they mean, how they relate, and
 which published Semantic View metric computes each one. It never runs SQL and
-never grants data access. Semantic Views, StarRocks and Ranger stay the only
-computation and authorization path.
+never grants data access. Semantic Views and the LakeSpace engine, with its
+policy store, stay the only computation and authorization path.
 
 Code: `backend/app/modules/ontology/`. API: `/api/v1/ontology`.
 Plan and phase status: [proposal](proposals/supernova-business-ontology.md).
@@ -31,7 +31,7 @@ relevance. `IS_A`, `HAS_PART` and `DERIVES` must stay acyclic.
 
 ## Storage
 
-The seven `LAKESPACE_SYSTEM.CONFIG_ONTOLOGY_*` tables are append-only. Each change
+The `lakespace_meta.config_ontology_*` tables are append-only. Each change
 inserts a revision row `(id, revision, operation_id)` with the actor, active
 role, security-context version and a JSON payload. Writes take the shared
 metadata lease, re-read the newest revision and compare the expected revision.
@@ -48,8 +48,8 @@ LakeSpace is single-tenant per deployment, so records carry no tenant id.
   before search, counting and traversal. Asking for it by id returns the same
   404 as a missing concept.
 - **Stewardship.** A steward is a caller whose single active role is one of
-  the domain's `steward_roles`. Role assignment comes from StarRocks. LakeSpace
-  keeps no second role store.
+  the domain's `steward_roles`. Role assignment comes from the LakeSpace user
+  and policy stores. LakeSpace keeps no second role store.
 - **Data.** Seeing a concept never grants data access. Bindings are listed only
   for Semantic Views the caller can already see.
 - **Unreleased work.** The `working` scope shows a concept only to a steward
@@ -460,7 +460,7 @@ is its Semantic Views:
   picks one, and never answers "I will check".
 
 The scope only narrows what a role may see. Domain visibility, data
-authorization through Ranger, and binding usability are unchanged.
+authorization by the gateway's policy store, and binding usability are unchanged.
 Measurement: [ontology isolation](benchmarks/ontology-isolation/README.md).
 
 **Effect on the query.**
@@ -644,7 +644,7 @@ Newsroom Stories and monitor NewsItems keep their own contracts and proofs.
 Each one also becomes a `BusinessSignal`
 (`backend/app/modules/intelligence/business_events.py`), and related signals
 form a `BusinessIncident`. Both are stored in
-`LAKESPACE_SYSTEM.CONFIG_INTELLIGENCE_SIGNALS` and `_INCIDENTS`, using the same
+`lakespace_meta.config_intelligence_signals` and `config_intelligence_incidents`, using the same
 shared revision tables as the ontology.
 
 **What a signal stores.** Only routing metadata:

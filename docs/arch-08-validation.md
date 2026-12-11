@@ -3,6 +3,11 @@
 > **Status: retired.** The harness validated here was removed from the product on
 > 2026-11-07. This record is kept as history. For the current Studio chat path,
 > see [Architecture 15: Governed Studio](arch-15-governed-studio.md#studio-chat).
+> When this record was written, LakeSpace ran on StarRocks and kept its state in
+> the StarRocks `LAKESPACE_SYSTEM` database, so the StarRocks references below
+> describe that time. StarRocks was removed in the W5 cutover (7 December 2026);
+> control metadata now lives in PostgreSQL (`lakespace_control.lakespace_meta`)
+> and governed data in the LakeSpace engine.
 
 > Validation record for the durable LakeStudio multi-agent runtime, 2026-09-24–25.
 

@@ -11,7 +11,8 @@ then narrow the whole dashboard by source, saved model name, or user. Selecting
 a name in Top models or Top users applies the corresponding filter. Clear
 filters preserves the selected period. Activity history shows 25 rows per page.
 
-`GET /api/v1/monitoring/ai/usage` reads the existing StarRocks history. It is
+`GET /api/v1/monitoring/ai/usage` reads the existing history from the PostgreSQL
+metadata store (assistant turns, the audit log and AI function usage records). It is
 restricted to the same active administrator roles as the other monitoring
 endpoints. It returns metadata only: no prompts, answers, SQL, credentials,
 provider endpoints, or worker payloads.
@@ -46,14 +47,15 @@ The endpoint accepts `days` from 1 through 30, `source`, `model`, `user_name`,
   legacy `__auto__`) are excluded; Smart run counters are no longer read.
 - Existing assistant model names are the names saved with the turn; current
   provider configuration is never used to rewrite history.
-- SQL activities count statements with executable AI function syntax, not input
-  rows or provider calls. A statement containing multiple functions has a combined
-  action label and counts once. Comments, quoted strings, EXPLAIN, and function
-  definitions are excluded using the existing StarRocks lexer.
-- Audit timestamps use LakeSpace's configured database timezone. The reader converts
-  these timestamps and the query bounds with
-  [StarRocks CONVERT_TZ](https://docs.starrocks.io/docs/sql-reference/sql-functions/date-time-functions/convert_tz/)
-  so SQL dates align with assistant timestamps, which are stored in UTC.
+- SQL activities count statements that called an `AI_*` function, not input
+  rows or provider calls. The LakeSpace gateway sends each batch of rows to the
+  app, and each batch is audited under the caller with the statement's query
+  ID, so calls are measured rather than read back from SQL text. The batches of
+  one statement make one activity: its first batch's time, the functions it
+  called (a combined action label), the sum of their durations, and a failed
+  status if any batch was refused or failed.
+- Timestamps are read and compared in UTC, so SQL activity dates align with
+  assistant timestamps.
 - AI SQL wrappers currently return their result without token metadata to LakeSpace.
   SQL activity therefore has unavailable tokens and model, never an estimated
   count or a false zero. Failed statements may have failed before any AI call.
@@ -115,6 +117,7 @@ horizontal scroll regions. Light and dark screenshots were reviewed.
 
 Live verification is limited: the documented default LakeSpace account was rejected
 by the running local application, and a read-only StarRocks connection using the
-local CLI configuration returned OperationalError. No account, credential, or
+local CLI configuration returned OperationalError (StarRocks has since been
+removed; the history is now read from PostgreSQL). No account, credential, or
 authentication configuration was changed. The live authenticated route and live
 database totals still need verification in the user's configured session.

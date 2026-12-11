@@ -6,6 +6,11 @@
 
 ## Built-in Functions
 
+> **Note.** The category lists below come from the earlier StarRocks-based
+> specification and are not a list of what the LakeSpace engine serves (for
+> example `FILES()`, bitmap and `inspect_task_runs()` were StarRocks functions).
+> `SHOW FUNCTIONS` lists the built-in functions of the current engine.
+
 ### Function Categories
 
 | Category | Examples |
@@ -30,7 +35,7 @@
 | **Utility** | `uuid`, `uuid_v7`, `inet_aton`, `inet_ntoa`, `get_json_object`, `sleep`, `raise_error`, `query_id` |
 | **Window** | `row_number`, `rank`, `dense_rank`, `ntile`, `lead`, `lag`, `first_value`, `last_value`, `nth_value`, `sum/avg/count/min/max OVER (...)` |
 | **Table Functions** | `FILES()`, `unnest()`, `generate_series()` |
-| **AI Functions** (v4.1) | `ai_query(prompt, config)` — Call external LLM from SQL |
+| **AI Functions** | `AI_COMPLETE`, `AI_CLASSIFY`, `AI_FILTER` and the rest — see [AI Functions](#ai-functions) |
 | **Meta Functions** | `inspect_task_runs()`, `query_id()`, `last_query_id()` |
 
 ### Window Functions
@@ -67,100 +72,65 @@ SELECT array_filter(x -> x > 10, arr);
 
 ## User-Defined Functions
 
-### SQL UDF (v4.1 — Lightweight)
+### SQL Function
+
+A LakeSpace SQL function names one scalar expression of its arguments. It is a
+schema object with an owner and a revision
+([SQL function grammar](architecture/native-engine/grammar/ddl.md)):
 
 ```sql
--- Create
-CREATE FUNCTION format_name(name STRING)
-RETURNS concat('USER_', upper(name));
+CREATE FUNCTION sales.public.net_price(price DECIMAL(12,2), tax DECIMAL(4,2))
+  RETURNS DECIMAL(12,2)
+  COMMENT = 'price with tax'
+  AS 'price * (1 + tax)';
 
--- Create global
-CREATE GLOBAL FUNCTION format_date(dt DATETIME)
-RETURNS concat(year(dt), '-', lpad(month(dt), 2, '0'));
+SELECT order_id, net_price(price, tax) AS net FROM sales.public.orders;
 
--- Nested UDF
-CREATE FUNCTION calculate(a INT, b INT)
-RETURNS a * b + 1;
-
--- Use
-SELECT format_name('alice');  -- USER_ALICE
-SELECT format_date(created_at) FROM orders;
+SHOW USER FUNCTIONS IN SCHEMA sales.public;
+DROP FUNCTION sales.public.net_price;
 ```
 
 **Characteristics:**
-- Expression-based, expanded at query optimization time
-- No external dependency
-- Supports nested calls
-- Supports GLOBAL scope
+- The body is one expression: arguments, literals, built-in functions and
+  other SQL functions (at most 8 deep, never recursive). No table reads,
+  subqueries, aggregates, window functions or AI functions.
+- Creating needs `CREATE FUNCTION` on the schema; calling needs `USAGE` on the
+  function. The body is planned again under the caller's active role at every
+  call, so a function never carries its creator's rights.
+- An unqualified built-in name always calls the built-in.
 
-### Java UDF
+### Java and Python UDFs
 
-```sql
--- Scalar function
-CREATE FUNCTION my_func(INT, INT)
-RETURNS INT
-PROPERTIES (
-    "symbol" = "com.example.MyFunc",
-    "type" = "StarRocks",
-    "file" = "hdfs://path/to/udf.jar"
-);
-
--- Aggregate function
-CREATE AGGREGATE FUNCTION my_agg(BIGINT)
-RETURNS BIGINT
-PROPERTIES (...);
-
--- Table function
-CREATE TABLE FUNCTION my_tf(INT)
-RETURNS TABLE(x INT, y STRING)
-PROPERTIES (...);
-```
-
-**v4.1 Enhancements:**
-- STRUCT args/returns for UDAF/UDTF
-- Nested ARRAY/MAP types
-- DATE/DATETIME, DECIMAL types
-- Varargs support
-- Scalar UDFs: STRUCT arguments
-- UDAFs: loaded once, reused across queries (reduced overhead)
-
-### Python UDF
-
-```python
-# v4.1: supports nested ARRAY/MAP types
-@StarRocksPythonUDF
-def my_func(x: int) -> str:
-    return f"value: {x}"
-```
-
-### Load UDFs from S3
-
-```sql
-CREATE FUNCTION my_udf(INT)
-RETURNS INT
-PROPERTIES (
-    "file" = "s3://bucket/udf.jar",
-    "symbol" = "com.example.MyFunc",
-    "type" = "StarRocks"
-);
-```
+Java UDFs (JAR files with a `symbol`), Python UDFs and loading UDFs from S3
+were StarRocks features and were removed with StarRocks in the W5 cutover.
+LakeSpace serves `LANGUAGE SQL` only; Python, Java and JavaScript functions,
+`RETURNS TABLE` and overloading are deferred and answer
+`LAKESPACE_FEATURE_UNSUPPORTED`.
 
 ---
 
-## AI Functions (v4.1)
+## AI Functions
+
+The LakeSpace dialect registers `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`,
+`AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE` and `AI_FILTER`
+([AI function grammar](architecture/native-engine/grammar/ai_functions.md)):
 
 ```sql
--- Call external LLM from SQL
-SELECT ai_query(
-    concat('Classify sentiment: ', review_text),
-    '{"model": "gpt-4o-mini", "endpoint_url": "http://llm:11434/v1"}'
-) AS sentiment
-FROM reviews;
+SELECT id, AI_CLASSIFY(body, 'billing,delivery,other') AS topic
+FROM support.public.tickets
+WHERE AI_FILTER(body, 'the customer is unhappy');
 ```
 
 **Features:**
-- OpenAI-compatible API endpoints
-- Async execution with thread pool
-- LRU cache for repeated prompts
-- Dynamic prompt construction from column values
-- Works with any OpenAI-compatible LLM (OpenAI, Azure, Ollama, vLLM, etc.)
+- The gateway evaluates them in batches and asks the app's AI service with the
+  caller's user, active role and query ID. The model, prompt and provider key
+  are chosen by an administrator in LakeStudio (AI providers, Functions); no
+  endpoint or key appears in SQL.
+- Each statement has its own limits on concurrent requests, rows and tokens;
+  past one it fails with `LAKESPACE_RESOURCE_EXHAUSTED`.
+- They are never served from the result cache, and a SQL function body may
+  not call one.
+
+The earlier `ai_query(prompt, config)` with an endpoint URL in the config was a
+StarRocks function and no longer exists.
+

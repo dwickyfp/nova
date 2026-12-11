@@ -1,220 +1,170 @@
-# 11 — Katalog Query LakeSpace & Semantik StarRocks 4.1.4
+# 11 — Katalog Query LakeSpace & Semantik Engine LakeSpace
 
-> Katalog lengkap setiap konstruksi SQL yang dapat dikirim ke engine melalui LakeSpace, pasangan resmi StarRocks-nya, dan format yang sebenarnya diterima engine.
+> Katalog konstruksi SQL yang dapat dikirim melalui LakeSpace, siapa yang menanganinya, dan bentuk yang sekarang diterima engine LakeSpace.
 
-- **Engine pin:** StarRocks `4.1.4`, commit `4a9848edf03f5c936dac664b2d52527f48e72eb0`.
-- **Tanggal akses:** 2026-09-18.
-- **Kanal eksekusi:** SQL Workspace (UI) → `POST /api/v1/query/execute` (`backend/app/main.py:126`, prefix `/api/v1`); atau MySQL Proxy port 4406. **Bukan** port `9030` (itu FE MySQL native, dipakai internal).
+- **Engine:** satu engine, engine LakeSpace (Rust). Dialek: [ADR-002](../architecture/native-engine/ADR-002-lakespace-sql-dialect.md), di-parse dan di-plan oleh crate `lakespace-sql`, dijalankan oleh gateway (Flight SQL). Grammar normatif: [grammar LakeSpace SQL](../architecture/native-engine/grammar/README.md). StarRocks (dulu pin `4.1.4`) dan Ranger sudah dihapus pada cutover W5 (7 Desember 2026).
+- **Kanal eksekusi:** SQL Workspace (UI) → `POST /api/v1/query/execute`; atau MySQL proxy port 4406 (TLS wajib, user dari user store LakeSpace). Gateway tidak punya port host.
 - **Kredensial:** dokumen ini **tidak memuat** nilai kredensial; semua contoh memakai placeholder.
 
 ---
 
 ## Peta kelas statement
 
-| Kelas | Ditangani oleh | Dikirim ke StarRocks? | Padanan resmi |
-|---|---|---|---|
-| Regular SQL | `QueryService.execute` → repo | Ya, apa adanya | SQL standar StarRocks |
-| `@stage` reference | `parse_sql` → `translate_stage_query` → `_inject_files_params` | Ya, sebagai `FILES(...)` | `FILES()` table function |
-| `CREATE ML_MODEL ... AS SELECT` | `is_create_ml_model` → `ml_engine_service.train_model` | **Tidak** | tidak ada |
-| `CREATE TASK` (LakeSpace) | `is_create_task` → lowering ke `CONFIG_TASK*` | **Tidak** (statement; SUBMIT TASK dijalankan worker) | `SUBMIT TASK` (engine) + grammar LakeSpace |
-| `AI_*` (7 fungsi) | SQL UDF di StarRocks | Ya (UDF wrapper) | `ai_query()` |
-| `ML_PREDICT` | UDF placeholder | Ya (UDF placeholder) | tidak ada |
-| `LAKESPACE_SYSTEM.*` | dibaca LakeSpace langsung / via SQL | Ya (tabel biasa) | tidak ada |
+App tidak lagi punya grammar SQL sendiri. Setiap statement dianalisis gateway (`AnalyzeStatements`) pada sesi pemanggil; lihat [01 — The SQL Pipeline](01-dialect-pipeline.md).
+
+| Kelas | Ditangani oleh | Catatan |
+|---|---|---|
+| SQL reguler (query, DML, DDL, `SHOW`, `DESCRIBE`) | Gateway, pada sesi pemanggil | Hak akses, row access dan masking dari policy store |
+| `@stage[/path]`, `LIST`, `REMOVE`, `GET`, `PUT`, `COPY INTO` | Gateway (stage adalah objek schema) | Kunci storage per stage dikeluarkan gateway; tidak ada `FILES()` |
+| `CREATE MODEL ... AS query` | App (`gateway_models.train_from_analysis`) setelah analisis gateway | Query training dijalankan sebagai pemanggil |
+| `TABLE(PREDICT(...))`, `TABLE(FORECAST(...))` | Gateway, yang meminta jawaban model ke app | Menggantikan `ML_PREDICT`/`ML_FORECAST` |
+| `AI_*` (7 fungsi) | Gateway, yang meminta batch ke app | Bukan UDF; tidak ada `ai_query()` |
+| `CREATE/ALTER/DROP TASK` | Gateway; app hanya untuk task yang dimiliki scheduler app (Python, atau `AFTER` task milik app) | `WHEN STREAM s HAS DATA` |
+| `CREATE/ALTER/DROP USER` | App (user store di `lakespace_meta`) | |
+| `CALL SYSTEM$...` | App menjawab sebagai pemanggil | |
+| Metadata kontrol (`lakespace_meta`) | Tidak dapat dibaca lewat SQL user | Dulu `LAKESPACE_SYSTEM.*` |
 
 ---
 
 ## 1. `@stage` — referensi file
 
-**Bentuk yang user tulis** (semua lolos parser, `test_dialect.py:40,94-96`):
+**Bentuk yang user tulis:**
 ```
-@stage1
-@stage1/
-@stage1.data.csv
-@silver.stage1.folder.file.parquet
+@landing
+@landing/
+@landing/2026/orders.csv
+@sales.public.landing/2026/
 ```
-Aturan klasifikasi (`parser.py:244-291`): token `@name` adalah **stage** bila diawali segmen path (`.`/`/`) atau berada setelah keyword `FROM`/`JOIN`/`INTO`/`LIST`/`USING` (melewati qualifier `FILES`/`ALL`/`DISTINCT`). Di posisi ekspresi (`SELECT @x`, `1 + @n`, `SET @x = 1`) ia adalah **user variable**. `@@name` selalu bukan stage.
+Nama stage adalah nama objek biasa (satu sampai tiga bagian, dilengkapi dari database dan schema sesi); path dimulai setelah `/` pertama (`parse_stage_ref`, `engine/crates/lakespace-sql/src/parser/statements.rs`). Bentuk lama `@stage1.data.csv` **bukan** path: titiknya membuat nama stage berkualifikasi. Stage hanya dikenali tepat setelah `FROM`/`JOIN` dan sebagai stage dari `COPY INTO`, `LIST`, `REMOVE`, `GET`, `PUT`; teks dalam literal atau komentar bukan stage.
 
-**Transformasi (sebelum → sesudah):**
+**Membaca file:**
+```sql
+SELECT $1, $2 FROM @landing/orders.csv (FORMAT => (TYPE = CSV HEADER = TRUE));
 ```
--- user
-SELECT * FROM @stage1.data.csv
--- engine (credentials disuntik, nilai disamarkan di sini)
-SELECT * FROM FILES('path'='s3://<bucket>/<prefix>/data.csv', 'format'='csv',
-                    'csv.column_separator'=',', 'csv.trim_space'='true', 'csv.skip_header'='1',
-                    '<cred>'='***', ...)
-```
-Parameter yang mungkin disuntik (`translator.build_files_function`, `sql_pipeline._inject_files_params`, `service._detect_csv_params`):
-- Kredensial: `aws.s3.access_key`, `aws.s3.secret_key`, `aws.s3.endpoint` (dari `injector.get_credential_params`).
-- Translator juga dapat menambah `aws.s3.region`, `aws.s3.enable_ssl`, `aws.s3.enable_path_style_access`, `aws.s3.use_aws_sdk_default_behavior`, `aws.s3.use_instance_profile` bila `config.access_key` terisi (`translator.py:70-82`).
-- CSV (auto-detect boto3, `service.py:1209-1217`): `csv.column_separator`, `csv.trim_space`, `csv.skip_header`, `csv.enclose`, `csv.escape`.
+- Butuh `READ` pada stage; dicek saat planning. Format dari `FORMAT` pada pembacaan, atau dari stage; tanpa keduanya → `LAKESPACE_INVALID_PROPERTY`. Tidak ada deteksi dari ekstensi file.
+- Kolom CSV berupa teks bernama `$1`, `$2`, ... (header tidak mengganti nama kolom). Kolom Parquet/JSON memakai namanya sendiri.
+- Paling banyak 1000 file per query (`LAKESPACE_RESOURCE_EXHAUSTED`); path tanpa file → `LAKESPACE_OBJECT_NOT_FOUND`.
 
-**Semantik StarRocks resmi.** `FILES()` adalah table function dengan signature ke-7 argumen. Kolom CSV dapat dirujuk `$1, $2, …` atau `*`. LakeSpace mengganti nama kolom `$1..$n` dengan header CSV yang terdeteksi lewat `result.columns[i] = col_name` (`service.py:358-362`).
+**Kredensial:** setelah cek hak akses, gateway mengeluarkan kunci STS berumur pendek hanya untuk stage itu (storage user `stage_vendor` milik database). Kunci tidak pernah keluar dari gateway; SQL, plan, hasil dan audit tidak memuatnya.
 
 **Batasan/error path:**
-- Stage tidak dikenal → `ValueError("Stage '<name>' not found")` (`translator.py:115`); dicatat sebagai audit ERROR, dan `QueryResult.error` diisi (`service.py:287-313`).
-- Tidak ada ekstensi file → default `csv` + warning `⚠️ No file extension for @<name>, defaulting to CSV` (`translator.py:128-129`).
-- `LIST @stage` **diparse** sebagai `STAGE_BROWSE` tetapi engine **tidak punya** `LIST`; tanpa referensi stage, parser menurunkannya ke `REGULAR` dan engine yang mengembalikan syntax error (`parser.py`, `parse_sql`).
-- Teks `@x` di dalam literal/komentar **bukan** stage (NOVA-29) — sejak 109-B (NOVA-126) lexer ANTLR4 menganggapnya satu token, jadi tidak pernah jadi node `stageReference` (`parse_sql`).
+- Stage tidak dikenal atau tidak terlihat oleh role → `LAKESPACE_OBJECT_NOT_FOUND` (jawaban sama).
+- Stage eksternal (lewat `CONNECTION` S3) hanya bisa dibaca; `REMOVE`, `PUT`, `COPY INTO @stage` → `LAKESPACE_FEATURE_UNSUPPORTED`.
+- `REMOVE` dan `COPY INTO @stage` (unload) butuh konfirmasi; MySQL proxy tidak mengizinkan export ke stage.
 
-**Bukti uji:** `test_dialect.py` (kelas `TestParser`, `TestStageVersusVariable`, `TestTranslator`, `TestBareAndDirectoryStagesReachTranslation`), `test_sql_pipeline_files_params.py`.
+**Bukti uji:** conformance `NSQL-STG-001`..`NSQL-STG-009` (`engine/crates/lakespace-sql/conformance/registry.tsv`, semua `pass`); `engine/crates/lakespace-sql/tests/it/stage_reads.rs`, `stages.rs`, `copy.rs`, `unload.rs`.
 
-**Invariant:** `@stage` tetap abstraksi first-class; SQL LakeSpace hanya lewat SQL Workspace / `POST /api/v1/query/execute`, bukan port `9030` (lihat `AGENTS.md` dan `proxy/README.md`). Kredensial storage tidak boleh muncul di SQL contoh publik, response API, atau UI.
+Rincian: [02 — Stage Queries](02-stage-queries.md).
 
 ---
 
-## 2. `CREATE ML_MODEL` — DDL training LakeSpace
+## 2. `CREATE MODEL` — DDL training
 
-**Bentuk:**
+**Bentuk** ([grammar DDL §6](../architecture/native-engine/grammar/ddl.md)):
 ```sql
-CREATE ML_MODEL <name>
-  TYPE = CLASSIFICATION | REGRESSION
-  TARGET = <column>
-  [ALGORITHM = auto|linear|logistic|decision_tree|random_forest|gradient_boost|knn|svm]
-  [TEST_SIZE = 0.0..0.999]
-  [FEATURES = (f1, f2, ...)]
-  [HYPERPARAMETERS = JSON '{"n_estimators": 100}']
-  AS SELECT ...
+CREATE [OR REPLACE] MODEL [IF NOT EXISTS] <name>
+  TYPE = FORECAST | CLASSIFICATION | REGRESSION | ANOMALY | CLUSTERING
+  [TARGET = <column>]
+  [TIMESTAMP_COLUMN = <column>]
+  [SERIES = (<column>)]
+  [OPTIONS = (ALGORITHM = '...', FEATURES = (...), HYPERPARAMETERS = '<json>',
+              TEST_SIZE = 0.2, HORIZON = 14, FREQUENCY = '...', MODE = 'fast')]
+  AS <query>
 ```
-Parser: `dialect/ml_model.py` (`parse_create_ml_model`). Interception: `service.py:234` → `_execute_create_ml_model` → `ml_engine_service.train_model` (`ml_engine/service.py:116`). **Tidak pernah** dikirim ke StarRocks.
+Gateway mem-parse statement dan mengembalikan detail `model`; app (`backend/app/modules/ml_engine/gateway_models.py`) meminta `AuthorizeCreateModel` (`CREATE MODEL` pada schema aktif) lalu menjalankan query training sebagai pemanggil.
 
-**Algoritma terdaftar** (`ml_engine/service.py:56-74`): classification = logistic/linear, decision_tree, random_forest, gradient_boost, knn, svm; regression = linear, decision_tree, random_forest, gradient_boost, knn, svm. `auto` memilih berdasarkan jumlah baris (`_pick_algorithm`, baris 77-94).
+**Validasi/error path:** nama model satu bagian; `SERIES` satu kolom; `OPTIONS` hanya menerima `ALGORITHM`, `FEATURES`, `HYPERPARAMETERS`, `TEST_SIZE`, `HORIZON`, `FREQUENCY`, `MODE`; `COMMENT` ditolak. `CREATE MODEL` tanpa `OR REPLACE` menolak model yang sudah ada. Training tabular butuh minimal 10 baris. Statement yang ditolak memberi kode `model_statement_refused`.
 
-**Validasi/error path (`ml_model.py`):**
-- Tidak ada `AS SELECT` → `Invalid CREATE ML_MODEL syntax...` (baris 74-78).
-- Tanpa `TYPE` → `CREATE ML_MODEL requires TYPE = ...` (baris 83-84).
-- Tanpa `TARGET` → `... requires TARGET = target_column` (baris 85-86).
-- `TEST_SIZE` di luar `[0,1)` → error (baris 94-95).
-- `HYPERPARAMETERS` bukan JSON object valid → error (baris 102-106).
-- Training: minimal 10 baris valid (`service.py:201-202`); `target_column` tidak ada → error (baris 178-179).
+**Output kolom:** `model_id, model_name, model_type, algorithm, version, status, training_rows, feature_columns, metrics`.
 
-**Semantik StarRocks:** **tidak ada padanan** — engine 4.1.4 tidak punya `CREATE ML_MODEL` (lihat `10-...md` §2). Parser ANTLR LakeSpace pun tidak menambahkan rule ini; interception murni di layer Python.
+**Penyimpanan:** `lakespace_meta.ml_models` dan `lakespace_meta.ml_model_versions` (artefak di artifact store; baris versi memuat URI, sha256 dan ukuran). SQL training disimpan dalam bentuk redacted.
 
-**Output kolom** (`service.py:546-556`): `model_id, model_name, model_type, algorithm, version, status, training_rows, feature_columns, metrics`.
+**Sintaks lama:** `CREATE ML_MODEL` dari era StarRocks sudah tidak ada; jalur `QueryService` menolaknya (juga `ML_PREDICT(`, `ML_FORECAST(`, `ML_MATERIALIZE(`) dengan `ML_SYNTAX_REFUSED`.
 
-**Bukti uji:** `test_ml_model_ddl.py` (parse + routing `test_query_service_routes_create_ml_model_to_ml_engine`).
-
-**Penyimpanan:** `LAKESPACE_SYSTEM.ML_MODELS` (metadata + `training_sql` yang sudah diredaksi) dan `LAKESPACE_SYSTEM.ML_MODEL_VERSIONS` (`model_binary` base64 joblib, `metrics`). `training_sql` disimpan dalam bentuk redacted (`_redacted_user_sql`, `service.py:152`).
+**Bukti uji:** `backend/tests/unit/test_ml_gateway_models.py`. Rincian: [03 — ML Model DDL](03-ml-model-ddl.md).
 
 ---
 
 ## 3. `AI_*` — 7 fungsi LLM
 
-Daftar: `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER` (`sql_guard.py:46-55`).
+Daftar: `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER` ([grammar AI functions](../architecture/native-engine/grammar/ai_functions.md)).
 
-**Signature UDF** (`llm_functions/service.py:32-75`):
-
-| Fungsi | Parameter | Body inti |
+| Fungsi | Argumen | Hasil |
 |---|---|---|
-| `AI_COMPLETE` | `prompt STRING` | `ai_query(prompt, '{config}')` |
-| `AI_SENTIMENT` | `txt STRING` | prompt tetap + JSON sentiment |
-| `AI_CLASSIFY` | `txt, categories STRING` | pilih satu kategori |
-| `AI_SUMMARIZE` | `txt STRING` | ringkas 2–3 kalimat |
-| `AI_EXTRACT` | `txt, json_schema STRING` | JSON sesuai schema |
-| `AI_TRANSLATE` | `txt, target_lang STRING` | terjemah |
-| `AI_FILTER` | `txt, criteria STRING` | `"true"`/`"false"` |
+| `AI_COMPLETE` | `prompt` | `STRING` |
+| `AI_SENTIMENT` | `text` | `STRING` (JSON sentiment) |
+| `AI_CLASSIFY` | `text, categories` | `STRING` |
+| `AI_SUMMARIZE` | `text` | `STRING` |
+| `AI_EXTRACT` | `text, json_schema` | `STRING` (JSON) |
+| `AI_TRANSLATE` | `text, language` | `STRING` |
+| `AI_FILTER` | `text, criteria` | `BOOLEAN` |
 
-**Semantik StarRocks resmi.** Semua adalah **SQL UDF** yang membungkus builtin `ai_query(VARCHAR, JSON) -> VARCHAR`. Registrasi engine pada commit pin: `gensrc/script/functions.py:1520` → `[200000, 'ai_query', True, False, 'VARCHAR', ['VARCHAR', 'JSON'], "AiFunctions::ai_query"]`. Field config yang valid (dari source engine, bukan docs): `model` (wajib), `api_key` (wajib), `endpoint` (opsional), `temperature`, `max_tokens`, `top_p`, `timeout_ms`. LakeSpace mengisi `model`, `api_key`, `endpoint` (`service.py:456-490`) dan menambahkan `default_params` alias bila ada.
+**Semantik engine LakeSpace.** Gateway menjalankan fungsi per batch (16 baris) dan memanggil `POST /api/v1/internal/llm/functions/{type}` di app dengan user, role aktif dan query ID pemanggil. App memilih alias fungsi, model dan provider, lalu merender prompt. Batas per statement: 4 request bersamaan, 10.000 baris, 1.000.000 token, 60 detik per request; lewat batas → `LAKESPACE_RESOURCE_EXHAUSTED`. Fungsi volatile, tidak pernah di-cache. `AI_FILTER` mengembalikan `BOOLEAN`, jadi tulis `WHERE AI_FILTER(...)`.
 
-**Registrasi & grant.** `init-nova.sql:743-781` membuat placeholder; `llm_functions/service.py:_register_single_udf` (baris 422) DROP lalu CREATE ulang; `_grant_udf_privileges` (baris 361) memberi `GRANT USAGE ON GLOBAL FUNCTION ...` ke role `root`, `db_admin`, `cluster_admin`, `user_admin`, `ACCOUNTADMIN` dengan tiga varian signature (`STRING`, `VARCHAR`, `VARCHAR(65533)`).
+**Error path bila belum dikonfigurasi:** tanpa alias → `LAKESPACE_FEATURE_UNSUPPORTED`; alias/model/provider dimatikan → `LAKESPACE_PERMISSION_DENIED`. Tidak ada lagi UDF placeholder yang mengembalikan teks `ERROR: ...`.
 
-**Error path bila belum dikonfigurasi.** UDF placeholder mengembalikan `ERROR: <fn> not configured. Set up an alias in AI Providers > Functions tab. Input was: ...` (baris 546-586) sehingga `SELECT` tidak gagal "function not found".
+**Keamanan:** API key provider terenkripsi di `lakespace_meta` dan tidak pernah dikembalikan plaintext. Gateway hanya memegang alamat API internal dan token layanan internal; key tidak pernah masuk ke engine.
 
-**Keamanan:** `api_key` disimpan terenkripsi (`common/crypto.encrypt`, `ai_ml/service.py:148`) dan **tidak pernah** dikembalikan plaintext ke API (`_mask_api_key`, `list_providers`). UDF yang diregistrasi memuat api_key di dalam body SQL-nya — ini ada di dalam engine, bukan di response LakeSpace.
-
-**Bukti uji:** `test_functions_udf_databases.py`; guard `test_sql_guard.py` (tidak bisa DROP UDF builtin).
+Rincian: [05 — AI Functions](05-ai-functions.md).
 
 ---
 
-## 4. `ML_PREDICT` — prediksi ML
+## 4. Prediksi dan forecast ML
 
-**Bentuk UDF placeholder** (`init-nova.sql:778-781`):
+**Bentuk** ([grammar query §2.6](../architecture/native-engine/grammar/query.md)):
 ```sql
-CREATE GLOBAL FUNCTION ML_PREDICT(model_alias STRING, features_json STRING)
-RETURNS CONCAT('Use POST /api/v1/ml/predict with {"model_alias":"', model_alias, '","features":', features_json, '} to get prediction');
+SELECT "timestamp", prediction, lower, upper
+FROM TABLE(FORECAST(MODEL => daily_demand, HORIZON => 14, LEVEL => 80));
+
+SELECT id, prediction
+FROM TABLE(PREDICT(MODEL => churn,
+                   INPUT => (SELECT id, visits, spend FROM customers)));
 ```
+Gateway menjalankan query `INPUT` sebagai pemanggil (grant, row filter dan mask berlaku) dan meminta jawaban model ke app (`/api/v1/internal/ml/functions/forecast|predict`). `PREDICT` mengirim baris per batch 1000, paling banyak 1.000.000 baris, timeout 120 detik.
 
-**Status nyata:** UDF hanya mengembalikan instruksi API. `common/ml_intercept.py` mendefinisikan `detect_ml_predict`/`rewrite_ml_predict_sql`, tetapi **tidak ada import** ke modul itu di seluruh `backend/app` (dicari dengan `rg "ml_intercept" backend/app backend/tests` — hanya definisi di file itu sendiri) — jalur intercept SQL **belum aktif**. Prediksi sesungguhnya via REST: `POST /api/v1/ml/predict` (single) dan `POST /api/v1/ml/predict/batch` (`ml_engine/router.py:69,84`), dijalankan `ml_engine_service.predict`/`batch_predict`.
+**Status sintaks lama:** `ML_PREDICT`, `ML_PREDICT_TABLE` dan `ML_FORECAST` tidak ada di engine LakeSpace. SQL Workspace menolak pemanggilannya (admission gateway); jalur `QueryService` menolak sintaks ML lama dengan `ML_SYNTAX_REFUSED`. REST tetap tersedia: `POST /api/v1/ml/predict`, `/predict/batch`, `/forecast`.
 
-**Semantik StarRocks:** tidak ada `ML_PREDICT` di engine (lihat `10-...md` §4). Keyakinan: Tinggi.
-
-**Bukti uji:** `test_ml_engine_batch_predict.py`, `test_ml_engine_training_sql.py`.
-
-**Invariant:** `ML_PREDICT` tidak boleh dipresentasikan sebagai paralel `ai_query`; ia permukaan UDF + API.
+**Bukti uji:** conformance `NSQL-ML-001`..`NSQL-ML-004` (semua `pass`, `engine/crates/lakespace-sql/tests/it/ml_functions.rs`). Rincian: [04 — ML Predict & Forecast](04-ml-predict-evaluate.md).
 
 ---
 
-## 5. `LAKESPACE_SYSTEM` — tabel sistem LakeSpace
+## 5. Metadata LakeSpace (dulu `LAKESPACE_SYSTEM`)
 
-**Daftar tabel (dari `docker/init-nova.sql`):**
+Database `LAKESPACE_SYSTEM` di StarRocks sudah tidak ada. Metadata kontrol sekarang hanya ada di PostgreSQL 17 (`lakespace_control`, schema `lakespace_meta`) dan **tidak** dapat diakses sebagai koneksi SQL user. Contoh query `SELECT ... FROM LAKESPACE_SYSTEM.ML_MODELS` atau `LAKESPACE_SYSTEM.AUDIT_LOG` tidak lagi berlaku.
 
-| Grup | Tabel | Jenis |
-|---|---|---|
-| CONFIG | `CONFIG_STAGES`, `CONFIG_PINNED_QUERIES`, `CONFIG_USER_PREFERENCES`, `CONFIG_WORKSPACE_ENTRIES`, `CONFIG_AI_PROVIDERS`, `CONFIG_AI_MODELS`, `CONFIG_OBJECT_TAGS`, `CONFIG_DASHBOARDS`, `CONFIG_DASHBOARD_WIDGETS`, `CONFIG_MODEL_ALIASES` | Primary Key |
-| CONFIG (tasks) | `CONFIG_TASKS`, `CONFIG_TASK_EDGES`, `CONFIG_TASK_GRAPH_RUNS`, `CONFIG_TASK_RUNS` | Primary Key |
-| ML | `ML_MODELS`, `ML_MODEL_VERSIONS`, `ML_MODEL_ALIASES` | Duplicate Key |
-| AUDIT | `AUDIT_LOG` | Duplicate Key, partisi bulanan |
-| STAGE | `STAGE_FILE_MANIFEST` | Duplicate Key |
-| LINEAGE | `LINEAGE_LOAD_HISTORY` | Duplicate Key, partisi bulanan |
-| QUALITY | `QUALITY_TABLE_STATS` | Duplicate Key |
-| USAGE | `USAGE_QUERY_STATS` | Duplicate Key, partisi bulanan |
+| Data | Sekarang |
+|---|---|
+| Model ML | `lakespace_meta.ml_models`, `ml_model_versions`, `ml_model_aliases`; lewat API: `GET /api/v1/ml/models` |
+| Audit | `lakespace_meta.audit_log`; lewat API: `GET /api/v1/query/history` |
+| Provider/model/alias AI | `lakespace_meta.config_ai_providers`, `config_ai_models`, `config_model_aliases`; lewat API `/api/v1/ai/...` |
+| Task | `lakespace_meta.config_tasks` dkk. untuk scheduler app; task engine lewat `SHOW TASKS` dan `information_schema.tasks` / `task_runs` |
+| Stage | Objek schema engine: `SHOW STAGES`, `DESCRIBE STAGE` |
 
-**Semantik StarRocks:** `LAKESPACE_SYSTEM` adalah database biasa berisi tabel Primary/Duplicate Key biasa. Padanan `information_schema` **tidak ada** — `information_schema` di StarRocks adalah database metadata read-only terpisah. LakeSpace membacanya untuk: `information_schema.columns`, `information_schema.tasks`/`task_runs`, `information_schema.applicable_roles`, `information_schema.tables_config`/`tables`/`views`.
+**Discovery lewat SQL:** `SHOW DATABASES | SCHEMAS | TABLES | VIEWS | STAGES | STREAMS | TASKS | LOADS | ...` dan view `information_schema` engine (`databases`, `schemata`, `tables`, `views`, `columns`, `streams`, `tasks`, `dynamic_tables`, `task_runs`, `loads`). Semuanya hanya menampilkan objek yang boleh dilihat role aktif.
 
-**Contoh query yang valid (aman, tanpa kredensial):**
-```sql
-SELECT model_id, model_name, model_type, created_at
-FROM LAKESPACE_SYSTEM.ML_MODELS ORDER BY created_at DESC;
-
-SELECT m.model_name, v.version, v.status, v.training_rows, v.metrics
-FROM LAKESPACE_SYSTEM.ML_MODELS m
-JOIN LAKESPACE_SYSTEM.ML_MODEL_VERSIONS v ON m.model_id = v.model_id
-ORDER BY m.model_name, v.version DESC;
-
-SELECT event_time, user_name, action, status, duration_ms
-FROM LAKESPACE_SYSTEM.AUDIT_LOG
-WHERE event_type = 'query' ORDER BY event_time DESC LIMIT 20;
-```
-
-**Error/visibility path:** `LAKESPACE_SYSTEM` termasuk `HIDDEN_DATABASES` di proxy (`proxy/session.py:509`), bersama `information_schema`, `sys`, `_statistics_` — artinya tidak muncul di listing katalog user.
-
-**Bukti uji:** `test_audit_credential_redaction.py`, `test_credential_leaks.py`, `test_query_pre_engine_audit.py`, `test_task_orchestration_*`.
-
-**Invariant:** tidak ada kolom kredensial di `LAKESPACE_SYSTEM` (dinyatakan `lakespace_system.py:154-156`); `init-nova.sql` juga credential-free.
+Rincian: [06 — LakeSpace Metadata](06-lakespace-system-tables.md).
 
 ---
 
-## 6. Grammar vendored (`StarRocks.g4`)
+## 6. Grammar
 
-- `backend/app/sql_dialect/grammar/StarRocks.g4` + `StarRocksLex.g4`, upstream di `grammar/upstream/`.
-- Pin: tag `4.1.4`, commit `4a9848edf03f5c936dac664b2d52527f48e72eb0`; sha256 upstream cocok dengan header.
-- Generated Python di-commit: `StarRocksParser.py`, `StarRocksLexer.py`, `StarRocksVisitor.py`, `*.tokens`.
-- Modifikasi LakeSpace hanya `CREATE TASK` (NOVA-54 / 9b): `submitTaskStatement` menerima `CREATE`; clause tambahan `AFTER`/`FINALIZE`/`WHEN`/`SCHEDULE`/`OVERLAP_POLICY`; token baru `FINALIZE`, `CRON`, `OVERLAP_POLICY` (semua ditambahkan ke `nonReserved`).
-- Guard: `backend/scripts/check_grammar_drift.py` + `test_grammar_drift_check.py`. Pin commit diuji di `test_engine_pin_is_the_4_1_4_commit`.
-- `@stage` **tidak** ada di grammar; diparse regex di Python, sehingga token `AT` upstream tak perlu diubah.
-
-**Batasan:** `SUBMIT TASK` (engine) hanya menerima penjadwalan terbatas; `CREATE TASK` LakeSpace dengan cron memperluas permukaan dan **tidak dikirim** ke engine sebagai DDL (lihat `10-...md` dan `README.md` decision log).
+- Grammar StarRocks yang di-vendor (`backend/app/sql_dialect/grammar/StarRocks.g4`) dan parser ANTLR di app sudah dihapus pada W5 R11.
+- Grammar sekarang adalah grammar dialek LakeSpace di [docs/architecture/native-engine/grammar/](../architecture/native-engine/grammar/README.md), diimplementasikan parser `lakespace-sql` (`engine/crates/lakespace-sql/src/parser/`). Status per fitur ada di `engine/crates/lakespace-sql/conformance/registry.tsv`.
+- `@stage`, `CREATE MODEL`, `TABLE(PREDICT/FORECAST)`, `AI_*` dan `CREATE TASK ... WHEN STREAM s HAS DATA` adalah bagian dari grammar itu, bukan ekstensi app.
 
 ---
 
-## 7. Grammar & semantik yang sengaja TIDAK diubah LakeSpace
+## 7. Sintaks era StarRocks yang tidak diterima lagi
 
-- Tidak ada rule upstream untuk `@stage`, `CREATE ML_MODEL`, `ML_PREDICT`.
-- Tidak ada override `ai_query`.
-- Tidak ada perubahan `FILES()`.
+- `FILES(...)` dan URL storage di SQL user — pakai `@stage`.
+- `CREATE ML_MODEL`, `ML_PREDICT(...)`, `ML_FORECAST(...)` — pakai `CREATE MODEL` dan `TABLE(PREDICT/FORECAST(...))`.
+- `ai_query()` dan `DROP/CREATE GLOBAL FUNCTION` untuk fungsi AI — fungsi AI dilayani gateway.
+- Routine Load — ditolak (`ROUTINE_LOAD_RETIRED`); pakai `COPY INTO` atau pipe.
+- `TRUNCATE` — parser menyarankan `DELETE FROM` atau `INSERT OVERWRITE`.
 
 ---
 
 ## Yang belum terverifikasi
 
-- [BELUM TERVERIFIKASI] Ekuivalensi jalur translate `@stage` pada MySQL proxy (4406) vs `QueryService`. Proxy memanggil `parse_sql`, tetapi seluruh rantai translate+inject belum diuji di dokumen ini.
-- [BELUM TERVERIFIKASI] Parameter `csv.trim_space` terhadap dokumentasi `FILES()`.
-- [BELUM TERVERIFIKASI] Ketersediaan `ai_query()` pada image `starrocks/fe-ubuntu:4.1.4` (hanya dibuktikan di tree git commit pin, bukan probe live).
-- [BELUM TERVERIFIKASI] Semua contoh `LAKESPACE_SYSTEM.*` di atas belum dieksekusi terhadap engine hidup dalam tugas ini; validitas grammar/kolom berasal dari DDL `init-nova.sql`.
-
----
-
-## Keputusan yang dibutuhkan dari team lead
-
-1. Apakah katalog ini disatukan ke `00-index.md` sebagai tabel tunggal, atau dibiarkan sebagai dokumen rujukan terpisah?
-2. Perlu tidaknya menjalankan probe live (engine 4.1.4) untuk menaikkan keyakinan item `ai_query` dan `FILES()` dari source-level ke runtime-verified.
-3. Apakah `ML_PREDICT` diberi catatan "roadmap" eksplisit (jalur intercept belum tersambung) di `00-index.md` agar tidak diklaim setara `ai_query`.
+- [BELUM TERVERIFIKASI] Contoh SQL di dokumen ini diambil dari grammar normatif dan kode parser; belum dijalankan terhadap stack engine LakeSpace hidup dalam tugas ini.
+- [BELUM TERVERIFIKASI] Perilaku stage, `CREATE MODEL` dan `AI_*` lewat MySQL proxy (4406) dibandingkan SQL Workspace, di luar aturan yang terlihat di kode (`allow_stage_export` tidak diberikan proxy).

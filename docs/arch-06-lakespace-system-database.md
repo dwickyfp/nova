@@ -1,18 +1,40 @@
 # Architecture 06: LAKESPACE_SYSTEM — Internal Metadata Database
 
-> Status: HISTORICAL DESIGN, NON-NORMATIVE. Do not use the schema examples or
-> absolute state/secret claims below as implementation guidance. `LAKESPACE_SYSTEM`
-> owns durable relational LakeSpace metadata with flat table names; Redis owns runtime
-> state, storage owns object payloads, and Ranger owns its separate policy store.
-> See owning schema initialization and [root contracts](../AGENTS.md) for current boundaries.
+> Status: HISTORICAL DESIGN, NON-NORMATIVE. This page describes the
+> StarRocks-based design, in which `LAKESPACE_SYSTEM` was a StarRocks database
+> holding all LakeSpace state. StarRocks (and Apache Ranger) were removed in the
+> W5 cutover (owner decision, 7 December 2026). Control metadata lives only in
+> PostgreSQL now, and nothing reads or writes `LAKESPACE_SYSTEM`; the name is
+> kept only where the [root contracts](../AGENTS.md) say earlier names stay.
+
+## Where this state lives now
+
+- **Control metadata** (configuration, audit log, catalog store, AI and ML
+  registries, jobs and outbox, Studio objects): PostgreSQL 17, database
+  `lakespace_control`, schema `lakespace_meta`, as flat lower-case tables (for
+  example `config_ai_providers`, `config_object_tags`, `audit_log`,
+  `lineage_load_history`, `catalog_securables`). The one-shot migrator creates
+  and changes them ([metadata migrations](../backend/metadata_migrations/AGENTS.md));
+  the application does not create tables at startup.
+- **Users, roles, privileges and data policies**: the user store and the
+  policy store in `lakespace_meta`
+  ([policy store](architecture/native-engine/POLICY_STORE.md)), enforced by the
+  LakeSpace gateway.
+- **Stages**: objects in the engine catalog, not `CONFIG_STAGES` rows.
+- **Runtime state**: Redis. **Object payloads**: managed storage.
+- Metadata is never exposed as a user SQL connection, so the "queryable via
+  SQL" idea below no longer applies.
+
+The historical design follows.
 
 > Single database for ALL LakeSpace state: config + analytics.
 > Similar to Snowflake's SNOWFLAKE database — exists in StarRocks, queryable via SQL.
 > No SQLite, no PostgreSQL. LakeSpace is a pure StarRocks application.
+> *(Historical; no longer true.)*
 
 ---
 
-## Architecture
+## Architecture (historical)
 
 ```
 ┌─ lakespace.yaml + .env ────────────────────────────────────┐
@@ -418,7 +440,7 @@ Admin panel queries `LAKESPACE_SYSTEM` tables directly for dashboards.
 
 ---
 
-## Initialization
+## Initialization (historical, removed)
 
 ```python
 async def init_lakespace_system():

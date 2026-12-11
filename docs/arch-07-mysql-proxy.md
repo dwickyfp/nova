@@ -11,15 +11,21 @@ Snowflake exposes `account.snowflakecomputing.com:443` — clients connect with 
 
 ```
 Client (any MySQL client)
-    → connects to lakespace.example.com:4406
-    → LakeSpace Proxy authenticates against StarRocks
-    → SQL is rewritten (@stage → FILES() + creds)
-    → Forwarded to StarRocks (port 9030)
-    → Results returned to client
+    → connects to lakespace.example.com:4406 over TLS
+    → LakeSpace Proxy signs the user in against the LakeSpace user store
+    → Proxy opens a LakeSpace gateway session for that user and role
+      (Flight SQL over TLS, identity assertion, no password)
+    → Each statement runs through QueryService (@stage → FILES() + creds,
+      ACCOUNTADMIN guard, audit) on that gateway session
+    → Results streamed back to client
 ```
 
 **Client sees:** A MySQL-compatible endpoint with @stage superpowers.
 **LakeSpace does:** Auth + SQL rewrite + audit + proxy.
+
+Until the W5 cutover (7 December 2026) the proxy relayed StarRocks' login and
+forwarded SQL to StarRocks FE on port 9030. StarRocks was removed; the proxy
+now talks only to the LakeSpace gateway.
 
 ---
 
@@ -34,27 +40,28 @@ Client (any MySQL client)
 │  dbt: host: lakespace.example.com, port: 4406             │
 │                                                            │
 └──────────────────────────┬─────────────────────────────────┘
-                           │ MySQL protocol (port 4406)
+                           │ MySQL protocol over TLS (port 4406)
                            ▼
 ┌──────────────────────────────────────────────────────────┐
 │                 LakeSpace MySQL Proxy                      │
 │                                                            │
-│  1. Accept MySQL connection (handshake)                   │
-│  2. Authenticate user against StarRocks                   │
-│  3. Receive SQL commands                                  │
-│  4. Dialect rewrite: @stage → FILES() + creds             │
-│  5. Forward to StarRocks                                  │
-│  6. Return results to client                              │
-│  7. Audit log → LAKESPACE_SYSTEM.AUDIT_LOG                     │
+│  1. Accept MySQL connection, require the TLS upgrade      │
+│  2. Sign in against the PG user store (lakespace_meta)    │
+│  3. Open a gateway session by identity assertion          │
+│  4. Receive SQL commands                                  │
+│  5. QueryService: @stage → FILES() + creds, guard, audit  │
+│  6. Stream results to client                              │
+│  7. Audit log → lakespace_meta.audit_log (PostgreSQL)     │
 │                                                            │
 └──────────────────────────┬─────────────────────────────────┘
-                           │ MySQL protocol (port 9030)
+                           │ Flight SQL over TLS (port 32010,
+                           │ Docker network only)
                            ▼
 ┌──────────────────────────────────────────────────────────┐
-│              StarRocks FE (port 9030)                      │
+│              LakeSpace gateway (lakespace-gateway)         │
 │                                                            │
-│  User databases: DATALAKE, ANALYTICS, ...                 │
-│  System: LAKESPACE_SYSTEM (hidden)                              │
+│  Iceberg tables in the Polaris catalog                    │
+│  Authorization from the LakeSpace policy store            │
 │                                                            │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -63,10 +70,17 @@ Client (any MySQL client)
 
 ## Client Connection Examples
 
+Every connection must use TLS; a client that does not upgrade is refused
+(error 3159) before it sends a password. Clients verify the proxy's
+certificate against the CA the engine bootstrap issues (or a deployment's own
+certificate). A client may ask for one of its assigned roles with the
+`lakespace_role` connection attribute; otherwise the session uses the user's
+default role.
+
 ### MySQL CLI
 
 ```bash
-$ mysql -h lakespace.example.com -P 4406 -u analyst -p
+$ mysql -h lakespace.example.com -P 4406 -u analyst -p --ssl-mode=REQUIRED
 
 MySQL> USE DATALAKE.bronze;
 MySQL> SELECT * FROM @stage1.data.csv LIMIT 10;
@@ -94,6 +108,7 @@ conn = pymysql.connect(
     user="analyst",
     password="***",
     database="DATALAKE",
+    ssl={"ca": "/path/to/lakespace-ca.crt"},  # TLS is required
 )
 
 with conn.cursor() as cur:
@@ -112,7 +127,10 @@ with conn.cursor() as cur:
 ```python
 from sqlalchemy import create_engine
 
-engine = create_engine("mysql+pymysql://analyst:***@lakespace.example.com:4406/DATALAKE")
+engine = create_engine(
+    "mysql+pymysql://analyst:***@lakespace.example.com:4406/DATALAKE",
+    connect_args={"ssl": {"ca": "/path/to/lakespace-ca.crt"}},
+)
 
 import pandas as pd
 df = pd.read_sql("SELECT * FROM @stage1.data.csv", engine)
@@ -121,7 +139,7 @@ df = pd.read_sql("SELECT * FROM @stage1.data.csv", engine)
 ### JDBC (DataGrip, DBeaver, Tableau)
 
 ```
-JDBC URL:  jdbc:mysql://lakespace.example.com:4406/DATALAKE
+JDBC URL:  jdbc:mysql://lakespace.example.com:4406/DATALAKE?sslMode=REQUIRED
 Username:  analyst
 Password:  ***
 
@@ -158,116 +176,44 @@ SELECT * FROM @stage1.data_pembayaran.csv
 
 ### Proxy Server Core
 
-```python
-# proxy/server.py
-import asyncio
-import struct
-import hashlib
-import time
-import pymysql
+The proxy lives in `backend/app/proxy/` ([README](../backend/app/proxy/README.md)):
 
-from app.core.config import settings
-from app.sql_dialect.pipeline import SQLPipeline
+| File | Responsibility |
+|---|---|
+| `server.py` | Accept loop, `PROXY_MAX_CONNECTIONS` limit, lifecycle |
+| `connection.py` | One client connection, from handshake to `COM_QUIT` |
+| `engine_login.py` | TLS upgrade, sign-in against the user store, data-token login, the client's gateway session |
+| `protocol.py` | Wire codec: framing, handshake, OK/ERR/EOF, result sets; no I/O |
+| `session.py` | Per-connection `SET`/`USE`/database context, user variables, statement splitting |
+| `executor.py` | Bridges statements to `QueryService` and results back to the wire |
+| `system_variables.py` | Fixed answers for `@@` system variables, which the gateway does not have |
 
+A connection goes through these steps:
 
-class MySQLProxyServer:
-    """MySQL protocol proxy with @stage SQL rewrite."""
-    
-    def __init__(self):
-        self.host = settings.proxy_host
-        self.port = settings.proxy_port
-        self.pipeline = SQLPipeline()
-        self.connection_count = 0
-    
-    async def start(self):
-        server = await asyncio.start_server(
-            self._handle_connection, self.host, self.port
-        )
-        print(f"✅ LakeSpace MySQL Proxy listening on {self.host}:{self.port}")
-        async with server:
-            await server.serve_forever()
-    
-    async def _handle_connection(self, reader, writer):
-        self.connection_count += 1
-        conn_id = self.connection_count
-        client_addr = writer.get_extra_info("peername")
-        
-        try:
-            # 1. Send handshake
-            scramble = self._generate_scramble()
-            await self._send_handshake(writer, conn_id, scramble)
-            
-            # 2. Read auth response
-            auth_packet = await self._read_packet(reader)
-            username, database = self._parse_handshake_response(auth_packet)
-            
-            # 3. Authenticate against StarRocks
-            sr_conn = self._try_authenticate(username, database)
-            if not sr_conn:
-                await self._send_error(writer, 1045, "Access denied")
-                return
-            
-            # 4. Send OK
-            await self._send_ok(writer)
-            
-            # 5. Command loop
-            await self._command_loop(reader, writer, sr_conn, username, database)
-            
-        except Exception as e:
-            print(f"[{conn_id}] Error: {e}")
-        finally:
-            writer.close()
-    
-    async def _command_loop(self, reader, writer, sr_conn, username, database):
-        while True:
-            packet = await self._read_packet(reader)
-            if not packet:
-                break
-            
-            cmd = packet[0]
-            
-            if cmd == 0x03:  # COM_QUERY
-                sql = packet[1:].decode("utf-8")
-                await self._execute_query(writer, sr_conn, sql, username, database)
-            
-            elif cmd == 0x01:  # COM_QUIT
-                break
-            
-            elif cmd == 0x0E:  # COM_PING
-                await self._send_ok(writer)
-            
-            else:
-                await self._send_ok(writer)
-    
-    async def _execute_query(self, writer, sr_conn, sql, username, database):
-        start = time.time()
-        
-        # Dialect rewrite
-        context = SQLContext(database=database or "default_catalog", 
-                            schema="default", user=username)
-        rewritten_sql, warnings = self.pipeline.rewrite(sql, context)
-        
-        try:
-            with sr_conn.cursor() as cur:
-                cur.execute(rewritten_sql)
-                
-                if cur.description:
-                    columns = [desc[0] for desc in cur.description]
-                    rows = cur.fetchall()
-                    await self._send_resultset(writer, columns, rows)
-                else:
-                    await self._send_ok(writer, affected_rows=cur.rowcount)
-            
-            duration = int((time.time() - start) * 1000)
-            self._audit(username, sql, rewritten_sql, "SUCCESS", duration)
-            
-        except Exception as e:
-            duration = int((time.time() - start) * 1000)
-            self._audit(username, sql, rewritten_sql, "ERROR", duration, str(e))
-            await self._send_error(writer, 1064, str(e))
-```
+1. The proxy writes the handshake, offering `caching_sha2_password`, and
+   requires the client's TLS upgrade (`PROXY_TLS_CERT_FILE`,
+   `PROXY_TLS_KEY_FILE`). A client that does not upgrade gets error 3159.
+2. It always asks for full authentication, so the client sends its password
+   over TLS. `engine_login.sign_in` verifies it with `LakeSpaceSignIn`, the
+   same check as the web sign-in (lockout, audit and timing match). A wrong
+   password or unknown user is 1045; a forced password change is 1862 and must
+   be done in the web app.
+3. `engine_login.open_engine_session` opens the client's own gateway session
+   through `current_engine().connect_as_caller(...)`, signed in by identity
+   assertion for the user's default role or the requested `lakespace_role`.
+   The gateway checks the assertion and the role grant itself.
+4. Each `COM_QUERY` (and the binary prepared-statement commands) goes to
+   `ProxyQueryExecutor`, which runs it through `QueryService.execute_statements`
+   on that gateway session. Results stream back in batches.
+
+A notebook or task sandbox signs in with a short-lived data token instead of a
+password, from `NOTEBOOK_SANDBOX_NETWORKS` only; its role follows the
+LakeSpace session the token was minted for.
 
 ### Protocol Helpers
+
+A simplified sketch of the wire codec from the original design; the real
+codec is `backend/app/proxy/protocol.py`.
 
 ```python
 # proxy/protocol.py
@@ -389,31 +335,10 @@ class MySQLProtocol:
 The proxy is embedded in the API process only when `PROXY_ENABLED` is set and
 `LAKESPACE_PROCESS_ROLE` is `all`. The `web` and `query` roles of a split deployment
 never open the MySQL port; `python -m app.proxy` serves it as its own process
-([HOW_TO_RUN.md](../HOW_TO_RUN.md)). The sketch below is the original design.
-
-```python
-# main.py
-import asyncio
-from contextlib import asynccontextmanager
-
-@asynccontextmanager
-async def lifespan(app):
-    # Init LAKESPACE_SYSTEM
-    await init_lakespace_system()
-    
-    # Start MySQL proxy in background
-    if settings.proxy_enabled:
-        proxy = MySQLProxyServer()
-        proxy_task = asyncio.create_task(proxy.start())
-    
-    yield
-    
-    if settings.proxy_enabled:
-        proxy_task.cancel()
-
-
-app = FastAPI(lifespan=lifespan)
-```
+([HOW_TO_RUN.md](../HOW_TO_RUN.md)); `dev.sh` runs it that way on 4406. The
+proxy starts in the API lifespan (`backend/app/main.py`) after startup has
+checked the control metadata; it creates no tables. It does not start on the
+gateway engine without `PROXY_TLS_CERT_FILE` and `PROXY_TLS_KEY_FILE`.
 
 ---
 
@@ -426,9 +351,15 @@ proxy:
   host: "0.0.0.0"
   port: 4406
   max_connections: 100
-  connect_timeout: 10
   read_timeout: 300
+  max_rows: 0                 # 0 = no cap; a capped result is refused, never truncated
 ```
+
+TLS and the gateway are set by environment: `PROXY_TLS_CERT_FILE`,
+`PROXY_TLS_KEY_FILE` (and `PROXY_TLS_CA_FILE` for sandboxes that verify the
+proxy), `LAKESPACE_GATEWAY_LOCATION`, `LAKESPACE_GATEWAY_TLS_ROOT_CERTS` and the
+identity assertion key (`LAKESPACE_ASSERTION_SIGNING_KEY`,
+`LAKESPACE_ASSERTION_KEY_ID`).
 
 ---
 
@@ -436,36 +367,28 @@ proxy:
 
 | SQL | Proxy Behavior |
 |-----|---------------|
-| `SELECT * FROM @stage1.file.csv` | Rewrite → FILES() + creds → StarRocks |
-| `SELECT * FROM table_name` | Passthrough → StarRocks |
-| `CREATE TABLE ...` | Passthrough → StarRocks |
-| `INSERT INTO table SELECT * FROM @stage1.file.csv` | Rewrite stage part → StarRocks |
-| `SHOW DATABASES` | Intercept → filter LAKESPACE_SYSTEM → client |
-| `SHOW TABLES` | Passthrough → StarRocks |
-| `USE database` | Track context → passthrough |
-| `SET @var = value` | Track in session → passthrough |
+| `SELECT * FROM @stage1.file.csv` | Rewrite → FILES() + creds → gateway |
+| `SELECT * FROM table_name` | Through `QueryService` → gateway |
+| `CREATE TABLE ...` | Through `QueryService` → gateway |
+| `INSERT INTO table SELECT * FROM @stage1.file.csv` | Rewrite stage part → gateway |
+| `SHOW DATABASES` | Run, then hide `LAKESPACE_SYSTEM`, `information_schema`, `sys`, `_statistics_` |
+| `SHOW TABLES` | Through `QueryService` → gateway |
+| `USE database` | Checked by the gateway, tracked in the proxy session, re-selected before each statement |
+| `SET @var = value` | Tracked in the proxy session and substituted into later statements |
+| `SELECT @@var` / `SET @@var` | Answered by the proxy from fixed values; the gateway has no MySQL system variables |
+| `SET ROLE` / `USE ROLE` | Same role: accepted. Another role: refused (1235), reconnect with `lakespace_role` |
 | `COM_PING` | Respond OK directly |
 
 ---
 
 ## Audit Logging
 
-Every query through the proxy is logged:
-
-```python
-def _audit(self, user, original_sql, rewritten_sql, status, duration_ms, error=None):
-    """Log to LAKESPACE_SYSTEM.AUDIT_LOG via separate connection."""
-    try:
-        conn = get_admin_connection()
-        conn.cursor().execute("""
-            INSERT INTO LAKESPACE_SYSTEM.AUDIT_LOG
-            (timestamp, user_name, action, sql_text, rewritten_sql, status, duration_ms, error_msg)
-            VALUES (NOW(), %s, 'QUERY', %s, %s, %s, %s, %s)
-        """, [user, original_sql, rewritten_sql, status, duration_ms, error])
-        conn.close()
-    except:
-        pass  # don't let audit failure break query
-```
+Every statement through the proxy is audited by `QueryService`, the same write
+the HTTP API uses (`app/common/audit.py`), into `lakespace_meta.audit_log` in
+PostgreSQL with the principal, active role and security context version.
+Storage credentials are redacted before anything is written. Sign-in attempts
+are audited by the user store (`SIGN_IN`), and a refused data-token login as
+`NOTEBOOK_PROXY_LOGIN`.
 
 ---
 
@@ -473,41 +396,27 @@ def _audit(self, user, original_sql, rewritten_sql, status, duration_ms, error=N
 
 ### Docker Compose
 
+In the local stack (`docker/docker-compose-engine.yml`) the proxy is embedded
+in `lakespace-backend`, which publishes 4406. A split deployment runs it as its
+own service; the production template (`deploy/production/compose.yaml`) has
+this shape:
+
 ```yaml
 services:
-  lakespace-web:
-    build: ./backend
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
-    ports:
-      - "8000:8000"
-    environment:
-      PROXY_ENABLED: "false"
-      LAKESPACE_STARROCKS_HOST: starrocks-fe
-
   lakespace-proxy:
-    build: ./backend
-    command: python -m app.proxy
-    ports:
-      - "4406:4406"
+    command: ["python", "-m", "app.proxy"]
     environment:
       PROXY_ENABLED: "true"
-      PROXY_PORT: "4406"
-      LAKESPACE_STARROCKS_HOST: starrocks-fe
+      PROXY_TLS_CERT_FILE: /lakespace-engine/tls/proxy.crt
+      PROXY_TLS_KEY_FILE: /lakespace-engine/tls/proxy.key
+      # plus the app environment: gateway location, assertion key, metadata login
 
-  starrocks-fe:
-    image: starrocks/fe-ubuntu:4.1.1
-    ports:
-      - "9030:9030"
-      - "8030:8030"
-
-  starrocks-be:
-    image: starrocks/be-ubuntu:4.1.1
+  lakespace-gateway:
+    # Flight SQL, TLS on 32010 inside the Docker network; no host port
 ```
 
-> **Note (2026-09-18):** the `4.1.1` image tags above are illustrative and show the
-> design as originally reviewed. The engine pin has since moved to `4.1.4`
-> (NOVA-51, commit `4a9848e`); `docker/docker-compose-engine.yml` is the deploy
-> source of truth, not this snippet.
+The engine bootstrap issues the proxy's certificate with the gateway's
+(`docker/lakespace-engine/README.md`, "TLS").
 
 ### Nginx (production)
 
@@ -521,7 +430,7 @@ server {
     }
 }
 
-# MySQL Proxy — TCP passthrough
+# MySQL Proxy — TCP passthrough; TLS ends at the proxy itself
 stream {
     upstream lakespace_proxy {
         server lakespace-proxy:4406;
@@ -539,7 +448,7 @@ stream {
 
 | Client | Works | Notes |
 |--------|-------|-------|
-| mysql CLI | ✅ | `mysql -h lakespace.example.com -P 4406 -u analyst -p` |
+| mysql CLI | ✅ | `mysql -h lakespace.example.com -P 4406 -u analyst -p --ssl-mode=REQUIRED` |
 | pymysql | ✅ | Standard Python MySQL driver |
 | mysql-connector-python | ✅ | Oracle's Python driver |
 | SQLAlchemy | ✅ | `mysql+pymysql://...` |
@@ -550,7 +459,7 @@ stream {
 | Node.js mysql2 | ✅ | Standard MySQL driver |
 | Go go-sql-driver | ✅ | Standard MySQL driver |
 
-**Any MySQL-compatible client can connect to LakeSpace.**
+**Any MySQL-compatible client that supports TLS and `caching_sha2_password` can connect to LakeSpace.**
 
 ---
 
@@ -558,23 +467,25 @@ stream {
 
 | Concern | Solution |
 |---------|---------|
-| Password in transit | On StarRocks, TLS in front of the proxy (nginx). On the LakeSpace engine the proxy itself requires TLS (`PROXY_TLS_CERT_FILE`, `PROXY_TLS_KEY_FILE`) and refuses plaintext logins; notebook and task sandboxes verify it against `PROXY_TLS_CA_FILE` (or the self-signed certificate) |
-| Password storage | On StarRocks, never seen: StarRocks' own challenge is relayed. On the LakeSpace engine, verified once per connection against the user store with `caching_sha2_password` full authentication over TLS, never stored or logged ([USER_STORE.md](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)) |
-| SQL injection | StarRocks handles parameterized queries |
-| Audit | Every query logged to LAKESPACE_SYSTEM.AUDIT_LOG |
+| Password in transit | The proxy itself requires TLS (`PROXY_TLS_CERT_FILE`, `PROXY_TLS_KEY_FILE`) and refuses plaintext logins; notebook and task sandboxes verify it against `PROXY_TLS_CA_FILE` (or the self-signed certificate) |
+| Password storage | Verified once per connection against the user store with `caching_sha2_password` full authentication over TLS, never stored or logged ([USER_STORE.md](architecture/native-engine/USER_STORE.md#mysql-proxy-sign-in)). The gateway session is opened by identity assertion, with no password |
+| SQL injection | Prepared-statement values are bound as escaped SQL literals by the proxy, and every statement goes through `QueryService` and the gateway's parser |
+| Audit | Every statement logged to `lakespace_meta.audit_log` by `QueryService` |
 | Rate limiting | Implement in proxy (max queries/minute per user) |
-| Connection limits | Configurable max_connections |
+| Connection limits | Configurable `max_connections` (`PROXY_MAX_CONNECTIONS`) |
+| Authorization | The gateway enforces the policy store for the connection's one active role |
 
 ---
 
 ## Summary
 
 ```
-lakespace.example.com:4406  →  LakeSpace MySQL Proxy  →  StarRocks :9030
-                      ├── Auth (StarRocks native)
+lakespace.example.com:4406 (TLS)  →  LakeSpace MySQL Proxy  →  LakeSpace gateway :32010 (Flight SQL, TLS)
+                      ├── Auth (PG user store)
+                      ├── Identity assertion (one active role)
                       ├── SQL rewrite (@stage → FILES())
                       ├── Audit logging
-                      └── RBAC passthrough
+                      └── Authorization enforced by the gateway (policy store)
 
 Any MySQL client can connect. @stage syntax works transparently.
 ```

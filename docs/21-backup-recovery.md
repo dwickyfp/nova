@@ -1,76 +1,86 @@
 # Module 21: Backup & Recovery
 
-> Snapshot backup, point-in-time restore, and accidental deletion recovery.
+> Table history, point-in-time reads and restore, and accidental deletion
+> recovery.
+
+> **Implementation status.** LakeSpace tables are Iceberg v3 tables, and every
+> change is a new snapshot kept for the table's `RETENTION`. Recovery uses
+> that history. StarRocks backups (`CREATE REPOSITORY`, `BACKUP SNAPSHOT`,
+> `RESTORE SNAPSHOT`, `SHOW BACKUP`, `SHOW REPOSITORIES`) and its recycle bin
+> (`RECOVER TABLE|DATABASE`) were removed with StarRocks at the W5 cutover;
+> the gateway answers them with `backup is not a LakeSpace statement` (or the
+> same message for the statement's first word). There are no backup jobs or
+> repositories to manage.
 
 ---
 
-## Backup Concepts
+## Recovery Concepts
 
 | Concept | Description |
 |---------|-------------|
-| **Snapshot** | Consistent point-in-time copy of data |
-| **Repository** | Storage location for snapshots (HDFS, S3) |
-| **Recovery** | Restore deleted objects from recycle bin |
+| **Snapshot** | Each commit to a table is an Iceberg snapshot |
+| **Retention** | How long earlier snapshots, and a dropped table, are kept (default 1 day, whole days) |
+| **Time travel** | Reading a table as of an earlier snapshot (`AT` / `BEFORE`) |
+| **Undrop** | Restoring a dropped table within its retention |
 
 ---
 
-## Backup Operations
-
-### Create Backup Repository
+## Retention
 
 ```sql
-CREATE REPOSITORY backup_repo
-WITH BROKER
-ON LOCATION "s3://backup-bucket/snapshots"
-PROPERTIES(
-    "aws.s3.endpoint" = "...",
-    "aws.s3.access_key" = "...",
-    "aws.s3.secret_key" = "..."
-);
+ALTER TABLE customers SET RETENTION = 7 DAYS;
+CREATE SCHEMA lake.sales RETENTION = 14 DAYS;  -- default for its tables
 ```
 
-### Create Snapshot
+Changing a table's retention needs its ownership. The storage safety policy
+caps it, and a longer retention keeps more old files in storage. Table
+maintenance never expires a snapshot inside the retention
+([Compaction Manager](26-compaction-manager.md)).
+
+---
+
+## Recovery Operations
+
+### Bring back a dropped table
 
 ```sql
--- Full backup of database
-BACKUP SNAPSHOT DATALAKE.snapshot_20260618
-TO backup_repo
-ON (
-    TABLE orders,
-    TABLE customers,
-    TABLE payments
-)
-PROPERTIES("type" = "full", "timeout" = "3600");
-
--- Backup entire database
-BACKUP SNAPSHOT DATALAKE.full_backup
-TO backup_repo
-ON (DATABASE DATALAKE);
+UNDROP TABLE customers_copy;
+UNDROP TABLE customers_copy RENAME TO customers_restored;  -- name taken since
 ```
 
-### Show Backups
+- Works within the table's retention, in the table's own schema.
+- After `DROP SCHEMA … CASCADE`, create the schema again, then `UNDROP TABLE`
+  each table. Views dropped with them must be created again.
+- `UNDROP SCHEMA` and `UNDROP DATABASE` are not available yet.
+
+### Read a table as it was earlier
 
 ```sql
-SHOW BACKUP FROM DATALAKE;
-SHOW REPOSITORIES;
-SHOW SNAPSHOT ON backup_repo;
+SELECT COUNT(*) FROM orders AT (OFFSET => -1 HOUR);
+SELECT * FROM orders AT (TIMESTAMP => TIMESTAMPTZ '2026-12-01 09:00:00+07:00');
+SELECT * FROM orders BEFORE (QUERY => '<query ID>');
 ```
 
-### Restore
+A point older than the retention is `LAKESPACE_SNAPSHOT_EXPIRED`; LakeSpace
+never reads a newer snapshot instead. Row filters and masks apply to earlier
+versions as to the current table.
+
+### Restore earlier rows
 
 ```sql
--- Restore table from snapshot
-RESTORE SNAPSHOT DATALAKE.snapshot_20260618
-FROM backup_repo
-ON (
-    TABLE orders,
-    TABLE customers
-)
-PROPERTIES(
-    "backup_timestamp" = "2026-06-18-10-00-00",
-    "replication_num" = "1"
-);
+-- Replace the table's rows with an earlier version
+INSERT OVERWRITE INTO orders
+SELECT * FROM orders BEFORE (QUERY => '<query ID of the mistaken DELETE>');
+
+-- Or keep the earlier version as its own table
+CREATE TABLE orders_earlier AS
+SELECT * FROM orders AT (OFFSET => -1 DAY);
 ```
+
+### Keep a copy as files
+
+`COPY INTO @stage FROM table` writes the rows to a stage
+([Data Export](16-data-export.md)).
 
 ---
 
@@ -84,72 +94,31 @@ metadata and are recovered with it.
 
 ---
 
-## Recovery (Recycle Bin)
+## Deployment recovery (operators)
 
-### Recover Deleted Objects
+Protecting the deployment itself (catalog, metadata and object storage) is an
+operator task. On the single-host catalog stack the `lakespace-dr` tool
+(`engine/crates/lakespace-dr`) runs recovery drills:
 
-Verified against the pinned StarRocks 4.1.4 on 2026-11-12:
-
-```sql
--- Recover a dropped table (within the retention period)
-RECOVER TABLE DATALAKE.orders;
-
--- Recover a dropped database
-RECOVER DATABASE DATALAKE;
+```text
+lakespace-dr checkpoint --stack-dir DIR --out DIR [--namespace NS]... [--table NS.NAME]...
+lakespace-dr restore    --stack-dir DIR --checkpoint DIR --name NAME [--incident-at-ms EPOCH_MS]
+lakespace-dr discard    --stack-dir DIR --name NAME
+lakespace-dr copy       --stack-dir DIR --checkpoint DIR --to s3://BUCKET[/PREFIX]
+lakespace-dr fetch      --from s3://BUCKET[/PREFIX] --checkpoint-id ID --out DIR --objects DIR
 ```
 
-`RECOVER ... AS <new_name>` and `SHOW CATALOG RECYCLE BIN` are another engine's
-syntax; the pinned grammar and engine reject both. The LakeSpace API refuses a
-rename-on-recover request with 400; recover first, then rename.
-
-### Listing dropped objects
-
-StarRocks 4.1.4 exposes the recycle bin as
-`information_schema.recyclebin_catalogs`, but the engine answers it only for
-its `root` account ("operation can be executed only by root user"). LakeSpace never
-runs a caller's request as root, so `GET /backup/recycle-bin` returns 501 with
-an explanation and no engine call. Users recover by exact name.
+`copy` and `fetch` read the off-host store's credentials from
+`LAKESPACE_DR_COPY_ACCESS_KEY_ID` and `LAKESPACE_DR_COPY_SECRET_ACCESS_KEY`.
+Each command prints JSON and exits 0 when the result is `VERIFIED`, 2 when it
+is not (`UNRESOLVED`, `BROKEN`, `SAFE_HOLD`) and 1 on a refusal or error.
 
 ---
 
-## LakeSpace UI
+## Backup API (legacy)
 
-### Backup Manager
-
-```
-┌─ Backup & Recovery ─────────────────────────────────────┐
-│                                                          │
-│  [Snapshots] [Recycle Bin] [Repositories]               │
-│                                                          │
-│  ── Snapshots ──                                         │
-│  Name                Database   Tables  Size    Status   │
-│  snapshot_20260618   DATALAKE   3       2.3 GB  ✅ Done │
-│  full_20260617       DATALAKE   12      8.1 GB  ✅ Done │
-│  snapshot_20260616   ANALYTICS  5       1.2 GB  ❌ Error│
-│                                                          │
-│  [+ Create Snapshot]  [Schedule Backup]                  │
-│                                                          │
-│  ── Recycle Bin ──                                       │
-│  Object               Type      Deleted    Expires In   │
-│  DATALAKE.staging     TABLE     2h ago     22h          │
-│  DATALAKE.old_data    PARTITION 5h ago     19h          │
-│  ANALYTICS.temp       DATABASE  1d ago     — (expired)  │
-│                                                          │
-│  [Recover] [View Content] [Force Delete]                 │
-└──────────────────────────────────────────────────────────┘
-```
-
-### Backup Scheduler
-
-```
-┌─ Backup Schedule ───────────────────────────────────────┐
-│                                                          │
-│  Database: [DATALAKE ▼]                                  │
-│  Schedule: [Daily at 02:00 ▼]                            │
-│  Retention: [30 days ▼]                                  │
-│  Tables: [All ▼] or [Select specific]                   │
-│  Repository: [backup_repo ▼]                             │
-│                                                          │
-│  [Save Schedule]                                         │
-└──────────────────────────────────────────────────────────┘
-```
+`/api/v1/backup` (`backend/app/modules/backup/`) still exists and still builds
+the StarRocks statements (`BACKUP SNAPSHOT`, `RESTORE SNAPSHOT`,
+`CREATE REPOSITORY`, `SHOW BACKUP`, `SHOW REPOSITORIES`, `RECOVER`), which the
+gateway refuses; `GET /api/v1/backup/recycle-bin` answers `501`. The Console
+has no Backup Manager or backup scheduler. Use the SQL above instead.

@@ -1,6 +1,6 @@
 # Module 28: Native ML Runtime
 
-> Budgeted, user-scoped ML execution over StarRocks data, with ephemeral analysis and persistent model lifecycle management.
+> Budgeted, user-scoped ML execution over governed LakeSpace data, with ephemeral analysis and persistent model lifecycle management.
 
 ---
 
@@ -11,12 +11,12 @@ prediction, and the assistant. The language model may assemble a structured ML
 request, but numerical work always runs in the ML worker process.
 
 ```text
-CREATE ML_MODEL / POST /ml/execute / ml_execute
+CREATE MODEL / POST /ml/execute / ml_execute
     -> MLExecutionSpec + caller security context
-    -> SQL guard and @stage translation
+    -> SQL guard
     -> encrypted MLWorkerJob descriptor
     -> worker process
-       -> caller MySQL session with its active role (Ranger-governed)
+       -> caller's gateway session with its active role (policy-store governed)
        -> bounded Arrow RecordBatches
        -> one bounded Arrow Table for full-dataset engines
        -> FLAML                 classification / regression
@@ -27,8 +27,9 @@ CREATE ML_MODEL / POST /ml/execute / ml_execute
 ```
 
 The API process is the control plane: it sends only the execution descriptor,
-prepared SQL, encrypted caller credential, and budget. The worker opens the
-caller-scoped StarRocks connection and owns extraction and materialization.
+prepared SQL, the caller's identity, and budget. The worker opens the caller's
+own LakeSpace gateway session (signed in by identity assertion, never a
+password) and owns extraction and materialization.
 One producer thread owns the full ADBC lifecycle and feeds a bounded asyncio
 queue, so connection, cursor, reader, and cleanup never migrate across threads.
 
@@ -42,14 +43,16 @@ zero-copy execution.
 ### Persistent worksheet models
 
 Classification and regression use FLAML when `ALGORITHM = auto`. `MODE`
-controls the search budget and breadth: `INTERACTIVE`, `BALANCED`, or `BEST`.
+controls the search budget and breadth: `interactive`, `balanced`, or `best`
+through the API; `CREATE MODEL` takes `BALANCED` (the default) or `BEST` in
+`OPTIONS`. The gateway parses `CREATE MODEL` and checks `CREATE MODEL` on the
+current schema; the app trains it ([grammar](architecture/native-engine/grammar/ddl.md)).
 
 ```sql
-CREATE ML_MODEL churn_model
+CREATE MODEL churn_model
 TYPE = CLASSIFICATION
 TARGET = churned
-FEATURES = (age, plan, active, joined_at)
-MODE = BALANCED
+OPTIONS = (FEATURES = (age, plan, active, joined_at) MODE = BALANCED)
 AS SELECT age, plan, active, joined_at, churned
 FROM analytics.customer_features;
 ```
@@ -58,14 +61,12 @@ Forecasting has a chronological validation split and is not implemented as
 random tabular regression. `SERIES` is optional.
 
 ```sql
-CREATE ML_MODEL revenue_forecast
+CREATE MODEL revenue_forecast
 TYPE = FORECAST
 TARGET = revenue
-TIMESTAMP = sale_date
-SERIES = store_id
-HORIZON = 30
-FREQUENCY = 'D'
-MODE = BEST
+TIMESTAMP_COLUMN = sale_date
+SERIES = (store_id)
+OPTIONS = (HORIZON = 30 FREQUENCY = 'D' MODE = BEST)
 AS SELECT sale_date, store_id, revenue
 FROM analytics.daily_revenue;
 ```
@@ -73,15 +74,15 @@ FROM analytics.daily_revenue;
 Anomaly detection and clustering are unsupervised and do not require `TARGET`.
 
 ```sql
-CREATE ML_MODEL unusual_customers
-TYPE = ANOMALY_DETECTION
-FEATURES = (orders_30d, spend_30d, refund_rate)
+CREATE MODEL unusual_customers
+TYPE = ANOMALY
+OPTIONS = (FEATURES = (orders_30d, spend_30d, refund_rate))
 AS SELECT customer_id, orders_30d, spend_30d, refund_rate
 FROM analytics.customer_features;
 
-CREATE ML_MODEL customer_segments
+CREATE MODEL customer_segments
 TYPE = CLUSTERING
-FEATURES = (orders_30d, spend_30d, days_active)
+OPTIONS = (FEATURES = (orders_30d, spend_30d, days_active))
 AS SELECT customer_id, orders_30d, spend_30d, days_active
 FROM analytics.customer_features;
 ```
@@ -90,7 +91,7 @@ FROM analytics.customer_features;
 
 `POST /api/v1/ml/execute` uses the same execution contract. The default is
 `persist=false`; descriptors and sanitized execution specifications live in
-`LAKESPACE_SYSTEM.ML_EPHEMERAL_RUNS`. A local TTL/LRU cache accelerates reads; its
+`lakespace_meta.ml_ephemeral_runs` in PostgreSQL. A local TTL/LRU cache accelerates reads; its
 eviction never deletes shared artifacts. The worker writes the promotion-ready
 artifact under a scoped temporary key. A new API replica can promote within TTL
 without retraining or loading the model into the API process. Promotion verifies
@@ -127,32 +128,33 @@ Content-Type: application/json
 ### Prediction
 
 Aliases are scoped by tenant, owner and database and point to one exact
-`model_id/version`. The Query API, SQL Workspace, and LakeSpace MySQL proxy intercept
-`ML_PREDICT`, extract feature rows in bounded batches, load the selected
-artifact through the runtime cache, and perform bounded vectorized prediction calls.
+`model_id/version`. In SQL, the gateway answers `TABLE(PREDICT(...))` itself:
+it runs the `INPUT` query as the caller, so grants, row access and masking
+policies apply to the rows the model sees, and sends the rows to the app's
+internal ML API in batches. The app loads the selected artifact through the
+runtime cache and returns one prediction per row
+([model function grammar](architecture/native-engine/grammar/query.md)).
 
 ```sql
-SELECT customer_id, ML_PREDICT('production_churn', age, plan, active)
-FROM analytics.active_customers;
+SELECT customer_id, prediction
+FROM TABLE(PREDICT(MODEL => production_churn,
+                   INPUT => (SELECT customer_id, age, plan, active
+                             FROM analytics.active_customers)));
 ```
 
-The Java scalar HTTP UDF remains only for compatibility with direct StarRocks
-connections. It is not the default SQL Workspace or Query API path.
+`MODEL` names a model the caller owns in the current database, or one of the
+caller's aliases there. The gateway sends 1,000 rows per request and at most
+1,000,000 rows per statement by default, with a 120-second request timeout;
+operators change these with the `LAKESPACE_ML_*` gateway settings. Past a
+limit the statement fails with `LAKESPACE_RESOURCE_EXHAUSTED`. To keep the
+scores, use `CREATE TABLE ... AS SELECT * FROM TABLE(PREDICT(...))`.
 
-SQL prediction expressions use the generated StarRocks AST. Comments, CTEs,
-nested feature expressions, and multiple top-level predictions are supported.
-The planner preserves visible columns and their order, then removes hidden
-feature columns. Wrapped predictions (ROUND, CAST, CASE, arithmetic), wildcard
-projections, aggregation, set operations, and ORDER BY are rejected explicitly.
-SQL inline results are capped by rows and Arrow bytes.
+The earlier `ML_PREDICT(...)` interception, its StarRocks-AST planner, the Java
+scalar HTTP UDF, and `ML_PREDICT_TABLE(...)` were removed with StarRocks in the
+W5 cutover. `CREATE ML_MODEL`, `ML_PREDICT`, `ML_FORECAST`, and
+`ML_MATERIALIZE` are refused with an error that names the forms above.
 
-For larger results, use `POST /api/v1/ml/predict/materialize` or:
-
-```sql
-SELECT * FROM ML_PREDICT_TABLE('production_churn',
-  'SELECT age, plan, active FROM analytics.active_customers');
-```
-
+For large results through the API, use `POST /api/v1/ml/predict/materialize`.
 This returns a result handle, not the full prediction table. A worker reads,
 predicts, and writes Parquet parts in batches capped at 4,096 rows and 16 MiB
 of logical Arrow data. Read one bounded part with
@@ -160,9 +162,6 @@ of logical Arrow data. Read one bounded part with
 `schema_name` when used at creation). The same tenant, principal, role,
 security-context version, database and schema must match. Result descriptors
 share the durable TTL store; expiry removes parts, manifest, and staging objects.
-Relayed MySQL sessions cannot materialize results because they do not retain a
-reusable password for a worker connection. They support the bounded inline
-`ML_PREDICT` path; use an authenticated API session for materialization.
 
 ### Persisted forecast inference
 
@@ -180,24 +179,17 @@ POST /api/v1/ml/forecast/version
 The runtime loads and checksum-verifies the artifact after restart, then calls
 the persisted StatsForecast model with temporal horizon semantics.
 
-The same lifecycle is available as a LakeSpace table-style SQL statement. Use
-`MODEL` for an alias, or `MODEL_ID` together with `VERSION` for an immutable
-version. `SERIES` is optional.
+In SQL, `TABLE(FORECAST(...))` runs on the gateway, which asks the app's ML
+API as the caller. `MODEL` is a model the caller owns in the current database
+(at its current version) or one of the caller's aliases; `SERIES` and `LEVEL`
+(the interval percent, default 95) are optional. An immutable version is
+forecast through the API (`POST /api/v1/ml/forecast/version`) only.
 
 ```sql
-SELECT *
-FROM ML_FORECAST(
-  MODEL => 'revenue_forecast',
-  HORIZON => 30,
-  SERIES => 'west',
-  CONFIDENCE => 95
-);
-
-SELECT *
-FROM ML_FORECAST(MODEL_ID => '...', VERSION => 2, HORIZON => 30);
+SELECT "timestamp", series, prediction, lower, upper
+FROM TABLE(FORECAST(MODEL => revenue_forecast, HORIZON => 30,
+                    SERIES => 'west', LEVEL => 95));
 ```
-
-Both forms return `timestamp`, `series`, `prediction`, `lower`, and `upper`.
 
 ## LakeSpace UI
 
@@ -316,18 +308,21 @@ measurements.
   batches once inside the worker. Requests beyond configured row/byte limits
   are rejected; out-of-core Parquet materialization is not yet an execution
   mode.
-- LakeSpace SQL surfaces use vectorized `ML_PREDICT` and task-aware `ML_FORECAST`;
-  direct clients that bypass LakeSpace and connect to StarRocks cannot use those
-  interception paths.
-- Inference bounds cover logical prediction batches. An incoming MySQL batch
+- `CREATE MODEL` is trained by the LakeSpace app, so a Flight SQL or ADBC client
+  connected straight to the gateway is refused with a hint to a worksheet or
+  the MySQL connection. `TABLE(PREDICT(...))` and `TABLE(FORECAST(...))` work
+  on any gateway session that is connected to the app's ML service.
+- Inference bounds cover logical prediction batches. An incoming request batch
   and preprocessing/library scratch space can exceed one output batch;
   worker RSS is reported separately. Training remains in-memory within its
   configured input budget.
-- Metadata durability requires the StarRocks registry and configured artifact
-  storage to remain available. There is no process-local persistence fallback.
+- Metadata durability requires the PostgreSQL model registry
+  (`lakespace_meta.ml_models`, `ml_model_versions`, `ml_model_aliases`) and
+  configured artifact storage to remain available. There is no process-local persistence fallback.
 - Forecast responses are inline and row/byte capped. Training returns at most
   1,000 forecast preview rows; reduce horizon or series count if a forecast
   exceeds the inline budget. Table materialization is for row-prediction models.
-- Apply the additive `20260922_ml_ephemeral_runs.sql` upgrade once on existing
-  installations, or use startup's column-existence-aware migration. Existing
-  model rows default to tenant `default`; legacy aliases retain their scope.
+- The ML tables are created by the one-shot metadata migrator
+  ([metadata migrations](../backend/metadata_migrations/AGENTS.md)); startup
+  creates no metadata tables. Existing model rows default to tenant `default`;
+  legacy aliases retain their scope.

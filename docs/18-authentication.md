@@ -1,7 +1,15 @@
 # Module 18: Authentication & Authorization
 
-> Native StarRocks authentication. All login users ARE StarRocks users.
-> First login forces password change. RBAC enforced by StarRocks.
+> LakeSpace authenticates users against its own PG user store. The app signs
+> each user's identity into a short-lived assertion for the LakeSpace gateway,
+> which authorizes every statement from the policy store. First login forces a
+> password change.
+
+StarRocks user login was removed with StarRocks at the W5 cutover (owner
+decision, 7 December 2026). There is no engine user or engine password any
+more. Design references: [user store](architecture/native-engine/USER_STORE.md),
+[identity assertion](architecture/native-engine/IDENTITY_ASSERTION.md),
+[policy store](architecture/native-engine/POLICY_STORE.md).
 
 ---
 
@@ -9,34 +17,42 @@
 
 | User | Password | Purpose | Access |
 |------|----------|---------|--------|
-| `root` | (empty) | Docker internal (FE↔BE) | Docker network only, NOT exposed |
-| `lakespace_admin` | `nova` → user changes on first login | Application admin | Full access |
-| Other users | Created by lakespace_admin | Per-role access | RBAC enforced by StarRocks |
+| First administrator (for example `lakespace_admin`) | Random temporary password from `first_admin`, changed on first sign-in | Application admin | `accountadmin` |
+| Other users | Set by an administrator, changed on first sign-in | Per-role access | Roles and grants in the policy store, enforced by the gateway |
+| Service principals (`task_worker`, `svc_syntax`, ...) | None | App workloads | Their own identity and purpose, checked by the gateway |
 
-**Critical:** LakeSpace has NO separate user table. StarRocks IS the user database.
+Users live in `lakespace_control.lakespace_meta`: `lakespace_users` (name,
+Argon2id password hash, `must_change_password`, `locked`, failed sign-ins,
+default role) and `lakespace_user_roles`. No login can read the password hash
+column; sign-in reads it only through the `user_sign_in_credential` function.
+`root` is refused as a user name, and `root` and `lakespace_admin` are
+protected from removal and impersonation.
 
 ---
 
 ## First Login Flow
 
 ```
-Step 1: Docker starts
-  starrocks-init → CREATE USER 'lakespace_admin' IDENTIFIED BY 'nova'
-                 → GRANT ALL ON *.* TO USER 'lakespace_admin'
+Step 1: Install
+  The metadata migrator creates lakespace_meta (no user yet).
+  An operator creates the first administrator:
+    cd backend
+    python -m app.modules.auth.first_admin --user lakespace_admin --password-out FILE
+  → user with accountadmin as its only and default role
+  → random temporary password written only to FILE (mode 600), must_change_password
+  → grants accountadmin and ai_search USAGE, CREATE SCHEMA on the engine database
 
-Step 2: User opens LakeSpace (http://localhost:3000)
-  Login: lakespace_admin / !1password (default password, docker/init-nova.sql)
+Step 2: User opens LakeSpace
+  Login: lakespace_admin / <password from FILE>
 
-Step 3: API detects first login
-  Check: LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES
-         WHERE user_name = '__system__' AND pref_key = 'setup_complete'
-  Result: not found → SETUP_REQUIRED
+Step 3: API detects the forced change
+  The user store reports must_change_password
+  → status PASSWORD_CHANGE_REQUIRED, no gateway session yet
 
 Step 4: Force password change
-  UI shows setup wizard:
+  UI shows the password form (the current password is the one just typed):
   ┌─────────────────────────────────────────────┐
-  │  Welcome to LakeSpace!                       │
-  │  Please set a new admin password.            │
+  │  Please set a new password before continuing.│
   │                                              │
   │  New Password:     [••••••••••••]            │
   │  Confirm Password: [••••••••••••]            │
@@ -45,202 +61,120 @@ Step 4: Force password change
   └─────────────────────────────────────────────┘
 
 Step 5: Password changed
-  API runs: ALTER USER 'lakespace_admin' IDENTIFIED BY 'new_password'
-  API sets: setup_complete = true in LAKESPACE_SYSTEM
-  User redirected to LakeSpace dashboard
+  UI calls POST /api/v1/auth/change-password
+  → change_own_password in the user store, as the signed-in user, checks the
+    current password and ends the forced change in one transaction
+  UI signs in again with the new password and enters LakeSpace
 
 Step 6: Create other users
-  As lakespace_admin:
-    CREATE USER 'analyst' IDENTIFIED BY '***';
-    GRANT SELECT ON ALL TABLES IN ALL DATABASES TO USER 'analyst';
+  On the Users page, or in SQL:
+    CREATE USER analyst DEFAULT_ROLE = read_only;
+  then set the password on the Users page.
 ```
+
+Delete the password file after handing the password over. A rerun of
+`first_admin` for the same user changes nothing.
 
 ---
 
 ## Authentication Implementation
 
+All routes are under `/api/v1/auth` (`backend/app/modules/auth/router.py`,
+`service.py`, `user_store.py`).
+
 ### Login Endpoint
 
-```python
-@router.post("/api/v1/auth/login")
-async def login(username: str, password: str):
-    # 1. Authenticate against StarRocks
-    try:
-        conn = pymysql.connect(
-            host=settings.starrocks_host,
-            port=settings.starrocks_port,
-            user=username,
-            password=password,
-            charset="utf8mb4",
-            connect_timeout=5,
-        )
-        conn.close()
-    except pymysql.err.OperationalError:
-        raise HTTPException(401, "Invalid credentials")
+`POST /api/v1/auth/login`:
 
-    # 2. Check if setup is required
-    is_setup = is_system_setup_complete()
+1. `LakeSpaceSignIn.authenticate` reads the credential as the sign-in service
+   actor, verifies the password (Argon2id, in a worker thread) and records the
+   outcome. A wrong password and an unknown user both answer 401; ten failures
+   in a row lock the user until an administrator unlocks them; a store outage
+   answers 503 ("sign-in unavailable").
+2. The app creates a Redis session with the user's roles, the default role as
+   the active role and security context version 1. The session holds **no
+   password**.
+3. Unless a password change is required, the app opens one gateway session
+   for that identity. The gateway checks the assertion and its own role grant;
+   a refusal (401) or a gateway outage (503) deletes the new session.
+4. The response carries a JWT (`sub`, `sid`, `exp`) and a status:
+   `AUTHENTICATED`, or `PASSWORD_CHANGE_REQUIRED` for a user who must change
+   their password first.
 
-    # 3. Block default password after setup
-    if is_setup and password == "nova" and username == "lakespace_admin":
-        raise HTTPException(403, "Default password must be changed")
+Every attempt writes an `authentication` audit event (`SIGN_IN`, `SUCCESS` or
+`REFUSED`), and a successful login also writes a `LOGIN` event.
 
-    # 4. Force setup on first login
-    if not is_setup and username == "lakespace_admin":
-        session_id = create_session(username, password)
-        return {
-            "status": "SETUP_REQUIRED",
-            "session_id": session_id,
-            "message": "First login — set a new admin password",
-        }
+### Setup and Password Change
 
-    # 5. Normal authenticated session
-    session_id = create_session(username, password)
-    return {
-        "status": "AUTHENTICATED",
-        "session_id": session_id,
-        "user": username,
-    }
-```
+- `POST /api/v1/auth/change-password` changes the signed-in user's own
+  password: the user store checks the current password and ends a forced
+  change in the same transaction. The forced first-login change uses it too.
+- `POST /api/v1/auth/setup` remains for the bootstrap administrator's
+  first-login setup (current password required; it also marks setup
+  complete). Sign-in on the gateway never answers `SETUP_REQUIRED`, only
+  `PASSWORD_CHANGE_REQUIRED`, so the normal first login goes through
+  `change-password`.
+- New passwords have 12 to 1,024 characters, including a number
+  (`app/modules/auth/passwords.py`).
 
-### Setup Endpoint
+### Sessions
 
-```python
-@router.post("/api/v1/auth/setup")
-async def setup(session_id: str, new_password: str, confirm_password: str):
-    session = get_session(session_id)
+- Sessions live in Redis (`app/core/redis.py`) for `SESSION_TTL_SECONDS`
+  (3600 by default), refreshed on activity. The access token expires after
+  `ACCESS_TOKEN_EXPIRE_MINUTES` (60 by default).
+- `POST /api/v1/auth/renew` exchanges a token, even one expired within the
+  last 12 hours, for a fresh one while its Redis session lives. Renewal does
+  not extend the session.
+- `POST /api/v1/auth/logout` deletes the session and the person's MCP
+  sign-ins.
+- `GET /api/v1/auth/me` returns the session; `GET /api/v1/auth/profile/sessions`
+  lists the person's console sign-ins and
+  `POST /api/v1/auth/profile/sessions/revoke` ends them.
+- An administrator's password reset ends every session of that user.
 
-    # Only lakespace_admin can run setup
-    if session.username != "lakespace_admin":
-        raise HTTPException(403, "Only lakespace_admin can run setup")
+### Identity Assertion to the Gateway
 
-    # Setup already done?
-    if is_system_setup_complete():
-        raise HTTPException(400, "Setup already complete")
-
-    # Passwords match?
-    if new_password != confirm_password:
-        raise HTTPException(400, "Passwords do not match")
-
-    # Password strength?
-    if len(new_password) < 8:
-        raise HTTPException(400, "Password must be at least 8 characters")
-
-    # 1. Change password in StarRocks
-    execute_as_root(f"ALTER USER 'lakespace_admin' IDENTIFIED BY '{escape(new_password)}'")
-
-    # 2. Update session with new password
-    update_session_password(session_id, new_password)
-
-    # 3. Mark setup complete
-    execute_as_root("""
-        INSERT INTO LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES
-        (user_name, pref_key, pref_value, updated_at)
-        VALUES ('__system__', 'setup_complete', 'true', NOW())
-    """)
-
-    return {"status": "SETUP_COMPLETE", "message": "Password changed. Welcome to LakeSpace!"}
-```
-
-### System Setup Check
-
-```python
-def is_system_setup_complete() -> bool:
-    """Check if the initial setup has been completed."""
-    try:
-        result = execute_as_root("""
-            SELECT pref_value FROM LAKESPACE_SYSTEM.CONFIG_USER_PREFERENCES
-            WHERE user_name = '__system__' AND pref_key = 'setup_complete'
-        """)
-        return result.get("rows") and result["rows"][0][0] == "true"
-    except Exception:
-        return False  # Table doesn't exist yet → setup not done
-```
+The app never sends a user password to the engine. For each gateway session it
+signs a compact JWS (Ed25519, `typ: lakespace-assertion+jwt`, lifetime at most
+60 seconds) naming the principal (`sub`), the one active role, the security
+context version (`scv`) and the LakeSpace session (`sid`), and sends it in the
+Flight SQL handshake. The gateway verifies the signature and key ID, the
+claims and lifetime, that the token is not replayed, that the principal exists
+and is enabled, and that the role is granted now. The signing key is
+`LAKESPACE_ASSERTION_SIGNING_KEY` (with `LAKESPACE_ASSERTION_KEY_ID`); the
+gateway holds only the public half. See
+[IDENTITY_ASSERTION.md](architecture/native-engine/IDENTITY_ASSERTION.md).
 
 ---
 
 ## User Management
 
-### Create User (Admin only)
-
-```python
-@router.post("/api/v1/users/create")
-async def create_user(
-    request: Request,
-    username: str,
-    password: str,
-    role: str = "read_only"
-):
-    session = get_session(request)
-
-    # Only admin can create users
-    if session.username != "lakespace_admin":
-        raise HTTPException(403, "Only admin can create users")
-
-    if not is_system_setup_complete():
-        raise HTTPException(400, "Complete setup first")
-
-    # Create user in StarRocks
-    conn = get_starrocks_connection(session)
-    with conn.cursor() as cur:
-        cur.execute(f"CREATE USER '{username}' IDENTIFIED BY '{password}'")
-        cur.execute(f"GRANT {role} TO USER '{username}'")
-
-    return {"status": "USER_CREATED", "username": username, "role": role}
-```
-
-### List Users (Admin only)
-
-```python
-@router.get("/api/v1/users")
-async def list_users(request: Request):
-    session = get_session(request)
-
-    if session.username != "lakespace_admin":
-        raise HTTPException(403, "Admin only")
-
-    conn = get_starrocks_connection(session)
-    with conn.cursor() as cur:
-        cur.execute("SELECT USER, HOST, AUTH_PLUGIN FROM mysql.user")
-        users = cur.fetchall()
-
-    # Don't expose root
-    users = [u for u in users if u["USER"] != "root"]
-
-    return {"users": users}
-```
+Administrators manage users on the Users page or through `/api/v1/users`
+(list, create, update, password reset, lock, drop, roles, grants). In SQL,
+`CREATE USER`, `ALTER USER ... SET DEFAULT_ROLE / MUST_CHANGE_PASSWORD /
+DISABLED` and `DROP USER` are applied to the user store by the app
+(`app/modules/auth/user_ddl.py`); SQL never carries a password. See
+[Module 11](11-user-access-control.md).
 
 ---
 
 ## RBAC Enforcement
 
-StarRocks RBAC is enforced automatically — LakeSpace UI adapts based on privileges.
-
-```python
-# Query user privileges
-def get_user_privileges(session: UserSession) -> dict:
-    conn = get_starrocks_connection(session)
-    with conn.cursor() as cur:
-        cur.execute("SHOW GRANTS")
-        grants = cur.fetchall()
-
-    grants_text = str(grants)
-    return {
-        "can_select": "SELECT" in grants_text or "ALL" in grants_text,
-        "can_insert": "INSERT" in grants_text or "ALL" in grants_text,
-        "can_create": "CREATE" in grants_text or "ALL" in grants_text,
-        "can_drop": "DROP" in grants_text or "ALL" in grants_text,
-        "can_alter": "ALTER" in grants_text or "ALL" in grants_text,
-    }
-```
+The gateway enforces roles, the role hierarchy, privileges, ownership, and row
+access and masking policies from the policy store on every statement; see
+[Module 29](29-ranger-access-control.md). Each session has exactly one active
+role. A web role switch (`POST /api/v1/auth/switch-role`) checks that the user
+holds the role, has the gateway confirm it, and then advances the session's
+security context version, so gateway sessions and caches of the previous role
+are never reused. `GET /api/v1/auth/roles` lists the user's stored roles.
 
 ### UI Adapts to Privileges
 
 ```
-admin (GRANT ALL):
+admin (accountadmin):
   [Create Table] [Drop Table] [Insert Data] [Create User] [All Features]
 
-analyst (GRANT SELECT):
+analyst (SELECT only):
   [Browse Tables] [Run Queries] [View Results]
   (Create/Insert/Drop buttons hidden)
 ```
@@ -253,32 +187,22 @@ analyst (GRANT SELECT):
 
 ### Why
 
-`ACCOUNTADMIN` is created with `WITH GRANT OPTION` — the only role that can grant privileges. If dropped:
-- No user can grant privileges to others
-- No new users can be given meaningful access
-- System is effectively locked
+If `ACCOUNTADMIN` were dropped or emptied:
+- No user could administer roles and grants
+- No new users could be given meaningful access
+- The system would be effectively locked
 
-### Backend Interceptor
+### Enforcement
 
-```python
-# services/sql_guard.py
-
-BLOCKED_ROLE_PATTERNS = [
-    r"DROP\s+ROLE\s+ACCOUNTADMIN",
-    r"REVOKE\s+.*\s+FROM\s+ROLE\s+ACCOUNTADMIN",
-    r"ALTER\s+ROLE\s+ACCOUNTADMIN",
-]
-
-def guard_sql(sql: str) -> None:
-    """Block dangerous operations on system objects."""
-    upper = sql.upper().strip()
-    for pattern in BLOCKED_ROLE_PATTERNS:
-        if re.match(pattern, upper, re.IGNORECASE):
-            raise HTTPException(
-                403,
-                "ACCOUNTADMIN role cannot be dropped, renamed, or revoked."
-            )
-```
+- The policy store refuses to drop or comment `accountadmin` or revoke roles
+  from it ("protected role"); only an `ACCOUNTADMIN` actor grants or revokes
+  `accountadmin`, and the last usable holder can never be locked, removed or
+  demoted.
+- The app's SQL guard (`app/common/sql_guard.py`) refuses `DROP ROLE`,
+  `ALTER ROLE` and `REVOKE ... FROM ROLE` on `ACCOUNTADMIN`, after stripping
+  comments, so obfuscated forms are caught too.
+- Role comparisons go through `app/common/roles.py`, because sessions fold
+  role names to lower case.
 
 ### Admin UI
 
@@ -291,43 +215,45 @@ def guard_sql(sql: str) -> None:
 
 | Rule | Implementation |
 |------|---------------|
-| Root not exposed externally | 9030 NOT mapped to host |
-| Default password blocked | API rejects 'nova' after setup |
-| Password strength | Minimum 8 characters |
-| Session encryption | Fernet encryption for stored passwords |
+| Engine not exposed externally | The gateway listens only on the Docker network (TLS, port 32010, no host port) |
+| No default password | The first administrator gets a random temporary password and must change it |
+| Password strength | 12 to 1,024 characters, including a number |
+| Password storage | Argon2id hashes in the user store; the hash column cannot be read by any login |
+| No password in sessions | Sessions hold no password; the gateway gets a signed identity assertion |
 | No credential in API responses | Passwords never returned in JSON |
-| Audit logging | Every login attempt logged |
-| ACCOUNTADMIN immutable | Backend interceptor blocks DROP/REVOKE on ACCOUNTADMIN |
+| Lockout | Ten failed sign-ins in a row lock the user (never the last usable `accountadmin` holder) |
+| Audit logging | Every sign-in attempt logged |
+| ACCOUNTADMIN immutable | Policy store and SQL guard block DROP/REVOKE on ACCOUNTADMIN |
 
 ---
 
 ## MySQL Proxy Auth
 
-The MySQL proxy (port 4406) also authenticates against StarRocks:
+The MySQL proxy (port 4406) signs clients in against the same user store, with
+the same lockout, audit and timing as the web sign-in
+(`backend/app/proxy/engine_login.py`):
 
 ```bash
-# Connect via LakeSpace MySQL Proxy
-mysql -h localhost -P 4406 -u lakespace_admin -p
+# Connect via LakeSpace MySQL Proxy (TLS required)
+mysql -h localhost -P 4406 -u lakespace_admin -p --ssl-mode=REQUIRED
 
-# Same auth flow:
-# 1. Proxy receives username + password
-# 2. Proxy tries pymysql.connect(host=starrocks-fe, user=username, password=password)
-# 3. Success → proxy forwards queries
-# 4. Failure → "Access denied"
+# 1. Proxy requires a TLS upgrade before any credential (error 3159 otherwise)
+# 2. caching_sha2_password, always full authentication: the client sends the
+#    password over TLS and the proxy verifies it with LakeSpaceSignIn
+# 3. Success → the proxy opens a gateway session by identity assertion for the
+#    default role, or the role in the lakespace_role connection attribute
+# 4. Failure → 1045 "Access denied"; a forced password change → 1862
+#    (change it in the web app)
 ```
+
+The proxy's TLS certificate and key come from `PROXY_TLS_CERT_FILE` and
+`PROXY_TLS_KEY_FILE`. Notebook and task sandboxes sign in with a short-lived
+data token instead of a password. See
+[Architecture 07](arch-07-mysql-proxy.md).
 
 ---
 
-## LDAP Support (Future)
+## LDAP Support
 
-StarRocks supports LDAP authentication. Same login form, StarRocks handles LDAP:
-
-```sql
--- Enable LDAP
-SET GLOBAL enable_authentication_from_ldap = true;
-SET GLOBAL ldap_server_host = "ldap.example.com";
-SET GLOBAL ldap_server_port = 389;
-SET GLOBAL ldap_user_basedn = "ou=users,dc=example,dc=com";
-```
-
-LakeSpace doesn't need changes — StarRocks handles LDAP transparently.
+Not available. LDAP login was a StarRocks feature and went with it; the PG user
+store supports password sign-in only.

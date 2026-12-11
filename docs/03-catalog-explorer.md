@@ -34,26 +34,27 @@ Catalogs
 ## Visibility
 
 The tree and every detail page show only what the signed-in user's active role
-can list in the engine. The backend opens the caller's StarRocks session,
-activates that role, and reads `SHOW CATALOGS`, `SHOW DATABASES`,
-`SHOW FULL TABLES`, and `SHOW FULL FUNCTIONS`; Ranger filters each of them.
-Descriptive detail that a plain role may not read from `information_schema`
-(table model, partitions, materialized-view refresh state, pipe status) comes
-from the system pool, and only for objects that session listed. A database or
-object the caller cannot list answers `404`, so its stages, tasks, and pipes do
-not appear either.
+can list in the engine. The backend opens the caller's own LakeSpace gateway
+session under that role: a Flight SQL table listing says which tables and views
+exist, and the gateway's `SHOW` statements describe the rest. The gateway
+filters every answer with the policy store, and nothing is read on a service or
+system connection. Gateway databases are the tree's catalogs and their schemas
+its databases, as three-part names (`database.schema.table`) read them. A
+database or object the caller cannot list answers `404`, so its stages, tasks,
+and pipes do not appear either.
 
 The caller's listings are reused for `CATALOG_VISIBILITY_CACHE_SECONDS`
 (default 60) in Redis, partitioned by principal, active role, and
 security-context version. A role switch never reads another role's answer, and
 an access change made through LakeSpace, or a catalog create/alter/drop/refresh,
-retires every cached answer at once. A grant or Ranger policy changed outside
+retires every cached answer at once. A grant or policy changed outside
 LakeSpace shows up once the short TTL passes.
 
 ## LakeSpace Catalog store
 
-Descriptions come from the LakeSpace Catalog store (`LAKESPACE_SYSTEM.CATALOG_CATALOGS`,
-`CATALOG_OBJECTS`, `CATALOG_COLUMNS`, `CATALOG_SYNC_RUNS`), never visibility:
+Descriptions come from the LakeSpace Catalog store in PostgreSQL
+(`lakespace_meta.catalog_catalogs`, `catalog_objects`, `catalog_columns`,
+`catalog_sync_runs`), never visibility:
 an object the caller can list but the store has not seen yet still appears,
 by name only. A control-plane loop syncs every engine catalog every
 `CATALOG_SYNC_INTERVAL_SECONDS` (default 300), records catalogs created in raw
@@ -64,7 +65,7 @@ from the store (`GET /explorer/databases/{db}/tables/{table}?catalog=<name>`).
 The catalog page shows when metadata was last synced. A role in
 `ACCOUNTADMIN`, `SECURITYADMIN`, or `security_admin` also gets **Refresh
 metadata**, which syncs that catalog at once; every refresh and every refusal
-is written to `AUDIT_LOG` (`action = REFRESH_METADATA`).
+is written to the audit log (`action = REFRESH_METADATA`).
 
 The API lives at `/api/v1/catalog`:
 
@@ -80,11 +81,14 @@ The API lives at `/api/v1/catalog`:
 ## Business metadata, search, and lineage
 
 Every catalog, database, table, view, materialized view, and column the sync
-sees gets a **securable id** in `LAKESPACE_SYSTEM.CATALOG_SECURABLES`. Tags
-(`CONFIG_OBJECT_TAGS`), the business description, owner, and column
-classification (`CATALOG_ANNOTATIONS`), lineage edges (`CATALOG_LINEAGE`), and
-links from Semantic Views and entities (`CATALOG_SECURABLE_LINKS`) attach to
-that id, not to a name. When an object disappears from its source, the next
+sees gets a **securable id** in `lakespace_meta.catalog_securables`. Tags
+(`config_object_tags`), the business description, owner, and column
+classification (`catalog_annotations`), lineage edges, and links from Semantic
+Views and entities (`catalog_securable_links`) attach to that id, not to a
+name. LakeSpace's own gateway databases are not harvested: a name the store
+does not hold yet is answered from the caller's gateway session, and the first
+change to it registers its securable, so a table created in a worksheet can be
+tagged at once. When an object disappears from its source, the next
 sync marks it `dropped_at`; it keeps its id, tags, and lineage and shows as
 dropped. If it comes back under the same name, it is live again with the same
 id.
@@ -99,29 +103,26 @@ permission table of its own.
 
 **Who may change what.** Tags, the description, and a column's classification
 can be changed by a security-admin role, or, for a live table, view, or
-materialized view and its columns, by a role that Ranger grants `ALTER` or
-`ALL` on that relation. The owner is set by security admins only. Every change
-and every refusal is written to `AUDIT_LOG` (`event_type = CATALOG`, actions
+materialized view and its columns, by an active role that the policy store
+grants `ALTER` or `ALL` on that relation. The owner is set by security admins only. Every change
+and every refusal is written to the audit log (`event_type = CATALOG`, actions
 `SET_TAG`, `UNSET_TAG`, `ANNOTATE`) with the object's name and the field
 changed. The audit row never holds a tag value or the description text. The
-classification is advisory: Ranger masks and row filters still decide what a
-query returns.
+classification is advisory: the gateway's masking and row access policies
+still decide what a query returns.
 
 **Search** (`GET /api/v1/catalog/search`) matches names, columns, tag keys
 and values, descriptions, source comments, owners, and classifications. In the
 Explorer header, type a word, `tag:pii`, or `tag:pii=email`; choosing a result
 opens it in the tree.
 
-**Lineage** is read from `AUDIT_LOG`: each successful
-`INSERT ... SELECT`, `CREATE TABLE ... AS SELECT`, `CREATE VIEW`, or
-`CREATE MATERIALIZED VIEW` run through LakeSpace adds a table-to-table edge. The
-control-plane loop reads new audit rows after each sync pass, and
-**Refresh** on all catalogs does it at once. Statements run directly against
-the engine, outside LakeSpace, leave no audit row and no edge. One-part names use
-the statement's session database in `default_catalog`.
+**Lineage** comes from the gateway: each write records the tables, stages,
+and external Iceberg tables the statement read, and the lineage page shows those
+edges as the caller's role may see them, together with historical edges
+frozen at the W5 cutover.
 
 **Semantic Views and entities** keep their stored dataset and relation names;
-`CATALOG_SECURABLE_LINKS` records which securable each one uses (the active
+`catalog_securable_links` records which securable each one uses (the active
 version of a Semantic View, or its newest while none is active). A table page
 lists the Semantic Views and entities that use it, filtered by their own
 listing rules.
@@ -140,12 +141,18 @@ same metadata or describes one relation (columns, tags, classifications,
 lineage, dependents) as the caller. Its output marks tags and descriptions as
 text written by people, not instructions and not evidence of data values.
 
-When the backend starts, a `CONFIG_OBJECT_TAGS` table in the old name-keyed
-shape is replaced by the securable-id shape. An empty old table is dropped; one
-with rows is kept as `CONFIG_OBJECT_TAGS_LEGACY`, and the rows that name a
-database, table, view, or column are copied to their securable ids.
+Tags from before LakeSpace Catalog, keyed by a `db.table[.column]` name and
+kept as `CONFIG_OBJECT_TAGS_LEGACY`, are mapped to securable ids by the
+one-shot metadata import, not when the backend starts.
 
 ## Supported Objects per Level
+
+> The per-level SQL below, the table detail tabs, and the external catalog
+> matrix are from the earlier StarRocks-based specification (tablets,
+> distribution, replication properties, `CREATE EXTERNAL CATALOG`). They no
+> longer describe the engine. For the statements the LakeSpace gateway serves,
+> see the [LakeSpace SQL grammar](architecture/native-engine/grammar/README.md);
+> for external sources, see [external catalogs](10-external-catalogs.md).
 
 ### Catalog Level
 
@@ -246,7 +253,7 @@ When user clicks a table, show:
 
 ## LakeSpace Addition: Stages
 
-In addition to standard StarRocks objects, each database.schema shows:
+In addition to tables, views, and functions, each database.schema shows:
 
 ```
 ├── Tables/
@@ -261,4 +268,7 @@ In addition to standard StarRocks objects, each database.schema shows:
     └── stage2/
 ```
 
-Stage is a LakeSpace-managed object (not in StarRocks catalog). Stage files are browsed via storage provider layer.
+A stage is an object of its schema in the engine catalog, in the same name
+space as its tables. Its files are listed with `LIST @stage` on the caller's
+gateway session, which needs `READ` on the stage and never shows a storage
+location.

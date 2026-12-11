@@ -1,108 +1,107 @@
 # Module 09: Pipe Manager
 
-LakeSpace administers StarRocks file-ingestion pipes through the shared SQL pipeline.
-This describes the API and engine behavior; the archived pipe UI is not an
-active Console route.
+A pipe loads new files from a stage into a table as they arrive. On LakeSpace
+a pipe is the gateway's own object (`CREATE PIPE … AS COPY INTO`,
+[pipe grammar](architecture/native-engine/grammar/pipelines.md), section 3),
+and the gateway runs its loads on the task schedule. The app is a control
+surface only (`backend/app/modules/pipes/gateway.py`). This describes the SQL
+and API behavior; the archived pipe UI is not an active Console route.
 
-## Authorization and availability
+StarRocks pipes (`CREATE PIPE … AS INSERT INTO … SELECT FROM FILES(…)` with
+`POLL_INTERVAL`, `BATCH_SIZE`, `BATCH_FILES`, `information_schema.pipe_files`)
+and StarRocks Routine Load were removed with StarRocks at the W5 cutover.
+`CREATE ROUTINE LOAD` is refused with a message that points to `COPY INTO`
+and pipes. Pipes that existed before the cutover were moved to gateway pipes
+by `python -m app.modules.pipes.migration` (export, plan, files, apply,
+resume).
 
-Every API operation executes as the authenticated user, preserving the active
-role, session ID, and security-context version. The engine enforces native pipe
-privileges. Pipe administration does not open a root or system connection.
-Source statements and errors pass through the shared credential redactor before
-they appear in responses or audit records.
+## Authorization
 
-LakeSpace rejects `CREATE PIPE` and execution-enabling
-`ALTER PIPE` operations (`RESUME`, `RETRY`, and `SET`) during SQL planning. The
-StarRocks 4.1.4 background pipe task builder does not carry the initiating
-principal and active role required by LakeSpace's Ranger contract. This gate applies
-to the API, SQL endpoint, proxy, and assistant through their shared frontend.
-Inspection, `SUSPEND`, and `DROP` remain available subject to authorization.
-Use caller-scoped `COPY` or scheduled LakeSpace tasks for governed ingestion until
-background pipe execution preserves the security context end to end.
+Every request runs the gateway's pipe statements in the caller's own gateway
+session, signed in by identity under the active role, so the gateway decides
+what the caller may see or change. Source statements and errors pass through
+the shared credential redactor before they appear in responses.
 
-Before upgrading a deployment that already has pipes, suspend them. The planning
-gate does not stop tasks already running in the engine.
+- `CREATE PIPE` needs `CREATE PIPE` on the schema, and the creating role needs
+  `INSERT` on the table and `READ` on the stage, checked at `CREATE` and again
+  by every load.
+- `OPERATE` on the pipe resumes, suspends and refreshes it; `MONITOR` or
+  `OPERATE` lists it; its ownership replaces and drops it.
+- Loads run as the pipe's run-as user (its creator) under its owner role.
+  `GRANT OWNERSHIP ON PIPE p TO ROLE r` changes the role;
+  `ALTER PIPE p SET RUN_AS_USER = u` changes the user (ownership of the pipe
+  and `IMPERSONATE` on `u`, or `ACCOUNTADMIN`). Pending loads of the old
+  identity are cancelled.
 
 ## SQL operations
 
-Configure storage through LakeSpace connections and stages. User SQL refers to stage
-names, rather than entering storage credentials into statements.
+Configure storage through LakeSpace stages. User SQL names stages, never
+storage locations or credentials.
 
 ```sql
-CREATE PIPE my_database.orders_pipe
-PROPERTIES (
-    "AUTO_INGEST" = "TRUE",
-    "POLL_INTERVAL" = "300",
-    "BATCH_SIZE" = "1GB",
-    "BATCH_FILES" = "256"
-)
-AS INSERT INTO my_database.orders
-SELECT * FROM @incoming.orders/*.parquet;
+CREATE PIPE sales.public.orders_pipe
+  AUTO_INGEST = TRUE
+  COMMENT = 'Orders from the landing stage'
+AS COPY INTO sales.public.orders
+   FROM @sales.public.landing/orders/
+   PATTERN = '.*[.]csv'
+   FORMAT = (TYPE = CSV HEADER = TRUE);
 
-SHOW PIPES FROM my_database;
-SHOW PIPES FROM my_database WHERE NAME = 'orders_pipe';
-DESCRIBE PIPE my_database.orders_pipe;
-ALTER PIPE my_database.orders_pipe SUSPEND;
-ALTER PIPE my_database.orders_pipe RESUME;
-DROP PIPE my_database.orders_pipe;
+SHOW PIPES IN SCHEMA sales.public;
+DESCRIBE PIPE sales.public.orders_pipe;
+ALTER PIPE sales.public.orders_pipe SUSPEND;
+ALTER PIPE sales.public.orders_pipe RESUME;
+ALTER PIPE sales.public.orders_pipe REFRESH;
+DROP PIPE sales.public.orders_pipe;
 ```
 
-The shared stage binder authorizes and resolves `@stage` access. Continuous
-loading, polling, batching, and file bookkeeping are engine responsibilities.
-File identity tracking is not a promise of end-to-end exactly-once delivery
-across arbitrary rewrites, failures, or external producers.
+- The body is one `COPY INTO table FROM @stage[/path]` with the `COPY INTO`
+  options except `FORCE`. Unloading and loading from a query are
+  `LAKESPACE_FEATURE_UNSUPPORTED`. The table and the stage must be in the
+  pipe's database and are bound by object ID.
+- Without `ON_ERROR`, a pipe uses `SKIP_FILE`, so one bad file does not hold
+  back the others; the run records the failure.
+- The stage has no event feed, so a running pipe looks for new files every
+  minute. `COPY INTO` loads each file once (by stage, path, size and ETag), so
+  a look that finds nothing new commits nothing.
+- `AUTO_INGEST = TRUE` starts the pipe when it is created; otherwise it waits
+  for `RESUME`. `REFRESH` queues one load now, even while the pipe is
+  suspended.
+- `SHOW PIPES` and `DESCRIBE PIPE` return the columns of `SHOW TASKS`, with
+  `owner_role`, `run_as_user` and `run_as_role`. Each load appears in
+  `SHOW TASK RUNS` and in `SHOW LOADS`.
 
 ## REST API
 
-All routes use `/api/v1/pipes` and require an authenticated session.
+All routes use `/api/v1/pipes` and require an authenticated session. Each
+takes `database` and `schema` query parameters (`schema` defaults to `public`).
 
 | Method and suffix | Behavior |
 | --- | --- |
-| `GET /?database=db` | List visible pipes |
-| `GET /{name}?database=db` | Read metadata and redacted source SQL; 404 when absent or invisible |
-| `POST /` | Create a pipe from validated properties and source SQL |
-| `PATCH /{name}/suspend?database=db` | Suspend a pipe |
-| `PATCH /{name}/resume?database=db` | Resume a pipe when execution is available |
-| `DELETE /{name}?database=db` | Explicitly drop a pipe |
-| `GET /{name}/files?database=db` | Read file status after checking pipe visibility |
+| `GET /` | `SHOW PIPES` in the account, database or schema |
+| `GET /{name}` | One pipe with its redacted definition; 404 when absent or invisible |
+| `POST /` | `CREATE PIPE … AUTO_INGEST = … AS <sql>` |
+| `PATCH /{name}/suspend` | `ALTER PIPE … SUSPEND` |
+| `PATCH /{name}/resume` | `ALTER PIPE … RESUME` |
+| `DELETE /{name}` | `DROP PIPE` |
+| `GET /{name}/files` | The files the pipe's loads read, newest load first, from `SHOW LOADS` |
 
-Create fields are `name`, `database`, `sql`, `auto_ingest`, `poll_interval`,
-`batch_size`, and `batch_files`. API names use simple identifiers. The API
-validates property values before constructing DDL; source SQL still passes
-through LakeSpace parsing, semantic analysis, policy, and execution routing.
+Create fields are `name`, `database`, `schema_name`, `sql` (one `COPY INTO`
+statement) and `auto_ingest`. The StarRocks-only fields `poll_interval`,
+`batch_size` and `batch_files` are refused when sent.
 
-| Property | API default | API validation |
-| --- | --- | --- |
-| `auto_ingest` | `true` | Boolean |
-| `poll_interval` | `300` seconds | Integer from 1 to 3600, matching the pinned engine |
-| `batch_size` | `1GB` | Positive integer with optional `B`, `KB`, `MB`, `GB`, `TB`, or `PB` suffix |
-| `batch_files` | `256` | Positive integer |
+The pipe response maps `SHOW PIPES` columns: `name`, `database_name`,
+`schema_name`, `state`, `definition` (as `sql`), `created_at`, and in
+`properties` the `OWNER_ROLE`, `RUN_AS_ROLE`, `COMMENT`, `LAST_RUN_STATE`,
+`LAST_RUN_AT` and `NEXT_RUN_AT` it reports.
 
-## Engine metadata mapping
-
-`SHOW PIPES` supplies `DATABASE_NAME`, `PIPE_NAME`, `STATE`, and `CREATED_TIME`.
-`DESCRIBE PIPE` supplies the source statement in `INSERT_SQL` and properties.
-The API maps these to its stable response fields.
-
-File status uses `information_schema.pipe_files`: `FILE_NAME`, `LOAD_STATE`,
-`FILE_SIZE`, `ERROR_MSG`, and `FINISH_LOAD_TIME`, ordered by `STAGED_TIME`.
-`loaded_at` means the engine's finish-load timestamp, not source-file
-modification time. Results are scoped to the pipe's database; an inaccessible
-pipe does not trigger a file-metadata query.
+File status comes from the load log of each of the pipe's loads in
+`SHOW LOADS`: `file_name`, `state` (`LOADED`, `PARTIALLY_LOADED`,
+`LOAD_FAILED`, `SKIPPED`), `error_message` (the file's note, never a value it
+held) and `loaded_at` (when the load finished). `file_size` is not reported.
+A pipe the caller cannot see lists nothing, and the list covers at most the
+gateway's `SHOW` limit of loads.
 
 ## Validation
 
 Unit coverage: [test_pipes.py](../backend/tests/unit/test_pipes.py).
-Seeded real-engine API coverage:
-[test_pipes_live.py](../backend/tests/integration/test_pipes_live.py).
-The live lifecycle test covers administration, metadata, credential redaction,
-and refusal of an unprivileged caller. It does not assert ingestion throughput
-or long-running background delivery guarantees.
-
-Engine references:
-[SHOW PIPES](https://docs.starrocks.io/docs/sql-reference/sql-statements/loading_unloading/pipe/SHOW_PIPES/),
-[pipe_files](https://docs.starrocks.io/docs/sql-reference/information_schema/pipe_files/),
-and the pinned
-[4.1.4 pipe task builder](https://github.com/StarRocks/starrocks/blob/4.1.4/fe/fe-core/src/main/java/com/starrocks/scheduler/TaskBuilder.java)
-and [pipe property limits](https://github.com/StarRocks/starrocks/blob/4.1.4/fe/fe-core/src/main/java/com/starrocks/load/pipe/Pipe.java).

@@ -1,20 +1,22 @@
-# SQL Documentation — LakeSpace Dialect & StarRocks Queries
+# SQL Documentation — LakeSpace SQL
 
-> Complete reference for every SQL surface LakeSpace exposes: the `@stage` dialect, the ML/AI statements, the `LAKESPACE_SYSTEM` tables, the execution API, and the guardrails that constrain all of it.
+> Reference for every SQL surface LakeSpace exposes: the LakeSpace dialect as the engine runs it, stages, the ML/AI statements, LakeSpace's metadata, the execution API, and the guardrails that constrain all of it.
 
-Engine: **StarRocks 4.1.4** (`525f624`, grammar pinned to tag `4.1.4`, commit `4a9848edf03f5c936dac664b2d52527f48e72eb0`).
-Backend: FastAPI + Python 3.11 (`backend/`).
+Engine: **the LakeSpace engine** (Rust). The dialect is [ADR-002](../architecture/native-engine/ADR-002-lakespace-sql-dialect.md), parsed and planned by the `lakespace-sql` crate and executed by the gateway (Flight SQL). StarRocks and Ranger were removed in the W5 cutover (7 December 2026).
+Backend: FastAPI + Python (`backend/`).
 
 ---
 
 ## Scope
 
-This folder documents the SQL that LakeSpace accepts and the SQL it emits. It is written from the implementation — the pipeline, parser, translator, guards, and services — not from feature summaries. Every SQL example that appears here is either:
+This folder documents the SQL that LakeSpace accepts and what happens to it. It is written from the implementation — the gateway's statement analysis, the app's worksheet and query service, and the engine's grammar — not from feature summaries. Every SQL example here is either:
 
-- an input the pipeline accepts and rewrites (with the rewrite shown), or
-- a statement LakeSpace refuses, with the exact error path named.
+- a statement the LakeSpace dialect accepts, or
+- a statement LakeSpace refuses, with the error path named.
 
-No example contains a real storage or user credential. Placeholders (`'K'`, `'S'`, `'***'`) are used wherever the implementation would inject one.
+No example contains a real storage or user credential. Placeholders (`'<secret>'`, `'***'`) are used wherever a value would be one.
+
+The normative grammar is [docs/architecture/native-engine/grammar/](../architecture/native-engine/grammar/README.md); the per-feature status is `engine/crates/lakespace-sql/conformance/registry.tsv`.
 
 ---
 
@@ -22,134 +24,101 @@ No example contains a real storage or user credential. Placeholders (`'K'`, `'S'
 
 | # | Document | What it covers |
 |---|----------|----------------|
-| 00 | `00-index.md` | This file — scope, reading order, the five-step pipeline at a glance. |
-| 01 | `01-dialect-pipeline.md` | The shared pipeline: guard → parse → translate → inject → redact. Ordering, `PreparedSQL`, and why every entry point uses it. |
-| 02 | `02-stage-queries.md` | The `@stage` abstraction: syntax, context classification, `FILES()` translation, CSV auto-detection, `@stage` vs user variables. |
-| 03 | `03-ml-model-ddl.md` | `CREATE ML_MODEL ... AS SELECT ...` — grammar, defaults, validation, the metadata rows it writes. |
-| 04 | `04-ml-predict-evaluate.md` | `ML_PREDICT`, the prediction API, batch prediction, and the evaluation metrics training produces. |
-| 05 | `05-ai-functions.md` | `AI_COMPLETE` / `AI_SENTIMENT` / `AI_CLASSIFY` / `AI_SUMMARIZE` / `AI_EXTRACT` / `AI_TRANSLATE` / `AI_FILTER`, their UDF bodies, and the `ai_query()` backing. |
-| 06 | `06-lakespace-system-tables.md` | `LAKESPACE_SYSTEM` catalog: every table, its key model, and which are queryable from a worksheet. |
-| 07 | `07-query-execution-api.md` | `POST /api/v1/query/execute`, `/explain`, `/history`, the request/response contract, and the multi-statement path. |
-| 09 | `09-guardrails-invariants.md` | The guard patterns, destructive confirmation, credential redaction, and the invariants every document must respect. |
-| 11 | `11-query-catalog.md` | *Owned by the research workstream* — the full catalog of queries with sources and confidence. |
-| 12 | [12-functional-test-matrix.md](12-functional-test-matrix.md) | Python/MySQL functional matrix, inventories, strict results, fixtures, live prerequisites, and completion gates. |
+| 00 | `00-index.md` | This file — scope, reading order, the pipeline at a glance. |
+| 01 | [01-dialect-pipeline.md](01-dialect-pipeline.md) | The SQL pipeline: entry points, the gateway's statement analysis, admission and confirmation, what the app still owns. |
+| 02 | [02-stage-queries.md](02-stage-queries.md) | Stages: `@stage[/path]` reads, `LIST`/`REMOVE`/`GET`/`PUT`, `COPY INTO` load and unload, per-stage credentials. |
+| 03 | [03-ml-model-ddl.md](03-ml-model-ddl.md) | `CREATE MODEL ... AS query` — grammar, validation, what it stores. |
+| 04 | [04-ml-predict-evaluate.md](04-ml-predict-evaluate.md) | `TABLE(PREDICT(...))`, `TABLE(FORECAST(...))`, the prediction API, aliases. |
+| 05 | [05-ai-functions.md](05-ai-functions.md) | The seven `AI_*` functions served by the gateway, their limits, errors and configuration. |
+| 06 | [06-lakespace-system-tables.md](06-lakespace-system-tables.md) | Where LakeSpace's metadata lives now (`lakespace_meta` in PostgreSQL, formerly `LAKESPACE_SYSTEM`) and SQL discovery. |
+| 07 | [07-query-execution-api.md](07-query-execution-api.md) | `POST /api/v1/query/execute`, `/explain`, `/history`, the request/response contract, the MySQL proxy. |
+| 09 | [09-guardrails-invariants.md](09-guardrails-invariants.md) | Refusals before a statement runs, destructive confirmation, credential redaction, and the invariants every document must respect. |
+| 11 | [11-query-catalog.md](11-query-catalog.md) | Catalog of statement classes and who handles them (Indonesian). |
+| 12 | [12-functional-test-matrix.md](12-functional-test-matrix.md) | The StarRocks-era functional matrix and its status on the LakeSpace engine. |
+| 13 | [13-lakespace-streams.md](13-lakespace-streams.md) | Streams: change tracking, reading and consuming, task conditions. |
 
-Document `11` is produced by the research workstream and referenced here rather than duplicated. Documents `08` (plain StarRocks SQL) and `10` (StarRocks reference comparison) were removed with the StarRocks engine.
+Documents `08` (plain StarRocks SQL) and `10` (StarRocks reference comparison) were removed with the StarRocks engine.
 
 ---
 
 ## The pipeline in one picture
 
-Every statement a user hands LakeSpace — through the SQL Workspace, the MySQL proxy, an ML training call, or a batch prediction — passes through the same five steps in the same order. This is the single most important fact about LakeSpace SQL.
-
 ```
-user SQL
+user SQL (SQL Workspace or MySQL proxy 4406)
    │
    ▼
 ┌──────────────────────────────────────────────────────────────┐
-│ 1. GUARD      `sql_pipeline.guard_user_statement`            │
-│    split on ';' → reject blocked patterns → require           │
-│    confirmation for destructive statements                    │
+│ 1. SESSION    the caller's gateway session, opened by         │
+│               identity assertion (one named active role)      │
 ├──────────────────────────────────────────────────────────────┤
-│ 2. PARSE      `dialect.parser.parse_sql`                      │
-│    find `@stage` references, classify stage vs variable       │
-│    by position (not by a dot), skipping literals/comments      │
+│ 2. ANALYZE    gateway `AnalyzeStatements` (lakespace-sql):    │
+│               kind, effects, objects, worksheet admission     │
 ├──────────────────────────────────────────────────────────────┤
-│ 3. TRANSLATE  `dialect.translator.translate_stage_query`      │
-│    `@stage.path.file.csv` → `FILES('path'=…, 'format'=…)`     │
+│ 3. ADMIT      refusals (protected role/user, retired syntax), │
+│               confirmation for destructive effects,           │
+│               stage export only where allowed                 │
 ├──────────────────────────────────────────────────────────────┤
-│ 4. INJECT     `dialect.injector.get_credential_params`        │
-│    add CSV params, then storage credentials to every FILES()  │
+│ 4. RUN        app-owned statements (CREATE USER, app tasks,   │
+│               CREATE MODEL, CALL SYSTEM$...) in the app;      │
+│               everything else on the gateway                  │
 ├──────────────────────────────────────────────────────────────┤
-│ 5. REDACT     `sql_guard.redact_sql_credentials`              │
-│    value-only `***` form — the only form that leaves process  │
+│ 5. RECORD     redacted result + audit row in                  │
+│               lakespace_meta.audit_log                         │
 └──────────────────────────────────────────────────────────────┘
-   │
-   ▼
-StarRocks 4.1.4 (FE MySQL protocol), on the *user's* connection
 ```
 
-Only one object ever holds both forms, and its field names state which is which: `PreparedSQL.engine_sql` carries real credentials and `PreparedSQL.redacted_sql` is the safe form (`sql_pipeline.py:40`). See `01-dialect-pipeline.md` for the full treatment.
+The gateway enforces roles, privileges, row access and masking policies from the policy store ([POLICY_STORE.md](../architecture/native-engine/POLICY_STORE.md)). The app does not translate SQL and does not inject credentials: stages are engine objects whose short-lived keys the gateway issues after the privilege check. See [01](01-dialect-pipeline.md).
 
 ---
 
 ## Feature map
 
-### LakeSpace custom SQL (intercepted before StarRocks)
-
 | Surface | Statement / function | Where |
 |---------|----------------------|-------|
-| Stage file access | `@stage[.path][/][.file.ext]` → `FILES()` | `02-stage-queries.md` |
-| ML model training | `CREATE ML_MODEL name TYPE=… TARGET=… AS SELECT …` | `03-ml-model-ddl.md` |
-| Classical ML inference | `ML_PREDICT(alias, features_json)` — intercepted by LakeSpace's query service | `04-ml-predict-evaluate.md` |
+| Stage file access | `@stage[/path]`, `LIST`, `REMOVE`, `GET`, `PUT`, `COPY INTO` | `02-stage-queries.md` |
+| ML model training | `CREATE [OR REPLACE] MODEL name TYPE = … AS query` | `03-ml-model-ddl.md` |
+| ML inference | `TABLE(PREDICT(MODEL => …, INPUT => (…)))`, `TABLE(FORECAST(MODEL => …, HORIZON => …))` | `04-ml-predict-evaluate.md` |
 | LLM functions | `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER` | `05-ai-functions.md` |
-| LakeSpace DDL (also intercepted) | `CREATE TASK …` lowered to `CONFIG_TASK*` metadata | `06-lakespace-system-tables.md` |
+| Streams and tasks | `CREATE STREAM … ON TABLE …`, `CREATE TASK … WHEN STREAM s HAS DATA` | `13-lakespace-streams.md` |
 
-`CREATE ML_MODEL` and `CREATE TASK` are **LakeSpace statements**: they are parsed by LakeSpace and never sent to StarRocks in their written form. The `AI_*` functions are **StarRocks global UDFs** registered by LakeSpace at startup, so they execute inside the engine.
+All of these are part of the LakeSpace dialect and parsed by the gateway. `CREATE MODEL` is trained by the app after the gateway's analysis; `PREDICT`, `FORECAST` and the `AI_*` functions run on the gateway, which asks the app's internal ML and AI services under the caller's identity.
 
-> **`ML_PREDICT` execution.** LakeSpace's query service imports the SQL intercept from `backend/app/common/ml_intercept.py`; inference through LakeSpace is not the placeholder UDF path. Direct engine connections do not use LakeSpace's intercept. Supported forms and limitations are documented in `04-ml-predict-evaluate.md`.
+The StarRocks-era forms `CREATE ML_MODEL`, `ML_PREDICT(...)`, `ML_FORECAST(...)`, `FILES(...)`, `ai_query()` and Routine Load are not LakeSpace SQL and are refused.
 
 ### Execution surfaces
 
 LakeSpace SQL reaches the engine through exactly two user-facing paths:
 
 1. **SQL Workspace** (UI) → `POST /api/v1/query/execute`.
-2. **MySQL proxy** on port **4406** → the same `QueryService`.
+2. **MySQL proxy** on port **4406** (TLS, users from the LakeSpace user store).
 
-The engine's native MySQL port (9030) is not a LakeSpace surface and none of the `@stage` / credential-injection behaviour applies there. See `07-query-execution-api.md`.
+The gateway has no host port. See `07-query-execution-api.md`.
 
 ---
 
 ## Invariants (apply to every document here)
 
-These are hard rules from `AGENTS.md`; the tests in `backend/tests/unit/` enforce them.
+These are hard rules from `AGENTS.md`; the tests in `backend/tests/unit/` and the engine's conformance suite enforce them.
 
-1. **No credentials in user-visible output.** Storage credentials live in `lakespace.yaml` + `.env` and in memory. They never appear in `LAKESPACE_SYSTEM` tables, API JSON, frontend state, logs, or error messages. This documentation obeys the same rule — see the placeholder convention below.
-2. **No credential-injection mechanism that could extract a secret.** The documents show that injection happens and what shape the result has; they do not show how to make the redactor fail or how to read a key back out.
-3. **`@stage` is a first-class abstraction.** It is rewritten to `FILES()` by LakeSpace; the user never writes `s3://` paths or credentials, and the documentation never presents raw storage URIs as the user-facing form.
-4. **LakeSpace SQL goes through the Workspace or `POST /api/v1/query/execute`** (or the proxy on 4406), never directly to port 9030.
-5. **StarRocks remains the RBAC source of truth.** LakeSpace authenticates against StarRocks and executes user statements on the user's connection; LakeSpace's own metadata reads (stage configs, system tables) do not widen what a statement can reach.
-
-### Placeholder convention
-
-| Placeholder | Meaning |
-|-------------|---------|
-| `'K'` | An injected access-key value (redacted to `'***'` in output). |
-| `'S'` | An injected secret-key value (redacted to `'***'` in output). |
-| `'***'` | What a redacted credential value looks like in `executed_sql` and audit rows. |
-| `bucket`, `lakespace-stages` | A bucket name; never a credential. |
-| `db/schema/stage1` | A `base_prefix`; never a credential. |
+1. **No credentials in user-visible output.** Stored secrets never appear in `lakespace_meta` rows in plaintext, API JSON, frontend state, logs, or error messages. This documentation obeys the same rule.
+2. **No mechanism that could extract a secret.** The documents show what is redacted and where; they do not show how to make the redactor fail or how to read a key back out.
+3. **`@stage` is a first-class abstraction.** Users never write storage URLs or credentials; the documentation never presents raw storage URIs as the user-facing form.
+4. **LakeSpace SQL goes through the Workspace or `POST /api/v1/query/execute`** (or the MySQL proxy on 4406).
+5. **The gateway is the authorization point.** Every statement runs on the caller's gateway session with exactly one named active role; LakeSpace's own metadata reads do not widen what a statement can reach.
 
 ---
 
 ## Verification status
 
-Behavioural claims in `00`–`07` and `09` are backed by the unit suite. The numbers below are for **two distinct test sets** — the set membership matters, so each is labelled and its exact command given.
-
-**Set A — dialect pipeline (3 files):**
-
-```
-cd backend
-uv run pytest tests/unit/test_dialect.py tests/unit/test_sql_pipeline_files_params.py \
-              tests/unit/test_ml_model_ddl.py -q
-# Set A: 139 passed
-```
-
-**Set B — guards + ML training + credential leaks (5 files):**
-
 ```
 cd backend
 uv run pytest tests/unit/test_sql_guard.py tests/unit/test_sql_guard_bypass.py \
+              tests/unit/test_sql_guard_egress.py \
               tests/unit/test_sql_guard_revoke_hardening.py \
+              tests/unit/test_gateway_analysis.py \
+              tests/unit/test_ml_gateway_models.py \
               tests/unit/test_ml_engine_training_sql.py \
               tests/unit/test_credential_leaks.py -q
-# Set B: 192 passed
 ```
 
-Set A ⊎ Set B = 8 files, 331 tests. `09-guardrails-invariants.md` also reports "192 passed", but over **a different set** (it adds `test_audit_credential_redaction.py` and `test_defense_in_depth_hardening.py` while dropping some of Set B's files) — that is the other 192 and should not be added to these. Each document states the files it ran.
-
-## LakeSpace Streams
-
-[13 — LakeSpace Streams](13-lakespace-streams.md) documents table change tracking:
-`CREATE/DROP/SHOW/DESCRIBE STREAM`, Standard and append-only Streams, reading
-and consuming them, `SYSTEM$STREAM_HAS_DATA`, supported sources and their limits.
+Engine-side behaviour (stages, streams, ML and AI functions, discovery) is covered by the conformance registry (`engine/crates/lakespace-sql/conformance/registry.tsv`) and the integration tests in `engine/crates/lakespace-sql/tests/it/`. These commands were not run as part of this documentation update.

@@ -4,11 +4,15 @@
 > 2026-11-07. This document is kept as a historical record. Studio now chats with
 > one selected agent through the direct agent loop; see
 > [Architecture 15: Governed Studio](arch-15-governed-studio.md#studio-chat).
+> When it was written, LakeSpace kept its journals in the StarRocks
+> `LAKESPACE_SYSTEM` database, so the StarRocks references below describe that
+> time. StarRocks was removed in the W5 cutover (7 December 2026); LakeSpace
+> control metadata now lives in PostgreSQL (`lakespace_control.lakespace_meta`).
 
 The additive [governed Studio workflow](arch-15-governed-studio.md) documents
 release pins, Missions, Evidence Health, and selective attachment grants over
 these participants and journals. See its [operator guide](governed-studio-operations.md)
-for disabled defaults, migrations, and separate metadata/Ranger acceptance gates.
+for disabled defaults, migrations, and separate metadata and policy acceptance gates.
 
 > Smart and its specialists share one bounded assistant engine, durable mailboxes, and a reusable participant lifecycle.
 
