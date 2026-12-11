@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 class LakeSpaceException(Exception):
     """Base exception for LakeSpace backend."""
 
+    #: The ``type`` an error response names; the class name when unset.
+    api_type: str | None = None
+
     def __init__(self, message: str, status_code: int = 500):
         self.message = message
         self.status_code = status_code
@@ -57,11 +60,14 @@ class SetupRequiredError(LakeSpaceException):
 
 
 class StarRocksError(LakeSpaceException):
-    """StarRocks query execution error.
+    """Engine query execution error.
 
     ``engine_code`` is the MySQL-protocol error number the engine returned, when
     the failure came from the engine rather than from the connection itself.
+    An error response names it ``EngineError``, not the legacy class name.
     """
+
+    api_type = "EngineError"
 
     #: Engine codes that refuse the connection for capacity, not the request:
     #: too many connections in total (1040) or for this user (1203).
@@ -154,7 +160,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
         return SanitizingJSONResponse(
             status_code=exc.status_code,
-            content={"detail": exc.message, "type": type(exc).__name__},
+            content={"detail": exc.message, "type": exc.api_type or type(exc).__name__},
         )
 
     @app.exception_handler(HTTPException)

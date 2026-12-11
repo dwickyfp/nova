@@ -118,7 +118,9 @@ source** at the bottom of the list to go straight to its details. Fill in
 **Name** and the address, then click **Add connection** (**Back** returns to the
 source list). Under **Credentials** you can **Enter them now** or **Use a secret store
 reference** (the name of a secret your administrator set up, never the
-password itself).
+password itself). If the connection cannot be added, the dialog stays open
+and shows the reason, and nothing is saved: correct the details and click
+**Add connection** again.
 
 ## Query an external catalog
 

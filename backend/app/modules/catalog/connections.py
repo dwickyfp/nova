@@ -42,7 +42,7 @@ from .metadata_repository import (
     CatalogMetadataRepository,
     catalog_transaction,
 )
-from .postgres_binding import PostgresBinding, gateway_binding
+from .postgres_binding import PostgresBinding, gateway_binding, gateway_connection_exists
 from .repository import CatalogRepository, catalog_repo
 from .schemas import ConnectionSummary, SyncRun
 from .service import CatalogAccessDenied
@@ -208,6 +208,24 @@ class ConnectionRepository:
                     expected_revision=connection.get(
                         "metadata_revision", previous["metadata_revision"]
                     ),
+                )
+
+    async def create(
+        self, connection: dict, *, credentials: tuple[str, str] | None = None,
+        by: str | None = None, binding: PostgresBinding | None = None,
+    ) -> None:
+        """Record a new connection and its entered credential in one transaction.
+
+        Either both are stored or neither is, so a failed credential write
+        never leaves a connection without the credential it was created with.
+        """
+        async with catalog_transaction() as repo:
+            if credentials is not None and repo.actor.principal != by:
+                raise MetadataPermissionDenied()
+            await repo.create_connection(connection)
+            if credentials is not None:
+                await repo.put_credentials(
+                    connection["name"], credentials[0], credentials[1], binding=binding,
                 )
 
     async def delete(self, name: str) -> None:
@@ -376,46 +394,71 @@ class ConnectionService:
                 if if_not_exists:
                     return await self.describe(name, user)
                 raise CatalogConnectionError(f"Connection '{name}' already exists")
+            # The gateway connection comes first and the LakeSpace record last,
+            # in one transaction with its credential: a failure on the way
+            # records nothing, and the gateway connection this request made is
+            # removed again so a corrected retry starts clean.
+            made_on_gateway = False
             if connector_type in LINKABLE_TYPES:
                 from .service import catalog_service
 
+                existed = await gateway_connection_exists(name, security)
                 await catalog_service._run_as_caller(
                     gateway_connection_sql(name, parsed, ref, comment), user,
                 )
+                made_on_gateway = existed is False
             now = lakespace_now()
-            await self.repo.upsert(
-                {
-                    "name": name,
-                    "connector_type": connector_type,
-                    "host": parsed.host,
-                    "port": parsed.port,
-                    "database_name": parsed.database,
-                    "options": parsed.options,
-                    "secret_ref": ref,
-                    "owner": security.principal,
-                    "comment": comment,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-            )
-            if entered:
+            try:
                 binding = (
                     await gateway_binding(name, security, parsed)
-                    if connector_type == "postgres" else None
+                    if entered and connector_type == "postgres" else None
                 )
-                if binding:
-                    await self.repo.put_credentials(
-                        name, str(username), str(password), security.principal, binding=binding,
-                    )
-                else:
-                    await self.repo.put_credentials(
-                        name, str(username), str(password), security.principal,
-                    )
+                await self.repo.create(
+                    {
+                        "name": name,
+                        "connector_type": connector_type,
+                        "host": parsed.host,
+                        "port": parsed.port,
+                        "database_name": parsed.database,
+                        "options": parsed.options,
+                        "secret_ref": ref,
+                        "owner": security.principal,
+                        "comment": comment,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    credentials=(str(username), str(password)) if entered else None,
+                    by=security.principal,
+                    binding=binding,
+                )
+            except Exception:
+                if made_on_gateway:
+                    await self._undo_gateway_connection(name, user)
+                raise
         except Exception as exc:
             await _audit(user, "CREATE_CONNECTION", name, "ERROR", str(exc))
             raise
         await _audit(user, "CREATE_CONNECTION", name, "SUCCESS", None)
         return await self.describe(name, user)
+
+    async def _undo_gateway_connection(self, name: str, user: dict) -> None:
+        """Remove the gateway connection a failed create made.
+
+        Kept when another request recorded the name meanwhile, since that
+        connection now backs its record. A failed removal is logged: the
+        original error is the one the caller needs.
+        """
+        try:
+            if await self.repo.get(name) is not None:
+                return
+            from .service import catalog_service
+
+            await catalog_service._run_as_caller(
+                f"DROP CONNECTION IF EXISTS {_quoted(name)}", user,
+            )
+        except Exception:  # noqa: BLE001 - reported below, the create's error is raised
+            log.warning("Gateway connection %s from a failed create was not removed", name,
+                        exc_info=True)
 
     async def set_credentials(
         self, name: str, username: str, password: str, user: dict
