@@ -320,6 +320,7 @@ fn create_table_reaches_the_hook_in_its_checked_form() {
         owner_role: Some("builder".into()),
         comment: None,
         retention_days: None,
+        primary_key: vec![],
     };
     assert_eq!(
         calls,
@@ -486,11 +487,54 @@ fn a_variant_column_reaches_the_table_hook() {
     assert!(calls[0].contains("Variant"), "{calls:?}");
 }
 
+/// An informational PRIMARY KEY reaches the hook in key order, and its
+/// columns become NOT NULL. It is not enforced.
+#[test]
+fn an_informational_primary_key_reaches_the_table_hook() {
+    let (out, _, calls) = run(
+        "builder",
+        "create table x (a INT, b VARCHAR, c DOUBLE, constraint pk primary key (b, a))",
+    );
+    out.unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(calls[0].contains(r#"primary_key: ["b", "a"]"#), "{calls:?}");
+    for (name, nullable) in [("a", false), ("b", false), ("c", true)] {
+        let column = format!("name: \"{name}\"");
+        let at = calls[0].find(&column).unwrap();
+        assert!(
+            calls[0][at..].contains(&format!("nullable: {nullable}")),
+            "{name}: {calls:?}"
+        );
+    }
+    for (sql, expected) in [
+        (
+            "create table x (a INT, primary key (z))",
+            ErrorCode::ColumnNotFound,
+        ),
+        (
+            "create table x (a INT, primary key (a, A))",
+            ErrorCode::AmbiguousName,
+        ),
+        (
+            "create table x (a DOUBLE, primary key (a))",
+            ErrorCode::TypeMismatch,
+        ),
+        (
+            "create table x (a ARRAY(INT), primary key (a))",
+            ErrorCode::TypeMismatch,
+        ),
+    ] {
+        let (out, _, calls) = run("builder", sql);
+        assert_eq!(code(&out), Some(expected), "{sql}");
+        assert!(calls.is_empty(), "{sql}");
+    }
+}
+
 #[test]
 fn what_the_table_cannot_keep_is_refused() {
     for sql in [
         "create table x (n INT DEFAULT 1)",
-        "create table x (n INT, primary key (n))",
+        "create table x (n INT, primary key (n)) as select 1",
         "create table x (n INT) cluster by (n)",
         "alter table t add column m INT NOT NULL",
         "alter table t alter column n set not null",
@@ -1555,6 +1599,7 @@ fn nsql_ddl_015_ctas_takes_its_columns_from_the_query() {
         owner_role: Some("builder".into()),
         comment: Some("copy".into()),
         retention_days: Some(3),
+        primary_key: vec![],
     };
     let [call] = calls.as_slice() else {
         panic!("{calls:?}")

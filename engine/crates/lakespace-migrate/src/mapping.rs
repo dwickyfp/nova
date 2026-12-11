@@ -133,12 +133,13 @@ pub fn map_table(table: &SourceTable) -> Mapping {
             "unique_key",
             "a unique-key table replaces rows by key on write; LakeSpace does not enforce keys",
         )),
-        // W5 T1: an informational key where CREATE TABLE takes one; until
-        // then it is dropped. The rows are unchanged.
+        // W5 T1: CREATE TABLE now takes an informational key; the plan
+        // still drops it until the export carries its key columns. The
+        // rows are unchanged.
         KeyModel::Primary => m.info.push(Finding::table(
             "primary_key_dropped",
-            "the primary key is not carried over: LakeSpace does not enforce keys, \
-             and CREATE TABLE takes no informational key yet",
+            "the primary key is not carried over yet: LakeSpace does not enforce keys; \
+             add it as an informational PRIMARY KEY in CREATE TABLE if readers need it",
         )),
     }
     if table.columns.is_empty() {

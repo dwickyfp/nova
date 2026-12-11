@@ -145,6 +145,7 @@ impl LakeSpaceSession {
             owner_role: Some(role.clone()),
             comment: options.comment,
             retention_days: options.retention_days,
+            primary_key: vec![],
         };
         let mut sources = BTreeMap::new();
         for name in views::table_names(&spec.query) {

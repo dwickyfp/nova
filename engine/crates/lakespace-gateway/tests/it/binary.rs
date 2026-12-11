@@ -1393,6 +1393,44 @@ mod iceberg_stack {
                 .as_deref(),
             Some("units")
         );
+        // An informational PRIMARY KEY: its columns are NOT NULL and the
+        // table's identifier fields, in key order; nothing enforces it.
+        let keyed = format!("{m}_keyed");
+        query(
+            cy,
+            &format!(
+                "create table {keyed} (region VARCHAR, id BIGINT, qty INT, \
+                 constraint keyed_pk primary key (id, region))"
+            ),
+        )
+        .await
+        .unwrap();
+        let schema = writer
+            .load_table(&ident(&keyed))
+            .await
+            .unwrap()
+            .metadata()
+            .current_schema()
+            .clone();
+        assert_eq!(schema.identifier_field_ids().collect::<Vec<_>>(), [2, 1]);
+        let required: Vec<bool> = schema
+            .as_struct()
+            .fields()
+            .iter()
+            .map(|f| f.required)
+            .collect();
+        assert_eq!(required, [true, true, false]);
+        query(
+            cy,
+            &format!("insert into {keyed} values ('north', 1, 1), ('north', 1, 2)"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            query(cy, &format!("select count(*) from {keyed}")).await,
+            Ok(vec!["2".into()])
+        );
+        query(cy, &format!("drop table {keyed}")).await.unwrap();
         // The owner and comment are in the catalog commit, and recorded.
         let props = made.metadata().properties();
         assert_eq!(props.get("owner").map(String::as_str), Some("builder"));

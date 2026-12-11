@@ -1830,6 +1830,36 @@ fn literal(
 /// location of its own under the lake root named after `ident`: a table
 /// created under the name of a dropped one never shares its files, so the
 /// dropped table stays restorable and no sweep of the new one reaches them.
+/// `schema` with the informational primary key `key` as its identifier
+/// fields. The planner has checked that each column exists, is `NOT NULL`
+/// and has a key type.
+fn keyed(schema: Schema, key: &[String]) -> LakeSpaceResult<Schema> {
+    if key.is_empty() {
+        return Ok(schema);
+    }
+    let ids = key
+        .iter()
+        .map(|name| {
+            schema.field_by_name(name).map(|f| f.id).ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::ColumnNotFound,
+                    format!("the table has no column {name} for its primary key"),
+                )
+            })
+        })
+        .collect::<LakeSpaceResult<Vec<_>>>()?;
+    schema
+        .into_builder()
+        .with_identifier_field_ids(ids)
+        .build()
+        .map_err(|_| {
+            LakeSpaceError::new(
+                ErrorCode::TypeMismatch,
+                "the primary key's columns cannot be the table's identifier fields",
+            )
+        })
+}
+
 fn creation(
     writer: &Writer,
     ident: &TableIdent,
@@ -1837,6 +1867,7 @@ fn creation(
     definition: &NewTable,
 ) -> LakeSpaceResult<TableCreation> {
     let (schema, declared) = iceberg_schema_declared(&definition.columns)?;
+    let schema = keyed(schema, &definition.primary_key)?;
     let spec = partition_spec(&schema, &definition.partition_by)?;
     let mut properties = vec![("format-version".to_owned(), "3".to_owned())];
     if let Some(declared) = declared_property(&declared) {

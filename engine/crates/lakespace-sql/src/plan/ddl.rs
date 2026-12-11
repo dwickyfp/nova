@@ -10,9 +10,14 @@
 //!   denies by default). A refused role gets `LAKESPACE_PERMISSION_DENIED` and
 //!   learns nothing about whether the object exists.
 //! - **Only what the hook can keep.** A clause it does not serve yet
-//!   (`DEFAULT`, `PRIMARY KEY`, `CLUSTER BY`, `VARCHAR(n)`, `VARIANT`,
-//!   `OR REPLACE` with `AS query`) is `LAKESPACE_FEATURE_UNSUPPORTED`; nothing
-//!   is dropped silently.
+//!   (`DEFAULT`, `CLUSTER BY`, `VARCHAR(n)`, `VARIANT`, `OR REPLACE` with
+//!   `AS query`, `PRIMARY KEY` with `AS query`) is
+//!   `LAKESPACE_FEATURE_UNSUPPORTED`; nothing is dropped silently.
+//! - **An informational `PRIMARY KEY`** is not enforced. Its columns become
+//!   `NOT NULL` and the table's Iceberg identifier fields, so readers such
+//!   as the optimizer, semantic views and `lakespace-migrate` can see it.
+//!   A key column must exist, appear once and have a type Iceberg allows
+//!   in an identifier (no `REAL`, `DOUBLE`, `VARIANT` or nested type).
 //! - **`AS query` commits table and rows together** (NSQL-DDL-015): the
 //!   session plans the query under the role's read policy, takes the
 //!   columns from it (or from the column list, cast by position), and
@@ -84,6 +89,9 @@ pub struct NewTable {
     pub comment: Option<String>,
     /// The time travel and undrop window, in days.
     pub retention_days: Option<u32>,
+    /// The informational `PRIMARY KEY` columns, in order: not enforced,
+    /// kept as the table's Iceberg identifier fields. Each is `NOT NULL`.
+    pub primary_key: Vec<String>,
 }
 
 /// `ALTER TABLE ... SET | UNSET` of object properties; `None` leaves one
@@ -617,8 +625,9 @@ pub(crate) fn plan_create(c: &Create) -> Result<CreatePlan> {
         return Err(unsupported("CREATE OR REPLACE TABLE ... AS SELECT")
             .with_hint("drop the table first, then CREATE TABLE ... AS SELECT"));
     }
-    if t.primary_key.is_some() {
-        return Err(unsupported("PRIMARY KEY"));
+    if t.primary_key.is_some() && t.as_query.is_some() {
+        return Err(unsupported("PRIMARY KEY with AS SELECT")
+            .with_hint("create the table with its columns, then INSERT ... SELECT"));
     }
     if !t.cluster_by.is_empty() {
         return Err(unsupported("CLUSTER BY"));
@@ -630,8 +639,12 @@ pub(crate) fn plan_create(c: &Create) -> Result<CreatePlan> {
             "a table needs at least one column",
         ));
     }
-    let columns = t.columns.iter().map(column).collect::<Result<Vec<_>>>()?;
+    let mut columns = t.columns.iter().map(column).collect::<Result<Vec<_>>>()?;
     distinct_columns(&columns)?;
+    let primary_key = match &t.primary_key {
+        Some((_, key)) => primary_key(key, &mut columns)?,
+        None => vec![],
+    };
     let partition_by = t
         .partition_by
         .iter()
@@ -643,6 +656,7 @@ pub(crate) fn plan_create(c: &Create) -> Result<CreatePlan> {
         owner_role: None,
         comment: properties.comment.flatten(),
         retention_days: properties.retention_days.flatten(),
+        primary_key,
     };
     if let Some(query) = &t.as_query {
         // The query's columns are known once it is planned.
@@ -661,6 +675,48 @@ pub(crate) fn plan_create(c: &Create) -> Result<CreatePlan> {
         or_replace: c.or_replace,
         definition,
     }))
+}
+
+/// The informational primary key over `key`: each column exists, appears
+/// once and has a type an Iceberg identifier field may have; each becomes
+/// `NOT NULL`.
+fn primary_key(key: &[sqlparser::ast::Ident], columns: &mut [NewColumn]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = vec![];
+    for name in key {
+        let name = column_name(name);
+        if out.contains(&name) {
+            return Err(LakeSpaceError::new(
+                ErrorCode::AmbiguousName,
+                format!("the primary key names column {name} twice"),
+            ));
+        }
+        let Some(c) = columns.iter_mut().find(|c| c.name == name) else {
+            return Err(LakeSpaceError::new(
+                ErrorCode::ColumnNotFound,
+                format!("the table has no column {name} for its primary key"),
+            ));
+        };
+        if matches!(
+            c.data_type,
+            LakeSpaceType::Real
+                | LakeSpaceType::Double
+                | LakeSpaceType::Variant
+                | LakeSpaceType::Array(_)
+                | LakeSpaceType::Map(..)
+                | LakeSpaceType::Struct(_)
+        ) {
+            return Err(LakeSpaceError::new(
+                ErrorCode::TypeMismatch,
+                format!("column {name} cannot be part of a primary key"),
+            )
+            .with_hint(
+                "a key column has an exact scalar type, not REAL, DOUBLE, VARIANT or a nested type",
+            ));
+        }
+        c.nullable = false;
+        out.push(name);
+    }
+    Ok(out)
 }
 
 /// `LAKESPACE_AMBIGUOUS_NAME` when two columns share a name.
