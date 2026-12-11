@@ -4144,7 +4144,7 @@ impl TableWrite for IcebergDdl {
         &self,
         table: &TableReference,
         overwrite: bool,
-        mut rows: SendableRecordBatchStream,
+        rows: SendableRecordBatchStream,
         consumes: &[ConsumedStream],
     ) -> LakeSpaceResult<u64> {
         let bound_uuid = self.bind_write_lineage(table, None, "insert").await?;
@@ -4158,24 +4158,44 @@ impl TableWrite for IcebergDdl {
                     "INSERT OVERWRITE that reads a stream is not served yet",
                 ));
             }
-            // The overwrite replaces every live file in one commit; its new
-            // rows are written together.
-            let mut batches = vec![];
-            let mut count = 0u64;
-            while let Some(b) = rows.next().await {
-                let b = b.map_err(engine_error)?;
-                count += b.num_rows() as u64;
-                batches.push(b);
-            }
-            let report = lakespace_iceberg_write::actions::insert_overwrite_bound(
+            // The overwrite replaces every live file in one commit. Its new
+            // rows stream into rolling data files as they arrive; the commit
+            // follows the end of the input. A failed input aborts the
+            // transaction and is reported as itself.
+            use std::sync::atomic::{AtomicU64, Ordering};
+            let count = Arc::new(AtomicU64::new(0));
+            let input_failure: Arc<std::sync::Mutex<Option<DataFusionError>>> = Arc::default();
+            let batches = {
+                let (count, input_failure) = (count.clone(), input_failure.clone());
+                rows.map(move |b| match b {
+                    Ok(b) => {
+                        count.fetch_add(b.num_rows() as u64, Ordering::Relaxed);
+                        Ok(b)
+                    }
+                    Err(e) => {
+                        if let Ok(mut slot) = input_failure.lock() {
+                            slot.get_or_insert(e);
+                        }
+                        Err(iceberg::Error::new(
+                            iceberg::ErrorKind::Unexpected,
+                            "the INSERT OVERWRITE input failed",
+                        ))
+                    }
+                })
+            };
+            let report = lakespace_iceberg_write::actions::insert_overwrite_stream(
                 c,
                 &name,
                 batches,
                 Some(&bound_uuid),
             )
-            .await
-            .map_err(|e| write_failed(&e))?;
-            return committed(table, report).map(|()| count);
+            .await;
+            let input_failed = input_failure.lock().ok().and_then(|mut s| s.take());
+            if let (Err(_), Some(e)) = (&report, input_failed) {
+                return Err(engine_error(e));
+            }
+            let report = report.map_err(|e| write_failed(&e))?;
+            return committed(table, report).map(|()| count.load(Ordering::Relaxed));
         }
         // The stream ranges the rows come from, claimed before any row is
         // written (`consume`).

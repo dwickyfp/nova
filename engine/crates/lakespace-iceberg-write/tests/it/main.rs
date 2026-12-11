@@ -24,6 +24,7 @@ mod manifests;
 mod merge;
 mod migrations;
 mod orphans;
+mod overwrite_stream;
 mod policy;
 mod reader_pins;
 mod recovery_sweep;
