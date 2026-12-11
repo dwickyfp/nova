@@ -1251,7 +1251,8 @@ jobs:
               "grant_type": "client_credentials", "client_id": "root",
               "client_secret": os.environ["POLARIS_ROOT_SECRET"],
               "scope": "PRINCIPAL_ROLE:ALL"})["access_token"]
-          current = [f"lakespace_{name}" for name in ("planner", "writer", "maintenance")]
+          # The earlier release had no executor principal (distributed reads).
+          current = [f"lakespace_{name}" for name in ("planner", "writer", "maintenance", "executor")]
           for name in current:
               call("DELETE", f"/api/management/v1/principal-roles/{name}", token=token)
               call("DELETE", f"/api/management/v1/principals/{name}", token=token)

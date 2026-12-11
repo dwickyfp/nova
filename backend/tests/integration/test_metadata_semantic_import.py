@@ -26,6 +26,7 @@ from app.core.metadata_db import (
 )
 from app.core.metadata_migrations import revert
 from tests.integration.test_metadata_bootstrap import environment  # noqa: F401
+from tests.integration.test_metadata_lakespace_users import VERSION
 from tests.integration.test_metadata_policy_roles import (  # noqa: F401
     ADMIN,
     person,
@@ -145,8 +146,9 @@ async def test_the_migration_reverses(store):  # noqa: F811
     await store.environment.admin.execute(
         "UPDATE lakespace_meta.deployment_state SET maintenance=true")
     migrator = store.environment.role_config("lakespace_meta_migrator")
-    # The persisted-names revision (0132) came after this one and reverses first.
-    assert (await revert(migrator, version=132)).schema_version == 131
+    # Every later revision (0132 onward) reverses first, newest first.
+    for version in range(VERSION, 131, -1):
+        assert (await revert(migrator, version=version)).schema_version == version - 1
     result = await revert(migrator, version=131)
     assert result.schema_version == 130
     assert await store.inspect(
