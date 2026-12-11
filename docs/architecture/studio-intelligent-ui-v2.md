@@ -8,7 +8,7 @@ The implementation starts from `main` at `d068264f`, after the reversal of #185.
 
 | Reference | Finding | LakeSpace adaptation | Existing owner |
 | --- | --- | --- | --- |
-| [Open Intelligent UI, pinned source](https://github.com/thesysdev/open-intelligent-ui/tree/03213439358bf3408ad61a46ec9e3230c5572e48) | A component catalog and reactive variables let prose and useful controls form one answer. | Versioned layout catalog (`nova-layout-1`) streamed per statement; pages with KPIs, native charts, tables and local what-if controls. | `frontend/src/features/studio/intelligent-ui/`, assistant compositor |
+| [Open Intelligent UI, pinned source](https://github.com/thesysdev/open-intelligent-ui/tree/03213439358bf3408ad61a46ec9e3230c5572e48) | A component catalog and reactive variables let prose and useful controls form one answer. | Versioned layout catalog (`lakespace-layout-1`) streamed per statement; pages with KPIs, native charts, tables and local what-if controls. | `frontend/src/features/studio/intelligent-ui/`, assistant compositor |
 | [Library and prompt generation](https://github.com/thesysdev/open-intelligent-ui/blob/03213439358bf3408ad61a46ec9e3230c5572e48/src/lib/library.ts) | The model needs component signatures and examples matching the renderer. | One Zod source generates the catalog JSON the Python checker and prompt use; a drift check guards it. | `runtime/components/layout.ts`, `assistant/ui_layout.py` |
 | [Public map routing](https://github.com/thesysdev/open-intelligent-ui/blob/03213439358bf3408ad61a46ec9e3230c5572e48/src/app/api/street-route/route.ts) | Public location enrichment has external network dependencies. | Public routes and images are fetched by the server while it checks the page statement and are stored in the program (`ui_public.py`); the browser never calls OSRM or Commons search. Business GeoMap keeps its own rules. | backend `ui_public.py`, frontend `place-map.tsx` |
 | [Harness², pinned source](https://github.com/google-research/harness2/tree/1cfe254e8d25b15f37048c3730134686abe60335) | An agent harness is an editable component tree (prompt, guardrails, tool guidance, skills, scripts, hooks) refined by propose–probe–compose with blind selection, reflection verdicts and a lesson library. | A typed, bounded harness policy per agent (standing rules, tool guidance, in-loop guards) beside skills, procedures, memory and budget. One offline cycle: baseline, two proposals (how the agent works; data knowledge), their probes, one composition and probe, then one reflected lesson. Probe tools remain read-only. | agents `harness.py`, `harness_experiments.py`; assistant `guards.py`; existing quality engine |
@@ -25,7 +25,7 @@ Harness² is an optimization reference, not a replacement for LakeSpace's runtim
 | Recovery allowance | Per-attempt time and repair handling | Absolute deadline, consumed tokens and shared repair counts survive checkpoints |
 | Harness improvement | Existing quality evaluation and release workflow | Agent harness policy and guards, offline propose–probe–compose records with baseline retention, a per-agent lesson library and existing promotion gates |
 
-## UI contract: page layouts (`nova-layout-1`)
+## UI contract: page layouts (`lakespace-layout-1`)
 
 The interactive answer is one page written in the OpenUI Lang layout
 language, inside one registry component. The earlier `nova-openui-2/3`
@@ -125,7 +125,7 @@ covers the wording.
 
 ## One Studio renderer
 
-- **Pages.** `runtime/components/layout-view.tsx` renders `nova-layout-1`
+- **Pages.** `runtime/components/layout-view.tsx` renders `lakespace-layout-1`
   blocks in Studio and Astro.
 - **Registry components.** Native `DatavizChart`, `KpiTiles`, `GeoMap` and
   the rest render from `runtime/components/registry.tsx`; a page uses the same
@@ -208,4 +208,4 @@ Proposals see a trajectory of each baseline case (actions, observations, guard d
 
 Selection requires the same case/scorer set, a complete eligible candidate, no loss of a passing assertion, and strictly more passes. Ties, invalid proposals, uncertain stages and incomplete runs retain baseline. Each candidate gets a verdict (helped, hurt, no observed effect, confounded, kept baseline). A reflection step may store one lesson (cue, lesson, evidence, confidence) in `CONFIG_AGENT_HARNESS_LESSONS` when the measured results support it; owners can retire a lesson. The recommendation is an immutable candidate version; ordinary draft/version/release approval gates still govern promotion.
 
-UI validity, evidence binding and source-validated action completion extend quality facts/scorers (`nova-agent-scorers:2`). A cancelled, interrupted or failed action cannot score as completed. The shared engine records first-useful-content latency with bounded labels. UI validation, repair and fallback use the existing bounded Studio operation metrics; existing run traces retain usage, latency and recovery outcomes. Metrics labels contain no programs, coordinates, state values or credentials.
+UI validity, evidence binding and source-validated action completion extend quality facts/scorers (`lakespace-agent-scorers:3`). A cancelled, interrupted or failed action cannot score as completed. The shared engine records first-useful-content latency with bounded labels. UI validation, repair and fallback use the existing bounded Studio operation metrics; existing run traces retain usage, latency and recovery outcomes. Metrics labels contain no programs, coordinates, state values or credentials.

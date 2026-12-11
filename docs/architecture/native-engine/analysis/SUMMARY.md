@@ -1,4 +1,4 @@
-# Summary: NOVA NATIVE ENGINE SPEC v2.0
+# Summary: NOVA NATIVE ENGINE SPEC v2.0 <!-- rebrand-r8: keep (title of the verbatim source spec) -->
 
 Analysis date: 2026-11-30, at commit `9a6c5749`. This folder is an English copy
 of the analysis prepared before [ADR-001](../ADR-001-engine-strategy.md). It is

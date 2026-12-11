@@ -2,28 +2,30 @@
 
 ## Remaining work on main
 
-At `958cef96`, after #578, the guard found zero violations of completed phases. Its informational scan found 12,304 lines containing either old name after allowlisted paths and tokens were removed. The product spelling occurred 13,120 times on 11,301 lines, and the persona spelling occurred 1,146 times on 1,031 lines. Separately, 58 tracked paths contained the old product spelling and 41 contained the old persona spelling.
+Phases R0 to R7 have landed. The final guard (R8) is active and blocking: `.github/scripts/rebrand_guard.py` counts every old-name line outside the allowlist, per area, and each count may only go down until it reaches zero. Phase R8 is done when every area is at zero; R9 follows it.
 
-Run `python3 scripts/rebrand/inventory.py` from the repository root to reproduce the following review queues. The six area columns and Total count case-insensitive occurrences of the old product spelling in file contents. Persona counts the old assistant spelling across those areas. A line with two matches contributes twice. Path names are counted separately above. The area totals reconcile to the guard input even when a line mentions both names.
+On 11 December 2026 the guard counted, on `main` with the docs pass of that day: backend 542, docker 19, docs 622, engine 3, frontend 12, other 43 and 10 tracked paths. What is left, by owner:
 
-| Review phase | backend | docs | frontend | engine | docker | other | Total | Persona |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| R1a | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
-| R2a | 0 | 0 | 0 | 650 | 0 | 0 | 650 | 0 |
-| R3a | 1034 | 21 | 0 | 0 | 0 | 3 | 1058 | 0 |
-| R3e | 1 | 0 | 0 | 0 | 11 | 1 | 13 | 0 |
-| R3f | 3614 | 0 | 0 | 0 | 0 | 0 | 3614 | 0 |
-| R4 | 406 | 0 | 0 | 0 | 0 | 0 | 406 | 554 |
-| R5d | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |
-| R5e | 0 | 0 | 0 | 5 | 670 | 81 | 756 | 0 |
-| R6 | 0 | 0 | 1154 | 0 | 0 | 0 | 1154 | 590 |
-| R6g | 0 | 452 | 0 | 0 | 0 | 202 | 654 | 0 |
-| R7 | 2689 | 1724 | 0 | 270 | 53 | 49 | 4785 | 0 |
-| R8 | 0 | 0 | 0 | 0 | 24 | 1 | 25 | 0 |
-| R9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
-| **All** | **7749** | **2197** | **1154** | **925** | **758** | **337** | **13120** | **1146** |
+| Work | Where | Owner and state |
+| --- | --- | --- |
+| R8f2, R8e part 2 and the StarRocks-era names | backend, docker, engine, the backend's tests, root files | #768. After it the backend, docker and engine counts are 0. |
+| Docs that #768 also edits | about 690 lines, mostly `docs/architecture/production-refactor/` (inventory, ownership CSVs, reviews) and StarRocks-era guides | A docs pass after #768 merges. Most are records: rename what describes current behaviour, keep the rest with a reason (allowlist or `rebrand-r8: keep`). |
+| Frontend | 12 lines: an HTML attribute that only contains the letters, and test expectations of StarRocks-era names | #768 (the token for the attribute) and its follow-up for the test. |
+| The design package | `docs/design/lakespace/AGENTS.md`, `RULES.md` and `source/**`, about 22 lines | Copies of the FigCraft design folder (`source/handoff.py` writes them). The owner decides whether to change the copies, the source, or both, so the next handoff does not bring the names back. |
+| Persona spelling | none left outside the allowlist | Done in R4. |
 
-The script assigns explicit names such as metadata roles, service users, grammar contexts and the compatibility shim first. It assigns other occurrences to the owner of the containing file. For example, the backend queue includes fixtures, references to other domains and strings read from disk. Before editing an ambiguous match, check its producer, readers and stored representation. The counts measure review work. An applied migration, a physical volume or a stable identifier can require preservation. The R8 row includes HTML attributes and callback names that happen to contain the same letters.
+Run `python3 .github/scripts/rebrand_guard.py` from the repository root for the current counts. `scripts/rebrand/inventory.py` still sorts every occurrence, allowlisted ones included, into the original review queues.
+
+## R9: repository rename
+
+The owner renames the repository on GitHub after R8. What it touches:
+
+- **Links.** About 40 links to the repository URL stay in dated docs, reports and research. GitHub redirects them, as long as no new repository takes the old name. The allowlist entry for the URL is removed in R9; rewrite current docs to the new URL then, and leave dated records as they are.
+- **Clones and remotes.** Each clone points its remotes at the new URL (`git remote set-url`). GitHub also redirects fetch and push, so nothing breaks on the day. Existing worktrees keep their paths.
+- **CI.** No workflow reads the repository name, and no image is published under it, so CI needs no change.
+- **Images and packages.** Compose images, services and the Python and Rust packages are already named `lakespace`. The dev Compose project is named `docker` and production `lakespace`, so renaming the checkout folder changes no volume name.
+- **Deploy.** The production template does not name the repository; its containers install under `/opt/lakespace`.
+- **Tools outside the repository.** The design handoff scripts default to a local checkout path that ends in the old name (`LAKESPACE_REPO` overrides it). Connected apps and agent projects that store the repository URL need the new one.
 
 ## Ownership and dependencies
 
@@ -40,6 +42,6 @@ The script assigns explicit names such as metadata roles, service users, grammar
 | R6e–R6g | Engineering docs prose landed in #537 and #545. Review residual engineering guides, paths and repository skills separately from frontend content. |
 | R7 | Physical PostgreSQL schemas, roles, RLS settings, Polaris identities, bucket contents and retirement of legacy databases belong to the W5 window. Verify object checksums, grants and restore drills there. |
 | R8 | Switch the guard to blocking after R1–R6. Review incidental word matches and retained identifiers before activation. |
-| R9 | Owner schedules the repository rename after R8. Existing worktrees retain their paths. |
+| R9 | Owner schedules the repository rename after R8. Existing worktrees retain their paths. See R9 above. |
 
 The roadmap originally measured `51d55624`. Later decisions in the landed PRs govern volume preservation, dashboard identities and the one-release compatibility paths. The [guard phase registry](../../.github/rebrand-guard/phases.toml) records enforceable patterns. Open phase entries remain inactive until their implementation and validation land.

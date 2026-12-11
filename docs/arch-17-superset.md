@@ -11,7 +11,7 @@ surface at `/bi` and in Studio's Dataviz tab. Superset ran as separate
 containers (web, Celery worker, Celery beat, a one-shot bootstrap and its own
 PostgreSQL metadata database), reached LakeSpace through the MySQL proxy under the
 signed-in user's identity, and exported statsd metrics to a Grafana dashboard.
-Its image, configuration and `nova_superset` package lived in the top-level
+Its image, configuration and `nova_superset` package lived in the top-level <!-- rebrand-r8: keep (the removed Superset package, history) -->
 `superset/` directory.
 
 ## What replaced it

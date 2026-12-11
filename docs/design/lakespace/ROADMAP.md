@@ -1,6 +1,6 @@
 # Roadmap rebrand dan redesign LakeSpace
 
-Rebrand Nova → LakeSpace, Nova Studio → LakeStudio, dan Neva → Astro, plus
+Rebrand Nova → LakeSpace, Nova Studio → LakeStudio, dan Neva → Astro, plus <!-- rebrand-r8: keep (names the rebrand) -->
 penerapan desain LakeSpace (FigCraft, 398 frame) di seluruh frontend. Branch
 kerjanya `feat/lakespace-redesign`.
 
@@ -62,13 +62,13 @@ owner yang tercatat.
 - [x] Sidebar dengan 7 seksi, rail ikon dan flyout
 - [x] Top bar dengan breadcrumb, pencarian, role switcher, dan Ask Astro
 - [x] Satu content surface; breadcrumb per halaman (`usePageBreadcrumb`)
-- [x] Logo, wordmark, favicon, dan touch icon LakeSpace; aset phoenix Nova dihapus
+- [x] Logo, wordmark, favicon, dan touch icon LakeSpace; aset phoenix Nova dihapus <!-- rebrand-r8: keep (names the removed asset) -->
 - [x] Teks UI, `index.html`, dan `/docs` di-rebrand (sekitar 42 halaman docs)
 - [x] Navigasi `/docs` mengikuti sidebar baru
 - [x] Commit `d1eab368`, push ke `origin/feat/lakespace-redesign` (`9dc2c487`)
-- [ ] Tombol notifikasi (G5): butuh keputusan produk dan API
-- [ ] Persona assistant dan teks yang dibaca model diganti ke Astro (D3): butuh perubahan kontrak backend `ui_components.json` dan eval trajectory
-- [ ] Pesan backend yang masih menyebut "Nova" (sekitar 15 kutipan di docs)
+- [x] Tombol notifikasi (G5): lonceng di top bar dan header ponsel (`notifications-bell.tsx`), API `/api/v1/notifications` (migrasi 0086, 0088, 0092). Dicek 2026-12-11
+- [x] Persona assistant dan teks yang dibaca model diganti ke Astro (D3): selesai di rebrand R4; prompt backend memakai "You are Astro". Dicek 2026-12-11
+- [x] Pesan backend tidak lagi memakai nama lama produk (rebrand R8b, #761). Sisa nama lama di docs dilacak oleh guard rebrand R8. Dicek 2026-12-11
 
 ## Fase 4 — Halaman (tahap 5)
 
@@ -193,8 +193,8 @@ owner; gate frontend dan backend hijau di CI; harness sudah dihapus.
   - penyimpanan artifact
   - Pinned/Activity di Home
 - [ ] **Label tombol primary di dark mode.** Sekarang putih (4.98:1); warna desain hanya 3.56:1 dan gagal AA.
-- [ ] **Tombol notifikasi (G5).** Belum ada API notifikasi.
-- [ ] **Persona Astro (D3).** Teks yang dibaca model masih "Nova" supaya cocok dengan kontrak backend.
+- [x] **Tombol notifikasi (G5).** Selesai: API notifikasi dan lonceng di top bar (dicek 2026-12-11).
+- [x] **Persona Astro (D3).** Selesai di rebrand R4: teks yang dibaca model memakai Astro (dicek 2026-12-11).
 - [x] **Tinggi MetricCard.** Diputuskan 2026-12-06: ikuti frame halaman (280×108), lihat `audit/components.md` Round 14 (sebelumnya 108 di frame vs 111 + border dari isi frame itu sendiri).
 - [ ] **Generator desain `s3.mjs`.** Menggambar radius 16, sedangkan RULES §6 menyebut 12/14. Build mengikuti RULES; file desain perlu dibuat ulang.
 

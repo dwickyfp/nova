@@ -1,6 +1,6 @@
 # LakeSpace design: the complete in-repo package
 
-LakeSpace is the target design system for the Nova frontend. [DESIGN.md](../../../DESIGN.md) section 0 explains what is binding now and how cutover works.
+LakeSpace is the target design system for the LakeSpace frontend. [DESIGN.md](../../../DESIGN.md) section 0 explains what is binding now and how cutover works.
 
 This folder holds every FigCraft asset of the design. An agent needs nothing outside the repository. **Start with [AGENTS.md](AGENTS.md)**: it gives the order of authority, the rules that are never broken and the steps for building one screen.
 

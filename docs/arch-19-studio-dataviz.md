@@ -6,7 +6,7 @@
 > everything below that describes Superset, `/bi/`, Superset roles, the
 > Superset bridge or its deployment is the record of the earlier design, not
 > current behavior. Requirement IDs (`UX-`, `ART-`, `AI-`, `OPS-`) come from the
-> product package *NOVA STUDIO — Agent + Dataviz, v1.0 (2026-11-08)*.
+> product package *NOVA STUDIO — Agent + Dataviz, v1.0 (2026-11-08)*. <!-- rebrand-r8: keep (title of the product package) -->
 
 ## Current state
 
@@ -94,7 +94,7 @@ Verified in code on 2026-11-08 at `7261701`:
 | `dashboard_build` | Uses `context.last_result` SQL for every chart | GAP-P1-06: charts name the result they draw |
 | Durable producer record | `CONFIG_ASSISTANT_MESSAGES.steps` keeps each tool step (`tool_call_id`, `evidence_id`, `preview` = executed SQL) and each table/chart/ui block with its `tool_call_id` or `provenance.tool_calls` | The basis of a verifiable `preview_ref` |
 | Ontology on results | `semantic_query` builds `business_context` (release, concepts, bindings) but it lived only in the in-memory evidence tracker | Persisted on the tool step so publications and Dataviz answers can carry it |
-| Superset worker | `nova-superset-worker` stopped since 2026-11-07 13:19Z while `superset-beat` kept enqueuing: **1 323 queued `reports.scheduler` ticks** in shared Redis db 6, none with `expires` | OPS finding, see [Lean deployment](#lean-deployment) |
+| Superset worker | `nova-superset-worker` stopped since 2026-11-07 13:19Z while `superset-beat` kept enqueuing: **1 323 queued `reports.scheduler` ticks** in shared Redis db 6, none with `expires` | OPS finding, see [Lean deployment](#lean-deployment) | <!-- rebrand-r8: keep (historical Superset finding) -->
 
 ## Historical decisions (Superset design)
 
@@ -212,7 +212,7 @@ and it can never trigger a mutation.
 **No agent to choose (decided 2026-11-08).** The Dataviz panel does not ask
 the user to pick an agent: a result can come from any agent, and the panel's
 job is Superset. It runs LakeSpace's platform assistant
-`nova-dataviz-assistant` (`backend/app/modules/agents/dataviz_assistant.py`),
+`lakespace-dataviz-assistant` (`backend/app/modules/agents/dataviz_assistant.py`),
 assembled per turn like the skill author and run by the same
 `AssistantLoop`. It has no agent grant to verify; it is admitted only on
 conversation routes and its threads are the caller's own. Its Semantic Views
@@ -314,11 +314,11 @@ belongs to the active LakeSpace role of the session that created it, and everyon
 working under that role sees it in Dataviz.
 
 - Superset's own `DASHBOARD_RBAC` carries it. Each LakeSpace mirror user holds its
-  Superset role (NovaViewer, NovaAuthor or NovaAdmin) plus a permission-less
-  role `Nova role <ROLE>` for its active LakeSpace role; switching the active role
+  Superset role (NovaViewer, NovaAuthor or NovaAdmin) plus a permission-less <!-- rebrand-r8: keep (historical Superset design) -->
+  role `Nova role <ROLE>` for its active LakeSpace role; switching the active role <!-- rebrand-r8: keep (historical Superset design) -->
   swaps that role on the next request.
-- `nova_superset.role_scope` attaches each newly created dashboard (LakeSpace
-  pipeline, Superset UI, copy) to its creator's `Nova role <ROLE>` and
+- `nova_superset.role_scope` attaches each newly created dashboard (LakeSpace <!-- rebrand-r8: keep (historical Superset design) -->
+  pipeline, Superset UI, copy) to its creator's `Nova role <ROLE>` and <!-- rebrand-r8: keep (historical Superset design) -->
   publishes it, so the role's members can open it at once. Its owners see it
   whatever their active role; only owners edit it. LakeSpace's BI admin role is not
   Superset's `Admin`, so it does not see other roles' dashboards either
@@ -365,13 +365,13 @@ assistant's header (61px, the bar's height) then read as one top bar.
   and its verified native filters. It does not know the chart a user has
   selected or cross-filters (P1).
 - **Dataset reuse.** A result from the Agent tab is published on its own
-  `nova_pub_*` dataset. It does not reuse the Semantic View's synced dataset
+  `nova_pub_*` dataset. It does not reuse the Semantic View's synced dataset <!-- rebrand-r8: keep (historical Superset design) -->
   (P1). Results from the Dataviz assistant do use the dashboard's dataset.
 - **Chart data latency.** Chart data takes about 1 s even when cached: every
   request through LakeSpace's proxy runs SQLAlchemy's dialect probes (F4 in the
   lean deployment notes). Documented, not changed.
 - **Role-scoped dashboards (D8).** Dashboards made before D8 have no role.
-  LakeSpace's BI admin role does not see other roles' dashboards. NovaViewer
+  LakeSpace's BI admin role does not see other roles' dashboards. NovaViewer <!-- rebrand-r8: keep (historical Superset design) -->
   inherits Superset `Gamma`, which can create dashboards; that predates this
   work.
 - **Tables.** Studio result tables show raw numbers for every agent, not only

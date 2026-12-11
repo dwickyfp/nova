@@ -244,7 +244,7 @@ export function SQLEditor({ value, onChange, onRun, database, schema }: SQLEdito
     });
     
     // Custom theme for @stage highlighting
-    monaco.editor.defineTheme("nova-dark", {
+    monaco.editor.defineTheme("lakespace-dark", {
       base: "vs-dark",
       rules: [
         { token: "stage-reference", foreground: "F5A21E", fontStyle: "bold" }
@@ -256,7 +256,7 @@ export function SQLEditor({ value, onChange, onRun, database, schema }: SQLEdito
     <Editor
       height="300px"
       language="sql"
-      theme="nova-dark"
+      theme="lakespace-dark"
       value={value}
       onChange={onChange}
       onMount={handleMount}

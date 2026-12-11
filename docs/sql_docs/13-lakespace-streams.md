@@ -267,7 +267,7 @@ Each source keeps its change journal and lineage in two tables beside it,
 historical row image of the source, so only the writer may use them:
 
 * Before the first journal is created, LakeSpace creates the Ranger policy
-  `nova-managed/stream-journals`. It denies **every access type** of the
+  `nova-managed/stream-journals`. It denies **every access type** of the <!-- rebrand-r8: keep (StarRocks-era Ranger policy, history) -->
   StarRocks Ranger service definition (read from Ranger, not a fixed list) on
   `__nova_stream_*` in every database to the `public` group, with exceptions
   for the writer role and `ACCOUNTADMIN`. A wildcard grant such as `sales.*`
