@@ -198,54 +198,6 @@ input:-webkit-autofill:active {
   }
 }
 
-/* Main sidebar group. Opening and closing ease the height and opacity over
-   180 ms instead of snapping; the chevron turns over the same time. Radix
-   keeps the closing content mounted until this animation ends. */
-.lakespace-nav-group {
-  overflow: hidden;
-}
-.lakespace-nav-group[data-state="open"] {
-  animation: lakespace-nav-group-open 180ms ease-out;
-}
-.lakespace-nav-group[data-state="closed"] {
-  animation: lakespace-nav-group-close 180ms ease-out;
-}
-.lakespace-nav-group-chevron {
-  transition: rotate 180ms ease-out;
-}
-
-@keyframes lakespace-nav-group-open {
-  from {
-    height: 0;
-    opacity: 0;
-  }
-  to {
-    height: var(--radix-collapsible-content-height);
-    opacity: 1;
-  }
-}
-
-@keyframes lakespace-nav-group-close {
-  from {
-    height: var(--radix-collapsible-content-height);
-    opacity: 1;
-  }
-  to {
-    height: 0;
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lakespace-nav-group[data-state="open"],
-  .lakespace-nav-group[data-state="closed"] {
-    animation: none;
-  }
-  .lakespace-nav-group-chevron {
-    transition: none;
-  }
-}
-
 /* Studio run rail. Each step hangs off the rail on an elbow; the elbow draws
    itself and the rail grows to the next row as steps arrive, so a live run
    reads as work accumulating rather than lines swapping. The elbow into a live
