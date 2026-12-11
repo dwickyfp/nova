@@ -87,7 +87,7 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
         <div className={cn('relative w-full sm:w-[220px]', !searching && !search && '@max-md/home:hidden')}>
           <Search aria-hidden className='pointer-events-none absolute top-1/2 left-2 size-[13px] -translate-y-1/2 text-muted-foreground' />
           <Input aria-label='Search dashboards' autoFocus={searching} placeholder='Search dashboards' value={search} onChange={event => setSearch(event.target.value)}
-            className='h-[26px] pl-[27px]' />
+            className='h-[26px] rounded-(--radius-nav) border-shell pl-[27px]' />
         </div>
         <Segmented label='Show' value={scope} onChange={setScope}
           className='@max-md/home:h-10 @max-md/home:w-full @max-md/home:rounded-[10px] @max-md/home:*:h-9 @max-md/home:*:flex-1 @max-md/home:*:justify-center @max-md/home:*:rounded-lg @max-md/home:*:type-body'

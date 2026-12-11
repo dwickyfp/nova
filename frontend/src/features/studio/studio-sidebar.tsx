@@ -217,11 +217,14 @@ export function StudioSidebar({
         type="button"
         onClick={onNewChat}
         className={cn(
-          "flex h-[30px] w-full shrink-0 items-center gap-2 rounded-md border border-shell bg-surface px-2 text-start shadow-(--shadow-surface) transition-colors hover:bg-subtle",
+          // 26 high like the nav rows under it (owner feedback; the frame
+          // draws 30). The 1 px border plus 7 px padding puts the icon and
+          // label on the same columns as the rows below.
+          "flex h-[26px] w-full shrink-0 items-center gap-2 rounded-(--radius-nav) border border-shell bg-surface px-[7px] text-start shadow-(--shadow-surface) transition-colors hover:bg-subtle",
           focusRing,
         )}
       >
-        <SquarePen aria-hidden="true" className="size-3.5 shrink-0 text-ink-secondary" />
+        <SquarePen aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate type-body-medium text-foreground">New chat</span>
         <kbd aria-hidden="true" className="inline-flex h-4 shrink-0 items-center rounded-[5px] bg-muted px-[5px] font-sans type-caption text-muted-foreground">
           {NEW_CHAT_KEYS}
@@ -268,7 +271,7 @@ export function StudioSidebar({
             </p>
           ) : threads.length === 0 && !threadsError && !hasMoreThreads ? (
             <p className="px-2 py-1 type-caption text-muted-foreground">
-              No conversations yet. Ask something and it will appear here.
+              No chats yet
             </p>
           ) : (
             <ul className="flex flex-col gap-px">
@@ -378,6 +381,7 @@ function ThreadRow({
               }
             }}
             aria-label="Conversation title"
+            className="h-[26px]"
           />
         </form>
       </li>

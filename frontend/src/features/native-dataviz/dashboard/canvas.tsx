@@ -1479,6 +1479,13 @@ function CanvasBody(props: CanvasProps) {
     props.onContextMenu(id, { x: rect.left + 8, y: rect.top + 8 })
   }
 
+  const empty = !elements.length && !spacers.length
+    ? <div className={cn('flex flex-col items-center gap-1 text-center', phone ? 'm-1.5 rounded-lg border border-dashed px-6 py-12' : 'pointer-events-none absolute inset-0 justify-center px-6')}>
+      <p className='type-title-section text-foreground'>This page is empty</p>
+      <p className='max-w-sm type-caption text-muted-foreground'>{props.editing ? 'Add a chart, KPI or text from the toolbar, or ask Astro to build one for you.' : 'Nothing has been added to this page yet.'}</p>
+    </div>
+    : null
+
   return <DragContext.Provider value={drag}><ShapeLiveContext.Provider value={shapeLive}><FrameContext.Provider value={frame}>
     <div ref={scroller} data-canvas-scroll='' className={cn('min-h-0 flex-1 bg-muted', phone && !reflow ? 'p-0' : 'p-4', (scrolls || phone) && !props.zoom ? 'overflow-y-auto' : 'overflow-auto')}
       onClick={() => {
@@ -1488,10 +1495,7 @@ function CanvasBody(props: CanvasProps) {
       {props.editing && phone && <p role='status' className='m-1.5 rounded-md border border-dashed p-2 type-caption text-muted-foreground'>
         Widen the window to move or resize items. A phone shows this page as one column, in reading order.
       </p>}
-      {!elements.length && !spacers.length && <div className='m-1.5 flex flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-12 text-center'>
-        <p className='type-body-medium text-foreground'>This page is empty</p>
-        <p className='max-w-sm type-body text-muted-foreground'>{props.editing ? 'Add a chart, KPI or text from the toolbar, or ask Astro to build one for you.' : 'Nothing has been added to this page yet.'}</p>
-      </div>}
+      {phone && empty}
       {phone
         ? <div ref={host} role='group' aria-label={`${page.title} canvas`} data-mode={props.editing ? 'edit' : 'view'} data-layout={reflow ? 'columns' : 'phone'}
           style={{ ...themeVars(theme), ...(theme?.page ? { background: theme.page } : {}) }}
@@ -1533,6 +1537,8 @@ function CanvasBody(props: CanvasProps) {
           {drawTool && <DrawPreview kind={drawTool.kind} box={drawn} scale={scale} />}
           {dropBox && <div aria-hidden data-testid='drop-preview' className='lakespace-dataviz-drop'
             style={{ left: dropBox.x * scale, top: dropBox.y * scale, width: dropBox.w * scale, height: dropBox.h * scale }} />}
+          {/* An empty page says so on the page itself, not in a second box stacked above it. */}
+          {!phone && empty}
           {props.collaborators?.length ? <PresenceCursors others={props.collaborators} pageId={page.page_id} scale={scale} /> : null}
           {props.astro && (!props.astro.activity.page_id || props.astro.activity.page_id === page.page_id)
             ? <AstroPointer activity={props.astro.activity} short={props.astro.short} host={host} /> : null}

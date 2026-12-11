@@ -133,7 +133,8 @@ export function StudioAccountMenu({
           </DropdownMenuLabel>
 
           <DropdownMenuSub onOpenChange={(open) => { if (!open) setRoleSearch(""); }}>
-            <DropdownMenuSubTrigger className="h-8" title={activeRole}>
+            {/* 28 like Appearance, Memory and Sign out under it (the frame draws 32). */}
+            <DropdownMenuSubTrigger className="h-7" title={activeRole}>
               <UserCog />
               <span className="min-w-0 flex-1">Role</span>
               <span className="max-w-28 truncate type-caption-medium text-ink-secondary">{activeRole}</span>

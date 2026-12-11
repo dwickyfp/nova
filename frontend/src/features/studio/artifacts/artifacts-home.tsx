@@ -5,9 +5,10 @@
  */
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Ellipsis, Lock, Plus, Search, Sparkle, Trash2, Users } from "lucide-react";
+import { ChevronDown, Ellipsis, LibraryBig, Lock, Plus, Search, Sparkle, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -294,8 +295,9 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
           ]}
         />
         <span className="flex-1" />
-        <label className="flex h-[26px] w-[200px] items-center gap-1.5 rounded-lg border border-input bg-surface ps-2 pe-1 max-sm:w-full">
-          <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        {/* SPEC "Search field": 26 high, radius 7, a 13 px icon, the shortcut on a muted key. */}
+        <label className="flex h-[26px] w-[200px] items-center gap-1.5 rounded-(--radius-nav) border border-shell bg-surface ps-2 pe-[5px] transition-[border-color,box-shadow] focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/18 max-sm:w-full">
+          <Search aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
           <input
             value={text}
             onChange={(event) => setText(event.target.value)}
@@ -303,7 +305,7 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
             aria-label="Search artifacts"
             className="min-w-0 flex-1 bg-transparent type-body outline-none placeholder:text-muted-foreground"
           />
-          <kbd className="rounded-sm border border-border px-1 type-caption text-muted-foreground">⌘K</kbd>
+          <kbd className="inline-flex h-4 shrink-0 items-center rounded-(--radius-small) bg-muted px-[5px] font-sans type-caption text-muted-foreground">⌘K</kbd>
         </label>
         <Segmented
           label="Whose artifacts"
@@ -338,12 +340,13 @@ export function ArtifactsHome({ onOpen }: { onOpen: (artifactId: string) => void
           </Button>
         </div>
       ) : shown.length === 0 ? (
-        <div className={cn("flex flex-col items-start gap-1 rounded-xl border border-dashed border-border p-6")}>
-          <span className="type-body-medium">{all.length ? "No artifacts match" : "No artifacts yet"}</span>
-          <span className="type-caption text-muted-foreground">
-            {all.length ? "Try another type or search." : "Ask Astro for a sheet, doc or slides in a chat, or start one with New artifact."}
-          </span>
-        </div>
+        // SPEC "Empty state", the same one Dashboards and My files use: no box around it.
+        <EmptyState
+          icon={all.length ? Search : LibraryBig}
+          title={all.length ? "No artifacts match" : "No artifacts yet"}
+          description={all.length ? "Try another type or search." : "Ask Astro for a sheet, doc or slides in a chat, or start one with New artifact."}
+          className="py-16"
+        />
       ) : (
         phone ? (
           <div className="flex flex-col gap-3" role="list" aria-label="Artifacts">

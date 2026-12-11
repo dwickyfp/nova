@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellRing, Calendar, ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { intelligenceApi, type News } from "@/features/intelligence/lifecycle-api";
 import { calendarDay } from "./format";
@@ -59,6 +60,9 @@ export function NewsTopControls({
     select: (page) => page.items.filter((item) => !CLOSED.has(item.status)).length,
   });
   const go = (next: string) => onEdition(newest && next >= newest ? undefined : next);
+  // News switched off for this account: the page says so, and editions,
+  // refresh and alerts have nothing to act on.
+  if (paper.error instanceof ApiError && paper.error.status === 403) return null;
   const label = !edition ? "Today" : calendarDay(edition).toLocaleDateString("en", { day: "numeric", month: "short" });
   return (
     <div data-slot="news-top-controls" className="flex shrink-0 items-center gap-1.5">

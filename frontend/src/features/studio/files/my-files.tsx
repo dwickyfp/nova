@@ -49,6 +49,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -1035,7 +1036,8 @@ export function StudioMyFiles() {
             <p className="type-caption text-muted-foreground">CSV, XLSX, PDF, DOCX or images · drop them here or upload</p>
             <div className="flex gap-2">
               <UploadButton variant="secondary" onFiles={onFiles} disabled={actions.upload.isPending} />
-              <Button type="button" size="sm" onClick={actions.startChat}>
+              {/* Upload in the header is the page's one primary button (RULES §4). */}
+              <Button type="button" size="sm" variant="secondary" onClick={actions.startChat}>
                 <SquarePen aria-hidden="true" />
                 Start a chat
               </Button>
@@ -1119,8 +1121,8 @@ export function StudioMyFiles() {
             </div>
             ) : (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <label className="flex h-[26px] w-[220px] items-center gap-1.5 rounded-lg border border-input bg-surface ps-2 pe-1">
-                <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <label className="flex h-[26px] w-[220px] items-center gap-1.5 rounded-(--radius-nav) border border-shell bg-surface ps-2 pe-[5px] transition-[border-color,box-shadow] focus-within:border-lake focus-within:ring-[3px] focus-within:ring-lake/18">
+                <Search aria-hidden="true" className="size-[13px] shrink-0 text-muted-foreground" />
                 <input
                   value={text}
                   onChange={(event) => {
@@ -1177,10 +1179,7 @@ export function StudioMyFiles() {
               </Button>
             </div>
           ) : shown.length === 0 ? (
-            <div className="flex flex-col items-start gap-1 rounded-xl border border-dashed border-input p-6">
-              <span className="type-body-medium">No files match</span>
-              <span className="type-caption text-muted-foreground">Try another type or search.</span>
-            </div>
+            <EmptyState icon={Search} title="No files match" description="Try another type or search." className="py-16" />
           ) : phone ? (
             <PhoneFileList files={visible} onPreview={setPreviewId} actions={actions} onDelete={setDeleting} setRenaming={setRenaming} />
           ) : grid ? (
