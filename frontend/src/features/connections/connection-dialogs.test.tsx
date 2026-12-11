@@ -75,13 +75,13 @@ describe('AddConnectionDialog', () => {
     await page.getByLabelText('Database', { exact: true }).fill('ANALYTICS')
     await page.getByLabelText('Warehouse', { exact: true }).fill('WH')
     await page.getByLabelText('Role (optional)').fill('READER')
-    await page.getByLabelText('User', { exact: true }).fill('NOVA_SVC')
+    await page.getByLabelText('User', { exact: true }).fill('LAKESPACE_SVC')
     await page.getByLabelText('Programmatic access token').fill('pat')
     await page.getByRole('button', { name: 'Add connection' }).click()
     expect(createConnection).toHaveBeenCalledWith(expect.objectContaining({
       connector_type: 'snowflake',
       endpoint: 'ORG-ACCT/ANALYTICS?warehouse=WH&role=READER',
-      credentials: { username: 'NOVA_SVC', password: 'pat' },
+      credentials: { username: 'LAKESPACE_SVC', password: 'pat' },
     }))
   })
 

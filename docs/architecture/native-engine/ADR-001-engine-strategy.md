@@ -51,7 +51,7 @@ The owner decided on 2026-11-30:
 | Q2 | Strategy | **Option C now, plus a time-boxed option B research track.** StarRocks stays the only product engine. Research runs outside the product path and ends in a go/no-go decision. |
 | — | First step | **Start the first safe step now** (Phase C1, S1 to S5), with each pull request merged once ready. |
 | Q10 | Team for R1/R2 | **A separate coding agent with weekly owner review.** R1/R2 are not part of Phase C1. |
-| Q12 | Language scope of "full Rust" | **The engine and the SQL layer are Rust. The app and AI layer (API, Studio, Neva, Dataviz backend) stays Python.** |
+| Q12 | Language scope of "full Rust" | **The engine and the SQL layer are Rust. The app and AI layer (API, Studio, Astro, Dataviz backend) stays Python.** |
 | Q13 | Owner of the SQL language in the end state | **A Rust SQL frontend inside the engine replaces the Python `sql_frontend`.** The end state has one parser, not two. Until that replacement is approved and cut over, `backend/app/sql_frontend/` stays the only owner of SQL syntax, binding and policy. |
 | Q4 | Public SQL dialect | **LakeSpace builds its own SQL dialect, modelled on Snowflake SQL** (clean, consistent, easy to understand). StarRocks compatibility is not the target, and SQL saved in the old syntax needs no migration path (consequence 7). This decides the direction only: the syntax and semantics come from a separate dialect research proposal and need their own approval. |
 | Q14 | Iceberg table format | **LakeSpace uses the latest Iceberg table format, version 3** (deletion vectors, row lineage, the v3 types). This applies to every Iceberg table LakeSpace manages, on any engine. |

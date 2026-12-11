@@ -220,7 +220,7 @@ MCP tool is `read_only` when its server declares `readOnlyHint: true` and not
 `destructiveHint: true`; every other MCP tool, every action and
 `schedule_automation` is refused there.
 
-Neva keeps the gate: an action that changes something waits for **Allow
+Astro keeps the gate: an action that changes something waits for **Allow
 once** or **Deny** (`approval` with the redacted `action`, classification,
 active role and `reason`). There is no conversation-wide grant and no editing
 of a waiting call. The agent `policy` field accepts only `auto_read_only`; a
@@ -570,7 +570,7 @@ definition.
 Successful validated semantic execution can derive an `InvestigationSeed` for
 the existing comparison, News, and Investigation owners. Execution first persists
 a concrete timezone-aware time context; SQL and provenance use those same bounds.
-Direct, Neva, evaluations, and scheduled turns receive an explicit timezone
+Direct, Astro, evaluations, and scheduled turns receive an explicit timezone
 from the existing `configured_timezone()` owner of `LAKESPACE_TIMEZONE`. An explicit
 object timezone wins. Persisted execution contexts retain their original timezone
 and clock during retries; configuration changes do not reinterpret historical

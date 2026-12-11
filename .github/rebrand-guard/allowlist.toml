@@ -104,8 +104,8 @@ removed_in = "never"
 
 [[tokens]]
 pattern = '\bX-Nova-Internal-Token\b'
-reason = "The StarRocks ML UDF sends this header to the ML endpoint; it retires with the UDF."
-removed_in = "W5"
+reason = "Historical specs and reports name the header the removed StarRocks ML UDF sent; the app reads X-LakeSpace-Internal-Token since W5 R19 B2."
+removed_in = "never"
 
 [[tokens]]
 pattern = '\bNova (scheduled run|content SHA-256)\b'

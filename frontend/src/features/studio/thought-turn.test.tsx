@@ -7,7 +7,7 @@ import { REVEAL_STEP_EVENT } from "./rail-model";
 
 describe("SQL disclosure", () => {
   const preview =
-    "select `visit_route_features`.`track_date` as `route_day`, count(distinct `visit_route_features`.`feature_id`) as `map_features` from `NOVA_FIELD_SALES`.`visit_route_features` where `label` = 'Depo' order by `route_day` asc";
+    "select `visit_route_features`.`track_date` as `route_day`, count(distinct `visit_route_features`.`feature_id`) as `map_features` from `FIELD_SALES`.`visit_route_features` where `label` = 'Depo' order by `route_day` asc";
 
   it("formats and highlights the statement for reading", async () => {
     const { container } = await render(<SqlDisclosure preview={preview} />);

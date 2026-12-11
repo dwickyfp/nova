@@ -2,11 +2,11 @@
   "counts": {
     "backend": 0,
     "docker": 0,
-    "docs": 692,
+    "docs": 630,
     "engine": 0,
-    "frontend": 17,
+    "frontend": 1,
     "other": 10,
-    "paths": 4
+    "paths": 2
   },
   "blocking": true
 }

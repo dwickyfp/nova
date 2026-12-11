@@ -42,7 +42,6 @@ async def test_astro_loads_stream_playbook_without_mutation(monkeypatch, prompt,
     from unittest.mock import AsyncMock
 
     mutation = AsyncMock(side_effect=AssertionError("Unexpected SQL or metadata access"))
-    monkeypatch.setattr("app.core.database.db.execute_system", mutation)
     monkeypatch.setattr("app.modules.query.service.query_service.execute", mutation)
     registry = build_registry()
     skill = skill_library.get("lakespace-streams")

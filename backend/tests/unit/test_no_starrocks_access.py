@@ -16,8 +16,8 @@ code) and refuses:
 * a ``STARROCKS_*`` setting: a settings field, an attribute read, or an
   environment variable name;
 * ``current_engine().admin(purpose)`` for any purpose but
-  ``engine_lifecycle``, which the LakeSpace engine serves from the gateway;
-  every other purpose still opens the StarRocks system pool;
+  ``engine_lifecycle``, the only administration the LakeSpace engine serves
+  (from the gateway);
 * the StarRocks system pool (``system_conn``, ``open_root_connection``).
 
 The engine's ``Cargo.lock`` may hold no MySQL client crate.
@@ -27,11 +27,8 @@ before it connects, and their tests. ``MYSQL_PROXY_CLIENTS`` is permanent too
 (owner decision, 10 December 2026): test files that are MySQL clients of
 LakeSpace's own MySQL listener, which the product keeps. Each may import a MySQL
 driver and nothing else the rule refuses, names the listener, and names no
-StarRocks setting, frontend service or frontend port. ``TRANSITIONAL`` lists what still
-breaks the rule while W5 R19 (B2) moves each area to a gateway
-service-principal session or PostgreSQL, with the lane that removes it. It
-only shrinks: a file that no longer breaks the rule must leave the list, and
-after B2 it is empty.
+StarRocks setting, frontend service or frontend port. W5 R19 (B2) emptied
+the transitional list it once had; nothing else is excepted.
 """
 
 from __future__ import annotations
@@ -70,37 +67,6 @@ LISTENER = re.compile(r"\bPROXY_PORT\b|\bMySQLProxyServer\b")
 STARROCKS_ENDPOINT = re.compile(
     r"STARROCKS_|starrocks-fe|FE_MYSQL_PORT|\b(?:9030|29030|8030|28030|9020)\b", re.IGNORECASE
 )
-
-#: Still on StarRocks until its lane moves it (W5 R19, B2). A: monitoring,
-#: functions, streams, routine load and intelligence; B: Explorer, catalog,
-#: task orchestration and the system pool itself; C: users, sign-in and the
-#: MySQL proxy. Remove an entry in the change that ends its use.
-TRANSITIONAL = {
-    "app/core/config.py": "B",
-    "app/core/database.py": "B",
-    "app/modules/assistant/measurements.py": "B",
-    "app/modules/pipes/runner.py": "B",
-    "app/modules/query/service.py": "B",
-    "app/modules/stages/access.py": "B",
-    "app/modules/viz/dataset_service.py": "B",
-    "app/sql_frontend/engine/admin.py": "B",
-    "app/sql_frontend/engine/lakespace.py": "B",
-    "app/sql_frontend/engine/port.py": "B",
-    "app/worker/__main__.py": "B",
-    "tests/unit/query_autopilot/test_policy_revision.py": "B",
-    "tests/unit/test_database_cancellation.py": "B",
-    "tests/unit/test_database_measurements.py": "B",
-    "tests/unit/test_database_system_pool.py": "B",
-    "tests/unit/test_database_timezone.py": "B",
-    "tests/unit/test_engine_port.py": "B",
-    "tests/unit/test_native_viz_held_session.py": "B",
-    "tests/unit/test_lakespace_pipes.py": "B",
-    "tests/unit/test_objects_browse_tree.py": "B",
-    "tests/unit/test_task_worker_impersonation.py": "B",
-    "tests/unit/test_tasks_rbac_connection.py": "B",
-    "tests/unit/test_worker_roles.py": "B",
-}
-
 
 def _is_driver(module: str) -> bool:
     root = module.split(".")[0]
@@ -183,7 +149,7 @@ def test_no_backend_code_reaches_starrocks_outside_the_catalog_connector():
     new = {
         path: sorted(hits)
         for path, hits in found.items()
-        if path not in CONNECTOR and path not in TRANSITIONAL
+        if path not in CONNECTOR
         and not (path in MYSQL_PROXY_CLIENTS and hits == {"MySQL driver import"})
     }
     assert not new, f"StarRocks access outside the external catalog connector: {new}"
@@ -196,12 +162,6 @@ def test_mysql_proxy_clients_reach_only_the_lakespace_listener():
         assert LISTENER.search(source), f"{path} does not name LakeSpace's MySQL listener"
         endpoint = STARROCKS_ENDPOINT.search(source)
         assert endpoint is None, f"{path} names a StarRocks endpoint: {endpoint.group(0)!r}"
-
-
-def test_the_transitional_list_only_shrinks():
-    found = _scan()
-    done = sorted(path for path in TRANSITIONAL if path not in found)
-    assert not done, f"These no longer reach StarRocks; remove them from TRANSITIONAL: {done}"
 
 
 def test_the_engine_links_no_mysql_client():

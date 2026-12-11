@@ -117,7 +117,7 @@ These are hard rules from `AGENTS.md`; the tests in `backend/tests/unit/` enforc
 | `'K'` | An injected access-key value (redacted to `'***'` in output). |
 | `'S'` | An injected secret-key value (redacted to `'***'` in output). |
 | `'***'` | What a redacted credential value looks like in `executed_sql` and audit rows. |
-| `bucket`, `nova-stages` | A bucket name; never a credential. |
+| `bucket`, `lakespace-stages` | A bucket name; never a credential. |
 | `db/schema/stage1` | A `base_prefix`; never a credential. |
 
 ---
@@ -150,6 +150,6 @@ Set A ⊎ Set B = 8 files, 331 tests. `09-guardrails-invariants.md` also reports
 
 ## LakeSpace Streams
 
-[13 — LakeSpace Streams](13-nova-streams.md) documents table change tracking:
+[13 — LakeSpace Streams](13-lakespace-streams.md) documents table change tracking:
 `CREATE/DROP/SHOW/DESCRIBE STREAM`, Standard and append-only Streams, reading
 and consuming them, `SYSTEM$STREAM_HAS_DATA`, supported sources and their limits.

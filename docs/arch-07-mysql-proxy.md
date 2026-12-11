@@ -1,7 +1,7 @@
 # Architecture 07: MySQL Protocol Proxy
 
 > LakeSpace exposes a MySQL protocol endpoint so clients can connect directly (like Snowflake).
-> Any MySQL client (CLI, JDBC, Python, dbt) can connect to `www.nova.io:4406` and use @stage syntax transparently.
+> Any MySQL client (CLI, JDBC, Python, dbt) can connect to `lakespace.example.com:4406` and use @stage syntax transparently.
 
 ---
 
@@ -11,7 +11,7 @@ Snowflake exposes `account.snowflakecomputing.com:443` — clients connect with 
 
 ```
 Client (any MySQL client)
-    → connects to www.nova.io:4406
+    → connects to lakespace.example.com:4406
     → LakeSpace Proxy authenticates against StarRocks
     → SQL is rewritten (@stage → FILES() + creds)
     → Forwarded to StarRocks (port 9030)
@@ -28,10 +28,10 @@ Client (any MySQL client)
 ```
 ┌─ Client ──────────────────────────────────────────────────┐
 │                                                            │
-│  mysql -h www.nova.io -P 4406 -u analyst -p               │
-│  pymysql.connect(host="www.nova.io", port=4406, ...)      │
-│  jdbc:mysql://www.nova.io:4406/DATALAKE                   │
-│  dbt: host: www.nova.io, port: 4406                       │
+│  mysql -h lakespace.example.com -P 4406 -u analyst -p     │
+│  pymysql.connect(host="lakespace.example.com", port=4406) │
+│  jdbc:mysql://lakespace.example.com:4406/DATALAKE         │
+│  dbt: host: lakespace.example.com, port: 4406             │
 │                                                            │
 └──────────────────────────┬─────────────────────────────────┘
                            │ MySQL protocol (port 4406)
@@ -66,7 +66,7 @@ Client (any MySQL client)
 ### MySQL CLI
 
 ```bash
-$ mysql -h www.nova.io -P 4406 -u analyst -p
+$ mysql -h lakespace.example.com -P 4406 -u analyst -p
 
 MySQL> USE DATALAKE.bronze;
 MySQL> SELECT * FROM @stage1.data.csv LIMIT 10;
@@ -89,7 +89,7 @@ MySQL> SELECT COUNT(*) FROM orders;
 import pymysql
 
 conn = pymysql.connect(
-    host="www.nova.io",
+    host="lakespace.example.com",
     port=4406,
     user="analyst",
     password="***",
@@ -112,7 +112,7 @@ with conn.cursor() as cur:
 ```python
 from sqlalchemy import create_engine
 
-engine = create_engine("mysql+pymysql://analyst:***@www.nova.io:4406/DATALAKE")
+engine = create_engine("mysql+pymysql://analyst:***@lakespace.example.com:4406/DATALAKE")
 
 import pandas as pd
 df = pd.read_sql("SELECT * FROM @stage1.data.csv", engine)
@@ -121,7 +121,7 @@ df = pd.read_sql("SELECT * FROM @stage1.data.csv", engine)
 ### JDBC (DataGrip, DBeaver, Tableau)
 
 ```
-JDBC URL:  jdbc:mysql://www.nova.io:4406/DATALAKE
+JDBC URL:  jdbc:mysql://lakespace.example.com:4406/DATALAKE
 Username:  analyst
 Password:  ***
 
@@ -138,7 +138,7 @@ my_project:
   outputs:
     dev:
       type: mysql
-      host: www.nova.io
+      host: lakespace.example.com
       port: 4406
       username: analyst
       password: "{{ env_var('LAKESPACE_PASSWORD') }}"
@@ -170,7 +170,7 @@ from app.core.config import settings
 from app.sql_dialect.pipeline import SQLPipeline
 
 
-class NovaMySQLProxy:
+class MySQLProxyServer:
     """MySQL protocol proxy with @stage SQL rewrite."""
     
     def __init__(self):
@@ -403,7 +403,7 @@ async def lifespan(app):
     
     # Start MySQL proxy in background
     if settings.proxy_enabled:
-        proxy = NovaMySQLProxy()
+        proxy = MySQLProxyServer()
         proxy_task = asyncio.create_task(proxy.start())
     
     yield
@@ -475,7 +475,7 @@ def _audit(self, user, original_sql, rewritten_sql, status, duration_ms, error=N
 
 ```yaml
 services:
-  nova-web:
+  lakespace-web:
     build: ./backend
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     ports:
@@ -515,9 +515,9 @@ services:
 # Web UI
 server {
     listen 443 ssl;
-    server_name www.nova.io;
+    server_name lakespace.example.com;
     location / {
-        proxy_pass http://nova-web:8000;
+        proxy_pass http://lakespace-web:8000;
     }
 }
 
@@ -539,7 +539,7 @@ stream {
 
 | Client | Works | Notes |
 |--------|-------|-------|
-| mysql CLI | ✅ | `mysql -h www.nova.io -P 4406 -u analyst -p` |
+| mysql CLI | ✅ | `mysql -h lakespace.example.com -P 4406 -u analyst -p` |
 | pymysql | ✅ | Standard Python MySQL driver |
 | mysql-connector-python | ✅ | Oracle's Python driver |
 | SQLAlchemy | ✅ | `mysql+pymysql://...` |
@@ -570,7 +570,7 @@ stream {
 ## Summary
 
 ```
-www.nova.io:4406  →  LakeSpace MySQL Proxy  →  StarRocks :9030
+lakespace.example.com:4406  →  LakeSpace MySQL Proxy  →  StarRocks :9030
                       ├── Auth (StarRocks native)
                       ├── SQL rewrite (@stage → FILES())
                       ├── Audit logging

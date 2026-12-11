@@ -122,8 +122,10 @@ def load_phases(text: str) -> tuple[Phase, ...]:
     seen = set()
     for entry in data.get("phases", []):
         pid = str(entry.get("id", "")).strip()
-        if not re.fullmatch(r"R[0-9]+[a-z]?|W[0-9]+", pid) or pid in seen:
-            raise ValueError(f"phase id {pid!r} must be a unique R<n>, R<n><part> or W<n>")
+        if not re.fullmatch(r"R[0-9]+(?:[a-z][0-9]?)?|W[0-9]+", pid) or pid in seen:
+            raise ValueError(
+                f"phase id {pid!r} must be a unique R<n>, R<n><part>, R<n><part><step> or W<n>"
+            )
         seen.add(pid)
         if not isinstance(entry.get("done"), bool):
             raise ValueError(f"phase {pid} needs done = true or false")

@@ -61,7 +61,7 @@ storage:
       region: us-east-1
       path_style: false
       ssl: true
-      secret_ref: arn:aws:secretsmanager:us-east-1:123456789012:secret:nova/s3-prod
+      secret_ref: arn:aws:secretsmanager:us-east-1:123456789012:secret:lakespace/s3-prod
       # access_key / secret_key are intentionally omitted — the reference is
       # the only credential source for this connection.
 ```
@@ -115,7 +115,7 @@ storage:
     production:
       type: minio
       endpoint: http://minio:9000
-      bucket: nova-stages
+      bucket: lakespace-stages
       access_key: ${MINIO_ACCESS_KEY}
       secret_key: ${MINIO_SECRET_KEY}
       region: ""
@@ -125,7 +125,7 @@ storage:
     backup:
       type: azure_blob
       endpoint: mystorageaccount
-      bucket: nova-backup
+      bucket: lakespace-backup
       access_key: ${AZURE_STORAGE_KEY}
       secret_key: ""
       region: ""
@@ -133,7 +133,7 @@ storage:
     archive:
       type: s3
       endpoint: ""
-      bucket: nova-archive-us-east-1
+      bucket: lakespace-archive-us-east-1
       access_key: ${AWS_ACCESS_KEY_ID}
       secret_key: ${AWS_SECRET_ACCESS_KEY}
       region: us-east-1

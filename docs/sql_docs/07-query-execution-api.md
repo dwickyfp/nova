@@ -21,7 +21,7 @@ Router mounting (`main.py:124`):
 /api/v1/query/*      → query_router
 /api/v1/ml/*         → ml_router
 /api/v1/ai/*         → ai_router + llm_fn_router
-/api/v1/internal/ml/*→ ml_internal_router   (loopback/trusted-proxy + shared secret)
+/api/v1/internal/ml/*→ ml_engine_api_router (loopback/trusted-proxy + shared secret)
 ```
 
 ---

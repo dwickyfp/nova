@@ -43,7 +43,7 @@ function useDependents(target: TableActionTarget | null) {
     queryFn: async (): Promise<Dependent[]> => {
       if (!target) return []
       const securable = await resolveSecurable(target.catalog, target.database, target.table)
-      const lineage = await getLineage(securable.id).catch(() => null)
+      const lineage = await getLineage(securable.id, target.catalog, target.database, target.table).catch(() => null)
       const used = securable.used_by.map((item) => ({
         key: `${item.owner_type}:${item.owner_id}`,
         label: item.label,

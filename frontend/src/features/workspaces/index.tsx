@@ -115,7 +115,7 @@ import { progressLine, runningProgress, statisticTiles, type ActiveStatement } f
 import { QueryProfileDialog } from "./query-profile-dialog";
 import { useColumnFormats } from "./column-format";
 import { isEditableName, isNotebookName, nextNotebookName } from "./notebook/names";
-import { NOVA_TABLE_MIME } from "./notebook/helpers";
+import { LAKESPACE_TABLE_MIME } from "./notebook/helpers";
 import { NotebookEditor } from "./notebook/notebook-editor";
 import { DatabaseSchemaSelector } from "./database-schema-selector";
 import { EditorContextMenu } from "./editor-context-menu";
@@ -5394,7 +5394,7 @@ function ObjectGroup({
               // A notebook turns this into a preview query; nothing is copied.
               event.dataTransfer.effectAllowed = "copy";
               event.dataTransfer.setData(
-                NOVA_TABLE_MIME,
+                LAKESPACE_TABLE_MIME,
                 JSON.stringify({ database, schema, name: item.name }),
               );
               event.dataTransfer.setData(
@@ -6417,7 +6417,7 @@ function MonacoSqlEditor({
     // "Ask Astro" (frame 02w) in the editor's right-click menu, in the navigation
     // group so it sits above the native clipboard entries.
     editor.addAction({
-      id: "attach-to-nova",
+      id: "attach-to-lakespace",
       label: "Ask Astro",
       contextMenuGroupId: "navigation",
       contextMenuOrder: 1,

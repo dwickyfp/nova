@@ -388,10 +388,8 @@ def test_a_lakespace_session_is_an_engine_session(session) -> None:
 class StandInEngine(lakespace.LakeSpaceEngine):
     """The LakeSpace engine on the stand-in, which accepts one fixed assertion."""
 
-    def __init__(self, server, client, system=None) -> None:
+    def __init__(self, server, client) -> None:
         super().__init__(client, AssertionKey("k1", Ed25519PrivateKey.generate()))
-        if system is not None:
-            self._system_admin = system.admin  # type: ignore[method-assign]
         self.server = server
         self.identities: list = []
 
@@ -519,12 +517,9 @@ async def test_the_binder_refuses_a_gateway_kind_it_does_not_know(server, client
 
 
 def test_engine_surface_outside_user_data(server, client) -> None:
-    from unittest.mock import MagicMock
-
-    system = MagicMock()
-    engine = StandInEngine(server, client, system)
-    assert engine.admin("system_metadata") is system.admin.return_value
-    system.admin.assert_called_once_with("system_metadata")
+    engine = StandInEngine(server, client)
+    with pytest.raises(ValueError, match="Unknown engine administration purpose"):
+        engine.admin("system_metadata")
     with pytest.raises(StarRocksError):
         engine.adopt_authenticated("alice", None, None)  # type: ignore[arg-type]
 

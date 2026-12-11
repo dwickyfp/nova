@@ -20,7 +20,6 @@ from typing import Any
 
 import pytest
 
-from app.core import database as core_database
 from app.modules.task_orchestration.native import (
     NativeConfig,
     NativeRun,
@@ -740,30 +739,6 @@ class TestLostTraceSettledByHeartbeat:
         assert scan_report.abandoned_task_runs == []
         assert native_report.advanced == []
         assert native_report.lost_traces == []
-        assert repo.task_runs["n1"]["state"] == "running"
-        assert audit == []
-
-
-class TestConnectionAcquireTolerance:
-    """NOVA-44: acquiring a connection must not raise out of the reconciler."""
-
-
-    async def test_reconcile_native_degrades_without_raising(self, audit, monkeypatch):
-
-        monkeypatch.setattr(
-            core_database.db,
-            "system_conn",
-            lambda: (_ for _ in ()).throw(RuntimeError("can't connect")),
-        )
-
-        repo = FakeRepository()
-        task_id = repo.add_task("A")
-        repo.add_node_run("n1", task_id)
-
-        report = await Reconciler(repo).reconcile_native()
-
-        assert report.advanced == []
-        assert report.lost_traces == []
         assert repo.task_runs["n1"]["state"] == "running"
         assert audit == []
 

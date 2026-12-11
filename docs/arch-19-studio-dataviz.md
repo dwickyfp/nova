@@ -14,7 +14,7 @@ Studio has two top-level tabs. **Agent** is the existing native chat: one
 selected agent per turn, the shared bounded `AssistantLoop`, native charts,
 maps, tables and Intelligent UI. **Dataviz** opens native dashboards: governed
 datasets, charts and dashboards stored as native LakeSpace documents and rendered
-by `frontend/src/features/native-dataviz/`, with the Dataviz assistant (Neva)
+by `frontend/src/features/native-dataviz/`, with the Dataviz assistant (Astro)
 on the right. Native Dataviz is the only dashboard engine. Every chart query
 runs as the viewer with exactly one active role through LakeSpace's SQL path, so
 Ranger filters, masks and audit apply. LakeSpace owns identity, the active role,

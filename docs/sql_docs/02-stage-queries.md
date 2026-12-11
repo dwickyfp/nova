@@ -96,7 +96,7 @@ A syntax error does not raise from `parse_sql`: it is recorded in `ParsedSQL.err
    ```
 
    With `base_prefix='datalake/bronze/stage1'` and `@stage1.folder.file.parquet`:
-   `s3://nova-stages/datalake/bronze/stage1/folder/file.parquet`.
+   `s3://lakespace-stages/datalake/bronze/stage1/folder/file.parquet`.
 
 3. Determine the format:
    - `format_overrides[stage]` if supplied;

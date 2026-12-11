@@ -63,7 +63,7 @@ queries as your active role and switches role only when you approve it.
 - **Dataviz.** Charts and dashboards whose queries run as the viewer and
   their active role ([architecture](docs/arch-19-studio-dataviz.md)).
 - **Notebooks and ML.** Notebook code runs in OpenSandbox, apart from the
-  API ([architecture](docs/arch-20-nova-notebook.md)). ML covers
+  API ([architecture](docs/arch-20-lakespace-notebook.md)). ML covers
   classification, regression, forecasting, anomaly detection and clustering,
   with versioned models.
 
@@ -204,7 +204,7 @@ cargo test --workspace --locked
 | SQL dialect | [ADR-002](docs/architecture/native-engine/ADR-002-lakespace-sql-dialect.md), [grammar](docs/architecture/native-engine/grammar/README.md) |
 | Governance | [Policy store](docs/architecture/native-engine/POLICY_STORE.md), [user store](docs/architecture/native-engine/USER_STORE.md), [identity assertion](docs/architecture/native-engine/IDENTITY_ASSERTION.md) |
 | Cutover | [W5 cutover plan](docs/architecture/native-engine/W5_CUTOVER_PLAN.md), [table migration](docs/architecture/native-engine/TABLE_MIGRATION.md), [hybrid backend roadmap](docs/roadmap/BACKEND_RUST.md) |
-| LakeStudio and AI | [Governed Studio](docs/arch-15-governed-studio.md), [Business ontology](docs/arch-18-business-ontology.md), [Dataviz](docs/arch-19-studio-dataviz.md), [Notebooks](docs/arch-20-nova-notebook.md) |
+| LakeStudio and AI | [Governed Studio](docs/arch-15-governed-studio.md), [Business ontology](docs/arch-18-business-ontology.md), [Dataviz](docs/arch-19-studio-dataviz.md), [Notebooks](docs/arch-20-lakespace-notebook.md) |
 | Operations | [HOW_TO_RUN.md](HOW_TO_RUN.md), [production Compose](deploy/production/README.md) |
 | Design | [DESIGN.md](DESIGN.md) |
 

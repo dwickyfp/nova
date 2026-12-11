@@ -266,7 +266,7 @@ masks.
   engine cannot write through a JDBC catalog (StarRocks 4.1.4 refuses INSERT,
   UPDATE and DELETE), and SQL keeps the catalog read-only. A LakeSpace Notebook can
   write with `con.write(...)` and `con.merge_into(...)`, which LakeSpace carries out
-  itself ([notebook architecture](arch-20-nova-notebook.md#catalogs-and-writes-lakespace)):
+  itself ([notebook architecture](arch-20-lakespace-notebook.md#catalogs-and-writes-lakespace)):
   - a security admin gives the connection a **write credential** (Catalog →
     Connections → ⋯ → Notebook writes, or
     `PUT /api/v1/catalog/connections/{name}/write-credentials`). It is stored

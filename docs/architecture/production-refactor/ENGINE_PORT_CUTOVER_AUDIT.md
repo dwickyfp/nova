@@ -21,8 +21,9 @@ Superseded by the single-engine decision: LakeSpace is the only engine, the
 StarRocks executor (`sql_frontend/engine/starrocks.py`) and its capability
 probe (`sql_frontend/capabilities/`) are deleted, and `current_engine()`
 (`sql_frontend/engine/selection.py`) always builds `LakeSpaceEngine`. Control
-metadata administration still goes through `StarRocksAdmin` until it moves to
-PostgreSQL. The bullets below record the state the audit found.
+metadata lives in PostgreSQL, and since W5 R19 B2 (10 December 2026)
+`LakeSpaceEngine.admin` serves only `engine_lifecycle`: `StarRocksAdmin` and
+the system pool are deleted. The bullets below record the state the audit found.
 
 - `current_engine()` (`sql_frontend/engine/starrocks.py`) returns one module
   constant, `StarRocksEngine()`. There is no setting; every process (API,

@@ -14,8 +14,6 @@ from functools import wraps
 from inspect import signature
 from typing import TYPE_CHECKING, Any, ParamSpec
 
-import asyncmy
-
 from app.common.audit import write_audit_log
 from app.common.metadata_audit import AuditReader, audit_filter
 from app.common.sql_cpu import run_sql_cpu
@@ -404,7 +402,7 @@ class QueryService:
         session_id: str | None = None,
         confirm_destructive: bool = False,
         file_id: str | None = None,
-        connection: asyncmy.Connection | None = None,
+        connection: Any = None,
         tenant: str = "default",
         security_context_version: int = 1,
         allow_stage_export: bool = False,
@@ -683,7 +681,7 @@ class QueryService:
         session_id: str | None = None,
         confirm_destructive: bool = False,
         file_id: str | None = None,
-        connection: asyncmy.Connection | None = None,
+        connection: Any = None,
         tenant: str = "default",
         security_context_version: int = 1,
         allow_stage_export: bool = False,

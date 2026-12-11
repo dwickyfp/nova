@@ -8,7 +8,7 @@
   reference scenario 9 is built after that. P3 is open.
 - Owner decisions: one free-form canvas engine replaces GridStack, with no
   hybrid mode or feature flag. Grid assistance is an authoring aid only. The
-  Dataviz assistant becomes Neva with per-batch approval (P3).
+  Dataviz assistant becomes Astro with per-batch approval (P3).
 - Scope: native Dataviz dashboards. Dataset and chart documents stay schema 2.
 
 ## Context
@@ -281,7 +281,7 @@ to a dashboard picture by `asset_id`, never by URL.
   with distances, align/distribute, Auto-arrange, z-order, group, lock, hide and
   keyboard shortcuts. Part 2: selection pane (layer and tab order), text, shape,
   icon and background tools, connectors. Part 3: images.
-- **P3**: Neva on canvas operations with a ghost preview, per-batch Apply and a
+- **P3**: Astro on canvas operations with a ghost preview, per-batch Apply and a
   visible cursor.
 
 ## Acceptance evidence for P0

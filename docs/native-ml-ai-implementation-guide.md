@@ -404,7 +404,7 @@ CREATE FUNCTION ml_predict_churn(features STRING)
 RETURNS STRING
 TYPE = 'Python'
 SYMBOL = 'churn_model.predict'
-FILE = 'http://minio:9000/nova-stages/models/churn_model.py.zip'
+FILE = 'http://minio:9000/lakespace-stages/models/churn_model.py.zip'
 INPUT = 'arrow'
 AS $$
 import pickle, pyarrow as pa, numpy as np

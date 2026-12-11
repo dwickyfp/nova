@@ -14,7 +14,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core import database as core_database
 from app.core.deps import get_current_user
 from app.modules.catalog import access, governance, links, metadata, securables
 from app.modules.catalog.governance import (
@@ -429,11 +428,8 @@ async def test_runtime_never_rewrites_legacy_tags(monkeypatch):
     probe = AsyncMock(return_value=False)
     metadata_db = type("Metadata", (), {"probe": probe})()
     monkeypatch.setattr(metadata_runtime, "metadata_db", lambda: metadata_db)
-    forbidden = AsyncMock(side_effect=AssertionError("runtime cannot rewrite source tags"))
-    monkeypatch.setattr(core_database.db, "execute_system", forbidden)
     await setup_state.probe_control_metadata()
     probe.assert_awaited_once()
-    forbidden.assert_not_awaited()
 
 
 @pytest.mark.parametrize(("kind", "name"), [("column", "db.table"), ("database", "a.b.c"),

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { getCookie, setCookie, removeCookie } from '@/lib/cookies'
 
-const TOKEN_KEY = 'nova_access_token'
+const TOKEN_KEY = 'lakespace_access_token'
 
 export interface AuthUser {
   username: string

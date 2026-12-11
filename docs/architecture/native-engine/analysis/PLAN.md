@@ -80,7 +80,7 @@ Option A is not committed for now. Reasons:
 3. There is no baseline. Without a StarRocks p95 for LakeSpace dashboards, a
    "within 1.5x" gate means nothing.
 4. Opportunity cost. Fifteen spec files and about 150 test IDs equal the work
-   of a full database team. Product features (Studio, Dataviz, Neva) would
+   of a full database team. Product features (Studio, Dataviz, Astro) would
    stall.
 5. Time-boxed B research (at most 12 weeks) answers the spec's core
    questions, G2 and the BI baseline, at small cost. Its results can open the

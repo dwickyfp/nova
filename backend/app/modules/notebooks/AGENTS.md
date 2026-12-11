@@ -1,7 +1,7 @@
 # Notebooks Agent Guide
 
 Inherit the [root](../../../../AGENTS.md) and [backend](../../../AGENTS.md)
-contracts. Architecture: [arch-20](../../../../docs/arch-20-nova-notebook.md).
+contracts. Architecture: [arch-20](../../../../docs/arch-20-lakespace-notebook.md).
 Also read the [Workspace guide](../workspaces/AGENTS.md) for file changes,
 [runtime guide](../../worker/AGENTS.md) for controller/process changes and
 [metadata guide](../../../metadata_migrations/AGENTS.md) for PG ports.

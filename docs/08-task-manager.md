@@ -245,7 +245,7 @@ owns, so an unknown task and someone else's answer the same way.
 ### Stream-triggered tasks
 
 A task with a stream `WHEN` and no `SCHEDULE` runs when its
-[Streams](sql_docs/13-nova-streams.md) have data (`schedule_kind = 'stream'`):
+[Streams](sql_docs/13-lakespace-streams.md) have data (`schedule_kind = 'stream'`):
 
 ```sql
 CREATE TASK analytics.etl.orders_cdc

@@ -416,7 +416,7 @@ export function AddConnectionDialog({
                 id='connection-secret-ref'
                 value={secretRef}
                 onChange={(e) => setSecretRef(e.target.value)}
-                placeholder={`aws://nova/sales-${type}`}
+                placeholder={`aws://lakespace/sales-${type}`}
                 autoComplete='off'
               />
               <p className='type-caption text-muted-foreground'>

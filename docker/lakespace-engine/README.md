@@ -1,10 +1,10 @@
 # LakeSpace engine Compose profile (`lakespace-engine`)
 
-Status: **pre-cutover.** This profile runs the Rust engine next to the
-default stack. StarRocks and Ranger stay in the Compose file and stay the
-default engine; nothing here changes what the app uses unless a deployment
-points it at the gateway. Switching the production default is the W5 cutover
-decision ([ADR-003](../../docs/architecture/native-engine/ADR-003-access-protocol-platform.md)).
+Status: **the only engine.** This profile runs the Rust engine, which serves
+all user data since the W5 cutover
+([ADR-003](../../docs/architecture/native-engine/ADR-003-access-protocol-platform.md));
+StarRocks and Ranger were removed from the Compose file (owner decision,
+7 December 2026).
 Which app paths serve the LakeSpace engine is tracked in the
 [Engine Port cutover audit](../../docs/architecture/production-refactor/ENGINE_PORT_CUTOVER_AUDIT.md).
 

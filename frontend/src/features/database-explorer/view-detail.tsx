@@ -62,7 +62,7 @@ export function ViewDetail({
   const qualified = `${detail.database}.${detail.name}`
   const native = Boolean(node.native)
   const securable = useSecurable(catalog, detail.database, detail.name)
-  const lineage = useLineage(securable.data?.id)
+  const lineage = useLineage(securable.data?.id, catalog, detail.database, detail.name)
   const usage = useTableUsage(detail.database, detail.name, native)
   const ddl = definitionOf(detail)
   const upstream = (lineage.data?.upstream ?? []).filter((item) => item.status === 'live')

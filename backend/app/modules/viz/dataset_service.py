@@ -13,7 +13,6 @@ from hashlib import sha256
 from typing import Any, Literal
 from uuid import UUID, uuid5
 
-import asyncmy.errors
 from fastapi import HTTPException
 
 from app.common.sql_cpu import run_sql_cpu
@@ -157,11 +156,6 @@ async def held_engine_session(user: Mapping[str, Any]) -> AsyncIterator[None]:
         connection = await opened.__aenter__()
     except EngineIdentityRefused:
         raise SessionExpiredError() from None
-    except asyncmy.errors.OperationalError as error:
-        code = error.args[0] if error.args and isinstance(error.args[0], int) else None
-        if code == 1045:  # The password changed since sign-in: the session is over.
-            raise SessionExpiredError() from None
-        raise StarRocksError(f"Connection error: {code}") from None
     except OSError:
         raise StarRocksError("Connection error: unreachable") from None
     try:

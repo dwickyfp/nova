@@ -859,33 +859,27 @@ GATEWAY_READY_INTERVAL_SECONDS = 1.0
 
 
 class LakeSpaceLifecycleAdmin:
-    """``engine_lifecycle`` on LakeSpace: the gateway, and no StarRocks.
-
-    What aligned the StarRocks frontend is asked of the gateway, failing
-    closed. StarRocks is not needed to start or to be ready:
+    """``engine_lifecycle`` on LakeSpace, answered by the gateway alone, failing closed.
 
     * ``start`` waits a bounded time for the gateway to serve and to accept
       the configured time zone, else raises ``GatewayNotReady`` and the
-      process does not start. It opens no StarRocks pool; that pool opens on
-      first use (``StarRocksConnectionFactory.system_conn``);
+      process does not start;
     * ``apply_global_time_zone`` checks the configured zone with the gateway
-      (each session takes it when it opens) instead of setting the
-      frontend's global ``time_zone``;
+      (each session takes it when it opens);
     * ``execute`` answers only the readiness probe's ``SELECT 1``, from the
       gateway, so readiness fails while it does not serve. Any other
       statement is refused: lifecycle administration runs nothing else.
-    * ``stop`` closes the StarRocks pool if a surface opened it.
+    * ``stop`` has nothing to close: the process holds no administrative pool.
     """
 
-    __slots__ = ("_client", "_system")
+    __slots__ = ("_client",)
 
-    def __init__(self, system: EngineAdmin, client: GatewayClient) -> None:
-        self._system = system
+    def __init__(self, client: GatewayClient) -> None:
         self._client = client
 
     @property
     def purpose(self) -> str:
-        return self._system.purpose
+        return "engine_lifecycle"
 
     async def _ready(self) -> str:
         from app.core.database import configured_timezone
@@ -910,9 +904,6 @@ class LakeSpaceLifecycleAdmin:
                     raise
             await asyncio.sleep(GATEWAY_READY_INTERVAL_SECONDS)
 
-    def connection(self) -> AbstractAsyncContextManager[Any]:
-        return self._system.connection()
-
     async def execute(self, sql: str, params: list | tuple | None = None) -> dict:
         if " ".join(sql.split()).upper() != READINESS_PROBE or params:
             raise StarRocksError(
@@ -920,17 +911,6 @@ class LakeSpaceLifecycleAdmin:
             )
         await self._ready()
         return {"columns": ["1"], "rows": [[1]], "row_count": 1}
-
-    async def change(
-        self, sql: str, *, action: str, object_type: str, object_name: str,
-        params: list | tuple | None = None,
-    ) -> dict:
-        return await self._system.change(
-            sql, action=action, object_type=object_type, object_name=object_name, params=params
-        )
-
-    async def open_root_connection(self, **options: Any) -> Any:
-        return await self._system.open_root_connection(**options)
 
     async def start(self) -> None:
         await self._wait_ready()
@@ -942,7 +922,7 @@ class LakeSpaceLifecycleAdmin:
         await self._ready()
 
     async def stop(self) -> None:
-        await self._system.stop()
+        return None
 
     def __repr__(self) -> str:
         return f"LakeSpaceLifecycleAdmin(purpose={self.purpose!r})"
@@ -953,11 +933,8 @@ class LakeSpaceEngine:
 
     User data runs on gateway sessions opened by identity assertion, one per
     caller identity (principal, active role, security context version and
-    LakeSpace session). LakeSpace never receives the caller's login password. LakeSpace's
-    own control metadata stays with ``system`` (the engine that owns
-    ``LAKESPACE_SYSTEM``) until its verified cutover.
-
-    ``LAKESPACE_ENGINE=lakespace`` selects it; StarRocks is the default before W5.
+    LakeSpace session). LakeSpace never receives the caller's login password.
+    LakeSpace's own control metadata lives in PostgreSQL, not in the engine.
     """
 
     name = "lakespace"
@@ -1144,17 +1121,14 @@ class LakeSpaceEngine:
         )
 
     def admin(self, purpose: str) -> EngineAdmin:
-        system = self._system_admin(purpose)
-        if purpose == "engine_lifecycle":
-            return LakeSpaceLifecycleAdmin(system, self._client)
-        return system
+        """Engine administration, which LakeSpace needs only for ``engine_lifecycle``.
 
-    @staticmethod
-    def _system_admin(purpose: str) -> EngineAdmin:
-        """Control-metadata administration, until it moves to PostgreSQL."""
-        from app.sql_frontend.engine.admin import StarRocksAdmin
-
-        return StarRocksAdmin(purpose)
+        Control metadata lives in PostgreSQL and user data goes through caller
+        or service-principal sessions, so any other purpose is refused.
+        """
+        if purpose != "engine_lifecycle":
+            raise ValueError(f"Unknown engine administration purpose: {purpose!r}")
+        return LakeSpaceLifecycleAdmin(self._client)
 
     async def capabilities(self) -> EngineCapabilities:
         from app.sql_frontend.engine.capabilities import EngineCapabilities

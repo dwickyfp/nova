@@ -26,10 +26,10 @@ const DATA: Record<string, unknown> = {
   },
   "/access-control/policies": {
     policies: [
-      { id: 1, name: "lakespace_sales_orders", policyType: 0,
+      { id: 1, name: "sales_orders", policyType: 0,
         resources: { database: { values: ["RETAIL"] }, table: { values: ["orders"] } },
         policyItems: [{ roles: ["SALES_JAKARTA"], accesses: [{ type: "select" }] }] },
-      { id: 2, name: "nova_mask_phone", policyType: 1,
+      { id: 2, name: "mask_phone", policyType: 1,
         resources: { column: { values: ["phone"] } },
         dataMaskPolicyItems: [{ roles: ["SALES_JAKARTA"] }] },
     ],
@@ -73,19 +73,19 @@ describe("Access Control", () => {
   it("lists rules by kind and opens a new rule from its card", async () => {
     const screen = await mount();
     // Rules is the first tab: each rule shows its kind as a dot and label.
-    await expect.element(screen.getByRole("button", { name: "lakespace_sales_orders" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "sales_orders" })).toBeVisible();
     await expect.element(screen.getByText("Allow", { exact: true }).first()).toBeVisible();
     await expect.element(screen.getByText("Mask", { exact: true }).first()).toBeVisible();
 
     // Selecting a rule opens its details beside the list.
-    await screen.getByRole("button", { name: "nova_mask_phone" }).click();
+    await screen.getByRole("button", { name: "mask_phone" }).click();
     await expect
-      .element(screen.getByRole("complementary", { name: "Rule nova_mask_phone" }))
+      .element(screen.getByRole("complementary", { name: "Rule mask_phone" }))
       .toBeVisible();
 
     // The kind filter narrows the list.
     await screen.getByRole("radio", { name: /Masks/ }).click();
-    await expect.element(screen.getByText("lakespace_sales_orders")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("sales_orders")).not.toBeInTheDocument();
 
     // Each kind card opens step 2 of the New rule dialog with that kind's form.
     await screen.getByRole("button", { name: /Let a role use a table/ }).click();

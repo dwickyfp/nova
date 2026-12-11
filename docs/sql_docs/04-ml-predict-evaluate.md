@@ -2,7 +2,7 @@
 
 > `ML_PREDICT` in SQL, the prediction API, batch prediction over a query, and the metrics training produces.
 
-Sources: `backend/app/modules/ml_engine/service.py`, `internal_router.py`, `router.py`, `backend/app/common/ml_intercept.py`, `docker/init-nova.sql`.
+Sources: `backend/app/modules/ml_engine/service.py`, `engine_api.py`, `router.py`, `backend/app/common/ml_intercept.py`, `docker/init-nova.sql`.
 
 ---
 
@@ -42,27 +42,29 @@ Direct connections to StarRocks do not traverse LakeSpace's interception pipelin
 The compatibility global UDF remains an instructional fallback for those
 connections.
 
-### Internal predict endpoint
+### Gateway functions endpoint
 
-StarRocks BEs can call LakeSpace over the authenticated internal channel:
+The LakeSpace gateway answers `FORECAST` and `PREDICT` by calling LakeSpace over
+the authenticated internal channel, with the caller's user, role, database and
+query ID:
 
 ```
-POST /api/v1/internal/ml/predict     (ml_engine/internal_router.py)
+POST /api/v1/internal/ml/functions/forecast   (ml_engine/engine_api.py)
+POST /api/v1/internal/ml/functions/predict
 ```
 
-It accepts a `PredictRequest` (`model_alias`, `features`) and delegates to
-`MLEngineService.predict`. It is a machine-to-machine surface for callers with
-no LakeSpace session, so it is gated by two independent checks
-(`ml_engine/internal_auth.py`):
+It is a machine-to-machine surface with no LakeSpace session, so it is gated by
+two independent checks (`ml_engine/internal_auth.py`):
 
 1. The TCP peer must be loopback (`127.0.0.0/8`, `::1`) or a proxy named in
    `LAKESPACE_INTERNAL_TRUSTED_PROXY`; anything else is rejected with `403`.
-2. The request must carry `X-Nova-Internal-Token` equal to `LAKESPACE_INTERNAL_TOKEN`;
+2. The request must carry `X-LakeSpace-Internal-Token` equal to `LAKESPACE_INTERNAL_TOKEN`;
    a missing or wrong token is rejected with `401`.
 
 If `LAKESPACE_INTERNAL_TOKEN` is unset the endpoint fails closed (`503`). The
-previously-declared unauthenticated duplicate at `/api/v1/ml/internal/predict`
-was removed (NOVA-90).
+earlier `/api/v1/internal/ml/predict`, which only the removed StarRocks UDF
+called, was deleted in W5 R19 B2; its unauthenticated duplicate at
+`/api/v1/ml/internal/predict` was removed before that (NOVA-90).
 
 
 ---
@@ -234,7 +236,7 @@ for the model.
 - SQL prediction results are deliberately capped rather than materializing
   unbounded Python row arrays.
 - A model trained on fewer than 20 rows evaluates on its training data.
-- Internal prediction requires both a trusted peer and `X-Nova-Internal-Token`.
+- Internal prediction requires both a trusted peer and `X-LakeSpace-Internal-Token`.
 - Azure/GCS storage backends are not implemented, so `@stage` in a training/prediction SQL only resolves for S3-compatible connections today.
 
 ---
