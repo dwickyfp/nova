@@ -122,3 +122,7 @@ con.sql("CALL mysql_execute('lakespace', 'CREATE TABLE lake.notebook_demo.big_or
   the table before repeating it; repeating an `INSERT` can duplicate rows.
 - Restarting the kernel clears local tables and variables. Run the import and
   `lakespace.connect()` again.
+- If the runtime cannot reach LakeSpace, a query that names `lakespace`
+  raises `LakeSpaceError` with "LakeSpace tables are not available in this
+  runtime". See
+  [When LakeSpace data is unavailable](/docs/notebooks/sql-and-python#when-lakespace-data-is-unavailable).

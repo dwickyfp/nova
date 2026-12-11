@@ -142,6 +142,49 @@ def _tls_options(credential: dict[str, Any]) -> str:
 
 #: The name LakeSpace's own tables are attached under in the kernel.
 LAKESPACE_ALIAS = "lakespace"
+LAKESPACE_ALIAS_PATTERN = f"{LAKESPACE_ALIAS}|{LEGACY_ALIAS}"
+
+
+#: What a cell that names LakeSpace's tables is told while they are not
+#: attached, instead of DuckDB's "schema does not exist" or "failed to find
+#: attached database". The runtime menu says why; the reason itself (a raw
+#: connection error) is logged for the operator, not shown in a cell.
+LAKESPACE_UNAVAILABLE = (
+    "LakeSpace tables are not available in this runtime, so names under "
+    "lakespace cannot be read. The runtime menu says why. Restart the runtime "
+    "to connect again; if LakeSpace data is still unavailable, ask an "
+    "administrator to check notebook access to LakeSpace data. Local DuckDB "
+    "SQL and Python still work."
+)
+
+
+class LakeSpaceUnavailable(RuntimeError):
+    """A cell needs LakeSpace's tables and they are not attached."""
+
+    def __init__(self) -> None:
+        super().__init__(LAKESPACE_UNAVAILABLE)
+
+
+#: ``lakespace.<schema>.<table>`` (or the earlier name), or a ``mysql_query`` /
+#: ``mysql_execute`` call on it.
+_LAKESPACE_REFERENCE = re.compile(
+    r"(?<![\w$.])\"?(?:" + LAKESPACE_ALIAS_PATTERN + r")\"?\s*\."
+    r"|mysql_(?:query|execute)\s*\(\s*'(?:" + LAKESPACE_ALIAS_PATTERN + r")'",
+    re.IGNORECASE,
+)
+
+
+def names_missing_lakespace(text: str, exc: BaseException) -> bool:
+    """Whether ``exc`` is DuckDB not finding LakeSpace's tables that ``text`` names.
+
+    Only while they are not attached: with LakeSpace attached, a missing table
+    is the user's own error and keeps DuckDB's message.
+    """
+    return (
+        not _STATE.lakespace_attached
+        and isinstance(exc, (duckdb.CatalogException, duckdb.BinderException))
+        and bool(_LAKESPACE_REFERENCE.search(text))
+    )
 
 
 def _alias(name: str) -> str:
@@ -635,9 +678,7 @@ def run_sql(payload_json: str) -> Payload:
     try:
         if engine == "lakespace":
             if not _STATE.lakespace_attached:
-                raise RuntimeError(
-                    _STATE.lakespace_error or "LakeSpace data is not available in this runtime"
-                )
+                raise LakeSpaceUnavailable
             text = source.rstrip().rstrip(";")
             if not (_READ_START.match(text) or _METADATA_START.match(text)):
                 # mysql_query returns rows; a change has to go another way.
@@ -695,6 +736,8 @@ def run_sql(payload_json: str) -> Payload:
     except refs.ReferenceError_ as exc:
         return Payload({"error": {"name": "ReferenceError", "message": str(exc)}})
     except Exception as exc:  # noqa: BLE001 - reported as the cell's error
+        if names_missing_lakespace(source, exc):
+            exc = LakeSpaceUnavailable()
         return Payload({"error": {"name": type(exc).__name__, "message": _clean_error(exc)}})
 
 

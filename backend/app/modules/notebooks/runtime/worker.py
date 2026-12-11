@@ -97,6 +97,19 @@ CATALOG_CHECK_SECONDS = 20
 #: Deadline for a trusted kernel call (begin, end, rotate) that should take moments.
 KERNEL_CALL_SECONDS = 60.0
 
+# Why a runtime cannot read LakeSpace data, as its runtime menu says it. The
+# menu adds the closing full stop.
+NOT_SET_UP = (
+    "LakeSpace data is not set up for notebooks on this deployment. "
+    "Ask an administrator to set up notebook access to LakeSpace data"
+)
+NOT_REACHABLE = (
+    "LakeSpace data is not reachable from this runtime. Restart the runtime; "
+    "if this message comes back, ask an administrator to check notebook access "
+    "to LakeSpace data"
+)
+SIGN_IN_AGAIN = "Sign in again to read LakeSpace data in this notebook"
+
 
 async def visible_catalogs(session: data_tokens.TokenSession) -> list[dict[str, str]]:
     """The catalogs the user's role sees, as ``SHOW CATALOGS`` answers it for them."""
@@ -348,13 +361,13 @@ class NotebookRuntimeWorker:
         try:
             session = await data_tokens.resolve_session(runtime.session_id)
         except data_tokens.DataTokenError as exc:
-            runtime.lakespace_error = "Sign in again to read LakeSpace data in this notebook"
+            runtime.lakespace_error = SIGN_IN_AGAIN
             logger.info("Notebook runtime %s has no usable session: %s", runtime.id, exc)
             return None
         try:
             trust = proxy_trust()
         except ProxyTrustUnavailable as exc:
-            runtime.lakespace_error = "Data cannot be reached from notebooks on this deployment"
+            runtime.lakespace_error = NOT_SET_UP
             logger.warning("Notebook runtime %s has no proxy trust: %s", runtime.id, exc)
             return None
         issued = await data_tokens.mint(
@@ -410,10 +423,16 @@ class NotebookRuntimeWorker:
         lakespace = result.get("lakespace") or {}
         runtime.lakespace_attached = bool(lakespace.get("attached"))
         if not runtime.lakespace_attached and not runtime.lakespace_error:
+            if path is not None:
+                # The kernel had a credential and could not attach: the
+                # reason (connection, TLS or proxy refusal) is the operator's.
+                logger.warning(
+                    "Notebook runtime %s could not attach LakeSpace data: %s",
+                    runtime.id,
+                    str(lakespace.get("error") or "no reason reported")[:500],
+                )
             runtime.lakespace_error = (
-                "LakeSpace data is not set up for notebooks on this deployment"
-                if not settings.NOTEBOOK_PROXY_ADDRESS
-                else "LakeSpace data is not reachable from this runtime"
+                NOT_SET_UP if not settings.NOTEBOOK_PROXY_ADDRESS else NOT_REACHABLE
             )
         if runtime.lakespace_attached:
             runtime.lakespace_error = ""
@@ -449,9 +468,14 @@ class NotebookRuntimeWorker:
             return
         result = await self.call(runtime, kernel_calls.rotate(path))
         runtime.lakespace_attached = bool(result.get("rotated"))
-        runtime.lakespace_error = (
-            "" if runtime.lakespace_attached else str(result.get("error") or "")
-        )
+        if not runtime.lakespace_attached:
+            # The kernel's reason is a raw connection error: the operator's.
+            logger.warning(
+                "Notebook runtime %s could not re-attach LakeSpace data: %s",
+                runtime.id,
+                str(result.get("error") or "no reason reported")[:500],
+            )
+        runtime.lakespace_error = "" if runtime.lakespace_attached else NOT_REACHABLE
         await state.update(
             runtime.id,
             lakespace_attached=runtime.lakespace_attached,

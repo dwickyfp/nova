@@ -133,7 +133,53 @@ def test_sql_errors_are_reported_with_their_message(shell):
 
 def test_lakespace_engine_without_lakespace_data_says_so(shell):
     out = _data(lakespace_runtime.run_sql(json.dumps({"source": "SELECT 1", "engine": "lakespace"})))
+    assert out["error"]["name"] == "LakeSpaceUnavailable"
     assert "not available" in out["error"]["message"]
+
+
+# UI QA 2026-12-11 D5: with the data link off, these cells showed DuckDB's
+# "schema lakespace.sales does not exist" and "Failed to find attached database".
+@pytest.mark.parametrize("source", [
+    "SELECT customer, amount FROM lakespace.sales.orders",
+    'SELECT * FROM "lakespace".sales.orders',
+    f"SELECT * FROM {LEGACY_ALIAS}.sales.orders",
+    "SELECT * FROM mysql_query('lakespace', 'SELECT 1 FROM lake.sales.orders')",
+    "CALL mysql_execute('lakespace', 'DELETE FROM lake.sales.orders WHERE id = 1')",
+])
+def test_lakespace_tables_without_lakespace_data_say_so_plainly(shell, source):
+    assert lakespace_runtime.kernel._STATE.lakespace_attached is False
+    out = _data(lakespace_runtime.run_sql(json.dumps({"source": source})))
+    assert out["error"] == {"name": "LakeSpaceUnavailable",
+                            "message": lakespace_runtime.kernel.LAKESPACE_UNAVAILABLE}
+
+
+def test_python_on_lakespace_tables_without_lakespace_data_says_so_plainly(shell):
+    from lakespace_runtime import kernel
+    from lakespace_runtime.lakespace import LakeSpaceError, connect
+
+    con = connect()
+    for call in (con.sql, con.execute, con.query):
+        with pytest.raises(LakeSpaceError, match="not available in this runtime"):
+            call("SELECT * FROM mysql_query('lakespace', 'SELECT 1')")
+        with pytest.raises(LakeSpaceError, match="not available in this runtime"):
+            call("SELECT * FROM lakespace.sales.orders")
+    with pytest.raises(LakeSpaceError, match="not available in this runtime"):
+        con.lakespace("SELECT 1")
+    # Everything else keeps DuckDB's own behaviour and message.
+    assert con.sql("SELECT 41 + 1").fetchall() == [(42,)]
+    assert con.execute("SELECT ?", [7]).fetchall() == [(7,)]
+    with pytest.raises(duckdb.CatalogException, match="no_such_table"):
+        con.sql("SELECT * FROM no_such_table")
+    assert kernel._STATE.lakespace_attached is False
+
+
+def test_a_missing_table_keeps_duckdbs_message_when_lakespace_is_attached(shell, monkeypatch):
+    from lakespace_runtime import kernel
+
+    monkeypatch.setattr(kernel._STATE, "lakespace_attached", True)
+    out = _data(lakespace_runtime.run_sql(json.dumps(
+        {"source": "SELECT * FROM lakespace.sales.orders"})))
+    assert out["error"]["name"] == "CatalogException"
 
 
 def test_the_notebook_database_resolves_names_after_local_tables(shell, monkeypatch):

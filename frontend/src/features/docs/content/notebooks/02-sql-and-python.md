@@ -33,9 +33,10 @@ name refers to live runtime state, so rerun the SQL cell after a restart.
 
 ## Query LakeSpace data
 
-SQL cells run in DuckDB inside the notebook. They can also read LakeSpace tables:
-your LakeSpace databases appear under the catalog name `lakespace`, so write
-`lakespace.<database>.<table>`. You see only data your active role can read.
+SQL cells run in DuckDB inside the notebook. To read LakeSpace tables from a
+SQL cell, wrap a LakeSpace query in `mysql_query('lakespace', ...)` and name
+each table in full, as `database.schema.table`. You see only data your active
+role can read.
 
 After you create the example table from
 [Query and change LakeSpace data with lakespace](/docs/notebooks/lakespace) and insert
@@ -43,12 +44,26 @@ its first two rows, this SQL cell returns `id` 1 with `amount` 100 and `id` 2
 with `amount` 200:
 
 ```sql
-SELECT * FROM lakespace.notebook_examples.orders
+SELECT * FROM mysql_query('lakespace', 'SELECT id, amount FROM lake.notebook_demo.orders ORDER BY id')
 ```
 
-The output says **Computed in DuckDB**. To run a query with LakeSpace's own SQL
-syntax, use DuckDB's `mysql_query('lakespace', ...)`, as described on that page.
-Use the SQL worksheet for database creation and administration.
+The output says **Computed in DuckDB**: the LakeSpace query runs in LakeSpace
+and DuckDB receives its rows. That page describes the rest of the
+`lakespace` connection. Use the SQL worksheet for database creation and
+administration.
+
+### When LakeSpace data is unavailable
+
+The runtime reaches LakeSpace only when an administrator has set up notebook
+access to LakeSpace data on your deployment. If the runtime cannot reach it,
+click the runtime status at the left of the toolbar: the menu says why. A cell
+that reads LakeSpace tables then fails with "LakeSpace tables are not
+available in this runtime". Local DuckDB SQL and Python still work.
+
+- Restart the runtime to connect again.
+- If the menu still says LakeSpace data is not reachable or not set up, ask
+  an administrator to check notebook access to LakeSpace data.
+- If it asks you to sign in again, sign out, sign in and restart the runtime.
 
 ## Display a chart
 
