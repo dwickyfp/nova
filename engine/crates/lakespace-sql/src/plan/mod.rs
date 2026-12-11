@@ -17,6 +17,7 @@
 
 pub mod ai_functions;
 mod asof;
+pub mod cluster;
 pub mod connections;
 mod context;
 pub mod copy;
@@ -162,6 +163,8 @@ pub struct LakeSpaceSession {
     transaction: Option<transactions::Transaction>,
     /// Reads tables at a point in their history (`AT`, `BEFORE`).
     query_history: Option<Arc<dyn travel::QueryHistory>>,
+    /// Runs eligible reads on a distributed cluster ([`cluster`]).
+    cluster: Option<Arc<dyn cluster::Cluster>>,
     /// Receives each query's plan, for its progress and statistics.
     statement_observer: Option<Arc<dyn progress::StatementObserver>>,
     /// Names (folded) of the user functions registered with
@@ -283,6 +286,7 @@ impl LakeSpaceSession {
             task_run: std::sync::Mutex::new(None),
             transaction: None,
             query_history: None,
+            cluster: None,
             statement_observer: None,
             user_functions: std::collections::BTreeSet::new(),
             ai: None,
@@ -1901,15 +1905,19 @@ impl LakeSpaceSession {
                 }
                 let plan = candidate.as_ref().map_or(plan, |q| q.plan.clone());
                 let position = stmt.position;
-                let frame = self
-                    .ctx
-                    .execute_logical_plan(plan)
-                    .await
-                    .map_err(engine_error)?;
-                let stream = self
-                    .observed_stream(frame)
-                    .await
-                    .map_err(|e| engine_error(e).at_if_unset(Some(position)))?;
+                let stream = match self.on_cluster(&plan).await {
+                    Some(stream) => stream,
+                    None => {
+                        let frame = self
+                            .ctx
+                            .execute_logical_plan(plan)
+                            .await
+                            .map_err(engine_error)?;
+                        self.observed_stream(frame)
+                            .await
+                            .map_err(|e| engine_error(e).at_if_unset(Some(position)))?
+                    }
+                };
                 let schema = stream.schema();
                 let stream: RowStream = Box::pin(
                     stream.map(move |r| r.map_err(|e| engine_error(e).at_if_unset(Some(position)))),

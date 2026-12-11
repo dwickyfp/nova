@@ -84,6 +84,11 @@ fn encode(udf: &ScalarUDF, buf: &mut Vec<u8>) -> DfResult<bool> {
     Ok(lakespace)
 }
 
+/// True when the codecs carry `udf` as a LakeSpace function.
+pub(crate) fn carries(udf: &ScalarUDF) -> bool {
+    encode(udf, &mut Vec::new()).unwrap_or(false)
+}
+
 /// Rebuilds a LakeSpace function from the definition [`encode`] wrote; `None`
 /// when `buf` was not written by LakeSpace.
 fn decode(name: &str, buf: &[u8]) -> Option<DfResult<Arc<ScalarUDF>>> {
