@@ -105,7 +105,7 @@ export function AgentResourceBindings({
           ];
           return (
             <div key={name} className="space-y-3 rounded-md border p-3">
-              <label className="flex min-h-11 items-center gap-3 break-all text-sm">
+              <label className="flex max-sm:min-h-11 items-center gap-3 break-all text-sm">
                 <Checkbox
                   checked={!!binding}
                   onCheckedChange={(checked) =>
@@ -129,7 +129,7 @@ export function AgentResourceBindings({
                         key={column}
                         className="flex flex-col gap-2 sm:flex-row sm:items-center"
                       >
-                        <label className="flex min-h-11 items-center gap-2 text-sm sm:flex-1">
+                        <label className="flex max-sm:min-h-11 items-center gap-2 text-sm sm:flex-1">
                           <Checkbox
                             checked={enabled}
                             onCheckedChange={(checked) =>
@@ -160,7 +160,7 @@ export function AgentResourceBindings({
                             >
                               <SelectTrigger
                                 aria-label={`${name} ${column} type`}
-                                className="min-h-11"
+                                className="max-sm:min-h-11"
                               >
                                 <SelectValue />
                               </SelectTrigger>
@@ -179,7 +179,7 @@ export function AgentResourceBindings({
                               >
                                 <SelectTrigger
                                   aria-label={`${name} ${column} value`}
-                                  className="min-h-11"
+                                  className="max-sm:min-h-11"
                                 >
                                   <SelectValue />
                                 </SelectTrigger>
@@ -190,7 +190,7 @@ export function AgentResourceBindings({
                               </Select>
                             ) : (
                               <Input
-                                className="min-h-11 sm:w-48"
+                                className="max-sm:min-h-11 sm:w-48"
                                 aria-label={`${name} ${column} value`}
                                 type={
                                   typeof fixed === "number" ? "number" : "text"
@@ -237,7 +237,7 @@ export function AgentResourceBindings({
         {groupNames.map((name) => (
           <label
             key={name}
-            className="flex min-h-11 items-center gap-3 break-all rounded-md border p-3 text-sm"
+            className="flex max-sm:min-h-11 items-center gap-3 break-all rounded-md border p-3 text-sm"
           >
             <Checkbox
               checked={value.feature_groups.includes(name)}

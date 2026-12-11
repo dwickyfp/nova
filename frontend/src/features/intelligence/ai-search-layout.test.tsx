@@ -25,7 +25,7 @@ describe('AI Search indexes table at tablet width', () => {
         </div>
       </QueryClientProvider>,
     )
-    const empty = page.getByText('No search indexes yet. Click New index to create one from a table.')
+    const empty = page.getByText('No indexes yet. New index builds one from a table or a stage.')
     await expect.element(empty).toBeVisible()
     const index = box('Index')
     const source = box('Source')

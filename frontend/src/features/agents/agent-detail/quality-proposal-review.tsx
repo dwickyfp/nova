@@ -36,7 +36,7 @@ export function QualityProposalReview({
           draft or Semantic proposal.
         </p>
         <Button
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={busy}
           onClick={() => onReview("accepted")}
         >
@@ -50,7 +50,7 @@ export function QualityProposalReview({
         <div className="space-y-2">
           <Label htmlFor={`${id}-patch`}>Suggested change</Label>
           <Select value={patchId} onValueChange={setPatchId} disabled={busy}>
-            <SelectTrigger id={`${id}-patch`} className="min-h-11 w-full">
+            <SelectTrigger id={`${id}-patch`} className="max-sm:min-h-11 w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -134,7 +134,7 @@ export function QualityProposalReview({
               />
               <Label
                 htmlFor={`${id}-${candidate.id}`}
-                className="min-h-11 break-words"
+                className="max-sm:min-h-11 break-words"
               >
                 <span>
                   Failed test · {candidate.scorers.map(checkLabel).join(", ")}
@@ -150,14 +150,14 @@ export function QualityProposalReview({
       <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={busy}
           onClick={() => onReview("rejected")}
         >
           Dismiss
         </Button>
         <Button
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={busy}
           onClick={() =>
             onReview(

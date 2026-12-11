@@ -317,7 +317,7 @@ export function QualityRunResults({
                   {result.trace_id && onTrace && (
                     <Button
                       variant="outline"
-                      className="min-h-11"
+                      className="max-sm:min-h-11"
                       onClick={() => onTrace(result.trace_id!)}
                     >
                       Inspect trace
@@ -328,7 +328,7 @@ export function QualityRunResults({
                     result.status !== "passed" && (
                       <Button
                         variant="outline"
-                        className="min-h-11"
+                        className="max-sm:min-h-11"
                         disabled={busy}
                         onClick={() => onRegression(result.case_id)}
                       >

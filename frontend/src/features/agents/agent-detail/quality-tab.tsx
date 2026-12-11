@@ -235,7 +235,7 @@ function QualityWorkspace({
         </p>
         <Button
           variant="outline"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           onClick={() => void cases.refetch()}
         >
           Retry Quality
@@ -259,7 +259,7 @@ function QualityWorkspace({
           </div>
           <Button
             variant="outline"
-            className="min-h-11"
+            className="max-sm:min-h-11"
             onClick={() => setEditor({})}
           >
             Add test question
@@ -330,7 +330,7 @@ function QualityWorkspace({
             >
               <SelectTrigger
                 id={`${prefix}-version`}
-                className="min-h-11 w-full"
+                className="max-sm:min-h-11 w-full"
               >
                 <SelectValue placeholder="Select a saved version" />
               </SelectTrigger>
@@ -347,7 +347,7 @@ function QualityWorkspace({
             </Select>
           </div>
           <Button
-            className="min-h-11"
+            className="max-sm:min-h-11"
             disabled={
               !activeVersion ||
               !cases.data?.items.length ||
@@ -360,7 +360,7 @@ function QualityWorkspace({
           </Button>
         </div>
         <details className="min-w-0 rounded-md border p-4">
-          <summary className="min-h-11 cursor-pointer text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          <summary className="max-sm:min-h-11 cursor-pointer text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             Publishing requirements (advanced)
           </summary>
           <fieldset
@@ -383,7 +383,7 @@ function QualityWorkspace({
               >
                 <SelectTrigger
                   id={`${prefix}-other-cases`}
-                  className="min-h-11 w-full"
+                  className="max-sm:min-h-11 w-full"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -409,7 +409,7 @@ function QualityWorkspace({
                   <Label
                     key={scorer}
                     htmlFor={`${prefix}-gate-${scorer}`}
-                    className="min-h-11 min-w-0 cursor-pointer gap-3 py-2 font-normal"
+                    className="max-sm:min-h-11 min-w-0 cursor-pointer gap-3 py-2 font-normal"
                   >
                     <Checkbox
                       id={`${prefix}-gate-${scorer}`}
@@ -456,7 +456,7 @@ function QualityWorkspace({
                 >
                   <SelectTrigger
                     id={`${prefix}-performance`}
-                    className="min-h-11 w-full"
+                    className="max-sm:min-h-11 w-full"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -485,7 +485,7 @@ function QualityWorkspace({
                     min={0}
                     max={Number.MAX_SAFE_INTEGER}
                     step="any"
-                    className="min-h-11"
+                    className="max-sm:min-h-11"
                     value={latencyLimit}
                     onChange={(event) => {
                       const { value } = event.target;
@@ -511,7 +511,7 @@ function QualityWorkspace({
                       min={0}
                       max={Number.MAX_SAFE_INTEGER}
                       step={1}
-                      className="min-h-11"
+                      className="max-sm:min-h-11"
                       value={countLimits[count] ?? ""}
                       onChange={(event) => {
                         const { value } = event.target;
@@ -602,7 +602,7 @@ function QualityWorkspace({
             <div className="space-y-2">
               <Label htmlFor={`${prefix}-run`}>Show result of</Label>
               <Select value={selectedRun} onValueChange={setSelectedRun}>
-                <SelectTrigger id={`${prefix}-run`} className="min-h-11 w-full">
+                <SelectTrigger id={`${prefix}-run`} className="max-sm:min-h-11 w-full">
                   <SelectValue placeholder="Choose a test run" />
                 </SelectTrigger>
                 <SelectContent>
@@ -627,7 +627,7 @@ function QualityWorkspace({
               >
                 <SelectTrigger
                   id={`${prefix}-baseline`}
-                  className="min-h-11 w-full"
+                  className="max-sm:min-h-11 w-full"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -698,7 +698,7 @@ function QualityWorkspace({
             {run.data.status === "failed" && (
               <Button
                 variant="outline"
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 disabled={analyze.isPending}
                 onClick={() => analyze.mutate()}
               >
@@ -769,7 +769,7 @@ function QualityMonitoringSettings({
       onToggle={(event) => setOpen(event.currentTarget.open)}
       className="space-y-3 border-t pt-4"
     >
-      <summary className="min-h-11 cursor-pointer text-sm font-medium focus-visible:outline focus-visible:outline-ring">
+      <summary className="max-sm:min-h-11 cursor-pointer text-sm font-medium focus-visible:outline focus-visible:outline-ring">
         Grade real conversations automatically (advanced)
       </summary>
       {open &&
@@ -845,7 +845,7 @@ function MonitoringForm({
         Score persisted traces under an authorized execution binding. Scoring
         does not replay tool mutations.
       </p>
-      <label className="flex min-h-11 items-center gap-2 text-sm">
+      <label className="flex max-sm:min-h-11 items-center gap-2 text-sm">
         <Checkbox
           checked={enabled}
           onCheckedChange={(value) => setEnabled(value === true)}
@@ -885,7 +885,7 @@ function MonitoringForm({
           {save.error.message}
         </p>
       )}
-      <Button className="min-h-11" disabled={save.isPending} type="submit">
+      <Button className="max-sm:min-h-11" disabled={save.isPending} type="submit">
         {save.isPending ? "Saving monitoring…" : "Save monitoring settings"}
       </Button>
     </form>
@@ -1019,7 +1019,7 @@ function ProposalList({ agentId, epoch }: { agentId: string; epoch: number }) {
                 item.application?.status !== "pending" && (
                   <Button
                     variant="outline"
-                    className="min-h-11"
+                    className="max-sm:min-h-11"
                     onClick={() => setDraftProposalId(item.id)}
                   >
                     {item.application?.version_id

@@ -161,7 +161,7 @@ export function AiSearchSection({
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <PopoverTrigger asChild>
             <Button type='button' variant='outline' aria-label='Index' aria-expanded={pickerOpen}
-              disabled={searching.isPending} className='h-7 w-40 justify-between'>
+              disabled={searching.isPending} className='w-40 justify-between font-normal'>
               {chosen === null ? 'All indexes' : selected?.name ?? 'No index'}<ChevronDown aria-hidden />
             </Button>
           </PopoverTrigger>
@@ -170,7 +170,7 @@ export function AiSearchSection({
               <CommandInput placeholder='Find an index' />
               <CommandList className="p-0">
                 <CommandEmpty>No matching indexes.</CommandEmpty>
-                <CommandGroup>
+                {indexes.length ? <><CommandGroup>
                   {indexes.map((index) => {
                     const Icon = !index.active_version ? LoaderCircle : index.source_relation.startsWith('@') ? FileText : Table2
                     return <CommandItem key={index.name} value={index.name} disabled={!index.active_version}
@@ -184,7 +184,7 @@ export function AiSearchSection({
                     </CommandItem>
                   })}
                 </CommandGroup>
-                <CommandSeparator />
+                <CommandSeparator /></> : null}
                 <CommandGroup>
                   <CommandItem disabled={!ready.length} onSelect={() => choose(null)}><Layers />Search all indexes</CommandItem>
                   <CommandItem onSelect={() => { setPickerOpen(false); onCreate() }}><Plus />New index</CommandItem>
@@ -193,7 +193,7 @@ export function AiSearchSection({
             </Command>
           </PopoverContent>
         </Popover>
-        <Button type='submit' size='sm' disabled={searching.isPending || !query.trim() || !targets.length}>
+        <Button type='submit' disabled={searching.isPending || !query.trim() || !targets.length}>
           Search
         </Button>
       </form>
@@ -259,7 +259,7 @@ export function AiSearchSection({
             ) : !indexes.length ? (
               <TableRow>
                 <TableCell colSpan={5} className='whitespace-normal text-muted-foreground'>
-                  No search indexes yet. Click New index to create one from a table.
+                  No indexes yet. New index builds one from a table or a stage.
                 </TableCell>
               </TableRow>
             ) : (

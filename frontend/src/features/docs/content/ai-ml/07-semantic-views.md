@@ -43,7 +43,7 @@ Masked columns stay masked for every role that queries the view.
 To set every field, expression and key by hand, open the builder from
 **Build one field by field** on an empty list, or go to the builder page
 directly. Its **Import a definition (advanced)** section saves an existing
-Ossie YAML or JSON definition as a draft.
+Ossie YAML or JSON definition as a draft when you click **Import as draft**.
 
 ## Import and export Ossie YAML
 

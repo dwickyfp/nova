@@ -120,7 +120,7 @@ function ActionWorkspace({
         </p>
         <Button
           variant="outline"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           onClick={() => void query.refetch()}
         >
           Reload action
@@ -231,14 +231,14 @@ function ActionWorkspace({
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 disabled={busy}
                 onClick={() => review.mutate("deny")}
               >
                 Deny action
               </Button>
               <Button
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 disabled={busy}
                 onClick={() => review.mutate("approve")}
               >
@@ -264,14 +264,14 @@ function ActionWorkspace({
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 disabled={consent.isPending}
                 onClick={() => consent.mutate("deny")}
               >
                 Deny tool consent
               </Button>
               <Button
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 disabled={consent.isPending}
                 onClick={() => consent.mutate("approve")}
               >
@@ -282,7 +282,7 @@ function ActionWorkspace({
         )}
       {canDispatch && (
         <Button
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={busy || !threadId}
           onClick={() => {
             operate.mutate("execute");
@@ -304,7 +304,7 @@ function ActionWorkspace({
         ].includes(action.status) && (
           <Button
             variant="outline"
-            className="min-h-11"
+            className="max-sm:min-h-11"
             disabled={busy || !threadId}
             onClick={() => operate.mutate("verify")}
           >
@@ -358,14 +358,14 @@ function ActionWorkspace({
               <div className="flex flex-wrap gap-2">
                 <Button
                   variant="outline"
-                  className="min-h-11"
+                  className="max-sm:min-h-11"
                   disabled={busy}
                   onClick={() => setCompensationConfirmed(false)}
                 >
                   Keep {automation ? "automation" : "monitor"} active
                 </Button>
                 <Button
-                  className="min-h-11"
+                  className="max-sm:min-h-11"
                   disabled={busy || !threadId}
                   onClick={() => {
                     operate.mutate("compensate");
@@ -378,7 +378,7 @@ function ActionWorkspace({
             ) : (
               <Button
                 variant="outline"
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 disabled={busy}
                 onClick={() => setCompensationConfirmed(true)}
               >
@@ -413,7 +413,7 @@ function ActionWorkspace({
         ].includes(action.status) && (
           <Button
             variant="outline"
-            className="min-h-11"
+            className="max-sm:min-h-11"
             disabled={review.isPending || !threadId}
             onClick={() => operate.mutate("cancel")}
           >
@@ -425,7 +425,7 @@ function ActionWorkspace({
           <p className="text-sm text-destructive">{error.message}</p>
           <Button
             variant="outline"
-            className="min-h-11"
+            className="max-sm:min-h-11"
             onClick={() => {
               operate.reset();
               review.reset();

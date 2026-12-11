@@ -41,17 +41,17 @@ export function StageSourceCard({ value, onChange, selected, onSelect }: FieldsP
       </span>
     </button></PopoverTrigger>
     <PopoverContent align="start" className="grid w-72 gap-3">
-      <div className="space-y-1"><Label htmlFor="search-source-stage">Stage</Label>
+      <div className="flex flex-col gap-1.5"><Label htmlFor="search-source-stage">Stage</Label>
         <Select value={draft.stage_id} onValueChange={stage_id => setDraft({...draft, stage_id, prefix:''})}>
           <SelectTrigger id="search-source-stage" className="w-full"><SelectValue placeholder="Choose a stage" /></SelectTrigger>
           <SelectContent>{stages.data?.stages.map(stage => <SelectItem key={stage.id} value={stage.id}>@{stage.name} · {stage.database_name}.{stage.schema_name}</SelectItem>)}</SelectContent>
         </Select>
         {stages.isError && <button type="button" onClick={() => void stages.refetch()}>Could not load stages. Retry</button>}
       </div>
-      <div className="space-y-1"><Label htmlFor="search-source-folder">Folder</Label>
+      <div className="flex flex-col gap-1.5"><Label htmlFor="search-source-folder">Folder</Label>
         <Input id="search-source-folder" value={draft.prefix} placeholder="Entire stage"
           onChange={e => setDraft({...draft, prefix:e.target.value})} /></div>
-      <div className="space-y-1"><Label htmlFor="search-execution-role">Run as role</Label>
+      <div className="flex flex-col gap-1.5"><Label htmlFor="search-execution-role">Run as role</Label>
         <Select value={draft.execution_role} onValueChange={execution_role => setDraft({...draft, execution_role})}>
           <SelectTrigger id="search-execution-role" className="w-full"><SelectValue placeholder="Choose one of your roles" /></SelectTrigger>
           <SelectContent>{user?.roles.map(role => <SelectItem key={role} value={role}>{role}</SelectItem>)}</SelectContent>
@@ -67,8 +67,8 @@ export function StageSourceCard({ value, onChange, selected, onSelect }: FieldsP
 
 export function StageIndexFields({ value, onChange }: FieldsProps) {
   return <div className="grid gap-3 sm:grid-cols-2">
-    <div className="space-y-1"><Label htmlFor="search-file-types">File types</Label>
-      <Popover><PopoverTrigger asChild><Button id="search-file-types" variant="outline" className="h-7 w-full justify-between">
+    <div className="flex flex-col gap-1.5"><Label htmlFor="search-file-types">File types</Label>
+      <Popover><PopoverTrigger asChild><Button id="search-file-types" variant="outline" className="h-7 w-full justify-between font-normal">
         {formats.filter(([ext]) => value.file_types.includes(ext)).map(([,label]) => label).join(', ') || 'Select file types'}<ChevronDown />
       </Button></PopoverTrigger><PopoverContent align="start" className="w-48 space-y-2">
         {formats.map(([ext,label]) => <label key={ext} className="flex items-center gap-2 type-body">
@@ -77,7 +77,7 @@ export function StageIndexFields({ value, onChange }: FieldsProps) {
         </label>)}
       </PopoverContent></Popover>
     </div>
-    <div className="space-y-1"><Label htmlFor="search-refresh">Refresh</Label>
+    <div className="flex flex-col gap-1.5"><Label htmlFor="search-refresh">Refresh</Label>
       <Select value={value.refresh} onValueChange={refresh => onChange({...value, refresh})}>
         <SelectTrigger id="search-refresh" className="w-full"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value="manual">Manual</SelectItem><SelectItem value="hourly">Hourly</SelectItem><SelectItem value="daily">Every day at 06:00</SelectItem></SelectContent>

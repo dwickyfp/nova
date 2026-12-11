@@ -78,14 +78,14 @@ function ChooseAction(
           >
             <Label
               htmlFor={`${id}-monitor`}
-              className="flex min-h-11 cursor-pointer items-center gap-2"
+              className="flex max-sm:min-h-11 cursor-pointer items-center gap-2"
             >
               <RadioGroupItem id={`${id}-monitor`} value="monitor-v1" /> Metric
               monitor
             </Label>
             <Label
               htmlFor={`${id}-automation`}
-              className="flex min-h-11 cursor-pointer items-center gap-2"
+              className="flex max-sm:min-h-11 cursor-pointer items-center gap-2"
             >
               <RadioGroupItem id={`${id}-automation`} value="automation-v1" />{" "}
               Scheduled Studio report
@@ -265,7 +265,7 @@ function Preview(
           : "Create a governed monitor for this decision. Preview evaluates policy before any monitor or schedule is created."}
       </p>
       <Button
-        className="min-h-11"
+        className="max-sm:min-h-11"
         disabled={
           preview.isPending ||
           !decision.selected_option_id ||

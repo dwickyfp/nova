@@ -32,8 +32,8 @@ export function RelationField({ label, value, onChange }: {
   ].sort((a, b) => a.localeCompare(b))
   const selected = value.startsWith(`${database}.`) ? value.slice(database.length + 1) : ''
 
-  return <div className="space-y-1 text-sm">
-    <span>{label}</span>
+  return <div className="flex flex-col gap-1.5">
+    <span className="type-caption text-ink-secondary">{label}</span>
     <div className="grid gap-2 sm:grid-cols-2">
       <SearchableSelect label={`${label} database`} options={databases.data ?? []}
         value={database} allowEmpty={false} emptyLabel="Choose database"
@@ -56,8 +56,8 @@ export function ColumnField({ label, value, onChange, options, multiple = false 
   multiple?: boolean
 }) {
   if (!multiple) {
-    return <div className="space-y-1 text-sm">
-      <span>{label}</span>
+    return <div className="flex flex-col gap-1.5">
+      <span className="type-caption text-ink-secondary">{label}</span>
       <SearchableSelect label={label} value={value} onChange={onChange}
         options={options} allowEmpty={false} emptyLabel="Choose column"
         disabled={!options.length} className="h-7 w-full justify-start" />
@@ -69,8 +69,8 @@ export function ColumnField({ label, value, onChange, options, multiple = false 
       ? selected.filter((item) => item !== column)
       : [...selected, column]).join(', '))
   }
-  return <div className="space-y-1 text-sm">
-    <span>{label}</span>
+  return <div className="flex flex-col gap-1.5">
+    <span className="type-caption text-ink-secondary">{label}</span>
     <Popover>
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" disabled={!options.length}

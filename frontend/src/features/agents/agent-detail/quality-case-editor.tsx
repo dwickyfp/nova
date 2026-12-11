@@ -197,7 +197,7 @@ export function QualityCaseEditor({
         <Label htmlFor={`${prefix}-name`}>Name</Label>
         <Input
           id={`${prefix}-name`}
-          className="min-h-11"
+          className="max-sm:min-h-11"
           required
           maxLength={256}
           value={name}
@@ -215,14 +215,14 @@ export function QualityCaseEditor({
         />
       </div>
       <div className="flex flex-wrap gap-4">
-        <label className="flex min-h-11 items-center gap-2 text-sm">
+        <label className="flex max-sm:min-h-11 items-center gap-2 text-sm">
           <Checkbox
             checked={mandatory}
             onCheckedChange={(value) => setMandatory(value === true)}
           />
           Always run this test
         </label>
-        <label className="flex min-h-11 items-center gap-2 text-sm">
+        <label className="flex max-sm:min-h-11 items-center gap-2 text-sm">
           <Checkbox
             checked={critical}
             onCheckedChange={(value) => setCritical(value === true)}
@@ -255,7 +255,7 @@ export function QualityCaseEditor({
             >
               <SelectTrigger
                 id={`${prefix}-scorer-${index}`}
-                className="min-h-11 w-full"
+                className="max-sm:min-h-11 w-full"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -291,7 +291,7 @@ export function QualityCaseEditor({
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex min-h-11 items-center gap-2 text-sm">
+            <label className="flex max-sm:min-h-11 items-center gap-2 text-sm">
               <Checkbox
                 checked={item.required}
                 onCheckedChange={(value) =>
@@ -304,7 +304,7 @@ export function QualityCaseEditor({
               <Button
                 type="button"
                 variant="ghost"
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 onClick={() =>
                   setAssertions((items) => items.filter((_, i) => i !== index))
                 }
@@ -324,7 +324,7 @@ export function QualityCaseEditor({
         <Button
           type="button"
           variant="outline"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={assertions.length >= 32 || save.isPending}
           onClick={() =>
             setAssertions((items) => [
@@ -338,13 +338,13 @@ export function QualityCaseEditor({
         <Button
           type="button"
           variant="outline"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={save.isPending}
           onClick={onCancel}
         >
           Cancel
         </Button>
-        <Button type="submit" className="min-h-11" disabled={save.isPending}>
+        <Button type="submit" className="max-sm:min-h-11" disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Save test question"}
         </Button>
       </div>

@@ -290,6 +290,11 @@ salah walau sesuai SPEC. Desainer diminta mengadopsinya di generator.
 | LakeStudio · baris Role di menu akun (L11) | 32 | 28 | Sama dengan Appearance, Memory dan Sign out di menu yang sama (menu item 28) |
 | Dashboards · bintang favorit di kartu dan header (D1, D2) | 24, radius 6 | 22, radius 8 | Sama tinggi dan sudut dengan tombol ikon ghost 22 (⋯, Refresh, Comments) yang berdiri di sebelahnya |
 | LakeStudio · My files kosong (F1b) | Start a chat tombol primary, Upload primary di header | Start a chat secondary | Satu tombol primary per tampilan (RULES §4); Upload di header tetap primary |
+| AI Search · pemilih index dan tombol Search di bar pencarian (17) | Select 28 + tombol Primary sm 22 | Keduanya 26 (tombol outline md dengan teks Regular, tombol Primary md) | Dua kontrol berdampingan dengan tinggi berbeda terlihat tidak sejajar di dalam bar 44 |
+| AI Providers · Save di Default assistant model dan Save key di Web search key (60) | Select/field 28 + tombol Secondary 26; Save key Primary | Tombol 28 (size lg); Save key Secondary | Sama tinggi dengan field di sebelahnya; Add provider di header tetap satu-satunya Primary (RULES §4) |
+| Agents · empty state daftar agen | Satu aksi | Browse templates (Secondary) | New agent di header sudah Primary; aksi kosong menawarkan jalan lain, bukan label kembar |
+| Kartu pilihan terpilih (New agent "Answers as", Templates) (10a, 10b) | Border lake lebih tebal | Border 1 lake + bg/selected | Border 1,5 membuat kartu terpilih 1 px lebih tinggi dari kartu di sebelahnya |
+| Build Semantic View (halaman builder, tidak digambar) | Tidak digambar | PageHeader bersama, tanpa kartu langkah, Add table Secondary 28, impor definisi Secondary "Import as draft" | Kartu langkah mengulang judul bernomor di bawahnya, dan tiga tombol Primary di satu halaman |
 
 ---
 

@@ -94,7 +94,7 @@ function DecisionWorkspace({ epoch, ...props }: Props & { epoch: number }) {
       onToggle={(event) => setOpen(event.currentTarget.open)}
       className="min-w-0 rounded-md border p-4"
     >
-      <summary className="min-h-11 cursor-pointer font-medium focus-visible:outline focus-visible:outline-ring">
+      <summary className="max-sm:min-h-11 cursor-pointer font-medium focus-visible:outline focus-visible:outline-ring">
         Prepare a decision
       </summary>
       {open && (
@@ -111,7 +111,7 @@ function DecisionWorkspace({ epoch, ...props }: Props & { epoch: number }) {
               </p>
               <Button
                 variant="outline"
-                className="min-h-11"
+                className="max-sm:min-h-11"
                 onClick={() => void definitions.refetch()}
               >
                 Retry scenarios
@@ -135,7 +135,7 @@ function DecisionWorkspace({ epoch, ...props }: Props & { epoch: number }) {
                   <Select value={definition.id} onValueChange={setDefinitionId}>
                     <SelectTrigger
                       id={`${id}-scenario`}
-                      className="min-h-11 w-full"
+                      className="max-sm:min-h-11 w-full"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -330,7 +330,7 @@ function DecisionForm({
         <Label htmlFor={`${id}-title`}>Decision title</Label>
         <Input
           id={`${id}-title`}
-          className="min-h-11"
+          className="max-sm:min-h-11"
           required
           maxLength={256}
           value={title}
@@ -343,7 +343,7 @@ function DecisionForm({
           <Label htmlFor={`${id}-start`}>Outcome period starts</Label>
           <Input
             id={`${id}-start`}
-            className="min-h-11"
+            className="max-sm:min-h-11"
             type="datetime-local"
             required
             value={start}
@@ -356,7 +356,7 @@ function DecisionForm({
             <Label htmlFor={`${id}-currency`}>Published metric currency</Label>
             <Input
               id={`${id}-currency`}
-              className="min-h-11"
+              className="max-sm:min-h-11"
               required
               minLength={3}
               maxLength={3}
@@ -402,7 +402,7 @@ function DecisionForm({
             </Label>
             <Input
               id={`${id}-description-${option.id}`}
-              className="min-h-11"
+              className="max-sm:min-h-11"
               value={option.description}
               maxLength={2000}
               required
@@ -436,7 +436,7 @@ function DecisionForm({
             <Button
               type="button"
               variant="ghost"
-              className="min-h-11"
+              className="max-sm:min-h-11"
               disabled={create.isPending}
               onClick={() =>
                 setOptions((items) =>
@@ -463,13 +463,13 @@ function DecisionForm({
         <Button
           type="button"
           variant="outline"
-          className="min-h-11"
+          className="max-sm:min-h-11"
           disabled={options.length >= 5 || create.isPending}
           onClick={() => setOptions((items) => [...items, newOption()])}
         >
           Add option
         </Button>
-        <Button type="submit" className="min-h-11" disabled={create.isPending}>
+        <Button type="submit" className="max-sm:min-h-11" disabled={create.isPending}>
           {create.isPending ? "Computing options…" : "Save decision options"}
         </Button>
       </div>

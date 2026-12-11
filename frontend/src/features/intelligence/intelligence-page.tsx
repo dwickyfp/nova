@@ -433,7 +433,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
                 }), "Search index created; build queued").then((ok) => { if (ok) setCreateOpen(false); })}>Create index</Button>}>
             <div className="grid gap-3">
               <Field label="Name" value={name} onChange={setName} />
-              <fieldset className="space-y-1"><legend className="type-caption">Source</legend>
+              <fieldset className="flex flex-col gap-1.5"><legend className="mb-1.5 type-caption text-ink-secondary">Source</legend>
                 <div className="grid grid-cols-2 gap-2">
                   <StageSourceCard value={stageForm} onChange={setStageForm} selected={searchSource === "stage"} onSelect={() => setSearchSource("stage")} />
                   <button type="button" aria-pressed={searchSource === "table"} onClick={() => setSearchSource("table")}
@@ -456,7 +456,7 @@ function IntelligenceWorkspace({ section, semanticViewId, epoch }: IntelligenceP
                  options={sourceColumnNames.filter((column) =>
                    !splitColumns(keys).includes(column) && !splitColumns(content).includes(column))} multiple />
                </div>}
-               <div className="space-y-1 text-sm"><span>Embedding model</span>
+               <div className="flex flex-col gap-1.5"><span className="type-caption text-ink-secondary">Embedding model</span>
                  <SearchableSelect label="Embedding model" options={Object.keys(embeddingModels.data ?? {}).sort()} optionLabels={embeddingModels.data}
                    value={modelAlias} onChange={setModelAlias} emptyLabel="Lexical only"
                    className="h-7 w-full justify-start" />
@@ -510,7 +510,8 @@ function SemanticDetailHeader({ view, tables, actions }: {
 function Field({ label, value, onChange, placeholder }: {
   label: string; value: string; onChange: (value: string) => void; placeholder?: string;
 }) {
-  return <label className="block space-y-1 text-sm">{label}
+  return <label className="flex flex-col gap-1.5">
+    <span className="type-caption text-ink-secondary">{label}</span>
     <Input value={value} placeholder={placeholder}
       onChange={(event) => onChange(event.target.value)} />
   </label>;

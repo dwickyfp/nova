@@ -2,11 +2,8 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowRight,
   KeyRound,
   Plus,
-  Sigma,
-  Table2,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -24,6 +21,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PageHeader } from '@/components/ui/page-header'
 import {
   Select,
   SelectContent,
@@ -103,35 +101,28 @@ export function SemanticBuilderPage() {
     <>
       <Header fixed />
       <Main scroll>
-        <div className='mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-          <div className='min-w-0'>
-            <h1 className='text-lg font-medium tracking-tight'>Build Semantic View</h1>
-            <p className='mt-1 max-w-2xl text-sm text-muted-foreground'>
-              Choose a source table and name the values people will ask about. Save a draft, then check and publish it from Semantic Views.
-            </p>
-          </div>
-          <div className='flex shrink-0 items-center gap-2'>
-            <Button variant='outline' asChild><Link to='/semantic-views'>Semantic Views</Link></Button>
-            <Button
-              disabled={!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(draft.name.trim()) || draft.datasets.length === 0}
-              onClick={() => setSaveOpen(true)}
-            >
-              Create draft
-            </Button>
-          </div>
-        </div>
-
-        <ol className='mb-6 grid gap-3 rounded-xl border bg-surface p-4 text-sm sm:grid-cols-3'>
-          <li><b>1. Name the view</b><p className='text-muted-foreground'>Describe the business topic.</p></li>
-          <li><b>2. Add data</b><p className='text-muted-foreground'>Select a table; its columns are added automatically.</p></li>
-          <li><b>3. Save a draft</b><p className='text-muted-foreground'>Validate and publish it from the view page.</p></li>
-        </ol>
-        <div className='min-h-0 space-y-6'>
-            <div className='space-y-6'>
-              <section className='space-y-4 rounded-xl border p-4'>
-                <div>
-                  <h2 className='font-medium'>1. Name this view</h2>
-                  <p className='text-sm text-muted-foreground'>Choose a short name and explain what questions it should answer.</p>
+        <PageHeader
+          className='mb-4'
+          title='Build Semantic View'
+          description='Name the view, add a source table, then save a draft. You check and publish it from Semantic Views.'
+          actions={
+            <>
+              <Button variant='outline' asChild><Link to='/semantic-views'>Semantic Views</Link></Button>
+              <Button
+                disabled={!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(draft.name.trim()) || draft.datasets.length === 0}
+                onClick={() => setSaveOpen(true)}
+              >
+                Create draft
+              </Button>
+            </>
+          }
+        />
+        <div className='min-h-0 space-y-4'>
+            <div className='space-y-4'>
+              <section className='flex flex-col gap-3 rounded-xl border bg-surface px-4 py-3.5'>
+                <div className='flex flex-col gap-0.5'>
+                  <h2 className='type-title-section'>1. Name this view</h2>
+                  <p className='type-caption text-muted-foreground'>Choose a short name and explain what questions it should answer.</p>
                 </div>
                 <div className='grid gap-4 sm:grid-cols-2'>
                   <div className='space-y-2'>
@@ -178,9 +169,9 @@ export function SemanticBuilderPage() {
               />
             </div>
 
-          <details className='rounded-xl border p-4'>
-            <summary className='cursor-pointer font-medium'>Preview generated Ossie YAML (advanced)</summary>
-            <p className='mt-2 text-sm text-muted-foreground'>LakeSpace creates this definition from the fields above. You do not need to edit it to save the view.</p>
+          <details className='rounded-xl border bg-surface px-4 py-3.5'>
+            <summary className='cursor-pointer type-title-section'>Preview generated Ossie YAML (advanced)</summary>
+            <p className='mt-1 type-caption text-muted-foreground'>LakeSpace creates this definition from the fields above. You do not need to edit it to save the view.</p>
             <Badge variant='outline' className='mt-3'>{yaml.split('\n').length} lines</Badge>
             <pre className='mt-3 max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs leading-relaxed'>{yaml}</pre>
           </details>
@@ -266,16 +257,15 @@ function DatasetsSection({
   }
 
   return (
-    <section className='space-y-4 rounded-xl border p-4'>
-      <div className='flex items-center gap-2'>
-        <Table2 className='size-4' />
-        <h2 className='font-medium'>2. Add a source table</h2>
+    <section className='flex flex-col gap-3 rounded-xl border bg-surface px-4 py-3.5'>
+      <div className='flex flex-col gap-0.5'>
+        <h2 className='type-title-section'>2. Add a source table</h2>
+        <p className='type-caption text-muted-foreground'>Select a database and table. LakeSpace imports its columns so you can choose which ones describe the business topic.</p>
       </div>
-      <p className='text-sm text-muted-foreground'>Select a database and table. LakeSpace imports its columns so you can choose which ones describe the business topic.</p>
 
       <div className='grid gap-3 sm:grid-cols-[1fr_1fr_auto]'>
         <Select value={database || undefined} onValueChange={(v) => { setDatabase(v); setTable('') }}>
-          <SelectTrigger aria-label='Source database'>
+          <SelectTrigger aria-label='Source database' className='w-full'>
             <SelectValue placeholder='Database' />
           </SelectTrigger>
           <SelectContent>
@@ -287,7 +277,7 @@ function DatasetsSection({
           </SelectContent>
         </Select>
         <Select value={table || undefined} onValueChange={setTable} disabled={!database}>
-          <SelectTrigger aria-label='Source table'>
+          <SelectTrigger aria-label='Source table' className='w-full'>
             <SelectValue placeholder={tablesQuery.isLoading ? 'Loading…' : 'Table'} />
           </SelectTrigger>
           <SelectContent>
@@ -298,8 +288,9 @@ function DatasetsSection({
             ))}
           </SelectContent>
         </Select>
-        <Button onClick={importTable} disabled={!table || detailQuery.isLoading}>
-          <Plus className='size-4' />
+        {/* Secondary and as tall as the 28 px pickers beside it: Create draft is the page's one primary. */}
+        <Button variant='outline' size='lg' onClick={importTable} disabled={!table || detailQuery.isLoading}>
+          <Plus />
           Add table
         </Button>
       </div>
@@ -307,8 +298,8 @@ function DatasetsSection({
       {detailQuery.isError ? <p role='alert' className='text-sm text-destructive'>Could not load columns for this table. <Button variant='link' onClick={() => void detailQuery.refetch()}>Retry</Button></p> : null}
 
       {datasets.length === 0 ? (
-        <p className='text-sm text-muted-foreground'>
-          Add a table to start. Its columns become fields automatically.
+        <p className='type-caption text-muted-foreground'>
+          No tables yet. A table's columns become fields when you add it.
         </p>
       ) : (
         <div className='space-y-3'>
@@ -466,23 +457,18 @@ function MetricsSection({
   const remove = (id: string) => onChange(metrics.filter((m) => m.id !== id))
 
   return (
-    <section className='space-y-4 rounded-xl border p-4'>
-      <div className='flex items-center justify-between'>
-        <div className='flex items-center gap-2'>
-          <Sigma className='size-4' />
-          <h2 className='font-medium'>3. Add measures (optional)</h2>
+    <section className='flex flex-col gap-3 rounded-xl border bg-surface px-4 py-3.5'>
+      <div className='flex items-start justify-between gap-3'>
+        <div className='flex flex-col gap-0.5'>
+          <h2 className='type-title-section'>3. Add measures (optional)</h2>
+          <p className='type-caption text-muted-foreground'>A measure is a number people ask for, such as total revenue or order count. Add one if your view needs calculations.</p>
         </div>
         <Button size='sm' variant='outline' onClick={add}>
-          <Plus className='size-3.5' />
+          <Plus />
           Add metric
         </Button>
       </div>
-      <p className='text-sm text-muted-foreground'>A measure is a number people ask for, such as total revenue or order count. Add one if your view needs calculations.</p>
-      {metrics.length === 0 ? (
-        <p className='text-sm text-muted-foreground'>
-          Define business measures like total_revenue = SUM(orders.total_amount).
-        </p>
-      ) : (
+      {metrics.length === 0 ? null : (
         <div className='space-y-2'>
           {metrics.map((metric) => (
             <div key={metric.id} className='grid gap-2 sm:grid-cols-[1fr_1.6fr_auto]'>
@@ -539,25 +525,24 @@ function RelationshipsSection({
   const remove = (id: string) => onChange(relationships.filter((r) => r.id !== id))
 
   return (
-    <section className='space-y-4 rounded-xl border p-4'>
-      <div className='flex items-center justify-between'>
-        <div className='flex items-center gap-2'>
-          <ArrowRight className='size-4' />
-          <h2 className='font-medium'>4. Connect tables (optional)</h2>
+    <section className='flex flex-col gap-3 rounded-xl border bg-surface px-4 py-3.5'>
+      <div className='flex items-start justify-between gap-3'>
+        <div className='flex flex-col gap-0.5'>
+          <h2 className='type-title-section'>4. Connect tables (optional)</h2>
+          <p className='type-caption text-muted-foreground'>If you added more than one table, connect their matching key columns so questions can use both.</p>
         </div>
         <Button size='sm' variant='outline' onClick={add} disabled={datasets.length < 2}>
-          <Plus className='size-3.5' />
+          <Plus />
           Add relationship
         </Button>
       </div>
-      <p className='text-sm text-muted-foreground'>If you added more than one table, connect their matching key columns so questions can use both.</p>
       {datasets.length < 2 ? (
-        <p className='text-sm text-muted-foreground'>
-          Add at least two datasets to define a join.
+        <p className='type-caption text-muted-foreground'>
+          Add at least two tables to connect them.
         </p>
       ) : relationships.length === 0 ? (
-        <p className='text-sm text-muted-foreground'>
-          Define how datasets join, e.g. orders.customer_id = customers.customer_id.
+        <p className='type-caption text-muted-foreground'>
+          For example, orders.customer_id = customers.customer_id.
         </p>
       ) : (
         <div className='space-y-3'>

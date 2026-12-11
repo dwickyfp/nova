@@ -155,13 +155,16 @@ export function WebSearchKeyControl() {
             className="w-full min-w-0"
           />
           <div className="flex gap-2">
-            <Button type="submit" disabled={!status || busy || !value.trim()}>
+            {/* As tall as the 28 px key field beside it; secondary because
+                Add provider is the page's one primary button. */}
+            <Button type="submit" variant="outline" size="lg" disabled={!status || busy || !value.trim()}>
               {busy ? "Saving…" : "Save key"}
             </Button>
             {replacing ? (
               <Button
                 type="button"
                 variant="ghost"
+                size="lg"
                 disabled={busy}
                 onClick={() => {
                   setReplacing(false);
