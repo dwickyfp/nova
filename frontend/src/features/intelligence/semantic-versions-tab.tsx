@@ -148,9 +148,9 @@ export function VersionsTab({ view, selected, onSelect }: {
   return <div className='flex flex-col gap-4'>
     <div className='flex flex-wrap items-center gap-2'>
       <div className='relative w-full sm:w-[220px]'>
-        <Search aria-hidden='true' className='pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground' />
+        <Search aria-hidden='true' className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
         <Input type='search' aria-label='Search changes' placeholder='Search changes' value={search}
-          onChange={(event) => setSearch(event.target.value)} className='h-[26px] w-full ps-7' />
+          onChange={(event) => setSearch(event.target.value)} className='h-[26px] w-full rounded-(--radius-nav) border-shell ps-[27px]' />
       </div>
       {author ? <AppliedFilterChip name='Author' value={author} onClear={() => setAuthor(null)} clearLabel='Clear the author filter' />
         : <Popover open={authorOpen} onOpenChange={setAuthorOpen}>

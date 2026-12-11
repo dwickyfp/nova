@@ -66,8 +66,8 @@ export function SemanticViewsList({ views, loading, error, retry, onSelected }: 
     <section className='flex flex-col gap-4' aria-label='Semantic Views'>
       <div className='flex flex-wrap items-center gap-2'>
         <div className='relative'>
-          <Search aria-hidden='true' className='pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground' />
-          <Input aria-label='Search views' placeholder='Search views' className='h-[26px] w-[220px] ps-7'
+          <Search aria-hidden='true' className='pointer-events-none absolute start-2 top-1/2 size-[13px] -translate-y-1/2 text-muted-foreground' />
+          <Input aria-label='Search views' placeholder='Search views' className='h-[26px] w-[220px] rounded-(--radius-nav) border-shell ps-[27px]'
             value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
         <SegmentedFilter label='Show views' value={filter} onChange={setFilter} items={[
@@ -96,7 +96,7 @@ export function SemanticViewsList({ views, loading, error, retry, onSelected }: 
             Could not load Semantic Views.<Button variant='outline' size='sm' onClick={retry}>Retry</Button>
           </div>
         : all.length === 0 ? <EmptyState icon={Layers} title='No Semantic Views yet'
-            description='Click New view to pick the tables and check the metrics LakeSpace suggests.'
+            description='Pick tables and check the metrics LakeSpace suggests.'
             action={<Button variant='outline' size='sm' asChild><Link to='/semantic-views/builder'>Build one field by field</Link></Button>} />
         : shown.length === 0 ? <EmptyState icon={Search} title='No views match' description='Change the search or the filters to see more views.' />
         : <ListRows role='list' aria-label='Your views'>

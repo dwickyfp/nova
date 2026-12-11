@@ -232,7 +232,7 @@ function ViewsTab({ views, loading, error, retry, entity, onEntity, entities, en
     {loading ? <TableCard><SkeletonRows rows={5} label='Loading feature views' /></TableCard>
       : error ? <LoadError label='Could not load feature views.' retry={retry} />
       : views.length === 0 ? <TableCard><LakeEmpty icon={Boxes} title='No feature views yet'
-          description='Click New feature view to save table values for training and serving.' /></TableCard>
+          description='Save table values for training and serving.' /></TableCard>
       : shown.length === 0 ? <TableCard><LakeEmpty icon={Search} title='No feature views match'
           description='Change the search or the filters.' /></TableCard>
       : <ScrollTable label='Feature views' data={shown} rows={5} rowKey={(view) => view.name} page={false}
