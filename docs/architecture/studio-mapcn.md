@@ -3,7 +3,7 @@
 > **Superseded in part (F5, 2026-11).** The `nova-openui-3` catalog, the
 > archived v2 validator, saved map state (viewport, route selection), map
 > actions and client map metrics were retired with the page layout language;
-> see [Studio interactive answers](studio-intelligent-ui-v2.md#ui-contract-page-layouts-nova-layout-1).
+> see [Studio interactive answers](studio-intelligent-ui-v2.md#ui-contract-page-layouts-lakespace-layout-1).
 > Public places, road routes and images are page components now (`RouteMap`
 > → `PlaceMap`, `SearchImage` → `Picture`): the server fetches them while it
 > checks the statement and stores them, so the browser calls neither OSRM nor
@@ -38,7 +38,7 @@ These primitives live under `frontend/src/components/ui/map/`. The model receive
 - Since #217 business maps use the same online CARTO street basemap as public maps; the tile coordinates reveal the viewed area to CARTO, while no rows, labels or figures leave LakeSpace. The bundled Natural Earth land geometry and Noto Sans Regular count glyphs remain for `basemap="bundled"` (tests, previews without network), whose request transform rejects every cross-origin resource, including after a theme change.
 - Noto glyphs and their license originate from the [MapLibre demo font distribution](https://github.com/maplibre/demotiles/tree/gh-pages/font/Noto%20Sans%20Regular); only the 0–255 range used by cluster counts is bundled.
 - Public maps use the CARTO basemaps from the mapcn examples: Positron for light and Dark Matter for dark, with CARTO and OpenStreetMap attribution from the tile source. Business maps load them too (see above). Public and business maps also offer a 3D view toggle, matching mapcn's "OpenStreetMap 3D" example: it switches to OpenFreeMap Liberty, which carries extruded buildings from zoom 14, and eases to pitch 60° and at least zoom 15. Show all and Reset leave 3D, and a saved camera at 60° reopens in 3D. Liberty has no dark variant. The legacy renderer behind the rollback flag keeps OpenFreeMap. Public driving routes retain the existing bounded OSRM adapter.
-- Colors resolve LakeSpace semantic tokens to MapLibre-compatible RGBA. Popup and attribution CSS is scoped to `.nova-map`; controls use LakeSpace surfaces and visible keyboard focus.
+- Colors resolve LakeSpace semantic tokens to MapLibre-compatible RGBA. Popup and attribution CSS is scoped to `.lakespace-map`; controls use LakeSpace surfaces and visible keyboard focus.
 - Map actions render inside the map as one icon stack in the top-right corner, clear of the bottom-right attribution: Show all locations, 3D view (a pressed toggle) and, with `advanced`, Tilt view and Reset view. Dashboard maps show Show all locations. Each button has an accessible name and a tooltip and is at least 32 px (40 px on coarse pointers); open popups draw above the stack. Camera fits pad for the attribution, the stack and half a numbered marker. Show all returns to a flat, north-up overview, saves that camera and then follows the data again on resize. When the 3D basemap fails to load, the map returns to the street basemap and the 3D control stays disabled with a tooltip instead of reporting the whole map unavailable.
 - Maps use MapLibre cooperative gestures: a plain wheel scrolls the page, Ctrl/⌘ + wheel zooms, touch pans with two fingers, and keyboard navigation remains.
 - Camera animation respects reduced motion. Popup Escape handling restores its trigger's focus. Failed initialization and resources provide visible outcomes.

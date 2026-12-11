@@ -304,7 +304,7 @@ The Workspace is laid out like a desktop IDE. Every part is a panel that can be 
 
 The Database Explorer is the one place to browse and inspect everything stored in the engine. Data objects have no separate pages in the sidebar. The Data group holds only Workspaces, Database Explorer, Tasks and Connections.
 
-- **Tree:** catalog → database → object groups → objects. In this engine a database is the schema, so there is no extra schema level inside a Nova catalog.
+- **Tree:** catalog → database → object groups → objects. In this engine a database is the schema, so there is no extra schema level inside a LakeSpace catalog.
   - A LakeSpace database lists 12 groups, always in this order, each with a count: Tables, Views, Materialized views, Streams, Pipes, Routine loads, Stages, Tasks, Functions, Semantic views, Entities and Feature views. Empty groups stay visible with 0.
   - An external catalog (Snowflake, PostgreSQL) lists its own schemas. Each schema shows only Tables, Views and Materialized views. A note on the catalog page says so.
   - The tree only shows what the active role can see. The footer says which role that is.
@@ -358,7 +358,7 @@ LakeStudio is its own app, opened from Studio in the LakeSpace sidebar. Its side
 
 ## 10d. Astro
 
-Astro is the assistant in LakeSpace and LakeStudio (formerly Neva). In LakeSpace it opens as a right panel, 352 px by default, 320 to 720 px when resized. The components are drawn together on board A8.
+Astro is the assistant in LakeSpace and LakeStudio. In LakeSpace it opens as a right panel, 352 px by default, 320 to 720 px when resized. The components are drawn together on board A8.
 
 - **Header:** the Astro mark, the chat title ("New chat" until the first answer) and a line showing the page Astro is looking at, with the data-protection shield. On the right are History (opens the chat history popover), New chat and Close. History and New chat are always in the header.
 - **Welcome:** the greeting, one sentence on what Astro can do here and under which role, a card naming the page it is looking at, up to three "Try asking" rows from the page, then Recent chats at the bottom.

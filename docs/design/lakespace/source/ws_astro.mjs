@@ -718,9 +718,9 @@ function astroHeaderOnly(p) {
 }
 
 // ---------------- 02w–02z: Ask Astro on a selection, and Run all ----------------
-// Real today: the editor's right-click "Attach to Neva" (renamed Ask Astro), Format SQL ⇧⌘F, Run all ⇧⌘↵ in "More ways to run",
+// Real today: the editor's right-click "Ask Astro", Format SQL ⇧⌘F, Run all ⇧⌘↵ in "More ways to run",
 // "Running {current} of {total} queries" with "Cancel {s}s", the "{n} queries · {rows} rows · {ms} ms" header, per-statement result tabs
-// with a failed icon, "Fix with Neva" (Astro). Run all stops at the first failure today; the Continue option is designed beyond the code.
+// with a failed icon, "Fix with Astro". Run all stops at the first failure today; the Continue option is designed beyond the code.
 const Q_RUN = ['-- Q3 review. ⇧⌘↵ runs every statement in order', 'SELECT r.region_name,', '       COUNT(o.order_id) AS orders,', '       SUM(o.amount) AS revenue',
   'FROM sales_db.orders o', 'JOIN sales_db.regions r ON r.region_id = o.region_id', "WHERE o.order_date >= '2026-07-01'", 'GROUP BY r.region_name;', '',
   'SELECT COUNT(*) AS late_orders', 'FROM sales_db.orders', 'WHERE shipped_at > promised_at;', '',

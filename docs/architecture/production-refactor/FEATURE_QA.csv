@@ -27,7 +27,7 @@ dataviz/03-build-a-dashboard.md,Build a dashboard,frontend/src/features/docs/con
 dataviz/04-who-sees-what.md,Who sees what,frontend/src/features/docs/content/dataviz/04-who-sees-what.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 dataviz/05-dataviz-assistant.md,Ask the Dataviz assistant,frontend/src/features/docs/content/dataviz/05-dataviz-assistant.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 dataviz/06-bi-workspace.md,The BI page,frontend/src/features/docs/content/dataviz/06-bi-workspace.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
-getting-started/01-welcome.md,Welcome to Nova,frontend/src/features/docs/content/getting-started/01-welcome.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
+getting-started/01-welcome.md,Welcome to LakeSpace,frontend/src/features/docs/content/getting-started/01-welcome.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 getting-started/02-sign-in-and-roles.md,Sign in and choose your role,frontend/src/features/docs/content/getting-started/02-sign-in-and-roles.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 getting-started/03-navigating.md,Find your way around,frontend/src/features/docs/content/getting-started/03-navigating.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 monitoring/01-overview.md,Monitoring overview,frontend/src/features/docs/content/monitoring/01-overview.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
@@ -48,7 +48,7 @@ sql/06-query-files-in-stages.md,Query files in a stage,frontend/src/features/doc
 sql/07-load-data-from-files.md,Load data from files,frontend/src/features/docs/content/sql/07-load-data-from-files.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 sql/08-lakespace-sql-reference.md,LakeSpace SQL reference,frontend/src/features/docs/content/sql/08-lakespace-sql-reference.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 sql/09-mysql-clients.md,Connect with a MySQL client,frontend/src/features/docs/content/sql/09-mysql-clients.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
-studio/01-what-is-studio.md,What is Nova Studio?,frontend/src/features/docs/content/studio/01-what-is-studio.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
+studio/01-what-is-studio.md,What is LakeStudio?,frontend/src/features/docs/content/studio/01-what-is-studio.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 studio/02-ask-questions.md,Ask a question,frontend/src/features/docs/content/studio/02-ask-questions.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,"Pre-cutover replay-only checks: agent-replay/live-api.json (21 assertions), focused-final.xml (97 cases), docs browser suite (15 cases), rendered /docs/studio/ask-questions. Full page/live-AI/post-cutover acceptance remains NOT_RUN."
 studio/03-charts-in-answers.md,Charts in answers,frontend/src/features/docs/content/studio/03-charts-in-answers.md,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,
 studio/04-conversations-and-history.md,Conversations and history,frontend/src/features/docs/content/studio/04-conversations-and-history.md,PARTIAL_CUTOVER_SMOKE,NOT_RUN,NOT_RUN,NOT_RUN,2026-11-13: Retained real-provider reply and exact decimal/date table rendered in Studio; complete replay/fault matrix remains open; docs/reports/production-refactor/importer-agent-cutover/README.md

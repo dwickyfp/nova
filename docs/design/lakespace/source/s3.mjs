@@ -350,7 +350,7 @@ export function dialogs() {
   const cr = row(c, { g: 8, jc: 'max', p: [8, 0, 0, 0] }); btn(cr, ['Cancel', 'Ghost']); btn(cr, ['Delete role', 'Danger', 'trash']);
 }
 
-export function accountNeva() {
+export function accountAstro() {
   const s = F(null, { name: '82 Account menu · Astro', w: SCREEN_W, h: 900, x: SCREEN_W + 120, y: 1160, clipC: true });
   wallpaper(s);
   ghostApp(s);

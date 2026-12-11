@@ -1,6 +1,6 @@
 # Native Dataviz implementation record
 
-The approved target is the supplied [production specification](source/NOVA_NATIVE_DATAVIZ_PRODUCTION_SPEC.md).
+The approved target is the supplied [production specification](source/NOVA_NATIVE_DATAVIZ_PRODUCTION_SPEC.md). <!-- rebrand-r8: keep (file name of the verbatim source spec) -->
 This record distinguishes the prepared implementation from the active product.
 Native chart/dashboard HTTP routes are registered through the shared document
 service. Table/view dataset authoring is active through the same API. SQL datasets

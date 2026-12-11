@@ -11,7 +11,7 @@
 - Date: 2026-11-30.
 - Scope: the analytical engine behind LakeSpace's governed SQL. StarRocks remains
   the only engine in the product path until a later ADR approves otherwise.
-- Inputs: the NOVA NATIVE ENGINE SPEC v2.0 draft in [source/](source/README.md)
+- Inputs: the NOVA NATIVE ENGINE SPEC v2.0 draft in [source/](source/README.md) <!-- rebrand-r8: keep (title of the verbatim source spec) -->
   and the analysis in [analysis/](analysis/SUMMARY.md). The spec is a
   proposal. It is not an approved plan, and its thresholds, syntax and
   interfaces are design targets, not measured behavior.

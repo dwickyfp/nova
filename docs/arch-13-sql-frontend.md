@@ -523,7 +523,7 @@ runs that extension through QueryService without adding a branch to its SQL flow
 effects, planner, relation binding, rule and payload handler, proves confirmation
 for a SELECT-prefixed mutation, and executes through the production adapters.
 
-`MERGE INTO` (`novaMergeStatement`, `app/sql_frontend/merge.py`) is a LakeSpace
+`MERGE INTO` (`novaMergeStatement`, `app/sql_frontend/merge.py`) is a LakeSpace <!-- rebrand-r8: keep (rule name in the removed SQL frontend grammar) -->
 statement on these interfaces: a typed `MergeStatement`, a metadata-free
 validator, effects that follow its clauses, and a planner that binds the target's
 key, columns and defaults and lowers to a partial-update Primary Key

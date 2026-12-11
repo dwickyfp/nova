@@ -1,4 +1,4 @@
-# Critique: NOVA NATIVE ENGINE SPEC v2.0
+# Critique: NOVA NATIVE ENGINE SPEC v2.0 <!-- rebrand-r8: keep (title of the verbatim source spec) -->
 
 Analysis date: 2026-11-30. All web sources were accessed on 2026-11-30;
 release dates are given per item. Codebase references use commit `9a6c5749`.

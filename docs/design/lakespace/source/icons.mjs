@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 // The LakeSpace checkout whose frontend has lucide-react installed (LAKESPACE_REPO, or its usual checkout).
-const REPO = process.env.LAKESPACE_REPO || `${homedir()}/Public/Research/nova`;
+const REPO = process.env.LAKESPACE_REPO || `${homedir()}/Public/Research/nova`; // rebrand-r8: keep (the owner's local checkout folder)
 const DIR = `${REPO}/frontend/node_modules/lucide-react/dist/esm/icons/`;
 const names = process.argv.slice(2);
 const n = (v) => Number(v);
