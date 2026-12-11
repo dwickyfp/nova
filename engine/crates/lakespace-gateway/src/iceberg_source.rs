@@ -2567,7 +2567,7 @@ impl TableDdl for IcebergDdl {
             crate::lineage::read(crate::lineage::Endpoint::engine(source_id));
         }
         let object_id = crate::lineage::new_target("create_view").await?;
-        writer
+        let recorded = writer
             .objects
             .create_with_id(
                 &NewObject {
@@ -2585,6 +2585,11 @@ impl TableDdl for IcebergDdl {
                 object_id,
             )
             .await?;
+        // As for a table: the creating role owns the view at once, so it can
+        // see and read it. A failed grant leaves it to the reconciler.
+        writer
+            .grant_on_create(&recorded.id, recorded.owner_role.as_deref())
+            .await;
         Ok(())
     }
 
