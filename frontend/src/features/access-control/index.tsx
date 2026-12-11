@@ -93,7 +93,11 @@ type Health = {
 };
 
 type NamedMask = {
-  name: string; database: string; table: string; column: string; mask_type: string;
+  /** The LakeSpace database; ``default_catalog`` for masks saved without one. */
+  catalog?: string;
+  /** The schema. */
+  database: string;
+  name: string; table: string; column: string; mask_type: string;
   roles: string[]; except_roles: string[];
 };
 
@@ -207,16 +211,103 @@ function useSchemas(database: string) {
   });
 }
 
-function useColumns(database: string, table: string) {
+function useColumns(database: string, table: string, schema?: string) {
   return useQuery({
-    queryKey: ["access-control", "columns", database, table],
+    queryKey: ["access-control", "columns", database, schema ?? null, table],
     queryFn: () =>
       api.get<{ columns: NamedItem[] }>(
-        `/objects/databases/${encodeURIComponent(database)}/tables/${encodeURIComponent(table)}/columns`,
+        `/objects/databases/${encodeURIComponent(database)}/tables/${encodeURIComponent(table)}/columns${
+          schema ? `?schema=${encodeURIComponent(schema)}` : ""
+        }`,
       ),
-    enabled: Boolean(database && table),
+    enabled: Boolean(database && table) && schema !== "",
     select: (result) => itemNames(result.columns),
   });
+}
+
+/** A table as the engine names it: database, schema and table. */
+type TableTarget = { database: string; schema: string; table: string };
+const NO_TABLE: TableTarget = { database: "", schema: "", table: "" };
+/** Stored rules name the LakeSpace database ``catalog``; this is the session's own. */
+const SESSION_DATABASE = "default_catalog";
+
+function targetReady(target: TableTarget) {
+  return Boolean(target.database && target.schema && target.table);
+}
+
+function targetName(target: TableTarget) {
+  return `${target.database}.${target.schema}.${target.table}`;
+}
+
+/**
+ * Database, then schema, then table: the three fields every Data Access form
+ * uses to name a table. Picking a database clears the schema and table, and
+ * picking a schema clears the table. ``widths`` wraps each field for a row
+ * layout; without it the fields sit directly in the caller's grid.
+ */
+function TablePicker({
+  value,
+  databases,
+  widths,
+  onChange,
+}: {
+  value: TableTarget;
+  databases: string[];
+  widths?: [string, string, string];
+  onChange: (value: TableTarget) => void;
+}) {
+  const schemas = useSchemas(value.database);
+  const tables = useTables(value.database, value.schema);
+  const fields = [
+    <SelectField
+      key="database"
+      label="Database"
+      value={value.database}
+      options={databases}
+      placeholder="Select database"
+      onChange={(database) => onChange({ database, schema: "", table: "" })}
+    />,
+    <SelectField
+      key="schema"
+      label="Schema"
+      value={value.schema}
+      options={schemas.data ?? []}
+      placeholder={value.database ? "Select schema" : "Select database first"}
+      disabled={!value.database || schemas.isLoading}
+      onChange={(schema) => onChange({ ...value, schema, table: "" })}
+    />,
+    <SelectField
+      key="table"
+      label="Table"
+      value={value.table}
+      options={tables.data ?? []}
+      placeholder={value.schema ? "Select table" : "Select schema first"}
+      disabled={!value.schema || tables.isLoading}
+      onChange={(table) => onChange({ ...value, table })}
+    />,
+  ];
+  return widths ? (
+    <>
+      {fields.map((field, index) => (
+        <div key={field.key} className={widths[index]}>
+          {field}
+        </div>
+      ))}
+    </>
+  ) : (
+    <>{fields}</>
+  );
+}
+
+/** A stored rule's table: its LakeSpace database, schema and table. */
+function policyTable(policy: Policy) {
+  const value = (key: string) => policy.resources?.[key]?.values?.join(", ");
+  const catalog = value("catalog");
+  return {
+    database: catalog && catalog !== SESSION_DATABASE ? catalog : undefined,
+    schema: value("database"),
+    table: value("table"),
+  };
 }
 
 function TextField({
@@ -702,7 +793,12 @@ function NamedMaskEditor({definition, revision, roles}: {
   definition: NamedMask; revision: number; roles: string[];
 }) {
   const [draft, setDraft] = useState(definition);
-  const columns = useColumns(definition.database, definition.table);
+  // A mask names its table database (catalog), schema and table; one saved
+  // without a database names a schema of the session's database.
+  const threeLevel = Boolean(definition.catalog && definition.catalog !== SESSION_DATABASE);
+  const columns = useColumns(
+    threeLevel ? definition.catalog! : definition.database, definition.table,
+    threeLevel ? definition.database : undefined);
   const queryClient = useQueryClient();
   const caller = useAuthStore(state => state.auth.user);
   const epoch = useAuthStore(state => state.securityEpoch);
@@ -711,7 +807,10 @@ function NamedMaskEditor({definition, revision, roles}: {
     queryKey: ["access-control", "mask-preview", epoch, definition.name, revision, previewRole],
     enabled: !!previewRole && !!caller?.roles.includes(previewRole),
     queryFn: () => api.post<{ preview: PreviewData | null }>("/access-control/preview-rows", {
-      principal: caller?.username, role: previewRole, database: definition.database, table: definition.table,
+      principal: caller?.username, role: previewRole, table: definition.table,
+      ...(threeLevel
+        ? { database: definition.catalog, schema: definition.database }
+        : { database: definition.database }),
     }),
   });
   const save = useMutation({
@@ -773,10 +872,12 @@ function RuleInspector({
         ),
     ),
   );
+  const where = policyTable(policy);
   const rows: Array<[string, React.ReactNode]> = [
     ["Kind", <KindBadge key="kind" policy={policy} />],
-    ["Database", value("database")],
-    ["Table", value("table")],
+    ["Database", where.database],
+    ["Schema", where.schema],
+    ["Table", where.table],
     ["Column", value("column")],
     ["Rows to show", policy.rowFilterPolicyItems?.map(item => item.rowFilterInfo?.filterExpr).filter(Boolean).join(" AND ")],
     ["Allowed to", accesses.join(", ")],
@@ -794,7 +895,7 @@ function RuleInspector({
           <span className="truncate type-caption text-muted-foreground">
             {[
               kind.label,
-              [value("database"), value("table")].filter(Boolean).join("."),
+              [where.database, where.schema, where.table].filter(Boolean).join("."),
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -1099,8 +1200,7 @@ export function AccessControlPage() {
   const [selectedRuleId, setSelectedRuleId] = useState<string | number | null>();
 
   const [accessRole, setAccessRole] = useState("");
-  const [accessDatabase, setAccessDatabase] = useState("");
-  const [accessTable, setAccessTable] = useState("");
+  const [accessTarget, setAccessTarget] = useState<TableTarget>(NO_TABLE);
   const [accesses, setAccesses] = useState<string[]>(["SELECT"]);
 
   const [perPerson, setPerPerson] = useState(false);
@@ -1108,15 +1208,13 @@ export function AccessControlPage() {
   const [condition, setCondition] = useState("");
   const [scopePrincipal, setScopePrincipal] = useState("");
   const [scopeRole, setScopeRole] = useState("");
-  const [scopeDatabase, setScopeDatabase] = useState("");
-  const [scopeTable, setScopeTable] = useState("");
+  const [scopeTarget, setScopeTarget] = useState<TableTarget>(NO_TABLE);
   const [scopeDimension, setScopeDimension] = useState("");
   const [scopeColumn, setScopeColumn] = useState("");
   const [scopeValues, setScopeValues] = useState("");
 
   const [maskRole, setMaskRole] = useState("");
-  const [maskDatabase, setMaskDatabase] = useState("");
-  const [maskTable, setMaskTable] = useState("");
+  const [maskTarget, setMaskTarget] = useState<TableTarget>(NO_TABLE);
   const [maskColumn, setMaskColumn] = useState("");
   const [maskType, setMaskType] = useState("MASK");
 
@@ -1126,9 +1224,7 @@ export function AccessControlPage() {
   const [selectedPrincipal, setEffectivePrincipal] = useState("");
   const effectivePrincipal = checkAs === "role" ? caller?.username ?? "" : selectedPrincipal;
   const [effectiveRole, setEffectiveRole] = useState("");
-  const [effectiveDatabase, setEffectiveDatabase] = useState("");
-  const [effectiveSchema, setEffectiveSchema] = useState("");
-  const [effectiveTable, setEffectiveTable] = useState("");
+  const [effectiveTarget, setEffectiveTarget] = useState<TableTarget>(NO_TABLE);
   const [effectivePolicyPage, setEffectivePolicyPage] = useState(1);
   const [effectivePolicyPageSize, setEffectivePolicyPageSize] = useState(10);
 
@@ -1153,13 +1249,8 @@ export function AccessControlPage() {
     queryFn: () => api.get<{ databases: string[] }>("/users/databases"),
   });
 
-  const accessTables = useTables(accessDatabase);
-  const scopeTables = useTables(scopeDatabase);
-  const scopeColumns = useColumns(scopeDatabase, scopeTable);
-  const maskTables = useTables(maskDatabase);
-  const maskColumns = useColumns(maskDatabase, maskTable);
-  const effectiveSchemas = useSchemas(effectiveDatabase);
-  const effectiveTables = useTables(effectiveDatabase, effectiveSchema);
+  const scopeColumns = useColumns(scopeTarget.database, scopeTarget.table, scopeTarget.schema);
+  const maskColumns = useColumns(maskTarget.database, maskTarget.table, maskTarget.schema);
 
   const refreshManagedState = () =>
     Promise.all([
@@ -1192,9 +1283,7 @@ export function AccessControlPage() {
     mutationFn: () =>
       api.post("/access-control/data-access", {
         role: accessRole,
-        catalog: "default_catalog",
-        database: accessDatabase,
-        table: accessTable,
+        ...accessTarget,
         accesses,
       }),
     onSuccess: async () => {
@@ -1208,11 +1297,11 @@ export function AccessControlPage() {
       ),
   });
 
-  const scopeKey = JSON.stringify([epoch, scopeRole, scopeDatabase, scopeTable, condition, ruleOpen]);
+  const scopeKey = JSON.stringify([epoch, scopeRole, scopeTarget, condition, ruleOpen]);
   const scopePreview = useMutation({
     mutationFn: async () => {
       const {preview} = await api.post<{preview: PreviewData | null}>("/access-control/preview-rows", {
-        principal: caller?.username, role: scopeRole, database: scopeDatabase, table: scopeTable,
+        principal: caller?.username, role: scopeRole, ...scopeTarget,
         condition, include_count: true,
       });
       return {scopeKey, preview};
@@ -1224,9 +1313,7 @@ export function AccessControlPage() {
       perPerson ? api.post("/access-control/data-scopes", {
         principal: scopePrincipal,
         role,
-        catalog: "default_catalog",
-        database: scopeDatabase,
-        table: scopeTable,
+        ...scopeTarget,
         bindings: [
           {
             dimension: scopeDimension,
@@ -1238,7 +1325,7 @@ export function AccessControlPage() {
           },
         ],
       }) : api.post("/access-control/row-conditions", {
-        name: ruleName, role, database: scopeDatabase, table: scopeTable, condition,
+        name: ruleName, role, ...scopeTarget, condition,
       }),
     onSuccess: async (_, role) => {
       await refreshManagedState();
@@ -1254,8 +1341,8 @@ export function AccessControlPage() {
   const putMask = useMutation({
     mutationFn: () =>
       api.post("/access-control/named-masks", {
-        name: ruleName, roles: [maskRole], except_roles: [], database: maskDatabase,
-        table: maskTable, column: maskColumn, mask_type: maskType,
+        name: ruleName, roles: [maskRole], except_roles: [], ...maskTarget,
+        column: maskColumn, mask_type: maskType,
       }),
     onSuccess: async () => {
       await refreshManagedState();
@@ -1268,18 +1355,18 @@ export function AccessControlPage() {
       ),
   });
 
-  const checkKey = JSON.stringify([epoch, effectivePrincipal, effectiveRole, effectiveDatabase, effectiveSchema, effectiveTable]);
+  const checkKey = JSON.stringify([epoch, effectivePrincipal, effectiveRole, effectiveTarget]);
   const effective = useMutation({
     mutationFn: async () => {
       const result = await api.post<EffectiveAccess>("/access-control/effective-access", {
         principal: effectivePrincipal,
         active_role: effectiveRole,
         // The engine names a table database.schema.table.
-        resource: `${effectiveDatabase}.${effectiveSchema}.${effectiveTable}`,
+        resource: targetName(effectiveTarget),
       });
       const preview = effectivePrincipal === caller?.username && caller.roles.includes(effectiveRole) && result.object_access.includes("SELECT")
         ? await api.post<{preview: PreviewData | null}>("/access-control/preview-rows", {
-          principal: effectivePrincipal, role: effectiveRole, database: effectiveDatabase, table: effectiveTable,
+          principal: effectivePrincipal, role: effectiveRole, ...effectiveTarget,
         }).catch(() => ({preview: null})) : null;
       return {...result, checkKey, preview: preview?.preview};
     },
@@ -1316,7 +1403,7 @@ export function AccessControlPage() {
     const query = policySearch.trim().toLowerCase();
     return managedPolicies.filter(
       (policy) =>
-        (!ruleDatabases.length || policy.resources?.database?.values?.some(value => ruleDatabases.includes(value))) &&
+        (!ruleDatabases.length || ruleDatabases.includes(policyTable(policy).database ?? "")) &&
         (kindFilter === "all" || policyRuleKind(policy) === kindFilter) &&
         [
           policy.name,
@@ -1397,15 +1484,15 @@ export function AccessControlPage() {
   const activeKind = RULE_KINDS.find((item) => item.kind === ruleKind);
   const ruleReady =
     ruleKind === "access"
-      ? Boolean(accessRole && accessDatabase && accessTable && accesses.length)
+      ? Boolean(accessRole && targetReady(accessTarget) && accesses.length)
       : ruleKind === "rows"
         ? Boolean(
-            scopeRole && scopeDatabase && scopeTable && (perPerson
+            scopeRole && targetReady(scopeTarget) && (perPerson
               ? scopePrincipal && scopeDimension && scopeColumn && scopeValues.trim()
               : ruleName.trim() && condition.trim()),
           )
         : ruleKind === "mask"
-          ? Boolean(ruleName.trim() && maskRole && maskDatabase && maskTable && maskColumn && maskType)
+          ? Boolean(ruleName.trim() && maskRole && targetReady(maskTarget) && maskColumn && maskType)
           : false;
   const ruleSaving =
     grantAccess.isPending || putScope.isPending || putMask.isPending;
@@ -1413,7 +1500,7 @@ export function AccessControlPage() {
     ruleKind === "access"
       ? [
           { label: "Role", value: accessRole, mono: true },
-          { label: "Table", value: `${accessDatabase}.${accessTable}`, mono: true },
+          { label: "Table", value: targetName(accessTarget), mono: true },
           {
             label: "Allowed to",
             value: accesses.map((item) => PERMISSION_LABELS[item] ?? item).join(", "),
@@ -1423,7 +1510,7 @@ export function AccessControlPage() {
         ? [
             ...(perPerson ? [{ label: "Person", value: scopePrincipal }] : [{label: "Rule name", value: ruleName}]),
             { label: "Role", value: scopeRole, mono: true },
-            { label: "Table", value: `${scopeDatabase}.${scopeTable}`, mono: true },
+            { label: "Table", value: targetName(scopeTarget), mono: true },
             ...(perPerson ? [{ label: "Limit by", value: scopeDimension, mono: true },
             { label: "Matching column", value: scopeColumn, mono: true },
             { label: "Allowed values", value: scopeValues }] : [{label: "Rows to show", value: condition, mono: true}]),
@@ -1433,7 +1520,7 @@ export function AccessControlPage() {
               { label: "Role", value: maskRole, mono: true },
               {
                 label: "Column",
-                value: `${maskDatabase}.${maskTable}.${maskColumn}`,
+                value: `${targetName(maskTarget)}.${maskColumn}`,
                 mono: true,
               },
               {
@@ -1591,54 +1678,18 @@ export function AccessControlPage() {
                   onChange={setEffectiveRole}
                 />
               </div>
-              <div className="w-full sm:w-[180px]">
-                <SelectField
-                  label="Database"
-                  value={effectiveDatabase}
-                  options={databaseOptions}
-                  placeholder="Select database"
-                  onChange={(value) => {
-                    setEffectiveDatabase(value);
-                    setEffectiveSchema("");
-                    setEffectiveTable("");
-                  }}
-                />
-              </div>
-              <div className="w-full sm:w-[160px]">
-                <SelectField
-                  label="Schema"
-                  value={effectiveSchema}
-                  options={effectiveSchemas.data ?? []}
-                  placeholder={
-                    effectiveDatabase ? "Select schema" : "Select database first"
-                  }
-                  disabled={!effectiveDatabase || effectiveSchemas.isLoading}
-                  onChange={(value) => {
-                    setEffectiveSchema(value);
-                    setEffectiveTable("");
-                  }}
-                />
-              </div>
-              <div className="w-full sm:w-[200px]">
-                <SelectField
-                  label="Table"
-                  value={effectiveTable}
-                  options={effectiveTables.data ?? []}
-                  placeholder={
-                    effectiveSchema ? "Select table" : "Select schema first"
-                  }
-                  disabled={!effectiveSchema || effectiveTables.isLoading}
-                  onChange={setEffectiveTable}
-                />
-              </div>
+              <TablePicker
+                value={effectiveTarget}
+                databases={databaseOptions}
+                widths={["w-full sm:w-[180px]", "w-full sm:w-[160px]", "w-full sm:w-[200px]"]}
+                onChange={setEffectiveTarget}
+              />
               <div className="ms-auto">
                 <Button
                   disabled={
                     !effectivePrincipal ||
                     !effectiveRole ||
-                    !effectiveDatabase ||
-                    !effectiveSchema ||
-                    !effectiveTable ||
+                    !targetReady(effectiveTarget) ||
                     effective.isPending
                   }
                   onClick={() => effective.mutate()}
@@ -1875,34 +1926,21 @@ export function AccessControlPage() {
                   placeholder="Select role"
                   onChange={setAccessRole}
                 />
-                <SelectField
-                  label="Database"
-                  value={accessDatabase}
-                  options={databaseOptions}
-                  placeholder="Select database"
-                  onChange={(value) => {
-                    setAccessDatabase(value);
-                    setAccessTable("");
-                  }}
+                <TablePicker
+                  value={accessTarget}
+                  databases={databaseOptions}
+                  onChange={setAccessTarget}
                 />
-                <SelectField
-                  label="Table"
-                  value={accessTable}
-                  options={accessTables.data ?? []}
-                  placeholder={
-                    accessDatabase ? "Select table" : "Select database first"
-                  }
-                  disabled={!accessDatabase || accessTables.isLoading}
-                  onChange={setAccessTable}
-                />
-                <MultiSelectField
-                  label="Allowed to"
-                  values={accesses}
-                  options={PERMISSION_OPTIONS}
-                  labels={PERMISSION_LABELS}
-                  placeholder="Choose what it may do"
-                  onChange={setAccesses}
-                />
+                <div className="sm:col-span-2">
+                  <MultiSelectField
+                    label="Allowed to"
+                    values={accesses}
+                    options={PERMISSION_OPTIONS}
+                    labels={PERMISSION_LABELS}
+                    placeholder="Choose what it may do"
+                    onChange={setAccesses}
+                  />
+                </div>
               </div>
           ) : null}
           {ruleStep === 1 && ruleKind === "rows" ? (
@@ -1915,28 +1953,11 @@ export function AccessControlPage() {
                   onChange={setScopePrincipal}
                 /> : <div className="sm:col-span-2"><TextField id="row-rule-name" label="Rule name" value={ruleName}
                   onChange={setRuleName} placeholder="orders_region_apac" /></div>}
-                <SelectField
-                  label="Database"
-                  value={scopeDatabase}
-                  options={databaseOptions}
-                  placeholder="Select database"
+                <TablePicker
+                  value={scopeTarget}
+                  databases={databaseOptions}
                   onChange={(value) => {
-                    setScopeDatabase(value);
-                    setScopeTable("");
-                    setScopeDimension("");
-                    setScopeColumn("");
-                  }}
-                />
-                <SelectField
-                  label="Table"
-                  value={scopeTable}
-                  options={scopeTables.data ?? []}
-                  placeholder={
-                    scopeDatabase ? "Select table" : "Select database first"
-                  }
-                  disabled={!scopeDatabase || scopeTables.isLoading}
-                  onChange={(value) => {
-                    setScopeTable(value);
+                    setScopeTarget(value);
                     setScopeDimension("");
                     setScopeColumn("");
                   }}
@@ -1947,11 +1968,11 @@ export function AccessControlPage() {
                   value={scopeDimension}
                   options={scopeColumns.data ?? []}
                   placeholder={
-                    scopeTable
+                    scopeTarget.table
                       ? "Select what to limit by"
                       : "Select table first"
                   }
-                  disabled={!scopeTable || scopeColumns.isLoading}
+                  disabled={!scopeTarget.table || scopeColumns.isLoading}
                   onChange={(value) => {
                     setScopeDimension(value);
                     if (!scopeColumn) setScopeColumn(value);
@@ -1962,9 +1983,9 @@ export function AccessControlPage() {
                   value={scopeColumn}
                   options={scopeColumns.data ?? []}
                   placeholder={
-                    scopeTable ? "Select column" : "Select table first"
+                    scopeTarget.table ? "Select column" : "Select table first"
                   }
-                  disabled={!scopeTable || scopeColumns.isLoading}
+                  disabled={!scopeTarget.table || scopeColumns.isLoading}
                   onChange={setScopeColumn}
                 />
                 <div className="sm:col-span-2">
@@ -2008,7 +2029,7 @@ export function AccessControlPage() {
                         </PopoverContent>
                       </Popover>
                     )}
-                    {caller?.roles.includes(scopeRole) && <Button variant="ghost" size="sm" disabled={!scopeTable || !condition || scopePreview.isPending}
+                    {caller?.roles.includes(scopeRole) && <Button variant="ghost" size="sm" disabled={!scopeTarget.table || !condition || scopePreview.isPending}
                       onClick={() => scopePreview.mutate()}>Preview rows</Button>}
                   </div>
 
@@ -2027,27 +2048,11 @@ export function AccessControlPage() {
                   placeholder="Select role"
                   onChange={setMaskRole}
                 />
-                <SelectField
-                  label="Database"
-                  value={maskDatabase}
-                  options={databaseOptions}
-                  placeholder="Select database"
+                <TablePicker
+                  value={maskTarget}
+                  databases={databaseOptions}
                   onChange={(value) => {
-                    setMaskDatabase(value);
-                    setMaskTable("");
-                    setMaskColumn("");
-                  }}
-                />
-                <SelectField
-                  label="Table"
-                  value={maskTable}
-                  options={maskTables.data ?? []}
-                  placeholder={
-                    maskDatabase ? "Select table" : "Select database first"
-                  }
-                  disabled={!maskDatabase || maskTables.isLoading}
-                  onChange={(value) => {
-                    setMaskTable(value);
+                    setMaskTarget(value);
                     setMaskColumn("");
                   }}
                 />
@@ -2056,9 +2061,9 @@ export function AccessControlPage() {
                   value={maskColumn}
                   options={maskColumns.data ?? []}
                   placeholder={
-                    maskTable ? "Select column" : "Select table first"
+                    maskTarget.table ? "Select column" : "Select table first"
                   }
-                  disabled={!maskTable || maskColumns.isLoading}
+                  disabled={!maskTarget.table || maskColumns.isLoading}
                   onChange={setMaskColumn}
                 />
                 <ChoiceField

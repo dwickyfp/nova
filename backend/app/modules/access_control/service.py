@@ -625,7 +625,7 @@ class AccessControlService:
         self.require_security_admin(security)
         if any(roles.is_account_admin(role) for role in body.roles):
             raise AccessControlError("ACCOUNTADMIN privileges are protected")
-        definition = body.model_dump(exclude={"expected_revision"})
+        definition = body.model_dump(exclude={"expected_revision", "schema_name"})
         definition["roles"] = sorted({roles.folded(r) for r in body.roles})
         definition["except_roles"] = sorted({roles.folded(r) for r in body.except_roles})
         applied = set(definition["roles"]) - set(definition["except_roles"])

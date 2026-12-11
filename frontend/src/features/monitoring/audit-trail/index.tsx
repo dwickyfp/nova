@@ -60,6 +60,8 @@ export interface AuditItem {
   result?: string
   source_label?: string
   change_summary?: string
+  /** A policy store event's object in words, where its stored name is an ID. */
+  object_label?: string
   deny_reason?: string
   client_label?: string
   /** IDs of the access rules that decided the event. The name is the stored

@@ -437,13 +437,15 @@ async def test_rule_history_selects_successful_policy_changes_and_recorded_summa
                   action="CHANGE_MASK", change_summary="Added FINANCE_STEWARD exception")
     await append(registry, identity(), entry)
     await append(registry, identity(), replace(entry, status="ERROR"))
+    # Roles are access changes too (Data Access → History, QA D6).
     await append(registry, identity(), replace(entry, object_type="ROLE", action="CREATE_ROLE"))
+    await append(registry, identity(), replace(entry, object_type="QUERY", action="SELECT"))
     await append(registry, identity(), replace(entry, action="CREATE_MASK"), actor=BOB)
     async with registry("web", ADMIN, read_only=True) as (_, conn):
         reader = AuditReader(conn)
         selection = AuditFilter(rule_changes_only=True, users=("alice", "bob"),
                                 change_search="finance_steward")
-        assert await reader.count(selection) == 2
+        assert await reader.count(selection) == 3
         changed = await reader.audit_page(replace(selection, change_kind="Changed"),
                                           limit=6, offset=0)
         assert [(item["user_name"], item["change_summary"]) for item in changed] == [

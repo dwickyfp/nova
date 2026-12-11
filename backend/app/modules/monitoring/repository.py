@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from app.common.audit_origin import CLIENT_LABELS
-from app.common.metadata_audit import AuditReader, audit_filter
+from app.common.metadata_audit import AuditReader, audit_filter, store_change
 from app.core.metadata_scope import metadata_transaction
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.monitoring.audit_projection import audit_statements
@@ -209,6 +209,13 @@ class MonitoringRepository:
             items = []
             for row in rows:
                 item = dict(row)
+                # A policy store event names its object and change in words.
+                label, summary = store_change(item)
+                item.pop("metadata_key", None)
+                if label:
+                    item["object_label"] = label
+                if summary and not item.get("change_summary"):
+                    item["change_summary"] = summary
                 item["sql_text"] = shown.get(row["sql_text"]) if row["sql_text"] else None
                 item["client_label"] = CLIENT_LABELS.get(item.pop("client_category"))
                 filename = item.pop("file_name", None)

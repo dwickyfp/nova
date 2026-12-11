@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, BarChart3, ChevronLeft, Ellipsis, Star, LayoutDashboard, CalendarClock, Check, Download, FileSpreadsheet, Filter, Hash, History, ImagePlus, Layers, Loader2, Magnet, MousePointerClick, Pencil, Plus, SquareFunction,
-  MessageSquare, Printer, Redo2, Funnel, Variable, RefreshCw, Share2, Sparkles, Table2, Type, Undo2, Upload, Bookmark as BookmarkIcon,
+  MessageSquare, Printer, Redo2, Funnel, Variable, RefreshCw, Share2, Sparkles, Table2, Trash2, Type, Undo2, Upload, Bookmark as BookmarkIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -30,7 +30,7 @@ import {
   authorizeExport, chartImage, chartSettled, fileName, hasImage, printHtml, reportHtml, resultTable, saveFile, toCsv, toXlsx,
   type ChartFileFormat, type ReportItem, type ResultTable,
 } from './export'
-import { chartDocumentQuery } from './hooks'
+import { canDeleteDashboard, chartDocumentQuery } from './hooks'
 import { chartRequest, combinesOther, freshChartData, remainderOf, totalsRequest } from '../charts/chart-data'
 import { printImage } from '../charts/print-image'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -75,6 +75,7 @@ import { useComments } from './comments'
 import { usePresence } from './presence'
 import { PresenceAvatars } from './presence-ui'
 import { FavoriteStar, useFavorites } from './favorites'
+import { DeleteDashboardDialog } from './delete-dashboard'
 import { AS_OF, useDataAsOf, ZoomControl } from './view-chrome'
 import { bookmarkView, captureBookmark, hiddenOn, withHidden } from './bookmarks'
 import { BookmarksPane, withoutBookmark } from './bookmarks-pane'
@@ -262,6 +263,17 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
   }, [definition, pageId])
   const presence = usePresence({ dashboardId, pageId: page?.page_id ?? null, editing })
   const favorites = useFavorites()
+  // Only the owner may delete a dashboard. The owner's entry in this workspace's
+  // draft list names them; it is the same list the Dashboards page reads.
+  const me = useAuthStore(state => state.auth.user?.username)
+  const drafts = useQuery({
+    queryKey: ['native-dataviz', 'dashboards', epoch, workspaceId, true],
+    queryFn: ({ signal }) => documents.list('dashboards', workspaceId, { draft: true, limit: 100, signal }),
+    enabled: canEdit && Boolean(me), retry: false,
+  })
+  const canDelete = canEdit && canDeleteDashboard(
+    drafts.data?.find(item => item.resource_id === dashboardId.toLowerCase())?.owner_name, me)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const grants = useQuery({
     queryKey: ['native-dataviz', 'grants', epoch, dashboardId],
     queryFn: ({ signal }) => documents.grants('dashboards', dashboardId, { signal }),
@@ -934,6 +946,7 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
             {canEdit && <DropdownMenuItem onSelect={() => setHistoryOpen(true)}><History />Version history</DropdownMenuItem>}
             {canEdit && <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => { setEditing(true); clearSelection(); setInspector(null) }}><Pencil />Edit</DropdownMenuItem></>}
             {canPublish && state !== 'Published' && <DropdownMenuItem disabled={status === 'saving'} onSelect={() => setPublishOpen(true)}><Upload />Publish</DropdownMenuItem>}
+            {canDelete && <><DropdownMenuSeparator /><DropdownMenuItem variant='destructive' disabled={status === 'saving'} onSelect={() => setDeleteOpen(true)}><Trash2 />Delete</DropdownMenuItem></>}
           </DropdownMenuContent>
   )
   const tapIcon = 'size-11 rounded-[10px] text-ink-secondary [&_svg]:size-5'
@@ -1321,6 +1334,8 @@ function Editor({ dashboardId, workspaceId, onBack, refreshToken, onContextChang
     {scheduleOpen && page && <ScheduleDialog open onOpenChange={setScheduleOpen} dashboardId={dashboardId}
       pages={definition.pages} pageId={page.page_id} />}
     {shareOpen && <ShareDialog open onOpenChange={setShareOpen} dashboardId={dashboardId} workspaceId={workspaceId} definition={definition} />}
+    <DeleteDashboardDialog dashboard={deleteOpen ? { id: dashboardId, title: definition.title, revision } : null}
+      onClose={() => setDeleteOpen(false)} onDeleted={() => { setDeleteOpen(false); onBack() }} />
     {linking && <LinkDialog open onOpenChange={value => { if (!value) setLinking(null) }} dashboardId={dashboardId}
       widgetId={linking.widget.widget_id} chart={linking.chart} saving={savingLink}
       existing={linksFor(linking.widget)[0]} onSave={link => void saveLink(link)} />}

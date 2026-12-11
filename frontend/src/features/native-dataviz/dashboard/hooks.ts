@@ -63,3 +63,10 @@ export function useDashboards() {
   }
 }
 
+/**
+ * Only a dashboard's owner may delete it (the server refuses anyone else),
+ * so the action is offered to the owner only.
+ */
+export function canDeleteDashboard(ownerName: string | undefined, me: string | undefined) {
+  return Boolean(me) && ownerName === me
+}

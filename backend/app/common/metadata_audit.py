@@ -322,18 +322,17 @@ class AuditFilter:
             conditions.append(f"({_AUDIT_RESULT})=%s")
             params.append(self.result)
         if self.rule_changes_only:
-            conditions.append("event_type='security_admin' AND status='SUCCESS' AND "
-                              "object_type IN ('PRIVILEGE','ROW_ACCESS_POLICY',"
-                              "'MASKING_POLICY','RANGER_POLICY','RANGER_ROW_FILTER',"
-                              "'RANGER_MASK_POLICY')")  # earlier events keep their type
+            conditions.append(_ACCESS_CHANGES)
         if self.change_kind:
             conditions.append("CASE WHEN split_part(upper(action),'_',1)='CREATE' THEN 'Created' "
-                              "WHEN split_part(upper(action),'_',1) IN ('DELETE','DROP','REVOKE') "
+                              "WHEN split_part(upper(action),'_',1) IN "
+                              "('DELETE','DROP','REVOKE','DETACH') "
                               "THEN 'Removed' ELSE 'Changed' END=%s")
             params.append(self.change_kind)
         if self.change_search:
+            # A store event names its roles and tables in its recorded row.
             conditions.append("strpos(lower(concat_ws(' ',user_name,object_name,action,"
-                              "change_summary)),lower(%s))>0")
+                              "change_summary,metadata_key::text)),lower(%s))>0")
             params.append(self.change_search)
         if self.users:
             conditions.append("user_name=ANY(%s)")
@@ -369,6 +368,128 @@ class AuditFilter:
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_]{1,128}")
 
+#: The page events of access changes: what LakeSpace's own pages recorded.
+#: Earlier events keep the type they were written with.
+_PAGE_ACCESS_TYPES = ("PRIVILEGE", "ROW_ACCESS_POLICY", "MASKING_POLICY", "ROLE",
+                      "ROLE_MEMBERSHIP", "ROLE_HIERARCHY", "RANGER_POLICY",
+                      "RANGER_ROW_FILTER", "RANGER_MASK_POLICY")
+#: The policy store's own record of each change, whoever made it and however
+#: (a page, SQL, a MySQL client, an assistant). Each maps to the page event
+#: types that record the same change.
+#: Object type prefixes of store events: rows written before metadata
+#: migration 0129 keep the earlier prefix.
+_STORE_PREFIXES = ("lakespace", "nova")  # rebrand-r8b: keep, rebrand-r8: keep
+_STORE_USER_TYPES = tuple(f"{prefix}_user" for prefix in _STORE_PREFIXES)
+
+_STORE_ACCESS_TYPES = {
+    "role": ("ROLE", "ROLE_HIERARCHY"),
+    "privilege": ("PRIVILEGE",),
+    "data_policy": ("ROW_ACCESS_POLICY", "MASKING_POLICY"),
+    "impersonation": (),
+}
+
+
+def _quoted(values: tuple[str, ...] | list[str]) -> str:
+    return ",".join(f"'{value}'" for value in values)
+
+
+def _store_match() -> str:
+    """The page event types recording the same change as the outer store event."""
+    branches = " ".join(
+        f"WHEN a.object_type IN ({_quoted([f'{p}_{kind}' for p in _STORE_PREFIXES])}) "
+        f"THEN ARRAY[{_quoted(pages)}]::text[]"
+        for kind, pages in _STORE_ACCESS_TYPES.items() if pages
+    )
+    return (f"CASE {branches} WHEN a.object_type IN ({_quoted(_STORE_USER_TYPES)}) "
+            "THEN ARRAY['ROLE_MEMBERSHIP']::text[] ELSE ARRAY[]::text[] END")
+
+
+#: Data Access → History: page events of access changes, and the store's
+#: events of changes no page recorded. A store event is left out when the
+#: same person has a page event of the same kind from a moment before it to a
+#: minute after (the page writes its event once the change is made), so a
+#: change made in a page is listed once, in the page's words. Readers of this
+#: filter alias the audit log ``a``.
+_ACCESS_CHANGES = (
+    "a.status='SUCCESS' AND ("
+    f"(a.event_type='security_admin' AND a.object_type IN ({_quoted(_PAGE_ACCESS_TYPES)}))"
+    " OR (a.event_type='metadata' AND (a.object_type IN ("
+    + _quoted([f"{prefix}_{kind}" for kind in _STORE_ACCESS_TYPES
+               for prefix in _STORE_PREFIXES])
+    + f") OR (a.object_type IN ({_quoted(_STORE_USER_TYPES)}) "
+    "AND a.action IN ('GRANT_ROLE','REVOKE_ROLE'))) "
+    "AND NOT EXISTS (SELECT 1 FROM lakespace_meta.audit_log page "
+    "WHERE page.event_type='security_admin' AND page.status='SUCCESS' "
+    "AND page.user_name=a.user_name "
+    "AND page.event_time BETWEEN a.event_time-interval '5 seconds' "
+    "AND a.event_time+interval '60 seconds' "
+    f"AND page.object_type=ANY({_store_match()}))))"
+)
+
+
+def store_change(event: dict[str, Any]) -> tuple[str | None, str | None]:
+    """A policy store event's object and change in words: ``(label, summary)``.
+
+    The store records grants on an object by its ID and the rest as rows of
+    its tables; this names them as the History tab shows them. Events of other
+    kinds, and store events without a recorded row, give ``(None, None)``.
+    """
+    key = event.get("metadata_key")
+    kind = str(event.get("object_type") or "")
+    for prefix in _STORE_PREFIXES:
+        kind = kind.removeprefix(f"{prefix}_")
+    if event.get("event_type") != "metadata" or not isinstance(key, dict):
+        return None, None
+    action = str(event.get("action") or "")
+
+    def text(name: str) -> str:
+        return str(key.get(name) or "")
+
+    if kind == "privilege":
+        privilege, role = text("privilege"), text("grantee_role")
+        if key.get("object_id"):
+            label = f"{role} on a {text('object_kind').replace('_', ' ') or 'object'}"
+            target = f"a {text('object_kind').replace('_', ' ') or 'object'}"
+        else:
+            scope = text("scope")
+            place = ".".join(part for part in (text("database_name"), text("schema_name")) if part)
+            objects = f"{text('object_kind').replace('_', ' ')}s"
+            target = {"account": "the account", "database": f"database {place}",
+                      "all": f"all {objects} in {place}",
+                      "future": f"future {objects} in {place}"}.get(scope, place or "the account")
+            label = f"{role} on {target}"
+        summary = {"GRANT_PRIVILEGE": f"Granted {privilege} on {target} to {role}",
+                   "REVOKE_PRIVILEGE": f"Revoked {privilege} on {target} from {role}",
+                   "ALTER_GRANT": f"Changed the grant of {privilege} on {target} to {role}"}
+        return label, summary.get(action)
+    if kind == "role":
+        if action in {"GRANT_ROLE", "REVOKE_ROLE"}:
+            granted, grantee = text("granted_role"), text("grantee_role")
+            return grantee, (f"Granted role {granted} to role {grantee}" if action == "GRANT_ROLE"
+                             else f"Revoked role {granted} from role {grantee}")
+        name = text("role_name")
+        return name, {"CREATE_ROLE": f"Created role {name}", "DROP_ROLE": f"Dropped role {name}",
+                      "ALTER_ROLE": f"Changed the description of role {name}"}.get(action)
+    if kind == "user" and action in {"GRANT_ROLE", "REVOKE_ROLE"}:
+        user, role = text("user_name"), text("role_name")
+        return user, (f"Granted role {role} to {user}" if action == "GRANT_ROLE"
+                      else f"Revoked role {role} from {user}")
+    if kind == "data_policy":
+        policy = text("policy_name")
+        noun = "row access policy" if text("policy_kind") == "row_access" else "masking policy"
+        if action in {"CREATE_POLICY", "DROP_POLICY"}:
+            verb = "Created" if action == "CREATE_POLICY" else "Dropped"
+            return policy, f"{verb} {noun} {policy}"
+        table = ".".join(text(part) for part in ("database_name", "schema_name", "table_name"))
+        place = f"column {text('column_name')} of {table}" if text("column_name") else table
+        verb = "Attached" if action == "ATTACH_POLICY" else "Detached"
+        return table, f"{verb} {noun} {policy} {'to' if verb == 'Attached' else 'from'} {place}"
+    if kind == "impersonation":
+        role, user = text("grantee_role"), text("user_name")
+        return user, (f"Allowed role {role} to act as {user}" if action == "GRANT_IMPERSONATION"
+                      else f"Stopped role {role} acting as {user}")
+    return None, None
+
 
 class InvalidAuditFilter(LakeSpaceException):
     def __init__(self) -> None:
@@ -398,7 +519,7 @@ class AuditReader:
     async def count(self, selection: AuditFilter) -> int:
         where, params = selection.where()
         rows = await self._fetch(
-            f"SELECT count(*) AS total FROM lakespace_meta.audit_log WHERE {where}", params,
+            f"SELECT count(*) AS total FROM lakespace_meta.audit_log a WHERE {where}", params,
         )
         return int(rows[0]["total"]) if rows else 0
 
@@ -419,7 +540,7 @@ class AuditReader:
         where, params = selection.where()
         order = "DESC" if newest_first else "ASC"
         return await self._fetch(
-            f"SELECT {','.join(columns)} FROM lakespace_meta.audit_log WHERE {where} "
+            f"SELECT {','.join(columns)} FROM lakespace_meta.audit_log a WHERE {where} "
             f"ORDER BY event_time {order},log_id {order} LIMIT %s OFFSET %s",
             [*params, limit, offset],
         )
@@ -434,7 +555,7 @@ class AuditReader:
             "SELECT log_id,query_id,event_type,event_time,user_name,active_role,principal_type,"
             "object_type,object_name,action,sql_text,status,duration_ms,rows_affected,session_id,"
             "database_name,schema_name,file_id,execution_purpose,ranger_policy_ids,client_category,deny_reason,"
-            "change_summary,"
+            "change_summary,metadata_key,"
             "(SELECT name FROM lakespace_meta.config_workspace_entries entry "
             "WHERE entry.id=a.file_id AND NOT entry.is_deleted) AS file_name,"
             f"{_AUDIT_RESULT} AS result FROM lakespace_meta.audit_log a WHERE {where} "
@@ -445,7 +566,7 @@ class AuditReader:
         where, params = selection.where()
         return await self._fetch(
             "SELECT user_name,CASE WHEN bool_and(principal_type='USER') THEN 'USER' ELSE 'SERVICE' "
-            "END AS principal_type,count(*) AS count FROM lakespace_meta.audit_log "
+            "END AS principal_type,count(*) AS count FROM lakespace_meta.audit_log a "
             f"WHERE {where} AND user_name IS NOT NULL GROUP BY user_name "
             "ORDER BY principal_type,user_name", params,
         )
@@ -458,7 +579,7 @@ class AuditReader:
             "count(*) FILTER (WHERE status='ERROR') AS error_count, "
             "count(*) FILTER (WHERE status='SUCCESS') AS success_count, "
             "count(*) FILTER (WHERE status IS DISTINCT FROM 'ERROR') AS non_error_count "
-            f"FROM lakespace_meta.audit_log WHERE {where}",
+            f"FROM lakespace_meta.audit_log a WHERE {where}",
             params,
         )
         return dict(rows[0])
@@ -475,7 +596,7 @@ class AuditReader:
             "coalesce(avg(coalesce(duration_ms,0)),0)::float8 AS avg_duration_ms, "
             "coalesce(sum(coalesce(rows_affected,0)),0)::bigint AS total_rows, "
             "count(*) FILTER (WHERE status='ERROR') AS error_count "
-            f"FROM lakespace_meta.audit_log WHERE {where} GROUP BY period ORDER BY period",
+            f"FROM lakespace_meta.audit_log a WHERE {where} GROUP BY period ORDER BY period",
             params,
         )
 
@@ -533,7 +654,7 @@ class AuditReader:
         """The newest matching event time per user."""
         where, params = selection.where()
         rows = await self._fetch(
-            "SELECT user_name, max(event_time) AS latest FROM lakespace_meta.audit_log "
+            "SELECT user_name, max(event_time) AS latest FROM lakespace_meta.audit_log a "
             f"WHERE {where} AND user_name IS NOT NULL GROUP BY user_name",
             params,
         )

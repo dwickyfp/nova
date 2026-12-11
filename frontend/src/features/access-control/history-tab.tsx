@@ -1,6 +1,8 @@
 /**
- * History tab (frame 44b): every access change LakeSpace made in the policy store,
- * read from the Audit trail's security admin events.
+ * History tab (frame 44b): every access change in the policy store, read from
+ * the audit record: what LakeSpace's pages recorded, and the store's own record
+ * of changes made in SQL or another client. Reading it needs a role that may
+ * read Audit.
  */
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -29,11 +31,15 @@ import {
   ToolbarSearch,
   ToolbarSpacer,
 } from "@/features/monitoring/components/lake-kit";
-import { api } from "@/lib/api-client";
+import { ApiError, api } from "@/lib/api-client";
 
 type ChangeKind = "Created" | "Changed" | "Removed";
 
-/** What each security admin action did, in words, and its change kind. */
+/**
+ * What each action did, in words, and its change kind (the server's
+ * ``change_kind`` filter uses the same rule: CREATE is Created; DELETE, DROP,
+ * REVOKE and DETACH are Removed; the rest Changed).
+ */
 const ACTIONS: Record<string, { kind: ChangeKind; text: string }> = {
   CREATE_MASK: { kind: "Created", text: "Created a column mask" },
   CREATE_ROW_CONDITION: { kind: "Created", text: "Created a row filter" },
@@ -48,6 +54,16 @@ const ACTIONS: Record<string, { kind: ChangeKind; text: string }> = {
   REVOKE_ACCESS: { kind: "Removed", text: "Took table access away" },
   PUT_DATA_SCOPE: { kind: "Changed", text: "Set which rows a role sees" },
   PUT_MASK: { kind: "Changed", text: "Set how a column is hidden" },
+  ALTER_ROLE: { kind: "Changed", text: "Changed the role" },
+  GRANT_PRIVILEGE: { kind: "Changed", text: "Granted a privilege" },
+  ALTER_GRANT: { kind: "Changed", text: "Changed a grant" },
+  REVOKE_PRIVILEGE: { kind: "Removed", text: "Revoked a privilege" },
+  CREATE_POLICY: { kind: "Created", text: "Created a data policy" },
+  DROP_POLICY: { kind: "Removed", text: "Dropped a data policy" },
+  ATTACH_POLICY: { kind: "Changed", text: "Applied a data policy to a table" },
+  DETACH_POLICY: { kind: "Removed", text: "Removed a data policy from a table" },
+  GRANT_IMPERSONATION: { kind: "Changed", text: "Let a role act as a person" },
+  REVOKE_IMPERSONATION: { kind: "Removed", text: "Stopped a role acting as a person" },
 };
 
 const KIND_TONE: Record<ChangeKind, "success" | "info" | "danger"> = {
@@ -80,7 +96,8 @@ export function AccessHistoryTab() {
   const [users, setUsers] = useState<string[]>([]);
   const [kind, setKind] = useState("");
   const [openEvent, setOpenEvent] = useState<AuditItem | null>(null);
-  const params = new URLSearchParams({event_type: "security_admin", rule_changes_only: "true", limit: String(pageSize),
+  // Access changes of every kind: the server selects them, not one event type.
+  const params = new URLSearchParams({rule_changes_only: "true", limit: String(pageSize),
     offset: String((page - 1) * pageSize)});
   if (period) {
     params.set("date_from", period.from.toISOString());
@@ -94,8 +111,11 @@ export function AccessHistoryTab() {
     queryFn: () => api.get<{items: AuditItem[]; total: number;
       people?: {user_name: string; count: number}[]}>(`/monitoring/audit?${params}`),
     placeholderData: keepPreviousData,
+    // A refusal is an answer; only a failure of the audit trail is retried.
+    retry: (failures, error) => !(error instanceof ApiError && error.status < 500) && failures < 3,
   });
   const shown = history.data?.items ?? [];
+  const forbidden = history.error instanceof ApiError && history.error.status === 403;
   const total = history.data?.total ?? 0;
   return (
     <>
@@ -118,6 +138,12 @@ export function AccessHistoryTab() {
       <TableCard>
         {history.isPending ? (
           <SkeletonRows rows={5} label="Loading access history" />
+        ) : forbidden ? (
+          <LakeEmpty
+            icon={AlertCircle}
+            title="Your role cannot read the history"
+            description="Access changes come from Audit. Switch to a role that may read Audit, such as SECURITYADMIN."
+          />
         ) : history.isError ? (
           <LakeEmpty
             icon={AlertCircle}
@@ -136,7 +162,7 @@ export function AccessHistoryTab() {
             description={
               search.trim()
                 ? "Clear the search to see every change."
-                : "Rules and role changes made in LakeSpace appear here."
+                : "Grants, roles, row filters and masks changed in this period appear here, whether made on this page or in SQL."
             }
           />
         ) : (
@@ -176,7 +202,7 @@ export function AccessHistoryTab() {
                       </TableCell>
                       <TableCell className="truncate">
                         <span className="type-mono text-foreground">
-                          {item.object_name || "—"}
+                          {item.object_label || item.object_name || "—"}
                         </span>
                       </TableCell>
                       <TableCell>

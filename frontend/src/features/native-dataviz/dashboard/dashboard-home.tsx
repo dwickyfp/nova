@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Ellipsis, ExternalLink, Eye, LayoutDashboard, Pencil, Plus, Search, Star, X } from 'lucide-react'
+import { Ellipsis, ExternalLink, Eye, LayoutDashboard, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
@@ -17,8 +18,9 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import { nativeDocuments } from '../documents'
 import { FilterChip, InitialsAvatar, SectionHead, Segmented } from '../lake-kit'
-import { useDashboards, type DashboardEntry } from './hooks'
+import { canDeleteDashboard, useDashboards, type DashboardEntry } from './hooks'
 import { FavoriteStar, useFavorites } from './favorites'
+import { DeleteDashboardDialog, type DeletingDashboard } from './delete-dashboard'
 
 type Scope = 'all' | 'shared' | 'drafts'
 
@@ -44,6 +46,7 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
   const [space, setSpace] = useState<string | null>(null)
   const [owner, setOwner] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState<DeletingDashboard | null>(null)
   // M10: on a phone the search field opens from the header's search button.
   const [searching, setSearching] = useState(false)
 
@@ -64,7 +67,7 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
   // Favorites follow the same search and filters, in the order they were starred.
   // A dashboard the role can no longer see is never shown, even if it is starred.
   const starred = favorites.ids.flatMap(id => visible.find(item => item.resource_id === id) ?? [])
-  const cardProps = { me, onOpen, isFavorite: favorites.has, onFavorite: favorites.toggle }
+  const cardProps = { me, onOpen, isFavorite: favorites.has, onFavorite: favorites.toggle, onDelete: setDeleting }
 
   return <div className='@container/home flex min-h-0 flex-1 flex-col'>
     <div className='shrink-0 px-5 pt-4 pb-3.5 @max-md/home:hidden'>
@@ -139,6 +142,8 @@ export function DashboardHome({ onOpen }: { onOpen: (entry: { dashboardId: strin
     </div>
     {creating && <CreateDashboard spaces={spaces.filter(item => item.permission !== 'view')} onClose={() => setCreating(false)}
       onCreated={entry => { setCreating(false); refetch(); onOpen(entry) }} />}
+    <DeleteDashboardDialog dashboard={deleting} onClose={() => setDeleting(null)}
+      onDeleted={() => { setDeleting(null); refetch() }} />
   </div>
 }
 
@@ -226,6 +231,7 @@ function MiniThumbnail({ id, favorite = false }: { id: string; favorite?: boolea
 type CardProps = {
   item: DashboardEntry; me: string; onOpen: (entry: { dashboardId: string; workspaceId: string }) => void
   isFavorite: (id: string) => boolean; onFavorite: (id: string, favorite: boolean) => void
+  onDelete: (dashboard: DeletingDashboard) => void
 }
 
 /** Opens the dashboard; it covers the whole card, while the star and the menu sit above it. */
@@ -236,9 +242,11 @@ function OpenLink({ item, onOpen, className }: Pick<CardProps, 'item' | 'onOpen'
   </button>
 }
 
-/** The card's `…` menu: open it, or star and unstar it. */
-function CardMenu({ item, onOpen, isFavorite, onFavorite }: Omit<CardProps, 'me'>) {
+/** The card's `…` menu: open it, star and unstar it, and, for its owner, delete it. */
+function CardMenu({ item, me, onOpen, isFavorite, onFavorite, onDelete }: CardProps) {
   const favorite = isFavorite(item.resource_id)
+  // The owner's list entry is the draft, whose revision the delete expects.
+  const deletable = item.editable && canDeleteDashboard(item.owner_name, me)
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
       <Button variant='ghost' size='icon-sm' className='relative z-10 shrink-0' aria-label={`More for ${item.title}`}><Ellipsis /></Button>
@@ -248,6 +256,12 @@ function CardMenu({ item, onOpen, isFavorite, onFavorite }: Omit<CardProps, 'me'
       <DropdownMenuItem onSelect={() => onFavorite(item.resource_id, !favorite)}>
         <Star />{favorite ? 'Remove from favorites' : 'Add to favorites'}
       </DropdownMenuItem>
+      {deletable && <>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant='destructive' onSelect={() => onDelete({ id: item.resource_id, title: item.title, revision: item.revision })}>
+          <Trash2 />Delete
+        </DropdownMenuItem>
+      </>}
     </DropdownMenuContent>
   </DropdownMenu>
 }
@@ -260,7 +274,7 @@ function OwnerAvatar({ item, me }: { item: DashboardEntry; me: string }) {
   </span>
 }
 
-function DashboardCard({ item, me, onOpen, isFavorite, onFavorite }: CardProps) {
+function DashboardCard({ item, me, onOpen, isFavorite, onFavorite, onDelete }: CardProps) {
   const published = Boolean(item.current_publication_id)
   const favorite = isFavorite(item.resource_id)
   // Wide: a card with a page schematic. Phone (M10): a list row with a small schematic and one caption line.
@@ -272,7 +286,7 @@ function DashboardCard({ item, me, onOpen, isFavorite, onFavorite }: CardProps) 
       <span className='flex h-6 min-w-0 items-center gap-1 type-body-medium text-foreground'>
         <OpenLink item={item} onOpen={onOpen} className='flex-1' />
         <FavoriteStar title={item.title} on={favorite} onChange={next => onFavorite(item.resource_id, next)} className='relative z-10' />
-        <CardMenu item={item} onOpen={onOpen} isFavorite={isFavorite} onFavorite={onFavorite} />
+        <CardMenu item={item} me={me} onOpen={onOpen} isFavorite={isFavorite} onFavorite={onFavorite} onDelete={onDelete} />
       </span>
       <span className='flex h-6 min-w-0 items-center gap-1.5'>
         <StatusBadge tone={published ? 'success' : 'neutral'}>{published ? 'Published' : 'Draft'}</StatusBadge>

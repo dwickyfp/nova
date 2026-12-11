@@ -7,6 +7,7 @@ from app.core.security import session_password
 from app.modules.access_control.role_activation import RoleActivationError
 from app.modules.access_control.row_conditions import named_predicate
 from app.modules.access_control.security_context import SecurityContext
+from app.modules.access_control.service import DEFAULT_CATALOG, _relation
 from app.modules.query.service import query_service
 from app.sql_frontend.engine import current_engine
 
@@ -18,6 +19,7 @@ async def live_rows(
     database: str,
     table: str,
     *,
+    schema: str | None = None,
     include_count: bool = False,
     condition: str | None = None,
 ) -> dict[str, Any] | None:
@@ -30,7 +32,12 @@ async def live_rows(
         return None
     db = check_identifier(database, field="database")
     relation = check_identifier(table, field="table")
-    target = f"`{db}`.`{relation}`"
+    # ``database.schema.table``; without a schema, ``database.table`` as an
+    # earlier caller names it (a schema of the session's database).
+    if schema is None:
+        target = _relation(DEFAULT_CATALOG, db, relation)
+    else:
+        target = _relation(db, check_identifier(schema, field="schema"), relation)
     predicate = named_predicate(condition)[1] if condition is not None else None
     where = f" WHERE {predicate}" if predicate else ""
     requested = actor if role == actor.active_role else actor.switched(role)
