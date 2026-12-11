@@ -474,7 +474,12 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   TABLE t ALTER COLUMN c SET | UNSET MASKING POLICY p` against this store
   (`GrantLookup::change_policy`), as the signed-in user and its active role;
   the store decides who may. Names are taken in full (the session's database
-  and schema complete a short one). `CREATE OR REPLACE` of a policy changes its
+  and schema complete a short one). Before a change is written, the gateway
+  checks it against the store as last read (fresh, or
+  `LAKESPACE_STORAGE_UNAVAILABLE`): a policy whose branch names a role the
+  store does not have is `LAKESPACE_OBJECT_NOT_FOUND`, and a mask attached to
+  a column whose type is not its argument's (a `VARCHAR` argument fits a
+  `VARCHAR(n)` column) is `LAKESPACE_TYPE_MISMATCH`; nothing is written. `CREATE OR REPLACE` of a policy changes its
   body in one store transaction and keeps its attachments (0120); a
   replacement that reads a different number of columns than an attachment
   binds is refused (`LAKESPACE_DEPENDENT_OBJECTS`): detach it first.
@@ -503,6 +508,18 @@ Tests: `backend/tests/integration/test_metadata_lakespace_roles_admin.py` and
   gateway reads the store again, so the next statement sees it. Grants on
   connections, functions, models by name, users, policies, and `ALL`
   databases or schemas are refused (`LAKESPACE_FEATURE_UNSUPPORTED`).
+  `GRANT ROLE` and `REVOKE ROLE` are not statements here yet: roles are
+  granted through the app's API over 0068 and the user store, which the
+  engine's login cannot call (NSQL-GOV-004, W5).
+- **Tests of grants and policies through SQL.**
+  `grants_and_policies_in_the_store_govern_reads` in lakespace-gateway's
+  `tests/it/policy_store.rs` (PG17, CI's "Engine policy store (PostgreSQL
+  17)" job) runs `GRANT`, `REVOKE`, `CREATE ROW ACCESS | MASKING POLICY` and
+  their attachments in sessions over this store, with it as the only source
+  of grants, and reads under each role: a grant on one table and `ALL` and
+  `FUTURE` grants, a revoke on the next statement, row access branches and
+  `ELSE`, each mask kind's value, and the two refusals above
+  (NSQL-GOV-001..003, NSQL-POL-001..003 and -007..010).
 - **A new database's creator (0128).** `CREATE DATABASE d` (an internal
   database, grammar/ddl.md section 2) grants the creating role `USAGE` and
   `CREATE SCHEMA` on `d` through `grant_database_creator(d, role)`

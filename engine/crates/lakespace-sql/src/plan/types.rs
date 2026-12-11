@@ -50,7 +50,7 @@ pub fn type_name(field: &Field) -> String {
 }
 
 /// The LakeSpace type of an Arrow field, the inverse of [`arrow_field`].
-pub(crate) fn lakespace_type(field: &Field) -> Option<LakeSpaceType> {
+pub fn lakespace_type(field: &Field) -> Option<LakeSpaceType> {
     if is_variant(field) {
         return Some(LakeSpaceType::Variant);
     }

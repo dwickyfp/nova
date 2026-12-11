@@ -7327,6 +7327,12 @@ fn http_get(address: &str, path: &str) -> (String, String) {
     (head.lines().next().unwrap().to_owned(), body.to_owned())
 }
 
+/// NSQL-GOV-009: refusals are audited and redacted. A refused sign-in and
+/// a statement the active role may not run each produce an audit record
+/// (`sign_in` `refused`; `statement` `error` with the principal, role and
+/// `LAKESPACE_PERMISSION_DENIED`), and no record carries a password, a token
+/// or a value the statement wrote: the statement only by its literal-free
+/// text.
 #[test]
 fn serves_metrics_on_loopback_and_audits_as_json() {
     let dir = dir();
@@ -7383,7 +7389,11 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
         let mut bob = FlightSqlServiceClient::new(channel.clone());
         bob.handshake("bob", "bob-pw").await.unwrap();
         assert_eq!(
-            query(&mut bob, "select count(*) from emp").await,
+            query(
+                &mut bob,
+                "select count(*) from emp where name = 'bob-secret'"
+            )
+            .await,
             Err(Code::PermissionDenied)
         );
         let mut eve = FlightSqlServiceClient::new(channel);
@@ -7461,7 +7471,14 @@ fn serves_metrics_on_loopback_and_audits_as_json() {
     assert!(!stderr.contains("alice-pw") && !stderr.contains("wrong"));
     assert!(!stderr.contains("Bearer"));
     assert_eq!(alices["statement_text"], "select name from emp");
-    assert_eq!(denied["statement_text"], "select count(*) from emp");
+    assert_eq!(
+        denied["statement_text"],
+        "select count(*) from emp where name = ?"
+    );
+    assert!(
+        !stderr.contains("bob-secret"),
+        "a refused statement's values"
+    );
     for record in records.iter().filter(|r| r["event"] == "statement") {
         if let Some(text) = record["statement_text"].as_str() {
             assert!(!text.contains('\'') && !text.contains("pw"), "{text}");

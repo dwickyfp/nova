@@ -634,15 +634,36 @@ pub async fn with_store_owners(
     }
     let refresh = grants.clone().refresh(reader, crate::store_grants::REFRESH);
     Ok(StoreBacked {
-        provider: Arc::new(WithOwners {
-            inner: provider,
-            owners: Arc::new(StoreOwners::new(catalog, store)),
-            grants: Some(grants.clone()),
+        provider: over_store(
+            provider,
+            Arc::new(StoreOwners::new(catalog, store)),
+            grants.clone(),
             impersonations,
             store_only,
-        }),
+        ),
         grants: Some(grants),
         refresh: Some(refresh),
+    })
+}
+
+/// `provider` with the policy store's `owners`, `grants` (with their row
+/// access and masking policies) and `impersonations` added, as
+/// [`with_store_owners`] serves it. With `store_only` the store is the only
+/// source of grants: a read it grants, or an owner's read, is the table
+/// itself under the store's policies.
+pub fn over_store(
+    provider: Arc<dyn PolicyProvider>,
+    owners: Arc<dyn OwnerLookup>,
+    grants: Arc<crate::store_grants::StoreGrants>,
+    impersonations: Arc<dyn ImpersonationGrants>,
+    store_only: bool,
+) -> Arc<dyn PolicyProvider> {
+    Arc::new(WithOwners {
+        inner: provider,
+        owners,
+        grants: Some(grants),
+        impersonations,
+        store_only,
     })
 }
 

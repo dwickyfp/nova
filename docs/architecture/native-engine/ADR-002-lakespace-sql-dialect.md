@@ -8,6 +8,11 @@
   `CURRENT_ROLE()`), but policies are evaluated by the LakeSpace policy engine in
   the planner, not compiled to Ranger. Wherever this ADR says "compiled to
   Ranger", read "enforced by the LakeSpace policy engine".
+- Amended 2026-12-07 (owner decision): Ranger and StarRocks are removed. The
+  gateway governs from the PostgreSQL policy store
+  ([POLICY_STORE.md](POLICY_STORE.md)): `GRANT`, `REVOKE` and the row access
+  and masking policy statements are recorded there, and wherever this ADR
+  says "Ranger", read "the policy store and the LakeSpace policy engine".
 - Amended 2026-12-01 (M4-009): table maintenance (`ALTER TABLE ... OPTIMIZE`,
   `EXPIRE SNAPSHOTS`, `REMOVE ORPHAN FILES`, `REWRITE MANIFESTS`, `DRY RUN`)
   and `SHOW TABLE HEALTH` move from v1.x to v1. The owner lists `ALTER TABLE
@@ -592,7 +597,7 @@ by this ADR.
 | `LAKESPACE_FEATURE_UNSUPPORTED` | `0A000` | no | Grammar is reserved for a later phase, a clause is not implemented, or a policy body has an unsupported form |
 | `LAKESPACE_COLUMN_NOT_FOUND` | `42703` | no | Column does not resolve |
 | `LAKESPACE_TYPE_MISMATCH` | `42804` | no | Operand or assignment types do not fit, or an unsafe type change |
-| `LAKESPACE_PERMISSION_DENIED` | `42501` | no | Ranger denies the action, or a protected role is targeted |
+| `LAKESPACE_PERMISSION_DENIED` | `42501` | no | The policy store denies the action, or a protected role is targeted |
 | `LAKESPACE_RESOURCE_EXHAUSTED` | `53000` | yes | Memory, spill or admission limit reached |
 | `LAKESPACE_QUERY_CANCELLED` | `57014` | no | Cancelled by the user or a timeout |
 | `LAKESPACE_STORAGE_UNAVAILABLE` | `58030` | yes | Object storage or catalog cannot be reached |
@@ -641,7 +646,7 @@ flowchart TD
   F --> G[Admission validator: allowlist and canonical spelling]
   G -->|rejected| X[LAKESPACE_* error with span and hint]
   G --> H[Bind names to IDs and types]
-  H --> I[Authorize and attach Ranger policy]
+  H --> I[Authorize and attach policies from the policy store]
   I --> J{Command or relation}
   J -->|platform command| K[LakeSpace command service]
   J -->|query or DML| L[SqlToRel with ExprPlanner, TypePlanner, RelationPlanner]
@@ -1048,9 +1053,14 @@ has one family per area:
 | `NSQL-PARSE` | Upstream parser regression | 4 |
 | `NSQL-ERR` | Error format | 5 |
 
-Policy cases (`NSQL-POL`) run against the patched StarRocks FE and Ranger as
-the root contract requires for security changes; a Ranger evaluator for a new
-engine is ADR-001 Q7 and is not assumed here.
+Grant and policy cases (`NSQL-GOV`, `NSQL-POL`) run against the gateway with
+the PostgreSQL policy store, as the root contract requires for security
+changes: `lakespace-gateway` `tests/it/policy_store.rs` writes grants and
+policies through SQL into a PostgreSQL 17 store and reads under each role,
+in CI's "Engine policy store (PostgreSQL 17)" job. `NSQL-GOV-004` (`GRANT ROLE` as a
+statement; roles are granted through the app's policy store API today) and
+the `DROP CURRENT GRANTS` half of `NSQL-GOV-005` wait for the W5 cutover
+([W5_CUTOVER_PLAN.md](W5_CUTOVER_PLAN.md)) and stay pending.
 
 ## Phases
 
@@ -1088,8 +1098,10 @@ engine is ADR-001 Q7 and is not assumed here.
   spellings.
 - **Implicit commit on DDL and partial commit after a failed statement.**
   Rejected (Q4): both hide outcomes from the user.
-- **Free-form policy bodies with a LakeSpace evaluator.** Rejected (Q5): Ranger
-  stays the only decision point; a second evaluator is ADR-001 Q7.
+- **Free-form policy bodies with a LakeSpace evaluator.** Rejected (Q5): a
+  per-role `CASE` keeps every policy a set of per-role branches the policy
+  store can hold and the policy engine can rank; a free-form evaluator is
+  ADR-001 Q7.
 - **Forking `sqlparser`.** Rejected: every measured gap can be handled by
   `LakeSpaceParser` interception or an upstream contribution.
 - **Relying on DataFusion to reject unsupported clauses.** Rejected: measured

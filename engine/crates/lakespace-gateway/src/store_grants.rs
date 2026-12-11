@@ -81,6 +81,9 @@ pub struct StorePolicy {
     listed: Vec<crate::policy_store::StoredGrant>,
     /// The store's row access and masking policies, compiled.
     data: DataPolicies,
+    /// Each masking policy's `CREATE` statement, by full name: an
+    /// attachment is checked against the argument type it declares.
+    masking: BTreeMap<String, String>,
 }
 
 /// The store's row access and masking policies as compiled for one read.
@@ -190,6 +193,12 @@ impl StorePolicy {
     /// What `read` holds. A grant by name the policy engine cannot express
     /// is left out, so it grants nothing.
     pub fn new(read: StoredPrivileges) -> Self {
+        let masking = read
+            .policies
+            .iter()
+            .filter(|p| p.masking)
+            .map(|p| (p.name.clone(), p.definition.clone()))
+            .collect();
         let mut by_name = Governance::from_store(read.roles, read.revision.to_string());
         let mut users = std::collections::BTreeSet::new();
         for (user, roles) in read.users {
@@ -253,6 +262,7 @@ impl StorePolicy {
             users,
             listed,
             data: DataPolicies::default(),
+            masking,
         }
     }
 
@@ -838,12 +848,127 @@ impl GrantLookup for StoreGrants {
                 "row access and masking policies need the policy store",
             )
         })?;
+        self.check_policy(change).await?;
         writer.change_policy(change, actor).await?;
         match writer.read().await {
             Ok(read) => self.load(read).await,
             Err(e) => log::warn!("policy store not read after a policy change: {}", e.message),
         }
         Ok(())
+    }
+}
+
+impl StoreGrants {
+    /// Refuses a policy change the store would keep but no read could
+    /// honour, before it is written: a policy whose branch names a role
+    /// the store does not have (`LAKESPACE_OBJECT_NOT_FOUND`), and a mask
+    /// attached to a column of a type other than its argument's
+    /// (`LAKESPACE_TYPE_MISMATCH`). Asked of the snapshot, which must be
+    /// fresh. A mask the snapshot does not hold, or a table or column it
+    /// cannot see, is left to the store and the next compile.
+    async fn check_policy(&self, change: &PolicyChange) -> Result<()> {
+        let snapshot = || {
+            self.current().ok_or_else(|| {
+                LakeSpaceError::new(
+                    ErrorCode::StorageUnavailable,
+                    "the roles of the policy store are not loaded",
+                )
+            })
+        };
+        match change {
+            PolicyChange::Create { definition, .. } | PolicyChange::Replace { definition, .. } => {
+                let policy = snapshot()?;
+                for role in policy_body(definition)?
+                    .branches
+                    .iter()
+                    .flat_map(|b| b.roles.iter())
+                {
+                    // As the engine folds a name: unquoted to lower case.
+                    let role = match role.quote_style {
+                        None => role.value.to_lowercase(),
+                        Some(_) => role.value.clone(),
+                    };
+                    if !policy.by_name.role_exists(&role) {
+                        return Err(LakeSpaceError::new(
+                            ErrorCode::ObjectNotFound,
+                            format!("role {role} does not exist"),
+                        )
+                        .with_hint("create the role first, or leave it out of the policy"));
+                    }
+                }
+                Ok(())
+            }
+            PolicyChange::Attach {
+                table,
+                column: Some(column),
+                name,
+                ..
+            } => {
+                let policy = snapshot()?;
+                let (Some(definition), Some(schemas)) = (policy.masking.get(name), &self.schemas)
+                else {
+                    return Ok(());
+                };
+                let Some((_, argument)) = policy_body(definition)?.params.first().cloned() else {
+                    return Ok(());
+                };
+                let key = (
+                    table.database.clone(),
+                    table.schema.clone(),
+                    table.table.clone(),
+                );
+                let Some(schema) = schemas.schema(&key).await? else {
+                    return Ok(());
+                };
+                let Ok(field) = schema.field_with_name(column) else {
+                    return Ok(());
+                };
+                let found = lakespace_sql::plan::types::lakespace_type(field);
+                if found.as_ref().map(any_length) == Some(any_length(&argument)) {
+                    return Ok(());
+                }
+                Err(LakeSpaceError::new(
+                    ErrorCode::TypeMismatch,
+                    format!(
+                        "masking policy {name} takes {argument}, and column {column} is {}",
+                        lakespace_sql::plan::types::type_name(field)
+                    ),
+                )
+                .with_hint("attach a masking policy whose argument has the column's type"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The body of a stored policy's `CREATE` statement.
+fn policy_body(definition: &str) -> Result<lakespace_sql::ast::CreatePolicy> {
+    use lakespace_sql::ast::{CreateBody, Statement};
+    let mut parsed = lakespace_sql::parse(definition)?;
+    match parsed.pop().map(|p| p.statement) {
+        Some(Statement::Create(create)) => match create.body {
+            CreateBody::RowAccessPolicy(body) | CreateBody::MaskingPolicy(body) => Ok(body),
+            _ => Err(not_a_policy()),
+        },
+        _ => Err(not_a_policy()),
+    }
+}
+
+fn not_a_policy() -> LakeSpaceError {
+    LakeSpaceError::new(
+        ErrorCode::Internal,
+        "a policy change carries no policy statement",
+    )
+}
+
+/// `t` with any `VARCHAR` length left out: a mask on `VARCHAR` applies to
+/// every `VARCHAR(n)` column.
+fn any_length(t: &lakespace_sql::types::LakeSpaceType) -> lakespace_sql::types::LakeSpaceType {
+    match t {
+        lakespace_sql::types::LakeSpaceType::Varchar(_) => {
+            lakespace_sql::types::LakeSpaceType::Varchar(None)
+        }
+        other => other.clone(),
     }
 }
 
@@ -1868,6 +1993,74 @@ pub(crate) mod tests {
                 .code,
             ErrorCode::PermissionDenied
         );
+    }
+
+    /// `lake.sales.orders` with `region VARCHAR(16)`, `email VARCHAR` and
+    /// `amount INT`.
+    struct Typed;
+
+    #[async_trait]
+    impl PolicySchemas for Typed {
+        async fn schema(&self, table: &TableName) -> Result<Option<SchemaRef>> {
+            use datafusion::arrow::datatypes::{DataType, Field, Schema};
+            let region = Field::new("region", DataType::Utf8, true).with_metadata(
+                std::collections::HashMap::from([(
+                    "lakespace.varchar-length".to_owned(),
+                    "16".to_owned(),
+                )]),
+            );
+            Ok((table.2 == "orders").then(|| {
+                Arc::new(Schema::new(vec![
+                    region,
+                    Field::new("email", DataType::Utf8, true),
+                    Field::new("amount", DataType::Int32, true),
+                ]))
+            }))
+        }
+    }
+
+    /// Before a policy change is written: a branch naming a role the store
+    /// does not have, and a mask on a column of another type than its
+    /// argument, are refused; a `VARCHAR` mask fits a `VARCHAR(n)` column.
+    /// A snapshot not read yet answers no role question.
+    #[tokio::test]
+    async fn policy_changes_no_read_could_honour_are_refused_before_writing() {
+        let create = |role: &str| PolicyChange::Create {
+            name: "lake.sales.m".into(),
+            masking: true,
+            definition: format!(
+                "CREATE MASKING POLICY \"lake\".\"sales\".\"m\" ON (v VARCHAR) \
+                 AS CASE WHEN CURRENT_ROLE() IN (reader, {role}) THEN v ELSE NULL END"
+            ),
+            if_not_exists: false,
+        };
+        let attach = |column: &str| PolicyChange::Attach {
+            table: lakespace_sql::plan::policy::PolicyTable {
+                database: "lake".into(),
+                schema: "sales".into(),
+                table: "orders".into(),
+            },
+            column: Some(column.into()),
+            name: "lake.sales.email".into(),
+            bound: vec![column.into()],
+        };
+        let unread = StoreGrants::new(Arc::new(NoObjects), MAX_AGE).with_schemas(Arc::new(Typed));
+        let stale = unread.check_policy(&create("analyst")).await.unwrap_err();
+        assert_eq!(stale.code, ErrorCode::StorageUnavailable);
+
+        let grants = StoreGrants::new(Arc::new(NoObjects), MAX_AGE).with_schemas(Arc::new(Typed));
+        grants.replace(with_policies());
+        grants.check_policy(&create("Analyst")).await.unwrap();
+        let missing = grants.check_policy(&create("ghost")).await.unwrap_err();
+        assert_eq!(missing.code, ErrorCode::ObjectNotFound);
+        assert!(missing.message.contains("ghost"), "{missing:?}");
+
+        grants.check_policy(&attach("email")).await.unwrap();
+        grants.check_policy(&attach("region")).await.unwrap();
+        let mismatch = grants.check_policy(&attach("amount")).await.unwrap_err();
+        assert_eq!(mismatch.code, ErrorCode::TypeMismatch, "{mismatch:?}");
+        // A column the snapshot cannot see is left to the store.
+        grants.check_policy(&attach("nope")).await.unwrap();
     }
 
     /// An object catalog with no objects.

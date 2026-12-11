@@ -782,3 +782,532 @@ async fn the_creator_of_a_database_is_granted_its_use() {
     assert_eq!(e.code, ErrorCode::PermissionDenied, "{e:?}");
     assert_eq!(store_revision(&db).await, start + 1);
 }
+
+/// The gateway's static policy with the store as the only source of
+/// grants: it grants no table itself, so every read is the store's.
+#[derive(Debug)]
+struct NoStaticGrants;
+
+impl lakespace_sql::plan::policy::PolicyProvider for NoStaticGrants {
+    fn table_policy(
+        &self,
+        table: &TableReference,
+        role: &str,
+    ) -> Result<lakespace_sql::plan::policy::TablePolicy> {
+        Err(LakeSpaceError::new(
+            ErrorCode::PermissionDenied,
+            format!("role {role} cannot read table {table}"),
+        ))
+    }
+
+    fn may_activate(&self, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn revision(&self) -> Result<String> {
+        Ok("r".into())
+    }
+}
+
+/// No object has an owner: every read here comes from a grant.
+#[derive(Debug)]
+struct NoOwners;
+
+#[async_trait]
+impl OwnerLookup for NoOwners {
+    async fn owner(&self, _: &Securable) -> Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+/// The tables of the governed session and their schemas, which the store's
+/// policies compile against.
+#[derive(Default)]
+struct Tables(std::sync::Mutex<Vec<(String, Arc<datafusion::datasource::MemTable>)>>);
+
+impl Tables {
+    fn schema_of(&self, table: &str) -> Option<datafusion::arrow::datatypes::SchemaRef> {
+        use datafusion::datasource::TableProvider;
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(name, _)| name == table)
+            .map(|(_, t)| t.schema())
+    }
+}
+
+/// [`Tables`] as the store's policies see them.
+struct Schemas(Arc<Tables>);
+
+#[async_trait]
+impl lakespace_gateway::store_grants::PolicySchemas for Schemas {
+    async fn schema(
+        &self,
+        table: &lakespace_policy::TableName,
+    ) -> Result<Option<datafusion::arrow::datatypes::SchemaRef>> {
+        Ok(match (table.0.as_str(), table.1.as_str()) {
+            ("lakespace", "public") => self.0.schema_of(&table.2),
+            _ => None,
+        })
+    }
+}
+
+/// A table of `dept`, `salary`, `name` and `hired` (a `DATE` written
+/// `YYYY-MM-DD`) with `rows`.
+fn mem_table(rows: &[(&str, i32, &str, &str)]) -> Arc<datafusion::datasource::MemTable> {
+    use datafusion::arrow::array::{ArrayRef, Date32Array, Int32Array, StringArray};
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("dept", DataType::Utf8, false),
+        Field::new("salary", DataType::Int32, false),
+        Field::new("name", DataType::Utf8, false),
+        Field::new("hired", DataType::Date32, false),
+    ]));
+    let day = |d: &str| {
+        let date = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+        (date - chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days() as i32
+    };
+    let columns: Vec<ArrayRef> = vec![
+        Arc::new(StringArray::from(
+            rows.iter().map(|r| r.0).collect::<Vec<_>>(),
+        )),
+        Arc::new(Int32Array::from(
+            rows.iter().map(|r| r.1).collect::<Vec<_>>(),
+        )),
+        Arc::new(StringArray::from(
+            rows.iter().map(|r| r.2).collect::<Vec<_>>(),
+        )),
+        Arc::new(Date32Array::from(
+            rows.iter().map(|r| day(r.3)).collect::<Vec<_>>(),
+        )),
+    ];
+    let batch = datafusion::arrow::array::RecordBatch::try_new(schema.clone(), columns).unwrap();
+    Arc::new(datafusion::datasource::MemTable::try_new(schema, vec![vec![batch]]).unwrap())
+}
+
+/// Runs `sql` as `user` with `role` in a session over `tables` governed by
+/// `policy`; each row as its values joined by `|`, `NULL` for a null.
+async fn run_as(
+    policy: &Arc<dyn lakespace_sql::plan::policy::PolicyProvider>,
+    tables: &Tables,
+    user: &str,
+    role: &str,
+    sql: &str,
+) -> Result<Vec<String>> {
+    use datafusion::arrow::util::display::{ArrayFormatter, FormatOptions};
+    let mut session = lakespace_sql::plan::LakeSpaceSession::new();
+    for (name, table) in tables.0.lock().unwrap().iter() {
+        session
+            .context()
+            .register_table(name.as_str(), table.clone())
+            .unwrap();
+    }
+    session.set_policy_provider(policy.clone());
+    session.set_user(user);
+    session.set_role(role);
+    let batches = session.execute(sql).await?;
+    let options = FormatOptions::default().with_null("NULL");
+    let mut rows = Vec::new();
+    for b in &batches {
+        let columns: Vec<_> = b
+            .columns()
+            .iter()
+            .map(|c| ArrayFormatter::try_new(c.as_ref(), &options).unwrap())
+            .collect();
+        for r in 0..b.num_rows() {
+            rows.push(
+                columns
+                    .iter()
+                    .map(|c| c.value(r).to_string())
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+        }
+    }
+    Ok(rows)
+}
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Grants, row access policies and masking policies written by SQL
+/// statements into the policy store, through the gateway's store grants
+/// and its provider with the store as the only source of grants, then read
+/// back by sessions under each role:
+///
+/// - NSQL-GOV-001: `GRANT SELECT ON TABLE` records the privilege on the
+///   table's object ID; that role reads the table, and a role with only
+///   `USAGE` is refused.
+/// - NSQL-GOV-002: `ON ALL TABLES IN SCHEMA` and `ON FUTURE TABLES IN
+///   SCHEMA` are recorded by name and both read the existing table and a
+///   table created after the grant.
+/// - NSQL-GOV-003: `REVOKE` removes the privilege; the next statement is
+///   refused.
+/// - NSQL-POL-001: the row access policy is stored as its `CREATE` with
+///   every branch, and attached to its table with the column it reads.
+/// - NSQL-POL-002 and NSQL-POL-003: each role reads the rows of its branch;
+///   a role no branch names reads the `ELSE` rows.
+/// - NSQL-POL-007 and NSQL-POL-008: mask branches are LakeSpace masking
+///   expressions (the argument itself, `NULL`, a constant, `MASK_SHAPE`,
+///   `MASK_HASH`, `MASK_YEAR` and another expression of the argument), and
+///   each role reads exactly the value its branch gives.
+/// - NSQL-POL-009: a mask on a column of another type than its argument is
+///   refused (`LAKESPACE_TYPE_MISMATCH`), and nothing is attached.
+/// - NSQL-POL-010: a policy naming a role the store does not have is
+///   `LAKESPACE_OBJECT_NOT_FOUND` at `CREATE`, and nothing is stored.
+#[test]
+#[ignore = "needs a prepared PostgreSQL 17 metadata database (module docs)"]
+fn grants_and_policies_in_the_store_govern_reads() {
+    // Policies compile by planning a query: a gateway-sized stack.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(grants_and_policies_scenario())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn grants_and_policies_scenario() {
+    use lakespace_gateway::policy_store::PgPrivileges;
+    use lakespace_gateway::store_grants::StoreGrants;
+    let _serial = SERIAL.lock().await;
+    let p = prepared();
+    let db = admin(&p).await;
+    let s = uuid::Uuid::now_v7().simple().to_string();
+    let r = |name: &str| format!("{name}_{s}");
+    let (reader, outsider, all, future, base) = (
+        r("reader"),
+        r("outsider"),
+        r("every"),
+        r("future"),
+        r("base"),
+    );
+    let (eng, ops, unnamed) = (r("eng"), r("ops"), r("unnamed"));
+    let (full, null, constant, shape, hash, expression) = (
+        r("full"),
+        r("null"),
+        r("constant"),
+        r("shape"),
+        r("hash"),
+        r("expression"),
+    );
+    let readers_of_base = [
+        &eng,
+        &ops,
+        &unnamed,
+        &full,
+        &null,
+        &constant,
+        &shape,
+        &hash,
+        &expression,
+    ];
+    let mut roles: Vec<&str> = vec![&reader, &outsider, &all, &future, &base];
+    roles.extend(readers_of_base.iter().map(|r| r.as_str()));
+    let holds: Vec<(&str, &str)> = readers_of_base
+        .iter()
+        .map(|r| (r.as_str(), base.as_str()))
+        .collect();
+    seed_roles(&db, &roles, &holds).await;
+
+    let (emp, late, pay) = (r("emp"), r("late"), r("pay"));
+    let tables = Arc::new(Tables::default());
+    tables.0.lock().unwrap().push((
+        emp.clone(),
+        mem_table(&[
+            ("eng", 300, "ana", "2021-06-15"),
+            ("eng", 200, "bo", "2019-02-01"),
+            ("ops", 100, "cy", "2020-11-30"),
+            ("hr", 50, "di", "2018-03-03"),
+        ]),
+    ));
+    tables.0.lock().unwrap().push((
+        pay.clone(),
+        mem_table(&[
+            ("eng", 300, "ana", "2021-06-15"),
+            ("eng", 200, "bo", "2019-02-01"),
+        ]),
+    ));
+    let table = |name: &str| Securable::Table(TableReference::full("lakespace", "public", name));
+    let catalog = Arc::new(Live::default());
+    catalog.create(&Securable::Schema {
+        database: "lakespace".into(),
+        schema: "public".into(),
+    });
+    catalog.create(&table(&emp));
+    catalog.create(&table(&pay));
+
+    let writer = Arc::new(PgPrivileges::new(&p.dsn, &p.epoch).unwrap());
+    let grants = Arc::new(
+        StoreGrants::new(catalog.clone(), std::time::Duration::from_secs(60))
+            .with_writer(writer.clone())
+            .with_schemas(Arc::new(Schemas(tables.clone())))
+            .store_only(),
+    );
+    grants.load(writer.read().await.unwrap()).await;
+    let policy = lakespace_gateway::ownership::over_store(
+        Arc::new(NoStaticGrants),
+        Arc::new(NoOwners),
+        grants.clone(),
+        Arc::new(lakespace_gateway::impersonation::Snapshot::new(
+            std::time::Duration::from_secs(60),
+        )),
+        true,
+    );
+    let as_admin = |sql: String| {
+        let (policy, tables) = (policy.clone(), tables.clone());
+        async move {
+            run_as(&policy, &tables, "operator", "accountadmin", &sql)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        }
+    };
+    let read = |role: &str, sql: String| {
+        let (policy, tables, role) = (policy.clone(), tables.clone(), role.to_owned());
+        async move { run_as(&policy, &tables, "ana", &role, &sql).await }
+    };
+    let refused = |result: Result<Vec<String>>| {
+        assert_eq!(
+            result.expect_err("refused").code,
+            ErrorCode::PermissionDenied
+        )
+    };
+
+    for role in [&reader, &outsider, &all, &future, &base] {
+        as_admin(format!("GRANT USAGE ON DATABASE lakespace TO ROLE {role}")).await;
+        as_admin(format!(
+            "GRANT USAGE ON SCHEMA lakespace.public TO ROLE {role}"
+        ))
+        .await;
+    }
+
+    // GOV-001: the grant is recorded by object ID; only its role reads.
+    let names = format!("SELECT name FROM {emp} ORDER BY name");
+    refused(read(&reader, names.clone()).await);
+    as_admin(format!("GRANT SELECT ON TABLE {emp} TO ROLE {reader}")).await;
+    let stored: i64 = db
+        .query_one(
+            "SELECT count(*) FROM lakespace_meta.lakespace_object_privileges \
+             WHERE grantee_role = $1 AND privilege = 'SELECT' AND object_kind = 'table'",
+            &[&reader],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(stored, 1);
+    assert_eq!(
+        read(&reader, names.clone()).await.unwrap(),
+        ["ana", "bo", "cy", "di"]
+    );
+    refused(read(&outsider, names.clone()).await);
+
+    // GOV-003: revoked, the next statement is refused.
+    as_admin(format!("REVOKE SELECT ON TABLE {emp} FROM ROLE {reader}")).await;
+    refused(read(&reader, names.clone()).await);
+
+    // GOV-002: ALL and FUTURE grants by name cover the table there and a
+    // table created after them.
+    as_admin(format!(
+        "GRANT SELECT ON ALL TABLES IN SCHEMA lakespace.public TO ROLE {all}"
+    ))
+    .await;
+    as_admin(format!(
+        "GRANT SELECT ON FUTURE TABLES IN SCHEMA lakespace.public TO ROLE {future}"
+    ))
+    .await;
+    tables
+        .0
+        .lock()
+        .unwrap()
+        .push((late.clone(), mem_table(&[("ops", 1, "ed", "2024-01-02")])));
+    catalog.create(&table(&late));
+    for role in [&all, &future] {
+        assert_eq!(read(role, names.clone()).await.unwrap().len(), 4, "{role}");
+        assert_eq!(
+            read(role, format!("SELECT name FROM {late}"))
+                .await
+                .unwrap(),
+            ["ed"],
+            "{role}"
+        );
+    }
+    refused(read(&outsider, format!("SELECT name FROM {late}")).await);
+    as_admin(format!(
+        "REVOKE SELECT ON ALL TABLES IN SCHEMA lakespace.public FROM ROLE {all}"
+    ))
+    .await;
+    refused(read(&all, format!("SELECT name FROM {late}")).await);
+
+    // The policy roles read every table of the schema through `base`.
+    as_admin(format!("GRANT USAGE ON DATABASE lakespace TO ROLE {base}")).await;
+    as_admin(format!(
+        "GRANT SELECT ON ALL TABLES IN SCHEMA lakespace.public TO ROLE {base}"
+    ))
+    .await;
+
+    // POL-010: a branch naming a role the store lacks is refused at CREATE.
+    let ghost = r("ghost");
+    let e = run_as(
+        &policy,
+        &tables,
+        "operator",
+        "accountadmin",
+        &format!(
+            "CREATE MASKING POLICY {ghost} ON (v VARCHAR) AS CASE \
+             WHEN CURRENT_ROLE() = {} THEN v ELSE NULL END",
+            r("nobody")
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ObjectNotFound, "{e:?}");
+    let ghosts: i64 = db
+        .query_one(
+            "SELECT count(*) FROM lakespace_meta.lakespace_data_policies \
+             WHERE policy_name = $1",
+            &[&format!("lakespace.public.{ghost}")],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(ghosts, 0, "nothing is stored");
+
+    // POL-001: the row access policy is stored with its branches and
+    // attached with the column it reads.
+    let rows_policy = r("rows");
+    as_admin(format!(
+        "CREATE ROW ACCESS POLICY {rows_policy} ON (d VARCHAR) AS CASE \
+         WHEN CURRENT_ROLE() = {eng} THEN d = 'eng' \
+         WHEN CURRENT_ROLE() IN ({ops}) THEN d = 'ops' \
+         ELSE d = 'hr' END"
+    ))
+    .await;
+    as_admin(format!(
+        "ALTER TABLE {emp} ADD ROW ACCESS POLICY {rows_policy} ON (dept)"
+    ))
+    .await;
+    let full_name = format!("lakespace.public.{rows_policy}");
+    let definition: String = db
+        .query_one(
+            "SELECT definition FROM lakespace_meta.lakespace_data_policies \
+             WHERE policy_name = $1 AND policy_kind = 'row_access'",
+            &[&full_name],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    for branch in [eng.as_str(), ops.as_str(), "d = 'hr'"] {
+        assert!(definition.contains(branch), "{definition}");
+    }
+    let bound: Vec<String> = db
+        .query_one(
+            "SELECT bound_columns FROM lakespace_meta.lakespace_policy_attachments \
+             WHERE policy_name = $1 AND table_name = $2 AND column_name = ''",
+            &[&full_name, &emp],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(bound, ["dept"]);
+
+    // POL-002 and POL-003: the rows of each role's branch, ELSE for the rest.
+    assert_eq!(read(&eng, names.clone()).await.unwrap(), ["ana", "bo"]);
+    assert_eq!(read(&ops, names.clone()).await.unwrap(), ["cy"]);
+    assert_eq!(read(&unnamed, names.clone()).await.unwrap(), ["di"]);
+
+    // POL-007 and POL-008: the value each mask branch gives.
+    let name_mask = r("name_mask");
+    as_admin(format!(
+        "CREATE MASKING POLICY {name_mask} ON (v VARCHAR) AS CASE \
+         WHEN CURRENT_ROLE() = {full} THEN v \
+         WHEN CURRENT_ROLE() = {null} THEN NULL \
+         WHEN CURRENT_ROLE() = {constant} THEN '***' \
+         WHEN CURRENT_ROLE() = {shape} THEN MASK_SHAPE(v) \
+         WHEN CURRENT_ROLE() = {hash} THEN MASK_HASH(v) \
+         WHEN CURRENT_ROLE() = {expression} THEN UPPER(v) \
+         ELSE 'hidden' END"
+    ))
+    .await;
+    let year_mask = r("year_mask");
+    as_admin(format!(
+        "CREATE MASKING POLICY {year_mask} ON (v DATE) AS CASE \
+         WHEN CURRENT_ROLE() = {full} THEN v ELSE MASK_YEAR(v) END"
+    ))
+    .await;
+    as_admin(format!(
+        "ALTER TABLE {pay} ALTER COLUMN name SET MASKING POLICY {name_mask}"
+    ))
+    .await;
+    as_admin(format!(
+        "ALTER TABLE {pay} ALTER COLUMN hired SET MASKING POLICY {year_mask}"
+    ))
+    .await;
+    let masked = format!("SELECT name, hired FROM {pay} ORDER BY salary DESC");
+    let expected: [(&String, [String; 2]); 7] = [
+        (&full, ["ana|2021-06-15".into(), "bo|2019-02-01".into()]),
+        (&null, ["NULL|2021-01-01".into(), "NULL|2019-01-01".into()]),
+        (
+            &constant,
+            ["***|2021-01-01".into(), "***|2019-01-01".into()],
+        ),
+        (&shape, ["xxx|2021-01-01".into(), "xx|2019-01-01".into()]),
+        (
+            &hash,
+            [
+                format!("{}|2021-01-01", sha256_hex("ana")),
+                format!("{}|2019-01-01", sha256_hex("bo")),
+            ],
+        ),
+        (
+            &expression,
+            ["ANA|2021-01-01".into(), "BO|2019-01-01".into()],
+        ),
+        (
+            &unnamed,
+            ["hidden|2021-01-01".into(), "hidden|2019-01-01".into()],
+        ),
+    ];
+    for (role, rows) in expected {
+        assert_eq!(read(role, masked.clone()).await.unwrap(), rows, "{role}");
+    }
+
+    // POL-009: a VARCHAR mask on an INT column is refused; nothing attached.
+    let e = run_as(
+        &policy,
+        &tables,
+        "operator",
+        "accountadmin",
+        &format!("ALTER TABLE {pay} ALTER COLUMN salary SET MASKING POLICY {name_mask}"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::TypeMismatch, "{e:?}");
+    let attached: i64 = db
+        .query_one(
+            "SELECT count(*) FROM lakespace_meta.lakespace_policy_attachments \
+             WHERE table_name = $1 AND column_name = 'salary'",
+            &[&pay],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(attached, 0, "nothing is attached");
+    assert_eq!(
+        read(&null, format!("SELECT salary FROM {pay} ORDER BY salary"))
+            .await
+            .unwrap(),
+        ["200", "300"]
+    );
+}
