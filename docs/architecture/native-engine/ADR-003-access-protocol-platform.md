@@ -287,7 +287,7 @@ to 1105.
   `Unauthenticated` "invalid identity assertion"; the reason goes to the
   structured audit record (a `sign_in` record with outcome `refused`) with
   `kid`, and with `sub` (as `principal`), `jti` and `sid` (as
-  `nova_session`) only once the signature holds, never the token. It passes the shared vectors
+  `lakespace_session`) only once the signature holds, never the token. It passes the shared vectors
   (`backend/tests/fixtures/identity_assertion/vectors.json`) and the
   process accepts assertions when its configuration has `assertion_keys`.
 - **Metrics and audit (M6)**: with `metrics_listen` (loopback only) the

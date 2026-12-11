@@ -60,6 +60,11 @@ reason = "Imported source specs kept verbatim."
 removed_in = "never"
 
 [[paths]]
+glob = "docs/architecture/production-refactor/LIVE_STUDIO_SEARCH_*.json"
+reason = "Recorded live Studio search runs: each keeps the prompt it sent, word for word."
+removed_in = "never"
+
+[[paths]]
 glob = "backend/metadata_migrations/0*.sql"
 reason = "Applied PostgreSQL migrations are history; W5 renames through a new migration (K3)."
 removed_in = "never"

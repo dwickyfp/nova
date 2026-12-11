@@ -9,7 +9,7 @@ The packaged `backend/metadata_import/timestamp_provenance.csv` records the
 writer clock for each of the 249 inventoried DATETIME columns. Evidence points
 to the domain reviews and source commit
 `3f6b378977d562b6584caba3d595609b97060f1f`. Python UTC writers retain UTC;
-pooled engine `NOW()`/`FROM_UNIXTIME` and Catalog's `nova_now()` use the pinned
+pooled engine `NOW()`/`FROM_UNIXTIME` and Catalog's `nova_now()` use the pinned <!-- rebrand-r8: keep (review records the code of its time) -->
 engine-session clock. Direct AI/ML connections use the engine-global clock.
 Reserved stores with no proven writer remain UNKNOWN; a non-null timestamp in
 one of those stores refuses import before any target row is inserted.

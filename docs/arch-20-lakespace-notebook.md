@@ -1,7 +1,7 @@
 # LakeSpace Notebook
 
-Status: implemented on `feat/nova-notebook` (2026-11-10). Design source:
-[spec](proposals/nova-notebook-spec.md). Evidence and pinned versions:
+Status: implemented on `feat/nova-notebook` (2026-11-10). Design source: <!-- rebrand-r8: keep (branch and spec names, history) -->
+[spec](proposals/nova-notebook-spec.md). Evidence and pinned versions: <!-- rebrand-r8: keep (path of the historical spec) -->
 [testing/notebook](testing/notebook/README.md).
 
 A notebook is a Jupyter document in the user's Workspace whose Python and SQL
@@ -31,11 +31,11 @@ Workspaces UI (.ipynb tab) ──REST──► notebooks module ──► Redis 
 
 | Piece | Owner | Notes |
 |---|---|---|
-| Document (`.ipynb`) | `backend/app/modules/notebooks/document.py`, `documents.py` | nbformat 4.5; stable cell ids; `metadata.nova` holds kind, result name, SQL engine, revision. Outputs are never saved in the file. Stored through `WorkspaceService` (single writer) with revision checks under a Redis lock. |
+| Document (`.ipynb`) | `backend/app/modules/notebooks/document.py`, `documents.py` | nbformat 4.5; stable cell ids; `metadata.lakespace` holds kind, result name, SQL engine, revision. Outputs are never saved in the file. Stored through `WorkspaceService` (single writer) with revision checks under a Redis lock. |
 | Runtime state | `notebooks/runtime/state.py` | Redis only: live runtime hash, notebook → runtime, queues, leases, in-flight executions, cancel flags, events. |
 | Worker | `notebooks/runtime/worker.py` | Runs inside `lakespace-worker`. Drains one FIFO queue per runtime under a lease; the only writer of runtime status and execution rows. Idle stop, lifetime cap, reconciliation of orphans and lost sandboxes. |
 | Sandbox seam | `notebooks/runtime/provider.py`, `opensandbox_provider.py` | Only the adapter imports the SDK. It reads execd's raw event stream to keep MIME bundles (the pinned SDK keeps only text). |
-| Kernel side | `docker/notebook-runtime/lakespace_runtime/` | Bootstrap (DuckDB, `nova` attach, display capture), SQL bridge, `{{name}}` references, bounded table previews, variables, package installs. Tested inside the image. |
+| Kernel side | `docker/notebook-runtime/lakespace_runtime/` | Bootstrap (DuckDB, `lakespace` attach and the read-only earlier name, display capture), SQL bridge, `{{name}}` references, bounded table previews, variables, package installs. Tested inside the image. |
 | Durable rows | `notebooks/repository.py` | `CONFIG_NOTEBOOK_RUNTIMES`, `CONFIG_NOTEBOOK_EXECUTIONS` (written once per execution), `CONFIG_NOTEBOOK_PACKAGES`. Output payloads are objects beside the Workspace (`.notebook-outputs/`). |
 | Data tokens | `access_control/data_tokens.py` | Session-bound proxy passwords by purpose (`bi`, `notebook`, `task`). |
 | Python tasks | `task_orchestration/python_task.py` | `CREATE TASK … LANGUAGE PYTHON` runs once per task run in its own sandbox from this image, with lakespace and the same write requests ([task manager](08-task-manager.md#script-and-python-tasks)). Its sandboxes (`task-…` runtime ids) are left alone by the notebook reconciler. |
@@ -129,7 +129,7 @@ the shared workspaces they own or that are shared with one of their roles.
   listed in `con.catalogs()` with its error and not attached: DuckDB reads
   every attached catalog's schemas when it lists any, so one broken catalog
   would otherwise break them all. LakeSpace's tables are also attached
-  read-only as `nova`, the name before R7d, so saved notebooks that read
+  read-only as `nova`, the name before R7d, so saved notebooks that read <!-- rebrand-r8: keep (the read-only earlier name old notebooks read) -->
   `nova.<database>.<table>` keep running; R8 decides when that name goes.
 - **LakeSpace tables.** Plain DuckDB SQL writes through the attach
   (`INSERT INTO lakespace.db.t …`, `CREATE TABLE lakespace.db.t AS …`). `con.write` and
@@ -189,8 +189,8 @@ SQL cells run in the kernel's DuckDB, with local files, every attached
 catalog (filter pushdown through each attach) and `{{name}}` references to
 earlier results or Python values (scalars bind as parameters, frames register
 under generated names; nothing is spliced as text). LakeSpace-only SQL (stage
-reads, LakeSpace functions) runs through `con.nova(sql)`. Notebooks saved with the
-earlier per-cell engine choice keep running: an `engine: nova` cell still
+reads, LakeSpace functions) runs through `con.lakespace(sql)`. Notebooks saved with the
+earlier per-cell engine choice keep running: an `engine: nova` cell still <!-- rebrand-r8: keep (engine value of notebooks saved before) -->
 sends its statement to LakeSpace, and the cell offers to move to DuckDB.
 
 A named SQL result is a lazy DuckDB relation in Python. Previews are bounded
@@ -246,9 +246,9 @@ rows.
 - **Add to Dataviz** is offered for a SQL cell that reads only attached LakeSpace
   catalogs (no local files, Python values or `{{refs}}`). The kernel lists the
   tables the query reads (`duckdb.get_table_names`), rewrites the `lakespace`
-  qualifier (or the earlier `nova`) to `default_catalog` with DuckDB's tokenizer, and the worker checks
+  qualifier (or the earlier `nova`) to `default_catalog` with DuckDB's tokenizer, and the worker checks <!-- rebrand-r8: keep (the earlier qualifier old notebooks use) -->
   the statement in LakeSpace as the user (`SELECT * FROM (…) LIMIT 0`); only then
-  does the table carry `nova_sql`. The Dataviz resolver (`thread_id`
+  does the table carry `lakespace_sql`. The Dataviz resolver (`thread_id`
   `notebook:<id>`) uses it when the cell is unchanged since the run and the
   role is the same. Other results report `NO_PROVENANCE`.
 
@@ -258,7 +258,7 @@ rows.
   toolbar (run, move up, move down, more) shows on hover and stays on the
   active, running or failed cell. Code sits on a grey Monaco surface with line
   numbers; a static preview with the same gutter shows until a cell is edited.
-- Each cell can have a title (`metadata.nova.title`, not part of what runs);
+- Each cell can have a title (`metadata.lakespace.title`, not part of what runs);
   titles feed the Outline in the side panel. A SQL cell's result name sits
   under it as `→ name`.
 - Moves: drag handle, the toolbar, Ctrl/⌘+Shift+↑/↓, or the handle's arrow

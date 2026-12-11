@@ -2,7 +2,7 @@
 
 State on 2026-12-01, on `main`. This record maps the M1 items of the
 [implementation handoff](source/IMPLEMENTATION_HANDOFF.md) (H3) and the M1
-acceptance cases of the [master spec](source/NOVA_NATIVE_ENGINE_MASTER_SPEC.md)
+acceptance cases of the [master spec](source/NOVA_NATIVE_ENGINE_MASTER_SPEC.md) <!-- rebrand-r8: keep (file name of the verbatim source spec) -->
 to their tests. A gate marked *ignored* needs a stack and runs in CI's
 `engine-stack` job; *catalog stack* is the production-shaped
 [`engine/catalog-stack/`](../../../engine/catalog-stack/README.md) (Polaris on

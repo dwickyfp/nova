@@ -130,7 +130,7 @@ catalog refresher, one instance per pass by Redis leader lock), every 60 s:
 | --- | --- |
 | `UNKNOWN`, or `CREATING` older than 2 minutes | `ACTIVE` with the engine id if the engine has a live job of that name, else `FAILED`. Nothing is re-created. |
 | Engine job missing, `STOPPED`, `CANCELLED`, or a newer job with another id | `STOPPED` |
-| Owner lost connection grant, role assignment or table write access | `PAUSE ROUTINE LOAD` (if running), `PAUSED_BY_NOVA` with the reason |
+| Owner lost connection grant, role assignment or table write access | `PAUSE ROUTINE LOAD` (if running), `PAUSED_BY_NOVA` with the reason | <!-- rebrand-r8: keep (state value in applied migration 0057) -->
 | Ranger or the engine does not answer | Nothing changes; `last_check_error` records it. An outage never pauses or resumes jobs. |
 
 The reconciler reads and pauses through the control plane's system session:
@@ -147,11 +147,11 @@ same checks pass.
 - `lakespace_meta.routine_load_jobs`: every signed-in USER actor reads which jobs
   LakeSpace manages (so a non-owner's statement is refused, not passed through);
   insert only as yourself for your active role; update only by the owner role
-  or administrators; the reconciler (`nova-routine-load` SERVICE actor on the
+  or administrators; the reconciler (`nova-routine-load` SERVICE actor on the <!-- rebrand-r8: keep (StarRocks-era design, history) -->
   maintenance login) reads all and updates state columns. Row guard: identity
   immutable, engine id set once, revision +1 per change, lifecycle
   `CREATING → ACTIVE|UNKNOWN|FAILED`, `UNKNOWN → ACTIVE|FAILED`,
-  `ACTIVE ↔ PAUSED_BY_NOVA`, `→ STOPPED` (final); only the owner renews the
+  `ACTIVE ↔ PAUSED_BY_NOVA`, `→ STOPPED` (final); only the owner renews the <!-- rebrand-r8: keep (state value in applied migration 0057) -->
   security-context version. One live job per `(database, job)`.
 - `catalog_row_guard` accepts connection types `iceberg` and `kafka`.
 

@@ -17,7 +17,7 @@ installer, and it cannot publish a metadata epoch or import legacy rows.
 The database must be PostgreSQL 17 `lakespace_control`, with an explicit TCP hostname
 and `sslmode=verify-full`. Unix sockets are refused because their TLS setting
 would not authenticate a server. Bootstrap must provision the named roles from
-the [approved source specification](source/NOVA_PRODUCTION_ARCHITECTURE_REFACTOR_SPEC.md):
+the [approved source specification](source/NOVA_PRODUCTION_ARCHITECTURE_REFACTOR_SPEC.md): <!-- rebrand-r8: keep (file name of the verbatim source spec) -->
 
 - `lakespace_meta_owner`: NOLOGIN schema/table owner, without superuser, bypass-RLS,
   database-creation, role-creation or replication attributes.
@@ -100,7 +100,7 @@ schema or a successful process exit.
 `python -m app.core.metadata_migrations --revert VERSION` undoes the latest
 applied revision with its reviewed reversal script,
 `backend/metadata_migrations/rollback/<revision name>`. Only revisions that ship
-such a script can be reverted (the first is `0065_nova_users.sql`). The command
+such a script can be reverted (the first is `0065_nova_users.sql`). The command <!-- rebrand-r8: keep (applied migration keeps its name) -->
 refuses unless the deployment is in maintenance, `VERSION` is the latest
 applied revision and its applied bytes match this release's file. It runs the
 reversal inside a DO block in one transaction with removal of the ledger row and

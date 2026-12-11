@@ -21,7 +21,7 @@
   grammar, types, functions, errors, the parser design and conformance tests.
 - Inputs: the dialect research, the dialect proposal, the parser coverage
   measurement and its [evidence](sql-dialect-evidence/README.md), and the
-  draft SQL language spec [NOVA-SQL-002](source/NOVA_SQL_LANGUAGE_SPEC.md).
+  draft SQL language spec [NOVA-SQL-002](source/NOVA_SQL_LANGUAGE_SPEC.md). <!-- rebrand-r8: keep (file name of the verbatim source spec) -->
 - Grammar: [grammar/](grammar/README.md).
 
 ## Ringkasan (Bahasa Indonesia)
@@ -547,7 +547,7 @@ choice for consistency; it is not a mapping to any vendor.
 
 ## 5. Errors
 
-Error codes carry the `LAKESPACE_` prefix. They were renamed from `NOVA_*`
+Error codes carry the `LAKESPACE_` prefix. They were renamed from `NOVA_*` <!-- rebrand-r8: keep (records the rename) -->
 before any client used them, without aliases (rebrand R1, 4 December 2026);
 SQLSTATEs and MySQL errnos did not change. Registry and test IDs keep the
 `NSQL-` prefix as stable IDs (read "Native SQL"); new IDs use it too, so the
@@ -633,7 +633,7 @@ flowchart TD
   B --> C{First tokens are a LakeSpace statement?}
   C -->|yes| D[LakeSpace recursive-descent parser]
   C -->|no| E[sqlparser Parser::parse_statement]
-  D --> F[NovaStatement]
+  D --> F[Statement]
   E --> F
   F --> G[Admission validator: allowlist and canonical spelling]
   G -->|rejected| X[LAKESPACE_* error with span and hint]
@@ -667,7 +667,7 @@ wraps `sqlparser::ast::Statement` in its own enum:
 
 ```rust
 // Illustrative, not compiled.
-enum NovaStatement {
+enum Statement {
     Sql(Box<sqlparser::ast::Statement>),
     CreateStream(CreateStream), CreateTask(CreateTask), AlterTask(AlterTask),
     ExecuteTask(ObjectName), CreatePolicy(CreatePolicy), Undrop(Undrop),

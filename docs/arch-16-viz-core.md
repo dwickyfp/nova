@@ -145,7 +145,7 @@ The authoring endpoints (`/studio/viz/compute`, `/describe`, `/calc/check`,
   as an escape); numbers are validated; date parts, offsets and rank
   directions must be constants from fixed sets.
 - Source columns and calculation names cannot start with the reserved
-  `__nova_` prefix the compiler uses for its own columns; names starting with
+  `__lakespace_` prefix the compiler uses for its own columns; names starting with
   `__` are reserved in formulas.
 - Dashboard zones may only reference chart artifacts owned by the same user; a
   shared dashboard reads the owner's definitions but executes as the viewer.

@@ -11,7 +11,7 @@ Connection deletion must transact the connection row and both credential rows.
 Column refresh and owner-link replacement must publish an entire new set
 atomically. Catalog sync needs a fenced generation so an older harvest cannot
 mark newly discovered objects dropped. Preserve stable securable IDs, tombstones,
-ordinal-based column IDs and lineage IDs. `nova_now()` timestamps need its
+ordinal-based column IDs and lineage IDs. `nova_now()` timestamps need its <!-- rebrand-r8: keep (review records the code of its time) -->
 configured-timezone conversion, unlike the Python UTC writers reviewed earlier.
 
 The legacy tag migrator renames a nonempty source before copying only mappable

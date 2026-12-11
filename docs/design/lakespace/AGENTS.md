@@ -59,10 +59,10 @@ Each of these is in the rules file. They are repeated here because they are the 
 
 ## Implementing in the LakeSpace frontend
 
-The Nova repository has its own `DESIGN.md` and `frontend/src/styles/theme.css`, with a brick-red primary and its own type weights. LakeSpace replaces that system; it does not sit beside it.
+The repository's `DESIGN.md` and `frontend/src/styles/theme.css` already follow LakeSpace. The earlier system, with a brick-red primary and its own type weights, is gone; nothing sits beside LakeSpace.
 
-- Adopting LakeSpace is a decision for the repository owner, and so is renaming the product (Nova → LakeSpace, Neva → Astro). Do not do either unless asked.
-- When asked, change `theme.css`, `DESIGN.md` and the lint gates together, in one change. Keep the existing variable names, which the components already use, and point them at LakeSpace values (`--primary` → `action/primary`, `--background` → `bg/canvas`, `--card` → `bg/surface`, `--muted-foreground` → `text/muted`, `--border` → `border/default`, `--input` → `border/strong`, `--ring` → `accent/lake`, `--destructive` → `status/danger`). Nova's dark selector is `.dark`, and `tokens.css` already uses it.
+- The repository owner adopted LakeSpace and renamed the product to LakeSpace, with Astro as its assistant. Use those names everywhere.
+- When the design changes, change `theme.css`, `DESIGN.md` and the lint gates together, in one change. Keep the existing variable names, which the components already use, and point them at LakeSpace values (`--primary` → `action/primary`, `--background` → `bg/canvas`, `--card` → `bg/surface`, `--muted-foreground` → `text/muted`, `--border` → `border/default`, `--input` → `border/strong`, `--ring` → `accent/lake`, `--destructive` → `status/danger`). The repository's dark selector is `.dark`, and `tokens.css` already uses it.
 - Follow the repository's own `AGENTS.md`: update `/docs` for visible changes, run the frontend gates and keep the UI checks.
 
 ## Keeping this folder current

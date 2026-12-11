@@ -172,7 +172,7 @@ and reviewing the changed signatures and grammar alternatives.
 
 ## Fixtures and boundaries
 
-Each run creates its own `nova_sql_test_*` database and deterministic data. Stage
+Each run creates its own `lakespace_sql_test_*` database and deterministic data. Stage
 fixtures use unique names and prefixes. Provisioning and confirmation use LakeSpace's
 existing API, while primary query evidence comes from the public MySQL path.
 Cleanup checks database absence and removes uploaded files before stage metadata.
@@ -217,7 +217,7 @@ The approved configuration uses Kenari `deepseek-v4-1-flash` for the seven alias
 The test first verifies redaction with a synthetic canary. A failed redaction check
 blocks live provider work.
 
-The shared ledger defaults to `/tmp/nova-functional-sql/ai-budget.json`. It reserves
+The shared ledger defaults to `/tmp/lakespace-functional-sql/ai-budget.json`. It reserves
 a conservative per-call upper bound before live execution, including token
 headroom and retries, and refuses reservations above US$10. Reports distinguish
 this upper bound from actual billed usage, which SQL responses do not expose.

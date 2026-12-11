@@ -3,7 +3,7 @@
 State on 2026-12-01, on `main` plus #358 (M3-005). This record maps the
 M3 items of the [implementation handoff](source/IMPLEMENTATION_HANDOFF.md)
 (H5) and the related cases of the
-[transaction protocol](source/NOVA_TRANSACTION_PROTOCOL.md) (NOVA-TXN-002)
+[transaction protocol](source/NOVA_TRANSACTION_PROTOCOL.md) (NOVA-TXN-002) <!-- rebrand-r8: keep (file name of the verbatim source spec) -->
 to their tests.
 
 Every test below is in `engine/crates/lakespace-iceberg-write/tests/`. It is

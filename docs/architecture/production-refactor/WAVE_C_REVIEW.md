@@ -34,14 +34,14 @@ and follow a separate contract; do not apply a metadata conversion to them.
 
 ## Engine data remains outside PG
 
-`FeatureStoreService._materialize` creates `_NOVA_FEATURES` and versioned `FV_*`
+`FeatureStoreService._materialize` creates `_NOVA_FEATURES` and versioned `FV_*` <!-- rebrand-r8: keep (review records the code of its time) -->
 tables, runs CTAS from a configured source and counts the result. `drop_view`
 removes those physical versions. These are engine operations. The metadata
 updates around them become PG jobs and receipts; translating the whole method
 to PG would move user data into the wrong store.
 
 `SearchService._source_fingerprint` and `_build_locked` read configured source
-rows. The build also reads prior `_NOVA_AI_SEARCH.IDX_*` projections and copies
+rows. The build also reads prior `_NOVA_AI_SEARCH.IDX_*` projections and copies <!-- rebrand-r8: keep (review records the code of its time) -->
 or inserts derived content, metadata and vectors into a new projection. Query
 retrieves projection candidates before checking each candidate through the
 caller's source query. `StarRocksVectorBackend` only observes FE capabilities or
