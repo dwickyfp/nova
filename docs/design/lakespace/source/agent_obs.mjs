@@ -1,5 +1,5 @@
 // Agent debugging: conversations per person and the three-pane trace view, on the agent's Observability tab.
-// Labels follow Nova's observability-tab.tsx (Conversations list) and thread-trace-view.tsx
+// Labels follow LakeSpace's observability-tab.tsx (Conversations list) and thread-trace-view.tsx
 // (Conversation · Thread details · Trace detail, its node labels and detail panels).
 import { F, T, R, I, U, set } from './lib.mjs';
 import * as K from './kit.mjs';

@@ -22,7 +22,7 @@ FILE = os.path.join(ROOT, 'LakeSpace Design System.figcraft')
 OUT = os.path.join(ROOT, 'LakeSpace Handoff')
 CLI = os.path.expanduser('~/.local/bin/figcraft-cli')
 # The LakeSpace repository keeps a copy of the generated tokens next to its DESIGN.md, so agents without this folder still get exact values.
-REPO = os.environ.get('LAKESPACE_REPO') or os.path.expanduser('~/Public/Research/nova')
+REPO = os.environ.get('LAKESPACE_REPO') or os.path.expanduser('~/Public/Research/nova')  # rebrand-r8: keep (the owner's local checkout folder)
 REPO_TOKENS = os.path.join(REPO, 'docs', 'design', 'lakespace')
 
 # Which generator module draws each page (mirrors the page() calls in build.mjs).
@@ -141,7 +141,7 @@ REPO_PATHS = [('`../LakeSpace Design Rules.md`', '`RULES.md`'), ('`../LakeSpace 
 
 
 def mirror():
-    """Copy the full package into the Nova repository: everything an agent there needs, with no link back to this folder."""
+    """Copy the full package into the LakeSpace repository: everything an agent there needs, with no link back to this folder."""
     if not os.path.isdir(REPO_TOKENS):
         return
     for sub in ('screens', 'screens-dark'):

@@ -180,7 +180,7 @@ export function workspaces() {
 }
 
 /** Astro proposed an edit: inline GitHub-style diff with per-hunk and file-level accept / reject. */
-export function workspacesNeva() {
+export function workspacesAstro() {
   const { content, inspector } = screen('02b Workspaces · Astro edit review', { area: 'data', title: 'Workspaces', crumbs: ['Workspaces', 'Sales', 'orders_by_region.sql'], customSidebar: wsPanel('orders_by_region.sql'), inspector: true, inspectorW: 300 });
   editorTabs(content, 'orders_by_region.sql', 128);
   sqlToolbar(content, { saved: 'Unsaved changes' });

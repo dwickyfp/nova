@@ -458,12 +458,12 @@ export function connNewDetails() {
       const r1 = row(b, { g: 12 }); field(r1, 'Connection name', 'snowflake_finance'); field(r1, 'Account identifier', 'xy12345.ap-southeast-1');
       const r2 = row(b, { g: 12 }); field(r2, 'Warehouse', 'ANALYTICS_WH'); field(r2, 'Default database', 'FINANCE');
       const m = col(b, { g: 6 }); T(m, 'Sign-in method', 'Caption', { c: 'text/secondary' }); segmented(m, [['Key pair'], ['Access token']], 0);
-      const r3 = row(b, { g: 12 }); field(r3, 'Service user', 'NOVA_SVC');
+      const r3 = row(b, { g: 12 }); field(r3, 'Service user', 'LAKESPACE_SVC');
       const k = col(r3, { g: 6 }); T(k, 'Private key', 'Caption', { c: 'text/secondary' });
       const kf = F(k, { name: 'Key file', w: 100, h: 28, W: 'fill', dir: 'h', ai: 'center', g: 8, p: [0, 4, 0, 10], r: 8, stroke: 'border/strong', dashes: [3, 2] }); I(kf, 'key-round', 'text/muted', 13); T(kf, 'rsa_key.p8 · 1.7 KB', 'Body', { W: 'fill' }); iconBtn(kf, 'x', 'Ghost', 'sm');
       selectF(b, 'Who can query it', 'FINANCE, ANALYST');
       const ok = F(b, { name: 'Test result', w: 100, h: 40, W: 'fill', H: 'hug', dir: 'h', g: 8, ai: 'center', p: [10, 12], r: 10, fill: 'status/success-bg' });
-      I(ok, 'circle-check', 'status/success', 16); const c = col(ok, { g: 0 }); T(c, 'Connected in 640 ms', 'Body/Medium'); T(c, '3 databases and 96 tables are visible to NOVA_SVC', 'Caption', { c: 'text/secondary' });
+      I(ok, 'circle-check', 'status/success', 16); const c = col(ok, { g: 0 }); T(c, 'Connected in 640 ms', 'Body/Medium'); T(c, '3 databases and 96 tables are visible to LAKESPACE_SVC', 'Caption', { c: 'text/secondary' });
     } });
 }
 export function connRowMenu() {
@@ -478,7 +478,7 @@ export function connDrawer() {
     footer: [['Test connection', 'Secondary', 'plug'], ['Edit', 'Primary', 'pencil']], body: (b) => {
       const st = row(b, { ai: 'center', g: 8 }); U(st, 'Badge', { Tone: 'Success', Label: 'Healthy' }); T(st, 'Checked 3 min ago · 210 ms', 'Caption', { c: 'text/muted' });
       stats(b, [['Databases', '3'], ['Tables', '96'], ['Queries · 7 d', '1,842']]);
-      props(b, [['Account', 'xy12345.ap-southeast-1'], ['Warehouse', 'ANALYTICS_WH'], ['Signs in as', 'NOVA_SVC'], ['Sign-in method', 'Key pair · stored encrypted'], ['Last rotated', 'Oct 2, 2026'], ['Created by', 'jon · Mar 3, 2026']], { kw: 120, mono: ['Account', 'Warehouse', 'Signs in as'] });
+      props(b, [['Account', 'xy12345.ap-southeast-1'], ['Warehouse', 'ANALYTICS_WH'], ['Signs in as', 'LAKESPACE_SVC'], ['Sign-in method', 'Key pair · stored encrypted'], ['Last rotated', 'Oct 2, 2026'], ['Created by', 'jon · Mar 3, 2026']], { kw: 120, mono: ['Account', 'Warehouse', 'Signs in as'] });
       T(b, 'Who can query it', 'Title/Section');
       const tg = row(b, { g: 6 }); for (const r of ['ANALYST', 'FINANCE', 'DATA_ENG']) U(tg, 'Tag', { Label: r });
       callout(b, 'Info', 'People query Snowflake with their own LakeSpace role. Data Access rules apply as they do to built-in tables.');

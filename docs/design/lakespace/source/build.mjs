@@ -111,13 +111,13 @@ page('Foundations', () => {
 });
 
 page('Patterns', () => SC.patterns(), { dark: true });
-page('Screens · Home & Data', () => { for (const f of ['home', 'workspaces', 'workspacesNeva', 'workspaceSwitcher', 'createWorkspace', 'tabRename', 'tabContextMenu', 'workspaceHistory', 'resultsChart', 'notebook', 'explorer']) SC[f](); for (const f of ['exSchema', 'exTablesGroup', 'exView', 'exMV', 'exStream', 'exPipe', 'exRoutine', 'exTask', 'exFunction', 'exSemantic', 'exCatalog']) EXP[f](); for (const f of ['stages', 'functions', 'connections', 'tasks', 'taskGraph']) SC[f](); }, { dark: true });
+page('Screens · Home & Data', () => { for (const f of ['home', 'workspaces', 'workspacesAstro', 'workspaceSwitcher', 'createWorkspace', 'tabRename', 'tabContextMenu', 'workspaceHistory', 'resultsChart', 'notebook', 'explorer']) SC[f](); for (const f of ['exSchema', 'exTablesGroup', 'exView', 'exMV', 'exStream', 'exPipe', 'exRoutine', 'exTask', 'exFunction', 'exSemantic', 'exCatalog']) EXP[f](); for (const f of ['stages', 'functions', 'connections', 'tasks', 'taskGraph']) SC[f](); }, { dark: true });
 page('Screens · Intelligence', () => { for (const f of ['agents', 'agentDetail', 'skills', 'tools', 'semanticViews', 'semanticDetail', 'ontology', 'aiSearch', 'entities', 'featureStore', 'mlModels']) SC[f](); }, { dark: true });
 page('Screens · Agent debugging', () => { for (const f of AOB.LIST) AOB[f](); }, { dark: true });
 page('Screens · Access', () => { for (const f of ['users', 'userDetail', 'roles', 'roleDetail', 'dataAccess', 'audit']) SC[f](); }, { dark: true });
 page('Screens · Operations', () => { for (const f of ['aiMonitoring', 'queries', 'loads', 'cluster', 'health', 'migration']) SC[f](); }, { dark: true });
 page('Screens · Admin', () => { for (const f of ['aiProviders', 'adminSettings', 'profile']) SC[f](); }, { dark: true });
-page('Screens · Sign in, Docs, Overlays, States', () => { for (const f of ['signIn', 'docs', 'commandMenu', 'dialogs', 'accountNeva', 'states']) SC[f](); }, { dark: true });
+page('Screens · Sign in, Docs, Overlays, States', () => { for (const f of ['signIn', 'docs', 'commandMenu', 'dialogs', 'accountAstro', 'states']) SC[f](); }, { dark: true });
 page('Screens · Workspace split & Astro', () => { for (const f of WSA.LIST) WSA[f](); }, { dark: true });
 page('LakeStudio · Chat', () => { for (const f of LSC.LIST) LSC[f](); }, { dark: true });
 page('LakeStudio · Artifacts', () => { for (const f of LSA.LIST) LSA[f](); }, { dark: true });

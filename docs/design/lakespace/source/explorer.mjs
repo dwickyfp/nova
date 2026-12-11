@@ -1,10 +1,10 @@
 // Database Explorer: one central place for everything in a catalog.
 // Engine model: catalog → database (the engine calls it a schema too) → object groups → objects.
-// Nova schemas hold 12 object kinds; external catalogs (PostgreSQL, Snowflake) hold tables, views and materialized views only.
+// LakeSpace schemas hold 12 object kinds; external catalogs (PostgreSQL, Snowflake) hold tables, views and materialized views only.
 import { F, T, R, I, U, set } from './lib.mjs';
 import { screen, tabs, row, col, spacer, card, table, props, code, tree, iconBtn, btn, lineChart, legend } from './kit.mjs';
 
-/** Object kinds in a Nova schema, in tree order. key, label, icon, count in sales_db, singular. */
+/** Object kinds in a LakeSpace schema, in tree order. key, label, icon, count in sales_db, singular. */
 export const KINDS = [
   ['tables', 'Tables', 'table', 12, 'Table'], ['views', 'Views', 'eye', 4, 'View'], ['mvs', 'Materialized views', 'table-2', 2, 'Materialized view'],
   ['streams', 'Streams', 'history', 1, 'Stream'], ['pipes', 'Pipes', 'split', 1, 'Pipe'], ['routine', 'Routine loads', 'radio-tower', 1, 'Routine load'],
@@ -34,7 +34,7 @@ function treeRows(o) {
     rows.push([0, 'database', 'postgres_crm', { right: 'PostgreSQL' }]);
     return rows;
   }
-  rows.push([0, 'database', 'default_catalog', { open: true, active: o.sel === 'catalog:default_catalog', right: 'Nova' }]);
+  rows.push([0, 'database', 'default_catalog', { open: true, active: o.sel === 'catalog:default_catalog', right: 'LakeSpace' }]);
   rows.push([1, 'folder', 'sales_db', { open: true, active: o.sel === 'schema' }]);
   for (const [k, label, icon, n] of KINDS) {
     const open = o.open === k;
@@ -238,7 +238,7 @@ export function exCatalog() {
       facts: [['cloud', 'Snowflake · key pair'], ['folder', '4 schemas'], ['table', '31 tables'], ['dot', 'Synced 4 min ago'], ['user-cog', 'Queries run as your role']], tabs: ['Overview', ['Schemas', 4], 'Access', 'Sync history'] } });
   const b = pageBody(content);
   const n = F(b, { name: 'Note', w: 100, h: 30, W: 'fill', H: 'hug', dir: 'h', ai: 'center', g: 8, p: [8, 12], r: 8, fill: 'accent/lake-subtle' });
-  I(n, 'info', 'accent/lake', 14); T(n, 'External catalogs show tables, views and materialized views. Streams, pipes, stages and tasks live in Nova schemas.', 'Body', { W: 'fill' });
+  I(n, 'info', 'accent/lake', 14); T(n, 'External catalogs show tables, views and materialized views. Streams, pipes, stages and tasks live in LakeSpace schemas.', 'Body', { W: 'fill' });
   table(b, [{ l: 'Schema', strong: true }, { l: 'Tables', w: 90, num: true }, { l: 'Views', w: 90, num: true }, { l: 'Materialized views', w: 140, num: true }, { l: 'Size', w: 110, num: true }, { l: 'Last synced', w: 130 }, { l: '', w: 48 }], [
     [{ icon: 'folder', t: 'ANALYTICS' }, '24', '6', '1', '1.8 TB', '4 min ago', { menu: true }], [{ icon: 'folder', t: 'FINANCE' }, '5', '2', '0', '220 GB', '4 min ago', { menu: true }],
     [{ icon: 'folder', t: 'MARKETING' }, '2', '3', '0', '41 GB', '4 min ago', { menu: true }], [{ icon: 'folder', t: 'PUBLIC' }, '0', '0', '0', '—', '4 min ago', { menu: true }]]);

@@ -36,7 +36,7 @@ function variants(name, list, after) {
     items.push({ f, b });
     x += it.w + 16; maxH = Math.max(maxH, it.h);
   });
-  const setAs = cmd('component.combineVariants', { ids: items.map((i) => ref(i.f)) });
+  const setAs = cmd('component.combineVariants', { ids: items.map((i) => ref(i.f)) }); // rebrand-r8: keep (FigCraft command name)
   set(setAs, { name });
   cx = 0; cy = startY + y + maxH + 60 + GAPY; rowH = 0;
   addProps(setAs, items.map((i) => i.b));
