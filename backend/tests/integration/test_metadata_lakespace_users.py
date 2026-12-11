@@ -49,6 +49,12 @@ pytestmark = pytest.mark.metadata_pg
 
 PASSWORD = "correct horse battery 4"
 ADMIN = SecurityContext("lakespace_admin", "ACCOUNTADMIN", session_id="login-admin")
+# The sign-in service's name before migration 0132 renamed it.
+EARLIER_SIGN_IN_ACTOR = SecurityContext(
+    "nova-sign-in",  # rebrand-r8f2: keep, rebrand-r8: keep
+    "NOVA_WORKER",  # rebrand-r8f2: keep, rebrand-r8: keep
+    principal_type="SERVICE",
+)
 SECURITY = SecurityContext("sec_officer", "SECURITYADMIN", session_id="login-sec")
 VERSION = len(load_migrations())
 # The prefix the policy store's objects had before migration 0130.
@@ -552,10 +558,13 @@ async def test_0067_reverts_to_sign_in_on_the_web_login_only(store, tmp_path):
     for version in range(VERSION, 67, -1):
         assert (await revert(migrator, version=version)).schema_version == version - 1
     assert (await revert(migrator, version=67)).schema_version == 66
+    # Schema 66 knows the sign-in service by its earlier name.
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        async with deployment.actor_transaction("lakespace_meta_proxy", SIGN_IN_ACTOR) as conn:
+        async with deployment.actor_transaction(
+            "lakespace_meta_proxy", EARLIER_SIGN_IN_ACTOR,
+        ) as conn:
             await conn.execute(credential)
-    async with deployment.actor_transaction("lakespace_meta_web", SIGN_IN_ACTOR) as conn:
+    async with deployment.actor_transaction("lakespace_meta_web", EARLIER_SIGN_IN_ACTOR) as conn:
         assert len(await (await conn.execute(credential)).fetchall()) == 1
     # Up to 0068, which starts the role table again; alice's role is created
     # (audited) before 0069 requires it.
