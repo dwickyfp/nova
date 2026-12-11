@@ -98,7 +98,7 @@ def sessions(monkeypatch, store) -> Sessions:  # noqa: F811
     monkeypatch.setattr(settings, "SECRET_KEY", secrets.token_urlsafe(32))  # this run only
     held = Sessions()
     for name in ("create", "get", "delete", "set_active_role", "credential_epoch",
-                 "owned_by", "console_work_revoked"):
+                 "role_epoch", "owned_by", "console_work_revoked"):
         monkeypatch.setattr(service_module.session_store, name, getattr(held, name),
                             raising=False)
     monkeypatch.setattr(service_module, "metadata_db", lambda: store.web)
