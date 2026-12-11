@@ -4,6 +4,7 @@ import { page } from 'vitest/browser'
 import { cleanup, render } from 'vitest-browser-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { DatasetObjectPicker } from './dataset-object-picker'
+import { explorerCatalogsForAccountAdmin } from './explorer-catalogs.fixture'
 import '@/styles/index.css'
 
 const fetchMock = vi.fn()
@@ -65,6 +66,30 @@ describe('native source catalog picker', () => {
     expect(selected).toHaveBeenLastCalledWith(null)
     await expect.element(screen.getByRole('button', { name: 'Dataset table or view' }))
       .toHaveTextContent('Choose a table or view')
+  })
+
+  // UI QA 2026-12-11 D3: an older build looked only in `default_catalog`, which
+  // the LakeSpace engine does not have, so ACCOUNTADMIN saw no source.
+  it('lists the explorer response for ACCOUNTADMIN, which has no default_catalog', async () => {
+    useAuthStore.getState().auth.setUser({ username: 'admin', roles: ['ACCOUNTADMIN'], activeRole: 'ACCOUNTADMIN' })
+    fetchMock.mockImplementation((url: string) => Promise.resolve(json(url.endsWith('/catalogs')
+      ? explorerCatalogsForAccountAdmin : { database: 'copy', tables: [{ name: 'orders' }], views: [] })))
+    const screen = await mount()
+    await expect.element(screen.getByRole('button', { name: 'Dataset database' })).toBeEnabled()
+    expect(screen.container.textContent).not.toContain('No sources are available')
+    await screen.getByRole('button', { name: 'Dataset database' }).click()
+    for (const name of ['lake.sales', 'recheck_1210.copy', 'recheck_1210.demo']) {
+      await expect.element(page.getByRole('button', { name, exact: true })).toBeVisible()
+    }
+    await page.getByRole('button', { name: 'recheck_1210.copy', exact: true }).click()
+    await expect.element(screen.getByRole('button', { name: 'Dataset table or view' })).toBeEnabled()
+    await screen.getByRole('button', { name: 'Dataset table or view' }).click()
+    await page.getByRole('button', { name: 'orders', exact: true }).click()
+    expect(selected).toHaveBeenLastCalledWith({ kind: 'table', catalog: 'default_catalog',
+      database: 'recheck_1210', schema_name: 'copy', object_name: 'orders' })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/explorer/catalogs', '/api/v1/explorer/databases/copy?catalog=recheck_1210',
+    ])
   })
 
   it('refuses dependency errors without exposing private error details', async () => {
