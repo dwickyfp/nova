@@ -517,8 +517,9 @@ jelas berbeda dari Lake.
 - Fill aksi utama: `bg-primary text-primary-foreground`, hover `bg-primary-hover`.
 - Tautan, tab/toggle aktif, seleksi, item tercentang, indikator progres:
   `text-brand`, `bg-selected`, `bg-brand text-brand-foreground`.
-- Logo LakeSpace (logo mark dan wordmark) memakai `ink` (dipasang di tahap shell); phoenix merah dan
-  `--brand-mark` sudah tidak ada.
+- Logo mark LakeSpace "Horizon" memakai `--logo-mark` (Lake, di dark `#5B9BFF`) tanpa tile;
+  wordmark memakai `text-foreground`. Filosofi dan file aset ada di
+  `frontend/public/images/BRAND.md`. Phoenix merah dan `--brand-mark` sudah tidak ada.
 - `src/styles/theme-contrast.test.ts` mengukur dari stylesheet asli di kedua
   tema: teks utama, sekunder dan muted di kanvas, permukaan, subtle dan muted;
   label status di latar lembutnya; ikon tile; sintaks; label di atas Lake

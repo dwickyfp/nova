@@ -67,19 +67,21 @@ describe("Wordmark", () => {
     expect(name.getBoundingClientRect().left - m.right).toBe(8);
   });
 
-  it("fills the mark tile with the ink token", async () => {
+  it("fills the mark with the logo-mark token, with no tile", async () => {
     const screen = await render(<Wordmark />);
-    const tile = screen.container.querySelector(
-      "[data-slot=logo-mark] rect",
-    ) as SVGRectElement;
-    const ink = getComputedStyle(document.documentElement)
-      .getPropertyValue("--ink")
+    const mark = screen.container.querySelector(
+      "[data-slot=logo-mark]",
+    ) as SVGElement;
+    expect(mark.querySelector("rect[width='24']")).toBeNull();
+    const shape = mark.querySelector("path") as SVGPathElement;
+    const color = getComputedStyle(document.documentElement)
+      .getPropertyValue("--logo-mark")
       .trim();
-    expect(ink).not.toBe("");
+    expect(color).not.toBe("");
     const probe = document.createElement("span");
-    probe.style.color = ink;
+    probe.style.color = color;
     document.body.append(probe);
-    expect(getComputedStyle(tile).fill).toBe(getComputedStyle(probe).color);
+    expect(getComputedStyle(shape).fill).toBe(getComputedStyle(probe).color);
     probe.remove();
   });
 });
