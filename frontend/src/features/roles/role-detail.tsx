@@ -86,7 +86,7 @@ type RoleDetail = {
   is_mutable: boolean
   privileges: RolePrivilege[]
   grants: string[]
-  /** "LakeSpace" when the engine grants privileges itself, "Ranger" otherwise. */
+  /** "LakeSpace": the gateway grants privileges from its policy store. */
   authorization_provider?: string
   members: {
     users: Array<{ username: string; host: string; identity: string; granted_at?: string; granted_by?: string; last_used?: string }>
@@ -774,7 +774,7 @@ export function RoleDetailPage({ name }: { name: string }) {
 
             <TabsContent value='nested' className='mt-0 flex flex-col gap-3.5'>
               <Callout tone='info'>
-                Ranger checks each role separately. Manage each role’s data access on its Privileges tab.
+                A role holds every privilege of the roles nested in it. Manage each role’s own privileges on its Privileges tab.
               </Callout>
               <LakeCard
                 title='How the roles are nested'
