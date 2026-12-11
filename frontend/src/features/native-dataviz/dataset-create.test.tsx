@@ -34,7 +34,7 @@ function inspected(body: { dataset_id: string; source: Record<string, unknown>; 
     : body.source.kind === 'semantic_model'
       ? { ...body.source, catalog: 'default_catalog', database: 'Sales', schema_name: 'default', dependencies: [physical] }
       : { ...physical, kind: body.source.kind, database: body.source.database,
-        object_name: body.source.object_name }
+        schema_name: body.source.schema_name, object_name: body.source.object_name }
   return { dataset_id: body.dataset_id, source, fields: [field], schema_fingerprint: 'a'.repeat(64),
     ...(body.parameters ? { parameters: body.parameters } : {}) }
 }
@@ -45,8 +45,8 @@ function receipt(options: RequestInit) {
     base_revision: base, new_revision: base + 1, event_sequence: 1, committed_at: '2026-11-14T00:00:00Z' }
 }
 async function route(url: string, options: RequestInit) {
-  if (url.endsWith('/catalogs')) return json({ catalogs: [{ name: 'default_catalog', databases: ['Sales'] }] })
-  if (url.endsWith('/explorer/databases/Sales')) return json({ tables: [{ name: 'Orders' }, { name: 'Other' }], views: [] })
+  if (url.endsWith('/catalogs')) return json({ catalogs: [{ name: 'Sales', databases: ['public'] }] })
+  if (url.endsWith('/explorer/databases/public?catalog=Sales')) return json({ tables: [{ name: 'Orders' }, { name: 'Other' }], views: [] })
   if (url.endsWith('/semantic-views')) return json([view,
     { ...view, id: 'draft', name: 'Private draft', active_version: null, status: 'DRAFT' }])
   if (url.endsWith(`/semantic-views/${semanticId}`)) return json({ ...view, versions: [version] })
@@ -70,7 +70,7 @@ async function chooseObject() {
   await page.getByRole('textbox', { name: 'Dataset name' }).fill('Sales data')
   await expect.element(page.getByRole('button', { name: 'Dataset database' })).toBeEnabled()
   await page.getByRole('button', { name: 'Dataset database' }).click()
-  await page.getByRole('button', { name: 'Sales', exact: true }).click()
+  await page.getByRole('button', { name: 'Sales.public', exact: true }).click()
   await expect.element(page.getByRole('button', { name: 'Dataset table or view' })).toBeEnabled()
   await page.getByRole('button', { name: 'Dataset table or view' }).click()
   await page.getByRole('button', { name: 'Orders', exact: true }).click()
@@ -222,7 +222,7 @@ describe('dashboard dataset authoring', () => {
     await page.getByRole('option', { name: 'SQL query', exact: true }).click()
     await expect.element(screen.getByRole('button', { name: 'SQL database' })).toBeEnabled()
     await screen.getByRole('button', { name: 'SQL database' }).click()
-    await page.getByRole('button', { name: 'Sales', exact: true }).click()
+    await page.getByRole('button', { name: 'Sales.public', exact: true }).click()
     await expect.element(screen.getByRole('textbox', { name: 'Dataset SQL' })).toBeVisible()
     await userEvent.type(screen.getByRole('textbox', { name: 'Dataset SQL' }), sql)
     await screen.getByRole('button', { name: 'Inspect columns', exact: true }).click()
@@ -230,7 +230,7 @@ describe('dashboard dataset authoring', () => {
     await screen.getByRole('button', { name: 'Save dataset' }).click()
     await expect.poll(() => saved.mock.calls.length).toBe(1)
     expect(JSON.parse(saves()[0][1].body).dataset.source).toMatchObject({
-      kind: 'sql', database: 'Sales', sql,
+      kind: 'sql', database: 'Sales.public', sql,
     })
     expect(JSON.parse(saves()[0][1].body).dataset).not.toHaveProperty('expected_physical_id')
   })
@@ -242,7 +242,7 @@ describe('dashboard dataset authoring', () => {
     await page.getByRole('option', { name: 'SQL query', exact: true }).click()
     await expect.element(screen.getByRole('button', { name: 'SQL database' })).toBeEnabled()
     await screen.getByRole('button', { name: 'SQL database' }).click()
-    await page.getByRole('button', { name: 'Sales', exact: true }).click()
+    await page.getByRole('button', { name: 'Sales.public', exact: true }).click()
     await userEvent.type(screen.getByRole('textbox', { name: 'Dataset SQL' }),
       'SELECT amount FROM Orders WHERE region IN (:regions) AND amount >= :floor')
     await screen.getByRole('button', { name: 'Add parameter' }).click()

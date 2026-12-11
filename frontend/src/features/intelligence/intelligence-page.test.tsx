@@ -45,19 +45,19 @@ describe("LakeSpace Intelligence", () => {
     vi.resetAllMocks();
     mocks.get.mockImplementation(async (path: string) => {
       if (path === "/explorer/catalogs") return { catalogs: [{
-        name: "default_catalog", type: "internal", comment: null,
+        name: "lake", type: "internal", comment: null,
         databases: ["NOVA_SYSTEM"],
       }] };
-      if (path === "/explorer/databases/NOVA_SYSTEM") return {
+      if (path === "/explorer/databases/NOVA_SYSTEM?catalog=lake") return {
         database: "NOVA_SYSTEM", tables: [
           { name: "catalog" }, { name: "labels" },
         ], views: [],
       };
-      if (path === "/explorer/databases/NOVA_SYSTEM/tables/catalog") return {
+      if (path === "/explorer/databases/NOVA_SYSTEM/tables/catalog?catalog=lake") return {
         database: "NOVA_SYSTEM", table: "catalog",
         columns: [{ name: "id" }, { name: "body" }],
       };
-      if (path === "/explorer/databases/NOVA_SYSTEM/tables/labels") return {
+      if (path === "/explorer/databases/NOVA_SYSTEM/tables/labels?catalog=lake") return {
         database: "NOVA_SYSTEM", table: "labels",
         columns: [{ name: "customer_id" }, { name: "label_ts" }, { name: "churn" }],
       };
@@ -205,7 +205,7 @@ describe("LakeSpace Intelligence", () => {
     await userEvent.click(screen.getByRole("button", { name: /A table column/ }));
     await userEvent.fill(screen.getByRole("textbox", { name: "Name", exact: true }), "catalog");
     await userEvent.click(screen.getByRole("button", { name: "Source relation database" }));
-    await userEvent.click(screen.getByRole("button", { name: "NOVA_SYSTEM", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "lake.NOVA_SYSTEM", exact: true }));
     // A closing popover returns focus to its trigger and would dismiss the next
     // one, so let it unmount before opening another.
     await onlyTheDialog();
@@ -225,7 +225,7 @@ describe("LakeSpace Intelligence", () => {
     await expect.poll(() => mocks.post.mock.calls.length).toBe(1);
     await expect.element(createDialog).not.toBeInTheDocument();
     expect(mocks.post).toHaveBeenCalledWith("/ai/search", expect.objectContaining({
-      name: "catalog", source_relation: "NOVA_SYSTEM.catalog", key_columns: ["id"],
+      name: "catalog", source_relation: "lake.NOVA_SYSTEM.catalog", key_columns: ["id"],
       content_columns: ["body"], model_alias: null,
     }));
   });
@@ -251,7 +251,7 @@ describe("LakeSpace Intelligence", () => {
     await Promise.all(sheet.getAnimations().map((animation) => animation.finished));
     await userEvent.click(screen.getByRole("button", { name: /customer_features/ }));
     await userEvent.click(screen.getByRole("button", { name: "Label table database" }));
-    await userEvent.click(screen.getByRole("button", { name: "NOVA_SYSTEM" }));
+    await userEvent.click(screen.getByRole("button", { name: "lake.NOVA_SYSTEM" }));
     // A closing popover returns focus to its trigger and would dismiss the next
     // one, so let it unmount before opening another.
     await expect.element(screen.getByRole("textbox", { name: "Search label table database" })).not.toBeInTheDocument();

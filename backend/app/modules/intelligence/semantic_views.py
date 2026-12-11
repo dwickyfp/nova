@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.common.audit import write_audit_log
 from app.common.responses import SanitizingJSONResponse
 from app.core.deps import get_current_user
-from app.core.metadata_db import MetadataPermissionDenied
+from app.core.metadata_db import MetadataConflict, MetadataPermissionDenied
 from app.modules.access_control.security_context import SecurityContext
 from app.modules.agents.semantic.compiler import SemanticCompiler
 from app.modules.agents.semantic.ir import FieldKind, SemanticModelIR
@@ -999,6 +999,20 @@ class SemanticViewService:
                 status_code=422,
                 detail="Replace this legacy draft with a supported Ossie 0.1.1 definition",
             )
+        report = await self._report(view_id, view, definition, user)
+        # PG stamps validated_at and refuses a version published meanwhile.
+        async with intelligence_metadata(_writer(user)) as repo:
+            stored = await repo.record_validation(view_id, version, report)
+        if stored is None:
+            raise HTTPException(status_code=409, detail="Semantic version cannot be validated")
+        await self._audit("VALIDATE", view["name"], user)
+        return report
+
+    async def _report(self, view_id: str, view: dict, definition: dict, user: dict) -> dict:
+        """The check report of ``definition`` as a version of ``view``: the
+        model's own checks, the caller's access to its sources and entities,
+        its verified queries run as the caller, and the regression against the
+        view's active version, if it has one."""
         ir = SemanticModelIR.from_ossie(definition)
         validation = validate_semantic_model_ir(ir)
         errors = list(validation.errors)
@@ -1062,12 +1076,6 @@ class SemanticViewService:
             "fingerprint": ir.fingerprint,
             "baseline_version": view["active_version"],
         }
-        # PG stamps validated_at and refuses a version published meanwhile.
-        async with intelligence_metadata(_writer(user)) as repo:
-            stored = await repo.record_validation(view_id, version, report)
-        if stored is None:
-            raise HTTPException(status_code=409, detail="Semantic version cannot be validated")
-        await self._audit("VALIDATE", view["name"], user)
         return report
 
     async def publish(
@@ -1357,6 +1365,9 @@ class SemanticViewService:
             try:
                 await session.authorize_create_semantic_view(database, schema)
             except SemanticViewCreationRefused:
+                if not await _schema_listed(session, database, schema):
+                    return (f"The schema {database}.{schema} does not exist, or the active role "
+                            "cannot see it")
                 return (f"The active role may not create a semantic view in {database}.{schema}; "
                         "it needs CREATE SEMANTIC VIEW on the schema")
             except Exception:
@@ -1430,36 +1441,48 @@ class SemanticViewService:
             return answer(imported, status=(
                 f"The Ossie YAML is valid for creating semantic view {full_name}. "
                 "No object has been created yet."))
+        stored, stored_ir = self._parse(json.dumps(_flat_for_create(definition)), name)
+        view_id = str(uuid4())
+        # Checked as a first version (no baseline), then created, checked and
+        # published in one store call. The privilege is the gateway's answer
+        # above; the store admits only a bound user. The query process that
+        # answers a worksheet's CALL writes nothing else.
+        report = await self._report(
+            view_id, {"database_name": database, "active_version": None}, stored, user,
+        )
         try:
-            created = await self.create(SemanticViewCreate(
-                name=name, catalog=DEFAULT_CATALOG, database=database,
-                schema_name=schema_name,
-                definition=json.dumps(_flat_for_create(definition)),
-            ), user)
-        except HTTPException as exc:
-            imported.errors.append(Problem("", str(exc.detail)))
+            async with intelligence_metadata(_writer(user)) as repo:
+                status = await repo.create_from_import(
+                    database=database, schema=schema_name, name=name, view_id=view_id,
+                    definition=stored, fingerprint=stored_ir.fingerprint, validation=report,
+                )
+        except MetadataConflict:
+            # The name was taken after the check above.
+            imported.errors.append(Problem(
+                "semantic_model[0].name",
+                f"A semantic view {full_name} already exists; drop it or add a version from "
+                "its page",
+            ))
             return answer(imported, status="The semantic view was not created")
-        view_id = str(created["id"])
-        # The view exists from here on: a check or publication that fails
-        # leaves it a draft, and the answer says so with the reason.
-        try:
-            report = await self.validate(view_id, 1, user)
-        except HTTPException as exc:
-            report = {"valid": False, "errors": [str(exc.detail)]}
-        if not report.get("valid"):
+        except MetadataPermissionDenied:
+            refusal = "This session may not store a semantic view"
+            imported.errors.insert(0, Problem("", refusal))
+            return answer(imported, status=refusal)
+        await self._audit("CREATE", name, user)
+        await self._audit("VALIDATE", name, user)
+        await _relink(view_id)
+        if status != "ACTIVE":
             imported.warnings.extend(Problem("", str(e)) for e in report.get("errors") or [])
-            return answer(imported, created=True, status=(
-                f"Semantic view {full_name} was created from Ossie YAML as a draft; its check "
-                "found problems, listed in the warnings"), view=created)
-        try:
-            published = await self.publish(view_id, 1, user)
-        except HTTPException as exc:
-            imported.warnings.append(Problem("", str(exc.detail)))
-            return answer(imported, created=True, status=(
-                f"Semantic view {full_name} was created from Ossie YAML as a draft and was not "
-                f"published: {exc.detail}"), view=created)
-        return answer(imported, created=True, published=True, view=published, status=(
-            f"Semantic view {full_name} was successfully created from Ossie YAML."))
+            return answer(imported, created=True, view=await self.describe(view_id, user),
+                          status=(f"Semantic view {full_name} was created from Ossie YAML as a "
+                                  "draft; its check found problems, listed in the warnings"))
+        await self._audit("PUBLISH", name, user)
+        from app.modules.ontology.representations import refresh_after_publish
+
+        await refresh_after_publish(view_id, user)
+        return answer(imported, created=True, published=True,
+                      view=await self.describe(view_id, user), status=(
+                          f"Semantic view {full_name} was successfully created from Ossie YAML."))
 
     async def _audit_import(
         self, name: str, user: dict, validate_only: bool, status: str,
@@ -1525,6 +1548,21 @@ class SemanticViewService:
             active_role=user.get("active_role"),
             security_context_version=user.get("security_context_version"),
         )
+
+
+async def _schema_listed(session: Any, database: str, schema: str) -> bool:
+    """Whether ``SHOW SCHEMAS IN DATABASE`` lists ``schema`` to the session's
+    role. The gateway refuses a missing schema as it refuses a schema without
+    the privilege; this tells the two apart. A failed listing counts as
+    listed, so the privilege message stands."""
+    quoted = '"' + database.replace('"', '""') + '"'
+    try:
+        async with session.cursor(dicts=True) as cursor:
+            await cursor.execute(f"SHOW SCHEMAS IN DATABASE {quoted}")
+            rows = await cursor.fetchall()
+    except Exception:  # noqa: BLE001 - the privilege message is the safe answer
+        return True
+    return any(str(row.get("name") or "").lower() == schema for row in rows)
 
 
 async def _relink(view_id: str) -> None:

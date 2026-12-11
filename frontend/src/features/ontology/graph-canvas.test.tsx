@@ -181,9 +181,9 @@ it('hides publishing and rolling back from a steward the server does not allow',
 
 it('proposes a concept with its table, relations and synonyms in one proposal', async () => {
   useAuthStore.setState((state) => ({ ...state, auth: { ...state.auth, user: { username: 'jon', roles: ['SUPPLY_STEWARD'], activeRole: 'SUPPLY_STEWARD' } } }))
-  vi.spyOn(metadataApi, 'listDatabases').mockResolvedValue(['sales_db'])
-  vi.spyOn(metadataApi, 'listTables').mockResolvedValue({ database: 'sales_db', views: [], tables: [{ name: 'shipments' } as never] })
-  vi.spyOn(metadataApi, 'getTableDetail').mockResolvedValue({ database: 'sales_db', table: 'shipments', columns: [{ name: 'shipment_id' } as never] })
+  vi.spyOn(metadataApi, 'listDatabases').mockResolvedValue(['lake.sales_db'])
+  vi.spyOn(metadataApi, 'listTables').mockResolvedValue({ database: 'lake.sales_db', views: [], tables: [{ name: 'shipments' } as never] })
+  vi.spyOn(metadataApi, 'getTableDetail').mockResolvedValue({ database: 'lake.sales_db', table: 'shipments', columns: [{ name: 'shipment_id' } as never] })
   const propose = vi.spyOn(ontologyApi, 'propose').mockResolvedValue({ id: 'p1' } as never)
   const screen = await mount(<NewConceptDialog open onOpenChange={() => {}} graph={graph} />)
   await screen.getByRole('textbox').first().fill('Shipment')
@@ -191,7 +191,7 @@ it('proposes a concept with its table, relations and synonyms in one proposal', 
   await screen.getByRole('option', { name: 'Sales' }).click()
   await screen.getByRole('textbox').nth(1).fill('Parcels sent for an order.')
   await screen.getByRole('combobox', { name: 'Stands for' }).click()
-  await screen.getByRole('option', { name: 'sales_db.shipments' }).click()
+  await screen.getByRole('option', { name: 'lake.sales_db.shipments' }).click()
   await screen.getByRole('combobox', { name: 'Key column' }).click()
   await screen.getByRole('option', { name: 'shipment_id' }).click()
   await screen.getByRole('button', { name: 'Add relation' }).click()
@@ -206,7 +206,7 @@ it('proposes a concept with its table, relations and synonyms in one proposal', 
   const body = propose.mock.calls[0][0]
   expect(body.changes[0]).toMatchObject({
     target: 'concept', op: 'create',
-    body: { label: 'Shipment', slug: 'Shipment', domain_id: 'd-sales', aliases: ['parcel'], stands_for: { table: 'sales_db.shipments', keys: ['shipment_id'] } },
+    body: { label: 'Shipment', slug: 'Shipment', domain_id: 'd-sales', aliases: ['parcel'], stands_for: { table: 'lake.sales_db.shipments', keys: ['shipment_id'] } },
   })
   // "is part of" is stored from the other concept: Order includes Shipment, one to many.
   expect(body.changes[1]).toMatchObject({ target: 'relation', op: 'create', type: 'HAS_PART', source_id: 'order', target_id: '@0', verb: 'includes', cardinality: '1-n' })

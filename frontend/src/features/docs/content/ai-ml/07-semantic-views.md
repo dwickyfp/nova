@@ -48,7 +48,7 @@ Ossie YAML or JSON definition as a draft.
 ## Import and export Ossie YAML
 
 **Import Ossie YAML** on **Semantic Views** creates a published view from an
-Apache Ossie model: choose the **Database** and **Schema**, upload or paste
+Apache Ossie model: choose the **Database** (`<catalog>.<database>`), upload or paste
 the YAML, click **Validate**, then **Create**. Problems are listed with their
 place in the YAML. **Export Ossie YAML** in a view's header downloads the
 view as Ossie YAML. Your role needs **CREATE SEMANTIC VIEW** on the schema.
