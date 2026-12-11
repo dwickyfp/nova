@@ -4,7 +4,7 @@
     "docker": 0,
     "docs": 630,
     "engine": 0,
-    "frontend": 1,
+    "frontend": 0,
     "other": 10,
     "paths": 2
   },
