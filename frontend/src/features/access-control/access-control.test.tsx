@@ -166,10 +166,20 @@ describe("Access Control", () => {
     await pick("Person", "ana");
     await pick("Role", "SALES_JAKARTA");
     mocks.get.mockImplementation(async (path: string) =>
-      path.endsWith("/tables") ? { tables: ["orders"] } : DATA[path] ?? {});
+      path.endsWith("/schemas") ? { schemas: [{ name: "sales" }] }
+        : path.endsWith("/tables?schema=sales") ? { tables: ["orders"] }
+          : DATA[path] ?? {});
     await pick("Database", "RETAIL");
+    // A table is chosen within a schema, so the check names all three parts.
+    await expect.element(screen.getByRole("button", { name: "Table", exact: true })).toBeDisabled();
+    await pick("Schema", "sales");
     await pick("Table", "orders");
     await screen.getByRole("button", { name: "Check", exact: true }).click();
+    expect(mocks.post).toHaveBeenCalledWith("/access-control/effective-access", {
+      principal: "ana",
+      active_role: "SALES_JAKARTA",
+      resource: "RETAIL.sales.orders",
+    });
     await expect.element(screen.getByText("Read", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("All rows")).toBeVisible();
     await expect.element(screen.getByText("phone (show as xxxx)")).toBeVisible();

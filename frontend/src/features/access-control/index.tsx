@@ -181,15 +181,29 @@ function pageSlice<T>(items: T[], page: number, pageSize: number) {
   return { currentPage, items: items.slice(start, start + pageSize) };
 }
 
-function useTables(database: string) {
+function useTables(database: string, schema?: string) {
   return useQuery({
-    queryKey: ["access-control", "tables", database],
+    queryKey: ["access-control", "tables", database, schema ?? null],
     queryFn: () =>
       api.get<{ tables: NamedItem[] }>(
-        `/objects/databases/${encodeURIComponent(database)}/tables`,
+        `/objects/databases/${encodeURIComponent(database)}/tables${
+          schema ? `?schema=${encodeURIComponent(schema)}` : ""
+        }`,
+      ),
+    enabled: Boolean(database) && schema !== "",
+    select: (result) => itemNames(result.tables),
+  });
+}
+
+function useSchemas(database: string) {
+  return useQuery({
+    queryKey: ["access-control", "schemas", database],
+    queryFn: () =>
+      api.get<{ schemas: NamedItem[] }>(
+        `/objects/databases/${encodeURIComponent(database)}/schemas`,
       ),
     enabled: Boolean(database),
-    select: (result) => itemNames(result.tables),
+    select: (result) => itemNames(result.schemas),
   });
 }
 
@@ -1113,6 +1127,7 @@ export function AccessControlPage() {
   const effectivePrincipal = checkAs === "role" ? caller?.username ?? "" : selectedPrincipal;
   const [effectiveRole, setEffectiveRole] = useState("");
   const [effectiveDatabase, setEffectiveDatabase] = useState("");
+  const [effectiveSchema, setEffectiveSchema] = useState("");
   const [effectiveTable, setEffectiveTable] = useState("");
   const [effectivePolicyPage, setEffectivePolicyPage] = useState(1);
   const [effectivePolicyPageSize, setEffectivePolicyPageSize] = useState(10);
@@ -1143,7 +1158,8 @@ export function AccessControlPage() {
   const scopeColumns = useColumns(scopeDatabase, scopeTable);
   const maskTables = useTables(maskDatabase);
   const maskColumns = useColumns(maskDatabase, maskTable);
-  const effectiveTables = useTables(effectiveDatabase);
+  const effectiveSchemas = useSchemas(effectiveDatabase);
+  const effectiveTables = useTables(effectiveDatabase, effectiveSchema);
 
   const refreshManagedState = () =>
     Promise.all([
@@ -1252,13 +1268,14 @@ export function AccessControlPage() {
       ),
   });
 
-  const checkKey = JSON.stringify([epoch, effectivePrincipal, effectiveRole, effectiveDatabase, effectiveTable]);
+  const checkKey = JSON.stringify([epoch, effectivePrincipal, effectiveRole, effectiveDatabase, effectiveSchema, effectiveTable]);
   const effective = useMutation({
     mutationFn: async () => {
       const result = await api.post<EffectiveAccess>("/access-control/effective-access", {
         principal: effectivePrincipal,
         active_role: effectiveRole,
-        resource: `${effectiveDatabase}.${effectiveTable}`,
+        // The engine names a table database.schema.table.
+        resource: `${effectiveDatabase}.${effectiveSchema}.${effectiveTable}`,
       });
       const preview = effectivePrincipal === caller?.username && caller.roles.includes(effectiveRole) && result.object_access.includes("SELECT")
         ? await api.post<{preview: PreviewData | null}>("/access-control/preview-rows", {
@@ -1582,6 +1599,22 @@ export function AccessControlPage() {
                   placeholder="Select database"
                   onChange={(value) => {
                     setEffectiveDatabase(value);
+                    setEffectiveSchema("");
+                    setEffectiveTable("");
+                  }}
+                />
+              </div>
+              <div className="w-full sm:w-[160px]">
+                <SelectField
+                  label="Schema"
+                  value={effectiveSchema}
+                  options={effectiveSchemas.data ?? []}
+                  placeholder={
+                    effectiveDatabase ? "Select schema" : "Select database first"
+                  }
+                  disabled={!effectiveDatabase || effectiveSchemas.isLoading}
+                  onChange={(value) => {
+                    setEffectiveSchema(value);
                     setEffectiveTable("");
                   }}
                 />
@@ -1592,9 +1625,9 @@ export function AccessControlPage() {
                   value={effectiveTable}
                   options={effectiveTables.data ?? []}
                   placeholder={
-                    effectiveDatabase ? "Select table" : "Select database first"
+                    effectiveSchema ? "Select table" : "Select schema first"
                   }
-                  disabled={!effectiveDatabase || effectiveTables.isLoading}
+                  disabled={!effectiveSchema || effectiveTables.isLoading}
                   onChange={setEffectiveTable}
                 />
               </div>
@@ -1604,6 +1637,7 @@ export function AccessControlPage() {
                     !effectivePrincipal ||
                     !effectiveRole ||
                     !effectiveDatabase ||
+                    !effectiveSchema ||
                     !effectiveTable ||
                     effective.isPending
                   }

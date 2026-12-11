@@ -141,7 +141,7 @@ list. Rules are read-only here; change one by writing a new rule or with SQL.
 
 1. Open the **Check access** tab.
 2. Choose **Role** to check one of your roles, or **User** to select a person.
-   Choose the role, database and table.
+   Choose the role, then the **Database**, **Schema** and **Table**.
 3. Click **Check**.
 
 The result says whether the role can read the table, with how many row
