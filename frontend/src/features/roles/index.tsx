@@ -93,12 +93,13 @@ type RoleDetail = {
 /** Role type filter values; empty shows every role. */
 const ROLE_TYPE_FILTERS = ['', 'Built-in', 'Custom'] as const
 
-function roleDescription(role: RoleSummary, detail?: RoleDetail) {
+function roleDescription(role: RoleSummary, detail?: RoleDetail): string | undefined {
   if (role.is_protected) return 'Full control. Cannot be changed or dropped.'
   if (role.description && role.description !== 'Managed by LakeSpace') return role.description
   const parents = detail?.members.parent_roles ?? []
   if (parents.length) return `Granted to ${parents.join(', ')}`
-  return role.is_builtin ? 'Built-in role' : 'Custom role'
+  // The Type chip already says built-in or custom; no filler line repeats it.
+  return undefined
 }
 
 // ---------------------------------------------------------------------------

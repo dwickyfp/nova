@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Brain, ChartLine, Eye, Loader2, MoreHorizontal, Plus, Search, Trash2, Zap } from 'lucide-react'
+import { Brain, ChartLine, Eye, Loader2, MoreHorizontal, Search, Trash2, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -282,14 +282,6 @@ export function ModelsTab({
             models.length === 0
               ? 'Train a classification or regression model from a SQL query.'
               : 'Clear the search or choose All to see every model.'
-          }
-          action={
-            models.length === 0 ? (
-              <Button variant='outline' onClick={() => setTrainOpen(true)}>
-                <Plus />
-                Train model
-              </Button>
-            ) : undefined
           }
         />
       ) : (

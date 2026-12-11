@@ -304,6 +304,17 @@ describe("Sidebar groups", () => {
     expect(box(label).height).toBe(22);
   });
 
+  it("opens the current page's group when navigation inside the app moves to it", async () => {
+    const { router } = shell("/workspaces");
+    const screen = await render(<RouterProvider router={router} />);
+    const governance = screen.getByRole("button", { name: "Governance" });
+    await expect.element(governance).toHaveAttribute("aria-expanded", "false");
+
+    await router.navigate({ to: "/users" });
+    await expect.element(governance).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByRole("link", { name: "Users", exact: true })).toBeVisible();
+  });
+
   it("opens and closes a group at once, swapping chevron-right for chevron-down", async () => {
     const { router } = shell("/workspaces");
     const screen = await render(<RouterProvider router={router} />);

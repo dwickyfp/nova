@@ -175,7 +175,8 @@ from a connection, signed in with that connection's credentials, and keeps it
 for search and browsing. It reads the list again every few minutes. When tables
 are added or changed in the source and you need them sooner:
 
-- click **Refresh metadata** on the catalog in Database Explorer; or
+- open the catalog in Database Explorer and choose **Refresh metadata** in its
+  **...** menu; or
 - run `REFRESH CATALOG` in a worksheet:
 
 ```sql

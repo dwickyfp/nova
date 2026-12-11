@@ -86,6 +86,15 @@ function NavSectionGroup({
   defaultOpen: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  // RULES 10c: the current page's section is open. Navigating within the
+  // app (command menu, back button) makes another section current, so open
+  // it then too; a section the person closed stays closed until it is
+  // current again.
+  const [wasDefaultOpen, setWasDefaultOpen] = useState(defaultOpen)
+  if (defaultOpen !== wasDefaultOpen) {
+    setWasDefaultOpen(defaultOpen)
+    if (defaultOpen) setOpen(true)
+  }
   return (
     <Collapsible open={open} onOpenChange={setOpen} className='flex flex-col gap-px pt-[7px]'>
       <CollapsibleTrigger

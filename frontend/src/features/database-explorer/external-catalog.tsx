@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Cloud, Database, Folder, FolderPlus, Loader2, Pencil, Plus, RefreshCw, Table, Terminal, Trash2, UserCog } from 'lucide-react'
 import { api } from '@/lib/api-client'
+import { formatDuration } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -41,8 +42,7 @@ function agoParts(value: string): [string, string | undefined] {
 
 function duration(run: SyncRun): string | null {
   if (!run.started_at || !run.finished_at) return null
-  const seconds = Math.max(0, Math.round((Date.parse(run.finished_at) - Date.parse(run.started_at)) / 1000))
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+  return formatDuration(Math.max(0, Date.parse(run.finished_at) - Date.parse(run.started_at)))
 }
 
 /**
@@ -260,6 +260,13 @@ export function ExternalCatalog({
         facts={facts}
         menuItems={
           <>
+            {/* RULES 10a: the menu, then at most two actions (Create database, Query). */}
+            {onRefreshMetadata && (canRefresh || insights.data?.can_refresh) ? (
+              <DropdownMenuItem disabled={refreshing} onSelect={() => onRefreshMetadata(name)}>
+                {refreshing ? <Loader2 className='animate-spin' /> : <RefreshCw />}
+                Refresh metadata
+              </DropdownMenuItem>
+            ) : null}
             {onCreateDatabase ? (
               <DropdownMenuItem onSelect={onCreateDatabase}>
                 <FolderPlus />
@@ -285,12 +292,6 @@ export function ExternalCatalog({
         }
         actions={
           <>
-            {onRefreshMetadata && (canRefresh || insights.data?.can_refresh) ? (
-              <Button variant='outline' size='sm' disabled={refreshing} onClick={() => onRefreshMetadata(name)}>
-                {refreshing ? <Loader2 className='animate-spin' /> : <RefreshCw />}
-                Refresh metadata
-              </Button>
-            ) : null}
             {onCreateDatabase ? (
               <Button variant='outline' size='sm' onClick={onCreateDatabase}>
                 <FolderPlus />

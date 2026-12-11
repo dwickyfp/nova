@@ -168,19 +168,29 @@ describe('catalog detail view', () => {
     expect(ran.text).toContain('Synced')
   })
 
+  // RULES 10a: the ⋯ menu, then at most two actions, so Refresh metadata is a menu item.
+  const menuItems = async (label: string) => {
+    await userEvent.click(page.getByRole('button', { name: `More actions for ${label}` }).last())
+    const items = Array.from(document.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent?.trim())
+    await userEvent.keyboard('{Escape}')
+    return items
+  }
+
   it('offers Refresh metadata only when the role may refresh', async () => {
     const onRefresh = vi.fn()
-    const admin = await renderCatalog('engine_only', onRefresh, true)
     const analyst = await renderCatalog('engine_only', onRefresh)
-
-    expect(admin.buttons).toContain('Refresh metadata')
     expect(analyst.buttons).not.toContain('Refresh metadata')
+    expect(await menuItems('engine_only')).not.toContain('Refresh metadata')
+
+    const admin = await renderCatalog('engine_only', onRefresh, true)
+    expect(admin.buttons).not.toContain('Refresh metadata')
+    expect(await menuItems('engine_only')).toContain('Refresh metadata')
   })
 
   it('offers Refresh metadata to a role that owns the catalog or holds REFRESH on it', async () => {
     await renderCatalog('owned_by_analyst', vi.fn())
 
-    await expect.element(page.getByRole('button', { name: 'Refresh metadata' })).toBeVisible()
+    expect(await menuItems('owned_by_analyst')).toContain('Refresh metadata')
     // The connection's sign-in method, by name only.
     await expect.element(page.getByText('Snowflake · access token')).toBeVisible()
   })

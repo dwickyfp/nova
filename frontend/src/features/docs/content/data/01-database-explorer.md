@@ -326,7 +326,7 @@ editor.
   database to the catalog. A LakeSpace (internal) catalog lists **Databases**
   where another source's catalog lists **Schemas**; a new, empty database is
   listed to the role that created it.
-- **Refresh metadata** re-reads the list of databases, tables, and columns
+- **Refresh metadata** (in the catalog's **...** menu) re-reads the list of databases, tables, and columns
   of a catalog added from a connection, from its source. LakeSpace's own
   databases are read as you browse and need no refresh. It is shown to security administrators, to the role that
   owns the catalog, and to a role that a Data Access rule on the whole catalog
