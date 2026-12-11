@@ -20,7 +20,7 @@ All of them are in `docker/docker-compose-engine.yml` under the
 | `lakespace-polaris-bootstrap`, `lakespace-polaris` | The Iceberg REST catalog (Polaris 1.9.1) |
 | `lakespace-engine-bootstrap` | One-shot, idempotent ([`bootstrap.py`](bootstrap.py)): engine database logins and migrations, the lake catalog and one Polaris principal per engine function, runtime TLS, the gateway configuration |
 | `lakespace-gateway` | The Flight SQL gateway (`docker/lakespace-gateway.Dockerfile`), TLS on port 32010 inside the network |
-| `lakespace-scheduler`, `lakespace-executor` | Opt-in, `lakespace-cluster` profile: the distributed scheduler and executors (`lakespace-worker`) for eligible reads; see [below](#distributed-reads-lakespace-cluster-opt-in) |
+| `lakespace-worker-scheduler`, `lakespace-executor` | Opt-in, `lakespace-cluster` profile: the distributed scheduler and executors (`lakespace-worker`) for eligible reads; see [below](#distributed-reads-lakespace-cluster-opt-in) |
 
 The service definitions follow the tested template in
 [`engine/catalog-stack`](../../engine/catalog-stack/compose.yaml) and reuse
@@ -110,7 +110,7 @@ executors from the gateway image. Without it, and without
 `LAKESPACE_ENGINE_SCHEDULER`, every statement runs on the gateway as before.
 
 ```sh
-LAKESPACE_ENGINE_SCHEDULER=lakespace-scheduler:50050 \
+LAKESPACE_ENGINE_SCHEDULER=lakespace-worker-scheduler:50050 \
 docker compose -f docker/docker-compose-engine.yml \
   --profile lakespace-engine --profile lakespace-cluster \
   up -d --build --wait --scale lakespace-executor=2 lakespace-gateway lakespace-executor

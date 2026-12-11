@@ -564,10 +564,10 @@ def test_without_a_scheduler_every_read_stays_on_the_gateway(bootstrap, monkeypa
 
 def test_a_scheduler_sends_the_lake_databases_reads_to_the_cluster(bootstrap, monkeypatch) -> None:
     config = _gateway_config(bootstrap, monkeypatch, {
-        "LAKESPACE_ENGINE_SCHEDULER": "lakespace-scheduler:50050",
+        "LAKESPACE_ENGINE_SCHEDULER": "lakespace-worker-scheduler:50050",
         "LAKESPACE_ENGINE_CLUSTER_PARTITIONS": "8"})
     assert config["distributed"] == {
-        "scheduler": "lakespace-scheduler:50050", "partitions": 8, "databases": ["lake"]}
+        "scheduler": "lakespace-worker-scheduler:50050", "partitions": 8, "databases": ["lake"]}
 
 
 def test_workers_read_as_their_own_principals_under_the_gateways_profile(
@@ -579,7 +579,7 @@ def test_workers_read_as_their_own_principals_under_the_gateways_profile(
     scheduler, executor = configs["scheduler.json"], configs["executor.json"]
     assert scheduler["profiles"]["lake.lake"]["credential"] == principals["lakespace_planner"]
     assert executor["profiles"]["lake.lake"]["credential"] == principals["lakespace_executor"]
-    assert executor["scheduler"] == "lakespace-scheduler:50050"
+    assert executor["scheduler"] == "lakespace-worker-scheduler:50050"
     # An executor is reached by its container's name; credentials stay vended.
     assert "external_host" not in executor and "executor_id" not in executor
     for config in (scheduler, executor):

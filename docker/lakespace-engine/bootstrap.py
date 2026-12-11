@@ -785,10 +785,10 @@ def worker_configs(principals: dict[str, str], catalog: str) -> dict[str, dict[s
         }}
 
     return {
-        "scheduler.json": {"external_host": "lakespace-scheduler", "port": SCHEDULER_PORT,
+        "scheduler.json": {"external_host": "lakespace-worker-scheduler", "port": SCHEDULER_PORT,
                            "profiles": profiles("lakespace_planner")},
         "executor.json": {"port": EXECUTOR_PORT, "grpc_port": EXECUTOR_GRPC_PORT,
-                          "scheduler": f"lakespace-scheduler:{SCHEDULER_PORT}",
+                          "scheduler": f"lakespace-worker-scheduler:{SCHEDULER_PORT}",
                           "work_dir": "/tmp/lakespace-worker",
                           "profiles": profiles("lakespace_executor")},
     }

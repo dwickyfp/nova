@@ -55,7 +55,7 @@ Gateway (`GatewayConfig.distributed`):
 
 ```json
 "distributed": {
-  "scheduler": "lakespace-scheduler:50050",
+  "scheduler": "lakespace-worker-scheduler:50050",
   "databases": ["lake"],
   "partitions": 16
 }

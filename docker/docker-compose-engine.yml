@@ -491,7 +491,7 @@ services:
       LAKESPACE_ASSERTION_SIGNING_KEY: ${LAKESPACE_ASSERTION_SIGNING_KEY:-}
       LAKESPACE_ASSERTION_KEY_ID: ${LAKESPACE_ASSERTION_KEY_ID:-}
       LAKESPACE_ENGINE_POLICY: /opt/lakespace-engine/policy.json
-      # Empty: every read runs on the gateway. lakespace-scheduler:50050 with
+      # Empty: every read runs on the gateway. lakespace-worker-scheduler:50050 with
       # the lakespace-cluster profile: eligible reads run on the workers.
       LAKESPACE_ENGINE_SCHEDULER: ${LAKESPACE_ENGINE_SCHEDULER:-}
     volumes:
@@ -530,10 +530,10 @@ services:
 
   # Distributed reads (docs/architecture/native-engine/DISTRIBUTED_WORKERS.md).
   # Opt-in: start with --profile lakespace-cluster and set
-  # LAKESPACE_ENGINE_SCHEDULER=lakespace-scheduler:50050 for the bootstrap.
+  # LAKESPACE_ENGINE_SCHEDULER=lakespace-worker-scheduler:50050 for the bootstrap.
   # Add executors with --scale lakespace-executor=N; a new one takes tasks
   # without restarting anything. Nothing publishes a host port.
-  lakespace-scheduler:
+  lakespace-worker-scheduler:
     logging: *default-logging
     profiles: ["lakespace-cluster"]
     image: lakespace-gateway:local
@@ -555,7 +555,7 @@ services:
     profiles: ["lakespace-cluster"]
     image: lakespace-gateway:local
     depends_on:
-      lakespace-scheduler: { condition: service_started }
+      lakespace-worker-scheduler: { condition: service_started }
     entrypoint: ["/usr/local/bin/lakespace-worker"]
     command: ["executor", "--config", "/lakespace-engine/executor.json"]
     volumes:
