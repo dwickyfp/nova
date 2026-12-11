@@ -284,7 +284,8 @@ def _gateway_config(bootstrap, monkeypatch, environment: dict[str, str]) -> dict
     for name in (*(n for n, _ in bootstrap.AI_LIMITS.values()),
                  *(n for n, _ in bootstrap.ML_LIMITS.values()),
                  *(n for n, _ in bootstrap.POOL.values()), "LAKESPACE_GATEWAY_DRAIN_SECS",
-                 "LAKESPACE_AI_ENDPOINT", "LAKESPACE_ENGINE_POLICY"):
+                 "LAKESPACE_AI_ENDPOINT", "LAKESPACE_ENGINE_POLICY",
+                 "LAKESPACE_ENGINE_SCHEDULER", "LAKESPACE_ENGINE_CLUSTER_PARTITIONS"):
         monkeypatch.delenv(name, raising=False)
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
@@ -555,3 +556,34 @@ def test_earlier_principals_hand_their_grants_to_the_current_ones(bootstrap):
     bootstrap.replace_legacy_principals(polaris, "token", saved, saves.append)
     assert all(method in {"GET", "DELETE"} for method, _ in polaris.calls[before:])
     assert saves[-1] == saved
+
+
+def test_without_a_scheduler_every_read_stays_on_the_gateway(bootstrap, monkeypatch) -> None:
+    assert "distributed" not in _gateway_config(bootstrap, monkeypatch, {})
+
+
+def test_a_scheduler_sends_the_lake_databases_reads_to_the_cluster(bootstrap, monkeypatch) -> None:
+    config = _gateway_config(bootstrap, monkeypatch, {
+        "LAKESPACE_ENGINE_SCHEDULER": "lakespace-scheduler:50050",
+        "LAKESPACE_ENGINE_CLUSTER_PARTITIONS": "8"})
+    assert config["distributed"] == {
+        "scheduler": "lakespace-scheduler:50050", "partitions": 8, "databases": ["lake"]}
+
+
+def test_workers_read_as_their_own_principals_under_the_gateways_profile(
+        bootstrap, monkeypatch) -> None:
+    monkeypatch.setenv("LAKE_BUCKET", "lakespace-lake")
+    monkeypatch.delenv("LAKESPACE_ENGINE_DATABASE", raising=False)
+    principals = {name: f"{name}-id:{name}-secret" for name in bootstrap.PRINCIPALS}
+    configs = bootstrap.worker_configs(principals, "lakespace")
+    scheduler, executor = configs["scheduler.json"], configs["executor.json"]
+    assert scheduler["profiles"]["lake.lake"]["credential"] == principals["lakespace_planner"]
+    assert executor["profiles"]["lake.lake"]["credential"] == principals["lakespace_executor"]
+    assert executor["scheduler"] == "lakespace-scheduler:50050"
+    # An executor is reached by its container's name; credentials stay vended.
+    assert "external_host" not in executor and "executor_id" not in executor
+    for config in (scheduler, executor):
+        storage = config["profiles"]["lake.lake"]["storage"]
+        assert not {"s3.access-key-id", "s3.secret-access-key"} & set(storage)
+    # The executor principal reads data and nothing else.
+    assert bootstrap.PRINCIPALS["lakespace_executor"] == ("engine_scan", ["TABLE_READ_DATA"])

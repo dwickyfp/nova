@@ -3282,6 +3282,7 @@ dependencies = [
  "lakespace-spark-connect",
  "lakespace-sql",
  "lakespace-testkit",
+ "lakespace-worker",
  "log",
  "object_store",
  "prost",

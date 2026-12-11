@@ -96,6 +96,30 @@ pub struct GatewayConfig {
     pub ml_functions: Option<MlFunctionsConfig>,
     #[serde(default)]
     pub postgres_reader: Option<PostgresReaderConfig>,
+    /// A distributed cluster (`lakespace-worker` scheduler and executors)
+    /// that runs eligible reads of managed Iceberg tables. Without it, every
+    /// statement runs on the gateway.
+    #[serde(default)]
+    pub distributed: Option<DistributedConfig>,
+}
+
+/// The cluster's scheduler and the shuffle width of a distributed query.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistributedConfig {
+    /// The scheduler's gRPC address, `host:port`.
+    pub scheduler: String,
+    /// The configured databases whose tables the cluster reads: every
+    /// worker has a storage profile for each (`lake.<database>`). Reads of
+    /// any other table stay on the gateway.
+    pub databases: Vec<String>,
+    /// Partitions of a distributed query's shuffles (default 16).
+    #[serde(default = "default_distributed_partitions")]
+    pub partitions: usize,
+}
+
+fn default_distributed_partitions() -> usize {
+    16
 }
 
 /// Trust roots and the gateway signing identity for private credential vending.
@@ -737,6 +761,32 @@ impl GatewayConfig {
     }
 
     fn check(&self) -> Result<(), String> {
+        if let Some(d) = &self.distributed {
+            let valid = d.scheduler.rsplit_once(':').is_some_and(|(host, port)| {
+                !host.is_empty()
+                    && !host.contains('/')
+                    && !host.contains('@')
+                    && port.parse::<u16>().is_ok_and(|p| p > 0)
+            });
+            if !valid {
+                return Err("distributed.scheduler must be host:port".into());
+            }
+            if !(1..=1024).contains(&d.partitions) {
+                return Err("distributed.partitions must be 1 to 1024".into());
+            }
+            if d.databases.is_empty() {
+                return Err("distributed.databases names no database".into());
+            }
+            if let Some(unknown) = d
+                .databases
+                .iter()
+                .find(|n| !self.databases.iter().any(|db| &db.name == *n))
+            {
+                return Err(format!(
+                    "distributed.databases: {unknown} is not a configured database"
+                ));
+            }
+        }
         if self.tls.is_none() && !self.listen.ip().is_loopback() {
             return Err(format!(
                 "listening on {} needs TLS; set tls, or listen on a loopback address",
@@ -1504,6 +1554,71 @@ mod tests {
             store(r#", "enabled": false"#),
         ] {
             assert!(GatewayConfig::parse(&file(&one, &bad)).is_err(), "{bad}");
+        }
+    }
+
+    /// A cluster names a plain `host:port` scheduler and configured
+    /// databases; without one, nothing is distributed.
+    #[test]
+    fn a_cluster_names_its_scheduler_and_configured_databases() {
+        let lake = r#"{"name": "lake", "iceberg": {
+                        "uri": "http://127.0.0.1:1/api/catalog", "warehouse": "w",
+                        "credential": "id:secret", "lake_root": "s3://b/warehouse"}}"#;
+        let file = |distributed: &str| {
+            format!(
+                r#"{{"listen": "127.0.0.1:0", "users": [], "databases": [{lake}]{distributed}}}"#
+            )
+        };
+        assert!(
+            GatewayConfig::parse(&file(""))
+                .unwrap()
+                .distributed
+                .is_none()
+        );
+        let c = GatewayConfig::parse(&file(
+            r#", "distributed": {"scheduler": "lakespace-scheduler:50050", "databases": ["lake"]}"#,
+        ))
+        .unwrap();
+        let d = c.distributed.unwrap();
+        assert_eq!(
+            (d.scheduler.as_str(), d.partitions),
+            ("lakespace-scheduler:50050", 16)
+        );
+        for (bad, why) in [
+            (r#"{"scheduler": "s", "databases": ["lake"]}"#, "host:port"),
+            (
+                r#"{"scheduler": "http://s:1", "databases": ["lake"]}"#,
+                "host:port",
+            ),
+            (
+                r#"{"scheduler": "u@s:1", "databases": ["lake"]}"#,
+                "host:port",
+            ),
+            (
+                r#"{"scheduler": "s:0", "databases": ["lake"]}"#,
+                "host:port",
+            ),
+            (
+                r#"{"scheduler": "s:1", "databases": []}"#,
+                "names no database",
+            ),
+            (
+                r#"{"scheduler": "s:1", "databases": ["other"]}"#,
+                "not a configured",
+            ),
+            (
+                r#"{"scheduler": "s:1", "databases": ["lake"], "partitions": 0}"#,
+                "1 to 1024",
+            ),
+            (
+                r#"{"scheduler": "s:1", "databases": ["lake"], "secret": "x"}"#,
+                "unknown field",
+            ),
+        ] {
+            let e = GatewayConfig::parse(&file(&format!(r#", "distributed": {bad}"#)))
+                .err()
+                .unwrap();
+            assert!(e.contains(why), "{bad}: {e}");
         }
     }
 

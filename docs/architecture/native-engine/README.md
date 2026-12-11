@@ -17,6 +17,9 @@ folder written before W5 describe the plan or state at the time they say.
   proposed. Spark Connect for internal notebooks as a gateway protocol, with
   the [M7-S0 spike report](SPARK_CONNECT_S0.md) (capability matrix,
   evidence, risks, estimates, go/no-go).
+- [Distributed workers](DISTRIBUTED_WORKERS.md): opt-in `lakespace-worker`
+  scheduler and executors for the gateway's eligible reads, what stays on the
+  gateway, and single-host measurements.
 - [Identity assertion](IDENTITY_ASSERTION.md): the contract by which
   the app and the MySQL proxy open gateway sessions as a user or service
   principal without a password (ADR-003 D3.4).

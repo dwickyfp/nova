@@ -21,6 +21,8 @@ lakespace-iceberg-write = { path = "../lakespace-iceberg-write" }
 lakespace-policy = { path = "../lakespace-policy" }
 lakespace-spark-connect = { path = "../lakespace-spark-connect" }
 lakespace-sql = { path = "../lakespace-sql" }
+# The client of a distributed cluster (`distributed` in the configuration).
+lakespace-worker = { path = "../lakespace-worker" }
 arrow = { workspace = true }
 datafusion = { workspace = true }
 arrow-flight = { workspace = true }

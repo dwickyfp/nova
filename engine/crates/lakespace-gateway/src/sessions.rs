@@ -308,6 +308,8 @@ pub struct Sessions {
     ttl: Duration,
     pools: Arc<Pools>,
     result_cache: Arc<lakespace_sql::plan::result_cache::ResultCache>,
+    /// Runs eligible reads of every session ([`lakespace_sql::plan::cluster`]).
+    cluster: Option<Arc<dyn lakespace_sql::plan::cluster::Cluster>>,
     open: Mutex<HashMap<String, Arc<GatewaySession>>>,
 }
 
@@ -332,8 +334,23 @@ impl Sessions {
                 ),
                 crate::iceberg_source::pin_for_result,
             )),
+            cluster: None,
             open: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Sends every session's eligible reads to the cluster `config` names.
+    pub fn with_cluster(mut self, config: &crate::config::DistributedConfig) -> Self {
+        self.cluster = Some(Arc::new(lakespace_worker::ClusterClient::new(
+            config.scheduler.clone(),
+            config.partitions,
+            config
+                .databases
+                .iter()
+                .map(|d| crate::iceberg_source::profile_name(d)),
+            crate::iceberg_source::pin_for_result,
+        )));
+        self
     }
 
     /// Opens a session for `principal`; returns its bearer token. The
@@ -402,6 +419,9 @@ impl Sessions {
         });
         lakespace.set_reader_identity(sid.to_owned(), scv);
         lakespace.set_result_cache(self.result_cache.clone(), id.clone());
+        if let Some(cluster) = &self.cluster {
+            lakespace.set_cluster(cluster.clone());
+        }
         let session = Arc::new(GatewaySession {
             id,
             principal,

@@ -70,10 +70,11 @@ async fn run() -> Result<(), String> {
     }
     let built = build(&config, &text).await?;
     let pools = Arc::new(lakespace_gateway::pools::Pools::from_config(&config)?);
-    let sessions = Arc::new(Sessions::with_pools(
-        Duration::from_secs(config.session_ttl_secs),
-        pools,
-    ));
+    let sessions = Sessions::with_pools(Duration::from_secs(config.session_ttl_secs), pools);
+    let sessions = Arc::new(match &config.distributed {
+        Some(d) => sessions.with_cluster(d),
+        None => sessions,
+    });
     let coordinator = match &config.coordinator {
         Some(c) => {
             // Fences every earlier instance of this name and closes what
