@@ -433,7 +433,7 @@ LLM judge. It needs a provider and is not part of CI.
 Production deployment and a production cluster upgrade were not performed. A
 team message board remains outside this direct-mailbox implementation.
 
-See the [engineering report](benchmarks/nova-smart-mode-v2-2026-09-25.md) for commands,
+See the [engineering report](benchmarks/nova-smart-mode-v2-2026-09-25.md) for commands, <!-- rebrand-r8: keep -->
 results, acceptance evidence, and the legacy-assumption audit.
-See the [live data parity report](benchmarks/nova-smart-data-parity-2026-09-25.md)
+See the [live data parity report](benchmarks/nova-smart-data-parity-2026-09-25.md) <!-- rebrand-r8: keep -->
 for the subsequent routing fixes and provider-backed UI evidence.

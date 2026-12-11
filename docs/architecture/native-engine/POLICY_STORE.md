@@ -19,9 +19,9 @@ script.
 
 ## Tables and functions (0066)
 
-The migrations that created the store named its objects `nova_*`. Migration
+The migrations that created the store named its objects `nova_*`. Migration <!-- rebrand-r8: keep -->
 0130 renames every table, index, constraint, row policy, trigger and function
-to `lakespace_*` (`audit_nova_*` to `audit_lakespace_*`), rewrites the
+to `lakespace_*` (`audit_nova_*` to `audit_lakespace_*`), rewrites the <!-- rebrand-r8: keep -->
 function bodies that name them, and refuses to apply while any stored body,
 policy, view, constraint or default still names an old object. The audit
 object types the triggers write change the same way (`lakespace_user`,
@@ -40,7 +40,7 @@ with.
 Every grant, transfer and retirement writes an `audit_log` event in the same
 transaction: `OWNERSHIP_GRANTED`, `OWNERSHIP_TRANSFERRED` (with the previous
 owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
-`reconcile`. Reverse with `rollback/0066_nova_policy_grants.sql`
+`reconcile`. Reverse with `rollback/0066_nova_policy_grants.sql` <!-- rebrand-r8: keep -->
 (`--revert 66`, see [PG_MIGRATIONS.md](../production-refactor/PG_MIGRATIONS.md)).
 
 ## Roles and the role hierarchy (0068)
@@ -83,7 +83,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   captured query only while it is unchanged. Reverse with
   `rollback/0122_policy_store_session_reads.sql` (`--revert 122`); tests in
   `backend/tests/integration/test_metadata_policy_session_reads.py`.
-- Reverse with `rollback/0068_nova_policy_roles.sql` (`--revert 68`). The
+- Reverse with `rollback/0068_nova_policy_roles.sql` (`--revert 68`). The <!-- rebrand-r8: keep -->
   audit history and the store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_roles.py` on PG17 in
   CI's metadata job.
@@ -132,7 +132,7 @@ owner) or `OWNERSHIP_RETIRED`. A reconciler repair is a grant with source
   `create_role` (audited) and runs the migration again. The user import
   (D3.6) holds a user whose role is not in the store (`role_not_in_store`)
   and never creates roles.
-- Reverse with `rollback/0069_nova_policy_privileges.sql` (`--revert 69`). It
+- Reverse with `rollback/0069_nova_policy_privileges.sql` (`--revert 69`). It <!-- rebrand-r8: keep -->
   drops the key and the privilege tables. Roles, the audit history and the
   store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_privileges.py` on
@@ -162,7 +162,7 @@ a user is refused, and the static configuration has no user privileges.
   `lakespace_meta_engine` login).
 - The grant names one role exactly: it is not inherited through the role
   hierarchy, and `ALL` on a user does not exist.
-- Reverse with `rollback/0070_nova_policy_impersonation.sql` (`--revert 70`).
+- Reverse with `rollback/0070_nova_policy_impersonation.sql` (`--revert 70`). <!-- rebrand-r8: keep -->
   The audit history and the store revision stay.
 - Tests: `backend/tests/integration/test_metadata_policy_impersonation.py`
   on PG17 in CI's metadata job.

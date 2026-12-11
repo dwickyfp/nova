@@ -44,7 +44,7 @@ monotonic `seq`; part ids are `<run_id>#<n>` in production order (content blocks
 | Event | Payload | Meaning |
 | --- | --- | --- |
 | `run.started` | `protocol_version`, `role` | First event of every run |
-| `part.start` | `part_id`, `type`, type fields | Opens a part: `reasoning` (`source`: `nova` with `phase`, `model`, or `narration`), `text` (`verification?`: `verified`, `adjusted`), `tool`, `guard`, `table`, `chart`, `component`, `citation`, `dashboard`, `ui` |
+| `part.start` | `part_id`, `type`, type fields | Opens a part: `reasoning` (`source`: `lakespace` with `phase`, `model`, or `narration`), `text` (`verification?`: `verified`, `adjusted`), `tool`, `guard`, `table`, `chart`, `component`, `citation`, `dashboard`, `ui` |
 | `part.delta` | `part_id`, `text`, `replace?` | Appends to (or replaces) a part's text or interactive program |
 | `part.end` | `part_id`, `state` (`done`, `error`, `cancelled`), `final?` | Seals a part |
 | `tool.status` | `part_id`, `status`, `preview?`, `progress?`, `detail?`, `evidence?` | A tool call's progress and result summary |
@@ -113,7 +113,7 @@ content and role-change separators in `seq` order. Turns stored before v2 have
 no journal; they replay read-only from their recorded steps. The encoder and the
 client's test mirror are both checked against
 [`protocol-v2-contract.json`](../frontend/src/features/studio/runtime/protocol-v2-contract.json).
-Reasoning parts have three sources. `nova` parts are LakeSpace's own phase labels.
+Reasoning parts have three sources. `lakespace` parts are LakeSpace's own phase labels.
 A `model` part is the provider's reasoning summary (`reasoning_content`,
 `reasoning`, `reasoning_details` or thinking blocks, read by
 [`streaming.py`](../backend/app/modules/assistant/streaming.py)); it streams while
@@ -357,7 +357,7 @@ results block promotion. Overall run status and `promotion_eligible` are distinc
 Cases belong to an agent and carry revision, prompt, provenance, mandatory/
 critical flags, production matching mode, and deterministic assertions. Runs
 freeze the manifest reference/fingerprint, case revisions/assertions, scorer set,
-results, and trace references. The current set is `nova-agent-scorers:1`, with
+results, and trace references. The current set is `lakespace-agent-scorers:3`, with
 scorer version `1`.
 
 | Scorer | Recorded evidence used |

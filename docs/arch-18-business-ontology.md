@@ -416,7 +416,7 @@ set under the current rubric without changing which cases are in it.
 `GET /ontology/osi/export` returns one Ossie 0.1.1 document per Semantic View
 the release binds and the caller may see. Bound metrics carry their official
 definition (`description`), the concept's aliases (`synonyms`) and the concept
-(`ai_context.nova_concept`); the document's `ai_context.nova_ontology` holds the
+(`ai_context.lakespace_concept`); the document's `ai_context.lakespace_ontology` holds the
 caller-visible release records. `POST /ontology/osi/import` reads documents back,
 recomputes every record fingerprint and the manifest hash, and reports whether
 it equals the exported release (`lossless`). An export limited by visibility
@@ -540,7 +540,7 @@ definitions is still asked back by the ontology, never read. Earlier, every
 vague measure was a clarification ([Phase E
 checkpoint](testing/supernova/phase-e-checkpoint.md)); data questions then
 asked back in four of eight Astro tasks
-([Astro phase 6](testing/neva/phase-6-checkpoint.md)).
+([Astro phase 6](testing/neva/phase-6-checkpoint.md)). <!-- rebrand-r8: keep -->
 
 **Measures named by their metric.** A question can name no glossary term
 ("how many orders do we have?") and still ask for an approved measure. In that
@@ -553,7 +553,7 @@ states the view that answered (`source:`). Only a whole
 metric name counts: "net_revenue_target" does not name Net revenue. A measure
 that only one view has stays where it is. Without this rule, a benchmark view
 answered 5,000 orders where the retail business has 6,758
-([Astro phase 6b](testing/neva/phase-6b-checkpoint.md)).
+([Astro phase 6b](testing/neva/phase-6b-checkpoint.md)). <!-- rebrand-r8: keep -->
 
 **Presentation requests.** A part of the question about how the result is
 shown (keeping ties, an extra note) never blocks the data: the plan lists it as

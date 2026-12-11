@@ -481,7 +481,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      NOVA_PROXY_ENABLED: "false"
+      PROXY_ENABLED: "false"
       LAKESPACE_STARROCKS_HOST: starrocks-fe
 
   lakespace-proxy:
@@ -490,8 +490,8 @@ services:
     ports:
       - "4406:4406"
     environment:
-      NOVA_PROXY_ENABLED: "true"
-      NOVA_PROXY_PORT: "4406"
+      PROXY_ENABLED: "true"
+      PROXY_PORT: "4406"
       LAKESPACE_STARROCKS_HOST: starrocks-fe
 
   starrocks-fe:
@@ -523,12 +523,12 @@ server {
 
 # MySQL Proxy — TCP passthrough
 stream {
-    upstream nova_proxy {
+    upstream lakespace_proxy {
         server lakespace-proxy:4406;
     }
     server {
         listen 4406;
-        proxy_pass nova_proxy;
+        proxy_pass lakespace_proxy;
     }
 }
 ```

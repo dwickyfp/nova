@@ -57,7 +57,7 @@ and mask requests. `active_role` mode rejects zero or multiple active role IDs.
 The upstream-compatible default remains `assigned_roles`; LakeSpace's XML opts in.
 
 Under Ranger, `information_schema` itself is governed. The managed policy
-`nova-managed/bi/metadata/default_catalog` (provisioned by
+`lakespace-managed/bi/metadata/default_catalog` (provisioned by
 `docker/ranger/bootstrap.py`, defined by `compile_reflection_policy`) lets
 Ranger's `public` group read the reflection views `tables`, `tables_config`,
 `columns`, `views` and `materialized_views`. It adds no object access: the rows
@@ -74,7 +74,7 @@ access to it. Ranger applies a deny item to `_any` only when the deny covers
 every access type of the service definition, so a deny of `select` alone
 hides a table's data but not its name from anyone with a wildcard grant
 (verified on the pinned FE and Ranger 2.8, 2026-11-23). The Streams journal
-guard `nova-managed/stream-journals` therefore denies every access type, read
+guard `lakespace-managed/stream-journals` therefore denies every access type, read
 from the service definition, on `__lakespace_stream_*`; see
 [LakeSpace Streams](sql_docs/13-lakespace-streams.md#journal-tables). This works the same
 for LakeSpace SQL and a direct engine login, with no FE patch.

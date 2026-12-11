@@ -133,7 +133,7 @@ PROPERTIES(
 
 ## Schema: `LAKESPACE_SYSTEM.AUDIT`
 
-See [arch-06-nova-system-database.md](./arch-06-nova-system-database.md) for full DDL.
+See [arch-06-lakespace-system-database.md](./arch-06-lakespace-system-database.md) for full DDL.
 
 ---
 

@@ -28,7 +28,7 @@ No example contains a real storage or user credential. Placeholders (`'K'`, `'S'
 | 03 | `03-ml-model-ddl.md` | `CREATE ML_MODEL ... AS SELECT ...` — grammar, defaults, validation, the metadata rows it writes. |
 | 04 | `04-ml-predict-evaluate.md` | `ML_PREDICT`, the prediction API, batch prediction, and the evaluation metrics training produces. |
 | 05 | `05-ai-functions.md` | `AI_COMPLETE` / `AI_SENTIMENT` / `AI_CLASSIFY` / `AI_SUMMARIZE` / `AI_EXTRACT` / `AI_TRANSLATE` / `AI_FILTER`, their UDF bodies, and the `ai_query()` backing. |
-| 06 | `06-nova-system-tables.md` | `LAKESPACE_SYSTEM` catalog: every table, its key model, and which are queryable from a worksheet. |
+| 06 | `06-lakespace-system-tables.md` | `LAKESPACE_SYSTEM` catalog: every table, its key model, and which are queryable from a worksheet. |
 | 07 | `07-query-execution-api.md` | `POST /api/v1/query/execute`, `/explain`, `/history`, the request/response contract, and the multi-statement path. |
 | 09 | `09-guardrails-invariants.md` | The guard patterns, destructive confirmation, credential redaction, and the invariants every document must respect. |
 | 11 | `11-query-catalog.md` | *Owned by the research workstream* — the full catalog of queries with sources and confidence. |
@@ -83,7 +83,7 @@ Only one object ever holds both forms, and its field names state which is which:
 | ML model training | `CREATE ML_MODEL name TYPE=… TARGET=… AS SELECT …` | `03-ml-model-ddl.md` |
 | Classical ML inference | `ML_PREDICT(alias, features_json)` — intercepted by LakeSpace's query service | `04-ml-predict-evaluate.md` |
 | LLM functions | `AI_COMPLETE`, `AI_SENTIMENT`, `AI_CLASSIFY`, `AI_SUMMARIZE`, `AI_EXTRACT`, `AI_TRANSLATE`, `AI_FILTER` | `05-ai-functions.md` |
-| LakeSpace DDL (also intercepted) | `CREATE TASK …` lowered to `CONFIG_TASK*` metadata | `06-nova-system-tables.md` |
+| LakeSpace DDL (also intercepted) | `CREATE TASK …` lowered to `CONFIG_TASK*` metadata | `06-lakespace-system-tables.md` |
 
 `CREATE ML_MODEL` and `CREATE TASK` are **LakeSpace statements**: they are parsed by LakeSpace and never sent to StarRocks in their written form. The `AI_*` functions are **StarRocks global UDFs** registered by LakeSpace at startup, so they execute inside the engine.
 
