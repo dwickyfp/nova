@@ -704,8 +704,10 @@ store, and site recovery also needs a host, the stack and its secrets.
   or provider, with object lock, written by credentials that can write only
   that bucket.
 
-**Open:** a timed restore at production size, in the rehearsal window
-(R15), to confirm both RTO targets. The CI figures above do not show it.
+**After W5:** R15 is cancelled and a fresh deployment holds no data, so a
+timed restore at production size is not a W5 prerequisite (R13). Once a
+deployment holds production data, a timed restore of it confirms both RTO
+targets; the CI figures above do not show them.
 
 ### Dataviz dataset rebind review
 
