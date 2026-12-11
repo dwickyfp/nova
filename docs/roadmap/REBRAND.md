@@ -4,14 +4,14 @@
 
 Phases R0 to R7 have landed. The final guard (R8) is active and blocking: `.github/scripts/rebrand_guard.py` counts every old-name line outside the allowlist, per area, and each count may only go down until it reaches zero. Phase R8 is done when every area is at zero; R9 follows it.
 
-On 11 December 2026 the guard counted, on `main` with the docs pass of that day: backend 542, docker 19, docs 622, engine 3, frontend 12, other 43 and 10 tracked paths. What is left, by owner:
+On 11 December 2026 the guard counted, on `main` with the docs pass of that day: backend 542, docker 19, docs 599, engine 3, frontend 12, other 43 and 10 tracked paths. What is left, by owner:
 
 | Work | Where | Owner and state |
 | --- | --- | --- |
 | R8f2, R8e part 2 and the StarRocks-era names | backend, docker, engine, the backend's tests, root files | #768. After it the backend, docker and engine counts are 0. |
 | Docs that #768 also edits | about 690 lines, mostly `docs/architecture/production-refactor/` (inventory, ownership CSVs, reviews) and StarRocks-era guides | A docs pass after #768 merges. Most are records: rename what describes current behaviour, keep the rest with a reason (allowlist or `rebrand-r8: keep`). |
 | Frontend | 12 lines: an HTML attribute that only contains the letters, and test expectations of StarRocks-era names | #768 (the token for the attribute) and its follow-up for the test. |
-| The design package | `docs/design/lakespace/AGENTS.md`, `RULES.md` and `source/**`, about 22 lines | Copies of the FigCraft design folder (`source/handoff.py` writes them). The owner decides whether to change the copies, the source, or both, so the next handoff does not bring the names back. |
+| The design package | Done in the repo copy (`docs/design/lakespace/AGENTS.md`, `RULES.md` and `source/**`) | These are copies of the owner's FigCraft folder, which `source/handoff.py` writes. The owner makes the same edits in FigCraft before the next handoff, so it does not bring the old names back. |
 | Persona spelling | none left outside the allowlist | Done in R4. |
 
 Run `python3 .github/scripts/rebrand_guard.py` from the repository root for the current counts. `scripts/rebrand/inventory.py` still sorts every occurrence, allowlisted ones included, into the original review queues.
