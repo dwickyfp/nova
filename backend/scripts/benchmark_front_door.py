@@ -6,16 +6,19 @@ through the proxy on this host:
 
 * JSON reads at a fixed concurrency, from one client process per client CPU:
   the throughput ratio, as the median of each alternating pair's own ratio.
+  The client is a bare HTTP/1.1 client on asyncio streams, cheap enough that
+  the server, not the client, sets the rate.
 * JSON reads at the same offered load on both sides (40% of the direct
   throughput by default, shared by the client processes): the added p99 latency.
 * A 32-frame SSE stream: added p99 delay of each frame against the direct
   stream, first frame included.
 
 The app, the proxy and the client each get their own CPUs (the app one,
-the proxy one, the client the rest), so the client is never the bottleneck
-on one side only. Every response is checked before it is timed; a wrong or dropped response
-fails the run. Each workload runs ``--rounds`` alternating direct/proxied
-pairs (five by default) and the gate uses the median of the rounds, so one
+the proxy one on another physical core, the client the rest), so the client
+is never the bottleneck on one side only. Every response is checked before
+it is timed; a wrong or dropped response fails the run. Each workload runs
+``--rounds`` alternating direct/proxied pairs (five by default, each long
+enough to take seconds) and the gate uses the median of the rounds, so one
 noisy neighbour on a shared runner does not decide it. A baseline whose
 interquartile range is over 10% of its median reruns the whole measurement
 once; noise that stays fails the run. Exits non-zero when a limit is broken.
@@ -84,16 +87,57 @@ def pinned(cpus: set[int] | None):
     return lambda: os.sched_setaffinity(0, cpus)
 
 
+def siblings(cpu: int) -> frozenset[int]:
+    """The logical CPUs that share ``cpu``'s physical core (itself included)."""
+    path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+    try:
+        text = path.read_text().strip()
+    except OSError:
+        return frozenset({cpu})
+    found: set[int] = set()
+    for part in text.split(","):
+        first, _, last = part.partition("-")
+        found.update(range(int(first), int(last or first) + 1))
+    return frozenset(found)
+
+
 def placement() -> tuple[set[int] | None, set[int] | None, set[int] | None]:
     """CPUs for the app, the proxy and the client: one each, the rest to the client.
 
-    With fewer than four CPUs nothing is pinned and the run says so.
+    The app and the proxy sit on different physical cores: hyperthread
+    siblings share one core, so a proxy beside the app would slow the app
+    itself and the ratio would measure that instead of the proxy. With
+    fewer than four CPUs, or fewer than two cores, nothing is pinned and the
+    run says so.
     """
     available = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
-    if len(available) < 4:
-        print("backend-performance: fewer than 4 CPUs, running unpinned", file=sys.stderr)
+    cores: list[list[int]] = []
+    for cpu in available:
+        core = siblings(cpu)
+        for group in cores:
+            if group[0] in core:
+                group.append(cpu)
+                break
+        else:
+            cores.append([cpu])
+    if len(available) < 4 or len(cores) < 2:
+        print(
+            "backend-performance: fewer than 4 CPUs or 2 cores, running unpinned", file=sys.stderr
+        )
         return None, None, None
-    return {available[0]}, {available[1]}, set(available[2:])
+    app, proxy = cores[0][0], cores[1][0]
+    client = {cpu for group in cores[2:] for cpu in group}
+    if len(client) < 2:  # two cores only: the clients take the siblings
+        client |= set(cores[0][1:]) | set(cores[1][1:])
+    if not client:
+        print("backend-performance: no CPU left for the client, running unpinned", file=sys.stderr)
+        return None, None, None
+    print(
+        f"backend-performance: app on CPU {app}, proxy on CPU {proxy}, "
+        f"client on CPUs {sorted(client)}",
+        file=sys.stderr,
+    )
+    return {app}, {proxy}, client
 
 
 def free_port() -> int:
@@ -121,28 +165,69 @@ class Reads:
     per_second: float
 
 
-async def reads(base: str, requests: int, concurrency: int) -> Reads:
-    limits = httpx.Limits(max_connections=concurrency, max_keepalive_connections=concurrency)
-    latencies: list[float] = []
-    async with httpx.AsyncClient(base_url=base, limits=limits, timeout=10.0) as client:
-        for _ in range(concurrency):  # warm every connection
-            (await client.get("/api/v1/bench/items")).raise_for_status()
-        remaining = requests
+REQUEST = b"GET /api/v1/bench/items HTTP/1.1\r\nHost: bench\r\nAccept: application/json\r\n\r\n"
 
-        async def worker() -> None:
-            nonlocal remaining
+
+async def response_body(reader: asyncio.StreamReader) -> tuple[int, bytes]:
+    """One HTTP/1.1 response from a keep-alive connection: status and body."""
+    head = await reader.readuntil(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    status = int(lines[0].split(" ", 2)[1])
+    headers = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        if name:
+            headers[name.strip().lower()] = value.strip()
+    if "content-length" in headers:
+        return status, await reader.readexactly(int(headers["content-length"]))
+    if headers.get("transfer-encoding", "").lower() == "chunked":
+        body = bytearray()
+        while True:
+            size = int((await reader.readuntil(b"\r\n")).split(b";", 1)[0], 16)
+            chunk = await reader.readexactly(size + 2)
+            if size == 0:
+                return status, bytes(body)
+            body += chunk[:-2]
+    raise SystemExit("response with neither Content-Length nor chunked encoding")
+
+
+async def reads(base: str, requests: int, concurrency: int) -> Reads:
+    """Closed-loop reads over ``concurrency`` keep-alive connections.
+
+    A bare HTTP/1.1 client on asyncio streams: httpx costs several times
+    more CPU per request, and the client must not be what is measured.
+    """
+    url = httpx.URL(base)
+    host, port = url.host, url.port or 80
+    latencies: list[float] = []
+    remaining = requests
+
+    async def worker() -> None:
+        nonlocal remaining
+        reader, writer = await asyncio.open_connection(host, port)
+        try:
+            writer.write(REQUEST)  # warm the connection
+            await response_body(reader)
+            await ready.wait()
             while remaining > 0:
                 remaining -= 1
                 started = time.perf_counter()
-                response = await client.get("/api/v1/bench/items")
+                writer.write(REQUEST)
+                status, body = await response_body(reader)
                 elapsed = time.perf_counter() - started
-                if response.status_code != 200 or response.json()["total"] != 20:
-                    raise SystemExit(f"wrong response from {base}: {response.status_code}")
+                if status != 200 or b'"total":20' not in body:
+                    raise SystemExit(f"wrong response from {base}: {status}")
                 latencies.append(elapsed)
+        finally:
+            writer.close()
 
-        started = time.perf_counter()
-        await asyncio.gather(*(worker() for _ in range(concurrency)))
-        wall = time.perf_counter() - started
+    ready = asyncio.Event()
+    workers = [asyncio.create_task(worker()) for _ in range(concurrency)]
+    await asyncio.sleep(0.2)  # let every connection open and warm
+    started = time.perf_counter()
+    ready.set()
+    await asyncio.gather(*workers)
+    wall = time.perf_counter() - started
     if len(latencies) != requests:
         raise SystemExit(f"{base} dropped {requests - len(latencies)} requests")
     latencies.sort()
@@ -154,29 +239,52 @@ async def reads(base: str, requests: int, concurrency: int) -> Reads:
 
 
 async def offered(base: str, requests: int, rate: float) -> list[float]:
-    """Latencies at a fixed offered load: request i starts at i / rate."""
+    """Latencies at a fixed offered load: request i starts at i / rate.
+
+    Same bare client as ``reads``, over a pool of keep-alive connections; a
+    request that finds the pool empty opens one more, so the load stays open.
+    """
+    url = httpx.URL(base)
+    host, port = url.host, url.port or 80
+    pool: asyncio.Queue[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = asyncio.Queue()
+    opened: list[asyncio.StreamWriter] = []
+
+    async def connect() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        reader, writer = await asyncio.open_connection(host, port)
+        opened.append(writer)
+        return reader, writer
+
+    for _ in range(32):  # warm connections
+        reader, writer = await connect()
+        writer.write(REQUEST)
+        await response_body(reader)
+        pool.put_nowait((reader, writer))
     latencies: list[float] = []
-    limits = httpx.Limits(max_connections=64, max_keepalive_connections=64)
-    async with httpx.AsyncClient(base_url=base, limits=limits, timeout=10.0) as client:
-        for _ in range(16):
-            (await client.get("/api/v1/bench/items")).raise_for_status()
 
-        async def one() -> None:
-            started = time.perf_counter()
-            response = await client.get("/api/v1/bench/items")
-            elapsed = time.perf_counter() - started
-            if response.status_code != 200 or response.json()["total"] != 20:
-                raise SystemExit(f"wrong response from {base}: {response.status_code}")
-            latencies.append(elapsed)
+    async def one(started: float) -> None:
+        reader, writer = pool.get_nowait() if not pool.empty() else await connect()
+        writer.write(REQUEST)
+        status, body = await response_body(reader)
+        elapsed = time.perf_counter() - started
+        if status != 200 or b'"total":20' not in body:
+            raise SystemExit(f"wrong response from {base}: {status}")
+        latencies.append(elapsed)
+        pool.put_nowait((reader, writer))
 
-        tasks = []
-        origin = time.perf_counter()
+    tasks = []
+    origin = time.perf_counter()
+    try:
         for index in range(requests):
-            delay = origin + index / rate - time.perf_counter()
+            due = origin + index / rate
+            delay = due - time.perf_counter()
             if delay > 0:
                 await asyncio.sleep(delay)
-            tasks.append(asyncio.create_task(one()))
+            # Timed from when the request was due, so a late client counts too.
+            tasks.append(asyncio.create_task(one(due)))
         await asyncio.gather(*tasks)
+    finally:
+        for writer in opened:
+            writer.close()
     if len(latencies) != requests:
         raise SystemExit(f"{base} dropped {requests - len(latencies)} requests")
     return sorted(latency * 1000 for latency in latencies)
@@ -331,7 +439,7 @@ async def measure(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--server", required=True, help="the lakespace-server binary")
-    parser.add_argument("--requests", type=int, default=3000)
+    parser.add_argument("--requests", type=int, default=20000)
     parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--streams", type=int, default=10)
     parser.add_argument("--rounds", type=int, default=5)
