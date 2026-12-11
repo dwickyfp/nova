@@ -77,7 +77,11 @@ pub struct StorageProfile {
 struct Vending {
     config: RestCatalogConfig,
     catalog: OnceCell<Arc<RestCatalog>>,
-    cache: Mutex<HashMap<String, Vended>>,
+    /// One slot per table. The map lock is held only to find a slot; a
+    /// slot's lock is held across its catalog round trip, so loads of
+    /// different tables run at the same time and concurrent misses on one
+    /// table make one load.
+    cache: std::sync::Mutex<HashMap<String, Arc<Mutex<Option<Vended>>>>>,
     loads: AtomicU64,
 }
 
@@ -87,6 +91,8 @@ struct Vended {
     props: BTreeMap<String, String>,
     file_io: FileIO,
     expires_at_ms: u64,
+    /// When it was loaded: a caller that waited for this load takes it.
+    loaded_at: std::time::Instant,
     /// The table's location when it was vended: the credential covers only
     /// files under it. A table made again under the same name has a new one.
     location: String,
@@ -126,7 +132,7 @@ impl StorageProfile {
         p.vending = Some(Arc::new(Vending {
             config: catalog,
             catalog: OnceCell::new(),
-            cache: Mutex::new(HashMap::new()),
+            cache: std::sync::Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
         }));
         p
@@ -188,10 +194,19 @@ impl StorageProfile {
                 "a vended storage profile must not hold a storage key".into(),
             ));
         }
-        let mut cache = v.cache.lock().await;
+        let arrived = std::time::Instant::now();
+        let slot = {
+            let mut slots = v.cache.lock().map_err(|_| {
+                DataFusionError::Internal("vended credential cache poisoned".into())
+            })?;
+            slots.entry(table.to_string()).or_default().clone()
+        };
+        let mut cache = slot.lock().await;
         let margin = self.refresh_before.as_millis() as u64;
-        if let Some(c) = cache.get(table)
-            && c.expires_at_ms > now_ms().saturating_add(margin)
+        // Fresh, or loaded by another caller while this one waited for it.
+        if let Some(c) = cache.as_ref()
+            && (c.expires_at_ms > now_ms().saturating_add(margin) || c.loaded_at >= arrived)
+            && c.expires_at_ms > now_ms()
             && file.is_none_or(|f| under(f, &c.location))
         {
             return Ok(c.clone());
@@ -245,9 +260,10 @@ impl StorageProfile {
             file_io: self.build_file_io(props.clone()),
             props,
             expires_at_ms,
+            loaded_at: std::time::Instant::now(),
             location,
         };
-        cache.insert(table.to_string(), vended.clone());
+        *cache = Some(vended.clone());
         Ok(vended)
     }
 
@@ -450,7 +466,15 @@ impl StorageProfiles {
         Ok(profile
             .vending
             .as_ref()
-            .and_then(|v| v.cache.try_lock().ok().map(|c| c.len()))
+            .and_then(|v| {
+                let slots = v.cache.lock().ok()?;
+                Some(
+                    slots
+                        .values()
+                        .filter(|s| s.try_lock().is_ok_and(|c| c.is_some()))
+                        .count(),
+                )
+            })
             .unwrap_or(0))
     }
 
@@ -461,10 +485,14 @@ impl StorageProfiles {
             .values()
             .filter_map(|p| p.vending.as_ref())
             .any(|v| {
-                let Ok(cache) = v.cache.try_lock() else {
+                let Ok(slots) = v.cache.lock() else {
                     return false;
                 };
-                cache.values().any(|c| {
+                let cached: Vec<Vended> = slots
+                    .values()
+                    .filter_map(|s| s.try_lock().ok().and_then(|c| c.clone()))
+                    .collect();
+                cached.iter().any(|c| {
                     VENDED_KEYS[..3]
                         .iter()
                         .filter_map(|k| c.props.get(*k))

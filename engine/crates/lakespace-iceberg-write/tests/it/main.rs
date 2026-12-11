@@ -35,6 +35,7 @@ mod stats;
 mod tokens;
 mod ttl;
 mod vended;
+mod vended_contention;
 mod write_amplification;
 mod write_append;
 mod write_columns;
