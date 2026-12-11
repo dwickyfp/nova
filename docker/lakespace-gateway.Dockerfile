@@ -14,8 +14,8 @@ COPY engine/ ./
 # Parallel rustc jobs; empty means one per CPU. A builder with little memory
 # (prod-local on an 8 GiB Docker VM) passes 1: two of the largest crates
 # compiling at once are killed for memory there.
-ARG CARGO_BUILD_JOBS=
-RUN cargo build --locked --release ${CARGO_BUILD_JOBS:+--jobs "$CARGO_BUILD_JOBS"} \
+ARG LAKESPACE_CARGO_JOBS=
+RUN cargo build --locked --release ${LAKESPACE_CARGO_JOBS:+--jobs "$LAKESPACE_CARGO_JOBS"} \
       -p lakespace-gateway --bin lakespace-gateway \
       -p lakespace-server --bin lakespace-server \
       -p lakespace-worker --bin lakespace-worker

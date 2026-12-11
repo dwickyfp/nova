@@ -146,7 +146,7 @@ build_images() {
           (( $(docker info --format '{{.MemTotal}}') < 12 * 1024 ** 3 )); then
           jobs=1
         fi
-        [[ -n $jobs ]] && args+=(--build-arg "CARGO_BUILD_JOBS=$jobs")
+        [[ -n $jobs ]] && args+=(--build-arg "LAKESPACE_CARGO_JOBS=$jobs")
       fi
       DOCKER_BUILDKIT=1 docker build ${args[@]+"${args[@]}"} --label "$revision" -f "$repo/$file" \
         -t "lakespace-$image:$tag" "$repo"
