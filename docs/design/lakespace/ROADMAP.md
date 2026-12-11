@@ -48,14 +48,14 @@ owner yang tercatat.
 - [x] `cn` mengenali utility `type-*`
 - [x] Audit terhadap SPEC: 49 frame, 18 match, 16 fixed (toast, callout, tooltip, skeleton, tag, segment, toolbar tabel, lalu icon tile, filter chip dan empty state kit fitur di #691, lihat `audit/components.md` Round 15)
 - [x] Dialog diletakkan 120 px dari atas seperti desain (di working tree, belum di-commit)
-- [ ] Temuan bersama yang masih terbuka:
-  - [ ] Select `size="sm"` dan `ItemText` yang tidak melebar
-  - [ ] Padding Button `sm`
+- [x] Temuan bersama (ditutup 2026-12-11):
+  - [x] Select `size="sm"` dan `ItemText` yang tidak melebar: tinggi trigger kini kelas biasa sehingga tinggi dari pemanggil menang, dan `ItemText` melebar; workaround di `model-selector.tsx` dihapus
+  - [x] Padding Button `sm`: 0 8 0 6 dengan atau tanpa ikon, ikon pemanggil tidak ditimpa
   - [x] Tinggi MetricCard 113 vs 108: diputuskan 2026-12-06, sekarang 280×108 seperti frame halaman
-  - [ ] Jarak header ke body 16 vs 18
-  - [ ] `formatDuration` (contoh: "48s", "1.4 s")
-  - [ ] AlertDialog belum punya anchor
-  - [ ] Duplikasi kit fitur: icon tile, chip, inline stat, trend
+  - [x] Jarak header ke body 16 vs 18: `PageHeader` menambah 2 px di atas gap 16 halaman, dicek di `page-header.test.tsx`
+  - [x] `formatDuration` (contoh: "48s", "1.4 s"): `lib/format.ts` kini mencetak "850ms", "1.4s", "48s", "1m 03s", "1h 05m", dan Data Loads memakainya
+  - [x] AlertDialog belum punya anchor: kini 120 px dari atas seperti Dialog (`placement`, default `anchored`)
+  - [x] Duplikasi kit fitur: icon tile, chip, inline stat, trend kini satu komponen di `components/ui/lake-kit.tsx`; kit monitoring, intelligence, native-dataviz dan ontology memakainya
 
 ## Fase 3 — Shell dan rebrand (tahap 4a dan 4b)
 
@@ -137,7 +137,7 @@ owner; gate frontend dan backend hijau di CI; harness sudah dihapus.
 - [x] Review Astro's changes, Version history, region edit, Edit with AI, Share, dan View only
 - [x] My files: pencarian, tab tipe, List/Grid, drawer preview, Attach to chat
 - [x] Semua frame grup 16 match, fixed, atau deviasi yang diterima (5 / 13 / 8, `audit/PAGES.md` 2026-12-07)
-- [ ] Penyimpanan artifact: kemungkinan butuh tabel metadata baru (menunggu keputusan migrasi)
+- [x] Penyimpanan artifact: tidak butuh tabel baru; artifact disimpan sebagai file workspace `LakeStudio/Artifacts/<id>.lsartifact` (`viz/studio_documents_store.py`). Dicek 2026-12-11
 
 ### Dashboards (grup 17, 33 frame termasuk responsive)
 
@@ -187,7 +187,7 @@ owner; gate frontend dan backend hijau di CI; harness sudah dihapus.
 
 ## Keputusan yang menunggu owner
 
-- [ ] **Migrasi metadata PG 64 → 66.** Tanpa migrasi ini backend tidak bisa jalan, jadi semua verifikasi masih memakai API mock. Fitur baru yang mungkin butuh tabel metadata:
+- [x] **Migrasi metadata PG 64 → 66.** Sudah lewat: migrasi kini sampai 0131 dan backend jalan di CI. Favorit dashboard dan pin Home disimpan sebagai preferensi (0083), bookmark di dalam dashboard, artifact sebagai file workspace. Dicek 2026-12-11. Fitur yang dulu diperkirakan butuh tabel metadata:
   - favorit dashboard
   - bookmark
   - penyimpanan artifact

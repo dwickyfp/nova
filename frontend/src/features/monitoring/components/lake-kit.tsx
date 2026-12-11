@@ -41,6 +41,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+import {
+  ContextChip as SharedContextChip,
+  IconTile,
+  InlineStat as SharedInlineStat,
+  TILE_TONES,
+  type TileTone,
+} from '@/components/ui/lake-kit'
 
 /* ---------------------------------------------------------------- header */
 
@@ -635,43 +642,12 @@ export function LakeCard({
 
 /* ----------------------------------------------------------- identities */
 
-export type Tone = 'lake' | 'green' | 'amber' | 'rose' | 'teal' | 'slate'
+export type Tone = TileTone
 
-const TILE: Record<Tone, string> = {
-  lake: 'bg-tile-lake-bg text-tile-lake',
-  green: 'bg-tile-green-bg text-tile-green',
-  amber: 'bg-tile-amber-bg text-tile-amber',
-  rose: 'bg-tile-rose-bg text-tile-rose',
-  teal: 'bg-tile-teal-bg text-tile-teal',
-  slate: 'bg-tile-slate-bg text-tile-slate',
-}
+const TILE = TILE_TONES
 
-/** Icon tile (SPEC Icon tile): 28 and 32 at radius 8 with a 16 icon, 24 at radius 6 with a 14 icon, 22 inside rows. */
-export function IconTile({
-  icon: Icon,
-  tone = 'lake',
-  size = 28,
-  className,
-}: {
-  icon: LucideIcon
-  tone?: Tone
-  size?: 22 | 24 | 28 | 32
-  className?: string
-}) {
-  return (
-    <span
-      aria-hidden='true'
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center',
-        size === 22 ? 'size-[22px] rounded-sm' : size === 24 ? 'size-6 rounded-sm' : size === 32 ? 'size-8 rounded-md' : 'size-7 rounded-md',
-        TILE[tone],
-        className
-      )}
-    >
-      <Icon className={size === 22 ? 'size-[13px]' : size === 24 ? 'size-3.5' : 'size-4'} />
-    </span>
-  )
-}
+/** Icon tile (SPEC Icon tile), shared with the other feature kits. */
+export { IconTile }
 
 const AVATAR_TONES: Tone[] = ['lake', 'green', 'amber', 'rose', 'slate']
 
@@ -720,7 +696,7 @@ export function InitialsAvatar({
 
 /* ------------------------------------------------------------ list rows */
 
-/** Inline stat (SPEC Inline stat): Caption label over a Figure/Small value. */
+/** Inline stat (SPEC Inline stat), 72 wide in a list row. */
 export function InlineStat({
   label,
   value,
@@ -730,39 +706,20 @@ export function InlineStat({
   value: ReactNode
   className?: string
 }) {
-  const empty = value === '—' || value === null || value === undefined
-  return (
-    <div className={cn('flex h-9 w-[72px] shrink-0 flex-col', className)}>
-      <span className='truncate type-caption text-muted-foreground'>{label}</span>
-      <span
-        className={cn(
-          'truncate type-figure-small tabular-nums',
-          empty ? 'text-muted-foreground' : 'text-foreground'
-        )}
-      >
-        {empty ? '—' : value}
-      </span>
-    </div>
-  )
+  return <SharedInlineStat label={label} value={value} className={cn('h-9 w-[72px] shrink-0', className)} />
 }
 
 /** Context chip (SPEC Chip): key muted, value primary, optional icon. */
 export function ContextChip({
   name,
   value,
-  icon: Icon,
+  icon,
 }: {
   name: string
   value: ReactNode
   icon?: LucideIcon
 }) {
-  return (
-    <span className='inline-flex h-5 max-w-full items-center gap-[5px] rounded-sm border border-border bg-surface ps-1.5 pe-2 type-caption'>
-      {Icon ? <Icon aria-hidden='true' className='size-3 text-muted-foreground' /> : null}
-      <span className='text-muted-foreground'>{name}</span>
-      <span className='truncate text-foreground'>{value}</span>
-    </span>
-  )
+  return <SharedContextChip label={name} value={value} icon={icon} />
 }
 
 /**

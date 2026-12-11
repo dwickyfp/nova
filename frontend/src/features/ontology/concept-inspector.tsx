@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { ontologyApi, type GraphConcept, type GraphDomain, type GraphRelation, type Headline, type OntologyGraph } from './api'
 import { formatChange, formatFigure } from './figures'
 import { askAstro, conceptIcon, TILE, toneOf } from './canvas-kit'
-import { Trend } from './graph-canvas'
+import { Trend } from '@/components/ui/lake-kit'
 import { cardinalityText } from './graph-layout'
 import { KIND_LABELS, useOntologyKey } from './model'
 

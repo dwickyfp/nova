@@ -1,5 +1,6 @@
-import { ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { ContextChip, IconTile, InlineStat, TILE_TONES, type TileTone } from '@/components/ui/lake-kit'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 /**
@@ -9,16 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
  * row pattern of RULES.md 8.
  */
 
-export type TileTone = 'lake' | 'green' | 'amber' | 'rose' | 'teal' | 'slate'
-
-const TILE_TONES: Record<TileTone, string> = {
-  lake: 'bg-tile-lake-bg text-tile-lake',
-  green: 'bg-tile-green-bg text-tile-green',
-  amber: 'bg-tile-amber-bg text-tile-amber',
-  rose: 'bg-tile-rose-bg text-tile-rose',
-  teal: 'bg-tile-teal-bg text-tile-teal',
-  slate: 'bg-tile-slate-bg text-tile-slate',
-}
+export type { TileTone }
+export { ContextChip, IconTile, InlineStat }
 
 const TONE_CYCLE: TileTone[] = ['lake', 'green', 'amber', 'teal', 'rose']
 
@@ -28,92 +21,6 @@ export function toneFor(key: string | null | undefined): TileTone {
   let hash = 0
   for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) | 0
   return TONE_CYCLE[Math.abs(hash) % TONE_CYCLE.length]
-}
-
-/** SPEC › Icon tile: 28 (radius 8, 16 px icon), 24 (radius 6, 14 px), 22 (radius 6, 13 px). */
-export function IconTile({
-  icon: Icon,
-  tone = 'lake',
-  size = 28,
-  className,
-}: {
-  icon: LucideIcon
-  tone?: TileTone
-  size?: 22 | 24 | 28 | 36
-  className?: string
-}) {
-  return (
-    <span
-      aria-hidden='true'
-      data-slot='icon-tile'
-      className={cn(
-        'flex shrink-0 items-center justify-center',
-        size === 28 && 'size-7 rounded-md [&>svg]:size-4',
-        size === 24 && 'size-6 rounded-sm [&>svg]:size-3.5',
-        size === 22 && 'size-[22px] rounded-sm [&>svg]:size-[13px]',
-        size === 36 && 'size-9 rounded-lg [&>svg]:size-[18px]',
-        TILE_TONES[tone],
-        className
-      )}
-    >
-      <Icon />
-    </span>
-  )
-}
-
-/** SPEC › Chip: 20 high, padding 0 8 0 6, gap 5, radius 6, 1 px border/default. */
-export function ContextChip({
-  icon: Icon,
-  label,
-  value,
-  className,
-}: {
-  icon?: LucideIcon
-  label: string
-  value: React.ReactNode
-  className?: string
-}) {
-  return (
-    <span
-      data-slot='context-chip'
-      className={cn(
-        'inline-flex h-5 max-w-full min-w-0 items-center gap-[5px] rounded-sm border border-border bg-surface ps-1.5 pe-2 type-caption',
-        className
-      )}
-    >
-      {Icon ? <Icon aria-hidden='true' className='size-3 shrink-0 text-muted-foreground' /> : null}
-      <span className='shrink-0 text-muted-foreground'>{label}</span>
-      <span className='truncate text-foreground'>{value}</span>
-    </span>
-  )
-}
-
-/** SPEC › Inline stat: Caption label over a Figure/Small value. */
-export function InlineStat({
-  label,
-  value,
-  className,
-  style,
-}: {
-  label: string
-  value: React.ReactNode
-  className?: string
-  style?: React.CSSProperties
-}) {
-  const empty = value === null || value === undefined || value === '' || value === '—'
-  return (
-    <div data-slot='inline-stat' className={cn('flex min-w-0 flex-col', className)} style={style}>
-      <span className='truncate type-caption text-muted-foreground'>{label}</span>
-      <span
-        className={cn(
-          'truncate text-sm leading-4 font-medium tabular-nums',
-          empty ? 'text-muted-foreground' : 'text-foreground'
-        )}
-      >
-        {empty ? '—' : value}
-      </span>
-    </div>
-  )
 }
 
 /** SPEC › Tag: 18 high, padding 0 6, radius 6, bg/muted, Caption in text/secondary. */

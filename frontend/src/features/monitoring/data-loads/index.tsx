@@ -114,17 +114,10 @@ type LoadStats = {
   other: number;
 };
 
-/** `48s`, `1m 03s`, `1h 05m`: seconds stay two digits once minutes show. */
+/** `48s`, `1m 03s`, `1h 05m` (the shared duration format); a negative span shows a dash. */
 function formatElapsed(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";
-  if (ms < 60_000) return formatDuration(ms);
-  const total = Math.round(ms / 1000);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return hours
-    ? `${hours}h ${pad(minutes)}m`
-    : `${minutes}m ${pad(total % 60)}s`;
+  return formatDuration(ms);
 }
 
 /**
