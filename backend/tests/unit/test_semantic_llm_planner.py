@@ -19,6 +19,7 @@ from app.modules.agents.tools.semantic_query import SemanticQueryTool
 from app.modules.assistant.intent import IntentFrame, Threshold
 from app.modules.assistant.service import LoopContext
 from app.modules.assistant.tools import ToolInvocation
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_semantic_guidance_fallback import USER
 from tests.unit.test_semantic_intelligence import sales_model
 
@@ -395,6 +396,7 @@ def test_a_malformed_frame_keeps_only_valid_fields():
     assert frame.top_n is None and frame.order is None and frame.threshold is None
 
 
+@starrocks_path
 def test_a_plan_that_would_multiply_its_metric_is_sent_back_for_repair():
     import pytest
 

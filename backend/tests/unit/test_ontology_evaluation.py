@@ -30,6 +30,7 @@ from app.modules.ontology.evaluation.service import (
 from app.modules.ontology.grounding import Grounding
 from tests.benchmark.retail_field.views import VIEWS
 from tests.unit._ontology import ADMIN, FakeRepository, user
+from tests.unit.single_engine import starrocks_path
 from tests.unit.test_ontology_derived import lab_catalog
 
 pytestmark = pytest.mark.usefixtures("fake_metadata_db")
@@ -312,6 +313,7 @@ async def test_a_gold_set_has_answerable_unanswerable_and_ambiguous_cases(lab):
     assert second.version == 2
 
 
+@starrocks_path
 async def test_rejected_cases_never_enter_the_gold_set(monkeypatch):
     lab = Lab(monkeypatch)
     lab.model.verdicts = {}
@@ -588,6 +590,7 @@ async def test_a_case_that_breaks_is_recorded_not_fatal(lab, monkeypatch):
     assert run.summary["answer_accuracy"]["successes"] == 0
 
 
+@starrocks_path
 async def test_a_provider_timeout_is_retried_and_a_failed_run_resumes(lab):
     from app.modules.assistant.provider import AssistantProviderError
 
@@ -618,6 +621,7 @@ async def test_a_provider_timeout_is_retried_and_a_failed_run_resumes(lab):
         await lab.service.resume(run.id, OTHER_ADMIN)
 
 
+@starrocks_path
 async def test_negatives_wait_when_views_cannot_be_read(lab):
     run = await lab.service.start_gold(
         GoldRequest(set_name="outage", view_ids=["outlet_stock"], per_metric=1), ADMIN
@@ -641,6 +645,7 @@ async def test_negatives_wait_when_views_cannot_be_read(lab):
     assert all(case.view_id for case in await lab.service.cases("outage"))
 
 
+@starrocks_path
 async def test_a_plan_the_compiler_refuses_is_dropped_not_fatal(lab, monkeypatch):
     from app.modules.agents.semantic import compiler
 
@@ -733,6 +738,7 @@ def test_business_intents_carry_their_words_and_ask_per_entity():
     assert entity.terms == ["penjualan bersih", "sopir"]
 
 
+@starrocks_path
 async def test_a_question_without_its_business_words_never_enters_the_set(lab, monkeypatch):
     original = lab.model.complete
 

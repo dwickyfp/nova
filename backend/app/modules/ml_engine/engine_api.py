@@ -24,7 +24,8 @@ with the caller bound as the metadata actor: without it the call is
 ``404`` (a model the role cannot see) or ``403`` (one it can see), and an
 unreadable store is ``503``. A model or alias that does not exist is
 ``404``; rows the model cannot score, a forecast model given to ``PREDICT``
-or a series the model does not know is ``400``; a forecast past the inline budget is ``429``. Refusals use
+or a series the model does not know is ``400``; a forecast past the inline
+budget is ``429``. Refusals use
 the form ``{"error": {"type": "lakespace_ml_function_error", "message": ...}}``
 with a fixed message that never quotes a row. Every request, answered or
 refused, is an audit event under the caller (``ML_FUNCTION``) with the model,

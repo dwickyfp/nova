@@ -18,15 +18,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
-from app.modules.llm_functions.engine_api import TOKEN_HEADER
-from app.modules.ml_engine import engine_api
-from app.modules.ml_engine.service import ml_engine_service
 from app.modules.access_control.model_access import (
     NO_USAGE,
     NOT_FOUND,
     ModelAccessDenied,
     ModelAccessUnavailable,
 )
+from app.modules.llm_functions.engine_api import TOKEN_HEADER
+from app.modules.ml_engine import engine_api
+from app.modules.ml_engine.service import ml_engine_service
 from app.modules.ml_engine.spec import InvalidMLSpec
 
 SERVICE_TOKEN = "internal-service-token-for-tests"

@@ -16,6 +16,7 @@ from app.modules.ontology.evidence.profiling import (
     table_profile_sql,
     type_family,
 )
+from tests.unit.single_engine import starrocks_path
 
 pytestmark = pytest.mark.usefixtures("fake_metadata_db")
 
@@ -494,6 +495,7 @@ def test_declared_joins_come_from_the_views_many_to_one_relationships():
     assert all(len(side.split(".")) == 3 for pair in found for side in pair)
 
 
+@starrocks_path
 async def test_query_history_counts_only_the_callers_own_families(monkeypatch):
     from app.modules.ontology import access
     from app.modules.ontology.evidence.discovery import JoinRunRequest
