@@ -90,10 +90,6 @@ def proxy_trust() -> str | None:
 
 #: Where the kernel leaves displays too large for its result (``end()``).
 DISPLAY_FILE = re.compile(r"/tmp/lakespace/displays/[0-9a-f]{32}\.json")
-#: Catalogs a runtime attaches at most; the rest stay reachable via con.lakespace().
-MAX_ATTACHED_CATALOGS = 20
-#: How long a runtime start waits for one external catalog to answer.
-CATALOG_CHECK_SECONDS = 20
 #: Deadline for a trusted kernel call (begin, end, rotate) that should take moments.
 KERNEL_CALL_SECONDS = 60.0
 
@@ -111,61 +107,22 @@ NOT_REACHABLE = (
 SIGN_IN_AGAIN = "Sign in again to read LakeSpace data in this notebook"
 
 
+#: The one catalog a runtime attaches. The LakeSpace engine has no other
+#: catalogs: a linked or foreign database is a database inside it.
+LAKESPACE_CATALOGS: tuple[dict[str, str], ...] = (
+    {"name": "default_catalog", "type": "Internal"},
+)
+
+
 async def visible_catalogs(session: data_tokens.TokenSession) -> list[dict[str, str]]:
-    """The catalogs the user's role sees, as ``SHOW CATALOGS`` answers it for them."""
-    from app.modules.query.service import query_service
+    """The catalogs a runtime attaches for ``session``: LakeSpace's own.
 
-    try:
-        results = await query_service.execute_statements(
-            sql="SHOW CATALOGS",
-            username=session.username,
-            encrypted_password=session.encrypted_password,
-            role=session.active_role,
-            security_context_version=session.security_context_version,
-            session_id=session.session_id,
-            source="notebook",
-        )
-    except Exception:  # noqa: BLE001 - LakeSpace data still works without extra catalogs
-        logger.warning("Could not list catalogs for a notebook runtime", exc_info=True)
-        return [{"name": "default_catalog", "type": "Internal"}]
-    last = results[-1] if results else None
-    rows = (last.rows if last is not None and not last.error else None) or []
-    catalogs = [{"name": str(row[0]), "type": str(row[1] if len(row) > 1 else "")}
-                for row in rows if row and row[0]]
-    if not any(item["name"] == "default_catalog" for item in catalogs):
-        catalogs.insert(0, {"name": "default_catalog", "type": "Internal"})
-    catalogs = catalogs[:MAX_ATTACHED_CATALOGS]
-
-    async def check(item: dict[str, str]) -> None:
-        # DuckDB lists every attached catalog when it reads any catalog's
-        # schemas, so a catalog the engine cannot reach would break them all:
-        # it is listed with its error instead of attached.
-        if item["name"] == "default_catalog":
-            return
-        name = item["name"].replace("`", "``")
-        try:
-            answer = await asyncio.wait_for(
-                query_service.execute_statements(
-                    sql=f"SHOW DATABASES FROM `{name}`",
-                    username=session.username,
-                    encrypted_password=session.encrypted_password,
-                    role=session.active_role,
-                    security_context_version=session.security_context_version,
-                    session_id=session.session_id,
-                    source="notebook",
-                ),
-                timeout=CATALOG_CHECK_SECONDS,
-            )
-            failed = next((result.error for result in answer if result.error), None)
-        except TimeoutError:
-            failed = "did not answer in time"
-        except Exception as exc:  # noqa: BLE001
-            failed = type(exc).__name__
-        if failed:
-            item["error"] = str(failed).splitlines()[0][:200]
-
-    await asyncio.gather(*(check(item) for item in catalogs))
-    return catalogs
+    The engine has no ``SHOW CATALOGS``; asking it on every token mint only
+    filled the user's query history with failures (QA D14). What the user may
+    read inside the catalog is still decided per query by the engine.
+    """
+    del session
+    return [dict(item) for item in LAKESPACE_CATALOGS]
 
 
 class RunFailed(Exception):

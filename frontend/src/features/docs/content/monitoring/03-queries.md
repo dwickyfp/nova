@@ -106,7 +106,9 @@ For gateway experiments, enroll a separate execution user and role with
 privileges confined to the sandbox database. LakeSpace checks this when you
 enroll and when a job opens its sandbox session. If you change the enrollment
 or grant the role access outside the sandbox, pending jobs lose that binding.
-Source diagnostics continue to use the enrolled source role.
+Source diagnostics continue to use the enrolled source role. Each statement
+of a sandbox experiment stops after 15 minutes. LakeSpace has no resource
+groups, so **Snapshot enrollment** does not ask for one.
 
 Autopilot needs enough history before it reports a slowdown: it compares
 30-minute windows against up to 14 days of past runs.

@@ -35,29 +35,30 @@ async def test_policy_outage_never_uses_native_grants(monkeypatch):
 async def test_semantic_probes_batch_without_sharing_delegated_connections(
     monkeypatch, source_count,
 ):
+    """Each source is asked of the policy store (SHOW EFFECTIVE ACCESS); no
+    query runs as the user, so nothing reaches their query history (QA D14)."""
     import asyncio
-    from types import SimpleNamespace
 
     from app.modules.intelligence.semantic_views import SemanticViewService
     from app.modules.query.service import delegated_connection
 
-    monkeypatch.setattr(
-        "app.modules.access_control.service.access_control_service.effective_access",
-        AsyncMock(return_value={"object_access": ["SELECT"]}),
-    )
     active, peak = 0, 0
     calls = []
 
-    async def probe(**kwargs):
+    async def effective(**kwargs):
         nonlocal active, peak
         calls.append(kwargs)
         active += 1
         peak = max(peak, active)
         await asyncio.sleep(0)
         active -= 1
-        return SimpleNamespace(error=None)
+        return {"object_access": ["SELECT"]}
 
-    monkeypatch.setattr(query_service, "execute", probe)
+    monkeypatch.setattr(
+        "app.modules.access_control.service.access_control_service.effective_access", effective,
+    )
+    native = AsyncMock()
+    monkeypatch.setattr(query_service, "execute", native)
     definition = {
         "datasets": [{"source": f"sales.table_{index}"} for index in range(source_count)]
     }
@@ -72,18 +73,14 @@ async def test_semantic_probes_batch_without_sharing_delegated_connections(
         assert await SemanticViewService._source_access(definition, user)
     assert peak == 1 and len(calls) == source_count
     assert all(
-        call["security_context_version"] == 7 and call["session_id"] == "current" for call in calls
+        call["principal"] == "reader" and call["active_role"] == "ANALYST" for call in calls
     )
-    assert all(
-        call["sql"].startswith("EXPLAIN SELECT * FROM") and call["sql"].endswith("LIMIT 1")
-        for call in calls
-    )
-    assert all(call["max_rows"] == 0 for call in calls)
     calls.clear()
     peak = 0
     assert await SemanticViewService._source_access(definition, user)
     assert len(calls) == source_count
     assert peak == min(4, source_count)
+    native.assert_not_awaited()
 
 
 async def test_semantic_source_timeout_cancels_work_and_never_grants_access(monkeypatch):
@@ -91,10 +88,6 @@ async def test_semantic_source_timeout_cancels_work_and_never_grants_access(monk
 
     from app.modules.intelligence.semantic_views import SemanticViewService
 
-    monkeypatch.setattr(
-        "app.modules.access_control.service.access_control_service.effective_access",
-        AsyncMock(return_value={"object_access": ["SELECT"]}),
-    )
     cancelled = asyncio.Event()
     original_wait = asyncio.wait_for
 
@@ -108,7 +101,9 @@ async def test_semantic_source_timeout_cancels_work_and_never_grants_access(monk
         assert 0 < timeout <= 120
         return await original_wait(awaitable, timeout=0.01)
 
-    monkeypatch.setattr(query_service, "execute", blocked)
+    monkeypatch.setattr(
+        "app.modules.access_control.service.access_control_service.effective_access", blocked,
+    )
     monkeypatch.setattr(asyncio, "wait_for", short_deadline)
     assert not await SemanticViewService._source_access(
         {"datasets": [{"source": "sales.orders"}]},
@@ -123,9 +118,9 @@ async def test_semantic_source_cycle_expiry_discards_successful_probes(monkeypat
 
     from app.modules.intelligence.semantic_views import SemanticViewService
 
+    effective = AsyncMock(return_value={"object_access": ["SELECT"]})
     monkeypatch.setattr(
-        "app.modules.access_control.service.access_control_service.effective_access",
-        AsyncMock(return_value={"object_access": ["SELECT"]}),
+        "app.modules.access_control.service.access_control_service.effective_access", effective,
     )
 
     @asynccontextmanager
@@ -135,13 +130,11 @@ async def test_semantic_source_cycle_expiry_discards_successful_probes(monkeypat
         raise TimeoutError()
 
     monkeypatch.setattr(asyncio, "timeout", expired)
-    execute = AsyncMock(return_value=SimpleNamespace(error=None))
-    monkeypatch.setattr(query_service, "execute", execute)
     assert not await SemanticViewService._source_access(
         {"datasets": [{"source": "sales.orders"}]},
         {"username": "reader", "encrypted_password": "opaque", "active_role": "ANALYST"},
     )
-    execute.assert_awaited_once()
+    effective.assert_awaited_once()
 
 
 @pytest.mark.parametrize("permission", [[], ["USAGE"], ["EXECUTE"]])
@@ -170,16 +163,19 @@ async def test_policy_semantic_metadata_requires_current_select_policy(monkeypat
 
 
 @pytest.mark.parametrize("failure", ["no_failure", "policy_outage", "engine_denied"])
-async def test_policy_semantic_probe_plans_select_under_current_identity(monkeypatch, failure):
-    from app.modules.access_control.service import access_control_service
+async def test_policy_semantic_probe_asks_the_gateway_under_current_identity(
+    monkeypatch, failure,
+):
+    """``engine_denied``: SHOW EFFECTIVE ACCESS refuses, e.g. a missing table."""
+    from app.modules.access_control.service import AccessControlError, access_control_service
     from app.modules.intelligence.semantic_views import SemanticViewService
 
     policies = AsyncMock(return_value={"object_access": ["SELECT"]})
-    probe = AsyncMock(return_value=SimpleNamespace(error=None))
     if failure == "policy_outage":
         policies.side_effect = RuntimeError("unavailable")
     if failure == "engine_denied":
-        probe.side_effect = RuntimeError("denied")
+        policies.side_effect = AccessControlError("The object or role does not exist")
+    probe = AsyncMock(return_value=SimpleNamespace(error=None))
     monkeypatch.setattr(access_control_service, "effective_access", policies)
     monkeypatch.setattr(query_service, "execute", probe)
     user = {
@@ -192,19 +188,10 @@ async def test_policy_semantic_probe_plans_select_under_current_identity(monkeyp
     assert await SemanticViewService._source_access(
         {"datasets": [{"source": "sales.orders"}]}, user
     ) is (failure == "no_failure")
-    if failure == "policy_outage":
-        probe.assert_not_awaited()
-    else:
-        probe.assert_awaited_once_with(
-            sql="EXPLAIN SELECT * FROM `sales`.`orders` LIMIT 1",
-            username="reader",
-            encrypted_password="opaque",
-            database="sales",
-            role="ANALYST",
-            session_id="current",
-            security_context_version=7,
-            max_rows=0,
-        )
+    policies.assert_awaited_once_with(
+        principal="reader", active_role="ANALYST", resource="sales.orders"
+    )
+    probe.assert_not_awaited()
 
 
 async def test_a_source_check_is_never_reused_across_requests(monkeypatch):
@@ -215,8 +202,6 @@ async def test_a_source_check_is_never_reused_across_requests(monkeypatch):
     monkeypatch.setattr(
         "app.modules.access_control.service.access_control_service.effective_access", effective
     )
-    probe = AsyncMock(return_value=SimpleNamespace(error=None))
-    monkeypatch.setattr(query_service, "execute", probe)
     definition = {"datasets": [{"source": "sales.orders"}, {"source": "sales.items"}]}
     user = {
         "username": "reader", "encrypted_password": "opaque", "active_role": "ANALYST",
@@ -225,7 +210,7 @@ async def test_a_source_check_is_never_reused_across_requests(monkeypatch):
 
     assert await SemanticViewService._source_access(definition, user)
     assert await SemanticViewService._source_access(definition, user)
-    assert probe.await_count == 4  # both sources, checked again on the second request
+    assert effective.await_count == 4  # both sources, checked again on the second request
 
-    probe.return_value = SimpleNamespace(error="denied")
+    effective.return_value = {"object_access": []}
     assert not await SemanticViewService._source_access(definition, user)

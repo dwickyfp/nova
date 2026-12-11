@@ -239,3 +239,20 @@ def test_capability_routes_sit_before_the_agent_routes():
         "/studio/memories/summary",
         "/studio/memories/{memory_id}",
     } <= paths
+
+
+async def test_studio_identity_sends_no_resource_group_query(monkeypatch):
+    """The engine has no resource groups or warehouses: Studio's identity
+    lists none and sends nothing to the engine for them (QA D14)."""
+    from app.modules.agents import studio_service as module
+    from app.modules.query.service import query_service
+
+    async def refuse(*_args, **_kwargs):
+        raise AssertionError("Studio identity sent a statement")
+
+    monkeypatch.setattr(query_service, "execute", refuse)
+    monkeypatch.setattr(module, "is_news_enabled", AsyncMock(return_value=False))
+    monkeypatch.setattr(module, "actor_for", lambda user: object())
+    identity = await StudioService().identity(USER)
+    assert identity.warehouses == [] and identity.active_warehouse is None
+    assert identity.username == "alice"

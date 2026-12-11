@@ -56,11 +56,14 @@ async def test_shared_semantic_model_uses_owner_metadata_but_caller_sql(monkeypa
         .read_text()
     ).as_dict()
     calls = []
-    from unittest.mock import AsyncMock
+
+    async def effective_access(**kwargs):
+        calls.append(("access", kwargs["principal"], kwargs["active_role"]))
+        return {"object_access": ["SELECT"]}
 
     monkeypatch.setattr(
         "app.modules.access_control.service.access_control_service.effective_access",
-        AsyncMock(return_value={"object_access": ["SELECT"]}),
+        effective_access,
     )
 
     async def get_view(view_id, user):
@@ -108,7 +111,9 @@ async def test_shared_semantic_model_uses_owner_metadata_but_caller_sql(monkeypa
     assert calls == [
         ("view", "model-1"),
         ("version", "model-1", 1),
-        ("query", "rbac_jakarta", "city_reader"),
+        # The caller's own access, from the engine's policy store; no query
+        # runs as them for it (QA D14).
+        ("access", "rbac_jakarta", "city_reader"),
     ]
 
 

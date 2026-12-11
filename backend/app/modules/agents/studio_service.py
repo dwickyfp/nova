@@ -68,27 +68,10 @@ class StudioService:
         )
 
     async def identity(self, user: dict) -> StudioIdentity:
-        """The caller's username, switchable roles, and warehouses."""
+        """The caller's username and switchable roles."""
         username = user.get("username", "")
         roles = self._roles(user)
 
-        warehouses: list[str] = []
-        try:
-            from app.modules.resource_groups.service import resource_group_service
-
-            groups = await resource_group_service.list_resource_groups(
-                username=username,
-                encrypted_password=user.get("encrypted_password", ""),
-                session_id=user.get("session_id"),
-                role=user.get("active_role"),
-            )
-            warehouses = sorted(
-                str(g.get("name")) for g in groups if g.get("name")
-            )
-        except Exception:  # noqa: BLE001 - a warehouse list is advisory, not fatal
-            logger.warning("Studio: could not list warehouses for %s", username)
-
-        prefs = await self.get_preferences(user)
         try:
             news_enabled = await is_news_enabled(username, actor_for(user))
         except Exception:  # noqa: BLE001 - no valid actor: News stays off
@@ -98,8 +81,10 @@ class StudioService:
             roles=roles,
             active_role=user.get("active_role"),
             default_role=user.get("default_role"),
-            warehouses=warehouses,
-            active_warehouse=prefs.warehouse or (warehouses[0] if warehouses else None),
+            # The LakeSpace engine has no warehouses or resource groups to pick
+            # from; the fields stay empty for API compatibility.
+            warehouses=[],
+            active_warehouse=None,
             news_enabled=news_enabled,
         )
 

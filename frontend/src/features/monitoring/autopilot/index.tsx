@@ -942,7 +942,6 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
   const [created, setCreated] = useState("");
   const [principal, setPrincipal] = useState("");
   const [role, setRole] = useState("");
-  const [group, setGroup] = useState("");
   const [mapping, setMapping] = useState(
     (row.tables ?? []).map((table) => `${table}=`).join("\n"),
   );
@@ -970,7 +969,7 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
         snapshot_frozen: frozen,
         execution_principal: principal,
         execution_role: role,
-        budget: { resource_group: group },
+        budget: {},
         replay_opt_in: optIn,
         statistics_auto: autoStats,
         native_feedback_auto: false,
@@ -999,7 +998,7 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
           >
             <p className="type-body text-ink-secondary">
               Register an existing immutable snapshot. The execution identity
-              must already have access and a bounded resource group.
+              must already have access to it.
             </p>
             <div className="grid gap-4 sm:grid-cols-2">
               {[
@@ -1007,7 +1006,6 @@ function EnrollmentForm({ row }: { row: RecordItem }) {
                 ["Snapshot provenance", snapshot, setSnapshot],
                 ["Execution principal", principal, setPrincipal],
                 ["Execution role", role, setRole],
-                ["Resource group", group, setGroup],
                 ["Control family ID", control, setControl],
               ].map(([label, value, setter]) => (
                 <div key={String(label)} className="space-y-2">

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -92,19 +91,44 @@ def test_rule_proposal_routes_alias_existing_agent_handlers():
 async def test_source_probe_uses_caller_role_and_fails_closed(monkeypatch):
     import app.modules.intelligence.semantic_views as module
 
-    probe = AsyncMock(return_value=SimpleNamespace(error=None))
+    access = AsyncMock(return_value={"object_access": ["SELECT"]})
     monkeypatch.setattr(
-        "app.modules.access_control.service.access_control_service.effective_access",
-        AsyncMock(return_value={"object_access": ["SELECT"]}),
+        "app.modules.access_control.service.access_control_service.effective_access", access,
     )
+    probe = AsyncMock(side_effect=AssertionError("the source check runs no query"))
     monkeypatch.setattr(module.query_service, "execute", probe)
     definition = {"datasets": [{"source": "LAKESPACE_DEMO.orders"}]}
     assert await SemanticViewService._source_access(definition, _user())
-    assert probe.await_args.kwargs["role"] == "ANALYST"
-    assert probe.await_args.kwargs["username"] == "reader"
-    probe.return_value.error = "denied"
+    assert access.await_args.kwargs == {
+        "principal": "reader", "active_role": "ANALYST", "resource": "LAKESPACE_DEMO.orders",
+    }
+    access.return_value = {"object_access": ["INSERT"]}
+    assert not await SemanticViewService._source_access(definition, _user())
+    access.side_effect = RuntimeError("The object or role does not exist")
     assert not await SemanticViewService._source_access(definition, _user())
     assert not await SemanticViewService._source_access(definition, {"username": "reader"})
+    probe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_repeated_source_checks_send_nothing_to_query_history(monkeypatch):
+    """A page that polls its Semantic Views asks the policy store each time
+    and never sends ``EXPLAIN SELECT ... LIMIT 1`` as the user (QA D14)."""
+    import app.modules.intelligence.semantic_views as module
+
+    access = AsyncMock(return_value={"object_access": ["SELECT"]})
+    monkeypatch.setattr(
+        "app.modules.access_control.service.access_control_service.effective_access", access,
+    )
+    probe = AsyncMock()
+    monkeypatch.setattr(module.query_service, "execute", probe)
+    monkeypatch.setattr(module.query_service, "execute_statements", probe)
+    definition = {"datasets": [{"source": "recheck.demo.stores"},
+                               {"source": "recheck.demo.store_orders"}]}
+    for _ in range(5):
+        assert await SemanticViewService._source_access(definition, _user())
+    probe.assert_not_awaited()
+    assert access.await_count == 10
 
 
 @pytest.mark.asyncio

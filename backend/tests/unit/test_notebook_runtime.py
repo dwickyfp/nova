@@ -757,3 +757,21 @@ async def test_without_a_proxy_address_the_runtime_says_it_is_not_set_up(env, mo
     runtime = await started(env)
     assert not runtime.lakespace_attached
     assert runtime.lakespace_error == worker_module.NOT_SET_UP
+
+
+async def test_runtime_catalogs_send_no_show_catalogs(monkeypatch):
+    """The engine has no ``SHOW CATALOGS``: a runtime attaches LakeSpace's own
+    catalog without asking, so no failed statement reaches the user's query
+    history on each token mint (QA D14)."""
+    from app.modules.query.service import query_service
+
+    async def refuse(*_args, **_kwargs):
+        raise AssertionError("a runtime start sent a statement")
+
+    monkeypatch.setattr(query_service, "execute", refuse)
+    monkeypatch.setattr(query_service, "execute_statements", refuse)
+    first = await worker_module.visible_catalogs(object())  # type: ignore[arg-type]
+    first[0]["name"] = "changed"
+    assert await worker_module.visible_catalogs(object()) == [  # type: ignore[arg-type]
+        {"name": "default_catalog", "type": "Internal"}
+    ]

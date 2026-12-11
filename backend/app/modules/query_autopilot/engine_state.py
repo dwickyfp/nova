@@ -47,26 +47,7 @@ class ObjectState:
         return digest([self.exists, self.identity, self.definition_digest])
 
 
-def resource_group_state(result, name: str) -> ObjectState:
-    if result.truncated:
-        raise ValueError("object_inventory_truncated")
-    rows = [dict(zip(result.columns, row, strict=True)) for row in result.rows]
-    matches = [row for row in rows if row.get("name") == name]
-    if not matches:
-        return ObjectState(False)
-    if len(matches) != 1 or not str(matches[0].get("id", "")).isdecimal():
-        raise ValueError("resource_group_identity_ambiguous")
-    row = matches[0]
-    return ObjectState(True, str(row["id"]), digest(row), True)
-
-
 async def inspect_object(sql, candidate: Candidate, scope: Scope, connection) -> ObjectState:
-    if candidate.kind == ActionKind.RESOURCE_GROUP:
-        name = sandbox_resource_name(candidate)
-        result = await sql.execute(
-            "SHOW RESOURCE GROUPS ALL", scope, connection=connection, category="diagnostic"
-        )
-        return resource_group_state(result, name)
     if candidate.kind == ActionKind.PLAN_BASELINE:
         identity = (candidate.owned_object or "").removeprefix("baseline:")
         if not identity.isdecimal():
@@ -183,8 +164,6 @@ def _native() -> bool:
 
 def compensation_sql(candidate: Candidate, *, database: str | None = None) -> str:
     """The statement that removes the object; ``database`` is the one it was created in."""
-    if candidate.kind == ActionKind.RESOURCE_GROUP:
-        return f"DROP RESOURCE GROUP `{sandbox_resource_name(candidate)}`"
     if candidate.kind == ActionKind.PLAN_BASELINE:
         identity = (candidate.owned_object or "").removeprefix("baseline:")
         if not identity.isdecimal():
@@ -211,17 +190,6 @@ def compensation_sql(candidate: Candidate, *, database: str | None = None) -> st
             )
         )
     raise ValueError("no_proven_reversible_operation")
-
-
-def sandbox_resource_name(candidate: Candidate) -> str:
-    prefix = "sandbox-resource-group:"
-    if not (candidate.owned_object or "").startswith(prefix):
-        raise ValueError("sandbox_resource_group_ownership_required")
-    owned_object = candidate.owned_object or ""
-    name = check_identifier(owned_object[len(prefix):], field="resource group")
-    if not name.startswith("lakespace_ap_") or candidate.parameters.get("resource_group") != name:
-        raise ValueError("sandbox_resource_group_ownership_required")
-    return name
 
 
 def baseline_state(result, identity: str | None = None) -> ObjectState:
