@@ -49,17 +49,26 @@ correctness first and is "not signed off"; see
 
 [`tpch_gateway.py`](tpch_gateway.py) measures the LakeSpace engine on TPC-H.
 It generates the eight tables at a scale factor with DuckDB, starts a
-gateway on the disposable catalog stack (`engine/catalog-stack`, Polaris and
-MinIO) and loads the tables into Iceberg with `CREATE TABLE ... AS SELECT`
+gateway on the disposable catalog stack (`engine/catalog-stack`, Polaris and the
+RustFS object store) and loads the tables into Iceberg with `CREATE TABLE ... AS SELECT`
 from the generated Parquet. It then runs the 22 TPC-H queries through Flight
 SQL, one session and one statement at a time: one cold pass, then warm passes.
 The engine runs dbgen's query text with two spellings in LakeSpace's own form
 (`DATE_PART(year, t)` for `EXTRACT(YEAR FROM t)`, `SUBSTRING(s, a, n)` for
 `SUBSTRING(s FROM a FOR n)`), as TPC-H allows for minor syntax variants.
 The same queries also run over the Parquet files as the gateway's static
-tables. DuckDB answers every query over the same files, and each result is
-recorded as a match, a match with rows tied on the sort keys in another order,
-a mismatch or an error.
+tables. DuckDB answers every query over the same files.
+
+Each result is compared under the query's written ORDER BY/LIMIT contract
+(`CONTRACTS` in the script, checked against dbgen's query text at the start).
+Rows may change places only among rows tied on the ORDER BY keys; rows of a
+query without ORDER BY compare as a multiset, so a duplicate row counts as
+often as it occurs; and at a LIMIT cut, rows tied on the keys may differ,
+because SQL leaves open which of them survive. The report states each match's
+order (`exact`, `ties_reordered`, `limit_boundary_tie` or `unordered`) and its
+values: `exact`, or `within_tolerance` when a number equals DuckDB's only within
+the tolerance (relative 1e-9, absolute 0.011). Tolerance is never reported as
+exact equality.
 
 CI's "Engine TPC-H SF1 benchmark (gateway, Iceberg)" job runs it on a release
 build of the gateway and keeps the output as the `tpch-sf1-gateway` artifact.
@@ -77,6 +86,13 @@ uv run --locked --with duckdb==1.1.3 python -m tests.benchmark.engine.tpch_gatew
 The output directory gets `environment.json`, `raw_results.jsonl`,
 `summary.json`, `report.md` and the gateway's audit log. The gateway's
 configuration holds the stack's credentials; it is written to a private
-temporary directory and removed after the run. The script exits 1 when a load
-fails or a result differs from DuckDB. A query the engine refuses is reported
-as an error with its message.
+temporary directory and removed after the run.
+
+The run passes only when every table loads in full and both tracks run all 22
+queries with one cold and `--warm` warm attempts (six by default), each
+matching DuckDB. A load error, a query error (also on a warm attempt after a
+good cold one), a mismatch, a missing track, query or attempt, or a run that
+aborts part way exits 1. The report and the raw results are still written; the
+report lists every failure first and marks the totals of an incomplete track
+as partial. A green CI job therefore means a complete run, but read the
+artifact for the numbers.
